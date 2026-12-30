@@ -27,7 +27,8 @@ To append with `target.push(value)` or `target[target.length] = value`, prove `t
 | Arrays of objects                                                                  | Partial     | [Reads, searches and copies](#arrays-of-objects). Changes to an element are rejected.                                                                                   |
 | Arrays with a fixed length                                                         | Partial     | [Parameters, results, fields and elements](#arrays-with-a-fixed-length) such as `readonly [number, number]`, with scalar elements.                                      |
 | Changing an array parameter                                                        | Partial     | TypeScript and JSDoc functions can update scalar elements and append with a capacity proof.                                                                             |
-| `sort`, `concat` and others                                                        | Unsupported | Use spread instead of `concat`. `toSorted` and `at` work on [arrays of objects](../vts/collections.md#read-an-array-of-records) only.                                   |
+| `sort`, `toSorted`                                                                 | Partial     | On a new array, with [`(a, b) => a - b` or `(a, b) => b - a`](../vts/collections.md#sort-numbers).                                                                      |
+| `concat` and others                                                                | Unsupported | Use spread instead of `concat`. `at` works on [arrays of objects](../vts/collections.md#read-an-array-of-records) only.                                                 |
 | Lookup tables in constants                                                         | Partial     | [`Set`, `Map`, objects and arrays of literals](#lookup-tables) in a top-level `const`.                                                                                  |
 | `Map` and `Set`                                                                    | Partial     | [Reads, updates and loops](#map-and-set). `forEach` is rejected.                                                                                                        |
 | Typed arrays                                                                       | Partial     | Some [buffer patterns](#typed-arrays).                                                                                                                                  |
@@ -105,6 +106,22 @@ export function suffix(n: number): string {
 - The fallback is checked like any other expression, so its own reads need a valid index. In `xs[i] || xs[j] || other`, only `other` does.
 - In a class method, the index must always be in bounds.
 - The check assumes a dense array with no custom numeric properties outside its range or on its prototype.
+
+## Arrays of one type or another
+
+A parameter can be a union of arrays, such as `number[] | number[][]` or `string[] | number[]`. The proof knows that all elements are of one kind, and it proves a type predicate about the array.
+
+```ts
+export function isFlat(rows: number[] | number[][]): rows is number[] {
+  return rows.length === 0 || !Array.isArray(rows[0]);
+}
+```
+
+**Limits.**
+
+- The elements of each array are numbers, strings, booleans, bigints or arrays, and each member of the union has another kind of element.
+- An element is an [array of any values](values.md#arrays-of-any-values) element, so test it before you use it. The contents of an inner array are unknown.
+- Such a parameter cannot be optional or `null`, and the function can only read it.
 
 ## Array results
 
@@ -280,6 +297,7 @@ export function flip(range: Range): Range {
 - Each element has its own type: a number, a bigint, a boolean, a string, a [literal union](values.md#literal-types) or a [union of them](values.md#unions-of-scalar-types), also with `null` and `undefined`.
 - Supported are a read by a literal index, `const [min, max] = range`, `range.length`, `range?.length`, `const other = range`, a call that takes the same type, and `return` of a parameter, of a call or of a new array such as `[a, b]`.
 - Such an array can also be a field of an object, as in `match.range[1]`, or an element of another array, as in `ranges[0][1]`, `ranges.some(([min, max]) => min > max)` and `for (const [min, max] of ranges)`.
+- The rows of a local such as `const edges = [[a, b], [b, a]]` are arrays with a fixed length too, without a declared type. Write each row as a new array of the same length. Rows can be read but not changed.
 - `const pair: [number, number] = [a, b]` is an [array of numbers](../vts/collections.md#check-array-callbacks). It can be passed and returned as an array with a fixed length if the function does not change it.
 
 **Limits.**

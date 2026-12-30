@@ -236,7 +236,7 @@ describe('a caller of a function with the result T[]', () => {
     ['const r = tail(xs); r.push(1); return r.length;', 'can only read the array that tail returns'],
     ['const r = tail(xs); r[0] = 1; return r.length;', 'can only read the array that tail returns'],
     ['const r = tail(xs); const q = r; q.push(1); return r.length;', 'Only an array literal assigned to a local'],
-    ['const r = tail(xs); r.sort(); return r.length;', 'Unsupported array method sort'],
+    ['const r = tail(xs); r.reverse(); return r.length;', 'Unsupported array method reverse'],
     ['const r = tail(xs); r.length = 0; return r.length;', 'Assignment only supported for let locals'],
     ['tail(xs).push(1); return 0;', 'push is supported only on a local array'],
     ['tail(xs)[0] = 1; return 0;', 'Index assignment is supported only on a local array'],
