@@ -30,7 +30,7 @@ interface Definition {
   code?: Body;
   value?: ts.Expression;
   accessor?: boolean;
-  /** Whether `Object.defineProperty` makes the member, possibly with accessors. */
+  /** Whether `Object.defineProperty` makes the member, possibly with accessors that are not found. */
   made?: boolean;
 }
 /** The values that the code of a file gives a variable or, by name, a member. */
@@ -50,11 +50,12 @@ const readsAll =
 /** Built-in functions that run a listener or a callback which they got earlier. */
 const runsKept = /^(dispatchEvent|click|focus|blur|submit|requestSubmit|reset|abort|postMessage|construct|define)$/;
 /** Built-in functions that only store an argument or compare it, so that no code of it runs. */
-const stores = /^(push|unshift|add|set|has|get|delete|includes|indexOf|lastIndexOf|fill|bind|isArray|is|freeze)$/;
+const stores =
+  /^(push|unshift|add|set|has|get|delete|includes|indexOf|lastIndexOf|fill|bind|isArray|is|freeze|seal|assign|keys|values|entries|hasOwn|definePropert(y|ies)|[gs]etPrototypeOf)$/;
 /** Built-in functions that run what they get only after the code that runs now. */
 const later =
   /^(setTimeout|setInterval|setImmediate|requestAnimationFrame|requestIdleCallback|queueMicrotask|then|catch|finally|addEventListener|removeEventListener)$/;
-const conversions = ['toString', 'valueOf', 'toJSON', '[Symbol.toPrimitive]'];
+const conversions = ['toString', 'valueOf', '[Symbol.toPrimitive]'];
 /** The operators that give one of their operands, or that compare without a conversion. The others convert objects. */
 const { SyntaxKind } = ts;
 const keeping = new Set<ts.SyntaxKind>([
@@ -73,6 +74,22 @@ const comparing = new Set<ts.SyntaxKind>([
   SyntaxKind.InstanceOfKeyword,
   SyntaxKind.InKeyword,
 ]);
+
+/** The accessors in `Object.defineProperty(o, 'x', { get: () => 1 })`, or undefined if the call does not show them. */
+function describedAccessors({ expression, arguments: [, , given] }: ts.CallExpression): Body[] | undefined {
+  const as = given && unwrap(given);
+  if (!/defineProperty$/.test(expression.getText()) || !as || !ts.isObjectLiteralExpression(as)) return;
+  const found: Body[] = [];
+  for (const p of as.properties) {
+    const key = p.name && memberKey(p.name);
+    if (key === undefined) return;
+    if (key !== 'get' && key !== 'set') continue;
+    const code = ts.isPropertyAssignment(p) ? unwrap(p.initializer) : p;
+    if (!ts.isMethodDeclaration(code) && !ts.isArrowFunction(code) && !ts.isFunctionExpression(code)) return;
+    found.push(code);
+  }
+  return found;
+}
 
 export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChecker, writesOf: Writes) {
   const all = [...files].filter((file) => !file.isDeclarationFile);
@@ -94,12 +111,13 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
     collect(file);
     for (const [name, writes] of writesOf(file))
       if (typeof name === 'string')
-        for (const { at, value, target } of writes)
-          define(name, {
-            ...(target && { owner: target }),
-            ...(value && { value }),
-            made: ts.isCallExpression(at) && !/assign\W*$/.test(at.expression.getText()),
-          });
+        for (const { at, value, target } of writes) {
+          const owner = target && { owner: target };
+          const call = ts.isCallExpression(at) && !/assign\W*$/.test(at.expression.getText()) ? at : undefined;
+          const own = call && describedAccessors(call);
+          define(name, { ...owner, ...(value && { value }), made: !!call && !own });
+          for (const code of own ?? []) define(name, { ...owner, code, accessor: true });
+        }
   }
 
   const typeOf = (node: ts.Node) => checker.getTypeAtLocation(node);
@@ -218,23 +236,38 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
     if (known) return found;
     return platform ? found : undefined;
   }
+  const find = (found: Definition[], type: ts.Type): Body[] | undefined => {
+    const all = found.filter(({ owner }) => !owner || related(typeOf(owner), type));
+    return all.some(({ made }) => made) ? undefined : all.flatMap(({ code }) => code ?? []);
+  };
+  const allAccessors = [...byName].flatMap(([name, all]) =>
+    all.filter(({ accessor, made }) => accessor || made).map((one) => ({ name, ...one })),
+  );
   /** The accessors with a name, or undefined if one is not found. */
-  function accessors(type: ts.Type, key: string): Body[] | undefined {
-    const all = (byName.get(key) ?? []).filter(
-      ({ owner, accessor, made }) => (accessor || made) && (!owner || related(typeOf(owner), type)),
+  const accessors = (type: ts.Type, key: string) =>
+    find(
+      allAccessors.filter(
+        ({ name, owner }) =>
+          name === key ||
+          // As in `members`, a store under a calculated key counts for an object only if the types show it.
+          ((name === '()' || name === '*') && (!owner || !anyObject(typeOf(owner)) || anyObject(type))),
+      ),
+      type,
     );
-    return all.some(({ made }) => made) ? undefined : all.flatMap(({ code }) => code ?? []);
-  }
-  const allAccessors = [...byName.values()].flat().filter(({ accessor, made }) => accessor || made);
   /** The accessors with any name that meet a condition, or undefined if one is not found. */
-  function anyAccessor(type: ts.Type, meets: (code: Body) => boolean): Body[] | undefined {
-    const all = allAccessors.filter(
-      ({ owner, code, made }) => (made || (code && meets(code))) && (!owner || related(typeOf(owner), type)),
-    );
-    return all.some(({ made }) => made) ? undefined : all.flatMap(({ code }) => code ?? []);
-  }
+  const anyAccessor = (type: ts.Type, meets: (one: Definition) => boolean) => find(allAccessors.filter(meets), type);
   /** Whether an accessor is one of the object itself, so that code which reads all fields runs it. */
-  const isOwn = (code: Body) => !ts.isClassLike(code.parent);
+  const isOwn = ({ owner }: Definition) =>
+    !owner || !(ts.isClassLike(owner) || (isAccess(owner) && keyOf(owner) === 'prototype'));
+  const kindOf = (code: Body) =>
+    ts.isGetAccessor(code)
+      ? 'get'
+      : ts.isSetAccessor(code)
+        ? 'set'
+        : (ts.isMethodDeclaration(code) || ts.isPropertyAssignment(code.parent)) &&
+          (ts.isMethodDeclaration(code) ? code : (code.parent as ts.PropertyAssignment)).name.getText();
+  const isGetter = ({ code, made }: Definition) => made || (!!code && kindOf(code) !== 'set');
+  const isSetter = ({ code, made }: Definition) => made || (!!code && kindOf(code) !== 'get');
   const methods = (type: ts.Type, keys: string[]) =>
     isValue(type) ? [] : keys.flatMap((key) => (byName.get(key)?.length ? (members(type, key) ?? []) : []));
 
@@ -324,7 +357,7 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
     };
     const runs = (part: ts.Expression) => (isParameter(part) ? given.push(part) : add(functions(part)));
     const converts = (part: ts.Expression, deep = false) =>
-      inner(typeOf(part), deep).forEach((type) => add(methods(type, conversions)));
+      inner(typeOf(part), deep).forEach((type) => add(methods(type, deep ? [...conversions, 'toJSON'] : conversions)));
     const iterates = (part: ts.Node) => add(methods(typeOf(part), ['[Symbol.iterator]', '[Symbol.asyncIterator]']));
     if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) {
       const callee = unwrap(ts.isTaggedTemplateExpression(node) ? node.tag : node.expression);
@@ -347,8 +380,7 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
           byName.has(keyOf(callee) ?? ''))
       )
         runs(callee);
-      if (platform && args[0] && callee.getText() === 'Object.assign')
-        add(anyAccessor(typeOf(args[0]), ts.isSetAccessor));
+      if (platform && args[0] && callee.getText() === 'Object.assign') add(anyAccessor(typeOf(args[0]), isSetter));
       const built = platform ? (isAccess(callee) ? (keyOf(callee) ?? '') : callee.getText()) : '';
       if (runsKept.test(built)) unknown = true;
       // An element of the page can run these at once.
@@ -361,7 +393,7 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
         const type = typeOf(part);
         if (platform && !isValue(type)) {
           const name = callee.getText();
-          const deep = /^(JSON\.stringify|structuredClone)$/.test(name);
+          const deep = /^(JSON\.stringify|structuredClone|Response\.json)$/.test(name);
           // `JSON.stringify` leaves out a missing field, so without its result only the code that it runs counts.
           const unused = name === 'JSON.stringify' && ts.isExpressionStatement(node.parent);
           // `Object.assign` does not read its first argument.
@@ -389,9 +421,9 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
       if (key === undefined) {
         converts((node as ts.ElementAccessExpression).argumentExpression);
         // An element of a list.
-        if (!stored && !(typeOf((node as ts.ElementAccessExpression).argumentExpression).flags & NumberLike)) {
-          add(anyAccessor(type, () => true));
-          reads.push({ node, type });
+        if (!(typeOf((node as ts.ElementAccessExpression).argumentExpression).flags & NumberLike)) {
+          add(anyAccessor(type, stored ? isSetter : isWritten(node) ? () => true : isGetter));
+          if (!stored) reads.push({ node, type });
         }
       } else if (!isValue(type)) {
         add(accessors(type, key));
@@ -427,6 +459,9 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
     steps.set(node, result);
     return result;
   }
+  /** Whether a statement such as `o[k] += 1` or `o[k]++` also writes what it reads. */
+  const isWritten = ({ parent }: ts.Node) =>
+    ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent) || ts.isBinaryExpression(parent);
   const isParameter = (given: ts.Expression) => {
     const node = unwrap(given);
     const d = ts.isIdentifier(node) && resolveSymbol(node, checker)?.valueDeclaration;

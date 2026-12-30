@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { ambient, arms, canBeUnset, hidesNil, isClassField } from './class-fields.js';
 import { nameOf, returnsGiven } from './patches.js';
@@ -674,8 +674,6 @@ function givesThis(given: ts.Expression, checker: ts.TypeChecker): boolean {
 interface EarlyRead {
   node: ts.Node;
   key: string;
-  /** Whether the read is in code that the walk cannot follow. */
-  possible?: boolean;
 }
 
 const setInConstructor = (key: string) =>
@@ -686,7 +684,16 @@ const undeclaredField = (cls: string, key: string) =>
   `${key} can be undefined in a new ${cls}, because only an interface declares it. Declare the field ${key} in the class with an initializer, or assign it ${setInConstructor(key)}`;
 
 /** Why a field of a class at the top level of a file can have no value in a new object. */
-export type UnsetField = (file: string, cls: string, key: string) => string | undefined;
+export type UnsetField = (
+  file: string,
+  cls: string,
+  key: string,
+  /**
+   * What reads the field: a proof, or code that copies the value. Code in the constructor of the class itself is
+   * followed, so there only the reads at an unknown time count.
+   */
+  by?: 'copy' | 'making',
+) => string | undefined;
 
 /**
  * The classes whose objects can have a field without a value because of a read in the constructor, each with that read,
@@ -699,8 +706,10 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
   const idOf = (file: string, cls: string | undefined, key: string) => [resolve(file), cls, key].join('\n');
   /** The members of the classes to which an interface adds an index signature, so that code can read any name. */
   const indexed = new Map<string, Set<string>>();
+  /** The fields that code which the walk does not follow can read too early. */
+  const exposed = new Map<string, string>();
   const left = new Map<ts.ClassLikeDeclaration, Map<string, string>>();
-  /** The messages of the classes that are found. */
+  /** Why a proof can use no field of a class. */
   const stopped = new Map<string, string>();
   let index: ReturnType<typeof reachedCode> | undefined;
   const reached = () => (index ??= reachedCode(files, checker, (file) => writesOf(file, checker)));
@@ -708,21 +717,22 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
     ts.forEachChild(node, visit);
     if (!ts.isClassLike(node)) return;
     const chain = lineage(node, checker);
-    const {
-      early = walk(node, chain, checker, files, reached).early,
-      unset: keys,
-      members,
-    } = walk(node, chain, checker, files);
+    const { early: certainRead, unset: keys, members } = walk(node, chain, checker, files);
+    const wide = certainRead ? undefined : walk(node, chain, checker, files, reached);
+    const early = certainRead ?? wide!.early;
     if (members && ts.isSourceFile(node.parent)) indexed.set(idOf(node.parent.fileName, node.name?.text, ''), members);
-    for (const [key, message] of keys)
+    for (const [key, message] of [...keys, ...(wide?.exposed ?? [])])
       for (const at of chain) {
         left.set(at, (left.get(at) ?? new Map<string, string>()).set(key, message));
-        if (ts.isSourceFile(at.parent)) fields.set(idOf(at.parent.fileName, at.name?.text, key), message);
+        if (ts.isSourceFile(at.parent))
+          for (const map of wide?.exposed.has(key) ? [exposed, fields] : [fields])
+            map.set(idOf(at.parent.fileName, at.name?.text, key), message);
       }
+    // Any field can get a value that this code calculates from the missing one.
+    const [unknown] = wide?.exposed.values() ?? [];
+    if (unknown && ts.isSourceFile(node.parent)) stopped.set(idOf(node.parent.fileName, node.name?.text, ''), unknown);
     if (!early) return;
-    const message = early.possible
-      ? `\`${early.key}\` can be read before the constructor sets it, because this runs code that gets the new object and that the check cannot follow. Set \`${early.key}\` first`
-      : `\`${early.key}\` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set \`${early.key}\` first`;
+    const message = `\`${early.key}\` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set \`${early.key}\` first`;
     for (const at of chain)
       if (!found.has(at) && !at.getSourceFile().isDeclarationFile) {
         found.set(at, { ...location(early.node), message });
@@ -732,10 +742,15 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
   };
   for (const file of files) if (!file.isDeclarationFile) visit(file);
   const member = missingMembers(files, checker, left);
-  const unset: UnsetField = (file, cls, key) => {
+  const unset: UnsetField = (file, cls, key, by) => {
+    if (by === 'making') return exposed.get(idOf(file, cls, key));
     const known = indexed.get(idOf(file, cls, ''));
     if (known && !known.has(key)) return onlyInterface(cls, key);
-    return stopped.get(idOf(file, cls, '')) ?? fields.get(idOf(file, cls, key)) ?? member.named(file, cls, key);
+    return (
+      (by ? undefined : stopped.get(idOf(file, cls, ''))) ??
+      fields.get(idOf(file, cls, key)) ??
+      member.named(file, cls, key)
+    );
   };
   return { early: found, unset, member: member.of };
 }
@@ -841,7 +856,7 @@ function walk(
   checker: ts.TypeChecker,
   files: Iterable<ts.SourceFile>,
   reached?: () => ReturnType<typeof reachedCode>,
-): { early?: EarlyRead; unset: Map<string, string>; members?: Set<string> } {
+): { early?: EarlyRead; unset: Map<string, string>; exposed: Map<string, string>; members?: Set<string> } {
   const wide = !!reached;
   const fields = new Set<string>();
   const promised = new Set<string>();
@@ -926,11 +941,11 @@ function walk(
   }
   const adds = merged && instance && checker.getIndexInfosOfType(instance).length;
   const members = adds ? new Set(checker.getPropertiesOfType(instance).map(fieldName)) : undefined;
-  if (!fields.size) return { unset: new Map(), ...(members && { members }) };
+  if (!fields.size) return { exposed: new Map(), unset: new Map(), ...(members && { members }) };
 
   let found: EarlyRead | undefined;
-  /** The first place that runs code which can read a missing field. A read that the walk finds has a better message. */
-  let suspect: EarlyRead | undefined;
+  /** The fields that code which the walk does not follow can read before they are set, each with a message. */
+  const exposed = new Map<string, string>();
   let set: Fields = new Set();
   const names = new Map<ts.Symbol, Known>();
   const contents = new Map<string, Known>();
@@ -2297,8 +2312,11 @@ function walk(
       for (const one of code ?? []) capturing.add(one);
       return !!code && parent.arguments.length === 1;
     }
-    // `Object.assign` gives its first argument back.
-    if (parent.expression.getText() === 'Object.assign' && parent.arguments[0] === node)
+    // These give their first argument back.
+    if (
+      /^Object\.(assign|definePropert(y|ies)|freeze|seal)$/.test(parent.expression.getText()) &&
+      parent.arguments[0] === node
+    )
       return ts.isExpressionStatement(parent.parent);
     const i = parent.arguments.indexOf(node as ts.Expression);
     const target = certain(known(parent.expression, false), parent.expression, false);
@@ -2350,26 +2368,19 @@ function walk(
       noteUses(child, self && !own && !ts.isClassElement(node), inner ? (code ?? node) : code),
     );
   }
-  let readsAccessor = false;
-  /** Whether a read can be one of the new object before it has the field. */
-  function readsMissing({ node, key, type }: FieldRead, unset: string[]): string | undefined {
-    const name = key === undefined ? unset[0] : unset.includes(key) ? key : undefined;
-    if (name === undefined || (key !== undefined && throws(node))) return;
-    if (!canBeInstance(type)) return;
-    // A key that is not known can run any accessor.
-    if (key === undefined && !readsAccessor) {
-      const accessors = chain.flatMap(({ members }) => members.filter((m) => ts.isAccessor(m) && !!m.body));
-      readsAccessor = true;
-      const reads = reached!().reach(accessors);
-      const read = reads.unknown ? name : reads.reads.map((one) => readsMissing(one, unset)).find(Boolean);
-      readsAccessor = false;
-      if (read !== undefined) return read;
-    }
-    if (isAccess(node) && tested(node)) {
+  /** The fields that are not set yet and that no other code can read as far as the walk has come. */
+  const unseen = () => [...fields].filter((key) => missing(key) && !exposed.has(key));
+  /** The missing fields that a read can give, if its object can be the new one. */
+  function readsMissing({ node, key, type }: FieldRead, unset: string[]): string[] {
+    const names = key === undefined ? unset : unset.filter((name) => name === key);
+    if (!names.length || (key !== undefined && throws(node)) || !canBeInstance(type)) return [];
+    // A key that is not known can also run an accessor.
+    const runs = key === undefined && chain.some(({ members }) => members.some(ts.isAccessor));
+    if (!runs && isAccess(node) && tested(node)) {
       const code = ts.findAncestor(node, ts.isClassElement) ?? ts.findAncestor(node, ts.isFunctionDeclaration);
-      if (!code || !isChecked(code)) return;
+      if (!code || !isChecked(code)) return [];
     }
-    return name;
+    return names;
   }
   const instances = new Map<ts.Type, boolean>();
   function canBeInstance(given: ts.Type): boolean {
@@ -2386,24 +2397,23 @@ function walk(
   }
   /** Look at the code that a node can run and that the walk does not follow, once other code can have the object. */
   function outside(node: ts.Node, self: boolean) {
-    if (!reached || !set || suspect) return;
+    if (!reached || !set) return;
     // The walk runs the base class.
     if (
       !(leaked || capturing.size) ||
       (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword)
     )
       return;
-    const unset = [...fields].filter(missing);
+    const unset = unseen();
     if (!unset.length) return;
-    const { code, reads, unknown, given } = reached().step(node);
     const of = isAccess(node) ? node.expression : undefined;
+    const { code, reads, unknown, given } = reached().step(node);
     const own = !!of && known(of, self) === 'object';
     if (leaked && !(of && isOther(of)))
       for (const one of reads) {
         // The walk follows a read of a known field.
         if (own && one.key !== undefined) continue;
-        const key = readsMissing(one, unset);
-        if (key !== undefined) return refuse(node, key);
+        expose(node, readsMissing(one, unset));
       }
     const callee = ts.isCallExpression(node) ? certain(calleeOf(node, self), node.expression, self) : undefined;
     const exact = typeof callee === 'object' && !callee.weak;
@@ -2420,19 +2430,23 @@ function walk(
     );
     possible(node, rest, (unknown && !exact) || given?.some(isGiven));
   }
-  function refuse(node: ts.Node, key: string) {
-    suspect ??= { node, key, possible: true };
+  function expose(node: ts.Node, keys: string[]) {
+    const { file, line } = location(node);
+    for (const key of keys)
+      exposed.set(
+        key,
+        `\`${key}\` can be read before the constructor sets it, because line ${line} of ${basename(file)} runs code that gets the new object and that the check cannot follow. Set \`${key}\` first`,
+      );
   }
   /** Look at code that possibly runs, and if it can be any function, also at each one that uses the object. */
   function possible(node: ts.Node, others: ts.Node[], any = false) {
-    const unset = [...fields].filter(missing);
-    if (!reached || suspect || !unset.length || !(any || others.length)) return;
+    const unset = unseen();
+    if (!reached || !unset.length || !(any || others.length)) return;
     const all = reached().reach(others);
-    if (leaked && (any || all.unknown)) return refuse(node, unset[0]!);
+    if (leaked && (any || all.unknown)) return expose(node, unset);
     if (!leaked && !any && !all.unknown && !all.code.some((one) => capturing.has(one))) return;
     for (const one of leaked ? all.reads : reached().reach([...capturing]).reads) {
-      const key = readsMissing(one, unset);
-      if (key !== undefined) return refuse(node, key);
+      expose(node, readsMissing(one, unset));
     }
   }
   /** For each parameter of a function, whether a call certainly gives it another object than the new one. */
@@ -2731,9 +2745,16 @@ function walk(
       const code = reached()
         .overrides(heir)
         ?.filter((one) => chain.includes(one.parent as ts.ClassLikeDeclaration));
-      if (!code) leaked = true;
       for (const one of code ?? []) capturing.add(one);
-      possible(heir, code ?? [], !code);
+      if (code) possible(heir, code);
+      else {
+        leaked = true;
+        for (const key of unseen())
+          exposed.set(
+            key,
+            `The base class of ${nameOf(heir)} cannot be told, so it can read \`${key}\` before it is set`,
+          );
+      }
     }
     if (!own) return;
     const code = constructorOf(own);
@@ -2756,7 +2777,8 @@ function walk(
         ? `${key} is ${hidden.get(key)} in a new ${nameOf(cls)}, which hides that the value is missing. Give it a value, or add null or undefined to its type`
         : canBeUnset(key, cls, setInConstructor(key));
   return {
-    ...((found ?? suspect) && { early: (found ?? suspect)! }),
+    ...(found && { early: found }),
+    exposed,
     ...(members && { members }),
     unset: new Map([...[...left].map((key): [string, string] => [key, message(key)]), ...unclear]),
   };
