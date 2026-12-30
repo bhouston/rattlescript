@@ -35,7 +35,7 @@ interface Context {
 /** The name of any element of an array in a path of members. */
 export const element = '[]';
 /** Why a field, or what a path of members reads from the object in it, can have a value of another type. */
-type WrongField = (field: ts.Symbol, path: readonly string[]) => string | undefined;
+type WrongField = (field: ts.Symbol, path: readonly string[], object?: ts.Node) => string | undefined;
 
 /** Whether undefined fits a type, so that a field without a value does no harm. A value of another type can. */
 const allowsUnset = (type: ts.Type, { checker, wrong }: Pick<Context, 'checker' | 'wrong'>) =>
@@ -532,7 +532,7 @@ function wrongRead(
     const from = arrays.has(read) ? [element, ...path] : path;
     const found =
       symbol &&
-      (wrong(symbol, from) ??
+      (wrong(symbol, from, object) ??
         (object && ts.isExpression(object) && wrongRead(object, [symbol.name, ...from], wrong, checker)));
     if (found) return found;
   }

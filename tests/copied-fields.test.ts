@@ -462,4 +462,49 @@ export class P {
     );
     expect((await verify([file])).verified).toEqual(['P.claim']);
   });
+
+  test('a member of an interface can have a value that other code gives it behind a cast', async () => {
+    const generic = 'interface Of<T> { x: T }';
+    const claims = async (types: string, parameter: string, store: string, read = 'b.x') => {
+      const code = `${types}
+class L {
+  n: number = 0;
+  copy(${parameter}): void { this.n = ${read}; }
+  /** @ensures result === true */
+  claim(): boolean { return typeof this.n === 'number'; }
+}
+${store.includes('wide') ? "function wide(o: { x: number | string }): void { o.x = 'a'; }" : ''}
+export function put(b: ${store} }`;
+      return (await check(code, 'ts')).verified.includes('L.claim');
+    };
+    const any = "{ x: number }): void { (b as any).x = 'a';";
+    for (const [types, type, own] of [
+      ['interface Of { x: number }', 'Of', 'Of'],
+      ['type Of = { x: number };', 'Of', 'Of'],
+      ['', '{ x: number }', '{ x: number }'],
+      [generic, 'Of<number>', 'Of<number>'],
+      ['type Of<T> = { x: T };', 'Of<number>', 'Of<number>'],
+      [generic + ' interface D extends Of<number> {}', 'D', 'Of<number>'],
+    ] as const)
+      for (const store of [`${own}): void { (b as any).x = 'a';`, any, `${own}): void { wide(b);`])
+        expect(await claims(types, `b: ${type}`, store), `${type}: ${store}`).toBe(false);
+    for (const [parameter, read, types = generic] of [
+      ['b?: Of<number>', 'b?.x ?? 0'],
+      ['{ x }: Of<number>', 'x'],
+      ['b: Of<number>', "b['x']"],
+      ['b: Of<number>[]', 'b[0]!.x'],
+      ['b: P', 'b.p.x', generic + ' interface P { p: Of<number> }'],
+      ['b: Of<string>', 'b.x', 'interface Of<T> { x: number; y?: T }'],
+    ])
+      expect(await claims(types!, parameter!, any, read), parameter).toBe(false);
+    for (const store of [
+      '{ x: number }): void { (b as any).x = 1;',
+      "{ x: number; z: number }): void { (b as any).z = 'a';",
+      "{ x: string }): void { b.x = 'a';",
+      "Of<string>): void { b.x = 'a';",
+      "Of<string>): void { (b as any).x = 'a';",
+      '{ x: number | string }): void { b.x = 1;',
+    ])
+      expect(await claims(generic, 'b: Of<number>', store), store).toBe(true);
+  });
 });

@@ -181,6 +181,24 @@ function mayFit(object: FieldChange['object'], shape: ts.Type, checker: ts.TypeC
   return (ts.isClassLike(object) && !!object.typeParameters) || fits(checker.getBaseConstraintOfType(type) ?? type);
 }
 
+const isDeclared = (type: ts.Type, checker: ts.TypeChecker) =>
+  !!type.symbol?.declarations?.some((d) => checker.getTypeAtLocation(d) === type);
+
+const ofGeneric = ({ symbol }: ts.Type) =>
+  !!symbol?.declarations?.some((d) =>
+    ts.findAncestor(d, (n) => (ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n)) && !!n.typeParameters),
+  );
+
+/** Whether a type still has a type parameter, as `T[]` in the declaration of `Box<T>`, and not `number[]` in `Box<number>`. */
+function isOpen(type: ts.Type, checker: ts.TypeChecker): boolean {
+  if (type.flags & ts.TypeFlags.TypeParameter) return true;
+  if (type.isUnionOrIntersection()) return type.types.some((part) => isOpen(part, checker));
+  if (type.symbol?.flags & ts.SymbolFlags.TypeLiteral && ofGeneric(type) && isDeclared(type, checker)) return true;
+  const reference = type as ts.TypeReference;
+  const args = type.aliasTypeArguments ?? (reference.target ? checker.getTypeArguments(reference) : []);
+  return args.some((arg) => arg !== type && isOpen(arg, checker));
+}
+
 /** The array or the element that a change such as `(l.xs as any)[0] = 1` is to, and its keys in the field. */
 function changedElement(change: Pick<FieldChange, 'node'>) {
   let { node } = change;
@@ -736,17 +754,16 @@ export function wrongStores(
     const cls = literal
       ? undefined
       : source.statements.find((s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === name);
-    // `Box<number>` does not fit the declaration `Box<T>`, so only the name of the type counts there.
-    const generic = !!literal?.symbol?.declarations?.some((d) =>
-      ts.findAncestor(d, (n) => (ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n)) && !!n.typeParameters),
-    );
+    // `Box<number>` does not fit the declaration `Box<T>`, so the name of the type counts there too.
+    const named = !!literal && ofGeneric(literal) && isDeclared(literal, checker);
+    const member = !!literal && key !== undefined && checker.getPropertyOfType(literal, key);
+    const generic = !!member && isOpen(checker.getTypeOfSymbol(member), checker);
     const shape = literal
       ? {
           type: literal,
           fits: (object: FieldChange['object']) =>
-            generic
-              ? partsOf(checker.getTypeAtLocation(object)).some(({ symbol }) => symbol === literal.symbol)
-              : mayFit(object, literal, checker),
+            (named && partsOf(checker.getTypeAtLocation(object)).some(({ symbol }) => symbol === literal.symbol)) ||
+            mayFit(object, literal, checker),
         }
       : cls || !name
         ? undefined
@@ -942,7 +959,11 @@ export function wrongStores(
     do {
       before = copies.size;
       const known = new Map<string, Map<ts.Node, string | undefined>>();
-      const wrong = ({ valueDeclaration: d, name }: ts.Symbol, path: readonly string[]) => {
+      const read = new Map<ts.Type, Map<string, string | undefined>>();
+      const wrong = (member: ts.Symbol, path: readonly string[], object?: ts.Node) => {
+        const { name } = member;
+        // A member of `Readonly<Box>` has only the declarations of the one in Box.
+        const d = member.valueDeclaration ?? member.declarations?.[0];
         if (!d) return;
         // A field of an interface or of a type that is written out can belong to any object of that shape.
         const shape = ts.isPropertySignature(d) && sources.includes(d.getSourceFile()) ? d.parent : undefined;
@@ -962,7 +983,15 @@ export function wrongStores(
               ? judge({ file: d.getSourceFile(), name: '' }, name, false, path, checker.getTypeAtLocation(shape))
               : judge(cls as ts.ClassDeclaration, name, isStatic, path),
           );
-        return found.get(d);
+        const message = found.get(d);
+        // The type of the object says what a type parameter stands for, as in `Of<number>`.
+        const type = shape && !message && object && checker.getNonNullableType(checker.getTypeAtLocation(object));
+        if (!type || type === checker.getTypeAtLocation(shape)) return message;
+        const key = `${name}.${at}`;
+        const judged = read.get(type) ?? new Map<string, string | undefined>();
+        read.set(type, judged);
+        if (!judged.has(key)) judged.set(key, judge({ file: d.getSourceFile(), name: '' }, name, false, path, type));
+        return judged.get(key);
       };
       const context = { checker, unset: () => undefined, wrong };
       const names = unsetNames(sources, checker, context.unset, wrong);
