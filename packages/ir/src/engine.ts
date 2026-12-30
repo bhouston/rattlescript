@@ -44,6 +44,7 @@ import {
   classTest,
   isDate,
   tags,
+  elementOf,
   lengthOf,
   timeOf,
   type AnyTerm,
@@ -1781,6 +1782,11 @@ class Execution {
       formula: path.and(hasTag(value, 'null', 'undefined')),
       lengthRead: { value, length, path },
     });
+    const own = length.views.number as fp.FloatTerm;
+    if (e.array && !this.quantifierDepth) {
+      const real = this.ctx.And(hasTag(length, 'number'), this.isSafe(own), own.z.ge(0), own.z.le(maxLength));
+      this.queries.push({ assume: classTest(value, 'isArray', 'Array').implies(real) });
+    }
     const text = value.views.string;
     if (!text) return length;
     const units: Expr = { kind: 'string', method: 'length', args: [{ kind: 'var', name: '#text', loc }], loc };
@@ -1790,7 +1796,6 @@ class Execution {
     // An assumption in a quantifier could depend on its variable.
     if (this.quantifierDepth) return select(this.ctx, isText, this.untyped(count, loc), length, loc);
     const { z } = count as fp.FloatTerm;
-    const own = length.views.number as fp.FloatTerm;
     // The conversion of the length to binary64 is hard for the solver, and few proofs need more than this.
     const whole = this.isSafe(own).and(own.z.ge(0));
     const short = isText.and(lengthBound(text as StringTerm));
@@ -4255,6 +4260,15 @@ class Execution {
         return this.coerce(e, env, path);
       case 'lengthOf':
         return this.unknownLength(e, env, path);
+      case 'elementOf': {
+        const value = this.untyped(this.anyExpr(e.operand, env, path), loc);
+        this.queries.push({
+          loc,
+          message: `${named(e.operand)} can be something other than an array`,
+          formula: path.and(classTest(value, 'isArray', 'Array').not()),
+        });
+        return elementOf(value, this.expr(e.index, env, path).z as Arith);
+      }
       case 'date':
         return e.of === 'made' ? this.newDate(e, env, path) : this.dateValue(e, env, path);
       case 'conditional': {

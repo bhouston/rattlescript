@@ -399,6 +399,36 @@ export function size(x: unknown): number { return isArrayLike(x) ? x.length : 0;
   });
 });
 
+test('reads the length and the elements of a value of any type after Array.isArray', async () => {
+  await verifies(`
+/** @ensures implies(!Array.isArray(x), result === 0)
+ * @ensures Number.isInteger(result) && result >= 0 && result <= 4294967295 */
+export function size(x: unknown): number { return Array.isArray(x) ? x.length : 0; }
+/** @ensures result === (Array.isArray(x) && Array.isArray(x[0])) */
+export function isNested(x: unknown): boolean { return Array.isArray(x) && Array.isArray(x[0]); }
+export function first(x: unknown): number { return Array.isArray(x) && typeof x[0] === 'number' ? x[0] : 1; }
+export function outer(x: unknown): number { return Array.isArray(x) ? size(x[0]) : 0; }
+/** @ensures result */
+export function same(x: any, y: any): boolean { return !(Array.isArray(x) && x === y) || Object.is(x[2], y[2]); }
+`);
+});
+
+test.each([
+  ['a positive length', 'Array.isArray(x) && x.length === 0', 'Postcondition failed'],
+  ['an element', 'Array.isArray(x) && x[0] === undefined', 'Postcondition failed'],
+  ['two elements', 'Array.isArray(x) && !Object.is(x[0], x[1])', 'Postcondition failed'],
+  ['two arrays', 'Array.isArray(x) && Array.isArray(y) && !Object.is(x[0], y[0])', 'Postcondition failed'],
+  ['an object that is no array', '(x as any[])[0] === 1', 'x can be something other than an array'],
+  ['an element without a test', 'x[0] === 1', 'A property or method is unsupported'],
+  ['an element as a number', 'Array.isArray(x) && x[0] > 0', 'Test its type first'],
+])('does not prove more than is known after Array.isArray of %s', async (_, body, message) => {
+  const { verified, messages } = await check(`
+/** @ensures !result */
+export function f(x: any, y: any): boolean { return ${body}; }`);
+  expect(verified).toEqual([]);
+  expect(messages.join()).toContain(message);
+});
+
 test('shows the length behind a failed claim about an unknown value', async () => {
   const { diagnostics } = await check(`
 /** @ensures result >= 0 */
