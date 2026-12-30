@@ -40,7 +40,7 @@ import type { MethodSources } from './method-source.js';
 import { classInvariants } from './methods.js';
 import { sequenceRelations } from './lower-sequences.js';
 import { viewRelations } from './lower-views.js';
-import { boundArrow, implementation, overloaded } from './module-scope.js';
+import { boundArrow, implementation, namedNamespaces, overloaded } from './module-scope.js';
 import { ownCall, ownFunction, ownLimit } from './module-writes.js';
 import type { Parsed } from './syntax.js';
 import { fail, findJsx } from './unsupported.js';
@@ -748,6 +748,11 @@ export function annotate(
   if (named?.problem) return diagnostic(named.problem.offset, named.problem.message);
   if (named) source = ts.createSourceFile(file, (input = named.text), ts.ScriptTarget.ES2022, true);
   const labels = named?.labels ?? [];
+  const namespaces = project && !classesOnly ? namedNamespaces(source) : undefined;
+  if (namespaces) source = ts.createSourceFile(file, (input = namespaces.text), ts.ScriptTarget.ES2022, true);
+  /** Name the members of a namespace import as the file does. */
+  const asWritten = <T extends Diagnostic>(d: T): T =>
+    namespaces ? { ...d, message: d.message.replace(/\w+/g, (word) => namespaces.names.get(word) ?? word) } : d;
   function labeled(d: Diagnostic) {
     if (!labels.length) return d;
     const offset = source.getPositionOfLineAndCharacter(d.line - 1, d.column - 1);
@@ -844,8 +849,14 @@ export function annotate(
       untrusted,
       methodSources!,
     );
-    if ('message' in parsed) return labeled(parsed);
-    return { ...parsed, labeled, original: (d) => labeled(parsed.original(d)) };
+    if ('message' in parsed) return labeled(asWritten(parsed));
+    const { problems } = parsed;
+    return {
+      ...parsed,
+      ...(problems && { problems: problems.map(asWritten) }),
+      labeled,
+      original: (d) => labeled(asWritten(parsed.original(d))),
+    };
   }
   if (!unbound.size) return rejected();
   const functions = source.statements.flatMap((node): Contracted[] => {
