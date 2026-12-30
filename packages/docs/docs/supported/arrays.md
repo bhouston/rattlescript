@@ -21,7 +21,7 @@ To append with `target.push(value)` or `target[target.length] = value`, prove `t
 | ---------------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Reading `xs[i]`                                                                    | Supported   | With an index in bounds, or a [test for a missing element](#element-reads).                                                                                             |
 | `map`, `filter`, `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex` | Supported   | With [inline arrow callbacks](../vts/collections.md#check-array-callbacks), or the name of a [function inside the function](functions.md#functions-inside-functions).   |
-| `includes`, `indexOf`, `slice`, `join`, array spread                               | Supported   | Without a start position for a search. See [the rules](../vts/collections.md#search-copy-and-join-arrays).                                                              |
+| `includes`, `indexOf`, `lastIndexOf`, `slice`, `join`, array spread                | Supported   | Without a start position for a search. See [the rules](../vts/collections.md#search-copy-and-join-arrays).                                                              |
 | `flatMap`                                                                          | Partial     | [Fixed-length array literals or a split on a nonempty literal separator](../vts/collections.md#flatten-an-array-of-parts) in executable code.                           |
 | `reduce`                                                                           | Partial     | Needs an initial value, and usually an [`invariant`](../vts/collections.md#fold-an-array-with-reduce).                                                                  |
 | Filling a preallocated array                                                       | Partial     | Follow `const out = Array(n)` immediately with a `for` loop. Write each position in order, read only initialized positions, and prove the loop fills all `n` positions. |
@@ -56,21 +56,22 @@ export function swap(xs, i, j) {
 
 `Object.is` handles `NaN` and distinguishes negative zero from positive zero. Replacing the final `saved` with `xs[i]` copies the same value into both positions and fails the check.
 
-## Spread into Math.max
+## Spread into Math.min and Math.max
 
-In a function body, `Math.max` accepts a final spread of a dense numeric array with standard iteration after at least one fixed argument. The checker must prove that at most nine arguments reach the call, including the fixed ones. Use a loop for longer arrays.
+In a function body, `Math.min` and `Math.max` accept one spread of a dense numeric array of any length, also between other arguments.
 
 ```ts
-/**
- * @requires xs.length <= 8 && xs.every(x => Number.isFinite(x))
- * @ensures result >= 0
- */
-function maximum(xs: readonly number[]): number {
-  return Math.max(0, ...xs);
+/** @ensures values.every((value) => Number.isNaN(result) || result <= value) */
+export function smallest(values: readonly number[]): number {
+  return Math.min(...values);
 }
 ```
 
-The fixed zero handles an empty array. The finiteness check excludes NaN, which would make the comparison false.
+- The result is one of the arguments, and none of them is less, or greater for `Math.max`. `-0` counts as less than `0`.
+- If an argument is NaN, so is the result. Require `values.every((value) => !Number.isNaN(value))` to rule that out.
+- Without another argument, an empty array gives `Infinity` for `Math.min` and `-Infinity` for `Math.max`. So a function with an integer result needs a proof that the array is not empty, or a fixed argument, as in `Math.max(0, ...xs)`.
+- An argument after the spread cannot call a function. If the spread calls one, as in `...xs.map(f)`, only a literal number can follow it. In a contract, say what holds for all elements instead, as above.
+- A JavaScript engine may throw a `RangeError` for a very long argument list. If that can happen, use a loop.
 
 ## Collect match lengths
 
@@ -86,7 +87,7 @@ function longest(s: string): number {
 }
 ```
 
-The input bound leaves room for the initial zero. The verifier tracks the first three lengths precisely and uses bounds for later matches.
+The verifier tracks the first three lengths precisely and uses bounds for later matches.
 
 ## Element reads
 
@@ -365,6 +366,12 @@ Methods can [read and write the elements of a typed array in a field](../classes
 
 **Limits.**
 
-- A read from a `Uint8Array` parameter needs a proof that the index is in bounds.
+- A read from a `Uint8Array` parameter needs a proof that the index is in bounds. The exceptions are the same as for an array of numbers, such as `!bytes[0]` and `bytes[0] || 0`.
+- A function can read `length`, use `every`, `some` and `for...of` on a `Uint8Array` parameter, and pass it to a checked function with such a parameter. A read gives an integer from 0 to 255.
+- The type can also be `Uint8Array | readonly number[]`, which allows the same reads. Tests such as `Array.isArray` and `instanceof` are unsupported there.
+- `at`, `includes`, `indexOf`, `byteLength` and `byteOffset` use the contracts of the [es pack](../contracts.md). A function with one of these cannot use `every` or `some`, or pass the array on.
+- A function can write to an element, make an array with `new Uint8Array(length)`, and return one, also of the other kinds of numbers. A write needs a proof that the index is in bounds, and converts the number as at run time.
+- `subarray`, `slice`, `set`, `fill` and a new typed array from an array or a buffer are unsupported in a function that writes.
+- Such a function cannot use `every`, `some` or `forall`. An async or recursive function cannot return a typed array.
 - Assignments to another array’s length do not replace the typed array’s length getter.
 - Deleting or redefining `length` may invalidate the check.

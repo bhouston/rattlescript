@@ -939,3 +939,176 @@ describe('a function that changes an object of a type of the project', () => {
       expect((await started('CanvasRenderingContext2D', body)).messages).toEqual([]);
   });
 });
+
+describe('a DOM object that can be null', () => {
+  const kids = `/** @ensures result >= 0 */
+    export function kids(e: HTMLElement): number { return e.childElementCount; }\n`;
+  const there = `/** @ensures result === (e !== null) */
+    export function there(e: HTMLElement | null): boolean { return !!e; }\n`;
+  const f = (claim: string, body: string, type = 'number') =>
+    `/** @ensures ${claim} */\nexport function f(e: HTMLElement | null): ${type} { ${body} }`;
+  test.each([
+    ['the issue', f('e !== null || !result', "return e !== null && e.hasAttribute('label');", 'boolean')],
+    ['a test without a comparison', f('result >= 0', 'if (!e) return 0; return e.childElementCount;')],
+    ['a call after a test', kids + f('e !== null || result === 0', 'return e ? kids(e) : 0;')],
+    ['a call with null', there + f('result === (e !== null)', 'return there(e);', 'boolean')],
+    ['a write', f('e !== null || !result', 'if (e === null) return false; e.hidden = true; return !!e;', 'boolean')],
+  ])('proves %s', async (_, source) => {
+    const { verified, messages } = await run(source, false, 'ts');
+    expect(messages).toEqual([]);
+    expect(verified).toContain('f');
+  });
+  test.each([
+    ['a read without a test', f('true', 'return e!.childElementCount;')],
+    ['a call without a test', kids + f('true', 'return kids(e!);')],
+    ['that it is there', f('e !== null', 'return 0;')],
+    ['that a called function gets an object', there + f('result', 'return there(e);', 'boolean')],
+    [
+      'that a field is there',
+      `${there.replace('HTMLElement', 'Element')}/** @ensures result */
+      export function f(e: HTMLElement): boolean { return there(e.firstElementChild); }`,
+    ],
+  ])('does not prove %s', async (_, source) => {
+    const { verified, messages } = await run(source, false, 'ts');
+    expect(verified).not.toContain('f');
+    expect(messages).toHaveLength(1);
+  });
+});
+
+describe('Element.matches', () => {
+  const f = (claim: string, body: string) =>
+    `/** @ensures ${claim} */\nexport function f(e: HTMLElement, s: string): boolean { ${body} }`;
+  const same = (change: string) =>
+    f('result', `const old = e.matches('.x'); ${change} return old === e.matches('.x');`);
+  const hide = `/** @ensures true */\nexport function hide(e: HTMLElement): void { e.className = 'x'; }\n`;
+  test.each([
+    ['the issue', f("result === e.matches('button')", "return e.matches('button');")],
+    ['two calls', same('')],
+    [
+      'a call of another function',
+      `${f(`result === e.matches('#a.b, [c="1.5"]')`, `return e.matches('#a.b, [c="1.5"]');`)}
+      /** @ensures result === e.matches('#a.b, [c="1.5"]') */
+      export function g(e: HTMLElement): boolean { return f(e, ''); }`,
+    ],
+    ['a selector that can be invalid', f('true', 'try { return e.matches(s); } catch { return false; }')],
+  ])('proves %s', async (_, source) => {
+    const { verified, messages } = await run(source, false, 'ts');
+    expect(messages).toEqual([]);
+    expect(verified).toContain('f');
+  });
+  test.each([
+    ['two calls with a write between them', same("e.className = 'x';")],
+    ['two calls with a call that writes between them', hide + same('hide(e);')],
+    ['two calls with a variable', f('result', 'return e.matches(s) === e.matches(s);')],
+    ['two calls with a state', f('result', "return e.matches(':hover') === e.matches(':hover');")],
+    [
+      'that an invalid selector does not throw',
+      f('result', "try { e.matches('['); return true; } catch { return false; }"),
+    ],
+    ['that two selectors agree', f('result', "return e.matches('a') === e.matches('b');")],
+    [
+      'the answer from before a write',
+      f("result === e.matches('.x')", "const old = e.matches('.x'); e.id = s; return old;"),
+    ],
+  ])('does not prove %s', async (_, source) => {
+    const { verified, messages } = await run(source, false, 'ts');
+    expect(verified).not.toContain('f');
+    expect(messages).toEqual([expect.stringMatching(/^Postcondition failed/)]);
+  });
+  test('a contract cannot ask about a state', async () => {
+    const source = f("result === e.matches(':hover')", "return e.matches(':hover');");
+    expect(await run(source, false, 'ts')).toEqual({
+      verified: [],
+      messages: [expect.stringContaining('A contract can call matches only with')],
+    });
+  });
+});
+
+describe('getBoundingClientRect', () => {
+  const f = (claim: string, body: string, type = 'boolean') =>
+    `/** @ensures ${claim} */\nexport function f(e: HTMLElement): ${type} { ${body} }`;
+  const rect = 'const r = e.getBoundingClientRect();';
+  test.each([
+    ['the issue', f('result === 0 || result !== 0', 'return e.getBoundingClientRect().left;', 'number')],
+    ['a const after a write', f('result', `${rect} e.hidden = true; return Object.is(r.left, r.left);`)],
+  ])('proves %s', async (_, source) => {
+    expect(await run(source, false, 'ts')).toEqual({ verified: ['f'], messages: [] });
+  });
+  const again = 'Object.is(e.getBoundingClientRect().left, ';
+  test.each([
+    ['two calls', f('result', `return ${again}e.getBoundingClientRect().left);`), 'Postcondition failed'],
+    ['a const and a call', f('result', `${rect} return ${again}r.left);`), 'Postcondition failed'],
+    ['a width', f('result >= 0', 'return e.getBoundingClientRect().width;', 'number'), 'Postcondition failed'],
+    ['a value after a write', f('result', `${rect} const x = r.x; r.x = 5; return r.x === x;`), 'is read-only here'],
+    [
+      'a value after a call that writes',
+      `/** @ensures true */\nexport function set(r: DOMRect): void { r.x = 5; }
+      ${f('result', `${rect} const x = r.x; set(r); return r.x === x;`)}`,
+      'which the contract of r does not have',
+    ],
+  ])('does not prove %s', async (_, source, message) => {
+    const { verified, messages } = await run(source, false, 'ts');
+    expect(verified).not.toContain('f');
+    expect(messages.join()).toContain(message);
+  });
+});
+
+describe('an array of elements in a field', () => {
+  const f = (claim: string, body: string, type = 'boolean') =>
+    `/** @ensures ${claim} */
+    export function f(l: { items: Array<HTMLElement | null> }, n: number): ${type} { ${body} }`;
+  test('has a length', async () => {
+    expect(await run(f('result === (n >= l.items.length)', 'return n >= l.items.length;'), false, 'ts')).toEqual({
+      verified: ['f'],
+      messages: [],
+    });
+  });
+  test.each([
+    ['a length that is not zero', f('result', 'return l.items.length > 0;')],
+    ['an element', f('result', 'return l.items[0] === null;')],
+    [
+      'the length after a push',
+      f('result === old(l.items.length)', 'l.items.push(null); return l.items.length;', 'number'),
+    ],
+    [
+      'the length after a store',
+      f('result', 'const old = l.items.length; l.items[old] = null; return l.items.length === old;'),
+    ],
+  ])('does not prove %s', async (_, source) => {
+    expect((await run(source, false, 'ts')).verified).toEqual([]);
+  });
+});
+
+describe('a timer', () => {
+  test.each([false, true])('stops without a change of the program (isolated: %s)', async (isolated) => {
+    const f = (claim: string) =>
+      js([n], `ensures ${claim}`, 'clearTimeout(n); clearInterval(n); return n;', 'f', 'number');
+    expect(await run(f('Object.is(result, n)'), isolated)).toEqual({ verified: ['f'], messages: [] });
+    expect((await run(f('result === 0'), isolated)).verified).toEqual([]);
+  });
+  test('can be missing', async () => {
+    const source = `/** @ensures true */\nexport function f(id: number | undefined): void { clearTimeout(id); }`;
+    expect(await run(source, false, 'ts')).toEqual({ verified: ['f'], messages: [] });
+  });
+  test('stops before a write to its owner', async () => {
+    const stop = (value: number) => `/** @ensures timer.id === ${value} */
+      export function stop(timer: { id: number }): void { clearTimeout(timer.id); timer.id = -1; }`;
+    expect(await run(stop(-1), false, 'ts')).toEqual({ verified: ['stop'], messages: [] });
+    expect((await run(stop(0), false, 'ts')).verified).toEqual([]);
+  });
+  test.each([
+    ['an object', 'clearTimeout(timer as unknown as number);', ''],
+    ['a function of the file', 'clearTimeout(timer);', 'function clearTimeout(t: { id: number }): void { t.id = 7; }'],
+  ])('does not take %s', async (_, body, own) => {
+    const source = `${own}\n/** @ensures timer.id === old(timer.id) */
+      export function f(timer: { id: number }): void { ${body} }`;
+    expect((await run(source, false, 'ts')).verified).not.toContain('f');
+  });
+  test.each(["import { clearTimeout } from './timers.js';", 'const clearTimeout = make();'])(
+    'is not another function with its name in isolated mode: %s',
+    async (own) => {
+      const source = `${own}\n${js([n], 'ensures true', 'clearTimeout(n);')}`;
+      expect((await run(source, true)).verified).toEqual([]);
+    },
+  );
+});

@@ -3,7 +3,7 @@ import type { Arith, Bool, Context, Re, Seq } from 'z3-solver';
 import {
   anything,
   anyUnit,
-  coversSet,
+  matchFacts,
   parseMatch,
   parseRegex,
   regexTerm,
@@ -214,21 +214,23 @@ export function replacedLengths(z: Seq, seen = new Set<number>()): Bool[] {
   return facts;
 }
 
-/** What is known of `s` after each match of a regular expression, of which there is at least one, became `text`. */
-export function replacedMatches(s: Seq, result: Seq, text: string, literal: string): Bool[] {
+/**
+ * What is known of `s` after each match of a regular expression, of which there is at least one, or only the first one
+ * became `text`.
+ */
+export function replacedMatches(s: Seq, result: Seq, text: string, literal: string, global = true): Bool[] {
   const { ctx } = s;
-  const match = parseMatch(literal);
-  const [min, max] = [match.runs.reduce((n, run) => n + run.min, 0), match.runs.reduce((n, run) => n + run.max, 0)];
+  const { min, max, units } = matchFacts(literal);
   const facts: Bool[] = [];
   // Each match changes the length in the same direction, or not at all.
-  if (text.length <= min) facts.push(result.length().le(s.length().add(text.length - min)));
-  if (text.length >= max) facts.push(result.length().ge(s.length().add(text.length - max)));
-  if (coversSet(match)) {
+  if (!global || text.length <= min) facts.push(result.length().le(s.length().add(text.length - min)));
+  if (global ? text.length >= max : max < Infinity) facts.push(result.length().ge(s.length().add(text.length - max)));
+  if (global && !units.isEmpty) {
     // Each unit of the set was in a match, so the others and those of the text are left.
     const codes = Array.from({ length: text.length }, (_, i) => text.charCodeAt(i));
-    const units = match.pivot[0]!.negate().union(JS.createCharSet(codes, {}));
+    const left = units.negate().union(JS.createCharSet(codes, {}));
     facts.push(
-      ctx.InRe(result, regexTerm(ctx, { kind: 'repeat', body: { kind: 'units', units }, min: 0, max: Infinity })),
+      ctx.InRe(result, regexTerm(ctx, { kind: 'repeat', body: { kind: 'units', units: left }, min: 0, max: Infinity })),
     );
   }
   return facts;

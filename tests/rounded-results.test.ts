@@ -186,6 +186,49 @@ export function mix(a, b, t) {
 }`,
     ['result <= 1000.0000000000005', 'result <= 0.5'],
   ],
+  [
+    'a difference of rounded quotients is a whole number',
+    `/**
+ * @param {number} min
+ * @param {number} max
+ * @param {number} size
+ * @returns {number}
+ * @requires 1 <= size && size <= 100 && 0 <= min && min <= max && max <= 1000
+ * @ensures Number.isInteger(result)
+ */
+export function steps(min, max, size) {
+  return Math.ceil(max / size) - Math.floor(min / size);
+}`,
+    ['1 <= size', '0 <= size'],
+  ],
+  [
+    'a difference of halves keeps the order',
+    `/**
+ * @param {number} a
+ * @param {number} b
+ * @returns {number}
+ * @requires 0 <= b && b <= a && a <= 1000
+ * @ensures result >= 0
+ */
+export function halfDifference(a, b) {
+  return a / 2 - b / 2;
+}`,
+    ['result >= 0', 'result > 0'],
+  ],
+  [
+    'a sum of rounded values is whole and finite',
+    `/**
+ * @param {number} a
+ * @param {number} b
+ * @returns {number}
+ * @requires Math.abs(a) <= 1e6 && Math.abs(b) <= 1e6
+ * @ensures Number.isSafeInteger(result)
+ */
+export function total(a, b) {
+  return Math.floor(a / 3) + Math.trunc(b / 7) - Math.ceil(a);
+}`,
+    ['Math.trunc(b / 7)', 'b / 7'],
+  ],
 ];
 test.each(bounded)('%s, with and without --isolated', async (_, source, [from, to]) => {
   const file = join(directory, 'bounded.js');
@@ -273,9 +316,11 @@ test.each(inLoops)('%s', async (_, source, [from, to], message) => {
   expect(diagnostics[0]!.message).toMatch(message ?? /./);
 });
 
-test('an element stays the same when a calculated one is added behind it', async () => {
-  const file = join(directory, 'breaks.js');
-  const source = `/**
+test.each([true, false])(
+  'an element stays the same when a calculated one is added behind it, isolated: %s',
+  async (isolated) => {
+    const file = join(directory, 'breaks.js');
+    const source = `/**
  * @param {number} min
  * @param {number} max
  * @param {int} count
@@ -296,7 +341,6 @@ export function breaks(min, max, count) {
   }
   return all;
 }`;
-  for (const isolated of [true, false]) {
     let steps = 0;
     const onQuery = ({ message, resources }: QueryTiming) => {
       if (message.startsWith('Loop invariant not preserved')) steps += resources;
@@ -308,5 +352,6 @@ export function breaks(min, max, count) {
     const { verified, diagnostics } = await verify([file], { isolated });
     expect(verified).toEqual([]);
     expect(diagnostics[0]!.message).toMatch('Loop invariant not preserved');
-  }
-}, 120_000);
+  },
+  120_000,
+);

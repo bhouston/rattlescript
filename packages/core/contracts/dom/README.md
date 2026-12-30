@@ -62,6 +62,18 @@ A verified call must keep every modeled field unchanged. The pack leaves out met
 
 Code can still read a field that the pack leaves out if TypeScript declares it as a number, a string or a boolean, or as one of these or `null`. The proof knows only that type. Each read gives a value of its own and can throw, and a contract cannot name the field.
 
+### An element that can be null
+
+A parameter can have a type such as `HTMLElement | null`. Compare it with `null`, or test it as in `if (!element)`, before the function uses it. The function can then pass it to one that takes an `HTMLElement`. A parameter that can be `undefined` is unsupported.
+
+### Selectors
+
+`element.matches('button.primary, [data-open="true"]')` works in code and in a contract. With a literal text of names, classes, IDs and attributes the call cannot throw, and the answer stays the same until something changes the page. With `--isolated`, the method is unsupported. With any other selector, such as a variable or `':popover-open'`, only code can call the method. It can then throw, and each call gives an answer of its own.
+
+### The position of an element
+
+Code can read a field of `element.getBoundingClientRect()`, in place or through a `const`. Each call gives new values, which can be any number, so nothing relates two calls. The code cannot change the result or pass it to another function, and a contract cannot call the method. With `--isolated`, it is unsupported.
+
 ### Fields that code sets
 
 Code can set the drawing state of a canvas, such as `context.lineWidth = 2`, `context.fillStyle = 'red'` or `context.globalAlpha *= 0.5`, and a contract can name it, as in `@ensures context.lineWidth === 2`. A postcondition reads what the function leaves.

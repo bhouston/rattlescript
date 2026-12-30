@@ -38,7 +38,7 @@ import {
 } from './lower-await.js';
 import { newCollection } from './lower-collections.js';
 import { newDate } from './lower-dates.js';
-import { fieldPath, guardOf, input, objectPath, presence, setField } from './lower-objects.js';
+import { fieldPath, guardOf, input, measurement, objectPath, presence, setField } from './lower-objects.js';
 import { genericPattern, heldRecord } from './generic-fields.js';
 import { matchLocal } from './lower-matches.js';
 import { bindRecord, changedRecord, elementAssign, mergedLocal, ofRecord, recordLocal } from './lower-records.js';
@@ -170,6 +170,8 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (!d.initializer) return [unset(lowering, d, d.name, scope, ghost)];
     // A const can name a library object. Reads through it use the same inputs.
     if (!ghost && flags === ts.NodeFlags.Const) {
+      const rect = measurement(lowering, d.name, d.initializer, scope);
+      if (rect) return rect;
       const object = objectPath(lowering, d.initializer);
       const field = object || d.type || commentType(d) ? undefined : fieldPath(lowering, d.initializer);
       const path = object ?? (field && presence(lowering, d.initializer) && field.join('.'));

@@ -38,6 +38,7 @@ import {
   minusZero,
   reference,
   safe,
+  difference,
   slicePosition,
   stringIn,
   stringLiteral,
@@ -448,8 +449,13 @@ const readsLength = (e: Expr): boolean =>
 /** Whether a clause can say something about the length of a string. */
 const measures = (e: Expr): boolean => ['string', 'joined', 'call'].includes(e.kind) || children(e).some(measures);
 
-/** The number that a literal gives, as an integer or a float64. */
-const numberLiteral = (e: Expr) => (e.kind === 'literal' && typeof e.value === 'number' ? e.value : floatingLiteral(e));
+/** The number that a literal gives, as an integer or a float64. It can have a minus sign. */
+function numberLiteral(e: Expr): number | undefined {
+  if (e.kind === 'literal') return typeof e.value === 'number' ? e.value : undefined;
+  if (e.kind === 'convert') return numberLiteral(e.operand);
+  const value = e.kind === 'unary' && e.op === '-' ? numberLiteral(e.operand) : undefined;
+  return value === undefined ? undefined : -value;
+}
 
 /** Whether this is a sum, a difference or a product with a literal, which stays linear for the solver. */
 const isLinear = (e: Expr): e is Expr & { kind: 'binary' } =>
@@ -495,6 +501,27 @@ function reads(e: Expr): boolean {
 function signed(value: IntegerTerm) {
   return value.z.lt(0).or(minusZero(value));
 }
+/** A number as any number. */
+const floatOf = (term: Numeric): fp.FloatTerm =>
+  term.sort === 'float64' ? term : { ...fp.floating(fp.promote(term.z, term.negativeZero)), integer: term };
+/** Whether `Math.min`, or `Math.max`, can give `a` where `b` is another argument. */
+function precedes(min: boolean, a: Numeric, b: Numeric): Bool {
+  if (a.sort !== 'float64' || b.sort !== 'float64') {
+    const [x, y] = [a, b] as [IntegerTerm, IntegerTerm];
+    const zeros = x.z.eq(0).and(y.z.eq(0));
+    const signs = min ? minusZero(y).implies(minusZero(x)) : minusZero(x).implies(minusZero(y));
+    return (min ? x.z.le(y.z) : x.z.ge(y.z)).and(zeros.implies(signs));
+  }
+  const zeros = a.z.isZero().and(b.z.isZero());
+  const signs = min ? b.z.isNegative().implies(a.z.isNegative()) : a.z.isNegative().implies(b.z.isNegative());
+  const order = (min ? a.z.le(b.z) : a.z.ge(b.z)).and(zeros.implies(signs));
+  return fp.classify('isNaN', a).or(fp.classify('isNaN', b).not().and(order));
+}
+/** The same value, where NaN is one and -0 and 0 are two. */
+const identical = (a: Numeric, b: Numeric): Bool =>
+  a.sort === 'float64' || b.sort === 'float64'
+    ? (a.z as FP).eq(b.z as FP)
+    : a.z.eq(b.z).and(minusZero(a).eq(minusZero(b)));
 /** The value of the term of a literal, which can have a minus sign. */
 function literalInteger(z: Arith): number | undefined {
   if (z.ctx.isIntVal(z)) return Number(z.value());
@@ -2755,6 +2782,41 @@ class Execution {
     return parts;
   }
 
+  /**
+   * `Math.min` or `Math.max` of the fixed arguments and all elements of an array of any length. The result is one of
+   * them, and none comes before it. It is NaN if one of them is, and -0 is less than 0. All these facts hold for every
+   * array, so they need no path.
+   */
+  private extreme(min: boolean, array: ArrayValue, fixed: Term[], loc: Location): Term {
+    const { ctx } = this;
+    const float = array.sort === 'float64' || fixed[0]?.sort === 'float64';
+    const item = (i: Arith) => {
+      const term = array.read(i);
+      if (term.sort !== 'number' && term.sort !== 'float64') throw new Unsupported(loc, 'Expected numeric elements');
+      return float ? floatOf(term) : term;
+    };
+    const infinite = fp.floating(ctx.Float.val(min ? Infinity : -Infinity, ctx.Float.sort64()));
+    // The extreme of no integers is infinite, so it stays apart from them.
+    const others = float && !fixed.length ? [infinite] : (fixed as Numeric[]);
+    const id = this.fresh++;
+    const result = this.symbol(float ? 'float64' : 'number', 'extreme' + id) as Numeric;
+    const at = ctx.Int.const('extremeAt' + id);
+    const index = ctx.Int.const('bound' + this.fresh++);
+    const within = (i: Arith) => i.ge(0).and(i.lt(array.length));
+    const holds = (i: Arith) => within(i).implies(precedes(min, result, item(i)));
+    const facts = ctx.And(
+      ...others.map((other) => precedes(min, result, other)),
+      ctx.ForAll([index], holds(index)),
+      ...Array.from({ length: 9 }, (_, i) => holds(ctx.Int.val(i))),
+      ctx.Or(...others.map((other) => identical(result, other)), within(at).and(identical(result, item(at)))),
+    );
+    const some = array.length.gt(0);
+    this.queries.push({ assume: others.length ? facts : some.implies(facts) });
+    if (others.length) return result;
+    const value = select<Term>(ctx, some, floatOf(result), infinite, loc) as fp.FloatTerm;
+    return { ...value, partly: true, guardedSum: { guard: some, z: result.z as Arith } };
+  }
+
   private filter(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool): ArrayValue {
     const { body, ...visit } = this.callback(e, env, path);
     const test = predicate(body, e.body.loc);
@@ -3677,6 +3739,12 @@ class Execution {
     }
     if ((a.sort !== 'number' && a.sort !== 'float64') || (b.sort !== 'number' && b.sort !== 'float64'))
       throw new Unsupported(e.loc, 'Bitwise operators require numbers');
+    // ToInt32 cuts off the fraction, and gives 0 for a division by zero.
+    if (a.sort === 'float64' && a.quotient) {
+      const { dividend, divisor } = a.quotient;
+      const { z } = integerQuotient(this.ctx, 'trunc', dividend, divisor);
+      return this.bitwise(e, { sort: 'number', z: this.ctx.If(divisor.z.eq(0), 0, z) }, b, path);
+    }
     const literal = e.right.kind === 'literal' && !e.right.floating ? Number(e.right.value) : NaN;
     // `x & -(2 ** k)` clears the lowest k bits.
     const mask = e.op === '&' && b.sort === 'number' ? literalInteger(b.z) : undefined;
@@ -4377,6 +4445,11 @@ class Execution {
               this.relaxFacts.push(path.and(a.z.isZero()).and(nonzero).implies(q.isZero()));
             }
           }
+          const order = result && e.op === '-' && !this.quantifierDepth ? fp.quotientOrder(result.z) : [];
+          if (result && order.length) {
+            this.relaxed.push([result.z, this.ctx.Float.const('#order' + result.z.id(), this.ctx.Float.sort64())]);
+            this.relaxFacts.push(...order);
+          }
           if (result && e.op === '/' && a.integer && b.integer) {
             // The largest finite quotient of two safe integers has magnitude
             // at most MAX_SAFE_INTEGER. A zero divisor is the only exception.
@@ -4399,14 +4472,16 @@ class Execution {
           }
           if (result)
             result.word = arithmeticWord(e.op, a, b, result.z, this.quantifierDepth ? undefined : this.relaxed);
-          const [x, y] = [leftPart ?? a.sum, rightPart ?? b.sum];
+          // A scaled integer is a binary64 value too, so one sum of two such values rounds only once.
+          const [first, second] = [leftPart ?? fp.scaledPart(a), rightPart ?? fp.scaledPart(b)];
+          const [x, y] = [first ?? a.sum, second ?? b.sum];
           if (result && this.wholeMeasure && (e.op === '+' || e.op === '-')) {
             const [left, right] = [leftPart, rightPart].map((part) => part && { z: part.z, limit: 2 ** 53 });
             result.rounded = fp.roundSum(e.op, left ?? a.rounded, right ?? b.rounded);
           }
           if (result && x && y && (e.op === '+' || e.op === '-')) {
             const nonnegative = e.op === '+' && x.nonnegative && y.nonnegative;
-            if (nonnegative || (leftPart && rightPart))
+            if (nonnegative || (first && second))
               result.sum = { z: e.op === '+' ? x.z.add(y.z) : x.z.sub(y.z), nonnegative };
           }
           if (result && (e.op === '+' || e.op === '-') && !!leftPart !== !!rightPart) {
@@ -4423,8 +4498,16 @@ class Execution {
               if (partly) result.partly = true;
             }
           }
-          if (result)
-            return { ...result, ...quotient, scaledUnit: fp.scaleUnit(e.op, a, b), bits: fp.resultBits(e.op, a, b) };
+          if (result) {
+            const integral = ['+', '-', '*'].includes(e.op) && fp.isIntegral(a) && fp.isIntegral(b);
+            return {
+              ...result,
+              ...quotient,
+              scaledUnit: fp.scaleUnit(e.op, a, b),
+              bits: fp.resultBits(e.op, a, b),
+              integral,
+            };
+          }
           throw new Unsupported(loc, 'Unsupported floating-point operation ' + e.op);
         }
         if (a.sort === 'object' && b.sort === 'object' && this.heap) {
@@ -4618,6 +4701,13 @@ class Execution {
               this.integerTests.add(value.z.id());
             if (e.method === 'isSafeInteger') this.checkedIntegers.add(value.z.id());
             const test = fp.classify(e.method, value);
+            // Whether a sum of rounded values is whole depends only on its size. Only a proof uses this.
+            if (value.integral && !value.bits && !this.quantifierDepth && /^is(Safe)?Integer$/.test(e.method)) {
+              const { relaxed, facts, size } = fp.sizeFacts(value.z);
+              const most = e.method === 'isInteger' ? Number.MAX_VALUE : Number.MAX_SAFE_INTEGER;
+              if (size) this.relaxed.push([test, size.abs().le(most)], ...relaxed);
+              this.relaxFacts.push(...facts);
+            }
             if (e.method === 'isInteger' || e.method === 'isSafeInteger')
               this.loopLimits.whole(e.method, value.z, test);
             return bool(test);
@@ -4681,25 +4771,14 @@ class Execution {
         }
         if (e.spread) {
           const array = this.arrayValue(e.spread, env, path);
-          const remaining = 9 - terms.length;
-          this.queries.push({
-            loc: e.spread.loc,
-            message: 'Math.max spread requires at most 9 arguments in total. Bound the array length or use a loop',
-            formula: path.and(array.length.gt(remaining)),
-          });
-          // Repeating the first input has no effect, even for NaN and signed zeros.
-          // Guard every symbolic slot with the length and reuse the ordinary max fold.
-          const seed = terms[0]!;
-          for (let i = 0; i < remaining; ++i) {
-            const item = array.read(this.ctx.Int.val(i));
-            if (item.sort !== 'number' && item.sort !== 'float64')
-              throw new Unsupported(loc, 'Expected numeric elements');
-            const value =
-              seed.sort === 'float64' && item.sort === 'number'
-                ? fp.floating(fp.promote(item.z, item.negativeZero))
-                : item;
-            terms.push(select<Term>(this.ctx, array.length.gt(i), value, seed, loc));
-          }
+          const size = difference(array.length, this.ctx.Int.val(0), new Map());
+          if (size === undefined || size > 32) return this.extreme(e.method === 'min', array, terms, loc);
+          for (let i = 0; i < Number(size); i++) terms.push(array.read(this.ctx.Int.val(i)) as Term);
+          const best = e.method === 'min' ? Infinity : -Infinity;
+          if (!terms.length) return fp.floating(this.ctx.Float.val(best, this.ctx.Float.sort64()));
+          // Without a fixed argument, the result can be infinite, so its sort is that of any number.
+          const float = !e.args.length || terms[0]!.sort === 'float64';
+          if (float) terms.forEach((term, i) => (terms[i] = floatOf(term as Numeric)));
         }
         if (terms[0]?.sort === 'float64') {
           const args = terms.map((term) => {
@@ -4751,6 +4830,7 @@ class Execution {
           const result: fp.FloatTerm = {
             ...fp.floating(value),
             scaledUnit: fp.roundUnit(e.method as 'floor' | 'ceil' | 'trunc' | 'round' | 'sign', terms[0]),
+            integral: true,
           };
           if (e.method === 'floor') result.floorOf = args[0];
           if (e.method === 'round') result.roundedFrom = args[0];
@@ -6702,7 +6782,7 @@ class Execution {
     });
     const rounding: string[] = [];
     const lengths = new Map<string, Arith>();
-    const args = fn.params.map(({ name, sort, range, class: type, set, nullable }, i): AnyTerm | Coll => {
+    const args = fn.params.map(({ name, sort, range, class: type, set, typed, nullable }, i): AnyTerm | Coll => {
       const symbol = 'p' + i;
       if (isMixed(sort)) {
         const { term, domain } = this.arbitrary(sort, symbol, true);
@@ -6762,7 +6842,7 @@ class Execution {
         };
         this.arrays.set(name, array);
         this.inputs.set(array, name);
-        path = path.and(length.ge(0)).and(length.le(set ? Number.MAX_SAFE_INTEGER : 0xffffffff));
+        path = path.and(length.ge(0)).and(length.le(set || typed ? Number.MAX_SAFE_INTEGER : 0xffffffff));
         return { sort: 'number', z: length };
       }
       const term = this.symbol(sort, symbol);
@@ -7030,6 +7110,7 @@ function escaping(body: Stmt[]): Stmt[] {
 const intrinsicCanThrow = (e: Expr): boolean =>
   // JavaScript engines may throw RangeError for a long argument list, even for a valid array.
   (e.kind === 'join' && !!e.spreadArgs) ||
+  (e.kind === 'math' && !!e.spread && e.spread.kind !== 'elements') ||
   (e.kind === 'string' && (e.method === 'encodeURIComponent' || e.method === 'decodeURIComponent')) ||
   (e.kind === 'iterate' && e.method === 'flatMap' && e.body.kind === 'parts');
 
