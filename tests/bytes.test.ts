@@ -346,6 +346,148 @@ test.each([
   expect(messages).not.toEqual([]);
 });
 
+test.each([
+  [
+    'every on a new array',
+    `/** @requires Number.isSafeInteger(size) && 0 <= size && size <= 1000
+ * @ensures result.every((x) => x === 0) */
+export function f(size: number): Uint8Array { return new Uint8Array(size); }`,
+    ['x === 0', 'x === 1'],
+  ],
+  [
+    'forall in a loop',
+    `import { forall, invariant } from '@verifyscript/core';
+/** @ensures b.every((x) => x === 7) */
+export function f(b: Uint8Array): void {
+  for (let i = 0; i < b.length; i++) {
+    invariant(0 <= i && i <= b.length);
+    invariant(forall(0, i, (k) => b[k] === 7));
+    b[i] = 7;
+  }
+}`,
+    ['b[i] = 7', 'b[i] = i < 3 ? 7 : 6'],
+  ],
+  [
+    'the elements that a write leaves',
+    `/** @requires b.length > 2
+ * @ensures b.every((x, i) => i === 2 || x === old(b[i])) */
+export function f(b: Uint8Array): void { b[2] = 5; }`,
+    ['i === 2', 'i === 1'],
+  ],
+  [
+    'some in the code',
+    `/** @requires b.length > 0
+ * @ensures result */
+export function f(b: Uint8Array): boolean { b[0] = 5; return b.some((x) => x === 5); }`,
+    ['x === 5', 'x === 4'],
+  ],
+  [
+    'a test before a write',
+    `/** @requires b.length > 0
+ * @ensures result === old(b.every((x) => x > 3)) */
+export function f(b: Uint8Array): boolean { const r = b.every((x) => x > 3); b[0] = 5; return r; }`,
+    ['return r', 'return b.every((x) => x > 3)'],
+  ],
+  [
+    'an array that can share the memory',
+    `/** @requires a.length > 0 && b.length > 0 && a.every((x) => x === 1)
+ * @ensures a.every((x) => x === 1) */
+export function f(a: Uint8Array, b: Uint8Array): void { b[0] = 1; }`,
+    ['b[0] = 1', 'b[0] = 2'],
+  ],
+  [
+    'an array of another kind',
+    `/** @requires d.length > 1 && d.every((x) => x > 0)
+ * @ensures d.every((x) => x > 0) */
+export function f(d: Float64Array): void { d[1] = 0.5; }`,
+    ['d[1] = 0.5', 'd[1] = NaN'],
+  ],
+  [
+    'a swap by a pattern',
+    `/** @requires b.length > 1
+ * @ensures b.every((x, i) => x === old(b[i === 0 ? 1 : i === 1 ? 0 : i])) */
+export function f(b: Uint8Array): void { [b[0], b[1]] = [b[1]!, b[0]!]; }`,
+    ['[b[1]!, b[0]!]', '[b[1]!, b[1]!]'],
+  ],
+  [
+    'a swap that a test follows',
+    `/** @requires b.length === 2
+ * @ensures result === old(b[1] === 5) */
+export function f(b: Uint8Array): boolean { [b[0], b[1]] = [b[1]!, 0]; return b.some((x) => x === 5); }`,
+    ['old(b[1] === 5)', 'old(b[0] === 5)'],
+  ],
+  [
+    'a write through a second name',
+    `/** @requires b.length > 0 && b.every((x) => x === 1)
+ * @ensures b.every((x) => x === 1) */
+export function f(b: Uint8Array): void { const c = b; c[0] = 1; }`,
+    ['c[0] = 1', 'c[0] = 2'],
+  ],
+  [
+    'a test through a second name',
+    `/** @requires b.length > 0
+ * @ensures result */
+export function f(b: Uint8Array): boolean { const c = b; b[0] = 5; return c.some((x) => x === 5); }`,
+    ['x === 5', 'x === 4'],
+  ],
+  [
+    'a write in one arm',
+    `/** @requires b.length > 0 && b.every((x) => x === 1)
+ * @ensures b.every((x) => x === 1 || t) */
+export function f(b: Uint8Array, t: boolean): void { if (t) b[0] = 2; else b[0] = 1; }`,
+    ['else b[0] = 1', 'else b[0] = 3'],
+  ],
+  [
+    'a write that an early return skips',
+    `/** @ensures !t || b.every((x, i) => x === old(b[i])) */
+export function f(b: Uint8Array, t: boolean): void {
+  if (t) return;
+  if (b.length > 0) b[0] = 9;
+}`,
+    ['if (t) return', 'if (!t) return'],
+  ],
+  [
+    'some with a write in a loop',
+    `/** @requires b.length > 3
+ * @ensures b.some((x) => x === 9) */
+export function f(b: Uint8Array): void { for (let i = 0; i < 3; i++) b[i] = 1; b[3] = 9; }`,
+    ['b[3] = 9', 'b[2] = 9; b[2] = 1'],
+  ],
+])('a claim about all elements of a typed array that changes: %s', async (_, text, [from, to]) => {
+  expect(await checkPlain(text)).toEqual({ verified: ['f'], messages: [] });
+  expect(text).toContain(from);
+  const wrong = await checkPlain(text.replace(from!, to!));
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.messages.join()).toMatch(/Postcondition failed|Loop invariant not preserved/);
+});
+
+test.each([
+  ['a write', 'b[0] = 7;', 'b[0] = 8;'],
+  ['a swap', '[b[0], b[1]] = [b[1]!, b[0]!];', '[b[0], b[1]] = [b[1]!, 8];'],
+])('a claim about all elements sees what a callee does: %s', async (_, right, wrong) => {
+  const program = (body: string) => `/** @requires b.length > 1 */
+export function change(b: Uint8Array): void { ${body} }
+/** @requires b.length > 1 && b.every((x) => x === 7)
+ * @ensures b.every((x) => x === 7) */
+export function f(b: Uint8Array): void { change(b); }
+/** @requires b.length > 1 && b.every((x) => x === 7)
+ * @ensures result */
+export function g(b: Uint8Array): boolean { change(b); return b.every((x) => x === 7); }`;
+  expect(await checkPlain(program(right))).toEqual({ verified: ['change', 'f', 'g'], messages: [] });
+  expect((await checkPlain(program(wrong))).verified).toEqual(['change']);
+});
+
+test('a callback that writes to a typed array is refused', async () => {
+  const { verified, messages } = await checkPlain(`/** @requires b.length > 0 && b.every((x) => x === 7)
+ * @ensures b.every((x) => x === 7) */
+export function f(b: Uint8Array, xs: readonly number[]): void { xs.forEach((x) => { b[0] = x; }); }
+/** @requires b.length > 0
+ * @ensures b.every((x) => x === old(b[0])) */
+export function g(b: Uint8Array): boolean { return b.every((x) => { b[0] = 1; return x > 0; }); }`);
+  expect(verified).toEqual([]);
+  expect(messages.length).toBeGreaterThan(1);
+});
+
 test('a function that writes to a typed array calls one with a quantifier over typed arrays', async () => {
   const program = (claim: string, more = '') => `
 /** @ensures result === (a.length === b.length && forall(0, a.length, (i) => a[i] === b[i])) */

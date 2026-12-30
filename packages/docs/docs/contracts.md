@@ -418,7 +418,7 @@ A proof that depends on a disabled schema receives a diagnostic. Enabling a read
 
 ## Zod schemas
 
-VerifyScript reads the rules of a [Zod](https://zod.dev) schema from its source, so the rules need no second copy in a contract.
+VerifyScript reads the rules of a [Zod](https://zod.dev) schema from its source, so the rules need no second copy in a contract. VerifyScript rejects [transforms and other methods that change the value](#what-is-rejected).
 
 ```ts
 import { z } from 'zod';

@@ -29,6 +29,21 @@ export function countPositive(amounts) {
 
 VerifyScript also guesses invariants from the function contract and keeps only the guesses it can prove. When a proof still fails, the diagnostic names the loop to annotate. [Loop proofs](vts/loops.md#infer-invariants-for-sums-counts-maxima-and-searches) lists what it guesses.
 
+## Sum an array in order
+
+VerifyScript infers that after `i` iterations, `sum` equals the result of adding the first `i` elements from left to right. This lets you compare the loop with `reduce` without writing an invariant.
+
+```ts
+/** @ensures Object.is(result, xs.reduce((sum, x) => sum + x, 0)) */
+export function total(xs: readonly number[]): number {
+  let sum = 0;
+  for (let i = 0; i < xs.length; i++) sum += xs[i];
+  return sum;
+}
+```
+
+The order matters for floating-point numbers. With `[1e20, -1e20, 1]`, the forward sum is 1 and the reverse sum is 0. `Object.is` also handles a sum of `NaN`.
+
 ## Binary search
 
 The checker can infer that the search interval stays inside the array. Here the postcondition allows either a valid index or the sentinel `-1`. It does not guarantee that the search finds every matching element.

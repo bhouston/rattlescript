@@ -1063,6 +1063,17 @@ class Execution {
       const equal = (a.z as Bool).eq(b.z as Bool);
       return a.sort === 'number' && b.sort === 'number' ? equal.and(minusZero(a).eq(minusZero(b))) : equal;
     };
+    const domain = (field: HeapField, value: Term | UnknownTerm) => {
+      const facts: Bool[] = [];
+      if (value.sort === 'number') {
+        facts.push(safe(value.z));
+        if (field.arrayLength) facts.push(minusZero(value).not());
+      }
+      const loc = { file: '', line: 0, column: 0 };
+      const type = field.refinement && numericRefinement(field.refinement, 'value', loc, false, field.sort);
+      if (type) facts.push(predicate(this.expr(type, new Map([['value', value]]), this.ctx.Bool.val(true)), loc));
+      return facts.length ? this.ctx.And(...facts) : undefined;
+    };
     return new Heap(
       {
         ctx: this.ctx,
@@ -1091,18 +1102,25 @@ class Execution {
             .and(a.null.or(a.undefined).or(same(a.value, b.value)));
         },
         select: (test, yes, no) => select<FieldValue>(this.ctx, test, yes, no, { file: '', line: 0, column: 0 }),
-        assume: (assume) => this.queries.push({ assume }),
-        domain: (field, value) => {
-          const facts: Bool[] = [];
-          if (value.sort === 'number') {
-            facts.push(safe(value.z));
-            if (field.arrayLength) facts.push(minusZero(value).not());
-          }
-          const loc = { file: '', line: 0, column: 0 };
-          const type = field.refinement && numericRefinement(field.refinement, 'value', loc, false, field.sort);
-          if (type) facts.push(predicate(this.expr(type, new Map([['value', value]]), this.ctx.Bool.val(true)), loc));
-          return facts.length ? this.ctx.And(...facts) : undefined;
+        assume: (assume) => {
+          // Not about the state. In a quantifier or a callback, only a fact without its variables can stay.
+          const ground = this.quantifierDepth > 0 && !/\b(?:bound|acc\d)/.test(assume.sexpr());
+          this.queries.push({ assume, ...(ground && { total: true }) });
         },
+        bound: () => this.quantifierDepth > 0,
+        elements: (field) => {
+          const sort = arrayOf(field.sort as Scalar);
+          const cells = freshCells(this.ctx, sort, 'heap' + this.fresh++, this.ctx.Int.val(0));
+          const { read } = view(this.ctx, cells);
+          return (address) => {
+            const raw = read(address) as Term;
+            if (raw.sort !== 'number') return raw;
+            // An element of a typed array of integers is never -0.
+            const value: Term = { sort: 'number', z: raw.z };
+            return { sort: 'number', z: this.ctx.If(domain(field, value)!, raw.z, this.ctx.Int.val(0)) };
+          };
+        },
+        domain,
         entered: (object, { class: type, nullable }, since) => {
           if (!type) return;
           const live = { object, type, nullable, since };
