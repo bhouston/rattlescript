@@ -51,3 +51,5 @@ pnpm verify
 ## Limits to further coverage
 
 The conversion and validation contracts leave the termination of the tick loop open. Chart labels depend on exponential and precision formatting ([#1419](https://github.com/bhouston/verifyscript/issues/1419)).
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 8 of the 21 contracts allow only one result for each permitted input, and 1 of these repeats the body of the function. Another 7 allow more than one result for some input. The review gives no answer for the other 6.

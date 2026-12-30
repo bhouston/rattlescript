@@ -57,6 +57,8 @@ An optional accessor can be `undefined`, while a [pure callback](../supported/fu
 
 The [comparison script](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/verifyscript-equivalence.mjs) checked 32,425 results against the unmodified source, using arrays, typed arrays, sets, accessor callbacks, missing values and numeric edge cases.
 
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 11 of the 23 contracts allow only one result for each permitted input, and 3 of these repeat the body of the function. Another 8 allow more than one result for some input. The review gives no answer for the other 4.
+
 ## Run it yourself
 
 From the [study branch](https://github.com/bhouston/d3-array/tree/verifyscript-contracts), run the verifier and the separate [median reproduction](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/verifyscript-repro.mjs).

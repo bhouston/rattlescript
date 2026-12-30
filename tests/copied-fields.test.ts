@@ -271,6 +271,9 @@ export class P {
     ['another name', 'this.options = assign({}, this.options, x);', undefined, 'const { assign } = Object;'],
     ['a union', 'const q: U = { k: 1, size: 1, ...x }; if (q.k === 1) this.n = q.size;'],
     ['Object.freeze', 'this.options = Object.freeze({ ...this.options, ...x });'],
+    ['Object.assign', 'this.options = Object.assign({}, this.options, { size: 1 }, x);'],
+    ['Object.assign with a spread', 'this.options = Object.assign({}, this.options, x, { size: 1, ...x });'],
+    ['Object.assign of an object', 'this.options = Object.assign(this.options, x, { note: 1 });'],
     ['a generic function', 'this.options = id({ ...this.options, ...x });', undefined, 'const id = <T>(t: T): T => t;'],
     ['a default of a parameter', 'this.options = o;'],
     ['a Record', store, 'Record<string, number | undefined>'],
@@ -462,4 +465,27 @@ export class P {
     );
     expect((await verify([file])).verified).toEqual(['P.claim']);
   });
+});
+
+// The parameters of `function(number): void` have no name.
+test.each([
+  ['function(number): void', 'f(this.size);'],
+  ['function(...number): void', 'f(this.size, this.size);'],
+  ['function({ size: number }): void', 'f({ ...this });'],
+  ['function(new:Object, number)', 'new f(this.size);'],
+  ['function(this:Object, number): void', 'f.call(this, this.size);'],
+])('a method can call a function of the type %s', async (type, call) => {
+  const program = (claim: string) => `export class A {
+  constructor() {
+    /** @type {number} */
+    this.size = 1;
+  }
+  /** @param {${type}} f */
+  each(f) { ${call} }
+  /** @returns {number}
+   * @ensures Object.is(result, ${claim}) */
+  get() { return this.size; }
+}`;
+  expect(await check(program('this.size'))).toMatchObject({ verified: ['A.get'], diagnostics: [] });
+  expect((await check(program('this.size + 1'))).verified).toEqual([]);
 });

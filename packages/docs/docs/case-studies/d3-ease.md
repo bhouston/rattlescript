@@ -45,6 +45,8 @@ We inspected 44 original functions, including 24 nested functions and callbacks.
 
 A separate attempt to bound `quadOut` over the whole interval reached the solver's resource limit. So did the range proof for `sinInOut` and finiteness checks for the elastic family's sine arguments. The checked contracts assume normalized numeric inputs and leave monotonicity open. The [comparison script](https://github.com/bhouston/d3-ease/blob/verifyscript-contracts/verifyscript-equivalence.mjs) matched 207,858 results against the original source, including customized curves, boundary values and randomized times.
 
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 1 of the 25 contracts allows only one result for each permitted input, by repeating the body of the function. Another 24 allow more than one result for some input.
+
 ## Run it yourself
 
 From the [study branch](https://github.com/bhouston/d3-ease/tree/verifyscript-contracts), run the contract check and the separate runtime check.
