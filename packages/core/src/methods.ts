@@ -53,6 +53,7 @@ import {
   type TypedPlace,
 } from './field-types.js';
 import { contains, varProblem } from './var-scope.js';
+import { mathConstant } from './numeric-limits.js';
 import { bindingOf, bindingsOf, isGlobal, isVoidZero, namesOf } from './scopes.js';
 import {
   extensionOf,
@@ -3271,7 +3272,8 @@ function around(node: ts.Node) {
 function numericExpression(node: ts.Expression | undefined): string {
   if (!node) throw new Error('Expected a closed numeric import');
   if (ts.isNumericLiteral(node)) return node.getText();
-  if (ts.isPropertyAccessExpression(node) && node.getText() === 'Math.PI') return String(Math.PI);
+  const constant = mathConstant(node);
+  if (constant !== undefined) return String(constant);
   if (ts.isParenthesizedExpression(node)) return numericExpression(node.expression);
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken)
     return '(-' + numericExpression(node.operand) + ')';

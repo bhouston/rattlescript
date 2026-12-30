@@ -68,7 +68,7 @@ Isolated methods can reference named constants from relative JavaScript imports.
 
 - A method with field permissions must write `this.mask = this.mask | bit` instead of `this.mask |= bit`.
 - Signed results and unsigned results differ when bit 31 is set.
-- An imported constant must be a closed expression over numeric literals, `Math.PI`, parentheses and basic arithmetic.
+- An imported constant must be a closed expression over numeric literals, constants of `Math` such as `Math.PI`, parentheses and basic arithmetic.
 
 ## Verify fixed-size Float64Array operations
 

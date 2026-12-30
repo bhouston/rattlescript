@@ -149,6 +149,7 @@ import {
 import { matchRead, matchReads } from './lower-matches.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
+import { mathConstant } from './numeric-limits.js';
 import { isGlobal, namesOf } from './scopes.js';
 import {
   returnedCollection,
@@ -940,17 +941,12 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (string) return string;
   const converted = conversion(lowering, node, scope, mode);
   if (converted) return converted;
-  if (
-    float64 &&
-    ts.isPropertyAccessExpression(node) &&
-    !node.questionDotToken &&
-    ts.isIdentifier(node.expression) &&
-    node.expression.text === 'Math' &&
-    node.name.text === 'PI'
-  ) {
-    if (!builtIn(checker.getSymbolAtLocation(node.expression)?.valueDeclaration))
+  const constant = mathConstant(node);
+  if (constant !== undefined) {
+    if (!builtIn(checker.getSymbolAtLocation((node as ts.PropertyAccessExpression).expression)?.valueDeclaration))
       fail(node, 'Expected the global Math object');
-    return { sort: 'float64', expr: { loc, kind: 'literal', floating: true, value: Math.PI } };
+    if (!float64) fail(node, `${node.getText()} requires float64 mode`);
+    return { sort: 'float64', expr: { loc, kind: 'literal', floating: true, value: constant } };
   }
   const ofParameter = genericField(lowering, node, scope, mode);
   if (ofParameter) return narrowed(lowering, node, ofParameter, mode);
