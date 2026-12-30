@@ -8,7 +8,7 @@ import { unnamed } from './record-results.js';
 import { compoundOperator } from './scalar.js';
 import { proofOnly } from './syntax.js';
 import type { Scope } from './loop-inference.js';
-import { isArray, isCollection, type Stmt } from '@verifyscript/ir';
+import { isArray, isCollection, type Expr, type Stmt } from '@verifyscript/ir';
 import { fail, location } from './unsupported.js';
 import { isCaptured } from './var-scope.js';
 
@@ -162,7 +162,7 @@ function arithmeticUpdates(lowering: Lowering, root: ts.Expression, scope: Scope
   while (ts.isParenthesizedExpression(condition)) condition = condition.expression;
   const loc = location(condition);
   const name = lowering.freshCallbackBinding();
-  const test: import('@verifyscript/ir').Expr = { kind: 'var', name, loc };
+  const test: Expr = { kind: 'var', name, loc };
   // Only simple comparisons can be replaced by a saved boolean (no short circuit).
   if (!ts.isBinaryExpression(condition) || !/^(?:[<>]=?|===|!==)$/.test(condition.operatorToken.getText()))
     return fail(condition, 'Use a comparison before a conditional update');
