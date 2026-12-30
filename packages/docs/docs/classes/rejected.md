@@ -160,7 +160,7 @@ export class Shape {
 }
 ```
 
-A spread adds nothing if the value is `undefined`. The other properties of the object have to give each field that the declared result requires, with no other spread after them, and the constructor has to store the result directly in a field. The helper can also test the value or replace it, as in `object.options ?? { size: 1 }`.
+A spread adds nothing if the value is `undefined`. The other properties of the object have to give each field that the declared result requires, with no other spread and no calculated key after them. The type of the value has to give each of these fields too, or leave it out, but not make it optional. The constructor has to store the result directly in a field. The helper can also test the value or replace it, as in `object.options ?? { size: 1 }`.
 
 A method can also read a field that the constructor leaves without a value:
 

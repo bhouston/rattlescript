@@ -2319,6 +2319,46 @@ export class Base {
     }
   });
 
+  test.each([
+    [
+      'a calculated key',
+      `const k = String('size');
+/** @param {{ options?: { size: number } }} o @returns {{ size: number }} */
+function pick(o) { return { size: 1, ...o.options, [k]: undefined }; }`,
+      '{ size: number }',
+      '',
+    ],
+    [
+      'an optional field of the value',
+      `/** @param {{ options?: { size?: number } }} o @returns {{ size: number }} */
+function pick(o) { return { size: 1, ...o.options }; }`,
+      '{ size?: number }',
+      'if (y) this.options = { size: undefined };',
+    ],
+    [
+      'an index signature of the value',
+      `/** @param {{ options?: Record<string, number | undefined> }} o @returns {{ size: number }} */
+function pick(o) { return { size: 1, ...o.options }; }`,
+      'Record<string, number | undefined>',
+      'if (y) this.options = { size: undefined };',
+    ],
+  ])('stops the class if %s can replace a property', async (_, helper, type, before) => {
+    const source = `${helper}
+export class Base {
+  constructor(/** @type {boolean} */ y) {
+    ${before}
+    /** @type {{ size: number }} */
+    this.all = pick(this);
+    /** @type {${type}} */
+    this.options = { size: 2 };
+  }
+  /** @returns {boolean} @ensures result === true */
+  bad() { return typeof this.all.size === 'number'; }
+}`;
+    expect(new (await load(source)).Base(true).bad()).toBe(false);
+    for (const isolated of [false, true]) expect(await methods(source, { isolated })).toEqual([]);
+  });
+
   test('reads the types strictly in a project without strict null checks', async () => {
     const folder = join(directory, String(++count));
     mkdirSync(folder);

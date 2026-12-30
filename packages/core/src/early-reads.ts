@@ -1019,7 +1019,7 @@ function walk(
     const parts = to?.isIntersection() ? to.types : [to];
     if (!to || !parts.every((part) => part && part.flags & ts.TypeFlags.Object)) return false;
     /** The fields that have a value. Another spread can replace each one before it, also with undefined. */
-    let given = new Set<string | undefined>();
+    let given = new Set<string>();
     for (const p of spread.parent.properties) {
       if (p === spread) continue;
       if (ts.isSpreadAssignment(p)) {
@@ -1028,10 +1028,26 @@ function walk(
         given = new Set(kept.filter((f) => !nilOf(checker.getTypeOfSymbol(f)).undefined).map((f) => f.name));
       } else if (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) {
         const value = checker.getTypeAtLocation(ts.isPropertyAssignment(p) ? p.initializer : p.name);
-        if (!nilOf(value).undefined) given.add(memberKey(p.name));
+        const name = memberKey(p.name);
+        // A calculated key can replace any property.
+        if (name === undefined) return false;
+        if (!nilOf(value).undefined) given.add(name);
       } else return false;
     }
-    return checker.getPropertiesOfType(to).every((f) => f.flags & ts.SymbolFlags.Optional || given.has(f.name));
+    // The field can have a value on another path. TypeScript accepts one such as `{ size: undefined }` for `{ size?: number }`.
+    const canClear = (value: ts.Type, name: string) => {
+      const field = checker.getPropertyOfType(value, name);
+      return !!field && nilOf(checker.getTypeOfSymbol(field)).undefined;
+    };
+    const values = type.types.filter(({ flags }) => !(flags & ts.TypeFlags.Undefined));
+    if (!values.every((value) => value.flags & ts.TypeFlags.Object && !checker.getIndexInfosOfType(value).length))
+      return false;
+    return checker
+      .getPropertiesOfType(to)
+      .every(
+        ({ flags, name }) =>
+          flags & ts.SymbolFlags.Optional || (given.has(name) && !values.some((value) => canClear(value, name))),
+      );
   }
   /** The type of the field, or of the declared result of a function, that directly gets a value which fits it. */
   function resultType(node: ts.Expression, key: string): ts.Type | undefined {
