@@ -2419,7 +2419,7 @@ class Execution {
 
   /** The value of an array expression under a name of its own. Only a name and a call can give an array that is known. */
   private named(e: Expr, given: ArrayValue): ArrayValue {
-    if (e.kind === 'array' || e.kind === 'call') return given;
+    if (e.kind === 'array' || e.kind === 'call' || (e.kind === 'iterate' && e.same)) return given;
     const array = { ...given };
     // Each of these gives an array that nothing has yet. Parameters have no negative number.
     if (e.kind === 'elements' || e.kind === 'join' || e.kind === 'slice')
@@ -2959,7 +2959,7 @@ class Execution {
         }
         // Each element is the callback body at that index. Substitution keeps
         // reads quantifier-free and exact for every in-bounds index.
-        return {
+        const mapped: ArrayValue = {
           length: array.length,
           sort,
           read: (at) => {
@@ -2992,6 +2992,8 @@ class Execution {
             };
           },
         };
+        if (e.same) this.identities.set(mapped, this.identityOf(array));
+        return mapped;
       }
       case 'conditional': {
         const test = predicate(this.expr(e.test, env, path), e.loc);
