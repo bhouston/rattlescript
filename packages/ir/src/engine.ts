@@ -448,8 +448,44 @@ const readsLength = (e: Expr): boolean =>
 /** Whether a clause can say something about the length of a string. */
 const measures = (e: Expr): boolean => ['string', 'joined', 'call'].includes(e.kind) || children(e).some(measures);
 
-/** Whether an expression is a variable, a length or a size, its negation, or a choice of these, as in `x < 0 ? -x : x`. */
+/** The number that a literal gives, as an integer or a float64. */
+const numberLiteral = (e: Expr) => (e.kind === 'literal' && typeof e.value === 'number' ? e.value : floatingLiteral(e));
+
+/** Whether this is a sum, a difference or a product with a literal, which stays linear for the solver. */
+const isLinear = (e: Expr): e is Expr & { kind: 'binary' } =>
+  e.kind === 'binary' &&
+  (e.op === '+' || e.op === '-' || (e.op === '*' && [e.left, e.right].some((x) => numberLiteral(x) !== undefined)));
+
+/** The largest size of a linear expression by what the function requires of its parameters, such as `a <= 255`. */
+function largest(e: Expr, fn: Fn): number {
+  const literal = numberLiteral(e);
+  if (literal !== undefined) return Math.abs(literal);
+  if (e.kind === 'convert') return largest(e.operand, fn);
+  if (isLinear(e)) {
+    const [x, y] = [largest(e.left, fn), largest(e.right, fn)];
+    return e.op === '*' ? x * y : x + y;
+  }
+  if (e.kind !== 'var') return Infinity;
+  let [min, max] = [-Infinity, Infinity];
+  const names = (x: Expr): boolean => (x.kind === 'convert' ? names(x.operand) : x.kind === 'var' && x.name === e.name);
+  const visit = (test: Expr) => {
+    if (test.kind !== 'binary') return;
+    const { op, left, right } = test;
+    if (op === '&&') [left, right].forEach(visit);
+    const [low, high] = op === '<' || op === '<=' ? [left, right] : op === '>' || op === '>=' ? [right, left] : [];
+    if (low && names(low)) max = Math.min(max, numberLiteral(high!) ?? max);
+    if (high && names(high)) min = Math.max(min, numberLiteral(low!) ?? min);
+  };
+  fn.requires.forEach(visit);
+  return Math.max(Math.abs(min), Math.abs(max));
+}
+
+/**
+ * Whether an expression is a variable, a length or a size, its negation, a choice of these, as in `x < 0 ? -x : x`, or
+ * linear in them, as in `a * 256 + b`.
+ */
 function reads(e: Expr): boolean {
+  if (isLinear(e)) return [e.left, e.right].every((x) => Number.isSafeInteger(numberLiteral(x)) || reads(x));
   if (e.kind === 'convert' || (e.kind === 'unary' && e.op === '-')) return reads(e.operand);
   if (e.kind === 'conditional') return reads(e.yes) && reads(e.else);
   const from = e.kind === 'string' && e.method === 'length' ? e.args[0]! : e;
@@ -2256,10 +2292,12 @@ class Execution {
 
   /**
    * The integer that a guarantee such as `implies(Number.isInteger(x), result === x)` gives as the result of a call with
-   * an integer, or that `result === xs.length` or `result === (x < 0 ? -x : x)` gives. With only the equality, the
-   * solver has to go through the bits of the result to get that integer back.
+   * an integer, or that `result === xs.length` or `result === (x < 0 ? -x : x)` gives. So does `result === a * 256 + b`
+   * if the requirements of the function keep each step a safe integer, because then nothing is rounded. With only the
+   * equality, the solver has to go through the bits of the result to get that integer back.
    */
   private sameInteger(
+    fn: Fn,
     e: Expr,
     name: string,
     result: fp.FloatTerm,
@@ -2269,7 +2307,7 @@ class Execution {
   ): fp.FloatTerm | undefined {
     if (e.kind !== 'binary') return;
     const { op, left, right } = e;
-    const within = (part: Expr) => this.sameInteger(part, name, result, env, symbol);
+    const within = (part: Expr) => this.sameInteger(fn, part, name, result, env, symbol);
     if (op === '&&') return within(left) ?? within(right);
     const scope = new Map(env).set(name, result);
     const value = (part: Expr) =>
@@ -2298,9 +2336,22 @@ class Execution {
         const [yes, no] = [read(part.yes), read(part.else)];
         return yes && no && select(this.ctx, predicate(value(part.test), part.loc), yes, no, part.loc);
       }
+      if (part.kind === 'convert' && isLinear(part.operand)) return read(part.operand);
+      if (isLinear(part)) {
+        // The sign of a zero is unknown, which only `===` allows.
+        if (op === 'is' || !(largest(part, fn) <= Number.MAX_SAFE_INTEGER)) return;
+        const [x, y] = [part.left, part.right].map((side) => {
+          const literal = numberLiteral(side);
+          return literal === undefined ? read(side)?.integer.z : this.ctx.Int.val(literal);
+        });
+        if (!x || !y) return;
+        const z = part.op === '*' ? x.mul(y) : part.op === '+' ? x.add(y) : x.sub(y);
+        return whole(z, this.ctx.Bool.val(false));
+      }
       const known = value(part);
       // A value that equals the result is not null or undefined.
       const same = known.sort === 'nullable' ? known.value : known;
+      if (same?.sort === 'number') return whole(same.z, minusZero(same));
       return same?.sort === 'float64' && same.integer ? { ...same, integer: same.integer } : undefined;
     };
     const same = read(right);
@@ -6136,12 +6187,14 @@ class Execution {
         this.queries.push({ source, assume: holds.implies(domain) });
       } else result = given?.result ?? this.symbol(this.termSort(fn.sort), symbol);
       if (result.sort === 'float64' && !this.inClause)
-        for (const post of promises) result = this.sameInteger(post.expr, post.result, result, env, symbol) ?? result;
+        for (const post of promises)
+          result = this.sameInteger(fn, post.expr, post.result, result, env, symbol) ?? result;
       // Otherwise one that holds only under a condition, such as `implies(low <= x && x <= high, result === x)`.
       if (result.sort === 'float64' && !this.inClause && !result.integer && narrowsNumbers(this.checking)) {
         const free = result;
         for (const post of promises)
-          if (result === free) result = this.sameInteger(post.expr, post.result, free, env, symbol, holds) ?? result;
+          if (result === free)
+            result = this.sameInteger(fn, post.expr, post.result, free, env, symbol, holds) ?? result;
       }
       // Evidence keeps a variable so that support can name the callee.
       if (this.evidence && result.sort === 'float64' && result.integer) {

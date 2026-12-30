@@ -1458,20 +1458,26 @@ export function field(t: Tally): number { return t.count; }`);
     expect(report.messages.join()).toContain(message);
   });
 
-  test('its methods can change the page', async () => {
-    const f = (name: string, params: string, body: string) =>
-      `/** @ensures result */\nexport function ${name}(${params}): boolean { ${body} }\n`;
-    const code =
-      f('same', 'w: Widget', "const old = w.matches('.on'); w.toggle(); return old === w.matches('.on');") +
-      f('called', 'w: Widget', "const old = w.matches('.on'); flips(w); return old === w.matches('.on');") +
-      f('kept', 'w: Widget', "const old = w.matches('.on'); return old === w.matches('.on');") +
-      'function flips(w: Widget): boolean { w.toggle(); return true; }\n';
+  test.each([
+    ['a statement', "const old = w.matches('.on'); w.toggle(); return old === w.matches('.on');"],
+    ['an assignment', "const old = w.matches('.on'); let n = 0; n = w.size(); return old === w.matches('.on');"],
+    ['a condition', "const old = w.matches('.on'); if (w.size() > 0) return old === w.matches('.on'); return true;"],
+    ['a conditional', "const old = w.matches('.on'); const n = b ? w.size() : 0; return old === w.matches('.on');"],
+    ['a returned value', "const old = w.matches('.on'); return w.size() < 0 || old === w.matches('.on');"],
+    ['a function', "const old = w.matches('.on'); const n = grows(w); return old === w.matches('.on');"],
+    ['matches itself', "return w.matches('.on') === w.matches('.on');"],
+  ])('its methods can change the page: %s', async (_, body) => {
     const report = await check({
-      'acme/index.d.ts': 'export declare class Widget extends HTMLElement { toggle(): void }',
-      'main.ts': `/// <reference lib="dom" />\nimport type { Widget } from 'acme';\n${code}`,
+      'acme/index.d.ts': 'export declare class Widget extends HTMLElement { toggle(): void; size(): number }',
+      'main.ts': `/// <reference lib="dom" />
+import type { Widget } from 'acme';
+function grows(w: Widget): number { return w.size() + 1; }
+/** @ensures result || !result */
+export function right(w: Widget, b: boolean): boolean { ${body} }
+/** @ensures result */
+export function wrong(w: Widget, b: boolean): boolean { ${body} }`,
     });
-    expect(report.verified).toContain('kept');
-    for (const name of ['same', 'called']) expect(report.verified).not.toContain(name);
+    expect(report).toMatchObject({ verified: ['grows', 'right'], messages: ['Postcondition failed'] });
   });
 
   test('a contract cannot call a method, and a method cannot take a function', async () => {
