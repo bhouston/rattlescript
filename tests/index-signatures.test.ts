@@ -110,8 +110,6 @@ describe('reads of a literal key', () => {
     ['r: Text', "return r.__proto__ ?? '';", 'The key "__proto__" is unsupported'],
     ['r: Text', "return r['a-b'] ?? '';", 'The key "a-b" is unsupported'],
     ['r: Text, k: string', "return r[k] ?? '';", 'Read record fields by name'],
-    // A missing key and one that holds undefined differ.
-    ['r: Text', "return 'a' in r ? '' : 'x';", 'The operator in is supported only for a lookup table'],
     ['r: Text', "return Object.hasOwn(r, 'a') ? '' : 'x';", 'Unsupported library method ObjectConstructor.hasOwn'],
     ['r: Text', "r.a = 'x'; return '';", 'Object parameter r.a is changed here'],
     ['r: Text', "delete r.a; return '';", 'Object parameter r.a is changed here'],

@@ -3,6 +3,7 @@ import {
   arrayOf,
   identities,
   isArray,
+  isNullable,
   presenceOf,
   type ArraySort,
   type Fn,
@@ -17,9 +18,13 @@ import {
 /** Whether a shape is that of an array with a fixed length. */
 export const isPair = (sort: Sort | Shape): sort is Shape => typeof sort !== 'string' && sort[0]?.name === '0';
 
+/** Whether a shape is that of an array with one of several fixed lengths. The first field is the length, as the tag. */
+export const isPairs = (sort: Sort | Shape): boolean =>
+  typeof sort !== 'string' && sort[0]?.name === 'length' && !!sort[0].tag && sort[1]?.name === '0';
+
 /** Whether a shape is that of an array with a fixed length, or has one at any depth. */
 export const holdsPair = (sort: Sort | Shape): boolean =>
-  typeof sort !== 'string' && (sort[0]?.name === '0' || sort.some((field) => holdsPair(field.sort)));
+  typeof sort !== 'string' && (sort[0]?.name === '0' || isPairs(sort) || sort.some((field) => holdsPair(field.sort)));
 
 /** The inputs for the fields of an object. `outer` says when there is an object. */
 export function inputsOf(prefix: string, shape: Shape, outer?: When): Param[] {
@@ -27,7 +32,11 @@ export function inputsOf(prefix: string, shape: Shape, outer?: When): Param[] {
   return shape.flatMap(({ name, sort, refinement, nil, when: own, cases, array, collection }): Param[] => {
     if (array)
       return arrayInputs(prefix + '.' + name, { sort, ...(refinement && { refinement }), ...(nil && { nil }) }).map(
-        (input) => (collection === 'Set' && isArray(input.sort) ? { ...input, set: true } : input),
+        (input) => ({
+          ...(outer && isNullable(outer.sort) && { when: outer }),
+          ...input,
+          ...(collection === 'Set' && isArray(input.sort) && { set: true as const }),
+        }),
       );
     const when = own ? at(own) : outer;
     return typeof sort === 'string'
@@ -69,17 +78,26 @@ export const arrayInputs = (
   })),
 ];
 
-/** The inputs for an object with this name. If it can be missing, the first one says whether it is there. */
+/**
+ * The inputs for an object with this name. If it can be missing, the first one says whether it is there. If it can be a
+ * scalar instead, the first one is the whole value, and `kinds` are the types that it can have.
+ */
 export const objectLeaves = (
   name: string,
-  { sort, nil }: { sort: Shape; nil?: Nullable },
+  { sort, nil, kinds }: { sort: Shape; nil?: Presence; kinds?: string },
   outer?: When,
 ): ReturnType<typeof leaves> =>
-  nil
-    ? [{ name, sort: nil, object: true, ...(outer && { when: outer }) }, ...leaves(name, sort, whenThere(name, nil))]
-    : leaves(name, sort, outer);
+  nil === 'unknown'
+    ? [{ name, sort: nil, ...(kinds && { refinement: kinds }) }, ...leaves(name, sort, whenObject(name, nil))]
+    : nil
+      ? [{ name, sort: nil, object: true, ...(outer && { when: outer }) }, ...leaves(name, sort, whenThere(name, nil))]
+      : leaves(name, sort, outer);
 
 /** The condition for the fields of an object that can be missing. */
+export const whenObject = (name: string, nil: Presence): When =>
+  nil === 'unknown' ? { tag: name, sort: nil, values: 'object' } : whenThere(name, nil);
+
+/** The same for the elements of an array that can be missing. */
 export const whenThere = (name: string, nil: Presence): When => ({
   tag: name,
   sort: nil,

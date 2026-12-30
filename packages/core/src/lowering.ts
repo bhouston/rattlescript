@@ -28,6 +28,7 @@ import {
   arrayIn,
   sortParts,
   numericRefinement,
+  whenObject,
   whenThere,
 } from '@verifyscript/ir';
 import {
@@ -299,8 +300,8 @@ export interface RecordPath {
   map?: true;
   /** For a field that only some members of a tagged union have, or of an object that can be missing. */
   when?: When;
-  /** The object can be null or undefined. See `Param.object`. */
-  nil?: Nullable;
+  /** The object can be null or undefined. See `Param.object`. If it is 'unknown', the value can also be a scalar. */
+  nil?: Presence;
   /** The local that says whether there is an object, for one that `?.` led to. Without it, the input `name` says it. */
   state?: string;
   /** A key of an index signature. See `Shape`. */
@@ -347,7 +348,7 @@ export function localLists(lowering: Lowering, node: ts.Expression, scope: Scope
   };
 }
 
-/** A value that an object that can be missing holds. The tag of a parse result is the only one that a read proves. */
+/** A Map in an object that can be missing. */
 const behindMissing = (node: ts.Node) =>
   `${node.getText()} is in an object that can be missing, which is unsupported here. Give it to the function as a parameter of its own`;
 
@@ -748,15 +749,16 @@ export class Lowering {
   /** The array that a field of an object holds, as in `order.items`. */
   fieldArray(node: ts.Expression): RecordPath | undefined {
     const path = this.fieldPath(node);
-    if (path) this.guard(path, node);
+    if (path) this.guard(path);
     return path;
   }
 
-  /** Let each read of an array in the data of a parse result prove that there is data. This does not read it. */
-  guard({ name, array, when }: RecordPath, node: ts.Node) {
-    if (!array || !when) return;
-    if (isNullable(when.sort)) fail(node, behindMissing(node));
-    this.parsedArrays.set(name, when);
+  /**
+   * Let each read of an array in the data of a parse result, or in an object that can be missing, prove that the data or
+   * the object is there. This does not read it.
+   */
+  guard({ name, array, when }: RecordPath) {
+    if (array && when) this.parsedArrays.set(name, when);
   }
 
   /** The same as `fieldArray` for a look at what the field is. */
@@ -774,7 +776,7 @@ export class Lowering {
       const field = object.sort.find(({ name }) => name === at.name.text);
       const { state = object.name, nil } = object;
       const own = field?.when && { ...field.when, tag: object.name + '.' + field.when.tag };
-      const when = own ?? (nil ? whenThere(state, nil) : object.when);
+      const when = own ?? (nil ? whenObject(state, nil) : object.when);
       return (
         field && {
           name: object.name + '.' + field.name,
@@ -894,7 +896,7 @@ export class Lowering {
     const part = this.parts.get(node);
     const path = part ? part.records : symbol ? this.recordParams.get(symbol) : this.fieldPath(id);
     const name = path?.array ? path.name : (part?.name ?? (symbol && this.names.get(symbol)));
-    if (path) this.guard(path, node);
+    if (path) this.guard(path);
     return name && this.optionalArrays.has(name) ? name : undefined;
   }
 

@@ -982,7 +982,7 @@ export function alias(a: Account,b: Account,n:int): void { raise(a,n); }`;
   calls.alias(b, b, 2);
   expect(b.value).toBe(2n);
 });
-test.each(['[a.value] = [1n];', '({ value: a.value } = { value: 1n });', 'Object.assign(a,{value:1n});'])(
+test.each(['[a.value = 2n] = [1n];', '({ value: a.value } = { value: 1n });', 'Object.assign(a,{value:1n});'])(
   'suggests direct field writes for %s without a prior write',
   async (body) => {
     const source =

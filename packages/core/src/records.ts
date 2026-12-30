@@ -28,7 +28,9 @@ import {
   refuseObjects,
   refuseRestricted,
   scalarAnnotation,
+  canBeFalse,
   scalarUnion,
+  takesScalar,
   type Policy,
 } from './declared-sorts.js';
 import type { ArraySort, Expr, Field, Location, Nullable, Shape, Sort } from '@verifyscript/ir';
@@ -304,6 +306,7 @@ function missing(sort: Nullable, loc: Location): Expr {
 export function padding(sort: Sort, loc: Location): Expr {
   if (isNullable(sort)) return missing(sort, loc);
   if (sort === 'unknown') return { kind: 'convert', target: sort, operand: padding('boolean', loc), loc };
+  if (isArray(sort)) return { kind: 'elements', values: [], sort, loc };
   const value = sort === 'bigint' ? 0n : sort === 'boolean' ? false : sort === 'string' ? '' : 0;
   return { kind: 'literal', loc, value, floating: sort === 'float64' || sort === 'float32' };
 }
@@ -932,7 +935,7 @@ function scalarField(
         ? `An element of an array with a fixed length must be a number, a bigint, a boolean, a string, null or undefined, not ${propType.getText()}`
         : 'Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record' +
             (checker.isArrayType(type) || checker.isTupleType(type)
-              ? '. An array in a field can be read only in a parameter that is always one plain object and that no call here changes, or in an object that a function always returns and whose arrays its contract reads. Give the function the array as a parameter of its own'
+              ? '. An array in a field can be read only in a parameter that is one plain object, null or undefined and that no call here changes, or in an object that a function always returns and whose arrays its contract reads. Give the function the array as a parameter of its own'
               : ''),
     );
   }
@@ -1446,6 +1449,33 @@ export function arrayUnion(
   return sort && { sort, kinds };
 }
 
+/**
+ * The object in a union with scalars, such as `{ min: number } | number | undefined`, and the kinds of all members for
+ * `predicate`. There is none for more than one object type.
+ */
+export function objectUnion(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  reading?: Reading,
+): { sort: Shape; nil: 'unknown'; kinds: string } | undefined {
+  const given = type && checker.getTypeFromTypeNode(type);
+  if (!given?.isUnion()) return;
+  const objects = given.types.filter((t) => t.flags & ts.TypeFlags.Object);
+  const [held] = objects;
+  if (objects.length !== 1 || !isObject(held!, checker) || held!.getCallSignatures().length) return;
+  // A scalar in the place of the object would not have the kind `object`.
+  if (canBeFalse(held!, checker) || takesScalar(held!, checker)) return;
+  const kinds = scalarUnion(given, nilOf(given), false, false, held);
+  const members = kinds ? membersOf(type!, checker) : [];
+  const object = members.filter((member) => checker.getTypeFromTypeNode(member).flags & ts.TypeFlags.Object);
+  if (!kinds || object.length !== 1) return;
+  const sort = recordShape(object[0], checker, policy, reading);
+  if (!sort) return;
+  for (const member of members) if (member !== object[0]) refuseRestricted(member, checker, policy);
+  return { sort, nil: 'unknown', kinds };
+}
+
 /** The shape of an element that can be null or undefined: a field without a name, which `elementPath` opens. */
 export const maybeElement = (sort: Shape, nil: Nullable): Shape => [{ name: '', sort, nil }];
 
@@ -1454,6 +1484,6 @@ export const maybeOf = (shape: Shape) =>
   shape[0]?.name === '' ? { sort: shape[0].sort as Shape, nil: shape[0].nil! } : undefined;
 
 /** Whether a record parameter contains a Map or Set. */
-export function collectionFields(shape: Shape): boolean {
+export function collectionFields(shape: readonly Pick<Shape[number], 'collection' | 'sort'>[]): boolean {
   return shape.some((field) => !!field.collection || (typeof field.sort !== 'string' && collectionFields(field.sort)));
 }
