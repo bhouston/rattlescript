@@ -230,7 +230,7 @@ export function ${name}(xs: readonly number[], a: number, b: number): readonly n
 test.each([
   ['xs.includes(1, 1)', 'boolean', 'Expected includes(value) on an array with one argument'],
   ['xs.indexOf(1, 1)', 'int', 'Expected indexOf(value) on an array with one argument'],
-  ['xs.lastIndexOf(1)', 'int', 'Unsupported array method lastIndexOf'],
+  ['xs.lastIndexOf(1, 1)', 'int', 'Expected lastIndexOf(value) on an array with one argument'],
   ['xs.slice(0.5)', 'readonly number[]', 'Conversion to int requires a safe integer'],
   ['xs.length > 1 ? xs.slice(1)[0] : 0', 'number', 'Give this array a name'],
   ['(xs as readonly number[]).slice(1).length', 'int', 'Read an array without as'],
@@ -247,6 +247,30 @@ test.each([
   const report = await check(`export function f(${params}): ${sort} { return ${body}; }`);
   expect(report.verified).toEqual([]);
   expect(report.messages.join('\n')).toContain(message);
+});
+
+test('lastIndexOf gives the last position of a value', async () => {
+  const report = await check(`interface Item { readonly id: number }
+/** @ensures -1 <= result && result < xs.length
+ * @ensures result === -1 || xs[result] === n
+ * @ensures forall(result + 1, xs.length, (i) => xs[i] !== n) */
+export function last(xs: number[], n: number): number { return xs.lastIndexOf(n); }
+/** @ensures !Number.isNaN(n) || result === -1 */
+export function missesNaN(xs: readonly number[], n: number): int { return xs.lastIndexOf(n); }
+/** @ensures result === (xs.lastIndexOf(n) === -1) */
+export function agrees(xs: readonly string[], n: string): boolean { return !xs.includes(n); }
+/** @requires xs.length === 2
+ * @ensures result === 1 */
+export function item(xs: readonly Item[]): number { return xs.lastIndexOf(xs[1]!); }
+/** @ensures result === xs.indexOf(n) */
+export function wrongFirst(xs: readonly number[], n: number): int { return xs.lastIndexOf(n); }
+/** @ensures result >= 0 */
+export function wrongFound(xs: readonly number[], n: number): int { return xs.lastIndexOf(n); }
+/** @requires xs.length === 2
+ * @ensures result === 0 */
+export function wrongItem(xs: readonly Item[]): number { return xs.lastIndexOf(xs[0]!); }`);
+  expect(report.verified).toEqual(['last', 'missesNaN', 'agrees', 'item']);
+  expect(report.messages).toEqual(Array(3).fill('Postcondition failed'));
 });
 
 test('rejects a hole and arrays of two types in a local', async () => {
@@ -470,6 +494,7 @@ export function ${prefix}${count}(xs: readonly ${type}[], ys: readonly ${type}[]
     for (const x of [NaN, 0, -0, 1.5, Infinity, -Infinity]) {
       scalar('number', xs, 'boolean', `xs.includes(${print(x)})`, xs.includes(x));
       scalar('number', xs, 'int', `xs.indexOf(${print(x)})`, xs.indexOf(x));
+      scalar('number', xs, 'int', `xs.lastIndexOf(${print(x)})`, xs.lastIndexOf(x));
     }
   const found = (type: string, xs: unknown[], test: string) => {
     const value: unknown = new Function('xs', `return xs.find(${test})`)(xs);
@@ -487,6 +512,7 @@ export function ${prefix}${count}(xs: readonly ${type}[], ys: readonly ${type}[]
   for (const x of ['a', '', '\ude00', '😀', '\ud83d']) {
     scalar('string', strings, 'boolean', `xs.includes(${print(x)})`, strings.includes(x));
     scalar('string', strings, 'int', `xs.indexOf(${print(x)})`, strings.indexOf(x));
+    scalar('string', strings, 'int', `xs.lastIndexOf(${print(x)})`, strings.lastIndexOf(x));
   }
   for (const x of [true, false]) {
     scalar('boolean', [true, true], 'boolean', `xs.includes(${x})`, [true, true].includes(x));

@@ -6,11 +6,12 @@ import type { Lowering, Mode } from './lowering.js';
 import { samePaths } from './record-results.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
+import { visits } from './value-search.js';
 
 /**
- * `xs.includes(e)` and `xs.indexOf(e)` on an array of records, where `e` names an element, as `xs[i]` or the result of
- * `find` does. They are `xs.some((x) => x === e)` and `xs.findIndex((x) => x === e)`, which compare objects by
- * identity. An `e` that is undefined equals no element. Undefined for any other call.
+ * `xs.includes(e)`, `xs.indexOf(e)` and `xs.lastIndexOf(e)` on an array of records, where `e` names an element, as
+ * `xs[i]` or the result of `find` does. They are `some`, `findIndex` and `findLastIndex` with `(x) => x === e`, which
+ * compare objects by identity. An `e` that is undefined equals no element. Undefined for any other call.
  */
 export function elementSearch(
   lowering: Lowering,
@@ -21,7 +22,7 @@ export function elementSearch(
   const callee = node.expression;
   if (!ts.isPropertyAccessExpression(callee) || !lowering.isName(callee.expression)) return;
   const method = callee.name.text;
-  if (method !== 'includes' && method !== 'indexOf') return;
+  if (method !== 'includes' && method !== 'indexOf' && method !== 'lastIndexOf') return;
   const records = recordPath(lowering, callee.expression, scope, mode);
   if (!records?.array) return;
   if (node.questionDotToken || callee.questionDotToken) fail(node, 'Optional chaining is unsupported');
@@ -42,7 +43,7 @@ export function elementSearch(
     const expr: Expr = {
       kind: 'iterate',
       loc,
-      method: method === 'includes' ? 'some' : 'findIndex',
+      method: visits(method),
       name: firstField(records).name,
       element: lowering.freshCallbackBinding(),
       position,

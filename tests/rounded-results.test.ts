@@ -273,9 +273,11 @@ test.each(inLoops)('%s', async (_, source, [from, to], message) => {
   expect(diagnostics[0]!.message).toMatch(message ?? /./);
 });
 
-test('an element stays the same when a calculated one is added behind it', async () => {
-  const file = join(directory, 'breaks.js');
-  const source = `/**
+test.each([true, false])(
+  'an element stays the same when a calculated one is added behind it, isolated: %s',
+  async (isolated) => {
+    const file = join(directory, 'breaks.js');
+    const source = `/**
  * @param {number} min
  * @param {number} max
  * @param {int} count
@@ -296,7 +298,6 @@ export function breaks(min, max, count) {
   }
   return all;
 }`;
-  for (const isolated of [true, false]) {
     let steps = 0;
     const onQuery = ({ message, resources }: QueryTiming) => {
       if (message.startsWith('Loop invariant not preserved')) steps += resources;
@@ -308,5 +309,6 @@ export function breaks(min, max, count) {
     const { verified, diagnostics } = await verify([file], { isolated });
     expect(verified).toEqual([]);
     expect(diagnostics[0]!.message).toMatch('Loop invariant not preserved');
-  }
-}, 120_000);
+  },
+  120_000,
+);

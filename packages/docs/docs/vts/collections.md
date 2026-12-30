@@ -34,7 +34,7 @@ The checker models each method exactly as JavaScript defines it, so `every` is t
 - Bind a `map` result or an array-returning call directly to a `const`, or return it.
 - A proof can use that `filter` keeps the matching elements in their order, and that the result is as long as the source exactly when every element matches. `xs.filter((x) => x > 0).length` counts the matches, but the exact number needs a loop or a fold invariant. Some false claims about filtered elements end as an inconclusive solver result instead of a counterexample.
 - The result of `find` can be `undefined`. [Compare it or use `??`](../supported/values.md#values-that-can-be-null-or-undefined) before you use the value. Class methods cannot use `find`.
-- `find`, `findIndex`, `findLast`, `findLastIndex`, `indexOf`, `map` and `filter` cannot stand inside another callback or a quantifier. Array methods that this page does not list, function references, a `thisArg` and the trailing `array` callback parameter are rejected.
+- `find`, `findIndex`, `findLast`, `findLastIndex`, `indexOf`, `lastIndexOf`, `map` and `filter` cannot stand inside another callback or a quantifier. Array methods that this page does not list, function references, a `thisArg` and the trailing `array` callback parameter are rejected.
 
 ## Copy or map with Array.from
 
@@ -101,7 +101,7 @@ The invariant describes the accumulator before the element at index `i` is visit
 
 ## Search, copy and join arrays
 
-`includes`, `indexOf`, `slice`, `join` and spread work on arrays of scalars without changing the original array.
+`includes`, `indexOf`, `lastIndexOf`, `slice`, `join` and spread work on arrays of scalars without changing the original array.
 
 ```ts
 export function replaceAt(xs: readonly int[], i: int, x: int): readonly int[]
@@ -117,7 +117,7 @@ Write `xs.slice(i)` and the checker reports that the result is one element too l
 
 **Limits.**
 
-- `includes` and `indexOf` treat `0` and `-0` as equal, `includes` finds `NaN` and `indexOf` never does, as in JavaScript. A second argument is rejected.
+- `includes`, `indexOf` and `lastIndexOf` treat `0` and `-0` as equal, `includes` finds `NaN` and the other two never do, as in JavaScript. A second argument is rejected.
 - `includes` and `indexOf` also work on an array literal without spreads, as in `['a', 'b'].includes(s)` and `['string', 'number'].includes(typeof x)`.
 - `xs.slice(start, end)` takes zero to two positions. A `number` parameter, also with an integer added as in `end + 1`, can have any value, and JavaScript cuts off its fraction. Any other position needs a proof that it is a safe integer.
 - `xs.join(separator)` works on an array of strings without `null` and `undefined`. It is exact for an array literal, for an array whose length is known to be at most 3, and for [the parts of a split with their own separator](../strings.md#join-the-parts-of-a-split). For a longer array the checker knows only that the result contains each element and how it starts and ends. Convert the elements of a `bigint[]` or `int[]` first, as in `xs.map((x) => String(x)).join(', ')`.
@@ -184,7 +184,7 @@ export function priceOf(items: readonly Item[], tag: string, limit: int): int {
 - `const next = [...items, { price: 1, tag: '' }, other[0]]` makes a new array of new objects, elements and [record parameters](records.md#pass-a-record). `const kept: Item[] = []` starts an array that [`push`](#build-an-array-with-push) can add them to. An object literal can hold an element too, as in `{ item: items[0], count: 2 }`, and lists its fields by name, without spread, getters and methods.
 - `items.map((item) => ({ tag: item.tag, price: 0 }))` makes an array of new objects. The callback can also return an element, as in `item.price > 9 ? { tag: item.tag, price: 9 } : item`. A type for the result goes on the `const` or the function, not on the callback.
 - `===` between two elements, such as `items[0] === items[1]` or `items.some((item) => item === result)`, asks whether they are the same object. Equal fields do not prove that, and one object can be in an array twice or in two arrays. A new object is not known to be the same as any other one, nor to be a different one.
-- `items.includes(e)` and `items.indexOf(e)` look for an element by identity, where `e` is an element such as `other[i]` or the result of `find`. A new object such as `{ price: 1, tag: '' }` is rejected there, because it is never found. Use `some` or `findIndex` to compare fields.
+- `items.includes(e)`, `items.indexOf(e)` and `items.lastIndexOf(e)` look for an element by identity, where `e` is an element such as `other[i]` or the result of `find`. A new object such as `{ price: 1, tag: '' }` is rejected there, because it is never found. Use `some` or `findIndex` to compare fields.
 - `items.toSorted((a, b) => a.price - b.price)` sorts by one `number` field, and `b.price - a.price` sorts from high to low. The new array has the same objects, and those with equal prices keep their order. For a `number` field, a precondition such as `items.every((item) => !Number.isNaN(item.price))` has to exclude `NaN`. A comparator can also use a three-way comparison such as `a.price < b.price ? -1 : a.price > b.price ? 1 : 0`. Each test must compare the same field and equal keys must give zero. A class method can return the sorted array directly, using either an array parameter or a field of `this`.
 - Pass the array, or an element such as `items[i]`, to another checked function. For the array, both functions must declare each field with the same type.
 - A function can return an element, as in `Item | undefined`, or an array of elements, as in `readonly Item[]`, and its contract can read their fields, as in `@ensures result === undefined || result.tag === tag`. The value is an element, a new object, a record parameter, `undefined`, an array of them, or a call of another such function, which you bind to a `const` or return. Each field needs the same type in the result as in the array. A result that can be `null` follows [other rules](../supported/values.md#arrays-and-objects-that-can-be-missing).

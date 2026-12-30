@@ -463,7 +463,7 @@ export function iterate(
   const { mutable } = lowering;
   const loc = location(node);
   const from = method === 'map' && isArrayFrom(node, lowering.checker);
-  if (/^find(?:Last)?$/.test(method) && !lowering.nullable)
+  if (/^find(?:Last)?$/.test(method) && (!lowering.nullable || lowering.methods?.untyped))
     fail(node, `Array ${method} is unsupported in a method. Use ${method}Index and an indexed read`);
   if (method === 'reduceRight') fail(node, 'Array reduceRight is unsupported. Use reduce');
   if (method === 'shift' && mutable.has(name))

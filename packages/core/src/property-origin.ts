@@ -17,6 +17,13 @@ function keepsTypes({ typeParameter, nameType, type }: ts.MappedTypeNode, checke
   return !!source && source === named(type.objectType);
 }
 
+/** Whether a mapped type gives every key the same type, as in `{ [K in 'a' | 'b']: number }`. */
+export function sameForEachKey({ typeParameter, nameType, type }: ts.MappedTypeNode): boolean {
+  const usesKey = (node: ts.Node): boolean =>
+    (ts.isIdentifier(node) && node.text === typeParameter.name.text) || !!ts.forEachChild(node, usesKey);
+  return !nameType && !!type && !usesKey(type);
+}
+
 /** How TypeScript made a property. The links are internal to it. */
 const linksOf = (property: ts.Symbol) => {
   type Links = {
@@ -54,8 +61,5 @@ export function hasNoGetter(property: ts.Symbol, checker: ts.TypeChecker): boole
   if (syntheticOrigin && !hasNoGetter(syntheticOrigin, checker)) return false;
   const { declaration } = mappedType;
   if (keepsTypes(declaration, checker)) return !!syntheticOrigin;
-  const { typeParameter, nameType, type } = declaration;
-  const usesKey = (node: ts.Node): boolean =>
-    (ts.isIdentifier(node) && node.text === typeParameter.name.text) || !!ts.forEachChild(node, usesKey);
-  return !nameType && !!type && !usesKey(type);
+  return sameForEachKey(declaration);
 }

@@ -526,7 +526,6 @@ test.each([
   ['readonly (number | null)[]', 'return x.length;', 'Arrays of number | null are unsupported here'],
   ['ReadonlyMap<string, number | undefined>', 'return x.size;', 'Expected a parameter with a supported JSDoc type'],
   ['{ readonly a?: number }', 'return x.a ?? 0;', 'Expected a parameter with a supported JSDoc type'],
-  ['ReadonlyMap<string, number>', "return x.get('a') === undefined ? 1 : 0;", 'x.get(key) can be undefined'],
   [
     'number',
     '\n/** @type {(number | null)[]} */\nconst xs = [x, null]; return xs.length;',

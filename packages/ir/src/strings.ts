@@ -98,7 +98,24 @@ export function exactReplacement(method: StringMethod, args: Operand[], regex?: 
   const [, pattern, value] = (args as StringTerm[]).map(({ z }) => constant(z));
   if (args.length > 3 || (value ?? '$').includes('$')) return false;
   // SMT-LIB differs from JavaScript for an empty pattern of replaceAll.
-  return method === 'replace' || (!regex && !!pattern);
+  return method === 'replace' ? !regex || !!exactMatch(regex) : !regex && !!pattern;
+}
+
+/** The result of a replacement whose text is unknown, and what is known of it. */
+function unknownText(
+  ctx: Context,
+  args: StringTerm[],
+  regex: string | undefined,
+  global: boolean,
+  lemma: (fact: Bool) => void,
+): Seq {
+  const [s, pattern, value] = args.map(({ z }) => z) as [Seq, Seq, Seq];
+  const found = regex ? ctx.InRe(s, regexTerm(ctx, parseRegex(regex))) : s.contains(pattern);
+  const result = replaced(ctx, global ? 'replaceAll' : 'replaceFirst', args, regex);
+  const literal = args.length > 3 ? undefined : constant(value);
+  if (regex && literal !== undefined && !literal.includes('$'))
+    for (const fact of replacedMatches(s, result, literal, regex, global)) lemma(found.implies(fact));
+  return ctx.If(found, result, s);
 }
 
 /** Signed decimal digits. SMT str.from_int returns an empty string for a negative argument. */
@@ -331,6 +348,7 @@ export function stringOperation(
       return str(s.extract(lo, hi.sub(lo)));
     }
     case 'replace': {
+      if (regex && !exactMatch(regex)) return str(unknownText(ctx, args as StringTerm[], regex, false, lemma));
       // Only the first occurrence. An empty pattern prepends the replacement, as in JS.
       let value = text(2);
       if (!exactReplacement(method, args, regex)) {
@@ -359,14 +377,8 @@ export function stringOperation(
     case 'replaceAll': {
       // §22.1.3.20
       const [pattern, value] = [text(1), text(2)];
-      if (!exactReplacement(method, args, regex)) {
-        const found = regex ? ctx.InRe(s, regexTerm(ctx, parseRegex(regex))) : s.contains(pattern);
-        const result = replaced(ctx, method, args as StringTerm[], regex);
-        const literal = args.length > 3 ? undefined : constant(value);
-        if (regex && literal !== undefined && !literal.includes('$'))
-          for (const fact of replacedMatches(s, result, literal, regex)) lemma(found.implies(fact));
-        return str(ctx.If(found, result, s));
-      }
+      if (!exactReplacement(method, args, regex))
+        return str(unknownText(ctx, args as StringTerm[], regex, true, lemma));
       const result = s.replaceAll(pattern, value);
       // A single code unit absent after an earlier replacement can only come from the new text.
       if (ctx.isApp(s) && s.decl().kind() === Op.Z3_OP_SEQ_REPLACE_ALL) {

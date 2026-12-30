@@ -46,6 +46,7 @@ export function firstPositive(xs: readonly number[]): number {
 - Operators, conditions, templates, `typeof` and methods of a `T` are unsupported, because their result depends on the type.
 - `xs.find(...)` returns `T | undefined`. If `T` can be `undefined`, an `undefined` result does not show whether there was a match.
 - A contract says nothing about `uint8` or `int` through `T`: a result has such a type only when the postcondition proves it.
+- `return text.trim() as T` works in a top-level function with `T extends string` and the result type `T`. The cast says only that the result is a string, although TypeScript gives `f('abc')` the type `'abc'`. So call the function by its name, with a call that has the type `string`, as in `f<string>('abc')`. Other casts to a type parameter are unsupported.
 - Unsupported are `T` in a record, a local `Map` or `Set`, mutable local arrays such as `(T | null)[]`, comparisons of a `T` in class methods, a default value for a `T`, `keyof` and generic functions of packages. `.vts` has one [generic callback](../vts/callbacks.md#verify-a-callback-once-for-all-valid-implementations) form.
 
 ## Fields of a type parameter

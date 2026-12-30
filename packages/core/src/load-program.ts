@@ -16,6 +16,7 @@ import {
   PackError,
   packForChecker,
   platformFile,
+  timerFunctions,
   unreadContracts,
 } from './library.js';
 import { checkerOptions, platformPacks, redeclarations, resolveImports } from './project.js';
@@ -513,13 +514,19 @@ function rewriteProgram(
     proof?.mark(source);
     return source;
   };
-  // An isolated projection has only ES declarations. Give it just the logging methods and the objects of a page that it
-  // names, without introducing the rest of the DOM globals. The program reads this file last, so all names are known.
+  // An isolated projection has only ES declarations. Give it just the logging methods, and the objects of a page and
+  // the functions for timers that it names, without introducing the rest of the DOM globals. The program reads this file last, so all names are known.
   const globalsLib = resolve(libraryFolder, 'lib.verifyscript.globals.d.ts');
   const hasPage = definitions.some((path) => bundled.includes(path) && basename(path) === 'window.d.ts');
   const isolatedGlobals = () => {
     const methods = ['log', 'info', 'warn', 'error', 'debug'].map((method) => method + '(...args: unknown[]): void;');
-    const page = [...(hasPage ? methodSources.page : [])].map((name) => `declare var ${name}: Window['${name}'];`);
+    const page = [...methodSources.page].flatMap((name) =>
+      timerFunctions.includes(name)
+        ? `declare function ${name}(id?: number): void;`
+        : hasPage
+          ? `declare var ${name}: Window['${name}'];`
+          : [],
+    );
     const text = ['declare var console: { ' + methods.join(' ') + ' };', ...page].join('\n');
     return ts.createSourceFile(globalsLib, text, ts.ScriptTarget.ES2022, true);
   };
