@@ -7,10 +7,10 @@ import { verify } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-nullable-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let number = 0;
-async function check(text: string, extension = '.js') {
-  const path = join(dir, ++number + extension);
+async function check(text: string, isolated = true) {
+  const path = join(dir, ++number + (isolated ? '.js' : '.ts'));
   writeFileSync(path, text);
-  return verify([path], { isolated: true, numericMode: 'float64' });
+  return verify([path], { isolated, numericMode: 'float64' });
 }
 async function failure(text: string) {
   return (await check(text)).diagnostics[0]?.message;
@@ -173,7 +173,7 @@ test.each([
   [
     'arithmetic on a possibly null field',
     '/** @return {number}\n * @ensures true */\n next() { return this.rows + 1; }',
-    'Compare it with null or undefined first',
+    'Expected values for +, got float64|null and float64. Compare it with null or undefined first',
   ],
   [
     'a compound update of a possibly null field',
@@ -183,7 +183,7 @@ test.each([
   [
     'an ordering comparison with null',
     '/** @return {boolean}\n * @ensures true */\n next() { return this.rows > 0; }',
-    'Compare it with null or undefined first',
+    'Expected values for >, got float64|null and float64. Compare it with null or undefined first',
   ],
   [
     'null compared with an undeclared field',
@@ -734,7 +734,7 @@ const slot = (members: string) => `export class Slot {
   ${members}
 }`;
 const members = async (method: string) => {
-  const { verified, diagnostics } = await check(slot(method), '.ts');
+  const { verified, diagnostics } = await check(slot(method), false);
   return { verified: verified.length, messages: diagnostics.map((d) => d.message) };
 };
 test.each([
@@ -755,6 +755,7 @@ test.each([
   ['old(this.z) !== null || this.z === 1', 'void', 'this.z = this.z === null ? 1 : this.z + 1;'],
 ])('a nullable number field has a value after a test: %s', async (claim, type, body) => {
   const method = (ensures: string) => `/** @ensures ${ensures} */\n  m(): ${type} { ${body} }`;
+  // `clear` has no contract, so only `m` counts.
   expect(await members(method(claim))).toEqual({ verified: 1, messages: [] });
   expect(await members(method(`!(${claim})`))).toEqual({ verified: 0, messages: ['Postcondition failed'] });
 });

@@ -764,7 +764,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     (lowering.nullable ? stringChain(lowering, node, scope, mode) : undefined);
   // A call or an alias can invalidate TypeScript's narrowing of a mutable field.
   if (own)
-    return isMixed(own.sort) && (own.expr.kind === 'field' || ts.isPropertyAccessExpression(node))
+    return isMixed(own.sort) &&
+      (own.expr.kind === 'field' || ts.isPropertyAccessExpression(node) || ts.isNonNullExpression(node))
       ? narrowed(lowering, node, own, mode)
       : own;
   const matched = matchRead(lowering, node, scope, use.condition) ?? patternArgument(lowering, node, mode);
