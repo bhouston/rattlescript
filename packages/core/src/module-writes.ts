@@ -101,7 +101,7 @@ export function unwrap(givenNode: ts.Expression): ts.Expression {
   return node;
 }
 
-function literalKey(node: ts.Expression) {
+export function literalKey(node: ts.Expression) {
   return ts.isStringLiteralLike(node) || ts.isNumericLiteral(node) ? node.text : undefined;
 }
 

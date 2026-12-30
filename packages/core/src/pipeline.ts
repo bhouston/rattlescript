@@ -50,7 +50,7 @@ import { entryOnly, strayEntryValues } from './entry-value.js';
 import { guardExports, guardName } from './guards.js';
 import { Inexpressible } from './contract-docs.js';
 import { emit, emitSources } from './emit.js';
-import { methodReplay } from './method-replay.js';
+import { methodPlan, methodReplay } from './method-replay.js';
 import { regressionCase, replayPath, replayPlan } from './regression.js';
 import { classInvariants, contractClass } from './methods.js';
 import { schemaNames } from './schemas.js';
@@ -1123,7 +1123,7 @@ async function checkProgram(
       const plan = loaded.native.has(resolve(d.file))
         ? { reason: 'native-module' }
         : sourceOfMethod(d.file)
-          ? { reason: 'unsupported-isolated-method' }
+          ? methodPlan(loaded.originals.get(sourceOfMethod(d.file)!)!, mapped)
           : replayPlan(
               program.getSourceFile(d.file)!,
               functions,

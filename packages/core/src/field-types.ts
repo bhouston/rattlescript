@@ -168,7 +168,7 @@ export const anyType = (type: ts.TypeNode) =>
   ts.isJSDocUnknownType(type);
 
 // Any assignment, including one that computes the stored value, such as `+=`.
-function modifies(node: ts.Node): node is ts.BinaryExpression {
+export function modifies(node: ts.Node): node is ts.BinaryExpression {
   if (!ts.isBinaryExpression(node)) return false;
   const { kind } = node.operatorToken;
   return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;

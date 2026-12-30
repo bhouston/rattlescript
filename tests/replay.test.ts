@@ -1,3 +1,4 @@
+import { methodPlan } from '../packages/core/src/method-replay.js';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -212,10 +213,25 @@ function same(x) {
   );
   const cases: [string, object][] = [
     [save('private.js', ''), { status: 'skipped', reason: 'not-named-export' }],
-    [
-      save('other.js', 'module.exports = same;\nmodule.exports = function wrapped(x) { return x; };'),
+    ...[
+      'module.exports = same;\nmodule.exports = function wrapped(x) { return x; };',
+      'exports.id = same; exports.id = function same(x) { return x + 1; };',
+      'exports.id = same;\nfunction init() { module.exports["id"] = init; }',
+      'module.exports = { id: same };\nmodule.exports.id = null;',
+      'exports.id = same;\nmodule.exports = { id: 1 };',
+    ].map((exports, i): [string, object] => [
+      save(`again${i}.js`, exports),
+      { status: 'skipped', reason: 'reassigned-export' },
+    ]),
+    // Another function with the same name.
+    ...[
+      'exports.id = same;\nconst api = exports;\napi.id = function same(x) { return x + 1; };',
+      'same = function same(x) { return x + 1; };\nexports.id = same;',
+    ].map((exports, i): [string, object] => [
+      save(`same${i}.js`, exports),
       { status: 'error', reason: 'Error: The module exports another function' },
-    ],
+    ]),
+    [save('both.js', 'module.exports = same;\nmodule.exports.same = same;'), { status: 'confirmed' }],
     [
       save('gone.js', 'exports.same = same;\nmodule.exports = {};'),
       { status: 'error', reason: 'Error: Missing function export' },
@@ -239,18 +255,50 @@ function same(x) {
   expect(JSON.parse(fixed.stdout)).toMatchObject({ verified: ['same'], replays: [] });
 });
 
-test('skips an isolated method, whose receiver replay cannot build', async () => {
+test('replays an isolated method on an object with the fields of the counterexample (#1883)', async () => {
   const file = join(dir, 'method.js');
   writeFileSync(
     file,
-    `export class A {
-  constructor() { this.x = 0; }
+    `/** @invariant this.x >= 0 */
+export class A {
+  constructor() { /** @type {number} */ this.x = 0; }
   /** @returns {number} @ensures result > this.x */
   get() { return this.x; }
+  /** @param {number} n @returns {number} @requires n > 3 && Number.isFinite(this.x) @ensures result < 0 */
+  give(n) { return n; }
+  /** @param {A} other @returns {void} @ensures this.x === old(this.x) */
+  change(other) { other.x = this.x + 1; }
+  /** @param {A} other @returns {number} @requires other !== this && this.x > 2 @ensures result !== old(this.x) */
+  apart(other) { other.x = 1; return this.x; }
+  /** @returns {number} @requires Math.abs(this.x) > 1 @ensures result === 1 */
+  size() { return this.x; }
+  /** @returns {number} @ensures result === 1 */
+  again() { return this.get(); }
 }
 `,
   );
-  const { diagnostics, replays } = await verifyWithReplay([file], { isolated: true });
-  expect(diagnostics).toHaveLength(1);
-  expect(replays).toEqual([{ diagnostic: 0, status: 'skipped', reason: 'unsupported-isolated-method' }]);
+  const { replays } = await verifyWithReplay([file], { isolated: true }, 30_000);
+  const confirmed = { status: 'confirmed', actual: expect.any(String) };
+  const byLine = [confirmed, confirmed, { status: 'confirmed', actual: 'undefined' }, confirmed];
+  expect(replays).toMatchObject([
+    ...byLine,
+    { status: 'skipped', reason: 'unsupported-precondition' },
+    { status: 'skipped', reason: 'unsupported-isolated-method' },
+  ]);
+  const run = cli('replay', '--isolated', file);
+  expect(run.status).toBe(1);
+  expect(run.stderr).toMatch(/method\.js:4:\d+ {2}confirmed {2}result = /);
+});
+
+test('an object of a method replay has the values that the failure needs', () => {
+  const source = `export class A {
+  /** @returns {number} @requires this.x > 2 @ensures result === 0 */
+  get() { return this.x; }
+}
+`;
+  const at = { file: 'a.js', line: 2, column: 57, message: 'Postcondition failed' };
+  const plan = (counterexample: Record<string, string>) => methodPlan(source, { ...at, counterexample });
+  expect(plan({ 'this.x': '3' })).toMatchObject({ name: 'A.get', path: ['A', 'prototype', 'get'], args: 'object0' });
+  // The precondition stops the call for a value that the model left out.
+  expect(plan({})).toMatchObject({ setup: expect.stringContaining('["x"]: 0'), guard: '(object0["x"] > 2)' });
 });
