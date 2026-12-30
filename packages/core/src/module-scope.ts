@@ -123,7 +123,13 @@ function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker:
     : tableProblem(
         d,
         table,
-        (value) => closed(value, checker, constants) || (table.kind === 'object' && importedArray(value, checker)),
+        (value) =>
+          closed(value, checker, constants) ||
+          (table.kind === 'object' &&
+            (importedArray(value, checker) ||
+              (!isNative(d.getSourceFile()) &&
+                ts.isArrayLiteralExpression(value) &&
+                value.elements.every((e) => closed(e, checker, constants))))),
         (value) => inexactPower(value, checker, constants),
       );
 }
