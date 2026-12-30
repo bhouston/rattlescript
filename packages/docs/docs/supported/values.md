@@ -462,14 +462,16 @@ export function assertText(x: unknown): asserts x is string {
 
 - The result has to be `true` for exactly the values of the type. `typeof x === 'number' && x > 0` does not prove `x is number`, because the result is `false` for -1, and TypeScript then takes `x` for something other than a number. Return a `boolean` from such a function. Otherwise the check reports `Return type invariant failed: x is number`.
 - After `asserts x is T`, `x` has to be a `T`, and after `asserts x`, it has to be true as a condition. The function can throw for other values too.
-- The type can consist of `number`, `string`, `boolean`, `bigint`, `symbol`, `null`, `undefined`, `object`, `Function`, literal strings and booleans, `any[]`, and classes of the platform such as `Date` and `Map<any, any>`, for which `instanceof` decides.
+- The type can consist of `number`, `string`, `boolean`, `bigint`, `symbol`, `null`, `undefined`, `object`, `{}`, `Function`, literal strings and booleans, `any[]`, and classes of the platform such as `Date`, `Uint8Array` and `Map<any, any>`, for which `instanceof` decides.
 - It can also be any part of the type of the parameter that a test for the other parts tells apart, as in `x is T` for `x: T | null` and `x is Point` for `x: Point | number`.
-- A method can return `this is C`, where `C` is its own class or a class that is not related to it.
+- For `Record<string, unknown>`, `Record<string, any>`, `ReadonlyMap<unknown, unknown>` and `ReadonlySet<unknown>`, the check proves only that the value is an object, a `Map` or a `Set` after the result `true`. TypeScript also gives these types to other values, such as a function or an object of your own, and the check does not report a result that is `false` for one of them.
 
 **Limits.**
 
-- With any other type, such as `x is Point` for `x: unknown`, `x is string[]` or `x is Map<string, number>`, the check reports `The checker cannot prove that the value has this type`. Return a `boolean` there.
-- The parameter cannot have a default.
+- For a value of type `unknown` or `any`, the check trusts a predicate with another object type, such as `x is Point`, `x is string[]`, `x is Map<string, number>` or `x is { length: number }`. A wrong one is not reported ([#2294](https://github.com/bhouston/verifyscript/issues/2294)).
+- With any other type, such as `x is 0 | 1`, or `x is int` where the parameter is not an `int`, the check reports `The checker cannot prove that the value has this type`. Return a `boolean` there.
+- The parameter cannot have a default, and a class method cannot have a type predicate and a contract.
+- A class that stores a value after a guard that was refused or not checked, such as a method or a callback of `filter`, can still verify ([#2294](https://github.com/bhouston/verifyscript/issues/2294)).
 - A predicate of a function inside another function is not proved. The check proves the narrowed type where the value is used.
 - TypeScript infers a predicate from a body such as `x !== null`. The check takes such a predicate as it is.
 

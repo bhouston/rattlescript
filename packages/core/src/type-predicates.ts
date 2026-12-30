@@ -1,12 +1,11 @@
 import ts from 'typescript';
 import { isGeneric, predicate, presenceOf, sortParts, type Expr, type Sort } from '@verifyscript/ir';
-import { allOfOneKind, anything, arrayPredicate, literalValues } from './declared-sorts.js';
+import { allOfOneKind, anything, arrayPredicate, claimsMore, literalValues } from './declared-sorts.js';
 import { builtIn } from './extensions.js';
 import { platformFile } from './library.js';
 import { convert, type Lowering } from './lowering.js';
 import type { CheckedFunction } from './module-scope.js';
 import { numericNames, overloads } from './overloads.js';
-import { derives, unseenBase } from './patches.js';
 import { truth } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -34,10 +33,11 @@ function anyFunction(type: ts.Type, checker: ts.TypeChecker): boolean {
 }
 
 /**
- * Whether a value of any type is one of a type: `yes` follows from it and `no` excludes it. They differ only for a class
- * that a platform can lack. There is none for a type that no test decides, such as an object with fields.
+ * Whether a value of any type is one of a type: `yes` follows from it and `no` excludes it. They differ for a class that
+ * a platform can lack, and `no` is left out where a test finds only some values of the type, as `instanceof Map` does for
+ * a ReadonlyMap. There is none for a type that no test decides, such as an object with fields.
  */
-function isOne(type: ts.Type, value: Expr, checker: ts.TypeChecker): { yes: Expr; no: Expr } | undefined {
+function isOne(type: ts.Type, value: Expr, checker: ts.TypeChecker): { yes: Expr; no?: Expr } | undefined {
   const { loc } = value;
   const { Any, Unknown, Never, Null, Number, String, BigInt, ESSymbol, NonPrimitive } = ts.TypeFlags;
   const { BooleanLiteral, Object } = ts.TypeFlags;
@@ -47,7 +47,8 @@ function isOne(type: ts.Type, value: Expr, checker: ts.TypeChecker): { yes: Expr
   if (type.flags & Never) return constant(false);
   const parts = members(type);
   const booleans = parts.filter((t) => t.flags & BooleanLiteral).length;
-  const tests = parts.map((t) => {
+  const any = (left: Expr, right: Expr): Expr => ({ kind: 'binary', op: '||', left, right, loc });
+  const tests = parts.map((t): { yes: Expr; no?: Expr } | undefined => {
     const kind = (text: string | undefined) => both(text === undefined ? undefined : predicate(text, value, 'unknown'));
     if (isNil(t)) return kind(t.flags & Null ? 'null' : 'undefined');
     if (t.flags & BooleanLiteral && booleans === 2) return kind('boolean');
@@ -67,8 +68,23 @@ function isOne(type: ts.Type, value: Expr, checker: ts.TypeChecker): { yes: Expr
     if (anyFunction(t, checker)) return kind('Function');
     const symbol = t.getSymbol();
     const of = symbol?.name;
-    if (!of || !checker.getTypeArguments(t as ts.TypeReference).every(anything)) return;
+    const instance = (name: string): Expr => ({ kind: 'test', test: 'instanceof', of: name, operand: value, loc });
+    // `{}` is each value but null and undefined. TypeScript takes only objects for a Record<string, unknown>.
+    if (of === '__type' && !t.getProperties().length && !t.getCallSignatures().length) {
+      if (t.getConstructSignatures().length) return;
+      const indexes = checker.getIndexInfosOfType(t);
+      const nil: Expr = any(kind('null')!.yes, kind('undefined')!.yes);
+      if (!indexes.length) return both({ kind: 'unary', op: '!', operand: nil, loc });
+      const every = indexes.every((one) => one.keyType.flags & String && anything(one.type));
+      return every ? { yes: kind('object')!.yes } : undefined;
+    }
+    const parameters = (t as ts.TypeReference).target?.typeParameters;
+    // The default of a typed array is each buffer that it can have.
+    const widest = (arg: ts.Type, i: number) =>
+      anything(arg) || (parameters?.[i] && arg === checker.getBaseConstraintOfType(parameters[i]));
+    if (!of || !checker.getTypeArguments(t as ts.TypeReference).every(widest)) return;
     if (/^(?:Readonly)?Array$/.test(of) && symbol.declarations?.every(builtIn)) return kind('Array');
+    if (/^Readonly(?:Map|Set)$/.test(of) && symbol.declarations?.every(builtIn)) return { yes: instance(of.slice(8)) };
     // A class of the platform is an interface with a global variable. A number has the type of the class Number.
     const variable = symbol.valueDeclaration;
     const primitives = [checker.getNumberType(), checker.getStringType(), checker.getBooleanType()];
@@ -81,13 +97,15 @@ function isOne(type: ts.Type, value: Expr, checker: ts.TypeChecker): { yes: Expr
       [...primitives, checker.getBigIntType(), checker.getESSymbolType()].some((p) => checker.isTypeAssignableTo(p, t))
     )
       return;
-    const yes: Expr = { kind: 'test', test: 'instanceof', of, operand: value, loc };
+    const yes = instance(of);
     const defined: Expr = { kind: 'test', test: 'defined', of, loc };
     return { yes, no: { kind: 'binary', op: '&&', left: defined, right: yes, loc } as Expr };
   });
   if (!tests.every((test) => test !== undefined)) return;
-  const any = (left: Expr, right: Expr): Expr => ({ kind: 'binary', op: '||', left, right, loc });
-  return tests.reduce((left, right) => ({ yes: any(left.yes, right.yes), no: any(left.no, right.no) }));
+  return tests.reduce((left, right) => ({
+    yes: any(left.yes, right.yes),
+    no: left.no && right.no && any(left.no, right.no),
+  }));
 }
 
 type Claim = { result: string; expr: Expr; refinement: string };
@@ -96,6 +114,8 @@ type Claim = { result: string; expr: Expr; refinement: string };
  * What the type predicate of a function says about its result, which its body has to prove. TypeScript narrows the
  * argument in both branches, so the result has to be true exactly for the values of the type. After `asserts x is T`,
  * only values of the type are left. TypeScript infers a predicate only from a body that proves it.
+ *
+ * ponytail: a type that no test decides has no claim, so its predicate is trusted if `checkClaims` admits it (#2294).
  */
 export function predicateClaims(lowering: Lowering, result: string, written: ts.TypeNode | undefined): Claim[] {
   const { checker, declaration, fn } = lowering;
@@ -110,13 +130,8 @@ export function predicateClaims(lowering: Lowering, result: string, written: ts.
       loc,
     });
   const holds: Expr = { kind: 'var', name: result, loc };
-  const exactly = ({ yes, no }: { yes: Expr; no: Expr }): Expr => ({
-    kind: 'conditional',
-    test: holds,
-    yes,
-    else: not(no),
-    loc,
-  });
+  const exactly = ({ yes, no }: { yes: Expr; no?: Expr }): Expr =>
+    no ? { kind: 'conditional', test: holds, yes, else: not(no), loc } : either(not(holds), yes);
 
   const claim = (signature: ts.SignatureDeclaration | ts.JSDocSignature): Claim[] => {
     const claimed = checker.getSignatureFromDeclaration(signature as ts.SignatureDeclaration);
@@ -125,17 +140,7 @@ export function predicateClaims(lowering: Lowering, result: string, written: ts.
     if (ts.isJSDocSignature(signature)) return fail(at, unproved);
     const { type } = found;
     const { This, AssertsThis, AssertsIdentifier } = ts.TypePredicateKind;
-    if (found.kind === AssertsThis) return fail(at, unproved);
-    if (found.kind === This) {
-      // An object has one class, the classes above it and no other.
-      const own = ts.isClassLike(declaration.parent) && declaration.parent;
-      const other = type?.getSymbol()?.valueDeclaration;
-      if (!own || !other || !ts.isClassLike(other)) return fail(at, unproved);
-      const same = own === other && checker.isTypeAssignableTo(checker.getTypeAtLocation(own), type!);
-      const related = own === other || derives(own, other, checker) || derives(other, own, checker);
-      if (!same && (related || unseenBase(own, checker) || unseenBase(other, checker))) return fail(at, unproved);
-      return [{ result, expr: same ? holds : not(holds), refinement: `this is ${checker.typeToString(type!)}` }];
-    }
+    if (found.kind === This || found.kind === AssertsThis) return fail(at, unproved);
     const parameter = signature.parameters[found.parameterIndex];
     const own = declaration.parameters[found.parameterIndex];
     // An argument can be undefined where the parameter has a default.
@@ -147,16 +152,17 @@ export function predicateClaims(lowering: Lowering, result: string, written: ts.
     const variable: Expr = { kind: 'var', name, loc };
     const value = scalar ? convert({ sort: sort as Sort, expr: variable }, 'unknown', own) : undefined;
     if (!type) {
-      if (!value) return fail(at, unproved);
+      if (!value) return [];
       return [
         { result, expr: truth({ sort: sort as Sort, expr: variable }, own, fail), refinement: `asserts ${name}` },
       ];
     }
     const given = checker.getTypeAtLocation(parameter);
     const refinement = `${name} is ${literalValues(type) ?? checker.typeToString(type)}`;
-    // A name such as uint8 says more than its type.
+    // A name such as uint8 says more than its type, and float64 does not.
     const written = numericNames(parameter, checker);
-    if ([...numericNames(signature.type, checker).keys()].some((text) => !written.has(text))) fail(at, unproved);
+    if ([...numericNames(signature.type, checker).keys()].some((text) => text !== 'float64' && !written.has(text)))
+      fail(at, unproved);
     const direct = value && isOne(type, value, checker);
     let test = direct;
     // The other types of the parameter decide it if a test tells them from this one, as null does for T | null.
@@ -196,13 +202,13 @@ export function predicateClaims(lowering: Lowering, result: string, written: ts.
         test = there && { yes: there, no: there };
       }
     }
-    if (!test) return fail(at, unproved);
+    if (!test) return claimsMore(type, given) ? fail(at, unproved) : [];
     if (found.kind === AssertsIdentifier) return [{ result, expr: test.yes, refinement }];
     if (fn.sort !== 'boolean') return fail(at, unproved);
     // An overload says nothing about the values that it does not take.
     const taken = signature === declaration ? undefined : value && isOne(given, value, checker);
     const expr = exactly(test);
-    return [{ result, expr: taken ? either(not(taken.no), expr) : expr, refinement }];
+    return [{ result, expr: taken?.no ? either(not(taken.no), expr) : expr, refinement }];
   };
 
   /** The predicate about an array that `x: number[] | string[]` stands for, whose elements decide it. */
@@ -215,6 +221,7 @@ export function predicateClaims(lowering: Lowering, result: string, written: ts.
     const expr: Expr = { kind: 'conditional', test: holds, yes, else: no, loc };
     return [{ result, expr, refinement: `${found.name} is ${found.yes.join('[] | ')}[]` }];
   };
-  const own = written ? (ofArray() ?? claim(declaration)) : [];
+  // TypeScript can infer a predicate where the source has another result, as in `const f: (x: 0 | 1) => boolean`.
+  const own = written && ts.isTypePredicateNode(written) ? (ofArray() ?? claim(declaration)) : [];
   return [...own, ...overloads(declaration as CheckedFunction, checker).flatMap(claim)];
 }

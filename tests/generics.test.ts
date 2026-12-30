@@ -537,7 +537,10 @@ test('a predicate can say that a value is not the null or undefined beside its t
     `/** @ensures result === (x !== null) */ export function some<T>(x: T | null): x is T { return x !== null; }\n${caller}`,
   );
   expect(claim).toMatchObject({ verified: ['some', 'g'], messages: [] });
-  expect(await check(some('return true;') + caller)).toMatchObject({ verified: ['some'], messages: ['x can be null'] });
+  expect(await check(some('return true;') + caller)).toMatchObject({
+    verified: [],
+    messages: ['Return type invariant failed: x is T', 'Unverified callee some'],
+  });
 });
 
 test.each([

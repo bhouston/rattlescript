@@ -540,24 +540,28 @@ export const generic = (type: ts.Type): boolean =>
   type.isUnionOrIntersection() ? type.types.some(generic) : !!(type.flags & ts.TypeFlags.Instantiable);
 
 /**
+ * Whether a type predicate says more of a value of the type `given` than the solver knows. `x is T` claims no more than
+ * that x is not null or undefined if x has the type T beside them. Each place that needs the value proves that.
+ */
+export function claimsMore(claimed: ts.Type, given: ts.Type | undefined): boolean {
+  const { Null, Undefined, Never, TypeParameter, Object } = ts.TypeFlags;
+  const members = (type: ts.Type | undefined) =>
+    (type?.isUnion() ? type.types : [type]).filter((t) => t && !(t.flags & (Null | Undefined)));
+  const [own, values] = [members(claimed), members(given)];
+  const same =
+    own.length === values.length && own.every((t) => values.includes(t) && t!.flags & (TypeParameter | Object));
+  // An unknown value stays unknown where a caller sees an object type, so nothing relies on that claim.
+  // A value whose type becomes never is an error where something relies on it.
+  return !(claimed.flags & Never) && !plain(claimed, given && anything(given)) && !same;
+}
+
+/**
  * Reject a cast in a comment or a type predicate that claims more than the solver checks, such as `n is 0 | 1`.
  * A package function could rely on it. The solver proves the claim that a value is not null or undefined.
  * `proves` says whether `predicateClaims` states the predicate of this function, which the solver then proves.
  */
 export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeChecker, proves = false) {
-  const { Null, Undefined } = ts.TypeFlags;
   const unproved = 'The checker cannot prove that the value has this type';
-  // `x is T` claims no more than that x is not null or undefined if x has the type T beside them. Each place that needs
-  // the value proves that. The other types can say more than the solver knows.
-  const same = (claimed: ts.Type, given: ts.Type | undefined) => {
-    const members = (type: ts.Type | undefined) =>
-      (type?.isUnion() ? type.types : [type]).filter((t) => t && !(t.flags & (Null | Undefined)));
-    const [own, values] = [members(claimed), members(given)];
-    return (
-      own.length === values.length &&
-      own.every((t) => values.includes(t) && t!.flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.Object))
-    );
-  };
   const visit = (child: ts.Node) => {
     if (ts.isFunctionLike(child)) {
       // TypeScript infers a predicate only from a body that proves it.
@@ -566,15 +570,7 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
       const predicate = signature && checker.getTypePredicateOfSignature(signature);
       const parameter = signature?.parameters[predicate?.parameterIndex ?? -1];
       const given = parameter && checker.getTypeOfSymbolAtLocation(parameter, child);
-      // An unknown value stays unknown where a caller sees an object type, so nothing relies on that claim.
-      // A value whose type becomes never is an error where something relies on it.
-      if (
-        predicate?.type &&
-        !(predicate.type.flags & ts.TypeFlags.Never) &&
-        !plain(predicate.type, given && anything(given)) &&
-        !same(predicate.type, given) &&
-        !(proves && child === node)
-      )
+      if (predicate?.type && claimsMore(predicate.type, given) && !(proves && child === node))
         fail(result!, unproved + '. Return a boolean instead');
     }
     // `x++` gives a variable of type T a value that no T may be.

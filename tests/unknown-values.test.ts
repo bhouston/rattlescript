@@ -536,11 +536,14 @@ export function given(x: any): unknown { return x.length; }`);
 
 test('does not use the claim that a value is impossible', async () => {
   const { verified, messages } = await check(`
-export function none(x: number | null): x is never { return x === null; }
 /** @ensures true */
-export function use(x: number | null): number { if (none(x)) return x; return 0; }`);
-  expect(verified).toEqual(['none']);
-  expect(messages).toHaveLength(1);
+export function use(x: number | null): number {
+  const none = (x: number | null): x is never => x === null;
+  if (none(x)) return x;
+  return 0;
+}`);
+  expect(verified).toEqual([]);
+  expect(messages).toEqual(['Type invariant failed: never']);
 });
 
 test('does not trust a type predicate that is not proved', async () => {
@@ -554,10 +557,12 @@ export function date(x: unknown): x is Date { return x instanceof Date; }
 /** @ensures implies(result, typeof x === 'number') */
 export function wrong(x: unknown): boolean { return date(x); }
 `);
-  expect(verified).toEqual(['lies', 'weak', 'date']);
+  expect(verified).toEqual(['date']);
   expect(messages).toEqual([
-    'x can be something other than number',
-    'x can be something other than number',
+    'Return type invariant failed: x is number',
+    'Unverified callee lies',
+    'Return type invariant failed: x is number',
+    'Unverified callee weak',
     'Postcondition failed',
   ]);
 });
@@ -1238,6 +1243,7 @@ test.each<[string, string, string]>([
   ['(v: number | string)', 'v is number', "return typeof v === 'number';"],
   ['(v: number | null)', 'v is number', 'return v !== null;'],
   ['(v: any)', 'v is null | undefined', 'return v == null;'],
+  ['(v: unknown)', "v is import('@verifyscript/core').float64", "return typeof v === 'number';"],
   ['(v: unknown)', 'v is boolean', "return typeof v === 'boolean';"],
   ['(v: unknown)', 'v is true', 'return v === true;'],
   ['(v: unknown)', 'v is object', "return (typeof v === 'object' && v !== null) || typeof v === 'function';"],
@@ -1245,6 +1251,11 @@ test.each<[string, string, string]>([
   ['(v: unknown)', 'v is (...args: any[]) => any', "return typeof v === 'function';"],
   ['(v: unknown)', 'v is any[]', 'return Array.isArray(v);'],
   ['(v: unknown)', 'v is Map<any, any>', 'return v instanceof Map;'],
+  ['(v: unknown)', 'v is ReadonlyMap<unknown, unknown>', 'return v instanceof Map;'],
+  ['(v: unknown)', 'v is Uint8Array', 'return v instanceof Uint8Array;'],
+  ['(v: unknown)', 'v is Record<string, unknown>', "return typeof v === 'object' && v !== null;"],
+  ['(v: unknown)', 'v is Record<string, any>', "return typeof v === 'object' && v !== null && !Array.isArray(v);"],
+  ['(v: unknown)', 'v is {}', 'return v !== null && v !== undefined;'],
   ['(v: number | P)', 'v is P', "return typeof v !== 'number';"],
   ['(v: P | null)', 'v is P', 'return v !== null;'],
   ['(v: string | number[])', 'v is number[]', "return typeof v !== 'string';"],
@@ -1255,6 +1266,7 @@ test.each<[string, string, string]>([
   ['(v: unknown)', 'asserts v is number', throws("typeof v !== 'number' || v < 0")],
   ['(v: string | undefined)', 'asserts v is string', throws('v === undefined')],
   ['(v: P | null)', 'asserts v is P', throws('v === null')],
+  ['(v: string)', "asserts v is 'a'", throws("v !== 'a'")],
   ['(v: unknown)', 'asserts v', throws('!v')],
 ])('proves the type predicate of f%s: %s { %s }', async (...parts) => {
   expect(await check(point + guard(parts))).toMatchObject({ verified: ['f'], messages: [] });
@@ -1273,7 +1285,13 @@ test.each<[parameter: string, claim: string, body: string, message?: string]>([
   ['(v: number | P)', 'v is P', 'return true;'],
   ['(v: P | null)', 'v is P', 'return true;'],
   ['(v: any)', 'v is number', 'return v !== 0;'],
+  ['(v: any)', 'v is number', "v = 1; return typeof v === 'number';"],
+  ['(v: unknown)', 'v is Record<string, unknown>', "return typeof v === 'object';"],
+  ['(v: unknown)', 'v is Uint8Array', 'return v !== null;'],
+  ['(v: unknown)', 'v is ReadonlySet<unknown>', 'return v instanceof Map;'],
+  ['(v: unknown)', 'v is {}', 'return v !== null;'],
   // The result is false for some values of the type.
+  ['(v: unknown)', 'v is {}', "return typeof v === 'object' && v !== null;"],
   ['(v: unknown)', 'v is number', "return typeof v === 'number' && v > 0;"],
   ['(v: unknown)', 'v is object', "return typeof v === 'object' && v !== null;"],
   ['(v: unknown)', 'v is Date', 'return false;'],
@@ -1287,15 +1305,16 @@ test.each<[parameter: string, claim: string, body: string, message?: string]>([
   ['(v: P | null)', 'asserts v is P', ''],
   ['(v: unknown)', 'asserts v', '', failed + 'asserts v'],
   // No test decides these types.
-  ['(v: unknown)', 'v is P', "return typeof v === 'object';", unproved],
-  ['(v: unknown)', 'v is string[]', 'return Array.isArray(v);', unproved],
-  ['(v: unknown)', 'v is Map<string, number>', 'return v instanceof Map;', unproved],
-  ['(v: unknown)', 'v is (x: number) => number', "return typeof v === 'function';", unproved],
-  ['(v: unknown)', 'v is Number', "return typeof v === 'number';", unproved],
+  ['(v: unknown)', 'v is `#${string}`', 'return true;', unproved],
+  ['(v: unknown)', "v is import('@verifyscript/core').int", 'return Number.isInteger(v);', unproved],
+  ['(v: string | P)', 'v is { x: 1 }', "return typeof v !== 'string';", unproved],
   ['(v: number = 1)', 'v is number', 'return true;', unproved],
-])('refuses the type predicate of f%s: %s { %s }', async (parameter, claim, body, message = failed + claim) => {
-  expect(await check(point + guard([parameter, claim, body]))).toMatchObject({ verified: [], messages: [message] });
-});
+])(
+  'refuses the type predicate of f%s: %s { %s }',
+  async (parameter, claim, body, message = failed + claim.replace('asserts ', '')) => {
+    expect(await check(point + guard([parameter, claim, body]))).toMatchObject({ verified: [], messages: [message] });
+  },
+);
 
 test('proves the type predicate of an overload', async () => {
   const program = (body: string) => `
@@ -1304,8 +1323,9 @@ export function f(v: unknown): v is string;
 /** @ensures true */
 export function f(v: unknown): boolean { ${body} }`;
   expect(await check(program("return typeof v === 'string';"))).toMatchObject({ verified: ['f'], messages: [] });
-  expect(await check(program('return v !== 0;'))).toMatchObject({
-    verified: [],
-    messages: [failed + 'v is never', failed + 'v is string'],
-  });
+  for (const [body, claim] of [
+    ['return v !== 0;', 'v is never'],
+    ["return typeof v === 'string' && v !== '';", 'v is string'],
+  ] as const)
+    expect(await check(program(body))).toMatchObject({ verified: [], messages: [failed + claim] });
 });
