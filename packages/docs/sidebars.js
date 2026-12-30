@@ -44,6 +44,7 @@ module.exports = {
             'case-studies/lodash',
             'case-studies/luxon',
             'case-studies/matterjs',
+            'case-studies/moment',
             'case-studies/node-prewarm',
             'case-studies/node-semver',
             'case-studies/nodemon',

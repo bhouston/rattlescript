@@ -301,7 +301,7 @@ export default function Home() {
         <section aria-labelledby="case-studies">
           <h2 id="case-studies">Bugs found in open-source projects</h2>
           <p>
-            We found <strong>86 bugs affecting 265 functions in 21 of 28 projects</strong> that are tested and widely
+            We found <strong>97 bugs affecting 280 functions in 22 of 29 projects</strong> that are tested and widely
             used, while adding contracts to our forks.
           </p>
           <table className={styles.studies}>
