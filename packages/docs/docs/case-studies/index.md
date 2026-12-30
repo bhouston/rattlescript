@@ -4,16 +4,17 @@ title: Case studies
 
 # Case studies
 
-We found **135 bugs in 34 of 43 projects** while adding contracts to them. Each study lists every bug with the functions it affects, and shows the contracts and their limits.
+We found **156 bugs in 35 of 44 projects** while adding contracts to them. Each study lists every bug with the functions it affects, and shows the contracts and their limits.
 
 One mistake repeated in many functions counts as one bug. Every bug counted here reproduces on the original code through the public API. Findings that we are not sure about are listed on the pages as suspected bugs and are not counted.
 
 ## Finding bugs in mature projects
 
-We found **101 bugs affecting 290 functions in 23 of 30 projects** that are tested and widely used, while adding contracts to our forks. Some need unusual inputs or extreme numbers.
+We found **122 bugs affecting 317 functions in 24 of 31 projects** that are tested and widely used, while adding contracts to our forks. Some need unusual inputs or extreme numbers.
 
 | Project                                   | Bugs | Functions affected | What we found                                                                                               |
 | ----------------------------------------- | ---: | -----------------: | ----------------------------------------------------------------------------------------------------------- |
+| [Turf](turf.md)                           |   21 |                 27 | Mean directions to the west and south were wrong, reducers skipped items, and weights had no effect.        |
 | [Luxon](luxon.md)                         |   16 |                 25 | `DateTime.utc` changed the options of its caller, and relative times lost a hundredth.                      |
 | [Matter.js](matterjs.md)                  |   11 |                 23 | Moving a composite left nested ones behind, and a time scale of 0 made positions `NaN`.                     |
 | [Moment.js](moment.md)                    |   11 |                 15 | Turkish showed the 40th day as `NaN`, and 24 locales rejected 24-hour times with a day period.              |
