@@ -436,19 +436,25 @@ export function assign(
   if (stored) return stored;
   if (ofRecord(lowering, left)) changedRecord(left, checker);
   const compound = compoundOperator(assignment ? assignment.operatorToken.kind : step!.operator);
-  const set = setField(lowering, left, scope, (sort, read) => {
-    if (saved) return convert(saved, sort, left);
-    if (assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken)
-      return lowering.expected(assignment.right, scope, executable, sort);
-    if (!assignment || !compound) return fail(update, `Write ${left.getText()} = ... with the new value`);
-    const { right } = assignment;
-    const value = lowering.expression(right, scope, executable);
-    return convert(
-      scalarBinary(update!, loc, compound, left, read(), right, value, float64, mixed, fail),
-      sort,
-      update,
-    );
-  });
+  const set = setField(
+    lowering,
+    left,
+    scope,
+    (sort, read) => {
+      if (saved) return convert(saved, sort, left);
+      if (assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+        return lowering.expected(assignment.right, scope, executable, sort);
+      if (!assignment || !compound) return fail(update, `Write ${left.getText()} = ... with the new value`);
+      const { right } = assignment;
+      const value = lowering.expression(right, scope, executable);
+      return convert(
+        scalarBinary(update!, loc, compound, left, read(), right, value, float64, mixed, fail),
+        sort,
+        update,
+      );
+    },
+    !saved && assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken ? assignment.right : undefined,
+  );
   if (set) return [set];
   if (ts.isElementAccessExpression(left)) {
     const receiver = left.expression;
