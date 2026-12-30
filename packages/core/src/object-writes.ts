@@ -1065,7 +1065,8 @@ export class ObjectWrites {
       const place = isPair(shape) && isCalculated(target) ? target.argumentExpression : undefined;
       const key = place ? '0' : keyOf(target);
       const field = this.field(shape, key, target);
-      if (place && (field.shape || !shape.every(({ sort }) => sort === field.sort))) fail(target, sameElements);
+      if (place && (field.shape || !shape.every((f) => this.field(shape, f.name, target).sort === field.sort)))
+        fail(target, sameElements);
       if (field.dense) fail(target, 'Assign one array element or use push instead of replacing the whole array');
       const id = this.temporaries++;
       const name = (kind: string): Expr => ({ kind: 'var', name: kind + id, loc });
