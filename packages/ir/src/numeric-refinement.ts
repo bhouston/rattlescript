@@ -76,6 +76,12 @@ function oneOf(type: string, value: Expr): Expr | undefined {
         loc,
       };
     }
+    if (text === 'Object') {
+      const object: Expr = { kind: 'test', test: 'typeof', of: 'object', operand: value, loc };
+      const nothing: Expr = { kind: 'literal', value: null, loc };
+      const there: Expr = { kind: 'binary', op: '!==', left: value, right: nothing, loc };
+      return { kind: 'binary', op: '&&', left: object, right: there, loc };
+    }
     if (text === 'Function') return { kind: 'test', test: 'typeof', of: 'function', operand: value, loc };
     if (text === 'Array') return { kind: 'test', test: 'isArray', of: text, operand: value, loc };
     const values = text === 'null' ? [null] : text === 'undefined' ? [undefined] : listed(text);
