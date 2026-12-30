@@ -2,7 +2,7 @@ import { isEntryDeclaration } from './entry-value.js';
 import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import { proofImport } from './proof-imports.js';
-import { frozenValue, tableOf, tableProblem, unwrap, type Table } from './constant-tables.js';
+import { arrowIn, frozenValue, tableOf, tableProblem, unwrap, type Table } from './constant-tables.js';
 import {
   assetDeclaration,
   assetExtension,
@@ -173,10 +173,18 @@ function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker:
           closed(value, checker, constants) ||
           (table.kind === 'object' &&
             (importedArray(value, checker) ||
+              !!arrowIn(value) ||
               (!isNative(d.getSourceFile()) &&
                 ts.isArrayLiteralExpression(value) &&
                 value.elements.every((e) => closed(e, checker, constants))))),
         (value) => inexactPower(value, checker, constants),
+        (key) => {
+          const type = checker.getTypeAtLocation(key);
+          const members = type.isUnion() ? type.types : [type];
+          return wrapper(key) || !members.every((member) => member.isStringLiteral())
+            ? undefined
+            : members.map((member) => (member as ts.StringLiteralType).value);
+        },
       );
 }
 

@@ -248,6 +248,23 @@ export function escapeChar(char: string): string {
 - `T.name` can be the [default of a parameter](functions.md#parameter-defaults), also in a pattern such as `{ digits = T.digits }`.
 - In JavaScript, an object that is read with a string needs a type, such as `/** @type {Record<string, number>} */`.
 
+An object can also hold arrow functions, and a call through a key runs the one that the key names:
+
+```ts
+const checks = {
+  DE: (text: string) => text.length === 5,
+  CH: (text: string) => text.length === 4,
+};
+
+/** @ensures !result || text.length === (country === 'DE' ? 5 : 4) */
+export function isPostalCode(text: string, country: 'DE' | 'CH'): boolean {
+  return checks[country](text);
+}
+```
+
+- The proof uses the body of each function, as for [a function inside a function](functions.md#functions-inside-functions), with the same limits. The table belongs to the file of the call.
+- The key must name a function of the table. For a key of type `string`, use `Object.freeze`, and require or test the names.
+
 An object with defaults can stand in for an options parameter that is missing:
 
 ```ts
@@ -273,7 +290,7 @@ export function separatorOf(options?: { separator?: string; digits?: number }): 
 - Code that can change the table or pass it on, such as `T.add(3)`, `T.a = 5`, `const alias = T` or `use(T)`, makes the contents unknown, and the error names that line. So does an `export`.
 - `Object.freeze({ small: 1 })` and `Object.freeze([2, 3])` allow all of this. They do not protect a `Set` or a `Map`, so do not export those.
 - Writing to a value, as in `T[k][m] = v`, is always rejected, because `T['__proto__']` is the prototype of every object.
-- With `--isolated`, tables work in functions and class methods if every entry is a literal, also in the tables that a spread copies. A function cannot read a table with `$` or an escape such as `\n` in its text. Methods of a class in a TypeScript file cannot read a table.
+- With `--isolated`, tables work in functions and class methods if every entry is a literal and no function, also in the tables that a spread copies. A function cannot read a table with `$` or an escape such as `\n` in its text. Methods of a class in a TypeScript file cannot read a table.
 - Another package cannot use a contract that reads a table.
 
 ## Arrays with a fixed length

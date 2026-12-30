@@ -129,6 +129,12 @@ const reads = ['has', 'get', 'includes', 'indexOf', 'join', 'keys', 'values', 'e
 /** These pass the table itself to a callback, after the element and its position. */
 const callbacks = ['forEach', 'map', 'filter', 'some', 'every', 'find', 'findIndex'];
 
+/** An arrow function in a table. A call of it gives it no access to the table, because it gets no `this`. */
+export function arrowIn(value: ts.Expression): ts.ArrowFunction | undefined {
+  const node = unwrap(value);
+  return ts.isArrowFunction(node) ? node : undefined;
+}
+
 const outside = (given: ts.Node) => {
   let node = given;
   while (wrapper(node.parent)) node = node.parent;
@@ -148,8 +154,11 @@ const copiesFields = (name: ts.BindingName) =>
     );
   });
 
-/** Whether a use of a table can neither change it nor give it to other code. */
-function onlyReads(id: ts.Identifier): boolean {
+/**
+ * Whether a use of a table can neither change it nor give it to other code. `calls` says whether a call of a field can
+ * only run a function that the table lists, which gets no `this`.
+ */
+function onlyReads(id: ts.Identifier, calls: (field: ts.AccessExpression) => boolean): boolean {
   if (ts.findAncestor(id, (n) => ts.isTypeNode(n) && !ts.isExpressionWithTypeArguments(n))) return true;
   let node = outside(id);
   // The pattern of `const { a } = options ?? T` is all that gets the table.
@@ -172,6 +181,7 @@ function onlyReads(id: ts.Identifier): boolean {
     if (ts.isTaggedTemplateExpression(use)) return false;
     if (!(ts.isCallExpression(use) || ts.isNewExpression(use)) || use.expression !== access) return true;
     return (
+      calls(parent) ||
       reads.includes(name ?? '') ||
       (callbacks.includes(name ?? '') &&
         use.arguments?.length === 1 &&
@@ -237,6 +247,8 @@ export function tableProblem(
   known: (value: ts.Expression) => boolean,
   /** A more exact reason why a value is unknown. */
   reason: (value: ts.Expression) => string | undefined = () => undefined,
+  /** The names that a calculated key can have, if its type lists them. */
+  keys: (key: ts.Expression) => string[] | undefined = () => undefined,
 ): string | undefined {
   const file = d.getSourceFile();
   const knownEntry = (value: ts.Expression) => {
@@ -261,9 +273,18 @@ export function tableProblem(
     return `It is exported, so code in another file can change it. ${own ? 'Write Object.freeze(...) around its value' : 'Remove the export'}`;
   if (!frozen && file.text.includes('eval') && usesEval(file)) return 'eval can change it';
   if (frozen) return;
+  const names = new Set(entries.map(({ name }) => name));
+  const calls = (field: ts.AccessExpression) => {
+    if (kind !== 'object') return false;
+    if (ts.isPropertyAccessExpression(field)) return names.has(field.name.text);
+    return !!keys(field.argumentExpression)?.every((name) => names.has(name));
+  };
   const use = namesOf(file)
     .get(d.name.getText())!
-    .find((id) => id !== d.name && !isLabel(id) && bindingsOf(id).includes(d.name as ts.Identifier) && !onlyReads(id));
+    .find(
+      (id) =>
+        id !== d.name && !isLabel(id) && bindingsOf(id).includes(d.name as ts.Identifier) && !onlyReads(id, calls),
+    );
   if (!use) return;
   const { line } = file.getLineAndCharacterOfPosition(use.getStart());
   if (
