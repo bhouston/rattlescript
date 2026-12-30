@@ -3,6 +3,7 @@ import ts from 'typescript';
 import { builtIn, javascriptFile } from './extensions.js';
 import { hidesNil } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
+import { copiedValues, givenTo, type Given } from './copied-values.js';
 import { calculates, fieldChanges, modifies, placesOf, placeValue, replaces, type FieldChange } from './field-types.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { misfitsOf } from './method-source.js';
@@ -623,11 +624,13 @@ export function wrongStores(
           hidden ??
           (hiding(store) ? { message: `${placeValue(store)!.getText()} hides that the value is missing` } : undefined);
         const copy = path?.length ? undefined : copies.get(store.node);
-        // The error of a value does not say which of its members is wrong.
+        // The error of a value does not say which of its members is wrong. A wrong element can be the one that is copied.
         const read =
-          path && misfit
-            ? value && target && mismatchAt(checker.getTypeAtLocation(unwrap(value)), target, path)
-            : misfit;
+          path && misfit && target && value && replaces(store.node)
+            ? mismatchAt(checker.getTypeAtLocation(unwrap(value)), target, path)
+            : path && !target
+              ? undefined
+              : misfit;
         if (!read && !copy) continue;
         const place = placeOf(source, store.node.getStart());
         const where = `in line ${place.line} of ${basename(place.file)}`;
@@ -669,9 +672,12 @@ export function wrongStores(
     const changed = sources.flatMap((source) => [...fieldChanges(source), ...[...placesOf(source).values()].flat()]);
     const stores = changed.flatMap((store) => {
       const { node } = changedElement(store);
-      const values = addedValues(node) ?? [placeValue({ node, object: store.object }) ?? []].flat();
-      return values.map((value) => ({ store, value: ts.isSpreadElement(value) ? value.expression : value }));
+      const value = placeValue({ node, object: store.object });
+      const values = addedValues(node)?.map((one) => (ts.isSpreadElement(one) ? one.expression : one));
+      const given: Given[] = (values ?? (value ? [value] : [])).map((one) => ({ value: one, from: [] }));
+      return (given.length ? given : givenTo(node)).map((one) => ({ store, ...one }));
     });
+    const copied = copiedValues(sources, checker);
     let before: number;
     do {
       before = copies.size;
@@ -691,8 +697,11 @@ export function wrongStores(
       };
       const context = { checker, unset: () => undefined, wrong };
       const names = unsetNames(sources, checker, context.unset, wrong);
-      for (const { store, value } of stores) {
-        const message = copies.has(store.node) ? undefined : wrongCopy(value, { ...context, passed: names });
+      const copy = copied(wrong);
+      for (const { store, value, from } of stores) {
+        const message = copies.has(store.node)
+          ? undefined
+          : ((from.length ? undefined : wrongCopy(value, { ...context, passed: names })) ?? copy(value, from));
         if (message) copies.set(store.node, message);
       }
     } while (copies.size > before);

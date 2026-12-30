@@ -4,6 +4,7 @@ import { setsField } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
 import { builtIn, typescriptFile } from './extensions.js';
 import { changed, changers } from './field-types.js';
+import { platformFile } from './library.js';
 import { memberKey, storing, unwrap, wrapper } from './module-writes.js';
 import { derivedClasses, mayDerive } from './patches.js';
 
@@ -379,6 +380,8 @@ function wrongRead(
 ): string | undefined {
   for (const read of sources(value, checker, new Set(), true)) {
     const { symbol, object } = fieldRead(read, checker) ?? {};
+    // The length of an array is a number, whatever its elements are.
+    if (symbol?.declarations?.some((d) => platformFile(d.getSourceFile()))) continue;
     const found =
       symbol &&
       (wrong(symbol, path) ??

@@ -192,4 +192,80 @@ export class B extends A {
     expect((await check(typed('v.options = { size: 2 };'), 'ts')).verified).toEqual(['A.one', 'B.claim']);
     expect((await check(typed('v.options = {};'), 'ts')).verified).toEqual(['A.one']);
   });
+
+  // The place of the wrong value, how a method copies it to `n`, and other members or code.
+  const reads: [place: 'xs' | 'o' | 'a', copy: string, members?: string, after?: string][] = [
+    ['xs', 'this.n = this.xs[0]!;'],
+    ['xs', 'for (const x of this.xs) this.n = x;'],
+    ['xs', 'for (this.n of this.xs);'],
+    ['xs', 'const [x] = this.xs; this.n = x!;'],
+    ['xs', '[this.n] = this.xs as [number];'],
+    ['xs', 'this.xs.forEach((x) => { this.n = x; });'],
+    ['xs', 'this.n = this.xs.at(0)!;'],
+    ['xs', 'this.n = this.xs.slice()[0]!;'],
+    ['xs', 'this.n = this.xs.map((x) => x)[0]!;'],
+    ['xs', 'this.n = this.xs.reduce((a, b) => b, 0);'],
+    ['xs', 'const c = [...this.xs]; this.n = c[0]!;'],
+    ['xs', 'const c: number[] = []; c.push(this.xs[0]!); this.n = c[0]!;'],
+    ['xs', "const k = new Map<string, number>(); k.set('a', this.xs[0]!); this.n = k.get('a')!;"],
+    ['xs', 'for (const x of new Set(this.xs)) this.n = x;'],
+    ['xs', 'const f = () => this.xs[0]!; this.n = f();'],
+    ['xs', 'this.set(...(this.xs as [number]));', 'set(x: number): void { this.n = x; }'],
+    ['xs', 'this.n = this.first;', 'get first(): number { return this.xs[0]!; }'],
+    ['xs', 'this.n = same(this.xs[0]!);', '', 'function same<T>(x: T): T { return x; }'],
+    [
+      'xs',
+      'this.n = run((x) => x, this.xs[0]!);',
+      '',
+      'function run(f: (x: number) => number, x: number) { return f(x); }',
+    ],
+    ['o', 'for (const { v } of [this.o]) this.n = v;'],
+    ['o', 'const q = { ...this.o }; this.n = q.v;'],
+    ['o', 'const q = { r: { s: 1 } }; q.r = { s: this.o.v }; this.n = q.r.s;'],
+    ['o', 'const q = Object.assign({}, this.o); this.n = q.v;'],
+    ['o', '({ v: this.n } = this.o);'],
+    ['o', 'this.n = vOf(this.o);', '', 'function vOf({ v }: { v: number }): number { return v; }'],
+    ['a', 'this.n = this.a.x!.v;'],
+    ['a', 'this.n = this.a.x?.v ?? 0;'],
+    ['a', 'const { x: { v } = { v: 1 } } = this.a; this.n = v;'],
+  ];
+  // These give a number, whatever the elements and the members are.
+  const others: typeof reads = [
+    ['xs', 'this.n = this.xs.length;'],
+    ['xs', 'this.n = this.xs.indexOf(1);'],
+    ['xs', 'this.n = new Set(this.xs).size;'],
+    ['xs', 'this.xs.forEach((_, i) => { this.n = i; });'],
+    ['xs', 'this.n = this.xs.some((x) => x > 0) ? 1 : 0;'],
+    ['o', 'const q = { r: 1, s: this.o.v }; this.n = q.r;'],
+    ['o', 'const q = { ...this.o, v: 1 }; this.n = q.v;'],
+  ];
+  const wrong = { xs: "(l.xs as any)[0] = 'a';", o: "(l.o as any).v = 'a';", a: "(l.a.x as any).v = 'a';" };
+  const right = { xs: 'l.xs[0] = 3;', o: 'l.o.v = 3;', a: 'l.a.x!.v = 3;' };
+  test.each([
+    ['of another type', reads, wrong, []],
+    ['of the right type', reads, right, reads],
+    ['of another type that is not read', others, wrong, others],
+  ])('from an array or an object with a value %s (#2168)', async (_, forms, stores, proved) => {
+    const folder = join(directory, String(++count));
+    mkdirSync(folder);
+    const classes = forms.map(
+      ([, body, members = '', after = ''], i) => `export class L${i} {
+  xs: number[] = [1];
+  o: { v: number } = { v: 1 };
+  a: { x?: { v: number } } = { x: { v: 1 } };
+  n: number = 0;
+  ${members}
+  up(): void { ${body} }
+  /** @ensures result === true */
+  claim(): boolean { return typeof this.n === 'number'; }
+}
+${after}`,
+    );
+    const names = forms.map((_, i) => `L${i}`);
+    const code = forms.map(([place], i) => `export function s${i}(l: L${i}): void { ${stores[place]} }`);
+    writeFileSync(join(folder, 'a.ts'), classes.join('\n'));
+    writeFileSync(join(folder, 'b.ts'), [`import { ${names.join(', ')} } from './a.js';`, ...code].join('\n'));
+    const { verified } = await verify([join(folder, 'a.ts'), join(folder, 'b.ts')]);
+    expect(forms.filter((_, i) => verified.includes(`L${i}.claim`))).toEqual(proved);
+  });
 });

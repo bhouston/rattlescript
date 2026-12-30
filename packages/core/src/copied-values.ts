@@ -1,0 +1,362 @@
+import ts from 'typescript';
+import { modifies } from './field-types.js';
+import { platformFile } from './library.js';
+import { isAccess, isPattern, literalKey, memberKey, storing, unwrap, wrapper } from './module-writes.js';
+import { derivedClasses, mayDerive } from './patches.js';
+
+// Where a value comes from: through variables, parameters, patterns, arrays, spreads and the results of calls.
+
+/** An expression that gives a place its value, or a member of it. The elements of an array and of a Map have no name. */
+export interface Given {
+  value: ts.Expression;
+  /** The members that the place gets from the value, as `['a', 'b']` for `x` in `({ a: { b: x } } = value)`. */
+  from: readonly string[];
+}
+/** A value that code gives a variable, or the member `at` of the object in it. */
+type Flow = Given & { at: readonly string[] };
+/** Why a field, or what a path of members reads from the object in it, can have a value of another type. */
+type WrongField = (field: ts.Symbol, path: readonly string[]) => string | undefined;
+
+/** The methods that put an argument in an array, a Map or a Set, and the place of the first such argument. */
+const adding = new Map([
+  ['push', 0],
+  ['unshift', 0],
+  ['fill', 0],
+  ['splice', 2],
+  ['set', 0],
+  ['add', 0],
+]);
+
+/** The values that an assignment, a pattern or the head of a loop gives a place. */
+export function givenTo(place: ts.Node, from: readonly string[] = []): Given[] {
+  const { parent } = place;
+  if (wrapper(parent) || ts.isSpreadElement(parent) || ts.isArrayLiteralExpression(parent))
+    return givenTo(parent, from);
+  if (modifies(parent) && parent.left === place) {
+    const operator = parent.operatorToken.getText();
+    const own = storing.has(operator) || operator === '+=' ? [{ value: parent.right, from }] : [];
+    // In `[x = 1] = xs`, the right side is only a default.
+    return isPattern(parent) ? [...own, ...givenTo(parent, from)] : own;
+  }
+  if (ts.isForOfStatement(parent) && parent.initializer === place) return [{ value: parent.expression, from }];
+  if (ts.isPropertyAssignment(parent) && parent.initializer === place)
+    return givenTo(parent.parent, [memberKey(parent.name) ?? [], from].flat(2));
+  if (ts.isShorthandPropertyAssignment(parent) && parent.name === place) {
+    const { objectAssignmentInitializer: value } = parent;
+    return [...(value ? [{ value, from }] : []), ...givenTo(parent.parent, [parent.name.text, ...from])];
+  }
+  return ts.isSpreadAssignment(parent) ? givenTo(parent.parent, from) : [];
+}
+
+const collection = /^(Weak)?(Map|Set)$/;
+
+/**
+ * The variable at the start of an expression such as `q.a[0].b`, or the field with a Map or a Set, with the names of the
+ * members after it.
+ */
+function rootOf(value: ts.Expression, checker: ts.TypeChecker) {
+  const at: string[] = [];
+  let node = unwrap(value);
+  for (; isAccess(node); node = unwrap(node.expression)) {
+    const field = ts.isPropertyAccessExpression(node) && checker.getSymbolAtLocation(node.name)?.valueDeclaration;
+    if (field && collection.test(checker.getTypeAtLocation(node).symbol?.name)) return { d: field, at };
+    if (ts.isPropertyAccessExpression(node)) at.unshift(node.name.text);
+    else if (ts.isStringLiteralLike(node.argumentExpression)) at.unshift(node.argumentExpression.text);
+  }
+  const d = ts.isIdentifier(node) ? declarationOf(node, checker) : undefined;
+  return d && (ts.isVariableDeclaration(d) || ts.isParameter(d) || ts.isBindingElement(d)) ? { d, at } : undefined;
+}
+
+function declarationOf(name: ts.Identifier, checker: ts.TypeChecker) {
+  const symbol = ts.isShorthandPropertyAssignment(name.parent)
+    ? checker.getShorthandAssignmentValueSymbol(name.parent)
+    : checker.getSymbolAtLocation(name);
+  const found = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+  return found?.valueDeclaration;
+}
+
+/** Whether a declared type contains a type parameter, so that a value of it comes from another value. */
+function isGeneric(type: ts.Node | undefined, checker: ts.TypeChecker): boolean {
+  if (!type) return true;
+  if ([ts.SyntaxKind.AnyKeyword, ts.SyntaxKind.UnknownKeyword, ts.SyntaxKind.ThisType].includes(type.kind)) return true;
+  if (ts.isTypeReferenceNode(type) && checker.getTypeAtLocation(type).flags & ts.TypeFlags.TypeParameter) return true;
+  return !!ts.forEachChild(type, (child) => ts.isTypeNode(child) && isGeneric(child, checker));
+}
+
+type Code = ts.FunctionLikeDeclaration & { body: ts.Node };
+const hasBody = (node: ts.Node | undefined): node is Code =>
+  !!node && ts.isFunctionLike(node) && 'body' in node && !!node.body;
+
+/** The values that a function returns. */
+function returned({ body }: Code): ts.Expression[] {
+  if (!ts.isBlock(body)) return [body as ts.Expression];
+  const found: ts.Expression[] = [];
+  const visit = (node: ts.Node): void => {
+    if ((ts.isReturnStatement(node) || ts.isYieldExpression(node)) && node.expression) found.push(node.expression);
+    if (!ts.isFunctionLike(node)) ts.forEachChild(node, visit);
+  };
+  visit(body);
+  return found;
+}
+
+/** Finds out why a value can be a copy of one in a field that some code gives a value of another type. */
+export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeChecker) {
+  const flows = new Map<ts.Declaration, Flow[]>();
+  let count = 0;
+  const seen = new Set<string>();
+  const ids = new Map<ts.Node, number>();
+  const idOf = (node: ts.Node) => ids.get(node) ?? (ids.set(node, ids.size), ids.size - 1);
+  const add = (to: ts.Declaration | undefined, given: Given, at: readonly string[] = []) => {
+    const id = to && [idOf(to), idOf(given.value), given.from, '', at].join();
+    if (!to || !id || seen.has(id)) return;
+    seen.add(id);
+    flows.set(to, [...(flows.get(to) ?? []), { ...given, at }]);
+    count++;
+  };
+  const overrides = new Map<string, Code[]>();
+  for (const cls of files.flatMap(derivedClasses))
+    for (const m of cls.members) {
+      const name = hasBody(m) && m.name && memberKey(m.name as ts.PropertyName);
+      if (name) overrides.set(name, [...(overrides.get(name) ?? []), m as Code]);
+    }
+
+  /** The functions that an expression can hold. */
+  const functionsOf = (given: ts.Expression, visited = new Set<ts.Node>()): Code[] => {
+    const node = unwrap(given);
+    if (visited.has(node)) return [];
+    visited.add(node);
+    if (hasBody(node)) return [node];
+    const name = ts.isIdentifier(node) ? node : ts.isPropertyAccessExpression(node) ? node.name : undefined;
+    const d = name && ts.isIdentifier(name) ? declarationOf(name, checker) : undefined;
+    if (!d) return [];
+    const own = (d as { initializer?: ts.Expression }).initializer;
+    const inner = [...(own ? [own] : []), ...(flows.get(d) ?? []).map(({ value }) => value)];
+    const written = checker.getSymbolAtLocation(name!)?.declarations?.filter(hasBody) ?? (hasBody(d) ? [d] : []);
+    const cls = d.parent;
+    const others = ts.isClassLike(cls)
+      ? (overrides.get(name!.text) ?? []).filter(
+          ({ parent }) => ts.isClassLike(parent) && parent !== cls && mayDerive(parent, cls, checker),
+        )
+      : [];
+    return [
+      ...(hasBody(d) ? [d] : []),
+      ...written,
+      ...others,
+      ...inner.flatMap((value) => functionsOf(value, visited)),
+    ];
+  };
+  /** The functions that a call runs, or its declaration if it is one of the platform. */
+  const calledBy = (node: ts.CallExpression | ts.NewExpression) => {
+    const declared = checker.getResolvedSignature(node)?.declaration;
+    const library = declared && platformFile(declared.getSourceFile()) ? declared : undefined;
+    const own = hasBody(declared) ? [declared] : [];
+    return { declared, library, code: library ? [] : [...new Set([...own, ...functionsOf(node.expression)])] };
+  };
+  const receiverOf = (node: ts.CallExpression | ts.NewExpression) => {
+    const callee = unwrap(node.expression);
+    return isAccess(callee) ? [callee.expression] : [];
+  };
+  const spreadOf = (arg: ts.Expression) => (ts.isSpreadElement(arg) ? arg.expression : arg);
+
+  const collect = (node: ts.Node): void => {
+    ts.forEachChild(node, collect);
+    if (ts.isIdentifier(node) || isAccess(node)) {
+      const to = isPattern(node) || (modifies(node.parent) && node.parent.left === node) || wrapper(node.parent);
+      const values = to ? givenTo(node) : [];
+      const root = values.length ? rootOf(node, checker) : undefined;
+      if (root) for (const value of values) add(root.d, value, root.at);
+    }
+    if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return;
+    const args = [...(node.arguments ?? [])];
+    const { library, code } = calledBy(node);
+    for (const { parameters } of code)
+      for (const [i, arg] of args.entries())
+        for (const [j, p] of parameters.entries())
+          // A list can give a value to each parameter from there on.
+          if (j === i || (j < i && p.dotDotDotToken) || (j > i && args.slice(0, i + 1).some(ts.isSpreadElement)))
+            add(p, { value: spreadOf(arg), from: [] });
+    if (!library) return;
+    const [receiver] = receiverOf(node);
+    const name = isAccess(node.expression) && ts.isPropertyAccessExpression(node.expression) && node.expression.name;
+    const first = name ? adding.get(name.text) : undefined;
+    const copies = name && name.text === 'assign' && receiver?.getText() === 'Object';
+    const target = first !== undefined ? receiver : copies ? args[0] : undefined;
+    const to = target && rootOf(target, checker);
+    if (to) for (const arg of args.slice(first ?? 1)) add(to.d, { value: spreadOf(arg), from: [] }, to.at);
+    // The functions that a method of an array gets run on its elements.
+    const values = [...(receiver ? [receiver] : []), ...args.map(spreadOf).filter((arg) => !hasBody(unwrap(arg)))];
+    for (const [i, arg] of args.entries()) {
+      const fns = functionsOf(spreadOf(arg));
+      const declared = library.parameters[i];
+      const type = fns.length && declared && ts.isParameter(declared) ? declared.type : undefined;
+      const wanted = type && ts.isFunctionTypeNode(type) ? type.parameters : undefined;
+      for (const { parameters } of fns)
+        for (const [j, p] of parameters.entries())
+          if (!wanted || isGeneric(wanted[j]?.type, checker))
+            for (const value of values) if (value !== arg) add(p, { value, from: [] });
+    }
+  };
+  let before: number;
+  // A function that a parameter holds is known only after the calls that pass it.
+  do {
+    before = count;
+    files.forEach(collect);
+  } while (count > before);
+
+  /** A read of a value, or of what a path of members reads from it. */
+  type Read = readonly [value: ts.Expression | ts.BindingPattern, path: readonly string[]];
+  const declaredInPlatform = (symbol: ts.Symbol) => !!symbol.declarations?.some((d) => platformFile(d.getSourceFile()));
+  const typeOf = (node: ts.Node) => checker.getNonNullableType(checker.getTypeAtLocation(node));
+  const nothing =
+    ts.TypeFlags.StringLike |
+    ts.TypeFlags.NumberLike |
+    ts.TypeFlags.BigIntLike |
+    ts.TypeFlags.BooleanLike |
+    ts.TypeFlags.ESSymbolLike |
+    ts.TypeFlags.Void |
+    ts.TypeFlags.Undefined |
+    ts.TypeFlags.Null;
+  /** How many members a path can read from a value of a type: none if the type shows that the first one is not there. */
+  const depthOf = (type: ts.Type, name: string): number => {
+    if (type.isUnion()) return Math.max(...type.types.map((part) => depthOf(part, name)));
+    if (type.flags & nothing) return 0;
+    // ponytail: a type that contains itself has no longest path, so this follows five members.
+    if (checker.getPropertyOfType(type, name)) return 5;
+    const element = type.getNumberIndexType() ?? type.getStringIndexType();
+    if (element) return depthOf(element, name);
+    const own = !!type.symbol?.declarations?.some((d) => !platformFile(d.getSourceFile()));
+    // ponytail: the type any and a Map can have each member, so this follows two there.
+    return own && checker.getPropertiesOfType(type).length ? 0 : 2;
+  };
+  /** The reads of a member whose name is not known, or of an element. */
+  const anyMember = (value: ts.Expression, path: readonly string[]): Read[] => [
+    [value, path],
+    ...checker
+      .getPropertiesOfType(typeOf(value))
+      .filter((member) => !declaredInPlatform(member))
+      .map(({ name }): Read => [value, [name, ...path]]),
+  ];
+  /** What a declaration gives the variable of a name, and what other code does. */
+  const givenToVariable = (d: ts.Declaration, path: readonly string[]): Read[] => {
+    const own = (flows.get(d) ?? [])
+      // A read of the whole object also reads the member.
+      .filter(({ at }) => at.every((name, i) => i >= path.length || name === path[i]))
+      .map(({ at, value, from }): Read => [value, [...from, ...path.slice(at.length)]]);
+    if (ts.isVariableDeclaration(d)) {
+      const loop = d.parent.parent;
+      const value = d.initializer ?? (ts.isForOfStatement(loop) ? loop.expression : undefined);
+      return value ? [...own, [value, path]] : own;
+    }
+    if (!ts.isBindingElement(d) && !ts.isParameter(d)) return own;
+    if (d.initializer) own.push([d.initializer, path]);
+    // The type of a pattern says which object it reads.
+    if (ts.isParameter(d)) return ts.isIdentifier(d.name) ? own : [...own, [d.name, path]];
+    const isMember = ts.isObjectBindingPattern(d.parent) && !d.dotDotDotToken;
+    const name = isMember ? memberKey((d.propertyName ?? d.name) as ts.PropertyName) : undefined;
+    // A key of a dictionary is not a member of its type.
+    const member = name !== undefined && checker.getPropertyOfType(typeOf(d.parent), name) ? name : undefined;
+    return [...own, ...givenToVariable(d.parent.parent, member === undefined ? path : [member, ...path])];
+  };
+  /** The places that a read can get its value from. */
+  const sourcesOf = (node: ts.Node, path: readonly string[]): Read[] => {
+    const all = (...values: ts.Expression[]) => values.map((value): Read => [value, path]);
+    if (ts.isAwaitExpression(node) || ts.isSpreadElement(node)) return all(node.expression);
+    if (ts.isConditionalExpression(node)) return all(node.whenTrue, node.whenFalse);
+    if (ts.isBinaryExpression(node)) {
+      const operator = node.operatorToken.getText();
+      if (operator === ',' || storing.has(operator)) return all(node.right);
+      // A sum with a text is a text whatever the other value is.
+      const isText = !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.StringLike);
+      return ['??', '||', '&&'].includes(operator) || (operator === '+' && !isText) ? all(node.left, node.right) : [];
+    }
+    if (ts.isArrayLiteralExpression(node)) return all(...node.elements);
+    if (ts.isObjectLiteralExpression(node)) {
+      const [name, ...rest] = path;
+      const found: Read[] = [];
+      // The last property with a name replaces the ones before it.
+      for (const p of [...node.properties].reverse()) {
+        if (ts.isSpreadAssignment(p)) {
+          found.push([p.expression, path]);
+          continue;
+        }
+        const key = memberKey(p.name);
+        if (name !== undefined && key !== undefined && key !== name) continue;
+        const own = ts.isPropertyAssignment(p) ? p.initializer : ts.isShorthandPropertyAssignment(p) ? p.name : p;
+        const values = ts.isExpression(own) ? [own] : hasBody(own) ? returned(own) : [];
+        found.push(...values.map((value): Read => [value, rest]));
+        if (name !== undefined && key === name) break;
+      }
+      return found;
+    }
+    if (ts.isCallExpression(node)) {
+      const { declared, code } = calledBy(node);
+      if (code.length) return all(...code.flatMap(returned));
+      if (!isGeneric(declared?.type, checker)) return [];
+      const [first] = node.arguments;
+      if (first && /^Object\.(values|entries)$/.test(node.expression.getText())) return anyMember(first, path);
+      return all(
+        ...receiverOf(node),
+        ...node.arguments.filter((arg) => !hasBody(unwrap(arg))),
+        ...node.arguments.flatMap((arg) => functionsOf(spreadOf(arg))).flatMap(returned),
+      );
+    }
+    if (ts.isNewExpression(node)) return calledBy(node).library ? all(...(node.arguments ?? [])) : [];
+    if (ts.isIdentifier(node)) {
+      const d = declarationOf(node, checker);
+      return d ? givenToVariable(d, path) : [];
+    }
+    if (!isAccess(node)) return [];
+    const key = ts.isPropertyAccessExpression(node) ? node.name.text : literalKey(node.argumentExpression);
+    const symbol = ts.isPropertyAccessExpression(node)
+      ? checker.getSymbolAtLocation(node.name)
+      : ts.isStringLiteralLike(node.argumentExpression)
+        ? checker.getPropertyOfType(typeOf(node.expression), key!)
+        : undefined;
+    // An element and a key of a dictionary are not members of the type.
+    if (key === undefined || !symbol) return anyMember(node.expression, path);
+    // The length of an array is a number, whatever its elements are.
+    if (declaredInPlatform(symbol)) return [];
+    const getters = symbol.declarations?.filter(
+      (d): d is ts.GetAccessorDeclaration & Code => ts.isGetAccessor(d) && hasBody(d),
+    );
+    const added = symbol.valueDeclaration ? (flows.get(symbol.valueDeclaration) ?? []) : [];
+    return [
+      [node.expression, [key, ...path]],
+      ...added.map(({ value, from }): Read => [value, [...from, ...path]]),
+      ...all(...(getters ?? []).flatMap(returned)),
+    ];
+  };
+
+  return (wrong: WrongField) => {
+    /** The reads without a copy, for the same fields with a wrong value. */
+    const clean = new Set<string>();
+    /** Why a member that a path reads from an object of a class can have a value of another type. */
+    const inObject = (node: ts.Node, path: readonly string[]) => {
+      let type = path.length ? typeOf(node) : undefined;
+      for (const [i, name] of path.entries()) {
+        // The path has no name for an element of an array.
+        for (; type && !checker.getPropertyOfType(type, name);) type = type.getNumberIndexType();
+        if (!type) return;
+        const symbol = checker.getPropertyOfType(type, name)!;
+        const found = wrong(symbol, path.slice(i + 1));
+        if (found) return found;
+        type = checker.getNonNullableType(checker.getTypeOfSymbol(symbol));
+      }
+    };
+    return (value: ts.Expression, from: readonly string[] = []): string | undefined => {
+      const reads: Read[] = [[value, from]];
+      const visited = new Set<string>();
+      for (const [given, path] of reads) {
+        const node = ts.isExpression(given) ? unwrap(given) : given;
+        const id = [idOf(node), ...path].join();
+        if (visited.has(id) || clean.has(id)) continue;
+        visited.add(id);
+        if (path.length && path.length > depthOf(typeOf(node), path[0]!)) continue;
+        const found = inObject(node, path);
+        if (found) return found;
+        reads.push(...sourcesOf(node, path));
+      }
+      for (const id of visited) clean.add(id);
+    };
+  };
+}
