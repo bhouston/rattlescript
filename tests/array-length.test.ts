@@ -29,7 +29,8 @@ export class Model {
 }`);
 const longer =
   'The new length of the array can be larger than the old one, which leaves holes. Add elements with push instead';
-const reads = 'Array elements in a method that changes the length of an array are unsupported';
+const reads =
+  'An element at a constant index is read or written here, and the method changes the length of an array. State a limit of the length in @requires, such as >= 2 instead of === 2';
 
 test.each([
   ['this.weights.length = 0;', 'this.weights.length === 0'],
@@ -98,13 +99,13 @@ test.each([false, true])('JSDoc types, with --isolated: %s', async (isolated) =>
 });
 
 test.each([
-  ['a fixed index', '', 'this.others.length = 0; return this.values[0]!;'],
+  ['a stated length', '', 'this.others.length = 0; return this.values[0]!;'],
   ['a variable index', 'i: int', 'this.others.length = 0; return this.values[i]!;'],
   ['a method that calls another one', 'i: int', 'this.reset(); return this.values[i]!;'],
   ['a loop', 'i: int', 'for (let k = 0; k < 2; k++) this.others.length = 0; return this.values[i]!;'],
   ['a loop with a call', 'i: int', 'for (let k = 0; k < 2; k++) this.clear(); return this.values[i]!;'],
   ['a local', 'i: int', 'const a = this.others; a.length = 0; return this.values[i]!;'],
-])('no element is read where a length changes: %s', async (_, params, body) => {
+])('an element can be gone where a length changes: %s', async (_, params, body) => {
   const at = params ? 'i' : '0';
   const text = (code: string) => `import type { int } from '@verifyscript/core';
 export class Model {
@@ -118,10 +119,10 @@ export class Model {
   f(${params}): number { ${code} }
 }`;
   expect(await run(text(`return this.values[${at}]!;`))).toEqual({ ok: true, messages: [] });
-  expect(await run(text(body))).toEqual({ ok: false, messages: [reads] });
+  expect(await run(text(body))).toEqual({ ok: false, messages: [params ? 'Array index out of bounds' : reads] });
 });
 
-test.each([false, true])('no element is read where a length changes, with --isolated: %s', async (isolated) => {
+test.each([false, true])('an element can be gone where a length changes, with --isolated: %s', async (isolated) => {
   const text = (code: string) => `export class Model {
   constructor() {
     /** @type {Array<number>} */

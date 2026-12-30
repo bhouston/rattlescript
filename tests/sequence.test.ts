@@ -264,7 +264,7 @@ test.each([
   [
     [...room, '@requires this.zs.length === 1', '@ensures this.zs[0] === old(this.zs[0])'],
     'this.xs.length = 0;',
-    'Array elements in a method that changes the length of an array are unsupported',
+    'An element of an array is read here, but the method changes an array of records. Its elements are unknown',
   ],
 ])('explains what is unsupported: %s %s', async (tags, body, message) => {
   const members = `
