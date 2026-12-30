@@ -213,6 +213,25 @@ const waits = (node: ts.Node, start = 0, is: (node: ts.Node) => boolean = suspen
       ? undefined
       : ts.forEachChild(node, (child) => waits(child, start, is));
 
+/**
+ * Whether an async method has run to its end when the call returns, with the value that its promise gives. It has no
+ * `await` then, and it returns no promise.
+ */
+export function runsAtOnce(node: ts.SignatureDeclaration, checker: ts.TypeChecker): boolean {
+  const body = (node as ts.FunctionLikeDeclaration).body;
+  if (!body || isGenerator(node) || waits(body)) return false;
+  // A call can give a promise. The checker does not know the type of each one in the JavaScript form of a class.
+  const settled = (value: ts.Expression): boolean => {
+    const e = unwrap(value);
+    if (ts.isConditionalExpression(e)) return settled(e.whenTrue) && settled(e.whenFalse);
+    if (ts.isBinaryExpression(e)) return settled(e.left) && settled(e.right);
+    if (ts.isCallExpression(e) || ts.isNewExpression(e) || ts.isTaggedTemplateExpression(e)) return false;
+    return !fulfilled(checker.getTypeAtLocation(e), checker);
+  };
+  const waited = (n: ts.Node): boolean => ts.isReturnStatement(n) && !!n.expression && !settled(n.expression);
+  return !waits(body, 0, waited);
+}
+
 /** An `await`, or a `Promise.all` that the function returns, whose calls can change an object while others start. */
 const startsOrWaits = (node: ts.Node) =>
   suspension(node) ||
@@ -318,7 +337,7 @@ export function localAwait(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
 }
 
 /** Reject the result of an async function that other code could change. */
-function checkResult(node: ts.SignatureDeclaration, checker: ts.TypeChecker, trusted: boolean) {
+function checkResult(node: ts.SignatureDeclaration, checker: ts.TypeChecker, trusted: boolean, objects: boolean) {
   const declared = returnType(node, checker);
   const result = checker.getAwaitedType(declared);
   // Only the function that makes an array and the one that gets it know a new array. Other code can have a trusted one.
@@ -337,6 +356,7 @@ function checkResult(node: ts.SignatureDeclaration, checker: ts.TypeChecker, tru
       );
     return;
   }
+  if (made && objects) return;
   if (!value || !(value.flags & ts.TypeFlags.Void || immutable(value)))
     fail(
       node.type ?? node,
@@ -376,12 +396,15 @@ export function checkAsync(
   trusted: boolean,
   /** The function is lowered with objects of classes: a method, or a function that one calls. */
   method?: (param: ts.ParameterDeclaration) => boolean,
+  /** The method makes an array of plain objects and gives it without a wait. */
+  objects = false,
 ) {
+  const atOnce = !!method && runsAtOnce(node, checker);
   if (ts.getEffectiveTypeParameterDeclarations(node).length)
     fail(node, 'Type parameters are unsupported in an async function, because a value of such a type can be a promise');
   if (overloaded(node)) fail(node, 'Overloads are unsupported on an async function. Write one signature');
   if (isGenerator(node)) checkGenerator(node, checker, trusted);
-  else checkResult(node, checker, trusted);
+  else checkResult(node, checker, trusted, objects);
   if (trusted) return;
   if (method) resultAnnotation(node, checker);
   for (const param of node.parameters)
@@ -389,6 +412,8 @@ export function checkAsync(
       const type = checker.getTypeAtLocation(id);
       // A class parameter uses the same heap as this. A wait forgets its fields too.
       if (method?.(param)) continue;
+      // Without a wait, no other code can change an object of the caller while the method runs.
+      if (atOnce) continue;
       if (method && !immutable(type) && !fulfilled(type, checker))
         fail(
           param,
@@ -628,6 +653,7 @@ export function checkPostcondition(lowering: Lowering, node: ts.Node): void {
   // `old` has no declaration in a package. Its contract reads the arguments as they are at the call.
   if (!givesPromise(declaration) || inPackage(declaration) || isEntryCall(node, checker)) return;
   if (lowering.methods) {
+    if (runsAtOnce(declaration, checker)) return;
     // Nothing declares `old` for a method.
     const isOld = (e: ts.Node) => ts.isCallExpression(e) && e.expression.getText() === 'old';
     if (isOld(node)) return;
