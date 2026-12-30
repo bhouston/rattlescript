@@ -1,0 +1,326 @@
+import { beforeAll, describe, expect, test } from 'vitest';
+import type { Arith, Bool, Context, Expr, FP } from 'z3-solver';
+import { getContext } from '../src/engine.js';
+import * as fp from '../src/float64.js';
+import { onlyFloats, ordered, placeOf, restate, simpleValues, valueAt, withoutFloats } from '../src/restate.js';
+import { safe } from '../src/terms.js';
+
+// The rules replace what Z3 calculates bit by bit, so Z3 itself is the reference here: each formula has to have the same
+// value as its replacement for every combination of these inputs.
+const sizes = [0, 0.25, 0.5, 1, 1 + Number.EPSILON, 2, 3, 7, 2 ** 31, 2 ** 53 - 1, 2 ** 53, 1e300];
+const edges = [...sizes, Number.MIN_VALUE, 2 ** -1022, Number.MAX_VALUE, Infinity].flatMap((x) => [x, -x]);
+const doubles = [...edges, NaN];
+const integers = [0, 1, -1, 2, 3, 7, -7, 255, 2 ** 31, -(2 ** 31), 2 ** 53 - 2, 2 ** 53 - 1, -(2 ** 53) + 1];
+
+let ctx: Context;
+let x: FP, y: FP, i: Arith, j: Arith, c: Bool, minus: Bool;
+beforeAll(async () => {
+  ctx = await getContext();
+  const sort = ctx.Float.sort64();
+  [x, y] = [ctx.Float.const('x', sort), ctx.Float.const('y', sort)];
+  [i, j] = [ctx.Int.const('i'), ctx.Int.const('j')];
+  [c, minus] = [ctx.Bool.const('c'), ctx.Bool.const('minus')];
+});
+const float = (value: number) => ctx.Float.val(value, ctx.Float.sort64());
+type Values = [Expr, Expr][];
+/** Whether the formulas of each pair have the same value for the given inputs. One call of Z3 for all is much faster. */
+const agree = async (pairs: [Bool, Values, Bool, Values][]) => {
+  const same = pairs.map(([a, forA, b, forB]) => ctx.substitute(a, ...forA).eq(ctx.substitute(b, ...forB)) as Bool);
+  if (ctx.isTrue(await ctx.simplify(ctx.And(...same)))) return;
+  for (const [k, each] of same.entries()) {
+    const [a, forA] = pairs[k]!;
+    const inputs = forA.map(([term, value]) => `${term.sexpr()} = ${value.sexpr()}`).join();
+    expect((await ctx.simplify(each)).sexpr(), `${a.sexpr()} for ${inputs}`).toBe('true');
+  }
+  expect.unreachable();
+};
+/** Each pair of values, or each value for a formula without y. */
+const pairsOf = (formula: Bool) =>
+  doubles.flatMap((a) => (formula.sexpr().includes('y') ? doubles : [0]).map((b) => [a, b] as const));
+const orders = ['<', '<=', '>', '>='] as const;
+
+test('the sign of a difference and of a square root is an order', async () => {
+  const minusOf = (a: FP, b: FP) => a.sub(ctx.FloatRM.RNE(), b);
+  for (const op of orders)
+    for (const formula of [
+      fp.compare(op, minusOf(x, y), float(0))!,
+      fp.compare(op, float(-0), minusOf(x, y))!,
+      fp.compare(op, x.sqrt(ctx.FloatRM.RNE()), float(0))!,
+      fp.compare(op, ctx.If(x.lt(y), minusOf(y, x), float(0)) as FP, float(0))!,
+      fp.compare('===', minusOf(x, y), float(0))!,
+      fp.compare('===', x, x)!,
+    ]) {
+      const { formulas, safe: needed } = restate(ctx, [formula])!;
+      expect(needed).toEqual([]);
+      expect(formulas[0]!.sexpr()).not.toMatch(/fp\.(?:sub|sqrt)/);
+      const rows = pairsOf(formula).map(([a, b]): Values => [
+        [x, float(a)],
+        [y, float(b)],
+      ]);
+      await agree(rows.map((row) => [formula, row, formulas[0]!, row]));
+    }
+}, 60_000);
+
+test('another rounding mode keeps its difference', () => {
+  expect(restate(ctx, [x.sub(ctx.FloatRM.RTP(), y).lt(0)])).toBeUndefined();
+});
+
+describe('converted integers', () => {
+  const restates = async (formula: Bool, rows: Values[]) => {
+    const { formulas, safe: needed } = restate(ctx, [formula])!;
+    expect(formulas[0]!.sexpr()).not.toMatch(/int_to_bv/);
+    const yes = ctx.Bool.val(true);
+    await agree([
+      ...rows.map((row): [Bool, Values, Bool, Values] => [formula, row, formulas[0]!, row]),
+      ...needed.flatMap((each) => rows.map((row): [Bool, Values, Bool, Values] => [each, row, yes, []])),
+    ]);
+  };
+  const flags = [true, false];
+
+  test('compare with literals as integers', async () => {
+    const value = fp.promote(i, i.eq(0).and(minus));
+    const rows = [0, 1, -1, 2 ** 31, 2 ** 53 - 1].flatMap((n) =>
+      flags.map((flag): Values => [
+        [i, ctx.Int.val(n)],
+        [minus, ctx.Bool.val(flag)],
+      ]),
+    );
+    for (const literal of doubles)
+      for (const formula of [
+        ...orders.map((op) => fp.compare(op, value, float(literal))!),
+        fp.compare('>', float(literal), value.neg())!,
+        fp.compare('===', value.abs(), float(literal))!,
+        value.eq(float(literal)),
+      ])
+        await restates(formula, rows);
+  }, 60_000);
+
+  test('compare with each other as integers', async () => {
+    const [a, b] = [fp.promote(i, i.eq(0).and(minus)), ctx.If(c, fp.promote(j), float(3)) as FP];
+    const rows = integers.flatMap((n) =>
+      integers.flatMap((m) =>
+        flags.map((flag): Values => [
+          [i, ctx.Int.val(n)],
+          [j, ctx.Int.val(m)],
+          [c, ctx.Bool.val(flag)],
+          [minus, ctx.Bool.val(flag)],
+        ]),
+      ),
+    );
+    for (const op of [...orders, '===', 'is']) await restates(fp.compare(op, a, b)!, rows);
+  }, 60_000);
+
+  test('have a sign and are never NaN, infinite or a fraction', async () => {
+    const a = fp.promote(i, i.eq(0).and(minus));
+    const whole = fp.classify('isInteger', fp.floating(fp.promote(i)));
+    const rows = integers.flatMap((n) =>
+      flags.map((flag): Values => [
+        [i, ctx.Int.val(n)],
+        [minus, ctx.Bool.val(flag)],
+      ]),
+    );
+    for (const formula of [a.isNaN(), a.isInf(), a.isZero(), a.isNegative(), a.isPositive(), whole])
+      await restates(formula, rows);
+    const sum = fp.promote(i).add(ctx.FloatRM.RNE(), float(0.5));
+    expect(restate(ctx, [fp.compare('===', sum, sum)!])!.formulas[0]!.sexpr()).not.toContain('fp');
+  }, 60_000);
+
+  test('equal another float64 only as the same value', async () => {
+    const formula = fp.compare('===', fp.promote(i, i.eq(0).and(minus)), x)!;
+    const { formulas } = restate(ctx, [formula])!;
+    const rows = integers.flatMap((n) =>
+      doubles.flatMap((a) =>
+        flags.map((flag): Values => [
+          [i, ctx.Int.val(n)],
+          [x, float(a)],
+          [minus, ctx.Bool.val(flag)],
+        ]),
+      ),
+    );
+    await agree(rows.map((row) => [formula, row, formulas[0]!, row]));
+  }, 60_000);
+
+  // 2^54 has the last 54 bits of 0. As an integer it is larger than 1, so the rule must not decide the comparison.
+  test('say nothing for an integer that is not safe', async () => {
+    const formula = fp.promote(i).lt(1);
+    const { formulas, safe: needed } = restate(ctx, [formula])!;
+    expect(needed.map((each) => each.sexpr())).toEqual([safe(i).sexpr()]);
+    const solver = new ctx.Solver();
+    try {
+      solver.add(formulas[0]!, i.eq(2n ** 54n));
+      expect(await solver.check()).toBe('sat');
+      solver.add(...needed);
+      expect(await solver.check()).toBe('unsat');
+    } finally {
+      solver.release();
+    }
+    // Two comparisons with the same test as integers can still differ there.
+    const two = restate(ctx, [fp.promote(i).lt(1), fp.promote(i).lt(0.5)])!.formulas;
+    expect(new Set(two.map((each) => /#unsafe\d+/.exec(each.sexpr())![0])).size).toBe(2);
+  });
+
+  test('need no test for a value that is 0 where it is not safe', () => {
+    const cut = ctx.If(safe(i), i, ctx.Int.val(0)) as Arith;
+    expect(restate(ctx, [fp.promote(cut).ge(0)])!.safe).toEqual([]);
+  });
+
+  test('under a quantifier only change if they are known to be safe', () => {
+    const cut = ctx.If(safe(i), i, ctx.Int.val(0)) as Arith;
+    expect(restate(ctx, [ctx.ForAll([i], fp.promote(i).ge(0))])).toBeUndefined();
+    const { formulas } = restate(ctx, [
+      ctx.ForAll([i], fp.promote(cut).ge(0)),
+      ctx.Exists([i], fp.promote(cut).le(j.eq(0) ? 1 : 2)),
+    ])!;
+    expect(formulas.map((each) => each.sexpr()).join()).not.toContain('to_fp');
+    expect(formulas.map((each) => each.sexpr().slice(0, 7))).toEqual(['(forall', '(exists']);
+  });
+});
+
+describe('the order of float64 values', () => {
+  test('has one place for each value', () => {
+    for (const value of doubles) expect(valueAt(placeOf(value))).toBe(value);
+    const sorted = edges.toSorted((a, b) => a - b || Number(Object.is(b, -0)) - Number(Object.is(a, -0)));
+    for (const [k, value] of sorted.entries())
+      if (k) expect(placeOf(value) > placeOf(sorted[k - 1]!), `${sorted[k - 1]} < ${value}`).toBe(true);
+    expect(valueAt(placeOf(-Infinity) - 1n)).toBeNaN();
+  });
+
+  test('says the same about comparisons, choices, signs and NaN', async () => {
+    const choice = ctx.If(x.isNaN(), y, x) as FP;
+    for (const formula of [
+      ...[...orders, '===', 'is'].map((op) => fp.compare(op, x, y)!),
+      ...orders.map((op) => fp.compare(op, x.neg(), choice)!),
+      x.abs().eq(y),
+      x.neg().eq(y),
+      x.isInf(),
+      x.isZero(),
+      x.isNegative().or(y.isPositive()),
+      x.ge(-0),
+    ]) {
+      const { formulas, places } = ordered(ctx, [formula])!;
+      await agree(
+        pairsOf(formula).map(([a, b]) => [
+          formula,
+          [
+            [x, float(a)],
+            [y, float(b)],
+          ],
+          formulas[0]!,
+          places.map(([value, place]) => [place, ctx.Int.val(placeOf(value.eqIdentity(x) ? a : b))]),
+        ]),
+      );
+    }
+  }, 60_000);
+
+  test('covers the elements of arrays, also under a quantifier', async () => {
+    const xs = ctx.Array.const('xs', ctx.Int.sort(), ctx.Float.sort64());
+    const sorted = ctx.ForAll([i], i.ge(0).implies((xs.select(i) as FP).le(xs.select(i.add(1)) as FP)));
+    const { formulas } = ordered(ctx, [sorted, (xs.select(2) as FP).lt(xs.select(0) as FP)])!;
+    const solver = new ctx.Solver();
+    try {
+      solver.add(...formulas);
+      expect(await solver.check()).toBe('unsat');
+    } finally {
+      solver.release();
+    }
+  });
+
+  test('is not enough for a calculation, a function, another format or a bound float64', () => {
+    const single = ctx.Float.const('single', ctx.Float.sort32());
+    const sort = ctx.Float.sort64();
+    const f = ctx.Function.declare('f', sort, sort);
+    const g = ctx.Function.declare('g', sort, ctx.Int.sort());
+    const xs = ctx.Array.const('xs', ctx.Int.sort(), sort);
+    const nested = ctx.Array.const('nested', ctx.Int.sort(), ctx.Array.sort(ctx.Int.sort(), sort));
+    for (const formula of [
+      x.add(ctx.FloatRM.RNE(), y).lt(1),
+      (f.call(x) as FP).lt(1),
+      (g.call(x) as Arith).lt(1),
+      single.isNaN(),
+      xs.eq(xs.store(0, x)),
+      (xs.store(0, x).select(i) as FP).lt(1),
+      ((nested.select(0) as typeof xs).select(0) as FP).lt(1),
+      ctx.ForAll([x], x.lt(y)),
+    ])
+      expect(ordered(ctx, [formula as Bool]), formula.sexpr()).toBeUndefined();
+    expect(ordered(ctx, [i.lt(1)])).toBeUndefined();
+  });
+});
+
+test('a query about float64 values alone has no integers, arrays, functions or quantifiers', () => {
+  const f = ctx.Function.declare('f', ctx.Float.sort64(), ctx.Float.sort64());
+  expect(onlyFloats([x.lt(y), c, x.toIEEEBV().uge(1n)])).toBe(true);
+  for (const formula of [c, i.lt(1), (f.call(x) as FP).lt(1), ctx.ForAll([i], x.lt(y)), fp.promote(i).lt(1)])
+    expect(onlyFloats([formula as Bool]), formula.sexpr()).toBe(false);
+});
+
+test('without floats, each term about one is unknown', async () => {
+  const xs = ctx.Array.const('xs', ctx.Int.sort(), ctx.Float.sort64());
+  const f = ctx.Function.declare('f', ctx.Float.sort64(), ctx.Int.sort());
+  const formulas = [
+    i.lt(j),
+    x.lt(y).or(i.eq(f.call(x) as Arith)),
+    ctx.ForAll([i], i.ge(0)),
+    ctx.ForAll([i], (xs.select(i) as FP).lt(y)),
+    x.lt(y).not(),
+  ];
+  const rest = withoutFloats(ctx, formulas)!;
+  expect(rest[0]!.eqIdentity(formulas[0]!) && rest[2]!.eqIdentity(formulas[2]!)).toBe(true);
+  expect(rest.map((each) => each.sexpr()).join()).not.toMatch(/fp|FloatingPoint/);
+  const answer = async (...facts: Bool[]) => {
+    const solver = new ctx.Solver();
+    try {
+      solver.add(...facts);
+      return await solver.check();
+    } finally {
+      solver.release();
+    }
+  };
+  // Equal terms stay equal, and what a quantifier says about each variable is not one value for all of them.
+  expect(await answer(rest[1]!, rest[4]!, i.gt(j))).toBe('sat');
+  expect(await answer(...withoutFloats(ctx, [x.lt(y), x.lt(y).not()])!)).toBe('unsat');
+  const some = ctx.Exists([i], (xs.select(i) as FP).lt(y).and(i.gt(3)));
+  const others = ctx.Exists([i], (xs.select(i) as FP).lt(y).not());
+  expect(await answer(...withoutFloats(ctx, [some, others])!)).toBe('sat');
+  expect(withoutFloats(ctx, [i.lt(j)])).toBeUndefined();
+});
+
+test('simple values cover floats, their arrays and text', () => {
+  const xs = ctx.Array.const('xs', ctx.Int.sort(), ctx.Float.sort64());
+  const s = ctx.String.const('s');
+  const first = (...formulas: Bool[]) =>
+    simpleValues(ctx, formulas)
+      .next()
+      .value?.map(([term, value]: [Expr, Expr]) => `${term.sexpr()} = ${value.sexpr()}`.replaceAll(/\s+/g, ' '))
+      .toSorted();
+  const one = '(fp #b0 #b01111111111 #x0000000000000)';
+  expect(first(ctx.ForAll([i], (xs.select(i) as FP).lt(x)), s.length().gt(0))).toEqual([
+    's = ""',
+    `x = ${one}`,
+    `xs = ((as const (Array Int (_ FloatingPoint 11 53))) ${one})`,
+  ]);
+  expect(first(s.length().gt(0))).toEqual(['s = ""']);
+  expect(first(i.lt(1))).toBeUndefined();
+  // An integer counts if it becomes a float64, and then it only gets integers.
+  expect(first(fp.promote(i).lt(x), j.lt(1))).toEqual(['i = 1', `x = ${one}`]);
+  const given = [...simpleValues(ctx, [fp.promote(i).lt(1)])].map((row) => row.map(([, value]) => value.sexpr()));
+  expect(given).toEqual([['1'], ['0'], ['2'], ['(- 1)'], ['3'], ['32']]);
+  // Two inputs also get different values.
+  const pairs = [...simpleValues(ctx, [x.lt(y)])].map((row) => row.map(([, value]) => value.sexpr()));
+  expect(pairs.some(([a, b]) => a !== b)).toBe(true);
+  // Among three, each also differs from the two others.
+  const z = ctx.Float.const('z', ctx.Float.sort64());
+  const rows = [...simpleValues(ctx, [x.lt(y), z.lt(0)])].map((row) => row.map(([, value]) => value.sexpr()));
+  expect(rows.filter((row) => new Set(row).size === 2)).toHaveLength(6);
+});
+
+test('formulas without a rule or with too many terms keep their form', () => {
+  expect(restate(ctx, [x.lt(y), i.lt(j)])).toBeUndefined();
+  let long: Bool = x.sub(ctx.FloatRM.RNE(), y).lt(0);
+  for (let k = 0; k < 21; k++) long = ctx.And(...Array.from({ length: 1000 }, (_, n) => i.eq(1000 * k + n)), long);
+  expect(restate(ctx, [long])).toBeUndefined();
+  expect(ordered(ctx, [long.and(x.lt(y))])).toBeUndefined();
+  expect(onlyFloats([long])).toBe(false);
+  expect(withoutFloats(ctx, [long])).toBeUndefined();
+  expect([...simpleValues(ctx, [long])]).toEqual([]);
+});
