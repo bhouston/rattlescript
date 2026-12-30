@@ -4,6 +4,7 @@ import type { Expr, Kind, Location, Scalar, Sort } from '@verifyscript/ir';
 import { isGeneric, isNullable, nullable, sortParts, wholeType, testFirst } from '@verifyscript/ir';
 import type { ClassRef } from './methods.js';
 import type { MapType } from './lower-maps.js';
+import type { ViewName } from './lower-views.js';
 import type { NullableDomain } from './null-guard.js';
 
 const binaryOperators = {
@@ -54,8 +55,8 @@ export interface ObjectType {
   items?: string;
   /** An array of records that a contract declares. See lower-sequences.ts. */
   sequence?: true;
-  /** A Float64Array. See lower-views.ts. */
-  view?: true;
+  /** A typed array. See lower-views.ts. */
+  view?: ViewName;
   /** A Map, a Set, a WeakMap or a WeakSet in a field. See lower-maps.ts. */
   map?: MapType;
   /** The field of an object without a declared class, which a contract uses as the owner of a view. */

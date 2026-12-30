@@ -68,7 +68,7 @@ Isolated methods can reference named constants from relative JavaScript imports.
 
 - A method with field permissions must write `this.mask = this.mask | bit` instead of `this.mask |= bit`.
 - Signed results and unsigned results differ when bit 31 is set.
-- An imported constant must be a closed expression over numeric literals, `Math.PI`, parentheses and basic arithmetic.
+- An imported constant must be a closed expression over numeric literals, constants of `Math` such as `Math.PI`, parentheses and basic arithmetic.
 
 ## Verify fixed-size Float64Array operations
 
@@ -88,7 +88,7 @@ Two more forms cover a single view:
 - A loop such as `for (let i = 0; i !== stride; ++i)` needs no invariant if it runs at most 64 times and literal equalities give the values that decide this. It cannot use `break` or `continue`.
 - If a loop with an invariant writes a view, the invariant must also state the elements of the input, for example with `Object.is(this.input[0], first)` and `const first = this.input[0]` before the loop.
 - If an untyped field can hold either an ordinary `Array` or a `Float64Array` and the class stores both, `float64View` limits the proof to calls with a `Float64Array`. A caller must establish the same layout with an explicit precondition.
-- Other typed arrays and conflicting declarations are unsupported.
+- These contract functions accept no other typed arrays, and conflicting declarations are unsupported. Without them, a method can [use the elements of any typed array in a field](fields.md#use-a-typed-array-in-a-field).
 
 ## Check interleaved views and update ranges
 
@@ -109,7 +109,7 @@ The [bounded queue](https://github.com/bhouston/verifyscript/blob/main/examples/
 
 **Limits.**
 
-- A method can change such an array only with `push`, `shift` and an assignment to `length`, or store a new array with `this.items = []`. It cannot read the elements.
+- A method can change such an array only with `push`, `shift` and an assignment of a length that is at most the old one, or store a new array with `this.items = []`. It cannot read the elements.
 - Each record is an object literal with numeric fields. The order in which its fields are enumerated is outside the contract.
 - `appended`, `appendedRange` and `shifted` compare with the array at entry, so they work only in `@ensures`.
 - The contract can also name a getter of `this` that only returns the field.

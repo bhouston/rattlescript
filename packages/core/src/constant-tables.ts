@@ -40,8 +40,8 @@ export function frozenValue(initializer: ts.Expression) {
 export function tableOf(
   { initializer }: Pick<ts.VariableDeclaration, 'initializer'>,
   numericKey?: (key: ts.Expression) => string | undefined,
-  /** The table that an expression names, whose fields a spread copies. */
-  named?: (value: ts.Expression) => Table | undefined,
+  /** The table that an expression names, whose fields a spread copies, or why its contents are unknown. */
+  named?: (value: ts.Expression) => Table | string | undefined,
 ): Table | string | undefined {
   const value = initializer && frozenValue(initializer);
   if (!value) return;
@@ -80,11 +80,14 @@ export function tableOf(
       elements(node)?.map((value) => ({ value })),
     );
   if (ts.isObjectLiteralExpression(node)) {
+    let reason: string | undefined;
     const fields = node.properties.map((field): Table['entries'] | undefined => {
       // This copies the fields in their place, so the last one with a name counts, as in a table without a spread.
       if (ts.isSpreadAssignment(field)) {
         const copied = named?.(unwrap(field.expression));
-        return copied?.kind === 'object' ? copied.entries : undefined;
+        if (typeof copied === 'string')
+          reason ??= `The contents of ${field.expression.getText()} are unknown. ${copied}`;
+        return typeof copied === 'object' && copied.kind === 'object' ? copied.entries : undefined;
       }
       // `__proto__: x` sets the prototype.
       if (!ts.isPropertyAssignment(field)) return;
@@ -97,7 +100,7 @@ export function tableOf(
       const { text } = field.name;
       return [{ name: ts.isNumericLiteral(field.name) ? String(Number(text)) : text, value: field.initializer }];
     });
-    return found('object', fields.includes(undefined) ? undefined : fields.flatMap((field) => field!));
+    return reason ?? found('object', fields.includes(undefined) ? undefined : fields.flatMap((field) => field!));
   }
   if (!ts.isNewExpression(node)) return;
   const kind = globalName(node.expression);

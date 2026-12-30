@@ -149,6 +149,7 @@ import {
 import { matchRead, matchReads } from './lower-matches.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
+import { mathConstant } from './numeric-limits.js';
 import { isGlobal, namesOf } from './scopes.js';
 import {
   returnedCollection,
@@ -188,11 +189,11 @@ import {
 } from './lower-arrays.js';
 import { strip } from './inner-functions.js';
 import {
-  changedObject,
   callsInner,
   innerDeclaration,
   isScalar,
   localFunction,
+  refuseChanges,
   unreadComments,
 } from './local-functions.js';
 import { assign, startedTogether, variables } from './lower-locals.js';
@@ -940,17 +941,12 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (string) return string;
   const converted = conversion(lowering, node, scope, mode);
   if (converted) return converted;
-  if (
-    float64 &&
-    ts.isPropertyAccessExpression(node) &&
-    !node.questionDotToken &&
-    ts.isIdentifier(node.expression) &&
-    node.expression.text === 'Math' &&
-    node.name.text === 'PI'
-  ) {
-    if (!builtIn(checker.getSymbolAtLocation(node.expression)?.valueDeclaration))
+  const constant = mathConstant(node);
+  if (constant !== undefined) {
+    if (!builtIn(checker.getSymbolAtLocation((node as ts.PropertyAccessExpression).expression)?.valueDeclaration))
       fail(node, 'Expected the global Math object');
-    return { sort: 'float64', expr: { loc, kind: 'literal', floating: true, value: Math.PI } };
+    if (!float64) fail(node, `${node.getText()} requires float64 mode`);
+    return { sort: 'float64', expr: { loc, kind: 'literal', floating: true, value: constant } };
   }
   const ofParameter = genericField(lowering, node, scope, mode);
   if (ofParameter) return narrowed(lowering, node, ofParameter, mode);
@@ -1032,6 +1028,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       ? objectPath(lowering, node.expression)
       : undefined;
   if (accessed) return objectRead(lowering, node as ts.AccessExpression, accessed, scope, mode);
+  const nested =
+    ts.isPropertyAccessExpression(node) && !lowering.isName(node.expression) && globalRead(lowering, node, mode);
+  if (nested) return nested;
   if (
     (ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node)) &&
     !lowering.skips(node) &&
@@ -2336,12 +2335,7 @@ function checkTrusted(node: CheckedFunction, checker: ts.TypeChecker, library: L
     const changed = changedCollection(p, checker);
     if (changed) fail(p, `it can change the ${changed} ${p.name.getText()}. Declare it as Readonly${changed}`);
   }
-  const change = changedObject(node, checker);
-  if (change)
-    fail(
-      change.target,
-      `it changes ${change.target.getText().replace(/\s+/g, ' ')}, and a trusted function cannot change ${change.argument ? 'an argument' : 'an object that a caller can have too'}`,
-    );
+  refuseChanges(node, checker);
   const written = (at: ts.Node): ts.Node | undefined =>
     ts.isCallExpression(at) && marker(checker, at) ? at : ts.forEachChild(at, written);
   const [clause] = unreadCode(node).flatMap((code) => written(code) ?? []);
@@ -2375,6 +2369,26 @@ function inferredArray(result: ts.Type, checker: ts.TypeChecker, policy: Policy)
   if (element === checker.getBigIntType()) return arrayOf('bigint');
 }
 
+/** Whether a function has a loop without a `decreases` clause, so that an integer has to count its steps. */
+function infersLoops(fn: ts.SignatureDeclaration, checker: ts.TypeChecker) {
+  const visit = (node: ts.Node): boolean => {
+    if (ts.isFunctionLike(node)) return false;
+    if (ts.isIterationStatement(node, false) && !ts.isForOfStatement(node)) {
+      const lines = ts.isBlock(node.statement) ? node.statement.statements : [];
+      const measured = lines.some(
+        (s) =>
+          ts.isExpressionStatement(s) &&
+          ts.isCallExpression(s.expression) &&
+          marker(checker, s.expression) === 'decreases',
+      );
+      if (!measured) return true;
+    }
+    return !!ts.forEachChild(node, visit);
+  };
+  const { body } = fn as ts.FunctionLikeDeclaration;
+  return !!body && visit(body);
+}
+
 const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
 
 // Collect signatures first so that calls can refer to later declarations.
@@ -2392,7 +2406,7 @@ export function lower(
   // 'arrays' is the float64 mode of a projection. Array indices and lengths are integers,
   // so a top-level function with a readonly array or a library object needs mixed mode. Projected
   // methods, whose names contain $, keep float64 mode.
-  // With 'results', a function that returns an object with an array needs it too.
+  // With 'results', a function that returns an object with an array needs it too, and one with a loop to count.
   forceMixed: boolean | 'arrays' | 'results' = false,
   allNames = functionNames(Array.isArray(source) ? source : [source]),
   // The sources are projections of isolated mode.
@@ -2951,7 +2965,8 @@ export function lower(
                   }) ||
                     array(resultType(node, checker)) ||
                     !!pairShape(presentType(resultType(node, checker), checker), checker, float64Policy) ||
-                    (forceMixed === 'results' && (givesArrays(node, checker) || givesNamedObject(node, checker)))))
+                    (forceMixed === 'results' &&
+                      (givesArrays(node, checker) || givesNamedObject(node, checker) || infersLoops(node, checker)))))
               : forceMixed,
         );
         const ranged = general.floating ? rangedParameters(node, checker) : [];

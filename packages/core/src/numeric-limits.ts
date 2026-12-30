@@ -20,6 +20,15 @@ for (const [width, max, min] of [
   limits.set(`Float${width}.MIN_VALUE`, String(min));
 }
 
+const mathConstants = ['E', 'LN10', 'LN2', 'LOG10E', 'LOG2E', 'PI', 'SQRT1_2', 'SQRT2'] as const;
+/** The value of a constant such as `Math.LN2`. ECMAScript fixes each one as the binary64 value nearest to the real number. */
+export function mathConstant(node: ts.Node): number | undefined {
+  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
+  const key = ts.isIdentifier(node.expression) && node.expression.text === 'Math' && node.name.text;
+  const name = mathConstants.find((constant) => constant === key);
+  return name && Math[name];
+}
+
 const rangeLimits = new Map(limits);
 rangeLimits.set('Number.MAX_SAFE_INTEGER', String(Number.MAX_SAFE_INTEGER));
 rangeLimits.set('Number.MIN_SAFE_INTEGER', String(Number.MIN_SAFE_INTEGER));

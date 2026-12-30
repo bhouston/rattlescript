@@ -194,10 +194,13 @@ export class Heap {
     return 'storage ' + this.pair(a, b);
   }
 
-  /** Whether two terms certainly name the same place. A write without a key changes every entry of the map. */
+  /**
+   * Whether two terms certainly name the same place. A write without a key changes every entry of the map, and one
+   * without an index every element of a new view, whose buffer no other view has.
+   */
   private same(a: Place, b: Place) {
     if (!a.z.eqIdentity(b.z) || (a.key && b.key && !a.key.z.eqIdentity(b.key.z))) return false;
-    return !a.index || this.difference(a.index, b.index!) === 0n;
+    return !a.index || !b.index || this.difference(a.index, b.index) === 0n;
   }
 
   /** Where two terms name the same place. */
@@ -206,9 +209,9 @@ export class Heap {
       const equal = this.host.same(a.key, b.key);
       return a.z.eqIdentity(b.z) ? equal : a.z.eq(b.z).and(equal);
     }
-    if (!a.index) return a.z.eq(b.z);
-    if (a.z.eqIdentity(b.z)) return a.index.eq(b.index!);
-    return this.start(a).add(a.index).eq(this.start(b).add(b.index!));
+    if (!a.index || !b.index) return a.z.eq(b.z);
+    if (a.z.eqIdentity(b.z)) return a.index.eq(b.index);
+    return this.start(a).add(a.index).eq(this.start(b).add(b.index));
   }
 
   /**
@@ -217,10 +220,10 @@ export class Heap {
    */
   private apart(a: Place, b: Place, distinct = this.distinct): boolean {
     if (a.key?.sort === 'object' && b.key?.sort === 'object' && this.apart(a.key, b.key, distinct)) return true;
-    if (!a.index && a.z.eqIdentity(b.z)) return false;
-    if (a.index)
-      return a.z.eqIdentity(b.z) ? !!this.difference(a.index, b.index!) : distinct.includes(this.storage(a, b));
-    if (distinct.includes(this.pair(a, b))) return true;
+    if (!(a.index && b.index) && a.z.eqIdentity(b.z)) return false;
+    if (a.index && b.index && a.z.eqIdentity(b.z)) return !!this.difference(a.index, b.index);
+    // Two views can be distinct objects with one buffer, but the method makes each view with a buffer of its own.
+    if (distinct.includes(a.index && b.index ? this.storage(a, b) : this.pair(a, b))) return true;
     const isMade = ({ z }: ObjectTerm) => this.made.some((object) => object.z.eqIdentity(z));
     const isThere = (object: ObjectTerm) => this.there.has(this.id(object));
     return (isMade(a) && (isThere(b) || isMade(b))) || (isMade(b) && isThere(a));

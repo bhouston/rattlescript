@@ -72,6 +72,23 @@ export function encodedComponent(ctx: Context, source: Seq, assume: Assume): Seq
   return result;
 }
 
+/**
+ * ECMA-262 §25.5.2.3 QuoteJSONString. It escapes the quote, the backslash, the control characters and each surrogate
+ * without its pair. Any other code unit stays, and no escape has more than six units.
+ */
+export function quoted(ctx: Context, source: Seq, assume: Assume): Seq {
+  const inner = declare(ctx, 'quote')(source);
+  assume(matches(inner, '/^(?:[^"\\\\\\0-\\x1f]|\\\\(?:["\\\\bfnrt]|u[0-9a-f]{4}))*$/'));
+  assume(inner.length().ge(source.length()));
+  assume(inner.length().le(source.length().mul(6)));
+  // A surrogate with its pair stays too, which this leaves out.
+  assume(matches(source, '/^[^"\\\\\\0-\\x1f\\ud800-\\udfff]*$/').implies(inner.eq(source)));
+  // JSON.parse gives the text back, so different texts have different results.
+  assume(declare(ctx, 'unquote')(inner).eq(source));
+  const quote = ctx.String.val('"');
+  return quote.concat(inner).concat(quote);
+}
+
 /** A normal decode copies unescaped text. Decoding a UTF-8 escape never lengthens it. */
 export function decodedComponent(ctx: Context, source: Seq, assume: Assume): Seq {
   const result = declare(ctx, 'decodeURIComponent')(source);
