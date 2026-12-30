@@ -6,7 +6,7 @@ import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
 // TypeScript accepts a `number[]` as a `(number | string)[]`, so a store through the wider type gives `xs` a text.
-const directory = mkdtempSync(join(tmpdir(), 'verifyscript-wider-arrays-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-shared-arrays-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let count = 0;
 
@@ -42,6 +42,7 @@ async function check(text: string) {
 }
 const put = (body: string) => `function put(w: Wide): void { ${body} }`;
 const wrong = "w[0] = 'a';";
+const wide = "const wide: Wide = ['s'];";
 const box = 'class Box<T> { ys: T[] = []; put(x: T): void { this.ys[0] = x; } }';
 const putAny = "function put(w: (number | boolean | string)[]): void { w[0] = 'a'; }";
 
@@ -95,6 +96,66 @@ test.each<[name: string, code: string, use: string]>([
 class R extends Q { override put(w: Wide): number { ${wrong} return 1; } }`,
     'const q: Q = new R(); q.put(a);',
   ],
+  [
+    'a method of an object literal',
+    `interface H { on(w: number[]): void }\nconst h: H = { on(w: Wide): void { ${wrong} } };`,
+    'h.on(a);',
+  ],
+  [
+    'an override with a quoted name',
+    `class Q { put(w: Wide): number { return w.length; } }
+class R extends Q { override ['put'](w: Wide): number { ${wrong} return 1; } }`,
+    'const q: Q = new R(); q.put(a);',
+  ],
+  [
+    'a method that the code replaces',
+    'class Q { put = (w: Wide): number => w.length; }',
+    `const q = new Q(); q.put = (w) => { ${wrong} return 1; }; q.put(a);`,
+  ],
+  [
+    'a method of an interface with a type parameter',
+    'interface Q { put<A>(w: A[], x: A): void }\nclass R implements Q { put<C>(w: C[], x: C): void { w[0] = x; } }',
+    "const q: Q = new R(); q.put<number | string>(a, 'a');",
+  ],
+  [
+    'a store through a type parameter',
+    "function put<T extends Wide>(v: T): void { v.push('a'); v[0] = 'a'; }",
+    'put(a);',
+  ],
+  [
+    'a cast of a readonly array',
+    "function put(w: readonly (number | string)[]): void { (w as Wide)[0] = 'a'; }",
+    'put(a);',
+  ],
+  ['elements of the type any', 'function put(w: any[]): void { w[0] = "a"; }', 'put(a);'],
+  ['a conditional expression', wide, `const w = a.length ? a : wide; ${wrong}`],
+  [
+    'a default',
+    `${wide}\nfunction maybe(x: number[]): number[] | undefined { return x; }`,
+    `const w = maybe(a) ?? wide; ${wrong}`,
+  ],
+  ['an array with both types', wide, "const ws = [a, wide]; ws[0]![0] = 'a';"],
+  [
+    'a result without a type',
+    `${wide}\nfunction pick(x: number[], c: boolean) { if (c) return x; return wide; }`,
+    "pick(a, true)[0] = 'a';",
+  ],
+  [
+    'Object.assign to a field',
+    'class Q { w: Wide = []; }',
+    "const q = new Q(); Object.assign(q, { w: a }); q.w[0] = 'a';",
+  ],
+  ['Object.assign with an index', put("Object.assign(w, { 0: 'a' });"), 'put(a);'],
+  [
+    'a setter and a getter',
+    'class Q { #w: Wide = []; get w(): Wide { return this.#w; } set w(v: Wide) { this.#w = v; } }',
+    "const q = new Q(); q.w = a; q.w[0] = 'a';",
+  ],
+  [
+    'an async function',
+    `function put(w: Wide): void { ${wrong} }\nasync function late(w: number[]): Promise<number[]> { return w; }\nasync function go(w: number[]): Promise<void> { put(await late(w)); }`,
+    'put(a); void go(a);',
+  ],
 ])('a store through a wider type is found: %s', async (_, code, use) => {
   expect(await check(source(code, use))).toMatchObject({ holds: false, verified: false });
 });
@@ -109,7 +170,7 @@ test('the first form of #2344, and a claim that reads the element itself', async
   );
   const { messages, ...rest } = await check(direct);
   expect(rest).toEqual({ holds: false, verified: false });
-  expect(messages.join()).toContain('An array of number gets a wider type in line 14 of m.ts');
+  expect(messages.join()).toContain('The array of number in the field can be the one that this line changes');
 });
 
 test('an array inside another one', async () => {
@@ -156,6 +217,37 @@ function put(w: Wide): string {
     'a generic class for other values, as a pool of objects',
     `${box}\nfunction size(w: Wide): number { const both = [w]; return both.length; }`,
     'const pool = new Box<{ k: number }>(); pool.put({ k: 1 }); size(a);',
+  ],
+  [
+    'a type parameter that other code gives a wider array',
+    `${box}\nclass Rows { rows: Wide = []; set(w: Wide): void { this.rows = w; } }`,
+    "new Rows().set(a); new Box<string>().put('z');",
+  ],
+  [
+    'an empty array and a store elsewhere',
+    'interface O { d: (string | boolean)[] }\nconst o: O = { d: [] };',
+    "o.d.push('b'); let all: Wide = []; let more: Wide = []; all = more = []; more.push('b');",
+  ],
+  [
+    'an object whose array is only read',
+    `${wide}\ninterface Options { values: Wide }\nfunction show({ values }: Options): string { return values.join(); }
+function size(o: Options): number { return o.values.length; }`,
+    "wide.push('b'); show({ values: a }); size({ values: a });",
+  ],
+  [
+    'methods that only read',
+    `${wide}\nfunction size(w: Wide): number { return [...w.entries()].length + w.flat().length + w.slice().reverse().length; }`,
+    "wide.push('b'); size(wide); size(a);",
+  ],
+  [
+    'a new array in a promise',
+    '',
+    "async function go(): Promise<void> { const w: Wide = await Promise.all([p.n]); w.push('b'); } void go();",
+  ],
+  [
+    'a union of two arrays',
+    "function put(w: number[] | string[]): void { if (typeof w[0] === 'number') w.length = 1; }",
+    'put(a);',
   ],
   ['another array', "function put(w: (boolean | string)[]): void { w[0] = 'a'; }", 'const b = [true]; put(b);'],
 ])('correct code is accepted: %s', async (_, code, use) => {

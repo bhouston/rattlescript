@@ -29,9 +29,9 @@ import type { MethodSources, Misfit } from './method-source.js';
 import { anyArguments, changes, keyOf, outsideStores } from './outside-stores.js';
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
+import { sharedArrays } from './shared-arrays.js';
 import { testedCast } from './tested-casts.js';
 import { element, hiddenIn, lostMember, typeErrors, unsetField, unsetNames, wrongCopy } from './undone-checks.js';
-import { arrayElements, widerArrays } from './wider-arrays.js';
 import type { Location } from '@verifyscript/ir';
 
 /**
@@ -578,7 +578,7 @@ export function wrongStores(
     });
     return added.map((type) => mismatch(type, target)).find((found) => found);
   };
-  const widened = widerArrays([...files, ...apart], checker, misfitAt);
+  const shared = sharedArrays([...files, ...apart], checker, misfitAt);
   let all: { source: ts.SourceFile; stores: FieldChange[]; misfits?: ReturnType<typeof find> }[] | undefined;
   let extending: ts.ClassLikeDeclaration[] | undefined;
   const elsewhere = apart.length ? outsideStores(files, checker, generated, apart) : undefined;
@@ -893,11 +893,11 @@ export function wrongStores(
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
     // A copy of a member, such as a length, has no element in it.
-    for (const type of target && (!from?.length || from[0] === element) ? arrayElements(target, checker) : []) {
-      const found = widened(type);
-      if (!found) continue;
-      const [store, name] = [found.store, found.widening].map((node) => placeOf(node.getSourceFile(), node.getStart()));
-      return `Field ${key} is given a value of another type in line ${store!.line} of ${basename(store!.file)}: ${found.message}. An array of ${checker.typeToString(type)} gets a wider type in line ${name!.line} of ${basename(name!.file)}, which allows the store. Give that code a copy, as in [...xs], or declare its type as readonly if it only reads the array`;
+    const found = property && target && (!from?.length || from[0] === element) ? shared(property, target) : undefined;
+    if (found) {
+      const place = placeOf(found.store.getSourceFile(), found.store.getStart());
+      const type = checker.typeToString(found.element);
+      return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${found.message}. The array of ${type} in the field can be the one that this line changes. Give the code there a copy, as in [...xs]`;
     }
     for (const type of target ? literals(target, seen) : [])
       for (const { name: member } of checker.getPropertiesOfType(type)) {
