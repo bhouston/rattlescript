@@ -504,6 +504,9 @@ export function copiedValues(
         if (visited.has(id) || clean.has(id)) continue;
         visited.add(id);
         if (path.length && path.length > depthOf(typeOf(node), path[0]!)) continue;
+        // An object is no number or text itself, and its members are read by a path.
+        if (!path.length && ts.isObjectLiteralExpression(node) && goal && partsOf(goal).every((p) => p.flags & nothing))
+          continue;
         const found = inObject(node, path, goal) ?? (ts.isExpression(node) && !isDefined && lost(node, path));
         if (found) return found;
         for (const next of sourcesOf(node, path))

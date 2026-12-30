@@ -205,6 +205,13 @@ function memo<K, V>(of: (key: K) => V): (key: K) => V {
   };
 }
 
+/** Whether an error is about one of these members, or about a whole value. An error of `x.a = null` says nothing about `x.b`. */
+function isAbout(source: ts.SourceFile, misfit: { message: string } & Partial<Misfit>, names: readonly string[]) {
+  const { start, end } = misfit;
+  const member = start === undefined || end === undefined ? undefined : memberAt(source, { start, end });
+  return member === undefined || names.includes(member);
+}
+
 const wordsOf = (node: ts.Node) => node.getFullText().match(/[\w$]+/g) ?? [];
 
 /**
@@ -260,6 +267,7 @@ export function wrongStores(
   ): { message: string } | undefined => {
     if (name === undefined) return mismatch(type, target);
     const [given, wanted] = [checker.getNonNullableType(type), checker.getNonNullableType(target)];
+    if (given.flags & ts.TypeFlags.Never) return;
     if (name === element) {
       const item = memberType(wanted, undefined);
       for (const part of item ? partsOf(given) : []) {
@@ -445,7 +453,7 @@ export function wrongStores(
     store: FieldChange,
     target: ts.Type,
     from: readonly string[],
-    misfit: { message: string },
+    misfit: { message: string } | undefined,
   ) => {
     const value = placeValue(store);
     if (replaces(store.node))
@@ -629,10 +637,13 @@ export function wrongStores(
   let stores: Map<string | undefined, FieldChange[]> | undefined;
   const misfitsIn = memo(find);
   const misfitAt = memo((store: FieldChange) => {
-    const misfits = misfitsIn(store.node.getSourceFile());
-    if (!isApart.has(store.node.getSourceFile())) return misfitOf(store.node, misfits);
-    const read = misfitOf(store.node, misfits, placeValue(store)) && misfits.filter((one) => !unread(one, store.node));
-    return read && misfitOf(store.node, read, placeValue(store));
+    // `xs.splice(i, 1)` adds nothing.
+    if (addedValues(changedElement(store).node)?.length === 0) return;
+    const source = store.node.getSourceFile();
+    const value = isApart.has(source) ? placeValue(store) : undefined;
+    const misfits = misfitsIn(source);
+    const read = misfitOf(store.node, misfits, value) && misfits.filter((one) => !unread(one, store.node));
+    return read && misfitOf(store.node, read, value);
   });
   /** Whether an argument has a member of a name, any member, or the name as its value. */
   const mayName = (arg: ts.Expression, key: string) =>
@@ -853,6 +864,7 @@ export function wrongStores(
         cls?.typeParameters && instance && instance.valueDeclaration === property?.valueDeclaration
           ? checker.getTypeOfSymbol(instance)
           : undefined;
+      const wanted = given && !holdsAny(given) ? given : target;
       const hidden =
         target &&
         !ts.isClassLike(store.object) &&
@@ -863,7 +875,7 @@ export function wrongStores(
           isAny(store.node) ||
           !replaces(store.node) ||
           dynamic)
-          ? hiddenMismatch(store, given && !holdsAny(given) ? given : target)
+          ? hiddenMismatch(store, wanted!)
           : undefined;
       const misfit =
         from?.[0] === element && value && testedCast(value, checker)
@@ -881,12 +893,12 @@ export function wrongStores(
         (!path || !misfit
           ? misfit
           : target &&
-            (storedMismatch(store, target, from!, misfit) ??
+            (storedMismatch(store, wanted!, from!, isAbout(source, misfit, [key, ...path]) ? misfit : undefined) ??
               lostIn(value ? [value] : (addedValues(changedElement(store).node) ?? []), path) ??
               misfitOf(
                 store.node,
                 misfitsIn(source).filter(
-                  (one) => one.start !== store.node.getStart() && path.includes(memberAt(source, one)!),
+                  (one) => one.start !== store.node.getStart() && path.at(-1) === memberAt(source, one),
                 ),
               )));
       if (!read && !copy) continue;
