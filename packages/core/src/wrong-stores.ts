@@ -31,6 +31,7 @@ import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './
 import { bindingOf, namesOf } from './scopes.js';
 import { testedCast } from './tested-casts.js';
 import { element, hiddenIn, lostMember, typeErrors, unsetField, unsetNames, wrongCopy } from './undone-checks.js';
+import { visitAll } from './untrusted.js';
 import type { Location } from '@verifyscript/ir';
 
 /**
@@ -197,6 +198,11 @@ function addedValues({ parent }: ts.Node) {
   if (!ts.isPropertyAccessExpression(parent) || !ts.isCallExpression(parent.parent)) return;
   const { text } = parent.name;
   return parent.parent.arguments.slice(text === 'splice' ? 2 : 0, text === 'fill' ? 1 : undefined);
+}
+
+/** An expression with the parentheses and the casts around it. */
+function outermost(node: ts.Expression): ts.Expression {
+  return wrapper(node.parent) ? outermost(node.parent) : node;
 }
 
 const wordsOf = (node: ts.Node) => node.getFullText().match(/[\w$]+/g) ?? [];
@@ -694,23 +700,68 @@ export function wrongStores(
       return checker.getTypeArguments(type as ts.TypeReference).flatMap((one) => literals(one, seen));
     return literal ? [type] : [];
   };
+  /** Whether the object of a literal becomes a part of another one behind a cast, or a value of type `any`. */
+  const hidden = (literal: ts.Expression) => {
+    let node = literal;
+    let inside = false;
+    for (;;) {
+      if ((checker.getContextualType(node)?.flags ?? 0) & ts.TypeFlags.Any) return true;
+      const { parent } = node;
+      if (ts.isPropertyAssignment(parent) || ts.isArrayLiteralExpression(parent)) {
+        inside = true;
+        node = ts.isPropertyAssignment(parent) ? parent.parent : parent;
+      } else if (wrapper(parent) || ts.isConditionalExpression(parent)) {
+        if (inside && ts.isAssertionExpression(parent) && !ts.isConstTypeReference(parent.type)) return true;
+        node = parent;
+      } else return false;
+    }
+  };
+  let others: Map<ts.Node, (ts.Expression | undefined)[]> | undefined;
+  /**
+   * The calls and casts that give the object of a literal another type, as in `merge(lit, more)` and
+   * `lit as unknown as B`, and undefined if it can get any other members, as the prototype of an object.
+   */
+  const othersOf = (literal: ts.Node) => {
+    if (others) return others.get(literal) ?? [];
+    const found = new Map<ts.Node, (ts.Expression | undefined)[]>();
+    others = found;
+    const add = (type: ts.Type, other?: ts.Expression): void => {
+      if (type.isUnionOrIntersection()) return type.types.forEach((part) => add(part, other));
+      for (const made of type.symbol?.declarations ?? [])
+        if (ts.isObjectLiteralExpression(made)) found.set(made, [...(found.get(made) ?? []), other]);
+    };
+    const visit = (node: ts.Node) => {
+      if (wrapper(node)) add(checker.getTypeAtLocation(node.expression), outermost(node));
+      else if (ts.isPropertyAssignment(node) && memberKey(node.name) === '__proto__')
+        add(checker.getTypeAtLocation(node.initializer));
+      else if (ts.isCallExpression(node)) {
+        const type = checker.getTypeAtLocation(node);
+        add(type, node);
+        const name = reflected(node);
+        // With many arguments, the result of `Object.assign` has the type `any`.
+        const extended = name === 'create' || (name === 'assign' && type.flags & ts.TypeFlags.Any);
+        const given = node.arguments[name === 'setPrototypeOf' ? 1 : 0];
+        if (given && (extended || name === 'setPrototypeOf')) add(checker.getTypeAtLocation(given));
+      }
+    };
+    for (const source of [...files, ...apart]) visitAll(source, visit);
+    return found.get(literal) ?? [];
+  };
   /** An accessor of an object that can have a type which declares the member as data, from a literal or a definition. */
   const accessorIn = (key: string, fits: (object: FieldChange['object']) => boolean) => {
-    const mayStand = (object: ts.Expression) => {
+    const stands = (object?: ts.Expression) =>
+      !object || fits(object) || !!(checker.getTypeAtLocation(object).flags & ts.TypeFlags.Any);
+    const mayStand = (object: ts.Expression) =>
+      fits(object) ||
       // A cast such as `{ get a() { ... } } as unknown as B` gives the object another type.
-      let outer = object;
-      while (wrapper(outer.parent)) outer = outer.parent;
-      return fits(object) || fits(outer) || !!(checker.getTypeAtLocation(outer).flags & ts.TypeFlags.Any);
-    };
+      stands(outermost(object)) ||
+      (ts.isObjectLiteralExpression(object) && (hidden(object) || othersOf(object).some(stands)));
     const sources = [...files, ...apart];
     const found = sources.flatMap(accessorsOfObjects).find(({ name, object }) => {
       const type = ts.isComputedPropertyName(name) && checker.getTypeAtLocation(name.expression);
       const known = !type || type.isStringLiteral() || type.flags & ts.TypeFlags.ESSymbolLike;
       if (known && key !== (type && type.isStringLiteral() ? type.value : memberKey(name))) return false;
-      // `Object.assign` adds members to its first argument and gives it back.
-      const call = object.parent;
-      const extended = ts.isCallExpression(call) && reflected(call) === 'assign' && call.arguments[0] === object;
-      return mayStand(extended ? call : object);
+      return mayStand(object);
     });
     return found?.name ?? sources.flatMap((file) => namedWrites(file).accessors.get(key) ?? []).find(mayStand);
   };
