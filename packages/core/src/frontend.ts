@@ -318,7 +318,7 @@ import { libraryTypes, platformFile, platformGlobal, type Libraries } from './li
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
-import type { BuiltinWrite } from './wrong-stores.js';
+import { browserArguments, type BuiltinWrite } from './wrong-stores.js';
 import { checkVars, isModule } from './var-scope.js';
 import {
   isParse,
@@ -3938,6 +3938,22 @@ export function lower(
       if (member) fail(member, `${member.getText()} may be replaced: code that is not checked writes to this name`);
     });
   }
+  // TypeScript accepts a canvas context for `{ lineWidth: number }`. A function that writes to such an object is right for
+  // any other one, so the problem is where the code passes the context.
+  const changers = new Map<ts.Node, string>();
+  if (!projected)
+    for (const { fn, declaration, methods, uncallable } of signatures.values())
+      if (methods && !uncallable && !fn.trusted && !unsupported.has(fn.name))
+        changers.set(declaration, declaredName(fn.name));
+  for (const { node, key, changer } of changers.size ? browserArguments([...all], checker, changers) : [])
+    attempt(() => {
+      const within = ts.findAncestor(node, (at) => names.has(at as ts.Declaration));
+      owner = within ? names.get(within as ts.Declaration)! : '';
+      fail(
+        node,
+        `${changer} changes ${key} of its parameter, and ${node.getText()} is an object of the browser, which can ignore or change the value. Set ${key} of the browser object here`,
+      );
+    });
   const rest = contractsOnly ? leftOut() : { withoutContract: 0, uncheckedCalls: [] };
   // What no function with a contract needs: how many functions, and the places that name one with a precondition.
   function leftOut() {

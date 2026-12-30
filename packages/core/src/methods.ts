@@ -745,7 +745,7 @@ export const browserField = (type: ClassRef, key: string) => {
 
 let attributes: Set<string> | undefined;
 /** Whether some interface of the browser has a property of this name that code can write. */
-function browserAttribute(key: string) {
+export function browserAttribute(key: string) {
   browserInterfaces('');
   attributes ??= new Set(
     [...browser!.values()]

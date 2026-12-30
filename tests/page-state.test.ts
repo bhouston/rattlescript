@@ -667,3 +667,44 @@ describe('the arguments of a call that passes a library object', () => {
     });
   });
 });
+
+describe('a function that changes an object of a type of the project', () => {
+  const thin = `interface Line { lineWidth: number }
+    /** @ensures l.lineWidth === -1 */
+    export function thin(l: Line): void { l.lineWidth = -1; }
+    /** @ensures l.lineWidth === -1 */
+    export function via(l: Line): void { thin(l); }
+    /** @ensures Object.is(result, l.lineWidth) */
+    export function width(l: Line): number { return l.lineWidth; }
+    export function same(l: Line): number { return width(l); }\n`;
+  const proven = ['thin', 'via', 'width', 'same'];
+  const message = (value: string) =>
+    `thin changes lineWidth of its parameter, and ${value} is an object of the browser, which can ignore or change the value. Set lineWidth of the browser object here`;
+  test('keeps what it writes to a plain object', async () => {
+    const plain = '/** @ensures l.lineWidth === -1 */ export function start(l: Line): void { via(l); }';
+    expect(await run(thin + plain, false, 'ts')).toEqual({ verified: [...proven, 'start'], messages: [] });
+  });
+  test.each([
+    ['a call', 'thin(c);', 'c'],
+    ['a call of a function that passes the object on', 'via(c);', 'c'],
+    ['a constant with the type', 'const l: Line = c; thin(l);', 'c'],
+    ['a cast', 'thin(c as unknown as Line);', 'c as unknown as Line'],
+  ])('refuses a browser object: %s', async (_, body, value) => {
+    const start = `export function start(c: CanvasRenderingContext2D): void { ${body} }`;
+    const { verified, messages } = await run(thin + start, false, 'ts');
+    expect(verified).toEqual(proven);
+    expect(messages).toContain(message(value));
+  });
+  test('refuses a browser object in a method without a contract', async () => {
+    const pen = `export class Pen {
+      n: number = 1;
+      c: CanvasRenderingContext2D;
+      constructor(c: CanvasRenderingContext2D) { this.c = c; }
+      /** @ensures this.n === 2 */
+      set(): void { this.n = 2; }
+      start(): void { via(this.c); }
+    }`;
+    expect((await run(thin + pen, false, 'ts')).messages).toEqual([message('this.c')]);
+    expect((await run(thin + pen.replace('via(', 'same('), false, 'ts')).messages).toEqual([]);
+  });
+});

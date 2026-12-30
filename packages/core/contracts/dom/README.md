@@ -77,6 +77,8 @@ A function can pass a DOM object to another function with a contract. The caller
 
 A class method can write to a DOM object too, but it cannot read a field of one after that. Read the field into a `const` before the write. The same holds for an object with an interface or object type of your own, if some code gives it a DOM object, or a value of the type `any` or `unknown`, and the DOM has a writable field of that name.
 
+TypeScript also accepts a DOM object for a parameter of your own type, such as `{ lineWidth: number }`. If a function with a contract changes such a parameter, VerifyScript refuses the code that passes a DOM object to it. The proof of an exported function assumes that no other caller passes one.
+
 ### Fields of a global
 
 Code can also read a scalar field of a global such as `navigator` or `screen`, and one of an object in it, as in `document.children.length`, if a test such as `typeof navigator !== 'undefined'` comes first. Each read of a global gives a value of its own, so `navigator.onLine` can change between two reads.
