@@ -1391,7 +1391,7 @@ test('a trusted export accepts a whole type parameter and returns a named readon
   expect(report.verified).toEqual(['pass', 'width']);
   expect((await check(code.replace('result > 0', 'result > 1'))).verified).toEqual(['pass']);
   expect((await check(code.replace('interface Size', 'type Size ='))).verified).toEqual(['pass', 'width']);
-  expect((await check(code.replace('readonly width', 'width'))).problems.join()).toContain('readonly data field');
+  expect((await check(code.replace('readonly width', 'width'))).verified).toEqual(['pass', 'width']);
   expect((await check(code.replace('Object.is(result,x)', 'result === x'))).verified).toEqual(['width']);
   expect((await compile(project({ 'a.ts': code }), { checkedExports: true })).diagnostics).toEqual([]);
 });
@@ -1436,13 +1436,15 @@ export function unsafe(allow: boolean): number {
   expect(report.verified).toEqual(['safe']);
 });
 
-test('a named trusted result still requires readonly fields', async () => {
-  const report = await check(`
+test('a named trusted result without readonly fields has to be a new object', async () => {
+  const text = (value: string) => `
 interface Options { start?: number | undefined }
+const options: Options = {};
 /** @trusted
  * @ensures true */
-export function getOptions(): Options { return {}; }`);
-  expect(report.problems).toEqual([expect.stringContaining('readonly data field')]);
+export function getOptions(): Options { return ${value}; }`;
+  expect((await check(text('{}'))).problems).toEqual([]);
+  expect((await check(text('options'))).problems).toEqual([expect.stringContaining('Return a new object in place')]);
 });
 
 test('a class checks scalar arguments and lists the trusted helper in its assumptions', async () => {
@@ -1862,4 +1864,71 @@ export async function f(${params}): Promise<boolean> { ${body} }
     );
     expect((await run(record[0], 'JSON.stringify(x);', body, 'x: unknown')).verified, call).toContain('f');
   }
+});
+
+test.each(['{ x: number }', '{ readonly x: number }'])('a trusted function in JavaScript returns %s', async (type) => {
+  const code = `/**
+ * @trusted
+ * @param {number} x
+ * @returns {${type}}
+ * @ensures Object.is(result.x, x)
+ */
+export function make(x) { return { x }; }
+/**
+ * @param {number} x
+ * @returns {${type}}
+ * @ensures Object.is(result.x, x)
+ */
+export function forward(x) { return make(x); }
+/** @param {number} x
+ * @returns {number}
+ * @ensures Object.is(result, x) */
+export function read(x) { const p = make(x); return p.x; }`;
+  for (const isolated of [false, true]) {
+    const { verified, problems } = await check({ 'a.js': code }, { isolated });
+    expect({ verified, problems }).toEqual({ verified: ['forward', 'read'], problems: [] });
+    const wrong = code.replaceAll('Object.is(result, x)', 'Object.is(result, 1)');
+    expect((await check({ 'a.js': wrong }, { isolated })).verified).toEqual(['forward']);
+  }
+});
+
+const fields = `import type { uint8 } from '@verifyscript/core';
+interface In { deep: number }
+interface P { id: uint8; in: In; nil: number | null }
+const stash: P[] = [{ id: 1, in: { deep: 1 }, nil: null }];
+/** @trusted
+ * @ensures result.in.deep > 0 */
+export function make(x: number): P { `;
+const madeNew = 'return { id: 1, in: { deep: x * x + 1 }, nil: null }; }\n';
+
+test.each([
+  ['the contract', 'result > 0', 'const p = make(1); return p.in.deep;', 'result > 1'],
+  ['the range of a field', 'result <= 255', 'const p = make(1); return p.id;', 'result <= 254'],
+  [
+    'nothing about two calls',
+    'result >= 0',
+    'const p = make(1); const q = make(1); return p.in.deep === q.in.deep ? 0 : 1;',
+    'result === 0',
+  ],
+])('a trusted result with fields that can change gives %s', async (_, claim, body, wrong) => {
+  const text = (ensures: string) =>
+    `${fields}${madeNew}/** @ensures ${ensures} */\nexport function use(): number { ${body} }`;
+  expect(await check(text(claim))).toMatchObject({ verified: ['use'], problems: [] });
+  expect(await check(text(wrong))).toMatchObject({
+    verified: [],
+    problems: [expect.stringContaining('Postcondition failed')],
+  });
+});
+
+test.each([
+  ['a stored object', 'const p = stash[0]!; return p; }'],
+  ['a stored object in one branch', `if (x > 0) return stash[0]!; ${madeNew}`],
+  ['a stored object in a field', 'return { id: 1, in: stash[0]!.in, nil: null }; }'],
+  ['a copy with a stored object', 'return { ...stash[0]! }; }'],
+])('a trusted function cannot return %s that other code can change', async (_, body) => {
+  const { verified, problems } = await check(
+    `${fields}${body}\n/** @ensures result > 0 */\nexport function use(): number { const p = make(1); return p.in.deep; }`,
+  );
+  expect(verified).toEqual([]);
+  expect(problems[0]).toContain('Cannot trust make: Other code can have this object too and change its fields');
 });

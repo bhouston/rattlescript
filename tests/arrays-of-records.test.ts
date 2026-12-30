@@ -707,7 +707,7 @@ test.each([
   ['readonly S[]', 'return xs.concat(xs);', 'Array method concat is unsupported'],
   ['Many<S>', 'return xs;', 'An alias with type parameters is unsupported here'],
   ['Wide | undefined', 'return xs[0];', 'does not declare extra as a plain field'],
-  ['{ readonly a: number }[]', 'return xs.slice();', 'The returned objects need a field a of type float64'],
+  ['{ readonly a: number | null }[]', 'return xs.slice();', 'The returned objects need a field a of type float64|null'],
   ['Pos | undefined', 'return getters[0];', 'does not declare x as a plain field'],
   ['int', 'return last(xs)!.a;', 'Bind a call that returns objects of an array directly to a const'],
   ['int', 'return last(xs) ? 1 : 2;', 'Bind a call that returns objects of an array directly to a const'],

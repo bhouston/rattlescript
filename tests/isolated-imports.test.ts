@@ -575,3 +575,34 @@ test('a member of a namespace import is read only if it is known', async () => {
   await run(space('return m.double(m_double(x));', 'result === 4', undefined, 'function m_double(x) { return 0; }\n'));
   await run(space("return m['double'](x);", 'result === 4'));
 });
+
+test('an error in a @typedef stops only the functions that use the type (#1989)', async () => {
+  const f = (name: string, type: string, body: string, result = '1') => `/**
+ * @param {${type}} p
+ * @returns {number}
+ * @ensures result === ${result}
+ */
+export function ${name}(p) { ${body} }
+`;
+  const files = (types: string) => ({
+    'point.js': '/** @typedef {{x: number}} Point */\nexport const one = 1;\n',
+    'main.js': `${types}
+${f('direct', 'P', 'return p.y;')}
+${f('through', 'Box', 'return p.at.y;')}
+${f('caller', 'number', 'return through({ at: { x: p } });')}
+${f('cast', 'number', 'const q = /** @type {P} */ (p); return q.y;')}
+${f('other', 'number', 'return 1;')}
+${f('wrong', 'number', 'return 1;', '2')}`,
+  });
+  const report = await check(files("/** @typedef {import('./point.js').Point} P */\n/** @typedef {{at: P}} Box */"));
+  expect(report.verified).toEqual(['other']);
+  const messages = report.diagnostics.map(({ message }) => message);
+  expect(messages).toHaveLength(3);
+  expect(messages).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining("has no exported member 'Point'"),
+      'Unverified callee through',
+      'Postcondition failed',
+    ]),
+  );
+});

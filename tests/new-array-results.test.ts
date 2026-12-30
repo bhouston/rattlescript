@@ -148,8 +148,14 @@ export function norm(lines: number[]): number[] { return lines.length % 2 !== 0 
     ['const xs = [1, 2]; const r = norm(xs); r[0] = 5; return xs[0]!;', 'can only read the array that norm returns'],
     ['const xs = [1, 2]; const r = norm(xs); r.push(5); return xs[0]!;', 'can only read the array that norm returns'],
     ['const xs = [1, 2]; norm(xs).push(5); return xs[0]!;', 'push is supported only on a local array'],
-    ['const xs = [1, 2]; const r = norm(xs); xs[0] = 5; return r[0]!;', 'Expected the name of'],
-    ['const xs = [1]; xs.push(2); const r = norm(xs); xs.push(3); return r.length;', 'Expected the name of'],
+    [
+      'const xs = [1, 2]; const r = norm(xs); xs[0] = 5; return r[0]!;',
+      'A mutable local array cannot be passed to a function that returns an array',
+    ],
+    [
+      'const xs = [1]; xs.push(2); const r = norm(xs); xs.push(3); return r.length;',
+      'A mutable local array cannot be passed to a function that returns an array',
+    ],
   ])('a caller cannot write to either: %s', async (body, message) => {
     const caller = `/** @ensures result === 1 */\nexport function f(): number { ${body} }`;
     const { verified, messages } = await check(norm('true') + caller);

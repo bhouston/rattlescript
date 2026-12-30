@@ -1440,6 +1440,11 @@ export function recordArgument(
       return convert({ sort: elementSort(elements), expr }, sort as Sort, arg);
     });
   }
+  const scalars = shape.every((f) => typeof f.sort === 'string' && !f.array && !f.optional && !f.when && !f.nil);
+  const names = shape.map(({ name }) => name);
+  const held =
+    scalars && !mode.inContract ? lowering.methods?.returnedFields?.(lowering, arg, names, scope) : undefined;
+  if (held) return held.map((value, i) => convert(value, shape[i]!.sort as Sort, arg));
   const pair = isPair(all) && ts.isArrayLiteralExpression(arg);
   if (!pair && !ts.isObjectLiteralExpression(arg))
     return fail(
@@ -1696,9 +1701,25 @@ export function mapArgument(
   }));
 }
 
+/** The elements of an array under a name, each as a value of another sort. */
+export function convertedArray(
+  lowering: Lowering,
+  node: ts.Expression,
+  name: string,
+  given: ArraySort,
+  wanted: ArraySort,
+): Expr {
+  const loc = location(node);
+  const element = lowering.freshCallbackBinding();
+  const value: Typed = { sort: elementSort(given), expr: { kind: 'var', name: element, loc } };
+  const body = convert(value, elementSort(wanted), node);
+  return { kind: 'iterate', method: 'map', name, element, body, sort: wanted, loc };
+}
+
 /**
  * The arrays of an array of records, in the order of the shape that a place wants. Elements that are always there also
- * fit where they can be null or undefined. `missing` reports a field that no element has with that type.
+ * fit where they can be null or undefined, and integers fit where any number does. `missing` reports a field that no
+ * element has with that type.
  */
 export function arraysFor(
   lowering: Lowering,
@@ -1723,6 +1744,8 @@ export function arraysFor(
       return { kind: 'iterate', method: 'map', name: given[0]!.name, element, body, sort: want.sort, loc };
     }
     const field = given.find((f) => f.name === name + want.name);
+    if (field?.sort === 'number[]' && want.sort === 'float64[]' && !lowering.mapOf(node))
+      return convertedArray(lowering, node, field.name, field.sort, want.sort);
     return field?.sort === want.sort
       ? { kind: 'array', name: field.name, loc }
       : missing(want.name.slice(3), want.sort);

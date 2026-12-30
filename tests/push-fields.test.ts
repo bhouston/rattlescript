@@ -185,6 +185,32 @@ export class Best {
   expect(messages).toEqual([expect.stringMatching(/uint8|safe integer/)]);
 });
 
+test('push adds an object without an optional field (#1981)', async () => {
+  const add = (body: string, claim = grows('items', 1), id = 'id?: uint8') =>
+    run(`import type { uint8 } from '@verifyscript/core';
+interface Item { ${id}; score: number }
+interface Scored { score: number }
+export class Best {
+  items: Item[] = [];
+  /** @requires this.items.length < 9
+   * @ensures ${claim} */
+  f(scored: Scored): void { ${body} }
+}`);
+  const without = 'this.items.push({ score: 1 });';
+  expect(await add(without)).toEqual(proved);
+  expect(await add(without, grows('items', 2))).toEqual(refuted);
+  // The missing field is no number, and a field that is there is still checked.
+  const last = 'this.items[old(this.items.length)].id';
+  for (const id of ['id?: uint8', 'id?: number'])
+    for (const claim of [`${last} === 0`, `typeof ${last} === 'number'`])
+      expect((await add(without, claim, id)).ok).toBe(false);
+  expect((await add('this.items.push({ score: 1, id: 300 });')).ok).toBe(false);
+  expect((await add(without, undefined, 'id: uint8')).ok).toBe(false);
+  // Such an object can have an id of any type, which its own type does not show.
+  for (const body of ['this.items.push(scored);', 'this.items.push({ ...scored });'])
+    expect((await add(body)).ok).toBe(false);
+});
+
 test.each([
   ['a number', 'this.scores.pop();', 'this.scores.length === old(this.scores.length) - 1'],
   ['an object', 'this.items.pop(); this.items.pop();', 'this.items.length === old(this.items.length) - 2'],
@@ -234,4 +260,28 @@ export class Best {
 }`);
   expect(await text(1)).toEqual(proved);
   expect(await text(0)).toEqual({ ok: false, messages: ['Precondition failed calling Best invariant at exit'] });
+});
+
+test('a field can be set to an object without an optional field (#1990)', async () => {
+  const read = (
+    store: string,
+    claim = 'Object.is(result, this.item.score)',
+    id = 'id?: number',
+    initial = '{ score: 1 }',
+  ) =>
+    run(`interface Item { ${id}; score: number }
+interface Scored { score: number }
+export class Best {
+  item: Item = ${initial};
+  set(scored: Scored): void { ${store} }
+  /** @ensures ${claim} */
+  f(): number { return this.item.score; }
+}`);
+  expect(await read('')).toEqual(proved);
+  expect(await read('this.item = { score: 2 };')).toEqual(proved);
+  expect(await read('', 'result === 1')).toEqual(refuted);
+  expect((await read('', undefined, 'id: number')).messages[0]).toContain("Property 'id' is missing");
+  expect((await read('this.item = { score: 2, id: "a" } as never;', undefined)).ok).toBe(false);
+  for (const store of ['this.item = scored;', 'this.item = { ...scored };'])
+    expect(await read(store)).toEqual({ ok: false, messages: [expect.stringContaining("Property 'id' is missing")] });
 });
