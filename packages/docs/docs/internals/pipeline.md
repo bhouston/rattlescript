@@ -99,7 +99,7 @@ body:     if (x < low) return low
           return x
 ```
 
-For indexed writes and appends to a scalar array parameter, `indexedStore` routes the function and callers through the object heap. In isolated functions the same analysis starts at indexed writes to mutable scalar array parameters and follows their callers. This keeps old values and aliasing visible when two indices coincide. A tuple result selects mixed mode for its fixed positions. A returned array reference retains its identity. `writeArray` checks the length limit for an append and checks that an index computed from the length before evaluating the right side still equals the length.
+For indexed writes and appends to a scalar array parameter, `indexedStore` routes the function and callers through the object heap. This keeps old values and aliasing visible when two indices coincide. In isolated functions a write inside a nested callback alone leaves the function with the read-only array parameter checker, which rejects the write at its source. A tuple result selects mixed mode for its fixed positions. A returned array reference retains its identity. `writeArray` checks the length limit for an append and checks that an index computed from the length before evaluating the right side still equals the length.
 
 A `let` local initialized with an array literal can take another literal, including a spread. `lower-locals.ts` checks the same element sort on every replacement. The engine evaluates the new array before updating the local in the path environment. Other bindings keep their old array, and a loop forgets the replaced value before checking the invariant.
 
@@ -230,6 +230,8 @@ The solver does not connect a suffix with the slice of the same length. For a st
 | `unsat`               | No permitted input causes it, within the model                      |
 | `sat`                 | The model is a counterexample. `display` prints its values          |
 | `unknown`             | The check fails with `Inconclusive solver result`, never as a proof |
+
+**States that may be impossible.** `Problem.vague` lists where the engine knows too little about a value to trust a model, such as the rows of a slice loop with a float64 stride (`chunks` in `engine.ts`). If a model is in such a state, the query is tried again without these states. Without another model, the answer is inconclusive.
 
 **Limits.** Each attempt has a deterministic resource limit from [solver-limits.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/solver-limits.ts) and a backstop on processor time. The message says which one was reached. If Z3 runs out of memory, the function is inconclusive, and the engine discards the Z3 module and checks the remaining functions in a new one.
 
@@ -362,5 +364,7 @@ When projecting TypeScript classes, `classesAsJavaScript` substitutes a numeric 
 ### Object identities in maps
 
 For an empty local Map or Set, `newCollection` retains the numeric ranges of both the declaration and the constructor. `collectionUpdate` binds each argument once and checks each applicable numeric refinement on a write. Reads need no additional assumptions about stored entries.
+
+A Map parameter or field is an array of entries with the fields `key` and `value` (`mapShape`). A value that is an object has its fields below `value` (`valueShape`). `mapValue` in `lower-records.ts` gives `m.get(k)` the path to that object at the position of the key, behind an entry that can be missing.
 
 `identityMaps` in `declared-sorts.ts` recognizes top-level object-to-object map parameters. `frontend.ts` represents the key and value arrays, the corresponding parameter types and the result with the same opaque sort. It excludes numbers, null and undefined, so SameValueZero on keys is reference equality. A missing entry still yields undefined. The ordinary Map lookup handles `get` and `has`. For weak maps these operations observe only keys held by the caller. The checker exposes no enumeration or size. A required readonly field is a function of the identity in `generic-fields.ts`, so equal identities give equal field values while equal fields imply nothing about identity.

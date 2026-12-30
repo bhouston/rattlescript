@@ -221,7 +221,7 @@ function scalarArray(node: ts.Expression, checker: ts.TypeChecker) {
 
 // Direct indexed stores on dictionaries and dense arrays use the same heap as arrays
 // reached through object fields. Include callers so aliases stay visible.
-function indexedStore(fn: Callable, node: ts.Node, checker: ts.TypeChecker, indexedOnly = false) {
+function indexedStore(fn: Callable, node: ts.Node, checker: ts.TypeChecker, projected = false) {
   if (!ts.isExpressionStatement(node.parent)) return false;
   const target = written(node);
   const receiver =
@@ -248,8 +248,8 @@ function indexedStore(fn: Callable, node: ts.Node, checker: ts.TypeChecker, inde
   )
     return false;
   // An isolated callback is checked as part of its caller, with readonly parameters.
-  if (indexedOnly && (!target || ts.findAncestor(node, ts.isFunctionLike) !== fn)) return false;
-  if (target && dictionary(param, checker)) return !indexedOnly;
+  if (projected && ts.findAncestor(node, ts.isFunctionLike) !== fn) return false;
+  if (target && dictionary(param, checker)) return true;
   const type = checker.getTypeAtLocation(param);
   const annotation = arrayType(parameterType(param, checker), checker);
   if (!annotation || annotation.readonly || numericAnnotationName(annotation.element, checker)) return false;
@@ -269,9 +269,9 @@ const changers = new WeakMap<ts.TypeChecker, Map<string, Set<ts.Node>>>();
 export function objectChangers(
   files: readonly ts.SourceFile[],
   checker: ts.TypeChecker,
-  indexedOnly = false,
+  projected = false,
 ): Set<ts.Node> {
-  const key = (indexedOnly ? 'indexed:' : '') + files.map((file) => file.fileName).join('\n');
+  const key = (projected ? 'projected:' : '') + files.map((file) => file.fileName).join('\n');
   const known = changers.get(checker) ?? new Map<string, Set<ts.Node>>();
   changers.set(checker, known);
   const before = known.get(key);
@@ -282,7 +282,6 @@ export function objectChangers(
   const found = new Set<ts.Node>(
     all.filter((fn) =>
       some(fn.body, (node) => {
-        if (indexedOnly) return indexedStore(fn, node, checker, true);
         if (
           ts.isCallExpression(node) &&
           ts.isPropertyAccessExpression(node.expression) &&
@@ -299,7 +298,7 @@ export function objectChangers(
           fromParameter(node.arguments[0], fn, checker)
         )
           return true;
-        if (indexedStore(fn, node, checker)) return true;
+        if (indexedStore(fn, node, checker, projected)) return true;
         const target = written(node);
         if (target && (ts.isArrayLiteralExpression(target) || ts.isObjectLiteralExpression(target)))
           return some(
@@ -368,9 +367,9 @@ export class ObjectWrites {
     files: readonly ts.SourceFile[],
     private readonly checker: ts.TypeChecker,
     private readonly names: Map<ts.Declaration, string>,
-    indexedOnly = false,
+    projected = false,
   ) {
-    this.changing = objectChangers(files, checker, indexedOnly);
+    this.changing = objectChangers(files, checker, projected);
     const open = [...this.changing];
     for (let fn = open.pop(); fn; fn = open.pop())
       some((fn as Callable).body, (node) => {

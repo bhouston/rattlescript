@@ -307,7 +307,11 @@ test.each([
   ['<T extends uint8>(x: T): T', 'return x;', 'Use a numeric annotation directly'],
   ['<T extends string | uint8>(x: T): T', 'return x;', 'Use a numeric annotation directly'],
   ['<T>(x: { readonly a: T }): boolean', 'return x.a === x.a;', 'Record fields must be'],
-  ['<T>(x: T): number', 'const m = new Map<string, T>(); return m.size;', 'Map and Set keys and values'],
+  [
+    '<T>(x: T): number',
+    'const m = new Map<string, T>(); return m.size;',
+    'Map values must be bigint, number, boolean or string',
+  ],
   ['<T>(xs: readonly T[], z: T): T', 'return xs.reduce((a, x) => x, z);', 'The accumulator of reduce'],
   ['<T>(f: (x: T) => T, x: T): T', 'return f(x);', 'add @pure f to the contract'],
   ['<T>(x: T | undefined): T', 'return x!;', 'x can be undefined'],

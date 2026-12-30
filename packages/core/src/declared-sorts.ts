@@ -1074,7 +1074,9 @@ function collectionPart(a: ts.TypeNode, i: number, checker: ts.TypeChecker, poli
       fail(a, `Map and Set keys and values of type ${a.getText()} are unsupported. Declare a scalar type`);
     return fail(
       a,
-      'Map and Set keys and values must be bigint, number, boolean or string. Object keys are unsupported',
+      i
+        ? 'Map values must be bigint, number, boolean or string, or objects of one plain type in a parameter that nothing changes'
+        : 'Map and Set keys must be bigint, number, boolean or string. Object keys are unsupported',
     );
   }
   const sort = declared(base, scalarAnnotation(a), checker, policy);
@@ -1212,12 +1214,16 @@ export function mapShape(
   checker: ts.TypeChecker,
   policy: Policy,
   checked = false,
+  /** The fields of values that are objects. Without it, they are refused. */
+  objects?: (value: ts.TypeNode) => Shape | undefined,
 ): Shape | undefined {
   if (policy.method || (policy.floating && !policy.mixed)) return;
   const types = collectionTypes(type, checker, 'Map');
   if (types?.length !== 2) return;
   const ranges = checked && type!.getText().startsWith('ReadonlyMap');
   return types.map((type, i) => {
+    const sort = i ? objects?.(type) : undefined;
+    if (sort) return { name: 'value', sort };
     const generic = parameterizedSort(checker.getTypeFromTypeNode(type), type, type, checker, policy);
     if (generic && isNullable(generic)) fail(type, nullableElements);
     const refinement = ranges && entryRange(type, checker);
