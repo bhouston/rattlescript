@@ -76,7 +76,16 @@ import {
 import { joined } from './lower-arrays.js';
 import { builtInText } from './lower-strings.js';
 import { type PageFields, pageField, refuseStaleReads } from './page-state.js';
-import { isMapSlot, mapEntry, mapRead, mapType, mapUpdate, newMap, type MapUse } from './lower-maps.js';
+import {
+  entryValue as mapGet,
+  isMapSlot,
+  mapEntry,
+  mapRead,
+  mapType,
+  mapUpdate,
+  newMap,
+  type MapUse,
+} from './lower-maps.js';
 import {
   converted,
   element,
@@ -1543,7 +1552,6 @@ function lowerWith(
     const objects = new Map<string, ObjectType>();
     const bothMissing = new Set<string>();
     const accesses: Access[] = [];
-    let nullable = false;
     const promises: NonNullable<Fn['functions']> = {};
     for (const [i, param] of method.parameters.entries()) {
       const promise = promiseType(declaration.parameters[i]!, checker, policy);
@@ -1605,7 +1613,6 @@ function lowerWith(
             records.push(record);
             params.push(...arrayInputs(record).map((field) => ({ ...field, when })));
           } else params.push({ name, sort: collection!, when, ...(set && { set: true as const }) });
-          nullable = true;
           continue;
         }
       }
@@ -1646,7 +1653,6 @@ function lowerWith(
           param,
           `The default of ${name} must be its first use. Put it at the start of the body, and do not name ${name} in the contract`,
         );
-      nullable ||= optional;
       const fields = ts.isMethodDeclaration(method) ? methods.stringFields(type) : undefined;
       const numericField =
         ts.isMethodDeclaration(method) &&
@@ -2395,18 +2401,26 @@ function lowerWith(
       const { left, right } = node;
       const [a, b] = [left, right].map((side) => entryOf(side, mode));
       if (!a && !b) return;
-      if (a && b) return fail(node, 'Compare each result of get with a value');
       const loc = location(node);
+      const operator = node.operatorToken.getText();
+      const compare = (op: string, x: Typed, y: Typed) =>
+        binary(node, loc, op, left, x, right, y, !integers, policy.mixed, fail);
+      if (a && b) {
+        const [x, y] = [mapGet(a), mapGet(b)];
+        return x && y ? compare(operator, x, y) : fail(node, 'Compare each result of get with a value');
+      }
+      const got = mapGet((a ?? b)!);
       const [x, y] = [left, right].map((side, i) => {
         const entry = i ? b : a;
         if (entry) return entry.value;
-        const value = isUndefined(side) ? undefined : lowering.expression(side, scope, mode);
-        // A missing key would be equal to undefined.
-        if (!value || isNullable(value.sort))
+        const value = isUndefined(side) ? nothing(undefined, loc) : lowering.expression(side, scope, mode);
+        // A missing key is equal to undefined.
+        if (isNullable(value.sort) && !got)
           return fail(side, 'Expected a value that cannot be undefined. Use has to say whether the key is there');
         return value;
       }) as [Typed, Typed];
-      const equal = binary(node, loc, '===', left, x, right, y, !integers, policy.mixed, fail).expr;
+      if (got && isNullable((a ? y : x).sort)) return compare(operator, a ? got : x, a ? y : got);
+      const equal = compare('===', x, y).expr;
       const expr: Expr = { kind: 'binary', op: '&&', left: (a ?? b)!.present, right: equal, loc };
       const differs = node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken;
       return { sort: 'boolean', expr: differs ? { kind: 'unary', op: '!', operand: expr, loc } : expr };
@@ -4035,28 +4049,22 @@ function lowerWith(
         return [{ kind: 'return', expr: self.expr, loc }];
       if (missing && ts.isReturnStatement(node)) {
         const { expression: value } = node;
-        if (value && scalarResult && missing.text === true && ts.isConditionalExpression(value)) {
-          const test = truth(
-            lowering.expression(value.condition, scope, {}, { condition: true }),
-            value.condition,
-            fail,
-          );
-          const arm = (branch: ts.Expression) => {
-            const from = nullish(lowering, branch, scope, {});
-            if (from) {
-              if (from.domain && from.domain.text !== true) return fail(branch, 'Expected a string or missing text');
-              held(from, missing, 'The result', branch);
-              return scalarValue(from, result!.sort);
+        if (value && scalarResult && (missing.text === true || missing.numeric === 'number')) {
+          const given = (part: ts.Expression): Expr => {
+            if (ts.isParenthesizedExpression(part)) return given(part.expression);
+            if (ts.isConditionalExpression(part)) {
+              const { condition } = part;
+              const test = truth(lowering.expression(condition, scope, {}, { condition: true }), condition, fail);
+              return { kind: 'conditional', test, yes: given(part.whenTrue), else: given(part.whenFalse), loc };
             }
-            return convert(lowering.expression(branch, scope, {}), result!.sort, branch);
+            const from = nullish(lowering, part, scope, {});
+            if (!from) return convert(lowering.expression(part, scope, {}), result!.sort, part);
+            if (from.domain && (from.domain.numeric !== missing.numeric || from.domain.text !== missing.text))
+              return fail(part, 'Expected a field with the type of the result');
+            held(from, missing, 'The result', part);
+            return scalarValue(from, result!.sort);
           };
-          return [
-            {
-              kind: 'return',
-              expr: { kind: 'conditional', test, yes: arm(value.whenTrue), else: arm(value.whenFalse), loc },
-              loc,
-            },
-          ];
+          return [{ kind: 'return', expr: given(value), loc }];
         }
         const from: Nullish | undefined = value
           ? nullish(lowering, value, scope, {})
@@ -4227,14 +4235,27 @@ function lowerWith(
           },
         ];
       const map = (!optional || !lowering.skips(callee)) && mapOf(lowering, callee.expression, scope, {});
-      if (map) {
-        const [, root, key] = /^(.+)\.(#?\w+)$/.exec(map.object!.path ?? '') ?? [];
-        accesses.push({ root, key: key ?? '#map entries', kind: 'write', element: true });
-        changesMap = true;
-        return mapUpdate(mapUse(lowering, scope, effect), effect, map, temporaries++);
-      }
+      if (map) return changeMap(lowering, effect, map, scope);
       const { expr } = call(lowering, effect, scope, {}, true);
       return [{ kind: 'const', name: '#call' + temporaries++, expr, loc }];
+    }
+
+    function changeMap(lowering: Lowering, node: ts.CallExpression, map: Typed, scope: Scope, result?: string): Stmt[] {
+      const [, root, key] = /^(.+)\.(#?\w+)$/.exec(map.object!.path ?? '') ?? [];
+      accesses.push({ root, key: key ?? '#map entries', kind: 'write', element: true });
+      changesMap = true;
+      return mapUpdate(mapUse(lowering, scope, node), node, map, temporaries++, result);
+    }
+
+    /** `m.delete(k)` as a value: whether the key was there. */
+    function update(lowering: Lowering, node: ts.CallExpression, scope: Scope) {
+      const callee = node.expression as ts.PropertyAccessExpression;
+      if (node.questionDotToken || callee.questionDotToken) return;
+      const map = mapOf(lowering, callee.expression, scope, {});
+      if (!map) return;
+      const name = '#deleted' + temporaries++;
+      const value: Typed = { sort: 'boolean', expr: { kind: 'var', name, loc: location(node) } };
+      return { value, statements: changeMap(lowering, node, map, scope, name) };
     }
 
     /** The result has the values that the fields have at the return, so nothing may change them after they are read. */
@@ -4287,10 +4308,11 @@ function lowerWith(
       ...(missing && !scalarResult
         ? { result: { missing } }
         : result?.sort === 'object' && { result: reference(result) }),
-      nullable: nullable || !!scalarResult || records.length > 0,
+      nullable: true,
       refers,
       expression,
       statement,
+      update,
       returnedFields,
       declare,
       // Those of a class with a base class run after `super(...)`.

@@ -215,6 +215,8 @@ export interface ObjectForms {
   /** Both return undefined for the forms that a function has too. */
   expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed | undefined;
   statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined;
+  /** For a call that changes a map and gives a value: the value, and the statements that run before it is read. */
+  update?(lowering: Lowering, node: ts.CallExpression, scope: Scope): { value: Typed; statements: Stmt[] } | undefined;
   /** The fields that an object has where the method returns it, or undefined for anything else. */
   returnedFields?(lowering: Lowering, node: ts.Expression, keys: string[], scope: Scope): Typed[] | undefined;
   /** The first assignment to `let x;`, which the block declares. */

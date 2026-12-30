@@ -3,9 +3,9 @@
 // through every other one.
 import ts from 'typescript';
 import { builtIn } from './extensions.js';
-import type { Expr, HeapField, Sort, Stmt } from '@verifyscript/ir';
+import { nullable, type Expr, type HeapField, type Sort, type Stmt } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
-import type { Lowering, Mode } from './lowering.js';
+import { narrowTo, nothing, type Lowering, type Mode } from './lowering.js';
 import type { ObjectType, Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -126,29 +126,43 @@ export function mapRead(
     return { sort: 'number', expr: read(expr, sizeOf(use.slot), undefined, mode.entry) };
   }
   const method = (node.expression as ts.PropertyAccessExpression).name.text;
-  if (method === 'get')
-    fail(
-      node,
-      'The result of get can be undefined. A contract can compare it with a value, as in this.items.get(key) === value, and code can use has',
+  if (method === 'get') {
+    const entry = mapEntry(use, node, { expr, object, sort: 'object' }, mode);
+    return (
+      entryValue(entry) ??
+      fail(
+        node,
+        'The result of get can be undefined, and its type is a class here. A contract can compare it with a value, as in this.items.get(key) === value, and code can use has',
+      )
     );
+  }
   if (method !== 'has')
     fail(
       node,
       ['set', 'add', 'delete', 'clear'].includes(method)
-        ? `Call ${method} of a ${map.name} only as a statement`
+        ? `Call ${method} of a ${map.name} only as a statement${method === 'delete' ? ', or where the statement always evaluates it first' : ''}`
         : `The method ${method} of a ${map.name} in a field is unsupported`,
     );
   const { key, has } = hidden(map, use.slot, node);
   return { sort: 'boolean', expr: read(expr, has, operand(use, argumentsOf(node, 1)[0]!, key, mode), mode.entry) };
 }
 
-/** `m.get(k)` in a comparison with a value: the key is there, and its value is equal. */
-export function mapEntry(
-  use: MapUse,
-  node: ts.CallExpression,
-  { expr, object }: Typed,
-  mode: Mode,
-): { present: Expr; value: Typed } {
+interface Entry {
+  present: Expr;
+  value: Typed;
+}
+
+/** The result of `m.get(k)`, which is undefined for a missing key. Undefined if the values are objects. */
+export function entryValue({ present, value }: Entry): Typed | undefined {
+  if (value.sort === 'object') return;
+  const sort = nullable(value.sort, { null: false, undefined: true });
+  const { loc } = present;
+  const [yes, no] = [value, nothing(undefined, loc)].map((of) => narrowTo(of, sort).expr) as [Expr, Expr];
+  return { sort, expr: { kind: 'conditional', test: present, yes, else: no, loc } };
+}
+
+/** What `m.get(k)` reads: whether the key is there, and its value. */
+export function mapEntry(use: MapUse, node: ts.CallExpression, { expr, object }: Typed, mode: Mode): Entry {
   const map = object!.map!;
   if (!map.value) return fail(node, map.problem ?? `A ${map.name} has no get`);
   const names = hidden(map, use.slot, node);
@@ -159,8 +173,14 @@ export function mapEntry(
   };
 }
 
-/** `m.set(k, v)`, `m.add(k)`, `m.delete(k)` or `m.clear()` as a statement. */
-export function mapUpdate(use: MapUse, node: ts.CallExpression, { expr, object }: Typed, id: number): Stmt[] {
+/** `m.set(k, v)`, `m.add(k)`, `m.delete(k)` or `m.clear()` as a statement. `result` is a name for what delete returns. */
+export function mapUpdate(
+  use: MapUse,
+  node: ts.CallExpression,
+  { expr, object }: Typed,
+  id: number,
+  result?: string,
+): Stmt[] {
   const map = object!.map!;
   const loc = location(node);
   const method = (node.expression as ts.PropertyAccessExpression).name.text;
@@ -188,7 +208,9 @@ export function mapUpdate(use: MapUse, node: ts.CallExpression, { expr, object }
   if (v) statements.push(hold(value, operand(use, v, map.value ?? fail(node, map.problem!))));
   // A weak collection throws for a key that is no object.
   if (weak && stores) statements.push({ kind: 'assert', expr: operation('!==', key, { kind: 'null', loc }), loc });
-  const has = read(owner, names.has, key);
+  const had = read(owner, names.has, key);
+  if (result) statements.push(hold(variable(result, loc), had));
+  const has = result ? variable(result, loc) : had;
   const [yes, no] = stores
     ? [size, operation('+', size, literal(1, loc))]
     : [operation('-', size, literal(1, loc)), size];

@@ -114,6 +114,9 @@ function evaluatedBefore(node: ts.Expression, statement: ts.Statement, checker: 
   return found;
 }
 
+const isDelete = ({ expression: callee }: ts.CallExpression) =>
+  ts.isPropertyAccessExpression(callee) && callee.name.text === 'delete';
+
 /** Leading updates in arithmetic returns. Only descend through the first operand.
  * Save a conditional's test before either arm can change the value it read. */
 function arithmeticUpdates(lowering: Lowering, root: ts.Expression, scope: Scope): Stmt[] {
@@ -174,7 +177,7 @@ function arithmeticUpdates(lowering: Lowering, root: ts.Expression, scope: Scope
 
 /**
  * Lower a statement with assignments that are used as values, as in `Number.isFinite(x = +x) ? x : 0`, or with calls of
- * `parts.shift()`, whose value is in a const. Each one runs before the statement, in the order of JavaScript, and its
+ * `parts.shift()` or `this.names.delete(k)`, whose value is in a const. Each one runs before the statement, in the order of JavaScript, and its
  * value is the variable. So what JavaScript evaluates before it has to be names and constants, and cannot read the
  * variable. `expression` refuses every other one.
  */
@@ -208,6 +211,18 @@ export function withAssignments(lowering: Lowering, node: ts.Statement, scope: S
     if (ts.isFunctionLike(part)) return;
     // The assignments inside the value run first.
     ts.forEachChild(part, visit);
+    if (ts.isCallExpression(part) && isDelete(part) && !(ts.isExpressionStatement(node) && part.parent === node)) {
+      updates.delete(part);
+      if (waits(part) || !evaluatedBefore(part, node, checker)?.every((other) => settled(other, ''))) return;
+      made.push(
+        ...lowering.withCalls(part, () => {
+          const change = lowering.methods?.update?.(lowering, part, scope);
+          if (change) updates.set(part, change.value);
+          return change?.statements ?? [];
+        }),
+      );
+      return;
+    }
     if (ts.isCallExpression(part) && part.parent !== node) {
       const change = shift(lowering, part, scope);
       if (!change) return;
