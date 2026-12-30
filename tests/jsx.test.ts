@@ -569,3 +569,25 @@ test.each([
   expect(report.verified).toEqual([]);
   expect(report.problems.join()).toContain('JSX spreads');
 });
+
+// Removing only the opaque helper results exposes independent restrictions. Keep these visible even when
+// the spread diagnostic changes, so a single unsupported helper cannot hide the other dependencies.
+const withoutHelpers = (source: string) => source.replace(/\{\.\.\.[a-zA-Z]+\(props\)\}/g, '');
+const noRef = withoutHelpers(shapeCurve).replace('ref={pathRef}', '');
+const noPathRef = noRef.replace(', pathRef', '').replace('pathRef: unknown;', '');
+test.each([
+  ['CurveImpl ref', withoutHelpers(shapeCurve), 'key, ref and __proto__'],
+  ['CurveImpl unknown path ref', noRef, 'A field of type unknown'],
+  ['CurveImpl layout hook', noPathRef, 'useChartLayout has no checked signature'],
+  ['CurveImpl class helper', noPathRef.replace('useChartLayout()', "'horizontal'"), 'clsx has no checked signature'],
+  ['DotImpl class helper', withoutHelpers(shapeDot), 'clsx has no checked signature'],
+  [
+    'DotImpl numeric guard',
+    withoutHelpers(shapeDot).replace("clsx('recharts-dot', className)", "'recharts-dot'"),
+    'isNumber has no checked signature',
+  ],
+])('Recharts prerequisite: %s', async (_, body, expected) => {
+  const report = await check({ 'a.tsx': shapeHelpers + body });
+  expect(report.verified).toEqual([]);
+  expect(report.problems.join()).toContain(expected);
+});
