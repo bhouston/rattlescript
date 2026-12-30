@@ -1,5 +1,5 @@
 import { captureInputs, replayArrays, replayWitnesses } from './replay-arrays.js';
-import { numericSample } from './numeric-samples.js';
+import { boundedSamples, numericSample } from './numeric-samples.js';
 import { sampleSeed } from './generated-inputs.js';
 import { recordSample } from './record-samples.js';
 import {
@@ -725,23 +725,23 @@ export class Answering {
             limit = originalLimit;
             return structured;
           }
-          const values = numericSample(fn, random);
-          if (!values) return false;
-          const chosen: [Z3Expr, Z3Expr][] = [];
-          for (const [i, arg] of args.entries()) {
-            if (arg.sort !== 'float64' || !this.ctx.isConst(arg.z)) return false;
-            chosen.push([arg.z, this.ctx.Float.val(values[i]!, this.ctx.Float.sort64())]);
-          }
           const facts = [...solver.assertions(), q.formula];
-          return (
-            (await search(
-              [
-                ...facts.map((f) => this.ctx.substitute(f, ...chosen) as Bool),
-                ...chosen.map(([a, b]) => a.eq(b) as Bool),
-              ],
-              resourceLimits.sample,
-            )) === 'sat'
-          );
+          const values = random ? undefined : numericSample(fn);
+          for (const row of random ? boundedSamples(fn, q.loc) : values ? [values] : []) {
+            const chosen: [Z3Expr, Z3Expr][] = [];
+            for (const [i, arg] of args.entries()) {
+              if ((arg.sort !== 'float64' && arg.sort !== 'number') || !this.ctx.isConst(arg.z)) return false;
+              const { Float, Int, Bool } = this.ctx;
+              chosen.push([arg.z, arg.sort === 'number' ? Int.val(row[i]!) : Float.val(row[i]!, Float.sort64())]);
+              if (arg.sort === 'number' && arg.negativeZero) chosen.push([arg.negativeZero, Bool.val(false)]);
+            }
+            const violation = [
+              ...facts.map((f) => this.ctx.substitute(f, ...chosen) as Bool),
+              ...chosen.map(([a, b]) => a.eq(b) as Bool),
+            ];
+            if ((await search(violation, resourceLimits.sample)) === 'sat') return true;
+          }
+          return false;
         };
         // Test the operands of a value in place of the rounded value. The tests only add models, so unsat proves the
         // goal. The inputs of a model can show a violation of the original formula.

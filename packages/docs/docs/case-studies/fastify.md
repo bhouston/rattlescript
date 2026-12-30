@@ -63,6 +63,8 @@ We scanned the production tree and tried isolated checks on 200 unannotated decl
 
 The caller checks for a missing error before passing it to `chooseErrorStatus`. On a required record, `err?.statusCode` reads the same field as `err.statusCode`. A missing error still needs a separate case.
 
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 12 of the 18 contracts allow only one result for each permitted input. Another 6 allow more than one result for some input.
+
 ## Run it yourself
 
 From the root of the [Fastify study branch](https://github.com/bhouston/fastify/tree/verifyscript-contracts), run the VerifyScript CLI.

@@ -1,12 +1,25 @@
-import type { Expr, Fn } from './ir.js';
-import { sampleSeed } from './generated-inputs.js';
-import { nextState } from './verified-sampling.js';
+import type { Expr, Fn, Location, Stmt } from './ir.js';
+import { limitOf, numbersWithin } from './generated-inputs.js';
+
+/** Methods whose exact result ECMAScript defines. */
+const exact: Record<string, (...args: number[]) => number | boolean> = {
+  ...Object.fromEntries(
+    (['abs', 'ceil', 'floor', 'fround', 'max', 'min', 'round', 'sign', 'sqrt', 'trunc'] as const).map((name) => [
+      name,
+      Math[name],
+    ]),
+  ),
+  isFinite: Number.isFinite,
+  isInteger: Number.isInteger,
+  isNaN: Number.isNaN,
+  isSafeInteger: Number.isSafeInteger,
+};
 
 // Evaluate numeric expressions over scalars and optional record columns.
 // These values only suggest inputs. The original obligation must confirm them.
 export function evaluate(
   e: Expr,
-  env: Map<string, number>,
+  env: Map<string, number | boolean>,
   arrays?: Map<string, number[]>,
   insideIteration = false,
 ): number | boolean | undefined {
@@ -24,10 +37,15 @@ export function evaluate(
       const n = evaluate(e.operand, env, arrays, insideIteration);
       return typeof n === 'number' && Number.isSafeInteger(n) ? n : undefined;
     }
-    if (e.kind === 'math' && e.method === 'isInteger') {
-      const n = evaluate(e.args[0]!, env, arrays, insideIteration);
-      return typeof n === 'number' ? Number.isInteger(n) : undefined;
+    if (e.kind === 'math' && !e.spread && Object.hasOwn(exact, e.method)) {
+      const values = e.args.map((arg) => evaluate(arg, env, arrays, insideIteration));
+      return values.every((x) => typeof x === 'number') ? exact[e.method]!(...values) : undefined;
     }
+    if (e.kind === 'unary' && e.op === '!') {
+      const value = evaluate(e.operand, env, arrays, insideIteration);
+      return typeof value === 'boolean' ? !value : undefined;
+    }
+    if (e.kind === 'literal' && typeof e.value === 'boolean') return e.value;
     if (e.kind === 'iterate' && e.method === 'every') {
       // Do not expand nested array iterations while probing a candidate.
       if (insideIteration) return;
@@ -78,29 +96,20 @@ export function evaluate(
       return a === b;
     case '!==':
       return a !== b;
+    case 'is':
+      return Object.is(a, b);
   }
 }
 
-function* samples(count: number, random: boolean) {
+function* samples(count: number) {
   const row = (x: number) => Array<number>(count).fill(x);
-  if (!random) {
-    for (const x of [Infinity, -Infinity, NaN, 1, -1, -0, 0, Number.MAX_VALUE, Number.MIN_VALUE]) {
-      yield row(x);
-      for (let i = 0; i < count; i++) yield row(0).with(i, x);
-    }
-    return;
-  }
-  let state = sampleSeed;
-  const next = () => (state = nextState(state)) / 2 ** 32;
-  for (let i = 0; i < 256; i++) {
-    const x = next();
-    yield row(x).map(() =>
-      i % 4 === 0 ? x : i % 2 === 0 ? next() : (2 * next() - 1) * 2 ** (Math.floor(next() * 2098) - 1074),
-    );
+  for (const x of [Infinity, -Infinity, NaN, 1, -1, -0, 0, Number.MAX_VALUE, Number.MIN_VALUE]) {
+    yield row(x);
+    for (let i = 0; i < count; i++) yield row(0).with(i, x);
   }
 }
 
-export function numericSample(fn: Fn, random: boolean) {
+export function numericSample(fn: Fn) {
   const post = fn.ensures[0],
     ret = fn.body[0];
   if (
@@ -113,9 +122,9 @@ export function numericSample(fn: Fn, random: boolean) {
     fn.params.some((p) => p.sort !== 'float64')
   )
     return;
-  if (!random && (ret.expr.kind !== 'binary' || !['+', '-', '*', '/'].includes(ret.expr.op))) return;
+  if (ret.expr.kind !== 'binary' || !['+', '-', '*', '/'].includes(ret.expr.op)) return;
   const env = new Map<string, number>();
-  for (const values of samples(fn.params.length, random)) {
+  for (const values of samples(fn.params.length)) {
     fn.params.forEach(({ name }, i) => env.set(name, values[i]!));
     if (!fn.requires.every((e) => evaluate(e, env) === true)) continue;
     const result = evaluate(ret.expr, env);
@@ -123,4 +132,90 @@ export function numericSample(fn: Fn, random: boolean) {
     env.set(post.result, result);
     if (evaluate(post.expr, env) === false) return values;
   }
+}
+
+/** Run statements without a loop. Returns the `return` that ends them, or undefined for a statement that has no value here. */
+function run(
+  body: Stmt[],
+  env: Map<string, number | boolean>,
+): { at: Stmt; value: number | boolean } | 'next' | undefined {
+  for (const s of body) {
+    // The solver checks an assertion on its own.
+    if (s.kind === 'assert') continue;
+    if (s.kind === 'if') {
+      const test = evaluate(s.test, env, new Map());
+      if (typeof test !== 'boolean') return;
+      const end = run(test ? s.yes : s.else, env);
+      if (end !== 'next') return end;
+      continue;
+    }
+    if (s.kind === 'return') {
+      const value = evaluate(s.expr, env, new Map());
+      return value === undefined ? undefined : { at: s, value };
+    }
+    if (s.kind !== 'const' && s.kind !== 'let' && s.kind !== 'assign') return;
+    const value = evaluate(s.expr, env, new Map());
+    if (value === undefined) return;
+    env.set(s.name, value);
+  }
+  return 'next';
+}
+
+/** The limits in the preconditions, and the parameters that they say are integers. */
+function limitsOf(fn: Fn) {
+  const integers = new Set(fn.params.flatMap(({ name, sort }) => (sort === 'number' ? [name] : [])));
+  const side = (e: Expr): string | number | undefined => {
+    if (e.kind === 'convert') return side(e.operand);
+    if (e.kind === 'var') return e.name;
+    const value = evaluate(e, new Map());
+    return typeof value === 'number' ? value : undefined;
+  };
+  const visit = (e: Expr): ReturnType<typeof limitOf> => {
+    if (e.kind === 'math' && e.method === 'isInteger' && e.args[0]!.kind === 'var') integers.add(e.args[0].name);
+    if (e.kind !== 'binary') return [];
+    return e.op === '&&' ? [...visit(e.left), ...visit(e.right)] : limitOf(side(e.left), e.op, side(e.right));
+  };
+  return { limits: fn.requires.flatMap(visit), integers };
+}
+
+/** The rows of the last function, because each of its postconditions uses them. */
+let drawn: { fn: Fn; rows: number[][] } | undefined;
+/** Inputs for which the preconditions hold. */
+function rowsOf(fn: Fn): number[][] {
+  if (drawn?.fn === fn) return drawn.rows;
+  const { limits, integers } = limitsOf(fn);
+  const names = fn.params.map((p) => p.name);
+  const draw = numbersWithin(names, limits, integers);
+  const rows = Array.from({ length: 16_384 }, draw).filter((row) => {
+    const env = new Map(row.map((x, i) => [names[i]!, x]));
+    return fn.requires.every((e) => evaluate(e, env, new Map()) === true);
+  });
+  drawn = { fn, rows };
+  return rows;
+}
+
+/**
+ * Inputs inside the limits of the preconditions for which the postcondition at `loc` fails when the statements run, at
+ * most one for each `return`.
+ */
+export function boundedSamples(fn: Fn, loc: Location): number[][] {
+  const posts = fn.ensures.filter(({ expr: { loc: at } }) => at.line === loc.line && at.column === loc.column);
+  if (
+    !posts.length ||
+    !fn.params.length ||
+    fn.params.length > 8 ||
+    fn.fields ||
+    ![fn.sort, ...fn.params.map((p) => p.sort)].every((sort) => sort === 'float64' || sort === 'number')
+  )
+    return [];
+  const found = new Map<Stmt, number[]>();
+  for (const values of rowsOf(fn)) {
+    const env = new Map<string, number | boolean>(values.map((x, i) => [fn.params[i]!.name, x]));
+    const end = run(fn.body, new Map(env));
+    // The same statement can have a value on another path.
+    if (!end || end === 'next' || found.has(end.at)) continue;
+    if (posts.some((post) => evaluate(post.expr, new Map(env).set(post.result, end.value), new Map()) === false))
+      found.set(end.at, values);
+  }
+  return [...found.values()];
 }

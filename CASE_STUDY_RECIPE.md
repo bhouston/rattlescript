@@ -48,21 +48,17 @@ The issues with the label [case study](https://github.com/bhouston/verifyscript/
    git -C <clone> worktree add --detach <unmodified copy> HEAD
    ```
 
-3. **Use the latest official release of VerifyScript from npm, never a build from this repository.** Readers have to get the same results. Install it in an empty folder, and give every worker that path as `VS`. Check out the release's tag in another folder, and give its path as `VS_SOURCE`, for reading the documentation that matches the release.
-
-   ```sh
-   npm install --ignore-scripts verifyscript@latest @verifyscript/core@latest
-   ```
+3. **Use the latest official release of VerifyScript from npm, never a build from this repository.** Readers have to get the same results. Look up the version with `npm view verifyscript version`, and give it to the worker as `VERSION`. The worker installs it in the project. Check out the release's tag in another folder, and give its path as `VS_SOURCE`, for reading the documentation that matches the release.
 
    Look up the latest release when each study starts. A study that is under way finishes with the release that it started with.
 
 4. Try the recipe on one project first. Then start the others, about four at a time, since the solver uses a lot of memory.
 
-A worker's prompt needs only this file, the project, its page slug, the clone, the base commit, `VS`, `VS_SOURCE`, the unmodified copy and the folder for the results.
+A worker's prompt needs only this file, the project, its page slug, the clone, the base commit, `VERSION`, `VS_SOURCE`, the unmodified copy and the folder for the results.
 
 ## Worker: study one project
 
-`vsc` below stands for `$VS/node_modules/.bin/vsc`, the official release. If the release does not have a command, an option or a function that this recipe names, skip that step and say so in the results. Never use a build from the repository instead. Use the git command that your prompt names.
+`vsc` below stands for the release installed in the project. Run it with the project's package manager, such as `npx vsc`, `pnpm exec vsc` or `yarn vsc`. Never use a global installation or one shared between projects. If the release does not have a command, an option or a function that this recipe names, skip that step and say so in the results. Never use a build from the repository instead. Use the git command that your prompt names.
 
 ### 1. Learn the tools and the project
 
@@ -70,6 +66,31 @@ A worker's prompt needs only this file, the project, its page slug, the clone, t
 - Where a finished page and this recipe differ, follow the recipe.
 - Install the project's dependencies with `--ignore-scripts` and run its tests before changing anything. Record the result.
 - Leave the unmodified copy of the base commit as it is, apart from installing dependencies and building it. Every bug has to reproduce there.
+
+**Set up VerifyScript in the clone**, so that each project has its own version and configuration:
+
+1. Add it as a dev dependency of the root package with the project's package manager. Name the exact version, since pnpm can choose an older release for `latest`:
+
+   ```sh
+   npm install --save-dev --save-exact --ignore-scripts verifyscript@$VERSION
+   ```
+
+   If the package manager refuses a release because it is too recent, add an exception for `verifyscript` and `@verifyscript/*` to its settings. Check the result with `vsc --version`.
+
+2. Create `verify.config.js` in the root folder. [CLI configuration](packages/docs/docs/config.md) lists the settings. Use `module.exports =` if the project is CommonJS.
+
+   ```js
+   export default {
+     files: ['src/math.js', 'src/parse.js'],
+     isolated: true,
+   };
+   ```
+
+   For TypeScript, use `project: './verifyscript.tsconfig.json'` in place of `files` and `isolated`. Keep every option in this file, not on the command line. Add each file when it gets contracts.
+
+3. Add the script `"verify": "vsc"` to `package.json`. It runs the complete check of the study. If some files need a check of their own, give them a second config file, and use `vsc && vsc --config verify.<name>.config.js`.
+
+Commit the lockfile with these changes.
 
 ### 2. Cover the whole project
 
@@ -97,14 +118,15 @@ Use the widest types and preconditions that the public API accepts. Add the tags
 ### 4. Check it
 
 ```sh
-vsc check --isolated src/file.js
-vsc check src/file.js   # if the isolated check stops at an import
+npm run verify                          # the complete check
+vsc check src/file.js                   # one file, with the settings of the config
+vsc check --no-isolated src/file.js     # if the isolated check stops at an import
 ```
 
 **Verified.** Check that the contract means something:
 
 ```sh
-vsc check --isolated --review-changes <files>
+vsc check --review-changes <files>
 ```
 
 Strengthen a contract that is `loose` without a reason, has `no guarantee` or only repeats the body. A function that always returns `NaN` or always throws must fail it.
@@ -133,7 +155,7 @@ const failure = findCounterexample(
 - It draws integers only. Build decimals and special values from them, such as `integer(0, 10) / 10` or an index into a list with `NaN`, `-0` and `Infinity`.
 - A failure in a verified function points to a wrong proof.
 - No failure proves nothing. Never report such a function as verified.
-- Keep these tests in `verifyscript.test.mjs` on the branch.
+- Keep these tests in `verifyscript.test.mjs` on the branch. If the import fails, add `@verifyscript/core` as a dev dependency with the same version.
 
 ### 5. Record limitations and wrong proofs
 
@@ -163,23 +185,23 @@ Do not repair bugs on the branch. Narrow the contract with a `@requires` that na
 
 ### 7. Finish the branch
 
-- Add `VERIFYSCRIPT.md` with the command, such as `npx verifyscript@<version> check --isolated <files>`, the expected number of verified functions and a short description of what the checks cover.
-- Run the check once more. It must end with no diagnostics. Run the project's tests and compare them with the first run.
-- Commit the contracts and rewrites separately, with messages such as `test: add VerifyScript contracts for <Project>`. Read the messages again for backlinks. Push the branch.
+- Add `VERIFYSCRIPT.md` with the command, such as `npm run verify`, the expected number of verified functions and a short description of what the checks cover.
+- Run the `verify` script once more. It must end with no diagnostics. Run the project's tests and compare them with the first run.
+- Commit the setup, the contracts and the rewrites separately, with messages such as `test: add VerifyScript contracts for <Project>`. Read the messages again for backlinks. Push the branch.
 
 ### 8. Write the entry and the report
 
 Create the entry for the study runner after the last push:
 
 ```sh
-VSC=$VS/node_modules/verifyscript/dist/cli.js node $VS_DOCS/studies/expansion/entry.mjs <repo> <clone> <owner>/<repo> <base> <root>[,<root>] -- --isolated <files> > <results>/<slug>.entry.json
+node $VS_DOCS/studies/expansion/entry.mjs <repo> <clone> <owner>/<repo> <base> <root>[,<root>] > <results>/<slug>.entry.json
 ```
 
-`VS_DOCS` is the checkout that receives the report. The roots are the folders with production code. Leave out generated files, bundled dependencies and examples.
+It runs the release installed in the clone with `verify.config.js`. `VS_DOCS` is the checkout that receives the report. The roots are the folders with production code. Leave out generated files, bundled dependencies and examples.
 
 Write `$VS_DOCS/packages/docs/docs/case-studies/<slug>.md` with this structure:
 
-```markdown
+````markdown
 ---
 title: Verifying <Project> with VerifyScript
 sidebar_label: <Project>
@@ -223,14 +245,22 @@ sidebar_label: <Project>
 
 ## Run it yourself
 
-Last checked with VerifyScript <version>.
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/<repo>.git
+cd <repo>
+pnpm install --frozen-lockfile
+pnpm verify
 ```
+
+The check verifies <N> functions. Last checked with VerifyScript <version>.
+````
 
 - The first table lists **every** confirmed bug, one row each, with every affected public function in backticks. Write methods as `Class.method` and leave out aliases. Nothing else in that column goes in backticks. Put bugs with ordinary inputs first.
 - Give the most interesting bugs, up to five, a section of their own.
 - Leave out the section on suspected bugs if there are none.
 - Without a confirmed bug, write `We found no bugs.` in place of the table, or `We found no confirmed bugs.` if there are suspected ones.
-- Under “Run it yourself”, name the release that you used last. Update it when the study is checked again. Do not compare it with other versions.
+- Under “Run it yourself”, give the commands of the template with the project's package manager: `npm ci` and `npm run verify`, or `yarn install --frozen-lockfile` and `yarn verify`. Without a lockfile, use `npm install`. Try them on a fresh clone. Name the release that you used last. Update it when the study is checked again. Do not compare it with other versions.
+- Under “Scope”, say how many contracts allow only one result for each permitted input, how many of these repeat the body, and how many allow more than one. `vsc check --review` counts them.
 - `<N>` and `<total>` come from the entry. Write them as `54 of 1,606`.
 - Link to files on the study branch, by branch name.
 - The limitations table covers every function that is not verified, with the most common cause first. The coordinator adds the issue links.

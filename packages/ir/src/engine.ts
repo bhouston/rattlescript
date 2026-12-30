@@ -693,8 +693,21 @@ const quiet = new Set<Expr['kind']>([
   'store',
 ]);
 
+/** Whether a term compares the text with a literal, as a lookup in a table does. */
+function testsText(term: Z3Expr, key: Z3Expr, seen = new Set<number>()): boolean {
+  const { ctx } = term;
+  if (!ctx.isApp(term)) return ctx.isQuantifier(term);
+  if (seen.has(term.id())) return false;
+  seen.add(term.id());
+  const parts = term.children() as Z3Expr[];
+  const literal = (part: Z3Expr) => ctx.isString(part) && constantText(part) !== undefined;
+  if (ctx.isEq(term) && parts.some((part) => part.eqIdentity(key)) && parts.some(literal)) return true;
+  return parts.some((part) => testsText(part, key, seen));
+}
+
 // Each disjunct supplies an exact value under which to check the same
 // consequent. Keep the guard, including any other conjuncts, in each case.
+// A value that decides no test only gives the solver other texts to join.
 function specializeText(guard: Bool, claim: Bool): Bool | undefined {
   const { ctx } = guard;
   let remaining = 8;
@@ -709,8 +722,9 @@ function specializeText(guard: Bool, claim: Bool): Bool | undefined {
     for (const term of terms) {
       if (!ctx.isEq(term)) continue;
       const [key, value] = term.children();
-      if (ctx.isString(key) && ctx.isConst(key) && ctx.isString(value) && constantText(value) !== undefined)
-        return condition.implies(ctx.substitute(claim, [key, value]) as Bool);
+      if (!ctx.isString(key) || !ctx.isConst(key) || !ctx.isString(value) || constantText(value) === undefined)
+        continue;
+      if (testsText(claim, key)) return condition.implies(ctx.substitute(claim, [key, value]) as Bool);
     }
   };
   return specialize(guard);
@@ -945,8 +959,8 @@ class Execution {
   private readonly relaxFacts: Bool[] = [];
   private readonly vague: Bool[] = [];
   private readonly relaxed: Problem['relaxed'] = [];
-  /** The code units that the function reads, each with a free value that depends only on the text and the index. */
-  private readonly units: { code: Arith; unit: Arith; text: Seq; index: Arith }[] = [];
+  /** The code units that the function reads. */
+  private readonly units: { code: Arith; text: Seq; index: Arith }[] = [];
   /** The smallest and the largest code unit of a text that passes a test. */
   private readonly alphabets: { text: Seq; test: Bool; min: number; max: number }[] = [];
   /** Whether the function multiplies two values that are not constants. */
@@ -4302,14 +4316,25 @@ class Execution {
             const right = exact(b, e.right);
             if (left && right) {
               const shift = Math.min(left[1], right[1]);
-              const lift = ([t, k]: [IntegerTerm, number]) => (k === shift ? t.z : t.z.mul(2n ** BigInt(k - shift)));
+              const lift = ([t, k]: [IntegerTerm, number]): IntegerTerm => {
+                if (k === shift) return t;
+                const power = 2n ** BigInt(k - shift);
+                return {
+                  sort: 'number',
+                  z: this.ctx.isIntVal(t.z) ? this.ctx.Int.val(t.z.value() * power) : t.z.mul(power),
+                };
+              };
+              const [x, y] = [lift(left), lift(right)];
               const op = e.op === 'is' ? '===' : e.op;
               const words =
                 !left[1] && !right[1]
                   ? (this.compareRemainder(op, left[0].z, right[0].z) ??
                     compareWords(op, left[0], right[0], this.words))
-                  : undefined;
-              const comparison = words ?? compareIntegers(op, lift(left), lift(right));
+                  : // The bits of `(x >>> 0) / 2 ** 32` show at once that it is below 1, however x is made.
+                    this.ctx.isIntVal(x.z) || this.ctx.isIntVal(y.z)
+                    ? compareWords(op, x, y, false)
+                    : undefined;
+              const comparison = words ?? compareIntegers(op, x.z, y.z);
               if (comparison && !left[1] && !right[1]) this.alsoWords(op, left[0], right[0], comparison);
               if (comparison && e.op === 'is') return bool(comparison.and(minusZero(left[0]).eq(minusZero(right[0]))));
               if (comparison) return bool(comparison);
@@ -5070,8 +5095,7 @@ class Execution {
         );
         if (e.method === 'charCodeAt' && !this.quantifierDepth) {
           const [text, index] = args.map(({ z }) => z) as [Seq, Arith];
-          const unit = this.ctx.Function.declare('#unit', text.sort, index.sort, index.sort).call(text, index) as Arith;
-          this.units.push({ code: result.z as Arith, unit, text, index });
+          this.units.push({ code: result.z as Arith, text, index });
         }
         // Only the first matches are counted, so a counterexample with more of them can be impossible.
         if (e.regex && e.method === 'split().length') this.fresh++;
@@ -6932,7 +6956,10 @@ class Execution {
     } = this;
     // A weighted sum of code units is hard together with the theory of texts, and does not need it.
     if (this.multiplies)
-      for (const { code, unit, text, index } of this.units) {
+      for (const { code, text, index } of this.units) {
+        // A free value that depends only on the text and the index. Another term that no formula uses changes the order in
+        // which Z3 searches, so it is made only here.
+        const unit = this.ctx.Function.declare('#unit', text.sort, index.sort, index.sort).call(text, index);
         relaxed.push([code, unit]);
         const known = this.alphabets.filter((each) => each.text.eqIdentity(text));
         for (const { test, min, max } of [{ test: this.ctx.Bool.val(true), min: 0, max: 0xffff }, ...known]) {
