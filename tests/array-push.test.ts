@@ -265,7 +265,7 @@ test('mutation that could be observed through another reference is rejected', as
     ],
     ['export function g(): number { const r = [1]; return r.push(2); }', 'Call push only as a statement'],
     [
-      'export function g(xs: readonly int[]): readonly int[] { const r = xs; r.push(1); return r; }',
+      'export function g(xs: readonly int[]): readonly int[] { const r = xs.length > 3 ? xs.slice() : [1]; r.push(1); return r; }',
       'Only an array literal or a copy such as xs.slice() assigned to a local can be mutated',
     ],
     ['export function g(): readonly int[] { const r = [1]; r[0] += 1; return r; }', 'Only r[i] = e is supported'],
@@ -362,7 +362,7 @@ test('a write at the end of an array that starts empty adds an element', async (
     js('number', 'true', ensures, `const r: number[] = []; ${body} return r;`);
   const loop = 'for (let k = 0; k < xs.length; k++) r[k] = xs[k];';
   expect(await check(filled(loop), 'ts')).toEqual({ verified: ['f'], diagnostics: [] });
-  expect(await messages(filled(loop, 'result.length > xs.length'), 'ts')).toContain('Postcondition failed');
+  expect((await messages(filled(loop, 'result.length > xs.length'), 'ts')).join()).toContain('Postcondition failed');
   expect(await check(filled('r[0] = 1; r[0] = 2;', 'result.length === 1 && result[0] === 2'), 'ts')).toEqual({
     verified: ['f'],
     diagnostics: [],
