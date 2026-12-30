@@ -241,7 +241,7 @@ The solver does not connect a suffix with the slice of the same length. For a st
 
 **Limits.** Each attempt has a deterministic resource limit from [solver-limits.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/solver-limits.ts) and a backstop on processor time. The message says which one was reached. If Z3 runs out of memory, the function is inconclusive, and the engine discards the Z3 module and checks the remaining functions in a new one.
 
-**Retries.** Some queries are tried in several forms. A form with extra restrictions, such as sample inputs or short arrays, can find a counterexample but cannot establish a proof. A form with fewer facts can establish a proof but cannot find a counterexample.
+**Retries.** Some queries are tried in several forms. A form with extra restrictions, such as sample inputs, short arrays or an array of the numbers 1, 2 and 1, can find a counterexample but cannot establish a proof. A form with fewer facts can establish a proof but cannot find a counterexample.
 
 **Easier forms.** Z3 turns a float64 into bits and each operation on it into a circuit, which can take millions of steps for a simple claim. So a query about floats gets 30,000 steps at first. If that gives no answer, [restate.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/restate.ts) supplies other forms. The first four have small limits.
 
