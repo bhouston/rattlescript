@@ -146,12 +146,11 @@ const id = helper('id', 'return ys;', 'readonly bigint[]');
 
 const changed = 'Array parameter xs is changed here';
 const readOnly = 'Array parameter xs can only be read here';
-// The isolated checker rejects parameter mutation up front. The heap checker
-// can execute a store, so it must refute the untouched-input claim or name
-// the unsupported operation in that context.
+// Both modes check direct indexed stores on the heap. For other writes, isolated
+// functions can still reject the mutation before checking the operation.
 type Mutation = [body: string, isolated: string, heap?: string];
 const direct: Mutation[] = [
-  ['xs[0] = 9n;', changed, 'Postcondition failed'],
+  ['xs[0] = 9n;', 'Postcondition failed'],
   ['xs[0] += 1n;', changed],
   ['xs[0]++;', changed],
   ['--xs[0];', changed],
@@ -173,9 +172,9 @@ const direct: Mutation[] = [
   ['[xs[0], xs[1]] = [xs[1], xs[0]];', ''],
   ['({ a: xs[0] } = { a: 9n });', ''],
   ['for (xs[0] of [9n]) {}', ''],
-  ['for (const x of xs) xs[0] = x + 1n;', changed, 'for...of is only supported over a readonly array parameter'],
+  ['for (const x of xs) xs[0] = x + 1n;', 'for...of is only supported over a readonly array parameter'],
   ['for (let i = 0; i < 1; xs[0]++) i++;', changed],
-  ['if (xs[0] === first) { xs[0] = 9n; }', changed, 'Postcondition failed'],
+  ['if (xs[0] === first) { xs[0] = 9n; }', 'Postcondition failed'],
   ['(xs)[0] = 9n;', readOnly],
   ['(xs.push)(1n);', readOnly],
   ["xs['push'](1n);", ''],
@@ -196,7 +195,7 @@ const aliases: Mutation[] = [
   ['(xs && xs)[0] = 9n;', readOnly],
   ['(xs || [1n])[0] = 9n;', readOnly],
   ['const ys = length > 1 && xs; if (ys) ys[0] = 9n;', readOnly],
-  ['const { [0]: x, ...rest } = xs; xs[0] = 9n;', readOnly, 'Expected local with initializer'],
+  ['const { [0]: x, ...rest } = xs; xs[0] = 9n;', 'Expected local with initializer'],
 ];
 const callbacks: Mutation[] = [
   [
