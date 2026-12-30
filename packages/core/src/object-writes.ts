@@ -807,7 +807,7 @@ export class ObjectWrites {
       const [object, at] = [lowering.freshCallbackBinding(), lowering.freshCallbackBinding()];
       const fields = shape.map(({ name }) => this.field(shape, name, node));
       const { sort } = fields[0]!;
-      if (fields.some((field) => field.shape || field.sort !== sort)) fail(node, sameElements);
+      if (fields.some((field) => !!field.shape || field.sort !== sort)) fail(node, sameElements);
       const body = shape
         .map(({ name }): Expr => ({
           kind: 'field',
