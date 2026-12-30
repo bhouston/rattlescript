@@ -85,7 +85,7 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 | Arrays with holes                                                                  | Unsupported | [On purpose](supported/older-javascript.md#arrays-with-holes). Write a value for every element.                                            |
 | Lookup tables in constants                                                         | Partial     | [`Set`, `Map`, objects and arrays of literals](supported/arrays.md#lookup-tables)                                                          |
 | `Map` and `Set`                                                                    | Partial     | [Reads, and updates to a local](vts/collections.md#use-map-and-set). `forEach` is rejected.                                                |
-| Typed arrays                                                                       | Partial     | Some [buffer patterns](api.md#strided-writes-in-isolated-javascript)                                                                       |
+| Typed arrays                                                                       | Partial     | [In class fields](classes/fields.md#use-a-typed-array-in-a-field) and some [buffers](api.md#strided-writes-in-isolated-javascript)         |
 
 ### Statements and functions
 

@@ -244,6 +244,51 @@ An array has at most 4294967295 elements, so the method needs a precondition or 
 - The method cannot have a parameter that is a read-only array, because it can be the array in the field.
 - The result of `push`, a spread such as `push(...xs)`, and other methods that change an array, such as `pop`, are unsupported.
 
+## Use a typed array in a field
+
+A method can read and write the elements of a typed array in a field, at any index that it proves to be in bounds:
+
+```ts
+export class Lengths {
+  used = 0;
+  items = new Uint32Array(16);
+
+  /**
+   * @requires Number.isSafeInteger(this.used) && 0 <= this.used && this.used < this.items.length
+   * @ensures this.items[old(this.used)] === length >>> 0
+   * @ensures this.used === old(this.used) + 1
+   */
+  add(length: number): void {
+    this.items[this.used] = length;
+    this.used += 1;
+  }
+
+  /**
+   * @requires Number.isSafeInteger(i) && 0 <= i && i < this.items.length
+   * @ensures result >= 0
+   */
+  at(i: number): number {
+    return this.items[i];
+  }
+}
+```
+
+The type can be `Float64Array`, `Float32Array`, `Int8Array`, `Uint8Array`, `Uint8ClampedArray`, `Int16Array`, `Uint16Array`, `Int32Array` or `Uint32Array`. VerifyScript knows the range of the elements and converts each value that the method stores, as JavaScript does. For example, storing `-1` in a `Uint8Array` gives `255`, and storing `NaN` gives `0`.
+
+A method or a constructor can also make a new typed array, as in `this.items = new Uint32Array(n)`. Its elements are `0`. The method has to prove that `n` is an integer from 0.
+
+**Two typed arrays can share memory,** even if they are different objects:
+
+- After a write to one array, VerifyScript knows an element of another array of the same kind only if the arrays cannot share memory at that place. An array that the method made shares memory with no other array.
+- After a write to one kind, such as `Uint8Array`, it knows only the range of the elements of the other kinds.
+
+**Limits.**
+
+- An index outside the array is an error, although JavaScript ignores such a write and reads `undefined`.
+- An `@invariant` can use the length but not the elements.
+- Methods of typed arrays, such as `fill`, `set` and `slice`, and typed arrays of bigints are unsupported. `new Uint32Array(x)` needs a number for `x`, not an array or a buffer.
+- Nothing may detach or resize the buffer, or change it from another thread.
+
 ## Read an array of objects in a method
 
 A method can read an array of plain objects in a parameter and in a field of `this`, with these [forms of a function](../vts/collections.md#read-an-array-of-records): lengths, fields of elements, loops, searches with a callback, `map` to numbers, `filter`, and results such as `Item | undefined`.

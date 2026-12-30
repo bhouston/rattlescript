@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import type { ViewName } from './lower-views.js';
 import { bindingName, lostSignature, lostStatementType } from './jsdoc-numeric.js';
 import { foreignWrites, isPattern, memberKey, reflected, storing, wrapper } from './module-writes.js';
 import { bindingOf, bindingsOf, namesOf } from './scopes.js';
@@ -148,7 +149,7 @@ export function placeType(node: ts.Node): ts.TypeNode | undefined {
 }
 
 /** A member of a union type. A contract can say that a field holds an array. */
-export type Member = ts.TypeNode | 'null' | 'undefined' | 'Array' | 'Float64Array';
+export type Member = ts.TypeNode | 'null' | 'undefined' | 'Array' | ViewName;
 
 export function unionMembers(type: ts.TypeNode): Member[] {
   if (ts.isParenthesizedTypeNode(type)) return unionMembers(type.type);

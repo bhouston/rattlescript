@@ -1,6 +1,7 @@
 import { integerInRange } from './verified-es.js';
 import { integerDomain } from '@verifyscript/ir';
 import type { MethodSources, Misfit } from './method-source.js';
+import type { ViewName } from './lower-views.js';
 import { derivedClasses } from './patches.js';
 import { hasBase, superCall } from './subclasses.js';
 import {
@@ -151,7 +152,7 @@ export const supportedClass =
   'static blocks, parameter properties and optional fields';
 
 /** The name of a type if it is a global one, such as that of a built-in object, and none that its file declares. */
-const globalName = ({ file, name, hidden }: ClassRef) =>
+export const globalName = ({ file, name, hidden }: ClassRef) =>
   hidden ||
   typedef({ file, name }) ||
   file.statements.some((s) => declares(s, name) || (ts.isImportDeclaration(s) && importsName(s.importClause, name))) ||
@@ -2231,7 +2232,7 @@ export class Methods {
 
   // A layout contract states the container of a field. The class must not say
   // that the field holds another one: a store into it could round the value.
-  checkContainer(type: ClassRef | undefined, key: string, expected: 'Array' | 'Float64Array', guarded = false) {
+  checkContainer(type: ClassRef | undefined, key: string, expected: 'Array' | ViewName, guarded = false) {
     if (!type || type.record || type.element) return;
     const cls = this.classDeclaration(type);
     if (!cls) return;
