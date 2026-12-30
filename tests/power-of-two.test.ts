@@ -187,9 +187,6 @@ export function fraction(x: number): number { return 2 ** x; }
 /** @requires x === -1
  * @ensures result === 0.25 */
 export function half(x: number): number { return 2 ** x; }
-/** @requires x === 0.5
- * @ensures result > 1 */
-export function root(x: number): number { return 2 ** x; }
 /** @requires x === 1024
  * @ensures Number.isFinite(result) */
 export function overflow(x: number): number { return 2 ** x; }
@@ -201,6 +198,15 @@ export function signed(n: int): number { return 2 ** n; }
 export function other(x: number, y: number): number { return 2 ** (x + 1); }`);
   expect(wrong.verified).toEqual([]);
   expect(new Set(wrong.messages)).toEqual(new Set(['Postcondition failed']));
+});
+
+test('an impossible value of a power is no failure', async () => {
+  const root = (claim: string) =>
+    check(
+      `/** @requires x === 0.5\n * @ensures ${claim} */\nexport function root(x: number): number { return 2 ** x; }`,
+    );
+  expect((await root('result > 1')).messages).toEqual([expect.stringMatching(/^Inconclusive/)]);
+  expect((await root('result > 1.5')).messages).toEqual(['Postcondition failed']);
 });
 
 test('other powers stay unsupported', async () => {

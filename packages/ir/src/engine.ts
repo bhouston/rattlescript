@@ -710,6 +710,9 @@ interface Formatted {
 /** An assumption that a formula with a quantifier cannot have. */
 const impure = (q: Query | Assumption) => 'assume' in q && !q.total;
 
+/** `Number(text)`, or undefined where an engine can round a number with more than 20 significant digits in two ways. */
+const numberOf = (text: string) => (text.replace(/\D/g, '').length <= 20 ? Number(text) : undefined);
+
 // Analyze one function at a time. A path formula records exactly when a
 // subexpression is evaluated, including short-circuiting in contracts.
 class Execution {
@@ -758,6 +761,9 @@ class Execution {
   private readonly compared: [Numeric, Numeric][] = [];
   /** The formatted numbers with unspecified text. {@link formatFacts} fills in the assumption of each. */
   private readonly formatted: Formatted[] = [];
+  private readonly hosted: Problem['hosted'] = [];
+  /** Short texts in the program, for which the number is known. */
+  private readonly texts = new Set<string>();
   /** Sums with a constant in the body and products that follow them. */
   private readonly shifted = new Set<number>();
   private readonly shiftedProducts = new Map<number, FP>();
@@ -2167,9 +2173,9 @@ class Execution {
   private coerce(e: Extract<Expr, { kind: 'coerce' }>, env: Env, path: Bool): Term {
     const operand = this.anyExpr(e.operand, env, path);
     const text = e.text && operand.sort === 'string' ? constantText(operand.z) : undefined;
-    // An engine can round a number with more than 20 significant digits in two ways.
-    if (text !== undefined && text.replace(/\D/g, '').length <= 20)
-      return { ...fp.floating(this.ctx.Float.val(Number(text), this.ctx.Float.sort64())), parsed: true };
+    const known = text === undefined ? undefined : numberOf(text);
+    if (known !== undefined)
+      return { ...fp.floating(this.ctx.Float.val(known, this.ctx.Float.sort64())), parsed: true };
     const value = this.untyped(operand, e.loc);
     const refuse = (message: string, ...names: string[]) =>
       this.queries.push({ loc: e.loc, message, formula: path.and(hasTag(value, ...names)) });
@@ -2185,7 +2191,18 @@ class Execution {
     else if (!this.runs(e.operand)) refuse(code, 'object', 'function');
     const result = this.symbol(e.to, 'converted' + this.fresh++);
     if (result.sort === 'string') this.queries.push({ assume: lengthBound(result) });
-    return result.sort === 'float64' && e.text ? { ...result, parsed: true } : result;
+    if (result.sort !== 'float64' || operand.sort !== 'string' || !e.text) return result;
+    const { ctx } = this;
+    const { z } = operand;
+    for (const known of this.texts) {
+      const same = result.z.eq(ctx.Float.val(numberOf(known)!, ctx.Float.sort64())) as Bool;
+      this.queries.push({ assume: z.eq(stringLiteral(ctx, known)).implies(same) });
+    }
+    // Text without anything but white space is 0.
+    const blank = ctx.InRe(z, regexTerm(ctx, parseRegex('^\\s*$')));
+    const number = ctx.If(blank, ctx.Float.zero(ctx.Float.sort64()), result.z) as FP;
+    this.hosted.push({ input: z, result: number, value: (input) => numberOf(String(input)) });
+    return { ...fp.floating(number), parsed: true };
   }
 
   private unexecuted<R>(run: () => R): R {
@@ -3703,6 +3720,7 @@ class Execution {
               // Most proofs need only the bounds of the power, and not the bits of its exponent.
               this.relaxed.push([power.z, this.ctx.Float.const('#power' + power.z.id(), this.ctx.Float.sort64())]);
               this.relaxFacts.push(...fp.powerBounds(b.z, power.z));
+              this.hosted.push({ input: b.z, result: power.z, value: (x) => 2 ** Number(x) });
             }
             return power;
           }
@@ -6050,6 +6068,8 @@ class Execution {
     this.checking = fn;
     let remainder = false;
     dependencies(fn, (e) => {
+      if (e.kind === 'literal' && typeof e.value === 'string' && this.texts.size < 16 && e.value.length <= 40)
+        if (numberOf(e.value) !== undefined) this.texts.add(e.value);
       if (e.kind === 'date') this.usesDates = true;
       if (
         e.kind === 'literal' &&
@@ -6266,6 +6286,7 @@ class Execution {
       ...(sets.length && { sets: this.ctx.And(...sets) }),
       hasGuardedIntegers: this.checkedIntegers.size > 0 || this.integerTests.size > 0,
       guardedCalls: this.guardedCalls,
+      hosted: this.hosted,
       hasFreshSymbols: this.fresh > 0 || this.cells.size > 0,
     };
   }
