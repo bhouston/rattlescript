@@ -38,6 +38,7 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `===`, `!==`, `<`, `<=`, `>`, `>=`               | Equality and code-unit order, so `"a" < "B"` is false. `==` and `!=` between two strings mean `===` and `!==`.                       |
 | `a + b`, `s += t`, `` `x${s}` ``                 | Concatenation. A number, bigint or boolean operand or template part is converted with `String(x)`.                                   |
+| `String.fromCharCode(n)`                         | One UTF-16 code unit with value `n` modulo 65536 for an integer argument.                                                            |
 | `String(x)`, `x.toString()`                      | Exact decimal for a safe integer or bigint, or `true`/`false`. See [conversion](#convert-integers-to-strings).                       |
 | `s.length`                                       | The number of UTF-16 code units. `"😀".length` is 2.                                                                                 |
 | `s[i]`                                           | The code unit at `i`. You must prove `0 <= i && i < s.length`, since JavaScript returns `undefined` otherwise.                       |
@@ -384,11 +385,15 @@ export function label(n: int): string {
 
 - The result is the decimal digits with a leading `-` for negatives. `-0` prints as `"0"`, and a bigint has no `n` suffix.
 - `String(s)` of a string is `s`. A boolean converts to `"true"` or `"false"`.
-- A plain `number` may hold `0.5`, `1e21` or `NaN`, which print with fractions, exponents or letters. Converting one reports `Number to string conversion requires a safe integer` unless the checker proves `Number.isSafeInteger(n)`, for example from a precondition, or the number comes directly from `Number(s)`.
+- A plain `number` may hold `0.5`, `1e21` or `NaN`, which print with fractions, exponents or letters. `String(n)` of such a number gives nonempty text that agrees across calls on the same value. Implicit conversion and `n.toString()` report `Number to string conversion requires a safe integer` unless the checker proves `Number.isSafeInteger(n)`, for example from a precondition, or the number comes directly from `Number(s)`.
 - `toString(radix)` is unsupported. So is `toString()` on an object, or on a value that can be `null` or `undefined`: compare it with them first.
 - `n.toFixed()` and `n.toFixed(digits)` produce a nonempty string, even for NaN or infinity. For constant inputs and precision the checker uses the host’s binary64 formatting, so it can prove `(1.25).toFixed(1) === "1.3"`. The text is also exact where the number and the precision each equal a constant. The constants come from the choices that a value has, as in `x.toFixed(short ? 0 : 1)`, and from comparisons with `===`, `!==`, `Object.is` or `switch` in the code and the contracts, as in `@requires x === 1.25`. The checker uses at most 8 constants for each. For other values, and inside quantifiers and array callbacks, the digits remain unspecified. The checker verifies that the precision is from 0 to 100 after truncating toward zero. An omitted precision or NaN means zero.
 - `n.toExponential(digits)` and `n.toPrecision(digits)` work in the same way. The digits must be from 0 to 100 for `toExponential` and from 1 to 100 for `toPrecision`, so NaN is out of range for `toPrecision`. You can omit them. For NaN and the infinities the text is exact, and JavaScript does not look at the digits.
 - `Number(s).toString()` and `String(Number(s))` print a number that JavaScript read from a string `s`. The text is exact for NaN, the infinities, zero and a constant `s` with at most 20 digits, and nonempty for every other number. So a contract can say that `Number(n.toPrecision(4)).toString()` is not empty.
+
+## Decode a URI component
+
+`decodeURIComponent(value)` keeps text without a percent sign unchanged. Other inputs may throw a `URIError`. A normal return has at most the input length. The verifier leaves the decoded characters unspecified when an escape occurs. Use the call in executable code outside callbacks.
 
 ## Encode a URI component
 

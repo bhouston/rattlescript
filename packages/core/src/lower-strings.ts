@@ -497,7 +497,9 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   if (
     ts.isCallExpression(node) &&
     ts.isIdentifier(node.expression) &&
-    (node.expression.text === 'String' || node.expression.text === 'encodeURIComponent') &&
+    (node.expression.text === 'String' ||
+      node.expression.text === 'encodeURIComponent' ||
+      node.expression.text === 'decodeURIComponent') &&
     !lowering.signatureOf(node.expression)
   ) {
     const [arg] = node.arguments;
@@ -509,13 +511,16 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
       ts.isSpreadElement(arg!)
     )
       fail(node, `Expected ${node.expression.text}(x) with the global ${node.expression.text} and one argument`);
-    if (node.expression.text === 'encodeURIComponent') {
+    if (node.expression.text === 'encodeURIComponent' || node.expression.text === 'decodeURIComponent') {
       if (mode.inContract || mode.inCallback || mode.quantified || mode.inAssertion)
-        fail(node, 'encodeURIComponent can throw on a lone surrogate. Use it in executable code outside a callback');
+        fail(node, `${node.expression.text} can throw a URIError. Use it in executable code outside a callback`);
       const input = lowering.expected(arg!, scope, mode, 'string');
-      return { sort: 'string', expr: { kind: 'string', loc, method: 'encodeURIComponent', args: [input] } };
+      return { sort: 'string', expr: { kind: 'string', loc, method: node.expression.text, args: [input] } };
     }
-    return { sort: 'string', expr: toText(lowering.expression(arg!, scope, mode), arg!, fail) };
+    const value = lowering.expression(arg!, scope, mode);
+    if (value.sort === 'float64' || value.sort === 'float32')
+      return { sort: 'string', expr: { kind: 'string', loc, method: 'String', args: [value.expr] } };
+    return { sort: 'string', expr: toText(value, arg!, fail) };
   }
   const access =
     ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)
@@ -525,6 +530,25 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
         : undefined;
   if (!access) return;
   const call = access === node ? undefined : (node as ts.CallExpression);
+  if (
+    call &&
+    ts.isPropertyAccessExpression(access) &&
+    access.name.text === 'fromCharCode' &&
+    ts.isIdentifier(access.expression) &&
+    access.expression.text === 'String' &&
+    builtIn(checker.getSymbolAtLocation(access.expression)?.valueDeclaration) &&
+    checker.getSymbolAtLocation(access.name)?.declarations?.every(builtIn)
+  ) {
+    if (
+      ts.isOptionalChain(call) ||
+      call.typeArguments ||
+      call.arguments.length !== 1 ||
+      call.arguments.some(ts.isSpreadElement)
+    )
+      fail(node, 'Expected String.fromCharCode with one integer argument');
+    const input = lowering.expected(call.arguments[0]!, scope, mode, 'number');
+    return { sort: 'string', expr: { kind: 'string', loc, method: 'fromCharCode', args: [input] } };
+  }
   const made = unwrap(access.expression);
   if (
     ts.isNewExpression(made) &&

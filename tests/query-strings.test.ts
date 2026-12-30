@@ -1,0 +1,128 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-query-strings-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let id = 0;
+function check(source: string, isolated = false) {
+  const file = join(dir, 'query' + ++id + '.js');
+  writeFileSync(file, source);
+  return verify([file], isolated ? { isolated, numericMode: 'safe-integer' } : {});
+}
+
+test('trimming the end of the first field preserves a prefix, even with leading spaces or an empty field', async () => {
+  const source = `/**
+ * @param {string} val
+ * @returns {string}
+ * @requires val.indexOf(',') >= 0
+ * @ensures val.startsWith(result)
+ */
+function forwardedHost(val) {
+  return val.substring(0, val.indexOf(',')).trimEnd()
+}`;
+  expect(await check(source, true)).toMatchObject({ verified: ['forwardedHost'], diagnostics: [] });
+  expect(
+    await check(source.replace("val.indexOf(',') >= 0", "val === ' host,proxy'").replace('trimEnd', 'trimStart'), true),
+  ).toMatchObject({ verified: [], diagnostics: [{ message: 'Postcondition failed' }] });
+});
+
+test('a later replacement may put a removed code unit back', async () => {
+  const source = String.raw`/**
+ * @param {string} key
+ * @returns {string}
+ * @ensures noOpen: !result.includes('[')
+ * @ensures noClose: !result.includes(']')
+ */
+export function hide(key) {
+  return key.replace(/\[/g, '(').replace(/\]/g, ')');
+}`;
+  expect(await check(source)).toMatchObject({ verified: ['hide'], diagnostics: [] });
+  expect(
+    await check(source.replace("')'", "'['").replace('@returns', "@requires key === ']'\n * @returns")),
+  ).toMatchObject({ verified: [], diagnostics: [{ message: 'Postcondition failed' }] });
+});
+
+test('decodeURIComponent copies text without escapes and a catch path can run', async () => {
+  const source = `/**
+ * @param {string} text
+ * @returns {string}
+ * @ensures implies(!text.includes('%'), result === text)
+ */
+export function decode(text) {
+  try { return decodeURIComponent(text); } catch (e) { return text; }
+}`;
+  expect(await check(source)).toMatchObject({ verified: ['decode'], diagnostics: [] });
+  expect(await check(source.replace('try { ', '').replace(' } catch (e) { return text; }', ''))).toMatchObject({
+    verified: ['decode'],
+    mayThrow: ['decode'],
+  });
+  expect(
+    await check(
+      source
+        .replace("implies(!text.includes('%'), result === text)", 'result.length <= text.length')
+        .replace('return text;', "return text + '!';"),
+    ),
+  ).toMatchObject({ verified: [], diagnostics: [{ message: 'Postcondition failed' }] });
+});
+
+test('fromCharCode returns one code unit, wrapping modulo 65536', async () => {
+  const source = `/**
+ * @param {uint8} c
+ * @returns {string}
+ * @ensures result.length === 1
+ * @ensures result.charCodeAt(0) === c
+ */
+export function letter(c) { return String.fromCharCode(c); }`;
+  expect(await check(source)).toMatchObject({ verified: ['letter'], diagnostics: [] });
+  expect(await check(source.replace('uint8', 'int'))).toMatchObject({
+    verified: [],
+    diagnostics: [{ message: 'Postcondition failed' }],
+  });
+  expect(
+    await check(
+      source
+        .replace('uint8', 'int')
+        .replace('@returns', '@requires c === -1\n * @returns')
+        .replace('=== c', '=== 65535'),
+    ),
+  ).toMatchObject({ verified: ['letter'], diagnostics: [] });
+  expect((await check(source.replace('Code(c)', 'Code(c,c)'))).diagnostics[0]?.message).toContain(
+    'one integer argument',
+  );
+});
+
+test('String of a parsed number cannot be empty', async () => {
+  expect(
+    await check(`/**
+ * @param {string} key
+ * @returns {boolean}
+ * @ensures implies(result, key !== '')
+ */
+export function isIndexKey(key) {
+  const n = parseInt(key, 10);
+  return String(n) === key && n >= 0;
+}`),
+  ).toMatchObject({ verified: ['isIndexKey'], diagnostics: [] });
+});
+
+test('parseInt with radix ten is exact for known decimal digits', async () => {
+  const source = `/**
+ * @param {string} s
+ * @returns {number}
+ * @ensures implies(s === '0', result === 0)
+ * @ensures implies(s === '0042', result === 42)
+ */
+export function contentLength(s) { return Number.parseInt(s, 10); }`;
+  expect(await check(source)).toMatchObject({ verified: ['contentLength'], diagnostics: [] });
+  for (const wrong of [
+    source.replace('result === 0', 'result === 1'),
+    source.replace('10)', '16)'),
+    source.replace("'0'", "'-2'"),
+    source.replace("'0'", "'x'"),
+    source.replace("'0'", "'9007199254740993'"),
+  ])
+    expect((await check(wrong)).verified).toEqual([]);
+});
