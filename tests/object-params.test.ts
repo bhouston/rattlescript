@@ -885,7 +885,16 @@ test('ArrayLike does not promise that an element exists or allow a local type to
 // A field that has a value is there. An object can have one that its type leaves out, and one that holds undefined.
 test.each([
   ['o: { a?: number }', "'a' in o", 'o.a === undefined || result', true, [{}, { a: 1 }, { a: undefined }]],
-  ['o: { a?: number }', "o.hasOwnProperty('a')", 'o.a === undefined || result', true, [{}, { a: 1 }, { a: undefined }]],
+  // An object can inherit the field.
+  ['o: { a?: number }', "o.hasOwnProperty('a')", 'o.a === undefined || result', false],
+  ['o: { a: number }', "o.hasOwnProperty('a')", 'result', false],
+  [
+    'o: { a?: number }',
+    "!o.hasOwnProperty('a') || o.a === undefined || o.a >= 0",
+    'o.a !== undefined || result',
+    true,
+    [{}, { a: 1 }, { a: -1 }, { a: undefined }, Object.create({ a: -1 })],
+  ],
   ['o: { a?: number }', "'a' in o", 'result === (o.a !== undefined)', false],
   ['o: { a?: number }', "!o.hasOwnProperty('a')", 'result === (o.a === undefined)', false],
   ['o: { a: number }', "'a' in o", 'result', true, [{ a: 1 }]],
@@ -902,7 +911,7 @@ test.each([
   ['o: { a?: number }, k: string', 'k in o', 'true', false],
   // A string or a symbol has these types, and the operator in throws for it.
   ['o: { length: number }', "'length' in o", 'result', false],
-  ['o: { description: string | undefined }', "o.hasOwnProperty('description')", 'true', false],
+  ['o: { description: string | undefined }', "'description' in o", 'true', false],
   [
     'o: { a?: number; hasOwnProperty(k: string): boolean }',
     "o.hasOwnProperty('a')",
