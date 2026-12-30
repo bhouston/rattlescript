@@ -561,6 +561,36 @@ ${rest}
       undefined,
       'static id<T extends Line>(x: T): Line { return x; }',
     ],
+    [
+      'a spread argument of new',
+      'constructor(l: Line) { this.line = l; }',
+      undefined,
+      'static of(...c: [Given]): Pen { return new Pen(...c); }',
+    ],
+    [
+      'a for...of that stores',
+      'constructor(l: Line) { this.line = l; }',
+      undefined,
+      'static of(p: Pen, all: Given[]): void { for (p.line of all) p.draw(); }',
+    ],
+    [
+      'Object.assign',
+      'constructor(l: Line) { this.line = l; }',
+      undefined,
+      'static of(p: Pen, o: { line: Given }): void { Object.assign(p, o); }',
+    ],
+    [
+      'a constructor in a variable',
+      'constructor(l: Line) { this.line = l; }',
+      undefined,
+      'static of(c: Given): Pen { const K: new (c: Given) => Pen = Pen; return new K(c); }',
+    ],
+    [
+      'Reflect.construct',
+      'constructor(l: Line) { this.line = l; }',
+      undefined,
+      'static of(c: Given): Pen { return Reflect.construct(Pen, [c]); }',
+    ],
   ])('follows a browser object through %s', async (_, made, body = 'this.line.lineWidth = -1;', more) => {
     const check = (given: string) =>
       run(
@@ -580,6 +610,45 @@ export class Pen {
     const { verified, messages } = await check('CanvasRenderingContext2D');
     expect(verified).not.toContain('Pen.draw');
     expect(messages).toContain(stale);
+  });
+  // A pattern that stores in a field is refused for each type, so there is no program that verifies.
+  test('follows a browser object through a pattern that stores in a field', async () => {
+    const { verified, messages } = await run(
+      `interface Line { lineWidth: number }
+export class Pen {
+  line: Line;
+  constructor(l: Line) { this.line = l; }
+  /** @ensures this.line.lineWidth === -1 */
+  draw(): void { this.line.lineWidth = -1; }
+  static of(p: Pen, o: { all: { c: CanvasRenderingContext2D }[] }): void { ({ all: [{ c: p.line }] } = o); }
+}
+`,
+      false,
+      'ts',
+    );
+    expect(verified).toEqual([]);
+    expect(messages).toContain(stale);
+  });
+  test.each([
+    ['a callback', 'cs.forEach(p.bad);'],
+    ['call', 'p.bad.call(p, cs[0]!);'],
+    ['a variable', 'const f: (c: Given) => void = p.bad; f(cs[0]!);'],
+  ])('follows an argument of a method through %s', async (_, body) => {
+    const check = (given: string) =>
+      run(
+        `interface Line { lineWidth: number }
+export class Pen {
+  n: number = 1;
+  /** @ensures l.lineWidth === -1 */
+  bad(l: Line): void { l.lineWidth = -1; }
+  static of(p: Pen, cs: ${given}[]): void { ${body.replaceAll('Given', given)} }
+}
+`,
+        false,
+        'ts',
+      );
+    expect(await check('Line')).toEqual({ verified: ['Pen.bad'], messages: [] });
+    expect(await check('CanvasRenderingContext2D')).toEqual({ verified: [], messages: [stale] });
   });
   test('follows a field of a browser object', async () => {
     const check = (given: string) =>
@@ -821,10 +890,36 @@ describe('a function that changes an object of a type of the project', () => {
     const { messages } = await started('CanvasRenderingContext2D', body, more);
     expect(messages).toEqual([expect.stringContaining(message)]);
   });
+  test.each([
+    ['a spread argument', 'thin(...[c]);'],
+    ['a callback', '[c].forEach(thin);'],
+    ['a variable that holds the function', 'const f: (c: Given) => void = thin; f(c);'],
+    ['call', 'thin.call(null, c);'],
+    ['bind', 'thin.bind(null, c)();'],
+    ['an array', 'const f = (ls: Line[]) => ls.forEach((l) => thin(l)); const cs = [c]; f(cs);'],
+    ['another collection', 'const f = (ls: Iterable<Line>) => { for (const l of ls) thin(l); }; f(new Set([c]));'],
+    ['a field of an object', 'const f = (o: { l: Line }) => thin(o.l); const o = { l: c }; f(o);'],
+    ['a record', 'const o = { a: c }; const all: Record<string, Line> = o; thin(all.a!);'],
+    ['a pattern', 'const o = { c }; const { c: l }: { c: Line } = o; thin(l);'],
+    ['the result of a function', 'const g = () => c; const f: () => Line = g; thin(f());'],
+    ['a promise', 'void Promise.resolve(c).then(thin);'],
+  ])('refuses a browser object inside another value: %s', async (_, body) => {
+    expect((await started('Line', body.replaceAll('Given', 'Line'))).messages).toEqual([]);
+    const type = 'CanvasRenderingContext2D';
+    const { verified, messages } = await started(type, body.replaceAll('Given', type));
+    expect(verified).toContain('thin');
+    expect(messages).toContainEqual(
+      expect.stringMatching(/^thin changes lineWidth .* an object of the browser, which can/),
+    );
+  });
   test('refuses a value of an unknown type that can be a browser object', async () => {
     const unknown = (value: string) =>
       `thin changes lineWidth of its parameter, and ${value} can be an object of the browser, because TypeScript does not know its type. Store it in a const with a type first`;
     expect((await started('unknown', 'thin(c as Line);')).messages).toEqual([unknown('c')]);
+    const size = '{ canvas: { width: number } }';
+    expect((await started('unknown', `widen(c as ${size});`)).messages).toEqual([
+      expect.stringMatching(/^widen changes canvas.width .* c can be an object of the browser/),
+    ]);
     expect((await started('any', 'thin(c);')).messages).toEqual([unknown('c')]);
     // Nothing changes the value here.
     expect(
@@ -837,6 +932,9 @@ describe('a function that changes an object of a type of the project', () => {
       'function read(l: Line, k: number = l.lineWidth): number { return k; } read(c);',
       'function read(o: { canvas: { width: number } }): number { return o.canvas.width; } read(c);',
       'function read<T extends Line>(l: T): number { return l.lineWidth; } read(c);',
+      '[c].forEach(width);',
+      '[c].map((one) => one.lineWidth);',
+      'const l: Line = { lineWidth: c.lineWidth }; thin(l);',
     ])
       expect((await started('CanvasRenderingContext2D', body)).messages).toEqual([]);
   });
