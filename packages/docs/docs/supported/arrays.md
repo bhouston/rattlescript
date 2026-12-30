@@ -159,6 +159,7 @@ A function can use `has`, `size`, `get(k) ?? fallback` and [updates to a local](
 
 - `for...of` and spreads work over a [local](../vts/collections.md#visit-a-local-map-or-set), in an unknown order.
 - They also work over a [`Set` parameter](../vts/collections.md#read-a-set-parameter) or a [`Map` parameter](../vts/collections.md#read-a-map-parameter).
+- The values of a `Map` parameter, or of one in a field, can be [objects](../vts/collections.md#read-a-map-with-objects).
 
 **Limits.**
 

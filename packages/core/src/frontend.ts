@@ -61,6 +61,7 @@ import {
   presentType,
   recordShape,
   recordValues,
+  valueShape,
 } from './records.js';
 import { callbackContracts } from './callback-contract.js';
 import { genericStep } from './callback-context.js';
@@ -3061,7 +3062,16 @@ export function lower(
           const list = missing ? schemaPart(array, checker, numericPolicy) : part;
           const checked = !external && !trusted && !callback && !proofOnly(node);
           const rangedInput = checked && !library && !shape ? rangedSet(array, checker, general) : undefined;
-          const map = library || shape ? undefined : mapShape(array, checker, numericPolicy, checked);
+          const map =
+            library || shape
+              ? undefined
+              : mapShape(
+                  array,
+                  checker,
+                  numericPolicy,
+                  checked,
+                  trusted ? undefined : (value) => valueShape(value, checker, numericPolicy),
+                );
           const element = !library && !shape && !trusted && arrayType(array, checker)?.element;
           const sizes: Shape | undefined =
             element && (mapShape(element, checker, numericPolicy) || setSort(element, checker, numericPolicy))
