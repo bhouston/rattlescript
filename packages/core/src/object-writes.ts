@@ -358,7 +358,7 @@ export function objectChangers(
             target,
             (part) =>
               (ts.isPropertyAccessExpression(part) || ts.isElementAccessExpression(part)) &&
-              fromParameter(part.expression, fn, checker),
+              (fromParameter(part.expression, fn, checker) || !!viewOf(checker.getTypeAtLocation(part.expression))),
           );
         return (
           !!target &&
