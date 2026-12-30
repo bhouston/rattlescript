@@ -489,3 +489,60 @@ test.each([
   expect(await check(program('this.size'))).toMatchObject({ verified: ['A.get'], diagnostics: [] });
   expect((await check(program('this.size + 1'))).verified).toEqual([]);
 });
+
+// A method returns `flat`, which its own class never sets. The object can be of a subclass that sets it.
+test.each([
+  ['a subclass that sets the field', 'p.getFlat()', '', true],
+  ['a subclass, through another method', 'p.inner()', '', true],
+  ['the base class', 'g.getFlat()', '', false],
+  ['the base class, through another method', 'g.inner()', '', false],
+  ['either of them', 'c ? p.getFlat() : g.getFlat()', '', false],
+  ['a method of a subclass that calls it on both', 'p.pick(p, g, c)', '', false],
+  ['a method that reads the field of another object', 'p.of(g)', '', false],
+  ['a subclass that does not set it', 'l.getFlat()', '', false],
+  ['either of two subclasses', '(c ? p : l).getFlat()', '', false],
+  [
+    'a subclass whose own subclass has another method',
+    'p.getFlat()',
+    'export class Sub extends Point { z!: number; override getFlat(): number { return this.z; } }',
+    false,
+  ],
+])('a field gets the result of a method of %s', async (_, value, more, valid) => {
+  const source = `export class Geometry {
+  flat!: number;
+  getFlat(): number { return this.flat; }
+  inner(): number { return this.getFlat(); }
+  pick(p: Point, g: Geometry, c: boolean): number { return c ? p.getFlat() : g.getFlat(); }
+  of(g: Geometry): number { return g.flat; }
+}
+export class Point extends Geometry { override flat = 1; k = 1; }
+export class Line extends Geometry { l = 1; }
+${more}
+export class Cache {
+  all = 0;
+  add(p: Point, g: Geometry, l: Line, c: boolean): void { this.all = ${value}; }
+  /** @ensures typeof result === 'number' */
+  read(): number { return this.all; }
+}`;
+  expect((await check(source, 'ts')).verified).toEqual(valid ? ['Cache.read'] : []);
+});
+
+// Nothing sets `x`, so the member is undefined. The type of the object can allow that.
+test.each([
+  ['{ z: number; n?: number }', '{ z: 1, n: this.x }', true],
+  ['{ z: number; n: number | undefined }', '{ z: 1, n: c ? 1 : this.x }', true],
+  ['{ z: number; n: number }', '{ z: 1, n: this.x }', false],
+  ['{ z?: { n: number } }', '{ z: { n: this.x } }', false],
+  ['{ m?: number; n: number }', '{ m: t, n: t }', false],
+  ["{ kind: 'a'; n: number } | { kind: 'b'; n?: number }", "{ kind: 'a', n: this.x }", false],
+])('a field of the type %s gets the object %s', async (type, value, valid) => {
+  const source = `export type S = ${type};
+export class V { x!: number; get(c: boolean): S { const t = this.x; return ${value}; } }
+export class M {
+  s: S | null = null;
+  up(v: V, c: boolean): void { this.s = v.get(c); }
+  /** @ensures result === (this.s !== null) */
+  has(): boolean { return this.s !== null; }
+}`;
+  expect((await check(source, 'ts')).verified).toEqual(valid ? ['M.has'] : []);
+});

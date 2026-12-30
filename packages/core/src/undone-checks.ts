@@ -27,6 +27,8 @@ interface Context {
   passed: ReturnType<typeof unsetNames>;
   /** If this is given, the search is for the copies of values of another type, and not for fields without a value. */
   wrong?: WrongField | undefined;
+  /** The type of `this` in the method whose result the search follows, which can be a subclass that sets more fields. */
+  self?: ts.Type | undefined;
 }
 /** The name of any element of an array in a path of members. */
 export const element = '[]';
@@ -442,11 +444,13 @@ function stored(
 
 /** Why a field that gives a value can be undefined, as with `size!: number` that nothing sets. TypeScript reports nothing. */
 export function unsetField(
-  { symbol, object }: { symbol: ts.Symbol | undefined; object: ts.Node | undefined },
+  { symbol: given, object }: { symbol: ts.Symbol | undefined; object: ts.Node | undefined },
   /** Where the code reads it. */
   read: ts.Node,
-  { checker, unset }: Context,
+  { checker, unset, self }: Context,
 ): string | undefined {
+  const inSelf = given && self && object?.kind === ts.SyntaxKind.ThisKeyword && self.getProperty(given.name);
+  const symbol = inSelf || given;
   const field = symbol?.valueDeclaration;
   // A class can contain other objects with fields.
   if (!field || ts.isPropertySignature(field) || ts.isObjectLiteralElementLike(field)) return;
@@ -478,8 +482,23 @@ function items(value: ts.Expression, checker: ts.TypeChecker) {
   return list && ts.isArrayLiteralExpression(list) ? list.elements : undefined;
 }
 
+/** Whether the type of an object allows undefined in a member, as in `next?: number`. Each part of a union could say otherwise. */
+function mayLeaveOut(item: ts.Expression, literal: ts.Expression, context: Context) {
+  const { checker } = context;
+  const object = ts.isObjectLiteralExpression(literal) && checker.getContextualType(literal);
+  if (!object || checker.getNonNullableType(object).isUnion()) return false;
+  const member = checker.getContextualType(item);
+  return !!member && !(member.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) && allowsUnset(member, context);
+}
+
 /** Why a value can be undefined because it comes from a field without a value. */
-function unsetSource(value: ts.Expression, context: Context, seen = new Set<ts.Node>()): string | undefined {
+function unsetSource(
+  value: ts.Expression,
+  context: Context,
+  seen = new Set<ts.Node>(),
+  /** Whether the value itself may be undefined, but not what an object in it holds. */
+  mayBeUnset = false,
+): string | undefined {
   const { checker, passed } = context;
   const arrays = new Set<ts.Expression>();
   for (const read of sources(value, checker, seen, !!context.wrong, arrays)) {
@@ -487,7 +506,10 @@ function unsetSource(value: ts.Expression, context: Context, seen = new Set<ts.N
     if (lost) return lost;
     if (ts.isObjectLiteralExpression(read) || ts.isArrayLiteralExpression(read))
       for (const item of ts.isObjectLiteralExpression(read) ? contents(read) : read.elements) {
-        const nested = unsetSource(ts.isSpreadElement(item) ? item.expression : item, context, seen);
+        const inside = ts.isSpreadElement(item) ? item.expression : item;
+        const optional = mayLeaveOut(item, read, context);
+        // Another member can get the same variable and not allow undefined.
+        const nested = unsetSource(inside, context, optional ? new Set(seen) : seen, optional);
         if (nested) return nested;
       }
     const access = ts.isNonNullExpression(read) ? read.expression : read;
@@ -510,7 +532,7 @@ function unsetSource(value: ts.Expression, context: Context, seen = new Set<ts.N
       (field &&
         (context.wrong
           ? wrongRead(read, arrays.has(read) ? [element] : [], context.wrong, checker)
-          : unsetField(field, read, context)));
+          : !mayBeUnset && unsetField(field, read, context)));
     if (found) return found;
   }
 }
@@ -715,7 +737,7 @@ function wrongResult(
   result: Result,
   context: Context,
   /** The functions on the way here, each with the overload of the call. */
-  seen: (Omit<Result, 'value'> & { fn: ts.Node; declared: ts.Node | undefined })[] = [],
+  seen: (Omit<Result, 'value'> & { fn: ts.Node; declared: ts.Node | undefined; self: ts.Symbol | undefined })[] = [],
 ): string | undefined {
   const { value, defined: replaced, awaited } = result;
   const { checker, passed } = context;
@@ -746,24 +768,28 @@ function wrongResult(
       }
     }
   }
-  return direct && wrongBody(direct);
+  const access = ts.isCallExpression(value) ? value.expression : value;
+  const object = ts.isPropertyAccessExpression(access) ? access.expression : undefined;
+  const isOwn = object?.kind === ts.SyntaxKind.ThisKeyword || object?.kind === ts.SyntaxKind.SuperKeyword;
+  return direct && wrongBody(direct, (isOwn && context.self) || (object && checker.getTypeAtLocation(object)));
 
-  function wrongBody({
-    fn,
-    declared,
-  }: {
-    fn: ts.FunctionLikeDeclaration;
-    declared: ts.SignatureDeclaration;
-  }): string | undefined {
+  function wrongBody(
+    { fn, declared }: { fn: ts.FunctionLikeDeclaration; declared: ts.SignatureDeclaration },
+    of?: ts.Type,
+  ): string | undefined {
     if (!fn?.body || ('asteriskToken' in fn && fn.asteriskToken)) return;
     const signature = checker.getSignatureFromDeclaration(declared as ts.SignatureDeclaration);
     if (!signature) return;
     const awaits = !!(ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async);
     // `??` replaces no promise of an async function, whatever is in it.
     const defined = replaced && (!awaits || awaited);
-    if (seen.some((s) => s.fn === fn && s.declared === declared && s.defined === defined && s.awaited === awaited))
-      return;
-    seen.push({ fn, declared, defined, awaited });
+    const cls = of?.symbol?.valueDeclaration;
+    const derived =
+      cls && ts.isClassLike(cls) && ts.isClassLike(fn.parent) && mayDerive(cls, fn.parent, checker) ? of : undefined;
+    const how = { fn, declared, defined, awaited, self: derived?.symbol };
+    if (seen.some((s) => (Object.keys(how) as (keyof typeof how)[]).every((key) => s[key] === how[key]))) return;
+    seen.push(how);
+    const inside = { ...context, self: derived };
     const typeOf = (type: ts.Type) => (awaits && checker.getAwaitedType(type)) || type;
     const target = typeOf(checker.getReturnTypeOfSignature(signature));
     if (target.flags & ts.TypeFlags.Void) return;
@@ -776,9 +802,9 @@ function wrongResult(
       const plain = result && plainValue(result, target, checker);
       if (plain) return checker.typeToString(plain);
       if (result && (!defined || context.wrong) && !allowsUnset(target, context))
-        if (unsetSource(result, context)) return 'undefined';
+        if (unsetSource(result, inside)) return 'undefined';
       for (const inner of result ? results(result, checker, { defined, awaited: awaits || awaited }) : []) {
-        const found = wrongResult(inner, context, seen);
+        const found = wrongResult(inner, inside, seen);
         if (found) return found;
       }
     };
