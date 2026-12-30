@@ -40,7 +40,7 @@ export function largerHalf(n: bigint): bigint
 
 **Limits.**
 
-- Declare the result inline with `readonly` fields of type `bigint`, `boolean`, `string`, `number`, `int`, `float64` or `float32`. TypeScript can also use types such as [`uint8`](../numbers.md), whose range is checked when the record is returned.
+- Declare the result in place, as here, or with the name of an interface or an alias. A field can have the type `bigint`, `boolean`, `string`, `number`, `int`, `float64` or `float32`, with or without `readonly`. In JavaScript, write `@returns {{ low: bigint, high: bigint }}` or name the type with `@typedef`. TypeScript can also use types such as [`uint8`](../numbers.md), whose range is checked when the record is returned.
 - A tagged result has the form `{ readonly ok: true; readonly value: bigint } | { readonly ok: false }`. Return literal tags and guard payload reads, as in `!result.ok || result.value >= 0n`.
 - Bind the call directly to an inferred `const` and read fields by name. Whole-record aliasing, writes, spreads, getters and nested records are excluded.
 - Nested records are allowed in a result [beside `null`](../supported/values.md#arrays-and-objects-that-can-be-missing), one [with a named type](collections.md#read-an-array-of-records) and one [that holds an array](#return-an-object-with-an-array), which follow their own rules.

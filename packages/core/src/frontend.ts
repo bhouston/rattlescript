@@ -199,6 +199,7 @@ import {
   noElement,
   noObject,
   objectNamed,
+  givesNamedObject,
   literalProblem,
   objectResult,
   recordPush,
@@ -2820,7 +2821,7 @@ export function lower(
                     );
                   }) ||
                     array(resultType(node, checker)) ||
-                    (forceMixed === 'results' && givesArrays(node, checker))))
+                    (forceMixed === 'results' && (givesArrays(node, checker) || givesNamedObject(node, checker)))))
               : forceMixed,
         );
         const ranged = general.floating ? rangedParameters(node, checker) : [];
@@ -3203,6 +3204,8 @@ export function lower(
           type.members.every(
             (m) => ts.isPropertySignature(m) && m.modifiers?.some((mod) => mod.kind === ts.SyntaxKind.ReadonlyKeyword),
           );
+        // The caller of a function with other fields can change them, so its result keeps its identity. See `recordResult`.
+        const mutableFields = plain && inline && ts.isTypeLiteralNode(inline) && !readonlyResult(inline);
         const freshFields =
           node.flags & ts.NodeFlags.JavaScriptFile &&
           !trusted &&
@@ -3218,7 +3221,14 @@ export function lower(
               ? resultFields(object)
               : missing
                 ? [{ name: presenceOf(''), sort: missing }]
-                : (freshFields ?? recordFields(inline && written, checker, numericPolicy.defaultSort, fail, trusts));
+                : (freshFields ??
+                  recordFields(
+                    mutableFields ? undefined : inline && written,
+                    checker,
+                    numericPolicy.defaultSort,
+                    fail,
+                    trusts,
+                  ));
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
         // Only the check of the body can show that a result of type `T[]` is a new array.
         const arrayResult =

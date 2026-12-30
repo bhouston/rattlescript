@@ -109,6 +109,7 @@ import { fail, literalResult, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 import { parsed } from './schema-parses.js';
 import { isParse, schemaElement, unnamedParse } from './schemas.js';
+import { platformFile } from './library.js';
 import { isVoidZero } from './scopes.js';
 
 type RecordResult = NonNullable<Fn['recordResult']>;
@@ -139,6 +140,22 @@ export function recordResult(
   const shape =
     taggedShape(element, checker, policy) ?? objectShape(element, checker, policy, withUnions(checker, policy));
   return shape && { sort: elementFields(shape, element), ...(optional && { optional }) };
+}
+
+/**
+ * Whether a result has a named object type, which `recordResult` reads. An isolated function with such a result needs
+ * mixed mode, because the object is an element of an array.
+ */
+export function givesNamedObject(node: ts.SignatureDeclaration, checker: ts.TypeChecker): boolean {
+  let type = resultType(node, checker);
+  while (type && ts.isParenthesizedTypeNode(type)) type = type.type;
+  if (!type || !ts.isTypeReferenceNode(type)) return false;
+  const symbol = checker.getTypeFromTypeNode(type).getSymbol();
+  return (
+    !!symbol &&
+    !!(symbol.flags & (ts.SymbolFlags.Interface | ts.SymbolFlags.TypeLiteral)) &&
+    !symbol.declarations!.some((d) => platformFile(d.getSourceFile()))
+  );
 }
 
 type ObjectResult = NonNullable<Fn['object']>;
@@ -1512,9 +1529,6 @@ export function returnedRecords(
       return returnedRecords(lowering, node.expression, scope, result, there);
     fail(node, 'Return the array or its element without as. An assertion cannot change its type');
   }
-  const tag = !lowering.declaration.type && ts.getJSDocReturnTag(lowering.declaration);
-  if (tag && ts.isObjectLiteralExpression(node))
-    fail(tag, literalProblem(lowering.declaration, checker, lowering.policy));
   if (result.array && ts.isArrayLiteralExpression(node) && !node.elements.length) return [noElement(result, loc)];
   if (result.optional && isUndefined(lowering, node, scope)) return [noElement(result, loc)];
   if (result.made) {
