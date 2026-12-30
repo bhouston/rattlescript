@@ -33,6 +33,7 @@ export {
   fixedText,
   literalParts,
   capturePattern,
+  replacementPattern,
   parseMatch,
   parseRegex,
 } from './regex.js';
