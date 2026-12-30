@@ -18,9 +18,10 @@ export { trigArity } from './verified-math.js';
 
 export type IntegerTerm = { sort: 'number' | 'bigint'; z: Arith; negativeZero?: Bool; original?: FP; word?: Word };
 /**
- * A sum or a difference of two integers of magnitude at most 2^53, or a longer nonnegative sum. If its size is at most 2^53, every
- * rounded step is exact. Otherwise the rounded value also has at least that size, with the same sign, because rounding is
- * monotone. So it compares with a safe integer as the exact sum does. Two such sums can round to the same value.
+ * A sum or a difference of two integers that are binary64 values, or a longer nonnegative sum of these. If its size is
+ * at most 2^53, every rounded step is exact. Otherwise the rounded value also has at least that size, with the same sign,
+ * because rounding is monotone. So it compares with a safe integer as the exact sum does. Two such sums can round to the
+ * same value.
  */
 export interface Sum {
   z: Arith;
@@ -256,6 +257,11 @@ export function part(z: Arith): Sum {
   const { ctx } = z;
   const length = ctx.isApp(z) && z.decl().kind() === Op.Z3_OP_SEQ_LENGTH;
   return { z, nonnegative: length || (ctx.isIntVal(z) && z.value() >= 0n) };
+}
+
+/** The exact integer of a safe integer times a power of two, which can be larger than 2^53. */
+export function scaledPart({ scaled }: FloatTerm): Sum | undefined {
+  return scaled && scaled.exponent >= 0 ? part(scaled.base.z.mul(2n ** BigInt(scaled.exponent))) : undefined;
 }
 
 export function floating(z: FP): FloatTerm {
