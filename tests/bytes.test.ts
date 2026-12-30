@@ -314,6 +314,13 @@ export function f(b: Uint8Array): Uint8Array { b[0] |= 1; return b; }`,
 export function f(d: Float64Array): void { d[0] = 0.5; }`,
     ['d[0] = 0.5', 'd[0] = 0.25'],
   ],
+  [
+    'two elements that change places, also with a conversion',
+    `/** @requires b.length > 2
+ * @ensures b[0] === old(b[1]) && b[1] === old(b[0]) && b[2] === 1 */
+export function f(b: Uint8Array): void { [b[0], b[1], b[2]] = [b[1]!, b[0]!, 257]; }`,
+    ['[b[1]!, b[0]!, 257]', '[b[0]!, b[0]!, 257]'],
+  ],
 ])('a function writes to a typed array: %s', async (_, text, [from, to]) => {
   expect(await checkPlain(writers + text)).toEqual({ verified: ['put', 'blank', 'f'], messages: [] });
   expect(text).toContain(from);

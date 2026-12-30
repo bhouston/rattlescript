@@ -230,7 +230,6 @@ test.each([
   ['o: Box<number>, r: R', 'number', 'return o.rows[0]! + r.length;', 'out of bounds'],
   ['r: readonly [readonly number[], number]', 'number', 'return r[0].length;', 'must be a number'],
   ['r: readonly [O, number]', 'number', 'return r[0].tags?.length ?? 0;', 'must be a number'],
-  ['r: readonly [number] | R', 'number', 'return r.length;', 'Expected bigint, number, boolean or string'],
 ])('rejects f(%s): %s { %s }', async (param, result, body, message) => {
   const { ok, messages } = await one(param, result, body);
   expect(ok).toBe(false);
@@ -295,6 +294,7 @@ test.each([
 test.each([
   ['r[i] = 0; return r[i];', 'result === 0 && Object.is(r[1 - i], old(r[1 - i]))', true],
   ['r[i] = 0; return 0;', 'r[0] === 0', false],
+  ['r[i] = 4; return 0;', 'Object.is(r[0], old(r[0])) || r[0] === 4', true],
   ['r[i] = 0; return 0;', 'Object.is(r[i], old(r[i]))', false],
   ['[r[i], r[1 - i]] = [r[1 - i], r[i]]; return 0;', 'Object.is(r[0], old(r[1])) && Object.is(r[1], old(r[0]))', true],
   ['r[i]++; return 0;', 'Object.is(r[i], old(r[i]) + 1)', true],
@@ -473,6 +473,52 @@ export function f(r) { return ${value}; }`;
   expect(await run(own('[number, number]', '[1, 2]'))).toMatchObject({ verified: ['f'], diagnostics: [] });
 });
 
+const boxes = `type Flat = readonly [number, number, number, number];
+type Box = readonly [number, number, number, number] | readonly [number, number, number, number, number, number];
+type Tag = readonly ['a', number] | readonly ['b', string, number];
+/** @ensures Object.is(result, b.length === 6 ? b[4] : b[2]) */
+export function east(b: Box): number { return b.length === 6 ? b[4] : b[2]; }
+/** @ensures Object.is(result, b[2]) */
+export function right(b: Flat): number { return b[2]; }
+/** @requires b.length === 6 */
+export function six(b: Box): number { return 0; }
+`;
+// The length says which member of a union it is.
+test.each([
+  ['b: Box', 'return b.length;', 'result === 4 || result === 6', true],
+  ['b: Box', 'return b.length;', 'result === 4', false],
+  ['b: Box', 'return b[2] - b[0];', 'Object.is(result, b[2] - b[0])', true],
+  ['b: Box', 'return b.length === 6 ? b[5] : NaN;', 'b.length === 4 || Object.is(result, b[5])', true],
+  ['b: Box', 'return b.length === 6 ? b[5] : 0;', 'Object.is(result, b[3])', false],
+  ['b: Box', 'return (b as readonly [number, number, number, number, number, number])[5];', 'true', false],
+  [
+    'b: Box',
+    'if (b.length === 6) return 0; const [, , , d] = b; return d;',
+    'result === 0 || Object.is(result, b[3])',
+    true,
+  ],
+  ['b: Box', 'return b.length === 4 ? right(b) : b[2];', 'Object.is(result, b[2])', true],
+  ['b: Box', 'return right(b as Flat);', 'true', false],
+  ['b: Box', 'return east(b);', 'Object.is(result, b.length === 6 ? b[4] : b[2])', true],
+  ['b: Flat', 'return east(b);', 'Object.is(result, b[2])', true],
+  ['x: number', 'return east([1, 2, 3, 4, x, 6]);', 'Object.is(result, x)', true],
+  ['x: number', 'return east([1, 2, x, 4]);', 'Object.is(result, x)', true],
+  ['x: number', 'return east([1, 2, x, 4]);', 'result === 4', false],
+  ['b: Box', 'return six(b);', 'true', false],
+  ['b: Flat', 'return six(b);', 'true', false],
+  ['b: Box', 'return b.length === 6 ? six(b) : 0;', 'true', true],
+  ['b?: Box', 'return b ? b.length : 0;', 'result === (b === undefined ? 0 : b.length)', true],
+  ['t: Tag', 'return t.length === 2 ? t[1] : t[2];', "t[0] !== 'a' || Object.is(result, t[1])", true],
+  ['p: { readonly b: Box }', 'return p.b.length === 6 ? p.b[5] : 0;', 'p.b.length === 4 || result === p.b[5]', false],
+  ['bs: readonly Box[]', 'const b = bs[0]!; return b.length;', 'result >= 4', false],
+  ['bs: readonly Box[]', 'return bs.length > 0 ? bs[0]!.length : 4;', 'result >= 4', true],
+])('f(%s) { %s } with %s', async (param, body, post, ok) => {
+  const { verified, diagnostics } = await verify([
+    save(`${boxes}/** @ensures ${post} */\nexport function f(${param}): number { ${body} }`),
+  ]);
+  expect({ ok: verified.includes('f'), messages: diagnostics.map((d) => d.message) }).toMatchObject({ ok });
+});
+
 // Without a declared result, TypeScript infers the arrays with a fixed length from `as const`.
 test.each([
   [
@@ -501,6 +547,19 @@ test.each([
     save(`/** @ensures ${post} */\nexport function f(${param}) { ${body} }`),
   ]);
   expect({ ok: verified.includes('f'), messages: diagnostics.map((d) => d.message) }).toMatchObject({ ok });
+});
+
+test.each([
+  ['b: [number, number] | [string, string]', 'return b.length;', 'needs another length in each member'],
+  ['b: [number] | [number, number]', 'b[0] = 1; return 0;', ''],
+  // The length of an array is not enumerable, so a spread does not copy it.
+  ['b: [number] | [number, number]', 'const o = { min: 0, ...b }; return o.length;', 'Spread an object with declared'],
+])('refuses f(%s) { %s }', async (param, body, message) => {
+  const { verified, diagnostics } = await verify([
+    save(`/** @ensures true */\nexport function f(${param}): number { ${body} }`),
+  ]);
+  expect(verified).toEqual([]);
+  expect(diagnostics.map((d) => d.message).join('\n')).toContain(message);
 });
 
 test('a caller knows of an inferred result only what the contract says', async () => {

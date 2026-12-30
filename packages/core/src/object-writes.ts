@@ -377,7 +377,7 @@ export function objectChangers(
             target,
             (part) =>
               (ts.isPropertyAccessExpression(part) || ts.isElementAccessExpression(part)) &&
-              fromParameter(part.expression, fn, checker),
+              (fromParameter(part.expression, fn, checker) || !!viewOf(checker.getTypeAtLocation(part.expression))),
           );
         return (
           !!target &&
@@ -906,7 +906,7 @@ export class ObjectWrites {
       const [object, at] = [lowering.freshCallbackBinding(), lowering.freshCallbackBinding()];
       const fields = shape.map(({ name }) => this.field(shape, name, node));
       const { sort } = fields[0]!;
-      if (fields.some((field) => field.shape !== undefined || field.sort !== sort)) fail(node, sameElements);
+      if (fields.some((field) => !!field.shape || field.sort !== sort)) fail(node, sameElements);
       const body = shape
         .map(({ name }): Expr => ({
           kind: 'field',
@@ -1256,7 +1256,8 @@ export class ObjectWrites {
       const place = isPair(shape) && isCalculated(target) ? target.argumentExpression : undefined;
       const key = place ? '0' : keyOf(target);
       const field = this.field(shape, key, target);
-      if (place && (field.shape || !shape.every(({ sort }) => sort === field.sort))) fail(target, sameElements);
+      if (place && (field.shape || !shape.every((f) => this.field(shape, f.name, target).sort === field.sort)))
+        fail(target, sameElements);
       if (field.dense) fail(target, 'Assign one array element or use push instead of replacing the whole array');
       const id = this.temporaries++;
       const name = (kind: string): Expr => ({ kind: 'var', name: kind + id, loc });
