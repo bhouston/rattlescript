@@ -31,7 +31,7 @@ import ts from 'typescript';
 import { collectionFields, maybeOf } from './records.js';
 import { present } from './tagged-unions.js';
 import { inertArrowBinding } from './module-scope.js';
-import { isDate, nilOf } from './declared-sorts.js';
+import { hasIdentityMap, isDate, nilOf } from './declared-sorts.js';
 import type { Parsed } from './syntax.js';
 
 function scalar(name: string, sort: string): string {
@@ -478,6 +478,10 @@ export function guardExports(
     }
     if (fn.collectionResult) {
       diagnostics.push(error(fn.loc, 'Checked exports cannot check Map or Set results'));
+      continue;
+    }
+    if (hasIdentityMap(fn)) {
+      diagnostics.push(error(fn.loc, 'Checked exports cannot check object map parameters'));
       continue;
     }
     if (fn.constrained) {

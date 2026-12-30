@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { scalarAnnotation, scalarSort, type Policy } from './declared-sorts.js';
+import { identitySort, scalarAnnotation, scalarSort, type Policy } from './declared-sorts.js';
 import {
   recordFields,
   recordSort,
@@ -107,6 +107,19 @@ function readSort(lowering: Lowering, node: ts.Node, type: ts.Type, field: strin
 export function genericField(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
   const type = lowering.checker.getTypeAtLocation(node.expression);
+  if (ts.isIdentifier(node.expression) && scope.get(lowering.nameOf(node.expression)) === identitySort && type.symbol) {
+    const prop = type.getProperty(node.name.text)?.valueDeclaration;
+    if (
+      !prop ||
+      !ts.isPropertySignature(prop) ||
+      prop.questionToken ||
+      !prop.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword)
+    )
+      fail(node, 'Object map entries support only required readonly scalar fields');
+    const sort = readSort(lowering, node, type, node.name.text);
+    const receiver = lowering.expected(node.expression, scope, mode, identitySort);
+    return { sort, expr: { kind: 'apply', loc: location(node), name: '.' + node.name.text, sort, args: [receiver] } };
+  }
   // `x.at.y` reads `x.at` first, which says why it cannot be read.
   if (!(type.flags & ts.TypeFlags.TypeParameter)) return void genericField(lowering, node.expression, scope, mode);
   const own = receiverSort(lowering, node.expression);

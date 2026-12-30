@@ -1,6 +1,6 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
-import type { ArraySort, CollectionSort, Kind, Nullable, Param, Scalar, Shape, Sort } from '@verifyscript/ir';
+import type { Fn, ArraySort, CollectionSort, Kind, Nullable, Param, Scalar, Shape, Sort } from '@verifyscript/ir';
 import { arrayOf, isNullable, nullable, sortParts, numericRefinement, numericSort } from '@verifyscript/ir';
 import { generatedType, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { resolveSymbol, type CheckedFunction } from './module-scope.js';
@@ -1028,7 +1028,7 @@ export function arraySort(
 }
 
 // `Map<K, V>`, `Set<K>` and their readonly forms with scalar type arguments.
-// Keys compare by SameValueZero, so object keys (compared by identity) are rejected.
+// Scalar collections compare keys by SameValueZero. See identityMaps for object references.
 export function collectionSort(
   name: ts.Node,
   args: readonly ts.TypeNode[] | undefined,
@@ -1131,6 +1131,64 @@ export function changedCollection(param: ts.ParameterDeclaration, checker: ts.Ty
   return (['Map', 'Set'] as const).find(
     (name) => collectionTypes(type, checker, name) && !type!.getText().startsWith('Readonly'),
   );
+}
+
+/** Object identities share one opaque domain. Its name cannot occur as a TypeScript type parameter. */
+export const identitySort = '<#identity without null, undefined, number>';
+
+export function hasIdentityMap(fn: Fn) {
+  return fn.params.some((p) => p.sort === arrayOf(identitySort));
+}
+
+/** Object-to-object maps in a first-order function. Use the same domain for
+ * entries, other parameters and the result, independent of record shape. */
+export function identityMaps(node: CheckedFunction, checker: ts.TypeChecker) {
+  const maps = new Set<ts.ParameterDeclaration>();
+  const identities = new Set<ts.Type>();
+  for (const param of node.parameters) {
+    const type = parameterType(param, checker);
+    if (
+      !type ||
+      !ts.isTypeReferenceNode(type) ||
+      !['Map', 'ReadonlyMap', 'WeakMap'].includes(type.typeName.getText()) ||
+      !builtIn(checker.getSymbolAtLocation(type.typeName)?.declarations?.[0]) ||
+      type.typeArguments?.length !== 2
+    )
+      continue;
+    const parts = type.typeArguments.map((t) => checker.getTypeFromTypeNode(t));
+    if (
+      !parts.every(
+        (t) =>
+          t.flags & ts.TypeFlags.NonPrimitive ||
+          (t.flags & ts.TypeFlags.Object &&
+            !admitsNumber(t, checker) &&
+            !checker.isArrayType(t) &&
+            t.getProperties().every((p) => p.declarations?.every(ts.isPropertySignature))),
+      )
+    )
+      continue;
+    if (param.initializer || checker.isOptionalParameter(param) || node.typeParameters || !node.body)
+      fail(param, 'An object map needs a required parameter in a non-generic function');
+    const binding = checker.getSymbolAtLocation(param.name);
+    function check(use: ts.Node) {
+      if (ts.isIdentifier(use) && checker.getSymbolAtLocation(use) === binding) {
+        const member = use.parent;
+        if (
+          !ts.isPropertyAccessExpression(member) ||
+          member.expression !== use ||
+          !['has', 'get'].includes(member.name.text) ||
+          !ts.isCallExpression(member.parent) ||
+          member.parent.expression !== member
+        )
+          fail(use, 'Use only has and get on an object map parameter');
+      }
+      ts.forEachChild(use, check);
+    }
+    check(node.body);
+    maps.add(param);
+    for (const part of parts) identities.add(part);
+  }
+  return maps.size ? { maps, identities } : undefined;
 }
 
 /** The entries of a parameter that is a Map. Without arrays it stays a collection. */
