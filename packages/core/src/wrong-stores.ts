@@ -305,29 +305,30 @@ export function wrongStores(
     testedCast(value, checker) && checker.isTypeAssignableTo(checker.getTypeAtLocation(value), target);
   const inElement = (path: readonly string[]) => (path[0] === element ? path.slice(1) : path);
   /**
-   * The problem of a cast that picks some types of a union, in a value that the code stores: in an element, a branch, a
-   * spread or a variable. `path` is what a copy reads from the value.
+   * The problem of a cast that picks some types of a union, in a value that the code stores: in an element, a member, a
+   * branch, a spread or a variable. `path` is what a copy reads from the value. In an element, in a member and where
+   * `hides` is set, the type of the value under any cast has to fit.
    */
   const pickedMismatch = (
     value: ts.Expression,
     target: ts.Type,
     path: readonly string[] = [],
     seen = new Set<ts.Node>(),
+    hides = false,
   ): { message: string } | undefined => {
     if (seen.has(value)) return;
     seen.add(value);
-    const among = (...values: ts.Expression[]) => {
-      for (const one of values) {
-        const found = pickedMismatch(one, target, path, seen);
-        if (found) return found;
-      }
-    };
+    const among = (one: ts.Expression, type = target, all = hides) => pickedMismatch(one, type, path, seen, all);
     if (ts.isAssertionExpression(value)) {
       const from = unwrap(value);
       const [given, chosen] = [from, value].map((at) => checker.getNonNullableType(checker.getTypeAtLocation(at)));
       const parts = partsOf(given!);
       const picks = parts.length > 1 && partsOf(chosen!).every((part) => parts.includes(part));
-      if (!picks) return among(value.expression);
+      if (!picks) {
+        const found = hides ? mismatchAt(checker.getTypeAtLocation(from), target, path) : undefined;
+        if (!found) return among(value.expression);
+        return { message: `${found.message}. The cast to ${checker.typeToString(chosen!)} hides it` };
+      }
       if (isRight(value, target)) return;
       const found = mismatchAt(given!, target, path);
       if (!found) return;
@@ -338,21 +339,42 @@ export function wrongStores(
       return { message: `${found.message}. The cast to ${type} picks a part of a union without a test${way}` };
     }
     if (wrapper(value)) return among(value.expression);
-    if (ts.isConditionalExpression(value)) return among(value.whenTrue, value.whenFalse);
-    if (ts.isBinaryExpression(value) && ['??', '||', '&&'].includes(value.operatorToken.getText()))
-      return among(value.left, value.right);
+    if (ts.isConditionalExpression(value)) return among(value.whenTrue) ?? among(value.whenFalse);
+    if (ts.isBinaryExpression(value) && ['??', '||', '&&'].includes(value.operatorToken.getText())) {
+      // The left side of `&&` is only stored if it is falsy, and that of `??` if it is there.
+      const isAnd = value.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
+      const orNil = checker.getNullableType(target, ts.TypeFlags.Null | ts.TypeFlags.Undefined);
+      return among(value.left, orNil, hides && !isAnd) ?? among(value.right);
+    }
     if (ts.isArrayLiteralExpression(value)) {
       for (const [i, item] of value.elements.entries()) {
         const spread = ts.isSpreadElement(item);
         const type = spread ? target : memberType(checker.getNonNullableType(target), String(i));
         const found =
-          type && pickedMismatch(spread ? item.expression : item, type, spread ? path : inElement(path), seen);
+          type && pickedMismatch(spread ? item.expression : item, type, spread ? path : inElement(path), seen, !spread);
         if (found) return found;
       }
       return;
     }
+    if (ts.isObjectLiteralExpression(value)) {
+      for (const member of value.properties) {
+        const item = ts.isPropertyAssignment(member)
+          ? member.initializer
+          : ts.isShorthandPropertyAssignment(member) && member.name;
+        if (!item) continue;
+        const key = memberKey(member.name!);
+        if (path.length && key !== undefined && ![key, element].includes(path[0]!)) continue;
+        // In a union, one of the types can fit.
+        const found = partsOf(checker.getNonNullableType(target))
+          .flatMap((part) => memberType(part, key) ?? [])
+          .map((type) => pickedMismatch(item, type, path.slice(1), new Set(seen), true));
+        if (found.length && found.every(Boolean)) return found[0];
+      }
+      return;
+    }
     const variable = ts.isIdentifier(value) && bindingOf(value)?.parent;
-    if (variable && ts.isVariableDeclaration(variable) && variable.initializer) return among(variable.initializer);
+    if (variable && ts.isVariableDeclaration(variable) && variable.initializer)
+      return among(variable.initializer, target, false);
   };
   const isParameter = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.TypeParameter);
   const isAny = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Any);
@@ -428,7 +450,9 @@ export function wrongStores(
     if (!type) return;
     const added = addedValues(node);
     const value = added ? undefined : placeValue({ node, object: store.object });
-    if (!added) return value && pickedMismatch(value, type, path);
+    // `hiddenMismatch` judges a cast directly in an assignment. The check of the constructor finds a missing value.
+    const own = !!value && ts.isClassLike(store.object) && !hidesNil(value, type, checker);
+    if (!added) return value && pickedMismatch(value, type, path, undefined, own);
     const item = memberType(checker.getNonNullableType(type), undefined);
     for (const given of item ? added : []) {
       const found = ts.isSpreadElement(given)
@@ -827,6 +851,7 @@ export function wrongStores(
           cls?.typeParameters && instance && instance.valueDeclaration === property?.valueDeclaration
             ? checker.getTypeOfSymbol(instance)
             : undefined;
+        const wanted = given && !holdsAny(given) ? given : target;
         const hidden =
           target &&
           !ts.isClassLike(store.object) &&
@@ -837,7 +862,7 @@ export function wrongStores(
             isAny(store.node) ||
             !replaces(store.node) ||
             dynamic)
-            ? hiddenMismatch(store, given && !holdsAny(given) ? given : target)
+            ? hiddenMismatch(store, wanted!)
             : undefined;
         const misfit =
           from?.[0] === element && value && target && isRight(value, target)
@@ -851,7 +876,7 @@ export function wrongStores(
         const copy = path?.length ? undefined : copies.get(store.node);
         // The error of a value does not say which of its members is wrong.
         const read =
-          (target && pickedStore(store, target, from)) ??
+          (target && pickedStore(store, wanted!, from)) ??
           (path && misfit
             ? target &&
               ((value &&
