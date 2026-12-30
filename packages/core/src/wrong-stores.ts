@@ -354,6 +354,7 @@ export function wrongStores(
     const variable = ts.isIdentifier(value) && bindingOf(value)?.parent;
     if (variable && ts.isVariableDeclaration(variable) && variable.initializer) return among(variable.initializer);
   };
+  const isParameter = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.TypeParameter);
   const isAny = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Any);
   const partsOf = (type: ts.Type) => (type.isUnion() ? type.types : [type]);
   /** The type of a member of an object, or of any element without a key. */
@@ -605,6 +606,57 @@ export function wrongStores(
     dictionaries.set(field, !replaced);
     return !replaced;
   };
+  /** Each place that can read a member, by its name, or by '' for a key known only at run time. */
+  let reads: Map<string, ts.Expression[]> | undefined;
+  const readsOf = (name: string) => {
+    if (!reads) {
+      reads = new Map();
+      const add = (key = '', node: ts.Expression) => {
+        const list = reads!.get(key);
+        if (list) list.push(node);
+        else reads!.set(key, [node]);
+      };
+      const visit = (node: ts.Node): void => {
+        if (ts.isPropertyAccessExpression(node)) add(node.name.text, node);
+        else if (ts.isElementAccessExpression(node)) add(literalKey(node.argumentExpression), node);
+        else if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent))
+          add(node.propertyName ? memberKey(node.propertyName) : node.name.getText(), node.name as ts.Expression);
+        // Also the pattern of an assignment, as in `({ parts: x } = p)`.
+        else if (ts.isPropertyAssignment(node)) add(memberKey(node.name), node.initializer);
+        else if (ts.isShorthandPropertyAssignment(node)) add(node.name.text, node.name);
+        ts.forEachChild(node, visit);
+      };
+      for (const source of [...files, ...apart]) visit(source);
+    }
+    const computed = (reads.get('') ?? []).filter(
+      (node) =>
+        !ts.isElementAccessExpression(node) ||
+        checker.getPropertyOfType(checker.getApparentType(checker.getTypeAtLocation(node.expression)), name),
+    );
+    return [...(reads.get(name) ?? []), ...computed];
+  };
+  /** Whether code of the run reads the dictionary in a field, or a field with the same name, as an object that `fits`. */
+  const readsAs = (dictionary: ts.Expression, fits: (node: ts.Expression) => boolean) =>
+    readsOf((unwrap(dictionary) as ts.PropertyAccessExpression).name.text).some((read) => {
+      let node = read;
+      let generic = false;
+      for (;;) {
+        if (fits(node)) {
+          if (!isParameter(node)) return true;
+          generic = true;
+        }
+        if (!wrapper(node.parent)) break;
+        node = node.parent as ts.Expression;
+      }
+      // Other code can use a value of the type `T` as any object. A read or a change of one of its members cannot.
+      const { parent } = node;
+      const member = isAccess(parent) && parent.expression === node;
+      const replaced =
+        ts.isBinaryExpression(parent) &&
+        parent.left === node &&
+        parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+      return generic && !member && !replaced;
+    });
   const isApart = new Set(apart);
   const at = (node: ts.Node) => {
     const place = placeOf(node.getSourceFile(), node.getStart());
@@ -707,7 +759,7 @@ export function wrongStores(
     all ??= [...files, ...apart].map((source) => ({ source, stores: fieldChanges(source) }));
     extending ??= [...files, ...apart].flatMap(derivedClasses);
     const subclasses = cls ? extending.filter((sub) => sub !== cls && mayDerive(sub, cls, checker)) : [];
-    const isParameter = (object: ts.Node) => !!(checker.getTypeAtLocation(object).flags & ts.TypeFlags.TypeParameter);
+    const fits = (object: ts.Expression) => (cls ? mayHold(object, cls, subclasses, checker) : shape!.fits(object));
     /** Whether the object has a type parameter such as `T` as its type, without a constraint. */
     const isUnknown = (object: FieldChange['object']) => {
       const from = ts.isClassLike(object) ? object : unwrap(object);
@@ -737,9 +789,11 @@ export function wrongStores(
         if (!dynamic && !changes(store, key, checker)) continue;
         // Such a store can be to any field of any object, so it says too little about a copy.
         if (store.key === undefined && path) continue;
-        // `Object.create(null) as T` has no members, so it is never an object with a required one.
+        // `Object.create(null) as T` has no members, so it counts as an object with a required one only if code reads it
+        // as such an object.
         const required = !!cls || (!!property && !(property.flags & ts.SymbolFlags.Optional));
-        if (dynamic && required && (cls || isUnknown(store.object)) && freshDictionary(store.object)) continue;
+        const fresh = dynamic && required && (!!cls || isUnknown(store.object)) && freshDictionary(store.object);
+        if (fresh && !readsAs(store.object as ts.Expression, fits)) continue;
         if (!mayBe(store.object, dynamic)) {
           // A caller can pass a wider interface on to another one that no longer fits the class.
           if (!target || !cls || !widerStore(store, key, target)) continue;
