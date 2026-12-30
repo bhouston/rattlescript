@@ -5383,7 +5383,15 @@ class Execution {
     this.maintainAll(env, path, loc, 'call');
     this.before = new Map(env);
     const exits: Exit[] = [];
-    this.block(fn.body, env, path, exits);
+    if (fn.recursive) {
+      const changed = new Set([...this.running(fn.body)].map((s) => s.kind === 'write' && s.field));
+      this.fresh++;
+      for (const field of this.heap!.fields)
+        if (changed.has(field.name)) {
+          const key = '.' + field.name;
+          env.set(key, this.heap!.arbitrary(field, [], env.get(key) as FieldMap));
+        }
+    } else this.block(fn.body, env, path, exits);
     // A block that returns leaves its fields in the exit.
     for (const { name: field } of exits.length ? this.heap!.fields : [])
       env.set('.' + field, exits[0]!.env.get('.' + field)!);
@@ -5522,7 +5530,7 @@ class Execution {
     if (made) this.unfinished.push(made);
     for (const object of passed) path = this.maintain(object, env, path, loc, 'call');
     // Nothing is proved about an expanded function on its own, so each call must run its body.
-    if (fn.expanded && previous)
+    if (fn.expanded && previous && !fn.recursive)
       throw new Unsupported(
         loc,
         'Recursion through ' +
@@ -6672,7 +6680,7 @@ async function solveAlone(
             throw new Unsupported(fn.loc, 'Mutual recursion requires first-order functions or lemmas');
           // Contracts and ranks must have a meaning independent of the
           // hypothesis currently being established.
-          for (const [name, loc] of dependencies({ ...fn, body: [] })) {
+          for (const [name, loc] of dependencies({ ...fn, body: [], ...(fn.recursive && { relies: [] }) })) {
             if (groups.get(name) === members) throw new Unsupported(loc, 'Circular induction contract or measure');
           }
         }
@@ -6692,14 +6700,21 @@ async function solveAlone(
           if (!target)
             throw new Unsupported(loc, (unsupported?.has(name) ? 'Unverified callee ' : 'Unknown function ') + name);
           if (target === members) {
-            if (members.some(({ relies }) => relies))
+            if (members.some(({ relies, recursive }) => relies && !recursive))
               throw new Unsupported(
                 loc,
                 `Recursion through a method that a subclass overrides is unsupported, and a call in ${shown(fn.name)} can lead back to it`,
               );
-            if (fn.expanded)
+            if (fn.expanded && !fn.recursive)
               throw new Unsupported(loc, 'Recursion through ' + declaredName(fn.name) + ' is unsupported');
-            if (!fn.decreases) throw new Unsupported(loc, 'Recursive call to ' + fn.name + ' requires decreases');
+            const own = fn.recursive ? declaredName(fn.name) : fn.name;
+            if (!fn.decreases) throw new Unsupported(loc, 'Recursive call to ' + own + ' requires decreases');
+            // A call only relies on the contract, which says nothing about the fields that a throw leaves.
+            if (fn.recursive && throws.has(fn.name))
+              throw new Unsupported(
+                loc,
+                `${own} calls itself and can throw, which is unsupported if it changes an object`,
+              );
             continue;
           }
           if (!verified.has(target)) {

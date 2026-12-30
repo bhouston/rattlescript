@@ -2101,8 +2101,11 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     if (inPrologue && methods && ts.isVariableStatement(node)) {
       const { initializer } = node.declarationList.declarations[0]!;
       if (initializer && ts.isCallExpression(initializer) && marker(checker, initializer) === 'snapshot') {
-        if (methods.instead && fn.expanded)
-          fail(node, 'A snapshot is unsupported in the contract of a method that a subclass overrides. Use old(...)');
+        if (fn.expanded && (methods.instead || fn.recursive))
+          fail(
+            node,
+            `A snapshot is unsupported in the contract of a ${fn.recursive ? 'recursive function that changes an object' : 'method that a subclass overrides'}. Use old(...)`,
+          );
         const entry = needed.has(node.declarationList.declarations[0]!);
         if (fn.expanded && !entry) continue;
         for (const stmt of variables(lowering, node.declarationList, params, true)) {
