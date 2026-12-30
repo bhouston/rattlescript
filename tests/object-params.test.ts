@@ -900,6 +900,9 @@ test.each([
   ['os: readonly { a?: number }[]', "'a' in os[0]!", 'true', false],
   ['o: Record<string, number>', "'a' in o", 'true', true, [{}, { a: 1 }]],
   ['o: { a?: number }, k: string', 'k in o', 'true', false],
+  // A string or a symbol has these types, and the operator in throws for it.
+  ['o: { length: number }', "'length' in o", 'result', false],
+  ['o: { description: string | undefined }', "o.hasOwnProperty('description')", 'true', false],
   [
     'o: { a?: number; hasOwnProperty(k: string): boolean }',
     "o.hasOwnProperty('a')",
