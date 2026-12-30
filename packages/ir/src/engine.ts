@@ -6702,7 +6702,7 @@ class Execution {
     });
     const rounding: string[] = [];
     const lengths = new Map<string, Arith>();
-    const args = fn.params.map(({ name, sort, range, class: type, set, nullable }, i): AnyTerm | Coll => {
+    const args = fn.params.map(({ name, sort, range, class: type, set, typed, nullable }, i): AnyTerm | Coll => {
       const symbol = 'p' + i;
       if (isMixed(sort)) {
         const { term, domain } = this.arbitrary(sort, symbol, true);
@@ -6762,7 +6762,7 @@ class Execution {
         };
         this.arrays.set(name, array);
         this.inputs.set(array, name);
-        path = path.and(length.ge(0)).and(length.le(set ? Number.MAX_SAFE_INTEGER : 0xffffffff));
+        path = path.and(length.ge(0)).and(length.le(set || typed ? Number.MAX_SAFE_INTEGER : 0xffffffff));
         return { sort: 'number', z: length };
       }
       const term = this.symbol(sort, symbol);

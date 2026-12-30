@@ -237,6 +237,7 @@ import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
 import { asksTypeof, known, typeTest, unknownRead } from './lower-unknown.js';
+import { byteInput, viewOf } from './lower-views.js';
 import { elementSearch } from './record-search.js';
 import { search, searchLiteral } from './value-search.js';
 import { ranges } from './record-storage.js';
@@ -778,7 +779,11 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     localFunction(lowering, node, scope, mode, use) ??
     (lowering.nullable ? stringChain(lowering, node, scope, mode) : undefined);
   // A call or an alias can invalidate TypeScript's narrowing of a mutable field.
-  if (own) return own.expr.kind === 'field' && isMixed(own.sort) ? narrowed(lowering, node, own, mode) : own;
+  if (own)
+    return isMixed(own.sort) &&
+      (own.expr.kind === 'field' || ts.isPropertyAccessExpression(node) || ts.isNonNullExpression(node))
+      ? narrowed(lowering, node, own, mode)
+      : own;
   const matched = matchRead(lowering, node, scope, use.condition) ?? patternArgument(lowering, node, mode);
   if (matched) return matched;
   const loc = location(node);
@@ -3086,6 +3091,7 @@ export function lower(
                       !!rowShape(present, checker, float64Policy) ||
                       // The fields and calls of a pack can have integers.
                       !!libraryOf(type) ||
+                      !!byteInput(p, checker) ||
                       readsFieldArray(p, type, checker) ||
                       ((present !== type || checker.isOptionalParameter(p)) && collectionParameter(present, checker))
                     );
@@ -3245,6 +3251,13 @@ export function lower(
           const dated = hasDate(given);
           if (dated && external)
             fail(param, 'it takes a Date, and its declaration does not show that it leaves the Date unchanged');
+          const bytes =
+            !external && !trusted && !isAsync(node) && numericPolicy.mixed ? byteInput(param, checker) : undefined;
+          if (bytes) {
+            const plain = numericPolicy.defaultSort === 'float64' ? 'float64[]' : 'number[]';
+            params.push({ name: id, sort: bytes.refinement ? 'number[]' : plain, ...bytes, typed: true });
+            continue;
+          }
           const library = dated ? undefined : libraryOf(type);
           if (float64 && !numericPolicy.mixed && library)
             fail(param, 'Library object parameters are unsupported in float64 mode');
@@ -3429,6 +3442,13 @@ export function lower(
         const result = isGenerator(node)
           ? checker.getTypeFromTypeNode(resultAnnotation(node, checker)!)
           : (givesPromise(node) && checker.getAwaitedType(declared)) || declared;
+        // Only the heap has an identity for a typed array.
+        const view = viewOf(result) && !trusted && !uncallable && writes.signature(node, name, numericPolicy);
+        if (view) {
+          signatures.set(name, view);
+          for (const part of readParts(node)) checkNames(part);
+          return;
+        }
         const returnsVoid = uncallable || (result.flags & ts.TypeFlags.Void) !== 0;
         const lemma = isLemma(node);
         if (trusted && proofOnly(node) && !lemma) fail(node, 'A specification cannot have @trusted');
