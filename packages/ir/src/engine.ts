@@ -5514,7 +5514,7 @@ class Execution {
     /** The value of a local that the loop does not change, where the path gives one. */
     const bounds = (name: string) => {
       const term = changed.has(name) ? undefined : env.get(name);
-      return term?.sort === 'float64' ? fp.constant(term.z) : undefined;
+      return term?.sort === 'float64' && Math.abs(fp.constant(term.z) ?? Infinity) <= Number.MAX_SAFE_INTEGER;
     };
     for (const name of changed) {
       const old = env.get(name);
@@ -5566,7 +5566,7 @@ class Execution {
         old.sort === 'float64' &&
         this.wholeMeasure &&
         this.integers.allowed &&
-        isWhole(invariants, name, true, bounds)
+        isWhole(invariants, name, true, this.heap?.fields, bounds)
       ) {
         this.integers.used = true;
         const integer = this.symbol('number', symbol) as IntegerTerm;
@@ -6815,7 +6815,9 @@ class Execution {
       }
       // Keep explicitly guarded integers exact when reasoning about dates or integer remainders.
       const exact = this.wholeTimes || remainder || narrowsNumbers(fn);
-      const whole = (exact && isWhole(fn.requires, name)) || (this.wholeMeasure && isWhole(fn.requires, name, true));
+      const isInt = (other: string) => fn.params.some((x) => x.name === other && x.sort === 'number');
+      const says = (words: boolean) => isWhole(fn.requires, name, words, this.heap?.fields, isInt);
+      const whole = (exact && says(false)) || (this.wholeMeasure && says(true));
       if (sort === 'float64' && whole && this.integers.allowed) {
         this.integers.used = true;
         const integer = this.symbol('number', symbol) as IntegerTerm;
@@ -6946,23 +6948,36 @@ function forEachLoop(body: Stmt[], visit: (loop: Loop) => void) {
 
 /**
  * Whether some conditions say in so many words that a value is a safe integer, or -0. With `words`, a comparison with
- * its 32-bit form says so too, as in `(x | 0) === x`. `known` gives the value of another variable that is a constant.
+ * its 32-bit form says so too, as in `(x | 0) === x`. The length of an array or a string is a safe limit, and so is
+ * `xs.length - 1`. `isSmall` tells whether another variable is one: its absolute value is at most 2 ** 53 - 1.
  */
 function isWhole(
   requires: Expr[],
   name: string,
-  words = false,
-  known: (name: string) => number | undefined = () => undefined,
+  words: boolean,
+  fields: HeapField[] | undefined,
+  isSmall: (name: string) => boolean,
 ): boolean {
   const split = (e: Expr): Expr[] =>
     e.kind === 'binary' && e.op === '&&' ? [...split(e.left), ...split(e.right)] : [e];
   const facts = requires.flatMap(split);
   const isName = (e: Expr) => e.kind === 'var' && e.name === name;
   const isTest = (e: Expr, method: string) => e.kind === 'math' && e.method === method && isName(e.args[0]!);
+  // An array has at most 2 ** 32 - 1 elements, and a string at most 2 ** 53 - 1 code units. An array that the code can
+  // change is an object with a length. An object of another class can have any `length`.
+  const isLength = (e: Expr): boolean =>
+    e.kind === 'convert'
+      ? isLength(e.operand)
+      : e.kind === 'length' ||
+        (e.kind === 'string' && e.method === 'length') ||
+        (e.kind === 'field' && !!fields?.some((x) => x.name === e.field && x.arrayLength));
   const isSafe = (e: Expr): boolean => {
     if (e.kind === 'convert' || (e.kind === 'unary' && e.op === '-')) return isSafe(e.operand);
-    const value = e.kind === 'literal' ? e.value : e.kind === 'var' ? known(e.name) : undefined;
-    return typeof value === 'number' && Math.abs(value) <= Number.MAX_SAFE_INTEGER;
+    if (e.kind === 'binary' && e.op === '-')
+      return isLength(e.left) && e.right.kind === 'literal' && Number(e.right.value) >= 0 && isSafe(e.right);
+    if (isLength(e)) return true;
+    if (e.kind === 'var') return isSmall(e.name);
+    return e.kind === 'literal' && typeof e.value === 'number' && Math.abs(e.value) <= Number.MAX_SAFE_INTEGER;
   };
   const isSize = (e: Expr) => isTest(e, 'abs');
   /** Whether one of the comparisons has these sides, the smaller one first. */

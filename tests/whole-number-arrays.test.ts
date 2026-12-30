@@ -126,3 +126,29 @@ test('a function that returns its array cannot get one that still changes', asyn
     'A mutable local array cannot be passed to a function that returns an array. Pass a copy made with slice',
   ]);
 });
+
+test.each([
+  ['strings', 'xs: readonly string[]', 'const x = xs[i]!;', 'Array index out of bounds'],
+  ['a changed array', 'xs: string[]', "xs[i] = 'a';", 'Type invariant failed: array index in bounds'],
+  ['bytes', 'xs: Uint8Array', 'const x = xs[i]!;', 'Array index out of bounds'],
+  ['a text', 'xs: string', 'const x: string = xs[i]!;', undefined],
+])('an integer from 0 to the length of %s is an index', async (_, params, body, message) => {
+  const within = 'Number.isInteger(i) && 0 <= i && i < xs.length';
+  const code = (requires: string, ensures = 'true') => `/** @requires ${requires}
+    * @ensures ${ensures} */
+    export function f(${params}, i: number): number { ${body} return i; }`;
+  expect(await run(code(within, 'result === i'))).toEqual({
+    verified: ['f'],
+    messages: [],
+  });
+  expect(await run(code(within, '!Object.is(result, -0)'))).toEqual({
+    verified: [],
+    messages: ['Postcondition failed'],
+  });
+  if (!message) return;
+  for (const requires of [
+    'Number.isInteger(i) && 0 <= i && i <= xs.length',
+    '-1 <= i && Number.isInteger(i) && i < xs.length',
+  ])
+    expect(await run(code(requires))).toEqual({ verified: [], messages: [message] });
+});

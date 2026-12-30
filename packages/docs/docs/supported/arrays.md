@@ -91,7 +91,7 @@ The verifier tracks the first three lengths precisely and uses bounds for later 
 
 ## Element reads
 
-A read of `xs[i]` needs a proof that the index is in bounds, unless the code tests the value. A direct test against `undefined`, `typeof xs[i]`, `!xs[i]`, `xs[i] ?? fallback` or `xs[i] || fallback` admits a missing scalar element. A `const` can hold the read, or a conditional such as `c ? xs[i] : other`, until this test.
+A read of `xs[i]` needs a proof that the index is in bounds, unless the code tests the value. For an `i` of type `number`, the precondition `Number.isInteger(i) && 0 <= i && i < xs.length` is enough. A direct test against `undefined`, `typeof xs[i]`, `!xs[i]`, `xs[i] ?? fallback` or `xs[i] || fallback` admits a missing scalar element. A `const` can hold the read, or a conditional such as `c ? xs[i] : other`, until this test.
 
 ```ts
 /** @ensures result === (n === 1 ? 'st' : 'th') */
