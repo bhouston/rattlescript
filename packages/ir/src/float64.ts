@@ -411,6 +411,22 @@ export function roundUnit(method: 'floor' | 'ceil' | 'trunc' | 'round' | 'sign',
   return scaledUnit && { ...scaledUnit, range: hull(corners(scaledUnit.range).map((x) => Math[method](x))) };
 }
 
+// A sufficient condition for a nonnegative product or quotient. Overflow can give positive infinity and
+// underflow can give a signed zero. Neither changes the comparison. Exclude the operations that produce NaN.
+export function nonnegativeImplies(op: string, a: FP, b: FP): Bool | undefined {
+  if (op !== '>=' && op !== '<=') return;
+  const [value, lower] = op === '>=' ? [a, b] : [b, a];
+  if (!value.ctx.isApp(value)) return;
+  const kind = value.decl().kind();
+  if ((kind !== Op.Z3_OP_FPA_MUL && kind !== Op.Z3_OP_FPA_DIV) || constant(lower) !== 0) return;
+  const x = value.arg(1) as FP;
+  const y = value.arg(2) as FP;
+  // Compound operands can reintroduce the very arithmetic the relaxed query aims to avoid.
+  if (!value.ctx.isConst(x) || !value.ctx.isConst(y)) return;
+  if (kind === Op.Z3_OP_FPA_DIV) return x.ge(0).and(y.gt(0)).and(y.isInf().not());
+  return x.ge(0).and(y.ge(0)).and(x.isZero().and(y.isInf()).not()).and(y.isZero().and(x.isInf()).not());
+}
+
 // A sufficient condition for the comparison. The caller must keep the original
 // test for every other input, so this never depends on who established it.
 export function unitImplies(op: string, a: FloatTerm, b: FloatTerm): Bool | undefined {

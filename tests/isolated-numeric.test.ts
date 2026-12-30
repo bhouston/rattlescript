@@ -621,3 +621,71 @@ export function distance(slope, intercept, angle) {
 }`);
   expect(report).toMatchObject({ verified: ['distance'], diagnostics: [] });
 });
+
+test('an average of a zero total and a rescaled nonnegative root need no rounded arithmetic', async () => {
+  const { report, most } = await steps(`/**
+ * @param {readonly number[]} xs
+ * @param {number} total
+ * @returns {number}
+ * @requires xs.length > 0
+ * @requires !Number.isNaN(total)
+ * @ensures implies(total === 0, result === 0)
+ */
+export function average(xs,total) {
+  const average = total / xs.length;
+  /** @assert !Number.isNaN(average) */
+  return average;
+}
+/**
+ * @param {number} root
+ * @param {number} max
+ * @returns {number}
+ * @requires root >= 0 && max > 0 && Number.isFinite(max)
+ * @ensures result >= 0
+ */
+export function rescale(root,max) { return max * root; }
+/**
+ * @param {number} sum
+ * @param {number} count
+ * @returns {number}
+ * @requires sum >= 0 && count > 0 && Number.isFinite(count)
+ * @ensures 0 <= result
+ */
+export function mean(sum,count) { return sum / count; }`);
+  expect(report).toEqual({ verified: ['average', 'rescale', 'mean'], diagnostics: [] });
+  expect(most).toBeLessThan(resourceLimits.sample);
+});
+
+test.each([
+  ['zero times infinity', 'x === 0 && y === Infinity', 'x * y', 'result >= 0'],
+  ['infinity over infinity', 'x === Infinity && y === Infinity', 'x / y', '0 <= result'],
+  ['a negative factor', 'x === -1 && y === 1', 'x * y', 'result >= 0'],
+])('a sign test still rejects %s', async (_, requires, expr, claim) => {
+  const report = await check(`/**
+ * @param {number} x
+ * @param {number} y
+ * @returns {number}
+ * @requires ${requires}
+ * @ensures ${claim}
+ */
+export function test(x,y){return ${expr};}`);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toBe('Postcondition failed');
+});
+
+test.each([
+  ['the divisor is zero', 'xs.length === 0 && total === 0', 'result === 0'],
+  ['a negative zero is divided by one', 'xs.length === 1 && Object.is(total,-0)', 'Object.is(result,0)'],
+  ['a nonzero dividend underflows', 'xs.length === 2 && total === 5e-324', 'result !== 0'],
+])('division by a length still finds a counterexample when %s', async (_, requires, claim) => {
+  const report = await check(`/**
+ * @param {readonly number[]} xs
+ * @param {number} total
+ * @returns {number}
+ * @requires ${requires}
+ * @ensures ${claim}
+ */
+export function average(xs,total){return total / xs.length;}`);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toBe('Postcondition failed');
+});

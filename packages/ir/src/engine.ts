@@ -3634,6 +3634,7 @@ class Execution {
             this.loopLimits.comparison(e.op, a, b, rounded, loop);
             const sufficient =
               fp.unitImplies(e.op, a, b) ??
+              (this.quantifierDepth ? undefined : fp.nonnegativeImplies(e.op, a.z, b.z)) ??
               (this.inClause && !this.quantifierDepth && e.left.kind === 'var' && e.right.kind === 'var'
                 ? fp.stepImplies(e.op, a.z, b.z)
                 : undefined);
@@ -3735,6 +3736,18 @@ class Execution {
                 x.le(0).implies(q.le(0)),
                 x.isNaN().or(q.abs().le(x.abs())),
               );
+            } else if (divisor === undefined && b.integer) {
+              // A direct promotion is exact for safe integers. For a guarded projection or a signed
+              // zero, test the actual divisor. The converse is false because division can underflow.
+              const q = result.z;
+              const direct = fp.promoted(b.z);
+              const nonzero = direct ? safe(direct).and(direct.neq(0)) : b.z.isZero().not().and(b.z.isNaN().not());
+              if (direct && result.nanCondition) {
+                const invalid = fp.classify('isNaN', a).or(a.z.isZero().and(direct.eq(0)));
+                result.nanCondition = this.ctx.If(safe(direct), invalid, result.nanCondition);
+              }
+              this.relaxed.push([q, this.ctx.Float.const('#quotient' + q.id(), this.ctx.Float.sort64())]);
+              this.relaxFacts.push(path.and(a.z.isZero()).and(nonzero).implies(q.isZero()));
             }
           }
           if (result && e.op === '/' && a.integer && b.integer) {
