@@ -4,13 +4,13 @@ title: Case studies
 
 # Case studies
 
-We found **278 bugs in 43 of 53 projects** while adding contracts to them. Each study lists every bug with the functions it affects, and shows the contracts and their limits.
+We found **283 bugs in 44 of 54 projects** while adding contracts to them. Each study lists every bug with the functions it affects, and shows the contracts and their limits.
 
 One mistake repeated in many functions counts as one bug. Every bug counted here reproduces on the original code through the public API. Findings that we are not sure about are listed on the pages as suspected bugs and are not counted.
 
 ## Finding bugs in mature projects
 
-We found **244 bugs affecting 467 functions in 32 of 40 projects** that are tested and widely used, while adding contracts to our forks. Some need unusual inputs or extreme numbers.
+We found **249 bugs affecting 472 functions in 33 of 41 projects** that are tested and widely used, while adding contracts to our forks. Some need unusual inputs or extreme numbers.
 
 | Project                                   | Bugs | Functions affected | What we found                                                                                                                                          |
 | ----------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -30,6 +30,7 @@ We found **244 bugs affecting 467 functions in 32 of 40 projects** that are test
 | [date-fns](date-fns.md)                   |    6 |                 25 | A skipped day broke 23 functions, invalid ISO dates were accepted and duration formatting lost weeks.                                                  |
 | [fflate](fflate.md)                       |    5 |                 24 | Some file names made a GZIP file unreadable, and long blocks lost data without an error.                                                               |
 | [PixiJS](pixijs.md)                       |    5 |                  7 | A matrix multiplied by itself was wrong and query strings changed asset formats.                                                                       |
+| [React](react.md)                         |    5 |                  5 | React did not warn about a caption or column outside a table although hydration then failed, and it did not retry an error in hidden content.          |
 | [Leaflet](leaflet.md)                     |    4 |                 10 | A duration of 0 still animated the map, and the center of a polygon on one line was off.                                                               |
 | [Color.js](colorjs.md)                    |    3 |                  6 | Small numbers lost digits, sign copying mishandled zero and binary search overflowed at large offsets.                                                 |
 | [es-toolkit](es-toolkit.md)               |    3 |                  6 | Averages of large numbers were infinite and a string index deleted the wrong property.                                                                 |
