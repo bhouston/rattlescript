@@ -39,8 +39,7 @@ export class FieldUsage {
     this.supported = false;
   }
 
-  add(root: string, field: string, kind: 'read' | 'write') {
-    const path = root.replaceAll('$', '.');
+  add(path: string, field: string, kind: 'read' | 'write') {
     const fields = this.paths.get(path) ?? { read: new Set<string>(), write: new Set<string>() };
     fields[kind].add(field);
     this.paths.set(path, fields);

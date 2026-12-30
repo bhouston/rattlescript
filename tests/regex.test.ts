@@ -54,9 +54,12 @@ test.each(['/\\08/', '/[\\09]/', '/\\q/', '/[\\q-z]/', '/[a-\\d]/', '/(?i:b)/', 
 
 // Each pattern exercises one construct whose JS meaning differs from a naive
 // reading: unanchored search, anchors per alternative, `.` and line
-// terminators, \s and Unicode spaces, case folding limited to ASCII, empty and
+// terminators, \s and Unicode spaces, case folding, empty and
 // negated classes, and repetition counts.
 const patterns = [
+  /ſ/i,
+  /[é]/i,
+  /[^é]/i,
   /a/,
   /^a/,
   /a$/,
@@ -243,7 +246,7 @@ test('regex tests are proved and refuted with JavaScript semantics', async () =>
   }`);
   expect(dot.messages).toEqual(['Postcondition failed']);
   expect(/a.b/.test(JSON.parse(dot.counterexamples[0]!.s!) as string)).toBe(false);
-  // Only ASCII letters fold under i.
+  // The non-Unicode i flag keeps ASCII distinct from non-ASCII.
   const fold = await check(`export function f(s: string): boolean {
     requires(/^k$/i.test(s));
     ensures((r: boolean) => r === (s === 'k' || s === 'K'));
@@ -280,8 +283,6 @@ test.each([
     '/a$b/',
     'Unsupported regular expression /a$b/: anchors are only supported at the start or end of a top-level alternative',
   ],
-  ['/[é]/i', 'Unsupported regular expression /[é]/i: the i flag is only supported for ASCII characters'],
-  ['/[^é]/i', 'Unsupported regular expression /[^é]/i: the i flag is only supported for ASCII characters'],
 ])('rejects %s', (regex, message) => {
   // TypeScript itself rejects some of these; the parser must not depend on that.
   expect(() => parseRegex(regex)).toThrow(message);

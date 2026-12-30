@@ -386,3 +386,47 @@ export class User {
       /^Top\.kind is overridden in (?:Sub|Other\. Other is a sibling of Base below Top|a class expression)$/,
     );
 });
+
+const twice = `/** @param {number} x
+ * @returns {number}
+ * @requires !Number.isNaN(x)
+ * @ensures twice: result === x + x */
+export function double(x) { return x + x; }
+export class Box {
+  constructor() {
+    /** @type {number} */
+    this.n = 0;
+  }
+  /** @ensures same: Object.is(result, this.n)
+   * @returns {number} */
+  get() { return this.n; }
+}`;
+const usesTwice = `import { double, Box } from './double.js';
+/** @param {number} x
+ * @returns {number}
+ * @requires x === 2
+ * @ensures result === 4 */
+export function f(x) { return double(x); }
+/** @param {Box} box
+ * @returns {number}
+ * @ensures Object.is(result, box.n) */
+export function read(box) { return box.get(); }`;
+
+test('a postcondition of an imported helper or method can have a name', async () => {
+  expect(await check({ 'double.js': twice, 'main.js': usesTwice })).toMatchObject({
+    verified: expect.arrayContaining(['f', 'read']),
+    diagnostics: [],
+  });
+  const wrong = usesTwice.replace('=== 4', '=== 5').replace('Object.is(result, box.n)', 'result === box.n');
+  const { verified, diagnostics } = await check({ 'double.js': twice, 'main.js': wrong });
+  expect(verified).not.toContain('f');
+  expect(verified).not.toContain('read');
+  expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+});
+
+test('two postconditions of an imported helper cannot share a name', async () => {
+  const double = twice.replace(' */\nexport function', '\n * @ensures twice: true */\nexport function');
+  const { verified, diagnostics } = await check({ 'double.js': double, 'main.js': usesTwice });
+  expect(verified).toEqual([]);
+  expect(diagnostics[0]?.message).toContain('Duplicate postcondition name: twice');
+});

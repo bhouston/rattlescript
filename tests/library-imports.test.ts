@@ -537,7 +537,19 @@ export function f(): bigint { return half(next); }`,
       ).messages;
     expect(await run('export interface T { readonly a: bigint }')).toEqual([]);
     expect(await run('export type T = number')).toEqual([]);
-    expect((await run('export type T = object')).join()).toContain('Expected bigint, number, boolean or string');
+    expect(await run('export type T = object')).toEqual([]);
+    expect((await run('export type T = symbol')).join()).toContain('Expected bigint, number, boolean or string');
+  });
+
+  test('a function that could change an object without declared fields', async () => {
+    const { verified, messages } = await check({
+      'acme/index.d.ts': '/** @ensures result >= 0 */\nexport function weigh(x: object | null): number;',
+      'main.ts': `import { weigh } from 'acme';
+/** @ensures Object.is(result, d.getTime()) */
+export function f(d: Date): number { const t = d.getTime(); weigh(d); return t; }`,
+    });
+    expect(verified).toEqual([]);
+    expect(messages.join()).toContain('its declaration does not show that it leaves the object unchanged');
   });
 
   test('calls from class methods and isolated functions', async () => {
@@ -616,10 +628,8 @@ describe('a contract on checked code is never trusted', () => {
   });
   test('a declaration beside the implementation', async () => {
     const js = source.replaceAll(': bigint', '').replace('/**', '/** @param {bigint} x\n @returns {bigint}\n');
-    await rejected(
-      { 'next.js': js, 'next.d.ts': lie, 'main.ts': main('./next.js') },
-      'Expected a TypeScript or JavaScript implementation file',
-    );
+    // The import means the script, which does not keep the contract.
+    await rejected({ 'next.js': js, 'next.d.ts': lie, 'main.ts': main('./next.js') }, 'Postcondition failed');
     await rejected(
       { 'next.d.ts': lie, 'main.ts': main('./next.d.ts') },
       'Expected a TypeScript or JavaScript implementation file',

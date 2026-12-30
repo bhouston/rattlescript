@@ -24,6 +24,7 @@ This page lists the types that a checked function can use and shows how to handl
 | `string \| number`            | Partial     | [Unions of scalar types](#unions-of-scalar-types)                                                                                                    |
 | `string \| readonly string[]` | Partial     | [A scalar or an array](#a-scalar-or-an-array) in a parameter or result                                                                               |
 | Functions as values           | Partial     | [Beside `undefined`, `null` or scalars](#a-function-as-a-value)                                                                                      |
+| `object`                      | Partial     | [Compare it, test it and pass it on](#an-object-without-declared-fields)                                                                             |
 | Properties of `window`        | Partial     | [Properties that the project declares](#properties-of-a-global-object)                                                                               |
 | Generic functions             | Partial     | [Type parameters](generics.md)                                                                                                                       |
 | `unknown` and `any`           | Partial     | [Test the value first](#values-of-any-type), as in `typeof x === 'number'`.                                                                          |
@@ -262,6 +263,31 @@ The proof knows that the value is a function, and whether two values are the sam
 - The function cannot call such a value. A parameter that it calls needs a function type alone and [`@pure`](functions.md#function-parameters).
 - A type with properties of its own, such as `{ (): void; count: number }`, and classes are unsupported.
 
+### An object without declared fields
+
+A parameter, result or local can have the type `object`, also beside `undefined`, `null` or scalars. In a comment this is `{object}`. The function can compare the value, test it with `typeof`, `||` or `??`, pass it on and return it:
+
+```js
+/**
+ * @param {object} defaults
+ * @param {object} [options]
+ * @returns {object}
+ * @ensures options === undefined ? result === defaults : result === options
+ */
+export function pick(defaults, options) {
+  return options || defaults;
+}
+```
+
+As in TypeScript, an `object` can be an array or a function, so `typeof options === 'object'` is not proved. It is never `null`.
+
+**Limits.**
+
+- Reading a field needs a type with that field, such as `{{ readonly limit: number }}`.
+- A checked function cannot pass a new object, an array or a parameter with declared fields for an `object`.
+- Functions of a package cannot take one, because they could change it.
+- `Object` as a type, which also admits numbers and strings, is unsupported.
+
 ## Properties of a global object
 
 A top-level function can read and assign the properties of `window` that the project declares, and those of a variable that it only declares, as in `declare const page: { tag?: () => void }`. The proof covers a run without the global, so test `typeof window` first. In a contract, a property reads as it is when the function returns, and `old(window.tag)` is its value when the function was called:
@@ -355,7 +381,7 @@ export function toCount(value: any): number {
 **Limits.**
 
 - Every other use needs a test first. Arithmetic, `==` with other values, properties and calls report `... is unsupported on a value of type unknown or any`. Passing the value as a `number` reports `Expected float64, got a value that can have another type`.
-- Fields of an object with an unknown type, and objects other than a [`Date`](dates.md) as a result, are unsupported. So are `unknown` and `any` in records, `Map`, `Set` and class members, in functions of packages, and with a default value. Use a scalar type there, such as `number | null`.
+- Fields of an object with an unknown type, and objects as a result other than a [`Date`](dates.md) or an [`object`](#an-object-without-declared-fields), are unsupported. So are `unknown` and `any` in records, `Map`, `Set` and class members, in functions of packages, and with a default value. Use a scalar type there, such as `number | null`.
 - `instanceof` with a class of your own and `x?.length` are unsupported.
 - A local that keeps `typeof x` cannot have a type, be assigned again, be used in any other way or be declared in an array callback.
 - VerifyScript does not accept a value of type `any` for a type such as `0 | 1` where the solver does not prove that type, as in the field of an object for a package function, also where it knows that the value is a number. A cast to a type such as `0 | 1` or `'up' | 'down'` needs a value that TypeScript already knows to be one of them. Declare the value as `unknown` and test it, as in `if (x === 0 || x === 1)`.

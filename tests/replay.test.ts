@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { replayCounterexample, verifyWithReplay } from '../packages/core/src/replay.js';
@@ -88,7 +88,7 @@ export function negativeZero(x: number): number { return x; }`,
 
 test('invalid witnesses cannot trigger calls and a loader failure is a replay error', () => {
   const file = join(dir, 'input.js');
-  const plan = { name: 'run', args: '1', guard: '1 < 0', check: 'false' };
+  const plan = { name: 'run', path: ['run'], args: '1', guard: '1 < 0', check: 'false' };
   expect(replayCounterexample(file, plan, 5000).status).toBe('error');
   writeFileSync(file, "export function run() { throw Error('unexpected call'); }");
   expect(replayCounterexample(file, plan, 5000)).toEqual({ status: 'precondition-failed' });
@@ -178,4 +178,79 @@ export function guarded(items: Item[]): number { return 2; }`,
   expect((await verifyWithReplay([file])).replays).toEqual([
     { diagnostic: 0, status: 'skipped', reason: 'unsupported-precondition' },
   ]);
+});
+
+test('replays an isolated function through each way to export it', async () => {
+  const folder = join(dir, 'common');
+  mkdirSync(folder);
+  // The folder is in a package of ES modules.
+  writeFileSync(join(folder, 'package.json'), '{ "type": "commonjs" }');
+  const fn = `/**
+ * @param {number} x
+ * @returns {number}
+ * @ensures above: result > x
+ */
+function same(x) {
+  return x;
+}
+`;
+  const save = (name: string, exports: string, start = fn) => {
+    const file = join(folder, name);
+    writeFileSync(file, `${start}${exports}\n`);
+    return file;
+  };
+  const files = [
+    save('whole.js', 'module.exports = same;'),
+    save('listed.js', 'module.exports = { other: 1, same };'),
+    save('renamed.js', 'module.exports = { id: same };'),
+    save('property.js', 'exports.id = same;'),
+    save('member.js', 'module.exports.same = same;'),
+  ];
+  const { replays } = await verifyWithReplay(files, { isolated: true }, 30_000);
+  expect(replays).toEqual(
+    files.map((_, diagnostic) => ({ diagnostic, status: 'confirmed', actual: expect.any(String) })),
+  );
+  const cases: [string, object][] = [
+    [save('private.js', ''), { status: 'skipped', reason: 'not-named-export' }],
+    [
+      save('other.js', 'module.exports = same;\nmodule.exports = function wrapped(x) { return x; };'),
+      { status: 'error', reason: 'Error: The module exports another function' },
+    ],
+    [
+      save('gone.js', 'exports.same = same;\nmodule.exports = {};'),
+      { status: 'error', reason: 'Error: Missing function export' },
+    ],
+    [save('module.mjs', '', fn.replace('function same', 'export function same')), { status: 'confirmed' }],
+  ];
+  for (const [file, expected] of cases)
+    expect((await verifyWithReplay([file], { isolated: true }, 30_000)).replays, file).toMatchObject([expected]);
+
+  const run = cli('replay', '--isolated', files[0]!);
+  expect(run.status).toBe(1);
+  expect(run.stderr).toContain('Postcondition failed [above]');
+  expect(run.stderr).toMatch(/whole\.js:4:\d+ {2}confirmed {2}result = /);
+  const fixed = cli(
+    'replay',
+    '--isolated',
+    '--json',
+    save('fixed.js', 'module.exports = same;', fn.replace('> x', '=== x || x !== x')),
+  );
+  expect(fixed.status).toBe(0);
+  expect(JSON.parse(fixed.stdout)).toMatchObject({ verified: ['same'], replays: [] });
+});
+
+test('skips an isolated method, whose receiver replay cannot build', async () => {
+  const file = join(dir, 'method.js');
+  writeFileSync(
+    file,
+    `export class A {
+  constructor() { this.x = 0; }
+  /** @returns {number} @ensures result > this.x */
+  get() { return this.x; }
+}
+`,
+  );
+  const { diagnostics, replays } = await verifyWithReplay([file], { isolated: true });
+  expect(diagnostics).toHaveLength(1);
+  expect(replays).toEqual([{ diagnostic: 0, status: 'skipped', reason: 'unsupported-isolated-method' }]);
 });
