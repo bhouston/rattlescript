@@ -1,9 +1,11 @@
 import ts from 'typescript';
+import { parameterType } from './signature-types.js';
 import { fillLoop } from './refused-features.js';
 import { invariantFirst } from './contract-expression.js';
 import { callbackArgument, noteCall } from './inner-functions.js';
 import {
   arraySort,
+  arrayType,
   declared,
   nilOf,
   nullableElements,
@@ -1075,6 +1077,32 @@ export function arrayValue(
     const { name, records } = source;
     const sort = scope.get(name);
     if (!isArray(sort)) return;
+    if (lowering.fn.rowInputs?.includes(name)) {
+      if (!returning || method !== 'map' || target !== 'float64[]') return fail(node, 'Return a numeric map of rows');
+      return {
+        sort: target,
+        expr: {
+          kind: 'external',
+          receiver: name,
+          loc,
+          args: [{ kind: 'length', name, loc }],
+          spec: {
+            name: 'Array.map.reduce',
+            declaration: {
+              ...loc,
+              name: 'Array.map.reduce',
+              declaration: 'Standard map of pure numeric reductions produces one number per dense row.',
+            },
+            float64: true,
+            fields: new Set(),
+            params: [{ name: 'length', sort: 'number' }],
+            sort: target,
+            requires: [],
+            ensures: [],
+          },
+        },
+      };
+    }
     if (records && method !== 'map') fail(node, unsupportedCall(method));
     if (method === 'slice') result = { sort, expr: sliced(lowering, node, name, scope, mode) };
     else {
@@ -1312,4 +1340,104 @@ export function shift(
       { kind: 'assign', name, expr: { kind: 'array', name: rest, loc }, loc, calls: false },
     ],
   };
+}
+
+// Only the outer length is represented. Check every use of the original
+// binding, including contracts, so that a row never becomes a scalar.
+export function checkRows(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
+  const symbol = checker.getSymbolAtLocation(param.name);
+  if (!symbol || param.initializer || param.dotDotDotToken || checker.isOptionalParameter(param))
+    fail(param, 'A matrix must be a required parameter');
+  function visit(node: ts.Node): void {
+    if (ts.isIdentifier(node) && node !== param.name && valueSymbol(node, checker) === symbol) {
+      const access = node.parent;
+      if (ts.isPropertyAccessExpression(access) && access.expression === node) {
+        if (access.name.text === 'length') return;
+        const call = access.parent;
+        if (
+          access.name.text === 'map' &&
+          ts.isCallExpression(call) &&
+          call.expression === access &&
+          ts.isReturnStatement(call.parent) &&
+          call.parent.expression === call &&
+          ts.findAncestor(call, ts.isFunctionLike) === param.parent
+        ) {
+          checkRowMap(call, param, checker);
+          return;
+        }
+      }
+      fail(node, 'Read the matrix length or return a map of numeric reductions');
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(param.parent);
+}
+
+// An arithmetic reduction with a numeric seed is total for dense rows of
+// numbers, including empty ones. Each result may be any binary64 value.
+// No effects, user calls or unchecked reads are allowed in either callback.
+function checkRowMap(call: ts.CallExpression, matrix: ts.ParameterDeclaration, checker: ts.TypeChecker) {
+  const bad = (at: ts.Node): never => fail(at, 'Expected a pure numeric row reduction with a numeric seed');
+  const plain = (node: ts.Node | undefined, min: number, max: number) => {
+    if (
+      !node ||
+      !ts.isArrowFunction(node) ||
+      node.modifiers?.length ||
+      node.typeParameters ||
+      node.type ||
+      ts.isBlock(node.body) ||
+      node.parameters.length < min ||
+      node.parameters.length > max ||
+      node.parameters.some(
+        (p) => !ts.isIdentifier(p.name) || p.dotDotDotToken || p.initializer || p.type || p.questionToken,
+      )
+    )
+      return bad(call);
+    return node;
+  };
+  if (call.arguments.length !== 1 || call.typeArguments || call.questionDotToken) return bad(call);
+  const map = plain(call.arguments[0], 1, 1);
+  const fold = map.body;
+  if (
+    !ts.isCallExpression(fold) ||
+    fold.arguments.length !== 2 ||
+    fold.typeArguments ||
+    fold.questionDotToken ||
+    !ts.isPropertyAccessExpression(fold.expression) ||
+    fold.expression.name.text !== 'reduce' ||
+    !ts.isIdentifier(fold.expression.expression) ||
+    valueSymbol(fold.expression.expression, checker)?.valueDeclaration !== map.parameters[0] ||
+    !ts.isNumericLiteral(fold.arguments[1]!)
+  )
+    return bad(fold);
+  const reducer = plain(fold.arguments[0], 2, 3);
+  const numeric = (e: ts.Node): boolean => {
+    if (ts.isParenthesizedExpression(e)) return numeric(e.expression);
+    if (ts.isNumericLiteral(e)) return true;
+    if (ts.isIdentifier(e)) return reducer.parameters.some((p) => valueSymbol(e, checker)?.valueDeclaration === p);
+    if (!ts.isBinaryExpression(e)) return false;
+    if (['+', '-', '*', '/', '%'].includes(e.operatorToken.getText())) return numeric(e.left) && numeric(e.right);
+    const access = e.left;
+    if (
+      !['||', '??'].includes(e.operatorToken.getText()) ||
+      !ts.isElementAccessExpression(access) ||
+      !ts.isIdentifier(access.expression) ||
+      !ts.isIdentifier(access.argumentExpression) ||
+      !reducer.parameters[2] ||
+      valueSymbol(access.argumentExpression, checker)?.valueDeclaration !== reducer.parameters[2]
+    )
+      return false;
+    const vector = valueSymbol(access.expression, checker)?.valueDeclaration;
+    if (
+      !vector ||
+      !ts.isParameter(vector) ||
+      vector.parent !== matrix.parent ||
+      checker.isOptionalParameter(vector) ||
+      vector.initializer
+    )
+      return false;
+    const type = arrayType(parameterType(vector, checker), checker);
+    return !!type?.readonly && type.element.kind === ts.SyntaxKind.NumberKeyword && numeric(e.right);
+  };
+  if (!numeric(reducer.body)) bad(reducer.body);
 }
