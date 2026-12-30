@@ -330,7 +330,7 @@ test.each([
   ['result < size', '0 <= x && size === 3'],
   ['result >= 0', 'Number.isFinite(x) && size === 3'],
   ['result < size', '0 <= x && x <= 1 && size < 0 && size > -2'],
-  ['result <= size / 2', '0 <= x && x <= 100 && 1 <= size && size <= 100'],
+  ['result <= size / 2', '0 <= x && x < 2 * size && 1 <= size && size <= 100'],
   ['!Object.is(result, -0)', 'x === -5 && size === 5'],
 ])('rejects %s for a variable divisor where %s', async (ensures, requires) => {
   const report = await verify([source(wrap(ensures, requires))]);

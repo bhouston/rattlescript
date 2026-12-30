@@ -173,11 +173,11 @@ Use `int` for an index and `float64` for data that can include fractions, NaN or
 
 ## Integer division
 
-`Math.floor(a / b)`, `Math.ceil(a / b)` and `Math.trunc(a / b)` on two safe integers are exact integer division in every numeric mode. The repository has a [binary search](https://github.com/bhouston/verifyscript/blob/main/examples/search.js) that uses `Math.floor((lo + hi) / 2)` over `readonly number[]`, with `@numeric int` making plain numbers safe integers. Download it and run `vsc check search.js`. The midpoint `(lo + hi) >>> 1` fails without `@requires values.length < 2147483648`, since the sum can exceed 32 bits.
+`Math.floor(a / b)`, `Math.ceil(a / b)`, `Math.trunc(a / b)` and `Math.round(a / b)` on two safe integers are integer division in every numeric mode. The repository has a [binary search](https://github.com/bhouston/verifyscript/blob/main/examples/search.js) that uses `Math.floor((lo + hi) / 2)` over `readonly number[]`, with `@numeric int` making plain numbers safe integers. Download it and run `vsc check search.js`. The midpoint `(lo + hi) >>> 1` fails without `@requires values.length < 2147483648`, since the sum can exceed 32 bits.
 
 - The divisor must be nonzero. The result is a safe integer with JavaScript's sign of zero, so `Math.trunc(-1 / 2)` is `-0`.
 - In mixed functions, the quotient can also be held in a constant, as in `const q = a / b` followed by `Math.trunc(q)`.
-- `Math.round(a / b)` qualifies only for a positive power-of-two literal divisor, because another divisor can move a quotient across a half integer once |a| ≥ 2⁵². Other rounding falls back to binary64 in mixed functions and is rejected otherwise.
+- `Math.floor`, `Math.ceil` and `Math.trunc` are exact. `Math.round` is exact for |a| ≤ 2⁵² and for a literal divisor that is a power of two. For a larger |a| the binary64 quotient can reach the next half integer, so the checker only knows the result to within 1, and a counterexample can be abstract.
 
 ### Remainder
 
