@@ -192,4 +192,55 @@ export class B extends A {
     expect((await check(typed('v.options = { size: 2 };'), 'ts')).verified).toEqual(['A.one', 'B.claim']);
     expect((await check(typed('v.options = {};'), 'ts')).verified).toEqual(['A.one']);
   });
+
+  test('an element is not followed out of an array that a cast picks from a union', async () => {
+    const folder = join(directory, String(++count));
+    mkdirSync(folder);
+    const file = join(folder, 'm.ts');
+    const program = (cast: string, given = 'number[] | Point[] | (number[] | Point[])[]') => `
+interface Point { x: number; y: number }
+export class Bounds {
+  x: number = 0;
+  /** @ensures result === true */
+  claim(): boolean { return typeof this.x === 'number'; }
+}
+export class Matrix {
+  tx: number = 0;
+  move(x: number): void { this.tx += x; }
+  /** @ensures result === true */
+  claim(): boolean { return typeof this.tx === 'number'; }
+}
+export class Polygon {
+  points: number[];
+  constructor(flat: ${given}) { this.points = ${cast}; }
+  /** @ensures result === true */
+  claim(): boolean { return this.points.length === 0 || typeof this.points[0] === 'number'; }
+  bounds(out: Bounds, matrix: Matrix): void {
+    let min = Infinity;
+    for (let i = 0; i < this.points.length; i++) {
+      const x = this.points[i]!;
+      min = x < min ? x : min;
+    }
+    out.x = min;
+    matrix.move(out.x);
+  }
+}`;
+    const verified = async (...of: Parameters<typeof program>) => {
+      writeFileSync(file, program(...of));
+      return (await verify([file])).verified;
+    };
+    // The method that uses the array itself is refused.
+    expect(await verified('flat as number[]')).toEqual(['Bounds.claim', 'Matrix.claim']);
+    // Every other cast can hide a wrong value.
+    for (const [cast, given] of [
+      ['flat as any'],
+      ['flat as unknown as number[]'],
+      ['flat as never'],
+      ['flat as any as number[]', 'number[] | string[]'],
+      ['flat as number[]', 'unknown'],
+      ['flat as number[]', '(number | string)[]'],
+      ['flat as number[]', '(number | string)[] | Point[]'],
+    ] as const)
+      expect(await verified(cast, given), `${cast} of ${given}`).toEqual([]);
+  });
 });
