@@ -406,7 +406,7 @@ m(xs) { ${code} }
 
     test.each([
       ['Grid', 'Arrays of Row are unsupported here'],
-      ['readonly Point[]', 'For objects of a class C, write Array<C>'],
+      ['readonly Point[]', 'For objects of a class C that another file declares, write Array<C>'],
       ['Array<Row>', 'Objects need a class that can be found'],
       ['Row | null', 'Expected a parameter with a supported JSDoc type'],
       ['Mutable | null', 'Expected a parameter with a supported JSDoc type'],
@@ -453,7 +453,8 @@ export class A {
 }`;
     const point = 'export class P {\n  x: number = 1;\n}\n';
     const files = (other: string) => ({ 'a.ts': `import { P } from './b.js';\n${method}`, 'b.ts': other });
-    if (type === 'P[]') await rejected(files(point), 'For objects of a class C, write Array<C>');
+    if (type === 'P[]')
+      await rejected(files(point), 'For objects of a class C that another file declares, write Array<C>');
     else for (const code of [files(point), point + method]) expect(await check(code)).toEqual(verified);
     const derived = 'class Base {}\n' + point.replace('P', 'P extends Base');
     const report = await check(files(derived));

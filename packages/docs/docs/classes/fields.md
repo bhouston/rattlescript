@@ -250,6 +250,7 @@ Declare the array as `Item[]` or `readonly Item[]`, where `Item` is an interface
 - Elements of an array in a field cannot have a field with a numeric type such as `uint8` or a literal type such as `'a' | 'b'`. Elements of a parameter can.
 - Elements are assumed to have plain data fields, as a [record parameter](../vts/records.md#pass-a-record). A class at the top level of the same file with a getter of such a name, as in `get price()`, stops the check of the method. VerifyScript does not look for such a getter elsewhere.
 - Objects of a class need `Array<Item>`. In a field declared as `Array<Item>` or `Array<number>`, a method can read an element at an integer variable outside a loop. For `this.points[i]`, prove `0 <= i && i < this.points.length`. A method and its callees cannot mix these reads with fixed indices or writes to array cells.
+- A parameter such as `@param {Point[]} points` can also hold objects of a class of the same file, and follows the rules for plain objects above. The class cannot have a getter, or a subclass with one, for a field that the method reads. Its `@invariant` is not assumed for the elements.
 - A parameter such as `@param {Array<Point>} points` supports an integer variable or fixed indices with a stated length such as `@requires points.length === 3`.
 - Different positions can hold the same object. When copying points, require distinct destination objects and exclude aliases that would overwrite a later input.
 
