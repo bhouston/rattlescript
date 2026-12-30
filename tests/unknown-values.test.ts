@@ -1023,6 +1023,79 @@ test.each([
   expect(verified).toEqual(['id']);
   expect(messages).toEqual([message]);
 });
+// A new object, an array or an object with declared fields for one of these parameters (#1874).
+const takers = `interface P { a: number }
+/** @ensures result === (typeof x === 'object') */
+export function plain(x: object): boolean { return typeof x === 'object'; }
+/** @ensures result === (x === y) */
+export function eq(x: object, y: object): boolean { return x === y; }
+/** @ensures result === x */
+export function id(x: object): object { return x; }
+/** @ensures result === (x === null) */
+export function nil(x: unknown): boolean { return x === null; }
+/** @requires n > 0
+ * @ensures result > 0 */
+export function positive(n: number): number { return n; }
+`;
+const callers = ['plain', 'eq', 'id', 'nil', 'positive'];
+test.each([true, false])('passes an object for a value of the type object with isolated %s', async (isolated) => {
+  await verifies(
+    `${same('result')}
+/**
+ * @returns {boolean}
+ * @ensures result
+ */
+export function f() { return same({ x: 1 }); }`,
+    '.js',
+    { isolated },
+  );
+});
+test('passes new and declared objects for any value', () =>
+  verifies(`${takers}
+/** @ensures result */
+export function made(n: number): boolean { return plain({ x: n, 'y-z': [n, 'a'], z: { b: true } }) && plain([]); }
+export function names(p: P, xs: readonly number[], ps: readonly P[]): boolean { return eq(p, xs) || eq(ps, p); }
+export function there(p?: P): object | undefined { return p ? id(p) : undefined; }
+export function list(xs: readonly number[] | null): object | null { return xs !== null ? id(xs) : null; }
+export function element(ps: readonly P[]): object | undefined { return ps.length > 0 ? id(ps[0]!) : undefined; }
+/** @ensures !result */
+export function notNull(xs: readonly string[]): boolean { return nil({ x: 1 }) || nil(xs); }
+`));
+test.each([
+  ['/** @ensures !result */\nexport function f(): boolean { return plain({ x: 1 }); }', 'Postcondition failed'],
+  // The proof knows neither that two names are one object nor that a new object is another one.
+  ['/** @ensures result */\nexport function f(p: P): boolean { return eq(p, p); }', 'Postcondition failed'],
+  ['/** @ensures !result */\nexport function f(p: P): boolean { return eq(p, p); }', 'Postcondition failed'],
+  [
+    '/** @ensures false */\nexport function f(p: P): boolean { return plain({ x: [p.a, { p }] }); }',
+    'Postcondition failed',
+  ],
+  // A function can have the fields of P.
+  ['/** @ensures result */\nexport function f(p: P): boolean { return plain(p); }', 'Postcondition failed'],
+  ['export function f(p?: P): object { return id(p!); }', 'Precondition failed calling id'],
+  ['export function f(xs?: readonly number[]): object { return id(xs!); }', 'Precondition failed calling id'],
+  ['export function f(ps: readonly P[]): object { return id(ps[0]!); }', 'Precondition failed calling id'],
+  [
+    'export function f(n: number): boolean { return plain({ x: [positive(n)] }); }',
+    'Precondition failed calling positive',
+  ],
+  ['export function f(xs: readonly number[]): boolean { return plain({ x: xs[3] }); }', 'Array index out of bounds'],
+  ['export function f(): boolean { return plain({ valueOf() { return 1; } }); }', 'needs members such as x: 1'],
+  ['export function f(): boolean { return plain({ get x() { return 1; } }); }', 'needs members such as x: 1'],
+  [
+    'export function f(): boolean { return plain({ valueOf: () => 1 }); }',
+    'cannot have a spread, a hole or a function',
+  ],
+  [
+    'export function f(xs: readonly number[]): boolean { return plain([...xs]); }',
+    'cannot have a spread, a hole or a function',
+  ],
+])('proves what an object gives and refuses the rest: %s', async (source, message) => {
+  const { verified, messages } = await check(`${takers}${source}`);
+  expect(verified.filter((name) => name === 'f')).toEqual([]);
+  expect(verified).toEqual(expect.arrayContaining(callers));
+  expect(messages).toEqual([expect.stringContaining(message)]);
+});
 test('keeps reads of an undeclared field an error', async () => {
   const { messages } = await check(
     '/** @param {object} o\n * @returns {number} */\nexport function f(o) { return o.a; }',

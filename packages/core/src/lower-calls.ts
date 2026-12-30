@@ -58,6 +58,7 @@ import {
   missableArray,
   noArray,
   nullableArgument,
+  objectValue,
   recordArgument,
   unbound,
 } from './lower-records.js';
@@ -1123,7 +1124,10 @@ export function functionCall(
       return [{ loc: location(arg), kind: 'var', name: lowering.irName(arg) }];
     }
     if (isArray(sort)) return [arrayValues(arg, sort, input)];
-    const value = lowered.get(arg) ?? lowering.expression(arg, scope, mode);
+    const value =
+      lowered.get(arg) ??
+      (sort === 'unknown' ? objectValue(lowering, arg, scope, mode) : undefined) ??
+      lowering.expression(arg, scope, mode);
     return [supplied(i, arg, value, sort)];
   });
   const passed = [...args, ...unread];

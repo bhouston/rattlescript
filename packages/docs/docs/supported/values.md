@@ -281,10 +281,14 @@ export function pick(defaults, options) {
 
 As in TypeScript, an `object` can be an array or a function, so `typeof options === 'object'` is not proved. It is never `null`.
 
+A call can pass a new object or array, as in `pick(options, { limit: 10 })`, and the name of an array or of an object with declared fields. This also works for a parameter of the type `unknown` or `any`. Each member of the new object is checked.
+
 **Limits.**
 
 - Reading a field needs a type with that field, such as `{{ readonly limit: number }}`.
-- A checked function cannot pass a new object, an array or a parameter with declared fields for an `object`.
+- The proof does not know that a new object differs from every other one, or that two uses of a name such as `defaults` pass the same object if its type declares fields. A parameter of the type `object` keeps its identity.
+- A new object in a call cannot have a spread, a method, a getter, a computed name or a function in it.
+- A class method, and a function that also takes an object of a class, cannot have a parameter of the type `object`. A `Map` cannot be passed for one.
 - Functions of a package cannot take one, because they could change it.
 - `Object` as a type, which also admits numbers and strings, is unsupported.
 

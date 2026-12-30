@@ -31,6 +31,7 @@ import {
   objectLeaves,
   whenThere,
   numericRefinement,
+  predicate,
 } from '@verifyscript/ir';
 import { bindDefault, isObject, scalarDefault } from './generic-fields.js';
 import type { Scope } from './loop-inference.js';
@@ -46,6 +47,7 @@ import {
   type RecordPath,
   once,
 } from './lowering.js';
+import { isFunctionValue, strip } from './inner-functions.js';
 import { search } from './value-search.js';
 import { missingField, mixedElement, maybeOf, padding, propertyKey, refuseKey } from './records.js';
 import { canBe, checked, onlyIf, present, tagValues } from './tagged-unions.js';
@@ -1726,6 +1728,73 @@ export function arraysFor(
       ? { kind: 'array', name: field.name, loc }
       : missing(want.name.slice(3), want.sort);
   });
+}
+
+/**
+ * What a call passes for a parameter that can be any value if the argument is a new object or array, or the name of one.
+ * The value is only known to be an object. It gets no fact that another object could contradict, so nothing says that a
+ * new object differs from the others, or that a name stands for the same object in two calls.
+ */
+export function objectValue(lowering: Lowering, arg: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  const { checker, fn } = lowering;
+  if (mode.inContract || mode.inCallback || mode.quantified || mode.inAssertion || fn.spec || fn.lemma) return;
+  let node = strip(arg);
+  // None of these changes the value.
+  while (ts.isNonNullExpression(node) || ts.isAssertionExpression(node) || ts.isSatisfiesExpression(node))
+    node = strip(node.expression);
+  const loc = location(node);
+  const result: Expr = { kind: 'var', name: 'result', loc };
+  const object = (ensures: Expr[]): Expr => ({
+    kind: 'external',
+    receiver: '',
+    spec: { name: '', params: [], fields: new Set(), float64: true, sort: 'unknown', requires: [], ensures },
+    args: [],
+    loc,
+  });
+  const some = predicate('object', result, 'unknown')!;
+  if (ts.isObjectLiteralExpression(node) || ts.isArrayLiteralExpression(node)) {
+    const members = ts.isArrayLiteralExpression(node)
+      ? [...node.elements]
+      : node.properties.map((p) =>
+          ts.isPropertyAssignment(p) && !ts.isComputedPropertyName(p.name) && p.name.text !== '__proto__'
+            ? p.initializer
+            : ts.isShorthandPropertyAssignment(p)
+              ? p.name
+              : fail(p, 'A new object for a parameter that can be any value needs members such as x: 1'),
+        );
+    const parts = members.map((part): Expr => {
+      if (ts.isSpreadElement(part) || ts.isOmittedExpression(part) || isFunctionValue(strip(part)))
+        return fail(
+          part,
+          'A new object or array for a parameter that can be any value cannot have a spread, a hole or a function in it',
+        );
+      return (objectValue(lowering, part, scope, mode) ?? lowering.expression(part, scope, mode)).expr;
+    });
+    const plain: Expr = { kind: 'test', test: 'typeof', of: 'object', operand: result, loc };
+    // Nothing reads the parts, but evaluating them can need a proof.
+    const expr = parts.reduceRight<Expr>(
+      (body, value) => ({ kind: 'binding', name: lowering.freshCallbackBinding(), value, body, loc: value.loc }),
+      object([some, plain]),
+    );
+    return { sort: 'unknown', expr };
+  }
+  if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
+  const symbol = ts.isIdentifier(node) && checker.getSymbolAtLocation(node);
+  const made = !!symbol && lowering.records.has(symbol);
+  const list = ts.isIdentifier(node) && isArray(scope.get(lowering.nameOf(node)));
+  const path = made || list ? undefined : recordPath(lowering, node, scope, mode);
+  // Any other value, such as a function or one that is already unknown, has an expression.
+  const nil = nilOf(checker.getTypeAtLocation(node));
+  if (!path && !list && (!made || nil.null || nil.undefined)) return;
+  const from = list || path?.array ? lowering.missing(node) : undefined;
+  const there = from
+    ? lowering.isThere(from, loc)
+    : path && !path.array
+      ? hasObject(lowering, node, scope, mode)
+      : undefined;
+  const yes = object([some]);
+  // Nothing is known of the value if there is no object, so the call proves that there is one or takes any value.
+  return { sort: 'unknown', expr: there ? { kind: 'conditional', test: there, yes, else: object([]), loc } : yes };
 }
 
 /** The arrays of fields that a call passes for an array of records. */
