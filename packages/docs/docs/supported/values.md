@@ -174,6 +174,22 @@ export function step(d: Dir): number {
 - A type predicate can list only strings, for a parameter without a default of a top-level function. With other values or `asserts`, and on a method, an overload or a function inside another one, it is an error. Return a boolean there.
 - Enums and template literal types such as `` `#${string}` `` are not included. Neither are the parameters of `spec` functions, which are defined for every value of `string` or `number`.
 
+## Pass a tagged union
+
+The `kind` field tells TypeScript and VerifyScript which fields are available. The postconditions describe what each variant returns.
+
+```ts
+type Payment = { kind: 'paid'; amount: bigint } | { kind: 'pending' };
+
+/**
+ * @ensures payment.kind !== 'paid' || result === payment.amount
+ * @ensures payment.kind !== 'pending' || result === 0n
+ */
+export function received(payment: Payment): bigint {
+  return payment.kind === 'paid' ? payment.amount : 0n;
+}
+```
+
 ## Unions of scalar types
 
 A parameter, result, local or record field can have one of several scalar types, as in `string | number`. Literals, `null` and `undefined` can be part of the union:
