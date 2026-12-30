@@ -284,14 +284,16 @@ export interface Ordered {
 }
 
 /**
- * Formulas that only compare, choose, negate and classify float64 values, with an integer for each value: its place in
+ * Compare, choose, negate and classify float64 values, optionally abstracting arithmetic by fresh
+ * functions for a proof-only attempt. Represent each value by an integer, its place in
  * their order. A place outside the range is NaN too. That only adds models with several NaN, so `unsat` is a proof.
  */
-export function ordered(ctx: Context, formulas: Bool[]): Ordered | undefined {
+export function ordered(ctx: Context, formulas: Bool[], abstractArithmetic = false): Ordered | undefined {
   class Calculates extends Error {}
   const terms = new Map<number, Z3Expr>();
   const places: Ordered['places'] = [];
   const int = ctx.Int.sort();
+  const functions = new Map<Op, ReturnType<typeof ctx.Function.fresh>>();
   let found = false;
 
   const isNumber = (a: Arith) => a.ge(-top - 1n).and(a.le(top));
@@ -345,6 +347,21 @@ export function ordered(ctx: Context, formulas: Bool[]): Ordered | undefined {
         case Op.Z3_OP_SELECT:
           if (t.numArgs() !== 2 || !ctx.isInt(t.arg(1))) throw new Calculates();
           return (array(t.arg(0)) as SMTArray).select(visit(t.arg(1)) as Arith);
+        case Op.Z3_OP_FPA_ADD:
+        case Op.Z3_OP_FPA_SUB:
+        case Op.Z3_OP_FPA_MUL:
+        case Op.Z3_OP_FPA_DIV:
+        case Op.Z3_OP_FPA_SQRT: {
+          // For a fixed rounding mode each operation is a function of its operand places, including
+          // distinct places for the two zeros. The actual operation is one possible interpretation.
+          if (!abstractArithmetic || !nearest(t) || t.sort.sbits() !== 53) throw new Calculates();
+          let operation = functions.get(kind);
+          if (!operation) {
+            operation = kind === Op.Z3_OP_FPA_SQRT ? ctx.Function.fresh(int, int) : ctx.Function.fresh(int, int, int);
+            functions.set(kind, operation);
+          }
+          return operation.call(...(kind === Op.Z3_OP_FPA_SQRT ? [place(1)] : [place(1), place(2)]));
+        }
         case Op.Z3_OP_FPA_NEG:
           return ctx.If(isNumber(place(0)), mirror(place(0)), place(0));
         case Op.Z3_OP_FPA_ABS:
@@ -380,7 +397,7 @@ export function ordered(ctx: Context, formulas: Bool[]): Ordered | undefined {
 
   try {
     const translated = formulas.map((formula) => visit(formula) as Bool);
-    return found ? { formulas: translated, places } : undefined;
+    return found && (!abstractArithmetic || functions.size > 0) ? { formulas: translated, places } : undefined;
   } catch (error) {
     if (error instanceof Calculates || error instanceof TooLarge) return;
     throw error;
