@@ -25,7 +25,7 @@ To append with `target.push(value)` or `target[target.length] = value`, prove `t
 | Filling a preallocated array                                                       | Partial     | Follow `const out = Array(n)` immediately with a `for` loop. Write each position in order, read only initialized positions, and prove the loop fills all `n` positions. |
 | Building a local array with `push`                                                 | Partial     | Usually needs [loop invariants](../vts/collections.md#build-an-array-with-push).                                                                                        |
 | Arrays of objects                                                                  | Partial     | [Reads, searches and copies](#arrays-of-objects). Changes to an element are rejected.                                                                                   |
-| Arrays with a fixed length                                                         | Partial     | [Parameters and results](#arrays-with-a-fixed-length) of functions, such as `readonly [number, number]`, with scalar elements.                                          |
+| Arrays with a fixed length                                                         | Partial     | [Parameters, results, fields and elements](#arrays-with-a-fixed-length) such as `readonly [number, number]`, with scalar elements.                                          |
 | Changing an array parameter                                                        | Partial     | TypeScript and JSDoc functions can update scalar elements and append with a capacity proof.                                                                             |
 | `sort`, `concat` and others                                                        | Unsupported | Use spread instead of `concat`. `toSorted` and `at` work on [arrays of objects](../vts/collections.md#read-an-array-of-records) only.                                   |
 | Lookup tables in constants                                                         | Partial     | [`Set`, `Map`, objects and arrays of literals](#lookup-tables) in a top-level `const`.                                                                                  |
@@ -204,6 +204,8 @@ export function escapeChar(char: string): string {
 - `SIZES[name] ?? 0` gives a function for an inherited name such as `'toString'`, and `name in SIZES` is true for it. For an unknown string, ask `Object.hasOwn(SIZES, name)` first, require it with `@requires`, or use a `Map`. A number as a key needs none of this.
 - `has`, `get` and `includes` find `NaN` and treat `0` and `-0` as equal. If a key occurs twice, the last one counts.
 - Object keys may be computed from a safe integer literal or a `const` initialized to one, including a constant imported from the project, as in `{ [ZIP]: 16 }`.
+- An object can copy earlier constant objects of its file, as in `Object.freeze({ ...BASE, digits: 2 })`. The last field with a name counts.
+- `T.name` can be the [default of a parameter](functions.md#parameter-defaults), also in a pattern such as `{ digits = T.digits }`.
 - In JavaScript, an object that is read with a string needs a type, such as `/** @type {Record<string, number>} */`.
 
 An object with defaults can stand in for an options parameter that is missing:
@@ -227,11 +229,11 @@ export function separatorOf(options?: { separator?: string; digits?: number }): 
 
 - Keys and values are literals or other [constant expressions](files.md#imports-and-exports), and there are at most 128 entries. Every read becomes a comparison with each entry, so a large table takes the solver longer.
 - All keys of a table need one type, and so do all values. Only an object whose fields are read by name, as in `T.small`, can mix them.
-- Rejected in a table: a spread, any other computed name, a getter, a method, `__proto__`, a table built from another array, as in `new Set(OTHER)`, and `null`, `undefined` or a unary `+` as entries.
+- Rejected in a table: a spread in an array, a `Set` or a `Map`, a spread of anything but an earlier table of the file, any other computed name, a getter, a method, `__proto__`, a table built from another array, as in `new Set(OTHER)`, and `null`, `undefined` or a unary `+` as entries.
 - Code that can change the table or pass it on, such as `T.add(3)`, `T.a = 5`, `const alias = T` or `use(T)`, makes the contents unknown, and the error names that line. So does an `export`.
 - `Object.freeze({ small: 1 })` and `Object.freeze([2, 3])` allow all of this. They do not protect a `Set` or a `Map`, so do not export those.
 - Writing to a value, as in `T[k][m] = v`, is always rejected, because `T['__proto__']` is the prototype of every object.
-- With `--isolated`, tables work in functions and class methods if every entry is a literal. A function cannot read a table with `$` or an escape such as `\n` in its text. Methods of a class in a TypeScript file cannot read a table.
+- With `--isolated`, tables work in functions and class methods if every entry is a literal and there is no spread. A function cannot read a table with `$` or an escape such as `\n` in its text. Methods of a class in a TypeScript file cannot read a table.
 - Another package cannot use a contract that reads a table.
 
 ## Arrays with a fixed length
@@ -255,13 +257,15 @@ export function flip(range: Range): Range {
 
 - Each element has its own type: a number, a bigint, a boolean, a string, a [literal union](values.md#literal-types) or a [union of them](values.md#unions-of-scalar-types), also with `null` and `undefined`.
 - Supported are a read by a literal index, `const [min, max] = range`, `range.length`, `range?.length`, `const other = range`, a call that takes the same type, and `return` of a parameter, of a call or of a new array such as `[a, b]`.
+- Such an array can also be a field of an object, as in `match.range[1]`, or an element of another array, as in `ranges[0][1]`, `ranges.some(([min, max]) => min > max)` and `for (const [min, max] of ranges)`.
 - `const pair: [number, number] = [a, b]` is an [array of numbers](../vts/collections.md#check-array-callbacks). It can be passed and returned as an array with a fixed length if the function does not change it.
 
 **Limits.**
 
 - Read the elements by a literal index. Other uses of such a parameter or result are rejected, such as `range[i]`, `[...range]`, `range.map(f)`, `for...of`, `===`, and a call that takes a `readonly number[]`.
-- Rejected types: optional elements or a rest element, elements that are objects, arrays or dates, and such an array in a field of an object or as an element of another array.
-- Not supported: a pattern as a parameter, class methods, results of functions checked with `--isolated`, functions with `@trusted` or of a package, and [runtime checks](../jsdoc.md#check-calls-at-run-time).
+- Rejected types: optional elements or a rest element, and elements that are objects, arrays or dates.
+- A function that changes its object or array parameter cannot use an array with a fixed length in it.
+- Not supported: a pattern as a parameter, class methods, such an array as the whole result of a function checked with `--isolated`, functions with `@trusted` or of a package, and [runtime checks](../jsdoc.md#check-calls-at-run-time).
 
 ## Typed arrays
 

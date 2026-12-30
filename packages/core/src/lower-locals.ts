@@ -30,7 +30,7 @@ import {
 } from './lower-await.js';
 import { newCollection } from './lower-collections.js';
 import { newDate } from './lower-dates.js';
-import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
+import { fieldPath, guardOf, input, objectPath, presence, setField } from './lower-objects.js';
 import { genericPattern, heldRecord } from './generic-fields.js';
 import { matchLocal } from './lower-matches.js';
 import { bindRecord, changedRecord, elementAssign, ofRecord, recordLocal } from './lower-records.js';
@@ -108,6 +108,35 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (kept) return kept;
     const parts = !ghost && splitPattern(lowering, d, scope);
     if (parts) return parts;
+    if (!ghost && !note && flags === ts.NodeFlags.Const && ts.isArrayBindingPattern(d.name) && d.initializer) {
+      const call = unwrap(d.initializer);
+      const result = ts.isCallExpression(call) && lowering.signatureOf(call.expression)?.fn;
+      if (result && result.arrayResult && !result.missing && !result.rows) {
+        const before: Stmt[] = [];
+        const array = arrayValue(
+          lowering,
+          call,
+          scope,
+          executable,
+          undefined,
+          false,
+          chained(lowering, scope, before),
+        )!;
+        const name = lowering.freshCallbackBinding();
+        before.push({ kind: 'const', name, expr: array.expr, loc: location(call) });
+        for (const [i, item] of d.name.elements.entries()) {
+          if (ts.isOmittedExpression(item)) continue;
+          if (item.initializer || item.dotDotDotToken || !ts.isIdentifier(item.name))
+            return fail(item, 'A pattern for an array result needs plain names without defaults or rest');
+          const local = lowering.introduce(item.name, scope, true);
+          scope.set(local, elementSort(array.sort));
+          const loc = location(item);
+          const index: Expr = { kind: 'literal', value: i, loc };
+          before.push({ kind: 'const', name: local, loc, calls: true, expr: { kind: 'index', name, index, loc } });
+        }
+        return before;
+      }
+    }
     const fields = !ghost && (genericPattern(lowering, d, scope) ?? defaultsPattern(lowering, d, scope));
     if (fields) return fields;
     const all = !ghost && d.initializer && promiseAll(lowering, d.initializer);
@@ -351,7 +380,12 @@ export function assign(
       pairs?.every(({ target }) => {
         const decl = localDeclaration(target, checker);
         return (
-          decl && ts.isVariableDeclaration(decl) && !decl.initializer && lowering.unset.has(lowering.nameOf(target))
+          decl &&
+          ts.isVariableDeclaration(decl) &&
+          ((ts.isArrayLiteralExpression(left) &&
+            ts.isVariableDeclarationList(decl.parent) &&
+            !!(decl.parent.flags & ts.NodeFlags.Let)) ||
+            (!decl.initializer && lowering.unset.has(lowering.nameOf(target))))
         );
       })
     ) {
@@ -401,6 +435,21 @@ export function assign(
     !target && assignment && (moveLocal(lowering, assignment, scope) ?? elementAssign(lowering, assignment, scope));
   if (stored) return stored;
   if (ofRecord(lowering, left)) changedRecord(left, checker);
+  const compound = compoundOperator(assignment ? assignment.operatorToken.kind : step!.operator);
+  const set = setField(lowering, left, scope, (sort, read) => {
+    if (saved) return convert(saved, sort, left);
+    if (assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+      return lowering.expected(assignment.right, scope, executable, sort);
+    if (!assignment || !compound) return fail(update, `Write ${left.getText()} = ... with the new value`);
+    const { right } = assignment;
+    const value = lowering.expression(right, scope, executable);
+    return convert(
+      scalarBinary(update!, loc, compound, left, read(), right, value, float64, mixed, fail),
+      sort,
+      update,
+    );
+  });
+  if (set) return [set];
   if (ts.isElementAccessExpression(left)) {
     const receiver = left.expression;
     const name = ts.isIdentifier(receiver) ? lowering.irName(receiver) : '';
@@ -497,7 +546,6 @@ export function assign(
     expr = convert(value, sort, assignment.right);
   } else {
     // Exactly the lowering of `x = x op e`, so every obligation of the long form applies.
-    const op = compoundOperator(assignment ? assignment.operatorToken.kind : step!.operator)!;
     const one: Typed =
       sortParts(sort).base === 'bigint'
         ? { sort: 'bigint', expr: { loc, kind: 'literal', value: 1n } }
@@ -509,7 +557,7 @@ export function assign(
     value = scalarBinary(
       update!,
       loc,
-      op,
+      compound!,
       left,
       lowering.expression(left, scope, executable),
       right,

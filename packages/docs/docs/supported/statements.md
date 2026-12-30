@@ -23,7 +23,7 @@ This page lists which conditions, loops, locals, `switch` statements, operators 
 | `var`                               | Partial     | Where it behaves [like `let`, or like a constant](#variables-declared-with-var) at the top level. Not in `.vts` files.                                                                                                              |
 | Module-level `let`                  | Unsupported | A function cannot use one, except for [arrow functions](functions.md#let-arrows). Module-level constants work in the default mode.                                                                                                  |
 | `console.log` and similar calls     | Supported   | As a statement, with [scalar arguments](#console-output).                                                                                                                                                                           |
-| `**`                                | Partial     | On [integer constants](#powers-of-constants), as in `10 ** 8`, and `x ** 2`.                                                                                                                                                        |
+| `**`                                | Partial     | On [integer constants](#powers-of-constants), as in `10 ** 8`, and as `2 ** x` or `x ** 2`.                                                                                                                                         |
 | `%` on fractions                    | Partial     | [`x % 1` and `Math.round(x) % 60`](../numbers.md#integer-division), with a safe rounded value. `%` works on `int` and `bigint`.                                                                                                     |
 | Bitwise operators                   | Partial     | [On numbers](../numbers.md#32-bit-operators). On `bigint`, only [`<<` and `>>` by a literal](../numbers.md#bigint-shifts-and-conversions).                                                                                          |
 
@@ -47,6 +47,7 @@ export function limit(n: number): number {
 - The right operand and its checks count only where it runs. `n && 10n / n` never divides by zero.
 - The name of an array, `Map` or `Set` is true as a condition and equals neither `null` nor `undefined`, because its type says that it is there. So guards for callers without types are accepted, such as `xs == null ? 0 : xs.length` and `if (xs && xs.length)`. `xs && xs.length` has the value `xs.length`, also in a local without a declared type.
 - The name of a record, such as a parameter, works as a condition if no string, number or `false` fits its type. It is always true, unless the record [can be missing](../vts/records.md#pass-a-record-that-can-be-missing). So `p && p.x` has the value `p.x` for a record that is always there, and `p == null` is false.
+- A test whether a built-in method exists is true, as in `if (xs.indexOf)`, `!Array.isArray` and `typeof s.trim === 'function'`. The method has to belong to an array, a string, a number or a global object such as `Math`, and the [`lib`](../tsconfig.md) of the project has to declare it as part of ECMAScript. The proof assumes a runtime with every method of that version.
 
 **Limits.**
 
@@ -264,7 +265,8 @@ export function latest(): number {
 **Limits.**
 
 - In the initializer of a constant, the operands must come from its own file.
-- JavaScript lets an engine approximate other powers. `10 ** -2`, `x ** 3` with a variable and `2n ** 3n` are rejected, and so is a function that uses a constant such as `const cent = Math.pow(10, -2)`. Write `0.01` or `x * x` instead.
+- JavaScript lets an engine approximate other powers. `10 ** -2`, `x ** 3` and `10 ** x` with a variable, and `2n ** 3n` are rejected, and so is a function that uses a constant such as `const cent = Math.pow(10, -2)`. Write `0.01` or `x * x` instead.
+- In a function, `2 ** x` is exact for a whole `x` from 0 to 1,023, and has [bounds for any other `x`](../numbers.md#supported-operations). `--safe-integer` rejects it.
 - In a function, `x ** 2` is a number from 0 to `Infinity`, or NaN for NaN. [Its exact value is unknown](../numbers.md#supported-operations).
 - In a function, `Math.pow` with other operands has a contract, which does not give the exact value.
 

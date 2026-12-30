@@ -279,7 +279,7 @@ test.each<[string, string, RegExp]>([
   ],
   ['a spread', `const B = [1];\nconst T = new Set([...B, 2]);\n${inSet}`, /List the elements/],
   ['another array', `const B = [1, 2];\nconst T = new Set(B);\n${inSet}`, /List the elements/],
-  ['a computed name', `const K = 'c';\n${O.replace('b:', '[K]:')}${field}`, /without a spread, a computed name/],
+  ['a computed name', `const K = 'c';\n${O.replace('b:', '[K]:')}${field}`, /without a computed name/],
   ['a getter', O.replace('a: 1', 'get a() { return 7; }') + field, /a method or __proto__/],
   ['__proto__', `const T: any = { __proto__: { a: 1 } };\n${field}`, /unknown here/],
   ['a call', `declare function g(): number;\nconst T = new Set([g(), 2]);\n${inSet}`, /The value g\(\) is unknown/],
@@ -304,6 +304,69 @@ test.each<[string, string, RegExp]>([
   const report = await check(text);
   expect(report.verified).not.toContain('f');
   expect(report.messages.join('\n')).toMatch(message);
+});
+
+const spreads = `const A = { x: 1, s: 'a', on: true };
+const B = { x: 2 };
+const LAST = Object.freeze({ ...A, ...B });
+const FIRST = Object.freeze({ ...B, ...A, y: 9 });
+const OVER = { ...B, x: 5, z: 7 };
+const TWICE = { ...LAST, z: 8 };
+`;
+test('a constant object can copy the fields of earlier ones, and the last field with a name counts', async () => {
+  const reads = ['LAST.x', 'LAST.s', 'FIRST.x', 'FIRST.y', 'OVER.x', 'OVER.z', 'TWICE.x', 'TWICE.on'];
+  const values = new Function(`${spreads}return [${reads.join()}];`)() as (string | number | boolean)[];
+  const fn = (read: string, value: unknown, i: number) =>
+    `/** @ensures result === ${JSON.stringify(value)} */\nexport function f${i}(): ${typeof value} { return ${read}; }\n`;
+  const right = await check(spreads + reads.map((read, i) => fn(read, values[i], i)).join(''));
+  expect(right).toEqual({ verified: reads.map((_, i) => 'f' + i), messages: [] });
+  const wrong = (value: string | number | boolean) =>
+    typeof value === 'number' ? value + 1 : typeof value === 'string' ? value + 'b' : !value;
+  const report = await check(spreads + reads.map((read, i) => fn(read, wrong(values[i]!), i)).join(''));
+  expect(report).toEqual({ verified: [], messages: reads.map(() => 'Postcondition failed') });
+});
+
+test('a field of a constant object can be the default of a parameter', async () => {
+  const code = (value: number) => `${spreads}
+/** @ensures Object.is(result, x) */
+export function pattern({ x = LAST.x }: { x?: number }): number { return x; }
+/** @ensures Object.is(result, x) */
+export function plain(x: number = TWICE.x): number { return x; }
+/** @ensures result === ${value} */
+export function f(): number { return pattern({}); }
+/** @ensures result === ${value} */
+export function g(): number { return plain(); }
+/** @ensures result === ${value + 5} */
+export function h(): number { return plain(7); }
+`;
+  expect((await check(code(2))).verified.toSorted()).toEqual(['f', 'g', 'h', 'pattern', 'plain']);
+  const wrong = await check(code(1));
+  expect(wrong.verified.toSorted()).toEqual(['pattern', 'plain']);
+  expect(wrong.messages).toEqual(Array(3).fill('Postcondition failed'));
+});
+
+test.each([
+  ['a spread of an object that changes', 'const A = { a: 1 };\nconst T = Object.freeze({ ...A });', 'A.a = 2;'],
+  ['a spread of a call', 'const g = () => ({ a: 1 });\nconst T = Object.freeze({ ...g() });', ''],
+  [
+    'a spread of an object with a getter',
+    'const A = { get a() { return 1; } };\nconst T = Object.freeze({ ...A });',
+    '',
+  ],
+  ['a spread of a later object', 'const T: { a: number } = Object.freeze({ ...A });\nconst A = { a: 1 };', ''],
+  ['a spread into an object that changes', 'const A = { a: 1 };\nconst T = { ...A };', 'T.a = 2;'],
+])('rejects %s, also as a default', async (_, code, change) => {
+  const { verified, messages } = await check(`${code}
+export function change(): void { ${change} }
+/** @ensures result === 1 */
+export function f(): number { return T.a; }
+/** @ensures Object.is(result, a) */
+export function g(a: number = T.a): number { return a; }
+/** @ensures Object.is(result, a) */
+export function h({ a = T.a }: { a?: number }): number { return a; }
+`);
+  for (const name of ['f', 'g', 'h']) expect(verified).not.toContain(name);
+  expect(messages.join('\n')).not.toContain('Postcondition failed');
 });
 
 const defaults = "const DEFAULTS = { emptyValue: '-', digits: 3 };\n";

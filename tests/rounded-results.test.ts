@@ -1,0 +1,186 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-rounded-'));
+afterAll(() => rmSync(directory, { force: true, recursive: true }));
+
+const cross = '(p.x - v[k - 1].x) * (v[k].y - v[k - 1].y) + (p.y - v[k - 1].y) * (v[k - 1].x - v[k].x)';
+
+// Each proof follows from the order of the operands and the results, without the bits of the rounded operations. The
+// second claim is false for an input that rounding, an underflow or an infinity makes easy to miss.
+const cases: [name: string, source: string, wrong: [from: string, to: string], message?: string][] = [
+  [
+    'a quotient with a default is no NaN',
+    `/**
+ * @ensures !Number.isNaN(result)
+ */
+export function ratio(a: number, b: number): number {
+  return a / b || 0;
+}`,
+    ['!Number.isNaN(result)', 'Number.isFinite(result)'],
+  ],
+  [
+    'a number divided by itself is 1',
+    `/**
+ * @requires 1 <= now && now <= 1000
+ * @ensures implies(last === 0, result === 1)
+ */
+export function frames(last: number, now: number): number {
+  return now / (last || now);
+}`,
+    ['1 <= now', '0 <= now'],
+  ],
+  [
+    'a part of a whole is at most 1',
+    `/**
+ * @requires 0 <= part && part <= whole && 1 <= whole && whole <= 1000000
+ * @ensures 0 <= result && result <= 1
+ */
+export function share(part: number, whole: number): number {
+  return part / whole;
+}`,
+    ['result <= 1', 'result < 1'],
+  ],
+  [
+    'a quotient of integers is at most 1',
+    `import type { int } from '@verifyscript/core';
+/**
+ * @requires 0 <= part && part <= whole && 1 <= whole && whole <= 1000000
+ * @ensures 0 <= result && result <= 1
+ */
+export function share(part: int, whole: int): number {
+  return part / whole;
+}`,
+    ['result <= 1', 'result < 1'],
+  ],
+  [
+    'a weighted average keeps the sign',
+    `/**
+ * @requires 0 <= a && a <= 1000 && 0 <= b && b <= 1000 && 0 <= t && t <= 1
+ * @ensures result >= 0
+ */
+export function mix(a: number, b: number, t: number): number {
+  return t * Math.min(a, b) + (1 - t) * Math.max(a, b);
+}`,
+    ['result >= 0', 'result > 0'],
+  ],
+  [
+    'a fraction of a length is at most the length',
+    `/**
+ * @requires 0 <= last && last <= 1000 && 0 <= p && p <= 1
+ * @ensures 0 <= result && result <= last
+ */
+export function position(last: number, p: number): number {
+  return last * p;
+}`,
+    ['result <= last', '(result > 0 || last * p === 0 && (last === 0 || p === 0))'],
+  ],
+  [
+    'a quotient keeps the sign',
+    `/**
+ * @requires 0 <= distance && 0 < time && time <= 1
+ * @ensures result >= 0
+ */
+export function speed(distance: number, time: number): number {
+  return distance / time;
+}`,
+    ['0 < time', '0 <= time'],
+  ],
+  [
+    'the operands of a polynomial give its range',
+    `/**
+ * @requires 0 <= t && t <= 1
+ * @ensures result > 0
+ */
+export function density(t: number): number {
+  return Math.exp(((0.17 * t - 0.82) * t + 1.48) * t - 1.13);
+}`,
+    ['result > 0', 'result > 1'],
+  ],
+];
+test.each(cases)('%s', async (name, source, [from, to]) => {
+  const file = join(directory, `${cases.findIndex(([known]) => known === name)}.ts`);
+  writeFileSync(file, source);
+  expect(await verify([file])).toMatchObject({ verified: [expect.any(String)], diagnostics: [] });
+  expect(source).toContain(from);
+  writeFileSync(file, source.replace(from, to));
+  const { verified, diagnostics } = await verify([file]);
+  expect(verified).toEqual([]);
+  expect(diagnostics).toMatchObject([{ message: 'Postcondition failed', counterexample: expect.any(Object) }]);
+});
+
+const inLoops: typeof cases = [
+  [
+    'the elements of arrays compare like two numbers',
+    `/**
+ * @param {readonly number[]} a
+ * @param {readonly number[]} b
+ * @returns {number}
+ * @requires a.length === 2 && b.length === 2
+ * @ensures (result < 0) === (a[0] < b[0])
+ */
+export function compareFirst(a, b) {
+  return a[0] - b[0];
+}`,
+    // Infinity - Infinity is NaN.
+    ['(result < 0) === (a[0] < b[0])', '(result <= 0) === (a[0] <= b[0])'],
+    'Postcondition failed',
+  ],
+  [
+    'a product of the elements of an array keeps its sign',
+    `/**
+ * @param {readonly number[]} xs
+ * @returns {number}
+ * @requires xs.every((v) => v > 0 && Number.isFinite(v))
+ * @ensures result >= 0
+ */
+export function product(xs) {
+  let total = 1;
+  /**
+   * @invariant 0 <= i && i <= xs.length
+   * @invariant total >= 0
+   * @decreases xs.length - i
+   */
+  for (let i = 0; i < xs.length; i++) {
+    total = total * xs[i];
+  }
+  return total;
+}`,
+    // The product can underflow.
+    ['total >= 0', 'total > 0'],
+    'Loop invariant not preserved',
+  ],
+  [
+    'a loop over the edges of a polygon keeps what it tests',
+    `/**
+ * @param {readonly {x: number, y: number}[]} v
+ * @param {{x: number, y: number}} p
+ * @returns {boolean}
+ * @ensures implies(result, forall(1, v.length, (k) => !(${cross} > 0)))
+ */
+export function insideAll(v, p) {
+  /**
+   * @invariant 1 <= i
+   * @invariant forall(1, i, (k) => implies(k < v.length, !(${cross} > 0)))
+   */
+  for (let i = 1; i < v.length; i++) {
+    if (${cross.replaceAll('k', 'i')} > 0) return false;
+  }
+  return true;
+}`,
+    ['return false', 'return true'],
+  ],
+];
+test.each(inLoops)('%s', async (_, source, [from, to], message) => {
+  const file = join(directory, 'loop.js');
+  writeFileSync(file, source);
+  expect(await verify([file], { isolated: true })).toMatchObject({ verified: [expect.any(String)], diagnostics: [] });
+  expect(source).toContain(from);
+  writeFileSync(file, source.replace(from, to));
+  const { verified, diagnostics } = await verify([file], { isolated: true });
+  expect(verified).toEqual([]);
+  expect(diagnostics[0]!.message).toMatch(message ?? /./);
+});

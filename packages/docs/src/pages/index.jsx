@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import Layout from '@theme/Layout';
 import CodeBlock from '@theme/CodeBlock';
@@ -19,7 +19,7 @@ export function amountDue(price, coupon, credit) {
 }`;
 
 const agentPrompt =
-  'Set up VerifyScript in this project and start verifying it. Follow https://verifyscript.org/docs/agent-setup and report any bugs you find.';
+  'Set up VerifyScript in this project and start verifying it. Follow https://verifyscript.org/docs/agent-setup';
 
 const install = `npm install --save-dev verifyscript
 npm pkg set scripts.verify="vsc check"`;
@@ -37,6 +37,24 @@ function Terminal({ label, command, children }) {
         {children}
       </code>
     </pre>
+  );
+}
+
+function CopyPrompt() {
+  const [label, setLabel] = useState('Copy prompt');
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(agentPrompt);
+      setLabel('Copied');
+    } catch {
+      setLabel('Select the prompt above to copy it');
+    }
+    setTimeout(() => setLabel('Copy prompt'), 2000);
+  }
+  return (
+    <button type="button" className="button button--primary button--lg" onClick={copy}>
+      <span aria-live="polite">{label}</span>
+    </button>
   );
 }
 
@@ -219,13 +237,7 @@ export default function Home() {
               <a href="https://github.com/anthropics/rattle">Anthropic’s Rattle</a>. It is designed to be adopted
               incrementally: start with one function and grow coverage over time.
             </p>
-            <p className={styles.label}>
-              Give this prompt to your <Link to="/docs/agent-setup">coding agent</Link>:
-            </p>
-            <CodeBlock language="text" className={styles.agentPrompt}>
-              {agentPrompt}
-            </CodeBlock>
-            <p className={styles.label}>Or add it to your project yourself:</p>
+            <p className={styles.label}>Add it to your project:</p>
             <CodeBlock language="bash" className={styles.install}>
               {install}
             </CodeBlock>
@@ -254,6 +266,21 @@ export default function Home() {
               {'\n0 verified, 1 diagnostics'}
             </Terminal>
           </div>
+        </section>
+
+        <section className={styles.agentSetup} aria-labelledby="agent-setup">
+          <h2 id="agent-setup">
+            Set up VerifyScript using your <Link to="/docs/agent-setup">coding agent</Link>
+          </h2>
+          <ul>
+            <li>Installs the VerifyScript CLI.</li>
+            <li>Adds an initial set of VerifyScript JSDoc contracts to your code.</li>
+            <li>Runs an initial verify.</li>
+          </ul>
+          <CodeBlock language="text" className={styles.agentPrompt}>
+            {agentPrompt}
+          </CodeBlock>
+          <CopyPrompt />
         </section>
 
         <section aria-labelledby="difference">

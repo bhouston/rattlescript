@@ -2,7 +2,7 @@ import { rowBody, rowReads } from './row-results.js';
 import { bucketBody, bucketShape, bucketReads } from './bucket-results.js';
 import { checkJsxResult, jsxFactory, returnedJsx } from './lower-jsx.js';
 import { isAssignment, withAssignments, withUpdates } from './lower-updates.js';
-import { checkArrayReads, namesInput, returnsInput } from './array-reads.js';
+import { checkArrayReads, methodTest, namesInput, returnsInput } from './array-reads.js';
 import type {
   Wider,
   CallbackContract,
@@ -94,7 +94,9 @@ import {
   type Overrider,
   overrides,
   readable,
+  typedLength,
   usedClasses,
+  webAttribute,
 } from './patches.js';
 import {
   either,
@@ -135,6 +137,7 @@ import {
   methodCall,
   objectRead,
   external,
+  globalRead,
   fieldPath,
   fieldValue,
   libraryInputs,
@@ -238,13 +241,20 @@ import {
   takesNever,
 } from './tagged-unions.js';
 import { fail, findJsx, literalResult, location, replacesNames, Unsupported } from './unsupported.js';
-import { addsToPrototype, oldClassUnsupported, unsupportedStyle } from './unsupported-styles.js';
+import {
+  addsToPrototype,
+  assignedFunctionUnsupported,
+  assignsFunction,
+  oldClassUnsupported,
+  unsupportedStyle,
+} from './unsupported-styles.js';
 import { tableOf } from './constant-tables.js';
 import {
   arrowBinding,
   checkModule,
   closed,
   constantPower,
+  exponentOfTwo,
   constant,
   declarations,
   functionBinding,
@@ -378,6 +388,7 @@ function unsupportedStatement(node: ts.Node, native: boolean) {
   }
   if (addsToPrototype(node)) return oldClassUnsupported;
   if (commonJs(node)) return commonJsUnsupported;
+  if (assignsFunction(node)) return assignedFunctionUnsupported;
   const kind = (): string => {
     if (ts.isFunctionDeclaration(node)) {
       if (node.asteriskToken) return 'a generator function. Checked functions return one value';
@@ -731,6 +742,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   // The variable can also hold null or undefined, and an assignment has the type of the value alone.
   if (updated) return isAssignment(node) ? narrowed(lowering, node, updated, mode) : updated;
   if (use.position) return recordCall(lowering, node as ts.CallExpression, scope, mode)!;
+  const methodThere = methodTest(node, checker);
+  if (methodThere !== undefined)
+    return { sort: 'boolean', expr: { kind: 'literal', value: methodThere, loc: location(node) } };
   const asked = optionalArray(lowering, node, scope, mode, use);
   if (asked) return asked;
   const own =
@@ -760,6 +774,12 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       sort: float64 && !mixed ? 'float64' : 'number',
       expr: { kind: 'literal', value: power, floating: float64 && !mixed, loc },
     };
+  const exponentOf2 = float64 && exponentOfTwo(node, checker, constants);
+  if (exponentOf2) {
+    const left: Expr = { kind: 'literal', value: 2, floating: true, loc };
+    const right = lowering.expected(exponentOf2, scope, mode, 'float64');
+    return { sort: 'float64', expr: { kind: 'binary', op: '**', left, right, loc } };
+  }
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AsteriskAsteriskToken) {
     const base = float64 && lowering.expression(node.left, scope, mode);
     const exponent = float64 && lowering.expression(node.right, scope, mode).expr;
@@ -1043,6 +1063,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       fail(node, `Number.${node.name.text} is unsupported in this mode. Try --float64`);
     if (!sort && ts.isIdentifier(node.expression)) missingBinding(lowering, node.expression);
     refuseOpaque(node, sort);
+    const global = !sort && globalRead(lowering, node, mode);
+    if (global) return global;
     const owner = !sort && resolveSymbol(node.expression, checker)?.valueDeclaration;
     if (owner && ts.isClassDeclaration(owner))
       fail(node, `${node.getText()} is a static member of a class, whose value is unknown here`);
@@ -2351,7 +2373,7 @@ export function lower(
   libs: Libraries = new Map(),
   float64 = false,
   // 'arrays' is the float64 mode of a projection. Array indices and lengths are integers,
-  // so a top-level function with a readonly array needs mixed mode. Projected
+  // so a top-level function with a readonly array or a library object needs mixed mode. Projected
   // methods, whose names contain $, keep float64 mode.
   // With 'results', a function that returns an object with an array needs it too.
   forceMixed: boolean | 'arrays' | 'results' = false,
@@ -2640,8 +2662,7 @@ export function lower(
           );
     if (use.node !== node) names.set(use.node as ts.PropertyAccessExpression, name);
   }
-  // Isolated functions keep objects that they only read.
-  const writes = projected ? undefined : new ObjectWrites(sources, checker, names);
+  const writes = new ObjectWrites(sources, checker, names);
   // With `contractsOnly`, the functions with a contract and all that they name, directly or not. The others are code that
   // this check does not read, like one that it cannot, so no proof can depend on them.
   const wanted = new Set<string>();
@@ -2872,6 +2893,16 @@ export function lower(
             (!!written && !!arrayUnion(written, checker.getTypeFromTypeNode(written), checker, float64Policy))
           );
         };
+        // A pack describes its own type and the standard library's, not one of
+        // the same name that the project declares, even in a `.d.ts` file.
+        const libraryOf = (type: ts.TypeNode | undefined) =>
+          type &&
+          ts.isTypeReferenceNode(type) &&
+          ts.isIdentifier(type.typeName) &&
+          !type.typeArguments &&
+          !checker.getSymbolAtLocation(type.typeName)?.declarations?.some((d) => foreign(d, libs))
+            ? libs.get(type.typeName.text)
+            : undefined;
         const identity =
           !external && !trusted && !proofOnly(node) && !isAsync(node) && !uncallable
             ? identityMaps(node, checker)
@@ -2894,11 +2925,14 @@ export function lower(
                       (forceMixed === 'results' && type?.kind === ts.SyntaxKind.StringKeyword) ||
                       array(type, 'parameter') ||
                       numericRows(type) ||
+                      // The fields and calls of a pack can have integers.
+                      !!libraryOf(type) ||
                       readsFieldArray(p, type, checker) ||
                       ((present !== type || checker.isOptionalParameter(p)) && collectionParameter(present, checker))
                     );
                   }) ||
                     array(resultType(node, checker)) ||
+                    !!pairShape(presentType(resultType(node, checker), checker), checker, float64Policy) ||
                     (forceMixed === 'results' && (givesArrays(node, checker) || givesNamedObject(node, checker)))))
               : forceMixed,
         );
@@ -3046,17 +3080,7 @@ export function lower(
           const dated = hasDate(given);
           if (dated && external)
             fail(param, 'it takes a Date, and its declaration does not show that it leaves the Date unchanged');
-          // A pack describes its own type and the standard library's, not one of
-          // the same name that the project declares, even in a `.d.ts` file.
-          const library =
-            type &&
-            ts.isTypeReferenceNode(type) &&
-            ts.isIdentifier(type.typeName) &&
-            !type.typeArguments &&
-            !dated &&
-            !checker.getSymbolAtLocation(type.typeName)?.declarations?.some((d) => foreign(d, libs))
-              ? libs.get(type.typeName.text)
-              : undefined;
+          const library = dated ? undefined : libraryOf(type);
           if (float64 && !numericPolicy.mixed && library)
             fail(param, 'Library object parameters are unsupported in float64 mode');
           if (library && isAsync(node))
@@ -3301,7 +3325,19 @@ export function lower(
           );
         // Fields without an identity are enough for an object that no other name leads to. See `recordResult`.
         const newFields = returnsLiterals(node);
-        const identified = plain && inline && ts.isTypeLiteralNode(inline) && !(newFields && readonlyResult(inline));
+        const identified =
+          plain &&
+          inline &&
+          ts.isTypeLiteralNode(inline) &&
+          !(
+            newFields &&
+            readonlyResult(inline) &&
+            result
+              .getProperties()
+              .every(
+                (field) => !(checker.getNonNullableType(checker.getTypeOfSymbol(field)).flags & ts.TypeFlags.Object),
+              )
+          );
         const freshFields =
           node.flags & ts.NodeFlags.JavaScriptFile &&
           !trusted &&
@@ -3371,7 +3407,7 @@ export function lower(
                   : scalarSort(result, node, written, checker, numericPolicy, !external && !proofOnly(node));
         const fresh = !external && freshTag(node);
         if (fresh && !hasDate(result)) fail(fresh, '@fresh is supported only for a function that returns a Date');
-        const changing = !trusted && !uncallable && writes?.signature(node, name, numericPolicy);
+        const changing = !trusted && !uncallable && writes.signature(node, name, numericPolicy);
         if (changing && identity?.maps.size)
           fail(node, 'Object map parameters require a function that does not change its arguments');
         signatures.set(name, {
@@ -3473,7 +3509,7 @@ export function lower(
       // Another file can import the refinement and give it a second name.
       sources.filter(isNative).forEach(checkUse);
     });
-  for (const body of writes?.bodies ?? []) signatures.set(body.fn.name, body);
+  for (const body of writes.bodies) signatures.set(body.fn.name, body);
   const environment = { signatures, checker, libs, constants, functions: names, predicates, projected };
   const wider = new Map<Fn, () => Wider | undefined>();
   for (const entry of signatures.values()) {
@@ -3610,19 +3646,38 @@ export function lower(
       ts.isObjectLiteralExpression(unwrap(declared.initializer))
     );
   };
-  // Ordinary assignment cannot replace the inherited, getter-only length of
-  // a typed array. A deletion or a reflective definition can, even via an alias.
-  const onlyAssignsLength = [...written.values()].every(
-    (writes) =>
-      !(writes instanceof Unsupported) &&
-      (writes.foreign.get('length') ?? []).every(
-        ({ parent }) =>
-          (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
-          ts.isBinaryExpression(parent.parent) &&
-          parent.parent.left === parent &&
-          parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken,
-      ),
-  );
+  // Ordinary assignment cannot replace an accessor of a prototype, such as the length of a typed array or the
+  // lineWidth of a canvas context. A deletion or a reflective definition can, even via an alias.
+  const onlyAssigns = (name: string) =>
+    [...written.values()].every(
+      (writes) =>
+        !(writes instanceof Unsupported) &&
+        (writes.foreign.get(name) ?? []).every(
+          ({ parent }) =>
+            (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
+            ts.isBinaryExpression(parent.parent) &&
+            parent.parent.left === parent &&
+            parent.parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+            parent.parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment,
+        ),
+    );
+  // A write to a field still counts if a contract takes the field as fixed or states a fact about what a read gives.
+  const settable = (name: string) => {
+    const all = [...libs.values()];
+    const found = all.flatMap((lib) => lib.accessors.get(name) ?? []);
+    return (
+      found.length > 0 &&
+      found.every(
+        ({ get, set }) =>
+          set && (!get || (!get.ensures.length && ['float64', 'string', 'boolean'].includes(get.sort as string))),
+      ) &&
+      !all.some((lib) => lib.fields.has(name) || lib.objects.has(name))
+    );
+  };
+  const isKept = (d: ts.Declaration) => {
+    const name = ts.getNameOfDeclaration(d)?.getText() ?? '';
+    return (typedLength(d) || (webAttribute(d) && settable(name))) && onlyAssigns(name);
+  };
   const foreignNames = new Set(
     [...written.values()].flatMap((writes) =>
       writes instanceof Unsupported
@@ -3779,7 +3834,7 @@ export function lower(
       const parts = readParts(declaration);
       const find = (names?: ReadonlySet<string>) => {
         for (const part of parts) {
-          const found = builtinUse(part, checker, constants, names, onlyAssignsLength);
+          const found = builtinUse(part, checker, constants, names, isKept);
           if (found) return found;
         }
         return;
