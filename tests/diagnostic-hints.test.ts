@@ -17,7 +17,7 @@ const fn = (param: string, ret: string, ensures: string, body: string) =>
 
 test.each([
   [
-    fn('number[]', 'number', 'result >= 0', 'x.push(1); return 0;'),
+    fn('number[]', 'number', 'result >= 0', 'x.pop(); return 0;'),
     'Array parameter x is changed here, but a checked function can only read it. Build a new array with map or push instead',
   ],
   [
