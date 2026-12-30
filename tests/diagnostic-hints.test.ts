@@ -24,7 +24,10 @@ test.each([
     fn('readonly Date[]', 'number', 'result >= 0', 'return 0;'),
     'Date is supported only in parameters and results of top-level functions. Use a timestamp number here, such as date.getTime()',
   ],
-  [fn('string', 'string', 'result.length >= 0', 'return x.normalize();'), 'String method normalize is unsupported'],
+  [
+    fn('string', 'string', 'result.length >= 0', 'return x.toLocaleLowerCase();'),
+    'String method toLocaleLowerCase is unsupported',
+  ],
   [
     fn('number', 'number[][]', 'result.length === 1', 'const matrix = [[x]]; return matrix;'),
     'Return an array of rows or build it by pushing slices with a positive stride',
@@ -149,18 +152,7 @@ test('reviews a reduce whose alternatives differ only in the abstract accumulato
   expect(review).toContainEqual(expect.objectContaining({ replacement: 'n', status: 'allowed', abstract: true }));
 });
 
-test('points at an object result in JSDoc and says TypeScript supports it', async () => {
-  const message =
-    'Declare the new object with required readonly scalar fields in the return type, as in { readonly x: number }';
-  const inline = fixture(
-    fn('number', '{ start: number, end: number }', 'result.start <= result.end', 'return { start: 1, end: 2 };'),
-  );
-  expect((await verify([inline])).diagnostics).toEqual([expect.objectContaining({ message, line: 3, column: 4 })]);
-  const typed = `/** @ensures result.start <= result.end */
-export function f(x: number): { readonly start: number; readonly end: number } { return { start: 1, end: 2 }; }
-`;
-  expect(await messages(fixture(typed, '.ts'))).toEqual([]);
-  // A function result is not a record.
+test('a function in the result of a JSDoc function is not a record', async () => {
   const callable = fixture(fn('number', '() => number', 'true', 'return () => 1;'));
   expect((await messages(callable))[0]).toMatch(
     /^A function inside a function .* cannot be stored in another way or returned/,

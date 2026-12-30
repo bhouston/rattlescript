@@ -48,7 +48,7 @@ In float64 and mixed mode, VerifyScript checks these additional calls in executa
 | ------------------------------- | ----------------------- | --------------------------------------------------------------------------------------- |
 | `random()`                      | No arguments            | At least 0 and below 1. Each call gives an unrelated value.                             |
 | `sqrt(x)`                       | `x >= 0`                | The correctly rounded square root                                                       |
-| `pow(x, y)`                     | Non-NaN `x`, finite `y` | See [below](#powers)                                                                    |
+| `pow(x, y)`                     | Finite `y`, non-NaN `x` | See [below](#powers). `x` can be NaN if `y` is 0.                                       |
 | `cbrt(x)`                       | Any non-NaN value       | Has the sign of `x`. Finite for finite `x`.                                             |
 | `hypot(x, y)`                   | Two non-NaN values      | Nonnegative. Zero if both are zero. Finite if neither exceeds 1e150 in size.            |
 | `exp(x)`                        | Any non-NaN value       | Nonnegative. At most 1 for `x <= 0`. Exactly 1 at zero.                                 |
@@ -80,7 +80,9 @@ A sign guarantee alone permits infinity, for example when `Math.exp` overflows o
 
 | When                                       | `Math.pow(x, y)` |
 | ------------------------------------------ | ---------------- |
-| `y === 0`                                  | 1                |
+| `y === 0`, also for `x` NaN                | 1                |
+| `y === 1`                                  | `x`              |
+| `x === 1`                                  | 1                |
 | `x === 0 && y > 0`                         | 0                |
 | `x > 0`, or `x === 0 && y >= 0`            | Nonnegative      |
 | `0 <= x && x <= 1 && y >= 0`               | At most 1        |
@@ -89,7 +91,9 @@ A sign guarantee alone permits infinity, for example when `Math.exp` overflows o
 | `0 <= x && x <= 10 && 0 <= y && y <= 300`  | Below 1e301      |
 | `0 <= x && x <= 1e100 && 0 <= y && y <= 3` | Below 1e301      |
 
-A negative base has no guarantee, because a fractional exponent gives NaN. A zero base with a negative exponent can give either infinity, since `-0 >= 0`.
+The specification fixes the results for an exponent of 0 and for a base of 0. For a finite `x`, it leaves the powers `x ** 1` and `1 ** y` to the engine, and these contracts trust the engine to return them exactly. For an exponent of 1 the sign of a zero is not stated.
+
+A negative base has no other guarantee, because a fractional exponent gives NaN. A zero base with a negative exponent can give either infinity, since `-0 >= 0`.
 
 ### Numbers from text
 
@@ -122,6 +126,8 @@ Pass a [Date](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-prope
 | `getMinutes()`, `getSeconds()` | Between 0 and 59                                                                                                         |
 | `getMilliseconds()`            | Between 0 and 999                                                                                                        |
 | `getTimezoneOffset()`          | Between −1,560 and 1,560, from the widest offsets in [RFC 9636](https://www.rfc-editor.org/rfc/rfc9636.html#section-3.2) |
+
+[`Date.UTC`](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.utc) returns a whole time value or NaN. A year from 1970 to 275759 gives a nonnegative result when the other arguments are omitted or in range. The ranges are 0–11 for the month, 1–31 for the day of the month, 0–23 for the hour, 0–59 for minutes and seconds, and 0–999 for milliseconds. A day such as February 31 rolls over into the next month and stays in bounds.
 
 `Date.now()` gives a whole number between −8.64e15 and 8.64e15, never NaN, in executable code. That is the range of a time value in the language, so the result can be negative. Each call gives an unrelated value, because the clock of the host can be set back.
 

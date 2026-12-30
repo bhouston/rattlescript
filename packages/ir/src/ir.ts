@@ -41,6 +41,8 @@ export function nullable(base: Sort | undefined, nil: { null: boolean; undefined
   return [base, nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join('|') as Sort;
 }
 export const numberFormats = ['toFixed', 'toExponential', 'toPrecision'] as const;
+/** The forms of `s.normalize(form)`, with the default first. */
+export const normalForms: readonly string[] = ['NFC', 'NFD', 'NFKC', 'NFKD'];
 export type StringMethod =
   // args[0] is the number, and args[1] the digits. Only toFixed always has it.
   | (typeof numberFormats)[number]
@@ -53,6 +55,7 @@ export type StringMethod =
   | 'startsWith'
   | 'endsWith'
   | 'slice'
+  | 'substr'
   | 'substring'
   | 'replace'
   | 'replaceAll'
@@ -72,6 +75,8 @@ export type StringMethod =
   | 'trimEnd'
   | 'toLowerCase'
   | 'toUpperCase'
+  // args[1] is a literal form, if the call has one.
+  | 'normalize'
   | 'test'
   | 'search'
   // The text of the first match of a pattern without ^ and $ that is never empty, or '' without a match, and the text
@@ -753,6 +758,8 @@ export interface FunctionType {
 export interface Fn {
   spread?: Location;
   rows?: ArraySort;
+  /** Matrix parameters whose representation exposes only the outer length. */
+  rowInputs?: string[];
   effectKey?: string;
   /** Set if a proof can rely on a field that the constraint of a type parameter declares, which no guard checks. */
   constrained?: true;

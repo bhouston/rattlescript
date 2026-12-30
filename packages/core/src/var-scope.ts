@@ -11,8 +11,12 @@ const contracts = '@verifyscript/core';
 // `var` is hoisted: it belongs to the whole function or module, and it holds `undefined` until its declaration runs.
 // A `var` for which that makes no difference is lowered like `let`, or like a constant at the top level.
 
-/** The declarations of the variable or function that a name means. */
-function declarationsOf(name: ts.Identifier, checker: ts.TypeChecker) {
+/** The declarations of the variable or function that a name means. Without a checker, these are declared in its file. */
+function declarationsOf(name: ts.Identifier, checker: ts.TypeChecker | undefined): readonly ts.Declaration[] {
+  if (!checker) {
+    const property = ts.isPropertyAccessExpression(name.parent) && name.parent.name === name;
+    return property ? [] : bindingsOf(name).map((id) => id.parent as ts.Declaration);
+  }
   const symbol = ts.isShorthandPropertyAssignment(name.parent)
     ? checker.getShorthandAssignmentValueSymbol(name.parent)
     : checker.getSymbolAtLocation(name);
@@ -20,7 +24,7 @@ function declarationsOf(name: ts.Identifier, checker: ts.TypeChecker) {
 }
 
 /** The uses of a variable in a node, without its declarations. */
-function uses(within: ts.Node, name: ts.Identifier, checker: ts.TypeChecker): ts.Identifier[] {
+function uses(within: ts.Node, name: ts.Identifier, checker: ts.TypeChecker | undefined): ts.Identifier[] {
   const d = name.parent as ts.VariableDeclaration;
   const found: ts.Identifier[] = [];
   const visit = (node: ts.Node): void => {
@@ -79,6 +83,30 @@ export function isCaptured(use: ts.Identifier, checker: ts.TypeChecker): boolean
   const name = d && ts.getNameOfDeclaration(d);
   if (!owner || !name || !ts.isIdentifier(name)) return true;
   return uses(owner, name, checker).some((at) => captured(at, owner, checker));
+}
+
+/**
+ * Whether an assignment such as `i = 0;` or `for (i = 0; ...)` runs before each use of a local without an initializer.
+ * It covers what follows it in its block. No function may capture the local.
+ */
+export function assignedFirst(d: ts.VariableDeclaration, name: ts.Identifier, checker: ts.TypeChecker): boolean {
+  const owner = ts.findAncestor(d, ts.isFunctionLike);
+  const found = owner ? uses(owner, name, checker) : [];
+  if (!found.length || isCaptured(found[0]!, checker)) return false;
+  const covered = found.flatMap((use) => {
+    const store = use.parent;
+    if (!ts.isBinaryExpression(store) || store.left !== use || store.operatorToken.kind !== ts.SyntaxKind.EqualsToken)
+      return [];
+    let at: ts.Expression = store;
+    while (ts.isBinaryExpression(at.parent) && at.parent.operatorToken.kind === ts.SyntaxKind.CommaToken)
+      at = at.parent;
+    const { parent } = at;
+    if (!ts.isExpressionStatement(parent) && !(ts.isForStatement(parent) && parent.initializer === at)) return [];
+    return [{ use, from: store.end, within: ts.isBlock(parent.parent) ? parent.parent : parent }];
+  });
+  return found.every((use) =>
+    covered.some((store) => store.use === use || (use.pos >= store.from && inside(use, store.within))),
+  );
 }
 
 /**
@@ -243,7 +271,7 @@ export function stableModuleVar(d: ts.VariableDeclaration) {
 }
 
 /** The files that a file imports or re-exports from. Undefined for one whose code is not read. */
-function imports(file: ts.SourceFile, checker: ts.TypeChecker) {
+function imports(file: ts.SourceFile, checker: ts.TypeChecker | undefined) {
   // Compiled JSX imports a package, and `require` can load any file, also under another name.
   if (findJsx(file) || contains(file, (node) => ts.isIdentifier(node) && /^(require|createRequire)$/.test(node.text)))
     return [undefined];
@@ -251,7 +279,7 @@ function imports(file: ts.SourceFile, checker: ts.TypeChecker) {
     const module = ts.isImportDeclaration(node) || ts.isExportDeclaration(node) ? node.moduleSpecifier : undefined;
     if (!module || !ts.isStringLiteral(module)) return [];
     if (module.text === contracts || module.text.startsWith('node:')) return [];
-    const target = checker.getSymbolAtLocation(module)?.declarations?.find(ts.isSourceFile);
+    const target = checker?.getSymbolAtLocation(module)?.declarations?.find(ts.isSourceFile);
     // A package can have other code than the file that describes it.
     return [relativePath(module.text) && !target?.isDeclarationFile ? target : undefined];
   });
@@ -261,7 +289,7 @@ function imports(file: ts.SourceFile, checker: ts.TypeChecker) {
  * Whether a module that a file imports can import the file back. Then its functions can run before its variables have
  * values.
  */
-function importsItself(file: ts.SourceFile, checker: ts.TypeChecker) {
+function importsItself(file: ts.SourceFile, checker: ts.TypeChecker | undefined) {
   const seen = new Set<ts.SourceFile>();
   const pending = imports(file, checker);
   while (pending.length) {
@@ -276,14 +304,17 @@ function importsItself(file: ts.SourceFile, checker: ts.TypeChecker) {
 /**
  * Why a top-level `var` is no constant. In a module, only the code of its file can assign to it. It has its value
  * before any function runs if no earlier statement can call one and no module that the file imports needs the file.
+ *
+ * An isolated check has no type checker. It cannot follow relative imports, and it assumes that no other script changes
+ * a variable of the file, as for its functions.
  */
-export function varProblem(d: ts.VariableDeclaration, checker: ts.TypeChecker): string | undefined {
+export function varProblem(d: ts.VariableDeclaration, checker?: ts.TypeChecker): string | undefined {
   const file = d.getSourceFile();
   const constant = 'Declare it with const';
   if (isNative(file)) return 'Only top-level const declarations are supported';
   if (!ts.isIdentifier(d.name)) return `Destructuring with a top-level var is unsupported. ${constant}`;
   const name = d.name.text;
-  if (!isModule(file, checker))
+  if (checker && !isModule(file, checker))
     return `A file whose JavaScript has no import or export can run as a script, where other code can change the top-level var ${name}. ${constant}`;
   if (declarationsOf(d.name, checker).length !== 1) return repeated(name);
   if (uses(file, d.name, checker).some(assigned))
@@ -291,7 +322,7 @@ export function varProblem(d: ts.VariableDeclaration, checker: ts.TypeChecker): 
   if (contains(file, (node) => ts.isIdentifier(node) && node.text === 'eval'))
     return `eval could assign to the top-level var ${name}. ${constant}`;
   if (importsItself(file, checker))
-    return `This file imports a package, or a module that imports it back. That code could call a function before the top-level var ${name} has a value. ${constant}`;
+    return `This file imports a package, or a module that ${checker ? 'imports' : 'may import'} it back. That code could call a function before the top-level var ${name} has a value. ${constant}`;
   // Only a function declaration can be reached before the code that declares it.
   const early = (node: ts.Node) =>
     ts.isImportEqualsDeclaration(node) ||
