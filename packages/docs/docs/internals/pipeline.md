@@ -195,7 +195,7 @@ For a safe integer and a literal radix of 2 or 16, `radixText` uses integer divi
 
 For a global replacement with a delimited capture, `capturePattern` checks that neither delimiter can appear in the captured run. `replaceCapture` returns the input when there is no match. A match covering the input uniquely determines the capture and the result. Other matches produce an abstract result, independent of the model for callbacks that preserve the whole match.
 
-For an explicit `String(x)` of a binary64 value the engine selects exact decimal digits for safe integers and a nonempty function of the input otherwise. For `parseInt` in radix ten, `Execution.external` relates the result to up to eight safe decimal digit strings from the function, guarded by equality to the argument.
+For an explicit `String(x)` of a binary64 value the engine selects exact decimal digits for safe integers and a nonempty function of the input otherwise. When `endsWith` tests a single decimal digit at the end of an integer string, `stringOperation` compares it to the magnitude modulo ten. For `parseInt` in radix ten or sixteen, `Execution.external` relates the result to up to eight digit strings per radix from the function. The digits must represent a safe integer, and both the text and the radix must match.
 
 For `startsWith` and `endsWith`, the engine can use the count of a repeated literal at the corresponding end of a concatenation. Enough copies prove the test immediately. With fewer copies, the solver checks the whole concatenation because the next piece may complete the prefix or suffix.
 
@@ -264,6 +264,8 @@ For `vsc build`, `analyze` continues only if there are no diagnostics:
 - With `--checked-exports`, `guardExports` in [guards.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/guards.ts) adds runtime checks on exported functions. It prints them from the lowered contract, so they have the meaning that was proved. It also takes `.ts` and `.js` modules, which `emitSources` compiles from the text that the user wrote. Its JavaScript transform removes a module-local lemma only when no identifier outside its proof names it or refers to `eval`. This keeps exports and possible runtime references intact.
 
 ## Methods and classes
+
+**Class members.** `methods.ts` checks whether a declaration or a write can replace a method. A literal `Symbol.for` key cannot equal a string name, and a computed assignment on a constant bound to a fresh object literal cannot replace a static method. Before using an undeclared field as a number, the checker rejects stores that read a property from an explicitly `any` or `unknown` parameter or variable.
 
 **Methods.** `project` in `isolated.ts` gives each method to `lowerMethod` in [method-lowering.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/method-lowering.ts). That passes it to the same `lowerBody` as a function and lowers only the forms that use objects itself: `this`, fields, references and method calls. [heap.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/heap.ts) holds the fields in the engine. If anything in the method is unsupported, the method gets a diagnostic and no proof.
 

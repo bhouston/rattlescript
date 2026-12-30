@@ -1359,6 +1359,7 @@ class Execution {
   private wholeTimes = false;
   private comparesDateCalls = false;
   private usesDates = false;
+  private readonly hexLiterals = new Set<string>();
   private readonly decimalLiterals = new Set<string>();
   private readonly caseLiterals = new Set<string>();
   private readonly utcLiterals = new Map<string, number>();
@@ -5158,34 +5159,33 @@ class Execution {
         assume: path.implies(fp.smallAngleBound(method, x.z, result.z)),
       });
     }
-    // A decimal digit after an optional sign makes the decimal prefix nonempty.
-    if (spec.name === 'NumberConstructor.parseInt' && result.sort === 'float64' && call.args.length === 2) {
-      const input = env.get(spec.params[0]!.name);
-      const base = env.get(spec.params[1]!.name);
-      if (input?.sort === 'string' && base?.sort === 'float64') {
-        const digits = this.ctx.InRe(input.z, regexTerm(this.ctx, parseRegex('/^[+-]?[0-9]/')));
-        const decimalBase = base.z.eq(this.ctx.Float.val(10, base.z.sort));
-        this.queries.push({
-          source: { kind: 'external', name: spec.name },
-          assume: path.and(decimalBase).and(digits).implies(fp.classify('isNaN', result).not()),
-        });
-      }
-    }
-    // ECMA-262 ParseInt allows approximation after 20 significant digits. Only use exact safe decimal literals.
     if (spec.name === 'NumberConstructor.parseInt' && result.sort === 'float64' && call.args.length === 2) {
       const text = env.get(spec.params[0]!.name);
       const radix = env.get(spec.params[1]!.name);
-      if (text?.sort === 'string' && radix?.sort === 'float64')
-        for (const digits of this.decimalLiterals) {
-          const when = path
-            .and(radix.z.eq(this.ctx.Float.val(10, radix.z.sort)))
-            .and(text.z.eq(stringLiteral(this.ctx, digits)));
-          const value = this.ctx.Float.val(Number(digits), result.z.sort);
-          this.queries.push({
-            source: { kind: 'external', name: spec.name },
-            assume: when.implies(result.z.eq(value)),
-          });
-        }
+      if (text?.sort === 'string' && radix?.sort === 'float64') {
+        // A decimal digit after an optional sign makes the decimal prefix nonempty.
+        const prefix = this.ctx.InRe(text.z, regexTerm(this.ctx, parseRegex('/^[+-]?[0-9]/')));
+        const decimalBase = radix.z.eq(this.ctx.Float.val(10, radix.z.sort));
+        this.queries.push({
+          source: { kind: 'external', name: spec.name },
+          assume: path.and(decimalBase).and(prefix).implies(fp.classify('isNaN', result).not()),
+        });
+        // ECMA-262 ParseInt allows approximation after 20 significant digits. Keep only safe integers in either radix.
+        for (const [base, literals] of [
+          [10, this.decimalLiterals],
+          [16, this.hexLiterals],
+        ] as const)
+          for (const digits of literals) {
+            const when = path
+              .and(radix.z.eq(this.ctx.Float.val(base, radix.z.sort)))
+              .and(text.z.eq(stringLiteral(this.ctx, digits)));
+            const value = this.ctx.Float.val(Number.parseInt(digits, base), result.z.sort);
+            this.queries.push({
+              source: { kind: 'external', name: spec.name },
+              assume: when.implies(result.z.eq(value)),
+            });
+          }
+      }
     }
     if (invalid) {
       const same = fp.classify('isNaN', result as fp.FloatTerm).eq(invalid);
@@ -5885,6 +5885,14 @@ class Execution {
         Array.from(e.value).some((c) => c > '\x7f')
       )
         this.caseLiterals.add(e.value);
+      if (
+        e.kind === 'literal' &&
+        typeof e.value === 'string' &&
+        this.hexLiterals.size < 8 &&
+        /^[0-9a-fA-F]{1,14}$/.test(e.value) &&
+        Number.isSafeInteger(Number.parseInt(e.value, 16))
+      )
+        this.hexLiterals.add(e.value);
       if (e.kind === 'literal' && typeof e.value === 'string' && this.utcLiterals.size < 4) {
         const time = utcLiteral(e.value);
         if (time !== undefined) this.utcLiterals.set(e.value, time);
