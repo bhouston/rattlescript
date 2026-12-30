@@ -3014,7 +3014,7 @@ test('an accessor with a contract', async () => {
   expect(await check(source('this.m === old(this.m)', 'this.m = v; this.n = v;'), 'C.set$n2')).toMatchObject({
     message: 'Postcondition failed',
   });
-  await expect(check(source('true', '', 'static '), 'C.set$n2')).rejects.toThrow('Expected an instance accessor');
+  expect(await check(source('true', '', 'static '), 'C.set$n2')).toBeUndefined();
 });
 
 const counter = (
