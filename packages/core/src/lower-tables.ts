@@ -1,8 +1,9 @@
 import ts from 'typescript';
 import { builtIn } from './extensions.js';
-import { privateRows, tableOf, unwrap, type Table } from './constant-tables.js';
+import { arrowIn, privateRows, tableOf, unwrap, type Table } from './constant-tables.js';
 import { bindDefault, namedFields } from './generic-fields.js';
 import { nullable, sortParts, type Expr, type Shape, type Sort, type Stmt, isPair } from '@verifyscript/ir';
+import { inline } from './local-functions.js';
 import type { Scope } from './loop-inference.js';
 import { sameValueZero } from './value-search.js';
 import { boundField, fieldOf, hasObject, readField, recordPath } from './lower-records.js';
@@ -17,7 +18,9 @@ import {
 } from './module-scope.js';
 import { propertyKey as fieldKey } from './records.js';
 import { common, numeric, type Typed } from './scalar.js';
+import { checked } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';
+import { commentType } from './syntax.js';
 
 // Reads of a lookup table in a module constant. Its contents are known, so a read is a comparison with each entry.
 
@@ -41,8 +44,11 @@ function misuse(node: ts.Expression, { kind }: Table): never {
   return fail(node, `${node.getText()} is a lookup table. The supported reads are ${reads}`);
 }
 
+/** What a read gives for a field with a regular expression. */
+type PatternValue = (literal: ts.RegularExpressionLiteral) => Typed;
+
 /** The table that an expression names, with a way to lower its values. */
-function tableIn(lowering: Lowering, given: ts.Expression, mode: Mode) {
+function tableIn(lowering: Lowering, given: ts.Expression, mode: Mode, pattern?: PatternValue) {
   const { checker, constants } = lowering;
   const at = unwrap(given);
   let table = constantTable(at, checker, constants);
@@ -60,6 +66,10 @@ function tableIn(lowering: Lowering, given: ts.Expression, mode: Mode) {
   if (!table) return;
   const value = (e: ts.Expression, part?: string): Typed => {
     if (part !== undefined) return { sort: 'string', expr: { kind: 'literal', value: part, loc: location(e) } };
+    if (ts.isRegularExpressionLiteral(e))
+      return pattern
+        ? pattern(e)
+        : fail(given, `Use a regular expression of ${at.getText()} only as in ${at.getText()}[key].test(s)`);
     if (ts.isArrayLiteralExpression(e))
       fail(given, 'The contents of a nested array can change. Pass it as a parameter instead');
     if (ts.isPropertyAssignment(e.parent) && importedArray(e, checker))
@@ -83,7 +93,13 @@ function namedValue({ entries, value, at }: Found, name: string, node: ts.Node):
 }
 
 /** The value of a read of a constant table. It can be undefined if the key may be missing. */
-export function tableRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+export function tableRead(
+  lowering: Lowering,
+  node: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+  pattern?: PatternValue,
+): Typed | undefined {
   const { checker } = lowering;
   const loc = location(node);
   const literal = (value: string | number | boolean | null | undefined): Expr => ({ kind: 'literal', loc, value });
@@ -147,6 +163,33 @@ export function tableRead(lowering: Lowering, node: ts.Expression, scope: Scope,
   }
   if (ts.isCallExpression(node)) {
     const callee = node.expression;
+    if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
+    const holder = tableIn(lowering, callee.expression, mode);
+    if (holder?.kind === 'object' && holder.entries.some(({ value }) => arrowIn(value))) {
+      if (callee.questionDotToken) misuse(holder.at, holder);
+      const run = (name: string) => {
+        // The last entry with a key is the one that counts.
+        const field = holder.entries.findLast((entry) => entry.name === name);
+        const fn = field && arrowIn(field.value);
+        if (!fn || fn.getSourceFile() !== node.getSourceFile())
+          return fail(node, `${holder.at.getText()} has no arrow function ${name} in this file`);
+        return inline(lowering, node, fn, scope, mode, {});
+      };
+      if (ts.isPropertyAccessExpression(callee)) return run(callee.name.text);
+      const at = callee.argumentExpression;
+      return once(lowering, propertyKey(at), (key) => {
+        const names = [...new Set(holder.entries.map(({ name }) => name!))];
+        const tests = names.map((name) => isName(name, [at, key]));
+        const arms = names.map(run);
+        const sort = arms.reduce((all, arm) => common(all, arm.sort, node, fail), arms[0]!.sort);
+        const expr = arms.reduceRight<Expr | undefined>((rest, arm, i) => {
+          const yes = convert(arm, sort, node);
+          return rest ? { kind: 'conditional', loc, test: tests[i]!, yes, else: rest } : yes;
+        }, undefined)!;
+        const message = `${at.getText()} must name a function of ${holder.at.getText()}`;
+        return { sort, expr: checked(lowering.freshCallbackBinding(), expr, any(tests), message, loc) };
+      });
+    }
     if (!ts.isPropertyAccessExpression(callee)) return;
     const method = callee.name.text;
     const [argument] = node.arguments;
@@ -171,7 +214,7 @@ export function tableRead(lowering: Lowering, node: ts.Expression, scope: Scope,
     });
   }
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
-  const table = tableIn(lowering, node.expression, mode);
+  const table = tableIn(lowering, node.expression, mode, pattern);
   if (
     !table &&
     ts.isElementAccessExpression(node) &&
@@ -278,7 +321,7 @@ export function defaultsPattern(lowering: Lowering, d: ts.VariableDeclaration, s
     return fail(choice.left, 'Expected the name of an object with fields to the left of ??');
   if ((d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
     fail(d, 'Names for the fields of an object must be const');
-  const note = d.type ?? ts.getJSDocType(d);
+  const note = d.type ?? commentType(d);
   if (note) fail(note, 'Omit the type of this pattern. The objects have the types of the fields');
   const test = hasObject(lowering, choice.left, scope, executable);
   return d.name.elements.map((element): Stmt => {

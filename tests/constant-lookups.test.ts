@@ -296,14 +296,26 @@ test.each<[string, string, RegExp]>([
     /supported reads are has\(value\)/,
   ],
   [
-    'more than 128 entries',
-    `const T = new Set([${Array.from({ length: 129 }, (_, i) => i).join()}]);\n${inSet}`,
-    /It has 129 entries, and the limit is 128/,
+    'more than 256 entries',
+    `const T = new Set([${Array.from({ length: 257 }, (_, i) => i).join()}]);\n${inSet}`,
+    /It has 257 entries, and the limit is 256/,
   ],
 ])('rejects %s', async (_, text, message) => {
   const report = await check(text);
   expect(report.verified).not.toContain('f');
   expect(report.messages.join('\n')).toMatch(message);
+});
+
+test('a set with 250 entries, such as a list of official codes', async () => {
+  const codes = Array.from({ length: 250 }, (_, i) => `'${String(i * 4).padStart(3, '0')}'`);
+  const report = await check(`const CODES = new Set([${codes.join()}]);
+/** @ensures !result || s.length === 3 */
+export function size(s: string): boolean { return CODES.has(s); }
+/** @ensures !result || s.length === 2 */
+export function wrong(s: string): boolean { return CODES.has(s); }
+/** @ensures !(s === '996') || result */
+export function last(s: string): boolean { return CODES.has(s); }`);
+  expect(report).toEqual({ verified: ['size', 'last'], messages: ['Postcondition failed'] });
 });
 
 const spreads = `const A = { x: 1, s: 'a', on: true };
@@ -699,4 +711,51 @@ export function present(key: 'table' | 'label'): boolean { return defaults[${key
     expect(result.verified).toEqual([]);
     expect(result.messages.join()).toContain('field table is unknown because TABLE is an imported array');
   }
+});
+
+test('a call through a key runs the arrow function that the key names (#1929)', async () => {
+  const checks = `const LEN = 4;
+const T = { DE: (s: string) => s.length === 5, CH: (s: string): boolean => { const n = s.length; return n === LEN; } };`;
+  const call = (ensures: string, key = "'DE' | 'CH'", table = checks, LEN = 'other') => `${table}
+/** @ensures ${ensures} */
+export function f(s: string, k: ${key}, ${LEN}: number): boolean { return T[k](s); }`;
+  const exact = "result === (s.length === (k === 'DE' ? 5 : 4))";
+  expect(await check(call(exact))).toEqual({ verified: ['f'], messages: [] });
+  expect(await check(call(exact, undefined, undefined, 'LEN'))).toEqual({ verified: ['f'], messages: [] });
+  expect(await check(call('!result || s.length === 5'))).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  // A key of any other name has no function here.
+  const frozen = `const T: Record<string, (s: string) => boolean> = Object.freeze({ DE: (s: string) => s.length === 5 });`;
+  expect((await check(call('true', 'string', frozen))).messages).toEqual(['k must name a function of T']);
+  expect(await check(call("true\n * @requires k === 'DE'", 'string', frozen))).toEqual({
+    verified: ['f'],
+    messages: [],
+  });
+  for (const change of [
+    'T.DE = () => true;',
+    "export function g(k: string, x: any) { (T as any)[k]('DE', x); }",
+    "export function g(k: string) { T[k as 'DE']('x'); }",
+    'export const alias = T;',
+    // The type of a key says nothing if its value comes from a cast.
+    "export function g(k: string) { const key = k as 'DE'; (T[key] as any)('a', () => () => true); }",
+    "export function g(k: string) { let key: 'DE' = 'DE'; key = k as 'DE'; (T[key] as any)('a', () => () => true); }",
+    "export function g(k: string, key: 'DE' = k as 'DE') { (T[key] as any)('a', () => () => true); }",
+    "function h(k: 'DE') { (T[k] as any)('a', () => () => true); }\nexport const g = (k: string) => h(k as 'DE');",
+    "export function g(key: 'DE' = 'DE') { (T[key] as any)('a', () => () => true); }",
+    "export class P { run(key: 'DE' = 'DE') { (T[key] as any)('a', () => () => true); } }",
+    "export function g(k: any) { var key: 'DE' = 'DE'; var key: 'DE' = k; (T[key] as any)('a', () => () => true); }",
+    "export function g(k: any) { const key: 'DE' = k; const next = key; (T[next] as any)('a', () => () => true); }",
+    "export function g(k: any) { const [key]: ['DE'] = k; (T[key] as any)('a', () => () => true); }",
+    "export function g(o: any) { const p: { key: 'DE' } = o; (T[p.key] as any)('a', () => () => true); }",
+    "export function g(ks: any) { for (const key of ks as 'DE'[]) (T[key] as any)('a', () => () => true); }",
+    "export function g(ks: any) { (ks as 'DE'[]).forEach((key) => (T[key] as any)('a', () => () => true)); }",
+    `const is = (k: string): k is 'DE' => k !== '';
+export function g(k: string) { if (is(k)) (T[k] as any)('a', () => () => true); }`,
+  ])
+    expect((await check(call('true', undefined, `${checks}\n${change}`))).verified).toEqual([]);
+  const known = `/** @ensures true */
+export function g(k: 'DE') { let key: 'DE' | 'CH' = k; key = k.length === 0 ? 'CH' : k; T[key]('x'); }`;
+  expect((await check(call(exact, undefined, `${checks}\n${known}`))).verified).toContain('f');
+  // A function with `this` could change the table.
+  const method = checks.replace('(s: string) => s.length === 5', 'function (s: string) { return s.length === 5; }');
+  expect((await check(call('true', undefined, method))).verified).toEqual([]);
 });

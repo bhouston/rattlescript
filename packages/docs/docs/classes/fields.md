@@ -53,7 +53,7 @@ A caller must pass `true`, `false` or a listed string, and each store must be pr
 
 ## Clear a cache or reset an optional field
 
-A field holds `null` or `undefined` only if its declaration says so. Declare `/** @type {?Array<number>} */`, `/** @type {number|null} */` or `/** @type {number|undefined} */` on the class field or on its constructor assignment. A method can then store the declared value, as in `this.cacheArcLengths = null`, and state the result with `@ensures this.cacheArcLengths === null`. A reset uses `this.bytesPerRow = undefined` and `@ensures this.bytesPerRow === undefined`.
+A field holds `null` or `undefined` only if its declaration says so. Declare `/** @type {?Array<number>} */`, `/** @type {number|null} */` or `/** @type {number|undefined} */` on the class field or on its constructor assignment. In TypeScript, an optional field such as `label?: number` can hold `undefined` too, and needs a type. A method can then store the declared value, as in `this.cacheArcLengths = null`, and state the result with `@ensures this.cacheArcLengths === null`. A reset uses `this.bytesPerRow = undefined` and `@ensures this.bytesPerRow === undefined`.
 
 A field declared `number|null` can also store a number. Compare it with `Object.is(this.rows, n)` and preserve it with `@ensures Object.is(this.rows, old(this.rows))`.
 

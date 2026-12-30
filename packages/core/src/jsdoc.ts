@@ -27,9 +27,9 @@ import {
   hasContractTag,
 } from './contract-expression.js';
 import ts from 'typescript';
-import { lemmaTag } from './syntax.js';
+import { lemmaTag, commentReturnType } from './syntax.js';
 import { typescriptFile } from './extensions.js';
-import { declaredNames, entryDeclaration, snapshotCall } from './entry-value.js';
+import { declaredNames, entryDeclaration, nativeCall, snapshotCall } from './entry-value.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { isolate } from './isolated.js';
 import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
@@ -319,7 +319,7 @@ function trustedProblems(source: ts.SourceFile, reject: (offset: number, message
       reject(at, 'Write @trusted at the start of a line of the comment');
     if (!tags.some(({ tagName }) => tagName.text === 'requires' || tagName.text === 'ensures'))
       reject(at, 'A function with @trusted needs a contract to trust. Add @requires or @ensures');
-    if (!fn.type && !ts.getJSDocReturnType(node))
+    if (!fn.type && !commentReturnType(node))
       reject(
         at,
         `A function with @trusted needs a declared result type, because its body is not read. ${typescriptFile.test(source.fileName) ? 'Write it after the parameters' : 'Add @returns with a type'}`,
@@ -451,7 +451,7 @@ function insertClauses(file: string, input: string, functions: readonly Contract
       if (kind === 'ensures' && expr) {
         // A parameter can hide the function itself.
         // Outside of a generic function its type parameters are unknown.
-        const written = fn?.type ?? ts.getJSDocReturnType(node);
+        const written = fn?.type ?? commentReturnType(node);
         const generic =
           !method && fn && ts.getEffectiveTypeParameterDeclarations(fn).length > 0 && written?.kind !== predicate;
         // The type of an overloaded function has the results of its overloads, and they are not checked. The type of a
@@ -495,6 +495,13 @@ function insertClauses(file: string, input: string, functions: readonly Contract
         length: text.length - expression - end.length,
         edits,
       });
+    }
+    // Nothing says which of the two the engine takes, so the contract has to hold for both.
+    const native =
+      !comment && wrapped && body && !concise && fn && ts.isArrowFunction(fn) ? replacedNative(fn) : undefined;
+    if (native !== undefined) {
+      const args = fn!.parameters.map((p) => p.name.getText()).join(', ');
+      wrap(`if (${nativeCall}('${native}')) return ${native}(${args});`, cursor);
     }
     if (cls && wrapped) wrap('}', cursor);
     if (block && wrapped) {
@@ -628,6 +635,26 @@ export function contractSpelling(source: ts.SourceFile): string | undefined {
   return chars?.join('');
 }
 
+// The members of these objects do not use `this`.
+const nativeName = /^(Math|Number|Object|Array|String)\.\w+$/;
+
+/** The parts of `Math.sign || function (x) { ... }`: the built-in, and the function for an engine without it. */
+function fallback(node: ts.Expression) {
+  if (!ts.isBinaryExpression(node) || !/^(?:\|\||\?\?)$/.test(node.operatorToken.getText())) return;
+  const name = node.left.getText();
+  const object = nativeName.exec(name)?.[1];
+  return object === undefined ? undefined : { name, object, fn: node.right };
+}
+
+/** The built-in that a function replaces, from the comment that `boundExpressions` writes before the function. */
+function replacedNative(fn: ts.Node) {
+  const name = /\/[/*]\|([\w.]+)(?:\*\/)?\s*$/.exec(fn.getFullText().slice(0, fn.getStart() - fn.getFullStart()))?.[1];
+  return name !== undefined && nativeName.test(name) ? name : undefined;
+}
+
+/** The name that `export default (x) => x` gets in the copy to prove. */
+export const defaultArrowName = 'vsArrow';
+
 /**
  * A function expression that neither uses its private name nor observes the
  * call's receiver or arguments has the same call semantics as an arrow.
@@ -644,7 +671,7 @@ function boundExpressions(source: ts.SourceFile): string | undefined {
       ts.isArrowFunction(statement.expression) &&
       hasContractTag(statement) &&
       !defaultArrow &&
-      !source.text.includes('vsArrow') &&
+      !source.text.includes(defaultArrowName) &&
       !/\\u/.test(source.text)
     ) {
       const start = statement.getStart();
@@ -652,22 +679,17 @@ function boundExpressions(source: ts.SourceFile): string | undefined {
       if (/^export[ \t]+default[ \t]+$/.test(header)) {
         // Keep the original offsets and expose only the default export to importers.
         chars ??= source.text.split('');
-        chars.splice(start, header.length, ...'const vsArrow ='.padEnd(header.length).split(''));
+        chars.splice(start, header.length, ...`const ${defaultArrowName} =`.padEnd(header.length).split(''));
         defaultArrow = true;
       }
     }
     if (!ts.isVariableStatement(statement) || !hasContractTag(statement)) continue;
     const list = statement.declarationList;
     const [d] = list.declarations;
-    if (
-      list.declarations.length !== 1 ||
-      !d ||
-      !ts.isIdentifier(d.name) ||
-      !d.initializer ||
-      !ts.isFunctionExpression(d.initializer)
-    )
+    const native = d?.initializer && fallback(d.initializer);
+    const fn = native ? native.fn : d?.initializer;
+    if (list.declarations.length !== 1 || !d || !ts.isIdentifier(d.name) || !fn || !ts.isFunctionExpression(fn))
       continue;
-    const fn = d.initializer;
     if (
       fn.asteriskToken ||
       fn.modifiers?.length ||
@@ -696,16 +718,33 @@ function boundExpressions(source: ts.SourceFile): string | undefined {
       )
     )
       continue;
-    const start = fn.getStart();
-    const header = source.text.slice(start, fn.body.getStart());
+    const start = d.initializer!.getStart();
+    const between = source.text.slice(start, fn.getStart());
+    const header = source.text.slice(fn.getStart(), fn.body.getStart());
+    let mark = '';
+    if (native) {
+      // A call without the last argument can mean something else to the built-in.
+      const optional = ts
+        .getJSDocTags(statement)
+        .filter(ts.isJSDocParameterTag)
+        .some((tag) => tag.isBracketed || (tag.typeExpression && ts.isJSDocOptionalType(tag.typeExpression.type)));
+      if (optional || fn.parameters.some((p) => p.name.getText() === native.object)) continue;
+      if (!/^[\w.]+\s*(?:\|\||\?\?)\s*$/.test(between)) continue;
+      // `insertClauses` reads this comment. The lines stay where they are.
+      const line = between.search(/[\r\n]/);
+      mark = line < 0 ? `/*|${native.name}*/` : `//|${native.name}`.padEnd(line);
+      if (line >= 0 && mark.length > line) continue;
+      if (line >= 0) mark += between.slice(line).replace(/[^\r\n]/g, ' ');
+    }
     if (!/^function\s*(?:[a-zA-Z_$][\w$]*)?\s*\([\w$,\s]*\)\s*$/.test(header) || /[\r\n]/.test(header)) continue;
     if (!(list.flags & ts.NodeFlags.BlockScoped) && !stableModuleVar(d)) continue;
     chars ??= source.text.split('');
     if (!(list.flags & ts.NodeFlags.BlockScoped)) chars.splice(list.getStart(), 3, 'l', 'e', 't');
-    const arrow = (header.slice(header.indexOf('(')).trimEnd() + ' =>').padStart(header.length);
+    const params = header.slice(header.indexOf('(')).trimEnd() + ' =>';
+    const arrow = mark + params.padStart(between.length + header.length - mark.length);
     for (let i = 0; i < arrow.length; i++) chars[start + i] = arrow[i]!;
   }
-  if (defaultArrow) chars!.push('\n;export { vsArrow as default };\n');
+  if (defaultArrow) chars!.push(`\n;export { ${defaultArrowName} as default };\n`);
   return chars?.join('');
 }
 
@@ -901,7 +940,7 @@ function annotateText(
   });
   for (const { node, fn } of functions) {
     const tag = ts.getJSDocTags(node).find(({ tagName }) => tagName.text === 'ensures');
-    if (tag && overloaded(node) && !fn!.type && !ts.getJSDocReturnType(node))
+    if (tag && overloaded(node) && !fn!.type && !commentReturnType(node))
       reject(tag.getStart(), 'Declare the result type of the implementation. The overloads do not say what it returns');
   }
   const inserted = insertClauses(file, input, functions, projected);
@@ -949,7 +988,9 @@ function annotateText(
       (name) => (projected && quantifiers.includes(name)) || source.statements.some((s) => declaredNames(s).has(name)),
     ) +
     " } from '@verifyscript/core';\n" +
-    (inserted.text.includes(snapshotCall) ? entryDeclaration(file, snapshotCall) : '') +
+    [snapshotCall, nativeCall]
+      .map((name) => (inserted.text.includes(name) ? entryDeclaration(file, name) : ''))
+      .join('') +
     // Only the verifier knows the state at entry, so `old` is no export. A module's own `old` wins.
     (!/\bold\(/.test(source.text) || source.statements.some((s) => declaredNames(s).has('old'))
       ? ''

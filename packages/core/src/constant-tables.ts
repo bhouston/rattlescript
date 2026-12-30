@@ -14,7 +14,7 @@ export interface Table {
 }
 
 /** Each use of a table expands to one comparison for each entry. */
-const limit = 128;
+const limit = 256;
 
 /** The expression without parentheses and type assertions. */
 export function unwrap(given: ts.Expression): ts.Expression {
@@ -129,6 +129,12 @@ const reads = ['has', 'get', 'includes', 'indexOf', 'join', 'keys', 'values', 'e
 /** These pass the table itself to a callback, after the element and its position. */
 const callbacks = ['forEach', 'map', 'filter', 'some', 'every', 'find', 'findIndex'];
 
+/** An arrow function in a table. A call of it gives it no access to the table, because it gets no `this`. */
+export function arrowIn(value: ts.Expression): ts.ArrowFunction | undefined {
+  const node = unwrap(value);
+  return ts.isArrowFunction(node) ? node : undefined;
+}
+
 const outside = (given: ts.Node) => {
   let node = given;
   while (wrapper(node.parent)) node = node.parent;
@@ -148,8 +154,11 @@ const copiesFields = (name: ts.BindingName) =>
     );
   });
 
-/** Whether a use of a table can neither change it nor give it to other code. */
-function onlyReads(id: ts.Identifier): boolean {
+/**
+ * Whether a use of a table can neither change it nor give it to other code. `calls` says whether a call of a field can
+ * only run a function that the table lists, which gets no `this`.
+ */
+function onlyReads(id: ts.Identifier, calls: (field: ts.AccessExpression) => boolean): boolean {
   if (ts.findAncestor(id, (n) => ts.isTypeNode(n) && !ts.isExpressionWithTypeArguments(n))) return true;
   let node = outside(id);
   // The pattern of `const { a } = options ?? T` is all that gets the table.
@@ -172,6 +181,7 @@ function onlyReads(id: ts.Identifier): boolean {
     if (ts.isTaggedTemplateExpression(use)) return false;
     if (!(ts.isCallExpression(use) || ts.isNewExpression(use)) || use.expression !== access) return true;
     return (
+      calls(parent) ||
       reads.includes(name ?? '') ||
       (callbacks.includes(name ?? '') &&
         use.arguments?.length === 1 &&
@@ -192,6 +202,48 @@ function onlyReads(id: ts.Identifier): boolean {
     ofObject(parent.expression) &&
     parent.arguments[0] === node
   );
+}
+
+/**
+ * Whether an expression with a regular expression is only tested: `re.test(s)`, `(a ? re : other).test(s)`, or the value
+ * of a const in a function whose uses are only tested. So no other code gets the object.
+ */
+export function onlyTested(given: ts.Node, seen = new Set<ts.Node>()): boolean {
+  let use = given;
+  while (wrapper(use.parent) || (ts.isConditionalExpression(use.parent) && use.parent.condition !== use))
+    use = use.parent;
+  const { parent } = use;
+  if (ts.isPropertyAccessExpression(parent) && parent.expression === use)
+    return parent.name.text === 'test' && ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
+  if (!ts.isVariableDeclaration(parent) || !ts.isIdentifier(parent.name) || seen.has(parent)) return false;
+  const { name, parent: list } = parent;
+  if (!(list.flags & ts.NodeFlags.Const) || !ts.isVariableStatement(list.parent) || ts.isSourceFile(list.parent.parent))
+    return false;
+  seen.add(parent);
+  return namesOf(name.getSourceFile())
+    .get(name.text)!
+    .every((id) => id === name || isLabel(id) || !bindingsOf(id).includes(name) || onlyTested(id, seen));
+}
+
+/**
+ * Whether all uses of an object of regular expressions leave them as they are. Unlike a scalar, a pattern that a read
+ * gives to other code can change, and `Object.freeze` does not protect it.
+ */
+function onlyTests(d: ts.VariableDeclaration): boolean {
+  return namesOf(d.getSourceFile())
+    .get(d.name.getText())!
+    .every((id) => {
+      if (id === d.name || isLabel(id) || !bindingsOf(id).includes(d.name as ts.Identifier)) return true;
+      const { parent } = id;
+      if (ts.isTypeQueryNode(parent)) return true;
+      if (ts.isBinaryExpression(parent)) return parent.operatorToken.kind === ts.SyntaxKind.InKeyword;
+      if (ts.isCallExpression(parent)) return ['hasOwn', 'keys'].includes(reflected(parent) ?? '');
+      return (
+        (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
+        parent.expression === id &&
+        onlyTested(parent)
+      );
+    });
 }
 
 /** Whether an identifier only names a member or a declaration. */
@@ -237,6 +289,8 @@ export function tableProblem(
   known: (value: ts.Expression) => boolean,
   /** A more exact reason why a value is unknown. */
   reason: (value: ts.Expression) => string | undefined = () => undefined,
+  /** The names that a calculated key can have, if its type lists them. */
+  keys: (key: ts.Expression) => string[] | undefined = () => undefined,
 ): string | undefined {
   const file = d.getSourceFile();
   const knownEntry = (value: ts.Expression) => {
@@ -256,14 +310,29 @@ export function tableProblem(
       `The value ${unknown.getText().split('\n')[0]} is unknown. Use literals, operators, earlier constants of the file and Math or Number members`
     );
   if (!(ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const)) return 'Declare it with const';
+  if (entries.some(({ value }) => ts.isRegularExpressionLiteral(value))) {
+    const open =
+      ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export || !ts.isExternalModule(file) || usesEval(file);
+    if (kind !== 'object' || open || !onlyTests(d))
+      return `Other code can change its regular expressions. They need an object in a file with an import or export, which is not exported and only used as in ${d.name.getText()}[key].test(s) and key in ${d.name.getText()}`;
+  }
   const own = kind === 'array' || kind === 'object';
   if (!frozen && ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export)
     return `It is exported, so code in another file can change it. ${own ? 'Write Object.freeze(...) around its value' : 'Remove the export'}`;
   if (!frozen && file.text.includes('eval') && usesEval(file)) return 'eval can change it';
   if (frozen) return;
+  const names = new Set(entries.map(({ name }) => name));
+  const calls = (field: ts.AccessExpression) => {
+    if (kind !== 'object') return false;
+    if (ts.isPropertyAccessExpression(field)) return names.has(field.name.text);
+    return !!keys(field.argumentExpression)?.every((name) => names.has(name));
+  };
   const use = namesOf(file)
     .get(d.name.getText())!
-    .find((id) => id !== d.name && !isLabel(id) && bindingsOf(id).includes(d.name as ts.Identifier) && !onlyReads(id));
+    .find(
+      (id) =>
+        id !== d.name && !isLabel(id) && bindingsOf(id).includes(d.name as ts.Identifier) && !onlyReads(id, calls),
+    );
   if (!use) return;
   const { line } = file.getLineAndCharacterOfPosition(use.getStart());
   if (

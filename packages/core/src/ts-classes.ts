@@ -11,6 +11,14 @@ import { mayDerive } from './patches.js';
 import { viewNamed } from './lower-views.js';
 import { enumValue } from './refused-features.js';
 
+const typeTags = new Set([
+  ts.SyntaxKind.JSDocParameterTag,
+  ts.SyntaxKind.JSDocReturnTag,
+  ts.SyntaxKind.JSDocTypeTag,
+  ts.SyntaxKind.JSDocSatisfiesTag,
+  ts.SyntaxKind.JSDocOverloadTag,
+]);
+
 /** A closed return expression is safe to evaluate at a call that omits an argument.
  * Never use a function's body in place of a trusted contract or skip a precondition. */
 function helperDefault(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
@@ -136,17 +144,13 @@ function derived(source: ts.SourceFile, kept: readonly ts.ClassDeclaration[]) {
   return text;
 }
 
-// An optional field may be undefined, unlike its JSDoc type, and a parameter
-// property declares a field that JavaScript would not.
-function optionalMember(cls: ts.ClassDeclaration): ts.Node | undefined {
+// A parameter property declares a field that JavaScript would not.
+function parameterProperty(cls: ts.ClassDeclaration): ts.Node | undefined {
   for (const member of cls.members) {
-    const optional = [member, ...(ts.isFunctionLike(member) ? member.parameters : [])].find(
-      (node) =>
-        (ts.isPropertyDeclaration(node) && node.questionToken) || ts.isParameterPropertyDeclaration(node, member),
-    );
-    if (!optional) continue;
+    if (!ts.isConstructorDeclaration(member)) continue;
+    const found = member.parameters.find((node) => ts.isParameterPropertyDeclaration(node, member));
+    if (!found) continue;
     if (
-      ts.isConstructorDeclaration(member) &&
       numericConstructor(member) &&
       !cls.heritageClauses &&
       !cls.typeParameters &&
@@ -155,21 +159,23 @@ function optionalMember(cls: ts.ClassDeclaration): ts.Node | undefined {
         cls.members.every((m) => m === member || ts.isGetAccessorDeclaration(m) || ts.isPropertyDeclaration(m)))
     )
       continue;
-    return optional;
+    return found;
   }
 }
 
 /** A member with no faithful translation to the JavaScript form of its class. */
 function unsupportedMember(cls: ts.ClassDeclaration) {
-  const optional = optionalMember(cls);
-  if (optional)
+  const property = parameterProperty(cls);
+  if (property)
     return {
-      unsupported: optional,
-      message: ts.isParameterPropertyDeclaration(optional, optional.parent)
-        ? 'Parameter properties are unsupported in checked classes. Declare a field, and assign it in the constructor'
-        : 'Optional members are unsupported in checked classes',
+      unsupported: property,
+      message:
+        'Parameter properties are unsupported in checked classes. Declare a field, and assign it in the constructor',
     };
   for (const member of cls.members) {
+    // The value of `size? = 1` would hide that the field can hold undefined.
+    if (ts.isPropertyDeclaration(member) && member.questionToken && !member.type)
+      return { unsupported: member, message: 'Declare the type of this optional member' };
     if (
       ts.isPropertyDeclaration(member) &&
       isStaticMember(member) &&
@@ -407,7 +413,20 @@ export function classesAsJavaScript(
     }
     ts.forEachChild(node, typeSyntax);
   }
+  // TypeScript ignores a type in a comment, but in JavaScript it would count, also before the generated tag.
+  // Keep the description separate from any preceding contract clause.
+  function ignoreTypes(node: ts.Node) {
+    // One on an assignment stays, because it is only compared with the declared type, and a conflict is an error. At the
+    // top level of a constructor it would declare the field.
+    const compared = (at: ts.Node) =>
+      ts.isExpressionStatement(at) && !(ts.isBlock(at.parent) && ts.isConstructorDeclaration(at.parent.parent));
+    for (const tag of ts.getJSDocTags(node))
+      if (typeTags.has(tag.kind) && !compared(tag.parent.parent))
+        edits.push({ start: tag.tagName.getStart(), end: tag.tagName.end, text: 'remarks' });
+    ts.forEachChild(node, ignoreTypes);
+  }
   for (const cls of classes) {
+    ignoreTypes(cls);
     modifiers(cls);
     // `implements` has no effect at run time. The base class keeps its name, without type arguments.
     for (const clause of cls.heritageClauses ?? [])
@@ -428,8 +447,12 @@ export function classesAsJavaScript(
         // Without it, a field named `get` or `set` would join the next member.
         edits.push({ start, end: member.end, text: ';' });
         if (member.exclamationToken) remove(member.exclamationToken);
+        if (member.questionToken) remove(member.questionToken);
         if (member.type) {
-          document(member, ['@type {' + type(member.type) + '}']);
+          const code = type(member.type);
+          const whole = ts.isFunctionOrConstructorTypeNode(member.type) || ts.isConditionalTypeNode(member.type);
+          const declared = member.questionToken ? `${whole ? `(${code})` : code}|undefined` : code;
+          document(member, [`@type {${declared}}`]);
           remove(member.type, member.type.getFullStart() - 1);
         } else if (!dropped && member.initializer) {
           // TypeScript gives such a field this type and checks every store.
@@ -455,14 +478,6 @@ export function classesAsJavaScript(
       const same = (program.statements[source.statements.indexOf(cls)] as ts.ClassDeclaration).members[
         cls.members.indexOf(member)
       ] as typeof method;
-      // In JavaScript the first @param or inline @type wins over the generated tag.
-      // Keep the description separate from any preceding contract clause.
-      for (const node of [method, ...method.parameters]) {
-        for (const tag of ts.getJSDocTags(node)) {
-          if (node === method ? ts.isJSDocParameterTag(tag) : ts.isJSDocTypeTag(tag))
-            edits.push({ start: tag.tagName.getStart(), end: tag.tagName.end, text: 'remarks' });
-        }
-      }
       for (const [i, param] of method.parameters.entries()) {
         if (ts.isParameterPropertyDeclaration(param, method)) {
           // Instance field initializers run before the constructor assigns these

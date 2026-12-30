@@ -218,6 +218,7 @@ class Validator {
       case 'write': {
         this.expr(s.object, scope);
         if (s.index) this.expr(s.index, scope);
+        for (const e of s.moved ? [s.moved.from, s.moved.offset] : []) this.expect(e, 'number', scope, 'an index');
         // Nothing reads the entries of a map with another type, which have no field.
         const hidden = s.field.startsWith('#') && !fn.heap?.some(({ name }) => name === s.field);
         const sort = hidden ? undefined : this.field(s.field, s.loc);
@@ -379,6 +380,10 @@ class Validator {
         return 'boolean';
       case 'lengthOf':
         this.expr(e.operand, scope);
+        return 'unknown';
+      case 'elementOf':
+        this.expr(e.operand, scope);
+        this.expect(e.index, 'number', scope, 'an index');
         return 'unknown';
       case 'date':
         this.expr(e.operand, scope);

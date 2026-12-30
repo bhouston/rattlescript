@@ -40,6 +40,7 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 | `a + b`, `s += t`, `` `x${s}` ``                 | Concatenation. A number, bigint or boolean operand or template part is converted with `String(x)`.                                                                                    |
 | `String.fromCharCode(n)`                         | One UTF-16 code unit with value `n` modulo 65536 for an integer argument.                                                                                                             |
 | `String(x)`, `x.toString()`                      | Exact decimal for a safe integer or bigint, or `true`/`false`. See [conversion](#convert-integers-to-strings).                                                                        |
+| `x.constructor.name`                             | `'String'`, `'Number'`, `'BigInt'` or `'Boolean'` if `x` names a value of that one type. Any other value is an error.                                                                 |
 | `s.length`                                       | The number of UTF-16 code units. `"😀".length` is 2.                                                                                                                                  |
 | `s[i]`                                           | The code unit at `i`. You must prove `0 <= i && i < s.length`, since JavaScript returns `undefined` otherwise.                                                                        |
 | `s.charAt(i)`                                    | The code unit at `i`, or `""` out of range.                                                                                                                                           |
@@ -233,7 +234,9 @@ As in JavaScript, the pattern matches UTF-16 code units, and without anchors it 
 - Character classes with ranges and negation. A negated class such as `[^a]` matches any other code unit, including a lone surrogate.
 - Groups `(...)` and `(?:...)`, and alternation.
 - The greedy or lazy quantifiers `*`, `+`, `?`, `{m}`, `{m,}` and `{m,n}` with counts up to 1000.
-- `^` only at the start and `$` only at the end of a top-level alternative, as in `/^a|b$/`.
+- `^` and `$`, also inside groups, as in `/(^|,)a(,|$)/`. `^` cannot come after another part, as in `/a?^b/`.
+- Lookahead `(?=...)` and `(?!...)`. For example, `/^(?!00)[0-9]{2}$/` accepts two digits other than `00`.
+- A backreference such as `\1` to a group that can match at most 64 texts, as in `/^\d+([-:])\d+\1\d+$/`. The group must always be matched before the backreference, so `/(a)?\1/` is refused.
 
 **Supported flags**
 
@@ -246,8 +249,9 @@ As in JavaScript, the pattern matches UTF-16 code units, and without anchors it 
 Everything else reports `Unsupported regular expression`:
 
 - The `g` and `y` flags on `test`, which make it depend on `lastIndex`, and the `u`, `v` and `d` flags.
-- Backreferences, lookahead and lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, anchors inside groups, and Annex B forms such as a literal `{` or `]`.
-- A regular expression stored in a local variable, `exec` and the properties of a regular expression other than [`source`](#name-a-regular-expression).
+- Lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, and Annex B forms such as a literal `{` or `]`.
+- An anchor or a lookahead in a group that can repeat, as in `/(?:(?!--).)*/`.
+- A regular expression in a local variable, unless the code [only tests it](#choose-between-regular-expressions), `exec` and the properties of a regular expression other than [`source`](#name-a-regular-expression).
 
 ### Name a regular expression
 
@@ -273,6 +277,24 @@ The constant stands for its literal in `slug.source`, `typeof slug`, `slug.test(
 - Class methods and `--isolated` functions need the literal.
 - The `source` property keeps the pattern text and escapes without the delimiters or flags. The value of `typeof slug` is `"object"`.
 - A fresh `new RegExp(pattern, flags).test(s)` can use string literals and module string constants. The flags are optional. A fresh global expression starts at zero. A sticky expression must match at zero, and cannot also use multiline mode.
+
+### Choose between regular expressions
+
+A function can test one of several constant patterns, from a condition or from an object of regular expressions:
+
+```ts
+const patterns = { DE: /^[0-9]{5}$/, US: /^[0-9]{5}(-[0-9]{4})?$/ };
+
+/** @ensures !(country === 'DE' && result) || code.length === 5 */
+export function isPostalCode(code: string, country: 'DE' | 'US'): boolean {
+  return patterns[country].test(code);
+}
+```
+
+- The forms are `(strict ? re : other).test(s)`, `patterns[key].test(s)`, and a `const` in the function with one of these values, as in `const pattern = strict ? re : other`.
+- The key must be the name of a field. For a key of the type `string`, test `Object.hasOwn(patterns, key)` first.
+- Other code could change a pattern that it gets, also in a frozen object. So the file cannot export the object, and every use of it and of the `const` in the file must be a `test`, `key in patterns`, `Object.hasOwn(patterns, key)` or `Object.keys(patterns)`.
+- An `--isolated` function can use such constants too.
 
 ### Search and match
 
@@ -407,6 +429,7 @@ export function isYes(answer: string): boolean {
 - `r` has no letter from `A` to `Z`. It is empty exactly when `s` is empty. It starts or ends with white space only if `s` does.
 - If `s` is ASCII, `r` is ASCII with the same length. If `s` also has no letter from `A` to `Z`, `r === s`.
 - If `s` is ASCII, these are exact: `r === 'literal'`, `includes`, `startsWith` and `endsWith` with a literal and no position, and `/pattern/.test(r)`.
+- A test such as `/^[0-9]{4}$/.test(s.toUpperCase())`, whose regular expression has no letters and nothing outside ASCII, says the same about `s` itself.
 - If `s.toLowerCase()` equals an ASCII literal, the input has at least as many UTF-16 code units as that literal, also when the input may have non-ASCII characters. This does not extend to `toUpperCase`.
 
 For up to 16 non-ASCII literals of at most 200 code units, the verifier uses its runtime Unicode tables when the input equals that literal. The output can change length, as in `ß` mapping to `SS`. Other inputs retain the general facts above.
