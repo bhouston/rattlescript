@@ -20,8 +20,8 @@ for (const [message, expected] of [
   });
 }
 
-test('publish the public packages in dependency order from main', () => {
-  assert.deepEqual(config.branches, ['main']);
+test('publish the public packages in dependency order from the release branch', () => {
+  assert.deepEqual(config.branches, ['release']);
   const roots = config.plugins
     .filter((plugin) => plugin[0] === '@anolilab/semantic-release-pnpm')
     .map(([, options]) => options.pkgRoot);

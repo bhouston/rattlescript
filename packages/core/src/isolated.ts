@@ -296,6 +296,15 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
   }
   parts.reverse();
   for (const [name, [id, at]] of names) {
+    if (
+      id === at &&
+      ts.isNewExpression(id.parent) &&
+      ts.isThrowStatement(id.parent.parent) &&
+      methods.importedError(id)
+    ) {
+      parts.push({ origin: at.getStart(), text: 'class ' + name + ' extends Error {}\n' });
+      continue;
+    }
     const value = methods.numericImport(id, at);
     if (value !== undefined) parts.push({ origin: at.getStart(), text: 'const ' + name + ' = ' + value + ';\n' });
   }
@@ -306,7 +315,7 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
 const callsExec = new Set(['test', 'match', 'matchAll', 'replace', 'replaceAll', 'search', 'split']);
 
 /** Functions that need the same object state and imported bodies as methods, including their callers. */
-function objectFunctions(source: ts.SourceFile) {
+function objectFunctions(source: ts.SourceFile, imported: (item: ts.ImportSpecifier) => string | undefined) {
   const selected = new Set<ts.FunctionDeclaration>();
   const callers = new Map<ts.FunctionDeclaration, ts.FunctionDeclaration[]>();
   const classes = new Set<string>();
@@ -335,12 +344,17 @@ function objectFunctions(source: ts.SourceFile) {
     function visit(node: ts.Node) {
       if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && ts.isIdentifier(node.expression)) {
         const target = bindingOf(node.expression)?.parent;
+        // A throw needs only the inherited constructor, checked by inheritedError.
+        const thrown = ts.isNewExpression(node) && ts.isThrowStatement(node.parent);
         if (target && ts.isFunctionDeclaration(target) && target.parent === source)
           callers.set(target, [...(callers.get(target) ?? []), fn]);
         if (
           target &&
+          !(thrown && ts.isImportSpecifier(target)) &&
           (ts.isClassDeclaration(target) ||
-            (ts.isImportSpecifier(target) && localImport(target.parent.parent.parent as ts.ImportDeclaration)))
+            (ts.isImportSpecifier(target) &&
+              !imported(target) &&
+              localImport(target.parent.parent.parent as ts.ImportDeclaration)))
         )
           selected.add(fn);
       }
@@ -594,6 +608,15 @@ function project(
     if (reserved(statement)) throw new Error(`${reservedNames} in an isolated function`);
     const origin = statement.getFullStart();
     const bindings = constants(statement, fn, methods);
+    function visit(node: ts.Node) {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+        const target = bindingOf(node.expression)?.parent;
+        const text = target && ts.isImportSpecifier(target) && contractImport(target);
+        if (text) bindings.push({ origin: node.getStart(), text, shared: true });
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(fn);
     checkNumericBindings(source.fileName, statement.getFullText(), [source, ...methods.sources()], packTypes);
     return [...bindings, { origin, text: statement.getFullText() + '\n' }];
   }
@@ -616,7 +639,24 @@ function project(
     return tags;
   }
   const functions: { statement: ts.Statement; pieces: Piece[] }[] = [];
-  const objects = classesOnly ? undefined : objectFunctions(source);
+  // Keep a call in the function checker when both files can expose its contract.
+  // Resolve only imports that a call uses. A file may have many other dependencies.
+  const exportsByModule = new Map<string, Set<string>>();
+  function contractImport(item: ts.ImportSpecifier) {
+    const stmt = item.parent.parent.parent;
+    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier) || stmt.attributes) return;
+    const specifier = stmt.moduleSpecifier.text;
+    let exported = exportsByModule.get(specifier);
+    if (!exported) {
+      exported = methodSources.contractExports(source, specifier);
+      exportsByModule.set(specifier, exported);
+    }
+    const original = (item.propertyName ?? item.name).text;
+    if (!/^\w+$/.test(original) || !exported.has(original) || bindingOf(item.name) !== item.name) return;
+    const name = item.propertyName ? original + ' as ' + item.name.text : original;
+    return 'import { ' + name + ' } from ' + JSON.stringify(specifier) + ';\n';
+  }
+  const objects = classesOnly ? undefined : objectFunctions(source, contractImport);
   // The members of a class with an invariant about an array, by their place.
   const sequenceMembers = new Set<string>();
   for (const statement of source.statements) {
@@ -827,7 +867,7 @@ function project(
               ?.every((id) => id === name),
         );
         if (!candidates.length) continue;
-        const lemmas = methodSources.lemmaExports(source, stmt.moduleSpecifier.text);
+        const lemmas = methodSources.contractExports(source, stmt.moduleSpecifier.text, true);
         for (const { name, propertyName } of candidates) {
           const original = (propertyName ?? name).text;
           if (!/^\w+$/.test(original) || !lemmas.has(original)) continue;
