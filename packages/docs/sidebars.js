@@ -24,7 +24,6 @@ module.exports = {
             'case-studies/chromajs',
             'case-studies/clidoc',
             'case-studies/colorjs',
-            'case-studies/contract-strength',
             'case-studies/cron-parser',
             'case-studies/d3-array',
             'case-studies/d3-ease',
