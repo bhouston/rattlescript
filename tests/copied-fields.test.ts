@@ -217,7 +217,7 @@ export class P {
     return (await verify([file])).verified.includes('P.claim');
   };
 
-  test.each([
+  test.each<Parameters<typeof claims>>([
     ['v: number[] | string[]', 'this.xs = v as number[];'],
     ['v: number[] | string[]', 'this.xs = v as any;'],
     ['v: number[] | string[]', 'this.xs = v as unknown as number[];'],
