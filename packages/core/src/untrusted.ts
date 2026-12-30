@@ -109,7 +109,8 @@ export function wrongTypes(source: ts.SourceFile, checker: ts.TypeChecker): ts.D
   file.checkJsDirective = undefined;
   try {
     const all = checker as ts.TypeChecker & { getDiagnostics(source: ts.SourceFile): ts.Diagnostic[] };
-    return all.getDiagnostics(source).filter(({ code }) => !keepsTypes(code));
+    // An error about a type that the library lacks, as for `using`, has no position.
+    return all.getDiagnostics(source).filter(({ start, code }) => start !== undefined && !keepsTypes(code));
   } finally {
     file.checkJsDirective = checkJsDirective;
   }
