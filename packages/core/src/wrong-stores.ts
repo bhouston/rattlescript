@@ -579,7 +579,9 @@ export function wrongStores(
   /** The stores of a value that the code copies from a field with a wrong one, each with the reason, by the wrong member. */
   const copies = new Map<ts.Node, { member: string; message: string }[]>();
   /** The paths in the values of stores that `follow` still has to trace. */
-  const asked = new Map<ts.Node, Map<string, readonly string[]>>();
+  let asked: { store: ts.Node; member: string; from: readonly string[] }[] = [];
+  /** All of them, also those that `follow` has traced. */
+  const paths = new Map<ts.Node, Set<string>>();
   /**
    * Why a store can give the field, or what a path of members and elements reads from it, a copy of such a value. If only a
    * part of the path is known to be wrong, as in `o.a` for `o.a.b`, the rest of it is traced first. With `isNew`, nothing is
@@ -593,8 +595,9 @@ export function wrongStores(
     const starts = (a: string, b: string) => `${a}.`.startsWith(`${b}.`);
     const found = all.find(({ member }) => member === key || (wanted && starts(member, wanted)));
     if (!found && key && (isNew || all.some(({ member }) => !member || starts(wanted, member)))) {
-      const paths = asked.get(store) ?? new Map<string, readonly string[]>();
-      asked.set(store, paths.set(key, from));
+      const known = paths.get(store) ?? new Set<string>();
+      if (!known.has(key)) asked.push({ store, member: key, from });
+      paths.set(store, known.add(key));
     }
     return found?.message;
   };
@@ -1094,25 +1097,23 @@ export function wrongStores(
           copies.set(store, [...all, { member, message }]);
           isNew = true;
         }
-        for (const [store, paths] of asked) {
+        const added = asked;
+        asked = [];
+        for (const { store, member, from } of added) {
           const given = stores.filter((one) => one.store === store);
-          for (const [member, from] of paths) {
-            paths.delete(member);
-            if (given.some((one) => one.member === member)) continue;
-            isNew = true;
-            const names = from.filter((step) => step !== element);
-            for (const one of given)
-              if (!one.member)
-                stores.push({
-                  ...one,
-                  value: objects.get(store) ?? one.value,
-                  from: [...one.from, ...names],
-                  member,
-                  isElement: from.at(-1) === element,
-                });
-          }
+          if (given.some((one) => one.member === member)) continue;
+          isNew = true;
+          const names = from.filter((step) => step !== element);
+          for (const one of given)
+            if (!one.member)
+              stores.push({
+                ...one,
+                value: objects.get(store) ?? one.value,
+                from: [...one.from, ...names],
+                member,
+                isElement: from.at(-1) === element,
+              });
         }
-        asked.clear();
       } while (isNew);
     };
   };
@@ -1121,7 +1122,7 @@ export function wrongStores(
   return (given, key, isStatic = false) => {
     if (!run) (run = follow())();
     let found = judge(given, key, isStatic);
-    while (asked.size) {
+    while (asked.length) {
       run();
       found = judge(given, key, isStatic);
     }
