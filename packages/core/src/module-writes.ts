@@ -360,20 +360,18 @@ function isOwnMember({ expression }: Access) {
 
 /** The function, or the member of a class, whose code a node is in. */
 const codeAround = (node: ts.Node) => ts.findAncestor(node, (at) => ts.isFunctionLike(at) || ts.isClassElement(at));
-/** The same for a declared name. The name of a function is outside its own code. */
-const codeOfName = (name: ts.Identifier) =>
-  codeAround(ts.isFunctionDeclaration(name.parent) ? name.parent.parent : name);
 
 /** The declaration of a name, if every store in it is one that names it: its declaration, or one that `isStored` finds. */
 function plainName(use: ts.Node): ts.Identifier | undefined {
   const name = ts.isIdentifier(use) ? bindingOf(use) : undefined;
   // Other code can give a value to a declared name, and to `N.name` of a namespace.
   if (!name || isAmbient(name.parent) || ts.findAncestor(name, ts.isModuleDeclaration)) return;
-  // Without strict mode, a function in a block also gives its value to the name in the function around it.
-  const replaced = namesOf(name.getSourceFile())
-    .get(name.text)!
-    .some((at) => at !== name && ts.isFunctionDeclaration(at.parent) && codeOfName(at) === codeOfName(name));
-  return replaced ? undefined : name;
+  // Without strict mode, a function in a block also makes or changes a variable of the function around the block.
+  const inBlock = ({ parent }: ts.Identifier) =>
+    ts.isFunctionDeclaration(parent) &&
+    !ts.isSourceFile(parent.parent) &&
+    !(ts.isBlock(parent.parent) && ts.isFunctionLike(parent.parent.parent));
+  return namesOf(name.getSourceFile()).get(name.text)!.some(inBlock) ? undefined : name;
 }
 
 /** Where a variable or a function gets a value: its declaration, and each store in it. */
@@ -446,7 +444,10 @@ function keepsStack(node: ts.Expression, value: Stored | undefined): boolean {
   const given = unwrap(value);
   const holds = (key: string) => ts.isIdentifier(given) && holdsStackOption(given, key);
   if (isStackOption(node, 'stackTraceLimit'))
-    return ts.isNumericLiteral(constantValue(given)) || holds('stackTraceLimit');
+    return (
+      (ts.isNumericLiteral(constantValue(given)) && (!ts.isIdentifier(given) || !!plainName(given))) ||
+      holds('stackTraceLimit')
+    );
   if (!isStackOption(node, 'prepareStackTrace')) return false;
   const isUndefined = ts.isIdentifier(given) && given.text === 'undefined' && isGlobal(given);
   return isUndefined || isVoidZero(given) || holds('prepareStackTrace');
