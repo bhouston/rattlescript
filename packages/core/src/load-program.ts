@@ -106,8 +106,11 @@ interface LoadRequest {
   trackFields?: boolean;
   /** Keep the text of isolated files for generated tests. */
   keepOriginals?: boolean;
-  /** Runs before the search for code that no proof may rely on. */
-  acceptErrors?: (program: ts.Program, files: string[]) => void;
+  /**
+   * Runs before the search for code that no proof may rely on. `withNulls` makes the program without `strictNullChecks`,
+   * if the project turns it off.
+   */
+  acceptErrors?: (program: ts.Program, files: string[], withNulls?: () => ts.Program) => void;
 }
 
 /** A program with rewritten contracts, which TypeScript has bound but not yet checked. */
@@ -756,20 +759,20 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
         .flatMap(globalValues),
     );
   const taken = globals.filter(({ text }) => limitName.test(text) || calls.has(text));
-  // The same files with the types that the project gives to a read by index. See `untrustedStatements`.
+  const { noUncheckedIndexedAccess, strictNullChecks, strict } = config.compilerOptions ?? {};
+  // The same files with an option of the project that the checks do not use.
+  const programWith = (option: ts.CompilerOptions) =>
+    ts.createProgram(
+      program.getRootFileNames(),
+      { ...options, ...option },
+      { ...rewritten.host, getSourceFile: (path) => program.getSourceFile(path) },
+    );
+  // The types that the project gives to a read by index. See `untrustedStatements`.
   const indexed =
-    !config.projected && config.compilerOptions?.noUncheckedIndexedAccess
-      ? ts
-          .createProgram(
-            program.getRootFileNames(),
-            { ...options, noUncheckedIndexedAccess: true },
-            {
-              ...rewritten.host,
-              getSourceFile: (path) => program.getSourceFile(path),
-            },
-          )
-          .getTypeChecker()
+    !config.projected && noUncheckedIndexedAccess
+      ? programWith({ noUncheckedIndexedAccess }).getTypeChecker()
       : undefined;
+  const withNulls = (strictNullChecks ?? strict) === false && (() => programWith({ strictNullChecks: false }));
   const { problems, untrusted, errorsBehind, unsetField } = inspectProgram(
     program,
     options,
@@ -779,7 +782,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
     taken,
     config.projected,
     indexed,
-    () => request.acceptErrors?.(program, files),
+    () => request.acceptErrors?.(program, files, withNulls || undefined),
   );
   if (problems.length)
     return { rejected: [...diagnostics, ...problems], program, errorsBehind, tagWarnings: rewritten.tagWarnings };

@@ -48,6 +48,8 @@ export const acceptedErrors = new WeakMap<
   ts.SourceFile,
   readonly { start: number; code: number; problem: Diagnostic }[]
 >();
+/** Where the accepted errors of a file can give a value of a wrong type. */
+export const wrongStarts = new WeakMap<ts.SourceFile, readonly number[]>();
 
 function suppression(source: ts.SourceFile, pos: number, where = ''): Diagnostic {
   const { line, character } = source.getLineAndCharacterOfPosition(pos);
@@ -87,7 +89,7 @@ export const suppresses = (source: ts.SourceFile) =>
 
 // A read through null or undefined throws, or gives a scalar of the declared type. An implicit `any` is an `any` as if the
 // code had written it. No other error is known to leave every value with its declared type.
-const keepsTypes = (code: number) =>
+export const keepsTypes = (code: number) =>
   [2531, 2532, 2533, 18047, 18048, 18049].includes(code) || (code >= 7000 && code < 8000);
 
 /**
@@ -102,8 +104,8 @@ function suppressedLines(source: ts.SourceFile, wrong = false): Map<number, numb
     do lines.set(++line, range.pos);
     while (line < starts.length && /^\s*(?:\/\/.*)?$/.test(source.text.slice(starts[line], starts[line + 1]).trim()));
   }
-  for (const { start, code } of acceptedErrors.get(source) ?? []) {
-    if (wrong && keepsTypes(code)) continue;
+  const errors = acceptedErrors.get(source) ?? [];
+  for (const start of (wrong && wrongStarts.get(source)) || errors.map((error) => error.start)) {
     const { line } = source.getLineAndCharacterOfPosition(start);
     if (!lines.has(line)) lines.set(line, start);
   }

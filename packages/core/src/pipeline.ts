@@ -56,7 +56,15 @@ import { classInvariants, contractClass } from './methods.js';
 import { schemaNames } from './schemas.js';
 import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
 import { importsHelper, leaveCallers } from './isolated.js';
-import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
+import {
+  acceptedErrors,
+  fileSuppression,
+  keepsTypes,
+  uncheckedFile,
+  wrongStarts,
+  type Distrust,
+  type Untrusted,
+} from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
 import { indirectStores, outsideStores } from './outside-stores.js';
 import { namedWrites } from './module-writes.js';
@@ -309,7 +317,8 @@ const onlyTypes = new Set([1016, 8024]);
 
 // With `contractsOnly`, a type error only matters to a proof that depends on the code with the error. `untrustedStatements`
 // finds those proofs, as it does for an error that a comment hides.
-function acceptErrors(program: ts.Program, files: string[]) {
+function acceptErrors(program: ts.Program, files: string[], withNulls?: () => ts.Program) {
+  let own: ts.Program | undefined;
   for (const file of files) {
     const source = program.getSourceFile(file);
     if (!source || source.isDeclarationFile) continue;
@@ -323,6 +332,12 @@ function acceptErrors(program: ts.Program, files: string[]) {
     acceptedErrors.set(
       source,
       errors.map((error) => ({ start: error.start!, code: error.code, problem: typeError(error) })),
+    );
+    // No proof covers null and undefined in place of another value if the project turns `strictNullChecks` off.
+    own ??= withNulls?.();
+    wrongStarts.set(
+      source,
+      (own ? typeErrors(own, source) : errors).filter(({ code }) => !keepsTypes(code)).map(({ start }) => start!),
     );
   }
 }
@@ -972,9 +987,9 @@ async function checkProgram(
     keepOriginals: !!tests || !!collectors.replay,
     ...(config.contractsOnly &&
       !config.projected && {
-        acceptErrors: (program, files) => {
+        acceptErrors: (program, files, withNulls) => {
           connection = connect(program, files);
-          acceptErrors(program, connection.groups.flat());
+          acceptErrors(program, connection.groups.flat(), withNulls);
         },
       }),
   });
