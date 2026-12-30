@@ -3,7 +3,7 @@ import ts from 'typescript';
 import { builtIn, javascriptFile } from './extensions.js';
 import { hidesNil } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
-import { fieldChanges, placesOf, placeValue, replaces, type FieldChange } from './field-types.js';
+import { calculates, fieldChanges, placesOf, placeValue, replaces, type FieldChange } from './field-types.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { misfitsOf } from './method-source.js';
 import { classesOf, classStandIns, typeAt } from './class-types.js';
@@ -204,6 +204,25 @@ export function wrongStores(
     checker.isTypeAssignableTo(type, target)
       ? undefined
       : { message: `Type ${checker.typeToString(type)} is not assignable to type ${checker.typeToString(target)}` };
+  /** The problem of a store whose cast can hide it from TypeScript. */
+  const hiddenMismatch = (store: FieldChange, target: ts.Type) => {
+    const value = placeValue(store);
+    const type = value && checker.getTypeAtLocation(unwrap(value));
+    const wrong = type && mismatch(type, target);
+    const operator = calculates(store.node);
+    if (wrong || !operator) return wrong;
+    const isText = (t: ts.Type) => !!(t.flags & ts.TypeFlags.StringLike);
+    const parts = target.isUnion() ? target.types : [target];
+    const [number, bigint] = [checker.getNumberType(), checker.getBigIntType()];
+    // The sum of a text and any other value is a text.
+    const texts = operator === '+=' ? [...parts, ...(type ? [type] : [])].filter(isText) : [];
+    return (
+      (texts.length ? mismatch(checker.getStringType(), target) : undefined) ??
+      (operator === '+=' && (parts.every(isText) || (type && isText(type)))
+        ? undefined
+        : mismatch(bigint, target) && mismatch(number, target))
+    );
+  };
   /** The problem of a store in a base class or an interface that gives the field a wider type than the class of the reader. */
   const widerStore = (store: FieldChange, key: string, target: ts.Type) => {
     const value = placeValue(store);
@@ -445,10 +464,9 @@ export function wrongStores(
         const value = placeValue(store);
         const hidden =
           target &&
-          value &&
           !ts.isClassLike(store.object) &&
-          (ts.isAssertionExpression(value) || wrapper(store.object) || dynamic)
-            ? mismatch(checker.getTypeAtLocation(unwrap(value)), target)
+          ((value && ts.isAssertionExpression(value)) || wrapper(store.object) || wrapper(store.node.parent) || dynamic)
+            ? hiddenMismatch(store, target)
             : undefined;
         const misfit =
           wrong ??
