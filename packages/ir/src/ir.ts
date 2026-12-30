@@ -88,7 +88,9 @@ export type StringMethod =
   | 'radixText'
   | 'fromCharCode'
   | 'decodeURIComponent'
-  | 'encodeURIComponent';
+  | 'encodeURIComponent'
+  /** The text of `JSON.stringify` for a string. */
+  | 'quote';
 /** Whether a `math` method is `Number(x)` of a bigint or `BigInt(x)` of a number. */
 export const isConversion = (method: string) => method === 'Number' || method === 'BigInt';
 export type ArraySort = `${Scalar | Generic | 'unknown'}[]` | `(${Nullable})[]`;

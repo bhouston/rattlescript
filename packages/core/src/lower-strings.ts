@@ -505,19 +505,51 @@ export function matchTest(
 
 /** `JSON.stringify(x)` of a value for which it runs no other code, such as `toJSON`, and always gives a string. */
 function jsonText(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed {
-  const loc = location(node);
   const [arg, ...others] = node.arguments;
   if (!arg || others.length || ts.isSpreadElement(arg) || node.typeArguments || node.questionDotToken)
     return fail(node, 'Expected JSON.stringify(value) with one argument');
-  const none: Expr = { kind: 'literal', value: 'null', loc };
-  if (arg.kind === ts.SyntaxKind.NullKeyword) return { sort: 'string', expr: none };
-  const value = lowering.expression(arg, scope, mode);
-  if (value.sort === 'boolean' || value.sort === 'number') return { sort: 'string', expr: toText(value, arg, fail) };
-  if (value.sort !== 'float64' && value.sort !== 'float32')
-    return fail(
+  return { sort: 'string', expr: jsonValue(lowering, arg, scope, mode) };
+}
+
+/** The JSON text of a value. The names of an object literal say which fields it has, and in which order. */
+function jsonValue(lowering: Lowering, given: ts.Expression, scope: Scope, mode: Mode): Expr {
+  const arg = unwrap(given);
+  const loc = location(arg);
+  const literal = (value: string): Expr => ({ kind: 'literal', value, loc });
+  if (arg.kind === ts.SyntaxKind.NullKeyword) return literal('null');
+  if (ts.isObjectLiteralExpression(arg)) {
+    const names = new Set<string>();
+    let expr = literal('{');
+    const add = (right: Expr) => (expr = { kind: 'binary', op: '+', left: expr, right, loc });
+    for (const field of arg.properties) {
+      const { name } = field;
+      const value = ts.isPropertyAssignment(field)
+        ? field.initializer
+        : ts.isShorthandPropertyAssignment(field)
+          ? field.name
+          : undefined;
+      if (!value || !name || !(ts.isIdentifier(name) || ts.isStringLiteral(name)))
+        return fail(field, 'An object in JSON.stringify can have only fields of the form name: value');
+      // An object lists the names that are whole numbers first, and `__proto__: x` is not a field.
+      if (/^\d+$/.test(name.text) || name.text === '__proto__' || names.has(name.text))
+        return fail(name, `The field ${name.text} of an object in JSON.stringify is unsupported`);
+      add(literal((names.size ? ',' : '') + JSON.stringify(name.text) + ':'));
+      names.add(name.text);
+      add(jsonValue(lowering, value, scope, mode));
+    }
+    add(literal('}'));
+    return expr;
+  }
+  const refuse = () =>
+    fail(
       arg,
-      'JSON.stringify is supported only for a number, a boolean or null. An object can have a toJSON method, a bigint throws, and undefined gives undefined instead of a string',
+      'JSON.stringify is supported only for a string, a number, a boolean, null or an object literal of them. Another object can have a toJSON method or more fields, a bigint throws, and undefined gives undefined or leaves out the field',
     );
+  if (lowering.checker.getTypeAtLocation(given).flags & ts.TypeFlags.Object) return refuse();
+  const value = lowering.expression(given, scope, mode);
+  if (value.sort === 'string') return { kind: 'string', method: 'quote', args: [value.expr], loc };
+  if (value.sort === 'boolean' || value.sort === 'number') return toText(value, arg, fail);
+  if (value.sort !== 'float64' && value.sort !== 'float32') return refuse();
   // Every other number has the text of String(x), and that is "0" for both zeros.
   return once(lowering, value, ({ expr }) => ({
     sort: 'string',
@@ -525,10 +557,10 @@ function jsonText(lowering: Lowering, node: ts.CallExpression, scope: Scope, mod
       kind: 'conditional',
       test: { kind: 'math', method: 'isFinite', args: [expr], loc },
       yes: { kind: 'string', method: 'String', args: [expr], loc },
-      else: none,
+      else: literal('null'),
       loc,
     },
-  }));
+  })).expr;
 }
 
 export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
