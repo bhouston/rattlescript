@@ -203,5 +203,13 @@ export function tableProblem(
     .find((id) => id !== d.name && !isLabel(id) && bindingsOf(id).includes(d.name as ts.Identifier) && !onlyReads(id));
   if (!use) return;
   const { line } = file.getLineAndCharacterOfPosition(use.getStart());
+  if (
+    kind === 'object' &&
+    (ts.isPropertyAccessExpression(use.parent) || ts.isElementAccessExpression(use.parent)) &&
+    ts.isBinaryExpression(use.parent.parent) &&
+    use.parent.parent.left === use.parent &&
+    use.parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+  )
+    return `The write to ${use.parent.getText()} in line ${line + 1} can change it. Pass ${d.name.getText()} as an object parameter to each function and use that parameter in @ensures`;
   return `The code ${use.parent.getText().split('\n')[0]} in line ${line + 1} can change it or pass it on. Remove that use${own ? ', or write Object.freeze(...) around the value' : ''}`;
 }
