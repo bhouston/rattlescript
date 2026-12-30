@@ -109,3 +109,5 @@ VerifyScript evaluates scalar prop and child expressions in order, including the
 - `ref`, `key`, also in a spread, nested elements, component tags and catching factory exceptions are unsupported.
 - A top-level function or class that contains JSX and has no contract is skipped. The report counts it as not checked, and checked functions cannot call it.
 - In default mode, a function without JSX that calls a hook is reported, as in any other file. For a `.jsx` file with such code, use `--isolated`. In TypeScript, move the calculation to its own `.ts` file.
+
+In the Recharts v3.11.3 [Dot](https://github.com/recharts/recharts/blob/v3.11.3/src/shape/Dot.tsx) and [Curve](https://github.com/recharts/recharts/blob/v3.11.3/src/shape/Curve.tsx) fixtures, the SVG and event helpers return opaque `object` values. Their types cannot rule out getters or special props. Neither component verifies. Removing the spreads still leaves unchecked calls to `clsx` in both fixtures and `isNumber` in Dot. Curve also needs a model for `useChartLayout`, its `pathRef` field and the JSX `ref` prop.
