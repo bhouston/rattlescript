@@ -243,6 +243,7 @@ test.each([
   ],
   ['a byte past the end', '/** @ensures true */', '(b: Uint8Array): number { return b[0]!; }'],
   ['a new object with it', '/** @ensures true */', '(b: Uint8Array): { b: Uint8Array } { return { b }; }'],
+  ['Array.isArray in a contract', '/** @ensures Array.isArray(b) */', '(b: Uint8Array): number { return b.length; }'],
   ['identity', '/** @ensures result */', '(a: Uint8Array, b: Uint8Array): boolean { return a === b; }'],
 ])('a claim about a Uint8Array is refused: %s', async (_, claim, code) => {
   const { verified, messages } = await checkPlain(`${isArray}${claim}\nexport function f${code}`);
@@ -287,7 +288,7 @@ export function f(): number { const a = new Uint8Array(1); const b = new Uint8Ar
   ],
   [
     'a write in a loop',
-    `/** @requires b.length >= 4
+    `/** @requires b.length >= 13
  * @ensures b.length === old(b.length) && b[9] === old(b[9]) */
 export function f(b: Uint8Array): void {
   /** @invariant 0 <= i && i <= 4 && b[9] === old(b[9]) */
