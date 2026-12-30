@@ -52,7 +52,7 @@ VerifyScript reads your code with the TypeScript compiler in strict mode. It fol
 
 **Limits**
 
-- Every solver attempt has a [resource limit and a time limit](api.md#limit-the-solver). For a proof that needs more solver steps, raise the first with `--query-resource-limit` on `check` or `build`. The Node API accepts a positive integer `queryTimeoutMs` up to 2147483647.
+- Every solver attempt has a [resource limit and a time limit](api.md#limit-the-solver). The Node API accepts a positive integer `queryTimeoutMs` up to 2147483647.
 - Each function is limited to 10,000 expression visits, 64 quantified expressions and eight nested quantifiers.
 - A callback block can contain at most eight branches.
 
