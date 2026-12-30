@@ -988,8 +988,8 @@ test.each([
     ['counted', 'whole'],
   ],
   ['const none: {} = Array.prototype;\nconst m: { join?: null } = none;\nm.join = null;', ['counted', 'whole']],
-  ["(Array.prototype as any).join = () => 'x';", ['counted', 'whole']],
-  ["Object.assign(Array.prototype, { join: () => 'x' });", ['counted', 'whole']],
+  ["(Array.prototype as any).join = () => 'x';", []],
+  ["Object.assign(Array.prototype, { join: () => 'x' });", []],
 ])('methods of a class that code in another file leaves alone: %s', async (code, verified) => {
   const cls = `export class C {
   /** @requires xs.length === 0
