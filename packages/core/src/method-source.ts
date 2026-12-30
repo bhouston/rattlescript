@@ -197,6 +197,8 @@ export class MethodSources {
     readonly linked?: ClassInputs['linked'],
     readonly statics?: ClassInputs['statics'],
     readonly browserObject?: ClassInputs['browserObject'],
+    /** The members of built-ins that other code may replace, if an ordinary run has read that code. */
+    readonly replacedNames?: ClassInputs['replacedNames'],
   ) {}
 
   /** The files that the method checker has parsed, for every method. */

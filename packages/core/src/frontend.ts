@@ -2597,6 +2597,8 @@ export function lower(
   overriders: ReadonlyMap<string, readonly Overrider[]>;
   /** The writes to a member of an object that can be a built-in one. */
   builtinWrites: BuiltinWrite[];
+  /** The members of built-ins that other code may replace for class methods, with whether it can replace an accessor. */
+  replacedNames: ReadonlyMap<string, boolean>;
   /** With `contractsOnly`, how many functions were left out. */
   withoutContract: number;
   /** Declarations to look for in project files outside the proof groups. */
@@ -3980,9 +3982,15 @@ export function lower(
     ),
   );
   for (const name of foreignNames) replaced.add(name);
-  // A method can run with another object as `this`.
+  // The names that count for class methods.
+  const inMethods = new Set(foreignNames);
+  // A method can run with another object as `this`. Other code can copy the members of a new object to a built-in one.
   for (const [file, writes] of written)
-    if ('own' in writes && !elsewhere.has(file)) for (const name of writes.own) replaced.add(name);
+    if ('own' in writes && !elsewhere.has(file))
+      for (const [name, isNew] of writes.own) {
+        replaced.add(name);
+        if (!isNew) inMethods.add(name);
+      }
   const builtinWrites = [...written.values()].flatMap((writes) =>
     writes instanceof Unsupported
       ? []
@@ -4147,12 +4155,12 @@ export function lower(
         fail(declaration, (e as Error).message);
       }
       // The source does not name the method that + and < call.
-      if ((unknown || foreignNames.has('valueOf')) && readsDate(fn))
+      if ((unknown || replaced.has('valueOf')) && readsDate(fn))
         fail(
           declaration,
           `valueOf of a Date ${unknown ? mayReplace(unknown) : 'may be replaced: code that is not checked writes to this name'}`,
         );
-      if ((unknown || listTextCalls.some((name) => foreignNames.has(name))) && readsListText(fn))
+      if ((unknown || listTextCalls.some((name) => replaced.has(name))) && readsListText(fn))
         fail(
           declaration,
           `The text of an array ${unknown ? mayReplace(unknown) : 'may be replaced: code that is not checked writes to join or toString'}`,
@@ -4234,6 +4242,10 @@ export function lower(
     replacedMembers,
     overriders,
     builtinWrites,
+    replacedNames: new Map([
+      ...[...inMethods].map((name) => [name, false] as const),
+      ...builtinWrites.flatMap(({ key, kind }) => (kind === 'redefined' ? [[key, true] as const] : [])),
+    ]),
     ...rest,
   };
 }
