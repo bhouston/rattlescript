@@ -635,6 +635,12 @@ export class Parts<T> {
     "const put = (key: string) => { Reflect.set(l, key, 'a'); }; put('g'); put('f')",
     "const put = (key: string) => { Reflect.set(l, key, 'a'); }; put(name)",
     "const put = (key: string) => { Reflect.set(l, key, 'a'); }; put('g'); [name].forEach(put)",
+    // Calls that the name alone does not show: by the inner name of a function expression, and from another file.
+    "const put = function again(key: string): void { (l as any)[key] = 'a'; if (key === 'g') again(name); }; put('g')",
+    `put(l, 'g'); } }
+function put(l: L, key: string): void { (l as any)[key] = 'a'; }
+export { put };
+export class Rest { rest(): void {`,
   ])
     expect((await store(change)).verified, change).toEqual([]);
   for (const change of [

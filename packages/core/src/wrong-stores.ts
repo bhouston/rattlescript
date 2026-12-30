@@ -159,6 +159,8 @@ function argumentsFor(name: ts.Identifier): ts.Expression[] | undefined {
   const parameter = name.parent;
   if (!ts.isParameter(parameter) || parameter.dotDotDotToken || parameter.initializer || reassigned(name)) return;
   const code = parameter.parent;
+  // A function expression can call itself by a name of its own.
+  if (ts.isFunctionExpression(code) && code.name) return;
   let place: ts.Node = code;
   while (wrapper(place.parent)) place = place.parent;
   const owner = ts.isFunctionDeclaration(code) ? code : place.parent;
@@ -172,6 +174,7 @@ function argumentsFor(name: ts.Identifier): ts.Expression[] | undefined {
     const call = use.parent;
     // The name of a member, as in `this.put()`, is no use of the function. That in `{ put }` is one.
     const isMember = 'name' in call && call.name === use && !ts.isShorthandPropertyAssignment(call);
+    if (ts.isExportSpecifier(call)) return;
     if (isMember || bindingOf(use) !== owner.name) continue;
     if (!ts.isCallExpression(call) || call.expression !== use || call.arguments.some(ts.isSpreadElement)) return;
     if (call.arguments[at]) found.push(call.arguments[at]);
