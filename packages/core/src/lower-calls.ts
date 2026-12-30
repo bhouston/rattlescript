@@ -39,7 +39,7 @@ import { canRunFirst } from './evaluation-order.js';
 import { parameterCall } from './function-parameters.js';
 import { builtIn } from './extensions.js';
 import { harmless } from './harmless.js';
-import { isFunctionValue } from './inner-functions.js';
+import { isFunctionValue, strip } from './inner-functions.js';
 import { functionArgument, isScalar } from './local-functions.js';
 import { collectionFields, parameterKey } from './records.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
@@ -63,6 +63,7 @@ import {
   unbound,
 } from './lower-records.js';
 import { overloadResult } from './overloads.js';
+import { literalRows } from './record-storage.js';
 import { handedOver, isCallable, pickedLocals, unreadParameter } from './read-keys.js';
 import { valueSymbol, type CheckedFunction } from './module-scope.js';
 import {
@@ -785,7 +786,10 @@ export function functionCall(
       );
   };
   const records = (arg: ts.Expression, shape: Shape, i: number) => {
-    const values = elementsArgument(lowering, arg, shape, scope, mode);
+    const given = strip(arg);
+    const values = ts.isArrayLiteralExpression(given)
+      ? literalRows(lowering, given, shape, scope, mode, unread)
+      : elementsArgument(lowering, arg, shape, scope, mode);
     refuseShared(arg, values);
     checkFields(checker, arg, checker.getTypeAtLocation(parameters[i]!), true);
     return values;
