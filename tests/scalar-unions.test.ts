@@ -1074,11 +1074,12 @@ test('rejects a default, a wait and an array argument for a scalar or an array',
   ]);
 });
 
-const held = `type Opt = { readonly min: number; readonly max?: number };
+const held = `type X = { x: number };
+type Opt = { readonly min: number; readonly max?: number };
 /** @ensures typeof o !== 'number' || Object.is(result, o)
  * @ensures typeof o === 'number' || Object.is(result, (o as Opt).min) */
 export function min(o: Opt | number): number { return typeof o === 'object' ? o.min : o; }
-/** @ensures n === 0 ? result === false : result !== false && Object.is((result as { x: number }).x, n) */
+/** @ensures n === 0 ? result === false : result !== false && Object.is((result as X).x, n) */
 export function point(n: number): { x: number } | false { return n === 0 ? false : { x: n }; }
 /** @ensures true */
 export function need(o: Opt): number { return o.min; }
@@ -1128,12 +1129,12 @@ test.each([
 test.each([
   ['n === 0 ? false : { x: n }', 'result === false', false],
   ['n === 0 ? false : { x: n }', 'result !== false', false],
-  ['n === 0 ? false : { x: 1 }', 'result === false || (result as { x: number }).x === 1', true],
-  ['n === 0 ? false : { x: 1 }', '(result as { x: number }).x === 1', false],
+  ['n === 0 ? false : { x: 1 }', 'result === false || (result as X).x === 1', true],
+  ['n === 0 ? false : { x: 1 }', '(result as X).x === 1', false],
   ['n === 0 ? (true as never) : { x: 1 }', 'true', false],
 ])('returns %s with %s', async (value, post, ok) => {
   const { verified } = await check(
-    `/** @ensures ${post} */\nexport function f(n: number): { x: number } | false { return ${value}; }`,
+    `type X = { x: number };\n/** @ensures ${post} */\nexport function f(n: number): X | false { return ${value}; }`,
   );
   expect(verified).toEqual(ok ? ['f'] : []);
 });

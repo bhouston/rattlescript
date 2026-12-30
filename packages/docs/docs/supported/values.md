@@ -249,11 +249,13 @@ export function first(command: string | readonly string[] | undefined): string {
 A parameter or a result of a function can be a scalar or one plain object, also beside `null` and `undefined`:
 
 ```ts
+type Limit = { min: number };
+
 /**
  * @ensures typeof range !== 'number' || result === (n >= range)
- * @ensures typeof range === 'number' || result === (n >= (range as { min: number }).min)
+ * @ensures typeof range === 'number' || result === (n >= (range as Limit).min)
  */
-export function isAtLeast(n: number, range: { min: number } | number): boolean {
+export function isAtLeast(n: number, range: Limit | number): boolean {
   const min = typeof range === 'object' ? range.min : range;
   return n >= min;
 }
