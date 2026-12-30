@@ -216,7 +216,7 @@ test.each<[Record<string, number>, string, string, string]>([
   [{ a: 255, b: 2 ** 23 }, 'a | (b << 8)', 'true', 'result === a + b * 256'],
   [{ a: 255, b: 255 }, '(a | (b << 24)) >>> 0', 'result === a + b * 16777216', 'result < 4278190080'],
   [{ a: 255, b: 255 }, 'a | (b << 24)', 'true', 'result === a + b * 16777216'],
-  [{ size: 2 ** 31 - 1 }, 'size & -32768', 'size - 32768 < result && result <= size', 'result % 65536 === 0'],
+  [{ size: 2 ** 31 - 1 }, 'size & -32768', 'size - 32768 < result && result <= size', 'result === size'],
   [{ size: 2 ** 32 }, 'size & -32768', 'result <= size', 'result >= 0'],
   [{ size: 2 ** 20 }, 'size & -32767', 'result <= size', 'result % 2 === 0'],
 ])('%o: %s as an integer', async (largest, body, right, wrong) => {
