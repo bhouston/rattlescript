@@ -501,6 +501,26 @@ test('small-angle accuracy is an explicit, local and revocable runtime assumptio
   ]);
 });
 
+test('the single translation of an isolated float product gets the configured solver limit', async () => {
+  const file = fixture(
+    `/**
+ * @param {float64} seconds
+ * @param {float64} scale
+ * @returns {float64}
+ * @requires scale === 1000 && seconds >= 0 && seconds <= 86400
+ * @ensures result >= 0 && result <= 86400000
+ * @ensures implies(seconds === 2.5, result === 2500)
+ */
+function secondsToMillis(seconds, scale) {
+  return seconds * scale;
+}`,
+    'js',
+  );
+  const result = await verify([file], { isolated: true, numericMode: 'safe-integer' });
+  expect(result.diagnostics).toEqual([]);
+  expect(result.verified).toEqual(['secondsToMillis']);
+});
+
 test('normalizing a clamped sample retains its endpoints and range', async () => {
   const source = `/**
  * @numeric float64

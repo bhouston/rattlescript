@@ -91,3 +91,35 @@ test.each(cases)(
   },
   60_000,
 );
+
+test('Recharts unit conversion preserves NaN for each nonzero finite rate', async () => {
+  const file = join(directory, 'units.ts');
+  const source = `import type {float64} from '@verifyscript/core';
+type Unit = 'cm' | 'mm' | 'pt' | 'pc' | 'in' | 'Q' | 'px';
+const rates:Record<Unit,number> = {
+  cm:96/2.54, mm:96/25.4, pt:96/72, pc:96/6, in:96, Q:96/(2.54*40), px:1
+};
+/** @ensures Number.isNaN(value) === Number.isNaN(result) */
+export function convertToPx(value:float64,unit:Unit):float64 {
+  return value * rates[unit];
+}`;
+  writeFileSync(file, source);
+  expect(await verify([file])).toMatchObject({ verified: ['convertToPx'], diagnostics: [] });
+  writeFileSync(file, source.replace('px:1', 'px:0'));
+  expect((await verify([file])).diagnostics[0]?.message).toBe('Postcondition failed');
+});
+
+test('IES interpolation retains its endpoint proofs without classifying the product', async () => {
+  const file = join(directory, 'profile.ts');
+  writeFileSync(
+    file,
+    `/**
+ * @ensures t !== 0 || !Number.isFinite(b - a) || result === a
+ * @ensures a !== b || !Number.isFinite(a) || !Number.isFinite(t) || result === a
+ */
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}`,
+  );
+  expect(await verify([file])).toMatchObject({ verified: ['lerp'], diagnostics: [] });
+});

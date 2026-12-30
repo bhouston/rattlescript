@@ -337,3 +337,26 @@ test('formulas without a rule or with too many terms keep their form', () => {
   expect(withoutFloats(ctx, [long])).toBeUndefined();
   expect([...simpleValues(ctx, [long])]).toEqual([]);
 });
+
+test('NaN classification of products agrees with IEEE multiplication', async () => {
+  for (const [a, b] of [
+    [x, y],
+    [x, ctx.If(c, y, float(1))],
+  ] as const) {
+    const product = fp.arithmetic(ctx, '*', fp.floating(a), fp.floating(b))!;
+    const test = fp.classify('isNaN', product);
+    const expected = a.mul(ctx.FloatRM.RNE(), b).isNaN();
+    for (const useFactor of b === y ? [true] : [true, false]) {
+      await agree(
+        pairsOf(expected).map(([m, n]) => {
+          const env: Values = [
+            [x, float(m)],
+            [y, float(n)],
+            [c, ctx.Bool.val(useFactor)],
+          ];
+          return [test, env, expected, env];
+        }),
+      );
+    }
+  }
+});

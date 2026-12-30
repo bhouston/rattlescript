@@ -151,6 +151,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **Evaluation order.** For arithmetic returns, `lower-updates.ts` emits a leading prefix or compound update before the expression that reads the new value. For a conditional update it saves the comparison in a temporary and branches on it. The lowering also recognizes a function parameter by its declaration for a `typeof` guard, and preserves the time value of a copied Date through unary plus.
 
+**Classifying products.** For `Number.isNaN(a * b)`, `arithmetic` in `float64.ts` checks the two operands. The product is `NaN` exactly when an operand is `NaN` or a signed zero multiplies an infinity. This also handles a scale factor chosen from a table. The engine builds this test only on demand, so an unrelated interpolation proof gets no extra terms. Checks of the numeric result still use the rounded multiplication.
+
 **Square roots of sums of squares.** After validating a global ES pack call, `methodCall` in `lower-objects.ts` lowers `Math.sqrt(a ** 2 + b ** 2)` to the IEEE square root intrinsic. The operand can be NaN. The intrinsic preserves it and evaluates the original sum once. Other executable square roots keep their pack precondition.
 
 **A bounded spread.** For `Math.max(0, ...xs)`, `mathCall` in `lower-math.ts` stores the array separately from the fixed arguments on the `math` expression. `Execution` evaluates the fixed arguments and then the array once. It asks whether the total can exceed nine and folds up to that limit with the ordinary maximum operation. Each slot beyond the array length repeats the first argument, preserving NaN and the sign of zero.
@@ -209,13 +211,13 @@ The solver does not connect a suffix with the slice of the same length. For a st
 
 **Retries.** Some queries are tried in several forms. A form with extra restrictions, such as sample inputs or short arrays, can find a counterexample but cannot establish a proof. A form with fewer facts can establish a proof but cannot find a counterexample.
 
-**Easier forms.** Z3 turns a float64 into bits and each operation on it into a circuit, which can take millions of steps for a simple claim. So a query about floats gets 30,000 steps at first. If that gives no answer, [restate.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/restate.ts) supplies other forms, each with a small limit:
+**Easier forms.** Z3 turns a float64 into bits and each operation on it into a circuit, which can take millions of steps for a simple claim. So a query about floats gets 30,000 steps at first. If that gives no answer, [restate.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/restate.ts) supplies other forms. The first four have small limits.
 
 1. Simple values, such as 1 or 0, for the float64 inputs, the integers that become a float64 and the strings. These can only find a counterexample or an input for the preconditions.
 2. An unknown value for each term that is calculated from a float. This can only establish a proof, for a goal that does not depend on the floats.
 3. The same claims in terms that Z3 decides without a circuit. Comparisons of converted integers become comparisons of integers, `a - b >= 0` becomes `a >= b` with the cases for NaN and infinity, and a square root is negative for no input.
 4. If only the order of the float64 values is left, an integer for each value: its place in that order. The values of a model are then tried on the original query.
-5. For a query that is only about float64 values and bits, a new solver, which translates the whole query once.
+5. For a query that is only about float64 values and bits, a new solver translates the whole query once. This attempt gets the same step limit as the main query. For example, bounding a duration multiplied by a scale can take over eight million steps in isolation.
 
 Only then does the main query get all its steps, in a solver that has seen none of these forms. Like the rest of the encoding, the rules in `restate.ts` are trusted. Its tests compare each rule with the values that Z3 calculates for the original formula. `--require-certificates` does not use them.
 
