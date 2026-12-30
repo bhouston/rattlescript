@@ -30,6 +30,7 @@ import {
 } from './records.js';
 import { numeric } from './scalar.js';
 import { fail } from './unsupported.js';
+import { commentType } from './syntax.js';
 
 // A parameter such as `{ kind: 'square'; side: bigint } | { kind: 'none' }` has an input for each field of each member.
 // The input of a field that the actual member lacks has any value, so each read first proves that the tag allows it.
@@ -175,7 +176,7 @@ export function recordDeclaration(node: ts.Node, checker: ts.TypeChecker): boole
 export function claimsNever(node: ts.Statement, checker: ts.TypeChecker): boolean {
   if (ts.isVariableStatement(node))
     return node.declarationList.declarations.some(
-      (d) => d.initializer && (never(d.type ?? ts.getJSDocType(d), checker) || saysNever(d.initializer, checker)),
+      (d) => d.initializer && (never(d.type ?? commentType(d), checker) || saysNever(d.initializer, checker)),
     );
   if (ts.isReturnStatement(node) && node.expression && ruledOut(node.expression, checker)) {
     // A value that fits the result can be returned as it is, with a better message if it is undefined.
@@ -197,7 +198,7 @@ const never = (type: ts.TypeNode | undefined, checker: ts.TypeChecker) =>
 function ruledOut(node: ts.Expression, checker: ts.TypeChecker): boolean {
   if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node))
     return (
-      never(ts.isAsExpression(node) ? node.type : ts.getJSDocType(node), checker) || ruledOut(node.expression, checker)
+      never(ts.isAsExpression(node) ? node.type : commentType(node), checker) || ruledOut(node.expression, checker)
     );
   return ts.isIdentifier(node) && !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Never);
 }

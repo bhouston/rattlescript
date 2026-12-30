@@ -13,6 +13,24 @@ A reducer can return `{ ...state, count }`. The new count replaces the old one. 
 
 The proof assumes the copied fields are enumerable own data properties. Extra enumerable properties must also be data properties because copying can run a getter. Checked exports reject these spreads because they cannot guarantee this for extra fields.
 
+## Merge options with defaults
+
+A `const` can copy objects over defaults, and code can read the scalar fields of the result:
+
+```ts
+/** @ensures implies(options.min === undefined, result === 0) */
+export function minimum(options: { min?: number; max?: number }): number {
+  const merged = { min: 0, max: 10, ...options };
+  return merged.min ?? 0;
+}
+```
+
+- **A field with `undefined` replaces the default.** VerifyScript cannot tell it from a field that is not there. So where `options.min` is `undefined`, `merged.min` is the default or `undefined`, although TypeScript gives it the type `number`. Test the field, as here with `??`, before you calculate with it.
+- **Missing objects.** `options` can be `null` or `undefined`, which copies nothing.
+- **Hidden fields.** An object can have more fields than its type declares. So a field before a spread is known only if the type of the spread object declares it too. A field after the spread keeps its value.
+
+**Limits.** Spread an object parameter or a `const` with an object by its name. Fields that hold objects or arrays cannot be read from the result, and class methods cannot make one. The assumption about [copied fields](#copy-a-record-in-a-return-statement) applies, and checked exports reject the function.
+
 ## Verify a record result
 
 A function can return a fresh object literal, and a caller can use each guarantee about its fields. This is [halves.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/halves.vts):
@@ -82,9 +100,12 @@ Declare the type inline, with an `interface` or a `type` alias, or with a JSDoc 
 
 Read fields by name, as in `box.min.x` or `box['min']`, or name them with a local pattern such as `const { x, y } = box.min`. Pass the parameter, a nested record such as `box.min`, or a fresh object literal to another verified function or a specification. The fields do not have to be `readonly`: a function can also [assign to them](#change-a-record).
 
+A key with a [literal type](../supported/values.md#literal-types), as in `item[axis]` with `axis: 'x' | 'y'`, reads one of the listed fields. They have to be scalars. The key must name one of them, so a key of type `string` needs a precondition such as `@requires axis === 'x' || axis === 'y'`.
+
 **Limits.**
 
-- The record itself cannot be stored in a local, returned, read with a computed key, used with `delete` or passed to a function that is not checked.
+- The record itself cannot be stored in a local, returned, read with a computed key that can have any value, used with `delete` or passed to a function that is not checked.
+- The parameter can have a constant object as its default, as in `options: { final?: boolean } = {}`. A function that [assigns to the fields](#change-a-record) and a class method cannot have such a default.
 - In a local pattern, a scalar field can have a literal default, as in `const { z = 5n } = s`, which replaces only `undefined`. Rest elements are unsupported.
 - The type of an argument must declare each field that the parameter declares, also one that is optional or cannot be read. A fresh literal can leave out optional fields.
 - The type can have fields that the function cannot read, such as methods. Reading one is an error. A literal argument can give such a field an object, an array literal, a function, a fresh empty `new Map()` or `new Set()`, or a copy `[...xs]` of a named array.
@@ -210,13 +231,13 @@ A caller knows what the `@ensures` clauses say and that no other field of any ob
 - **Writes.** Write `a.x = v`, `a["x"] = v`, `a.x += v` or `a.x++` as a statement of its own. A synchronous function can also return an assignment, as in `return a.x = v`. Replace destructuring assignments and `Object.assign` with individual writes. A `const` can name a parameter or an object in a field, as in `const owner = a.owner`.
 - **Fields.** A field is a `number`, `int`, `float64`, `bigint`, `boolean` or `string`, a numeric type such as `uint8`, whose range each write has to prove, or an object with such fields.
 - **Nullable fields.** A scalar field can be optional, `null` or `undefined`, as in `count?: bigint`, but not with a refined type such as `uint8` or a literal type. Test it again after a call, which can change it through another argument.
-- **Arrays.** A dense array in a required field can hold `number`, `bigint`, `boolean` or `string` values. Prove `0 <= i && i < a.items.length` to read or assign `a.items[i]`, and that the length is below `4294967295` to call `a.items.push(x)`. Replacing the whole array is unsupported.
+- **Arrays.** A dense array in a required field can hold `number`, `bigint`, `boolean` or `string` values. Prove `0 <= i && i < a.items.length` to read or assign `a.items[i]`, and that the length is below `4294967295` to call `a.items.push(x)`. `a.items.reverse()` and `a.items.splice(start, count)` work as statements. Replacing the whole array is unsupported.
 - **Tuples.** `range[0] = 0` works for a parameter such as `range: [number, number]`, with a [literal index](../supported/arrays.md#arrays-with-a-fixed-length). Such a function takes no other array, because both could be the same one.
 - **Array identity.** Even if `a !== b`, a write can change both `a.items` and `b.items`, or a separate array parameter. To rule that out, require `a.items !== b.items`. Use one element type for all arrays that can change in a group of modules.
 - **One type per field name.** A field name has one type in all these objects, also when no function reads the field. `{ value: bigint }` next to `{ value: int }`, or `{ value: number }` next to `{ value: int }`, in two such functions of a program is an error, because the two could be one object.
 - **Argument types.** Declare every field of a parameter in its argument type too, including optional fields. Objects in fields, such as `a.child` and `b.child`, need the same fields when they can be replaced through another alias. Replace index signatures with named fields, and pass the tag and values of a tagged union as separate scalars.
 - **Arguments.** An argument is a parameter, a `const` for one, or an object in a field. An object literal and a module constant are rejected. An instance of a class is accepted if the class has [only public fields](../classes/instances-in-functions.md#change-an-instance-in-a-function). Any other class changes its instances in its [methods](../classes.md).
-- **Other parameters and result.** The other parameters are numbers, bigints, booleans, strings, arrays of those, or a `ReadonlyMap` or `ReadonlySet` of those. An async function cannot take a Map or a Set. An [async function](../supported/async.md) can also change an array parameter directly. The result is one of the scalars or nothing. Type parameters, default values, optional and rest parameters are rejected.
+- **Other parameters and result.** The other parameters are numbers, bigints, booleans, strings, arrays of those, or a `ReadonlyMap` or `ReadonlySet` of those. An async function cannot take a Map or a Set. An [async function](../supported/async.md) can also change an array parameter directly. The result is one of the scalars or nothing. A synchronous function that takes no array that can change, also not in a field, can return an array of scalars too. Another function cannot call it then. Type parameters, default values, optional and rest parameters are rejected.
 - **Comparisons.** If TypeScript reports TS2367 for a comparison of two parameters, use `!Object.is(a, b)` to test that they differ.
 - **Loops.** A loop needs an `@invariant` for each field that code after it relies on. A loop with calls, an `await` or writes through changing references can forget the field in all objects, so state what the loop leaves unchanged in its invariant, or move the calculation into a helper that takes and returns the field value.
 - **With `--isolated`.** The rules are the same, but the parameter could be an instance of a class in the files of the run. If such a class has an `@invariant`, the function cannot change a field that the invariant reads, or any array. If a class declares a field with a narrower type, such as `uint8` for `{ x: number }`, or `number` for `{ x: number | null }`, the function can only store a constant that fits. Give the parameter the narrower type, which makes each write prove it, or declare the parameter [with the class](../classes/isolated.md#check-a-function-with-a-class-argument).
@@ -377,7 +398,7 @@ export function above(order: Order, limit: number): boolean {
 - **Outer array of such a read.** The outer array is a parameter, or an array of its elements such as `orders.filter(...)`, `[...orders]` or `[orders[0]]`. An array built with `push`, the result of a function and an array in a field such as `shop.orders` are rejected.
 - **Elements with only arrays.** The elements of an array can have only arrays in their fields, as in `readonly { items: Item[] }[]`.
 - **Identity.** Two fields can hold the same array. Two arrays cannot be compared with `===`.
-- **Rejected.** An array in a record that can be missing or in a tagged union, and an array of arrays. An [array with a fixed length](../supported/arrays.md#arrays-with-a-fixed-length) works. A [class method](../classes.md) cannot read an element of such an array. `--float64` rejects arrays.
+- **Rejected.** An array in a record that can be missing or in a tagged union, and an array of arrays, which only a [parameter](../supported/arrays.md#arrays-of-arrays) can be. An [array with a fixed length](../supported/arrays.md#arrays-with-a-fixed-length) works. A [class method](../classes.md) cannot read an element of such an array. `--float64` rejects arrays.
 
 ## Return an object with an array
 
@@ -492,7 +513,7 @@ export function positive(o: Record<string, number>): number {
 - `o` is a parameter with a record type or a type parameter that extends `object`, a field of such a record, or an element of an array of records. If it can be `null` or `undefined`, test it first.
 - The keys of an array, a string, a value of type `unknown` or `any`, and an object in a class are rejected, and so is a parameter with a field that the function changes.
 - The array works like the result of `filter`. In a contract, a loop condition or a callback, it is rejected. For a loop condition, store it first, as in `const keys = Object.keys(o)`.
-- A read with a calculated key such as `o[k]` is rejected.
+- A read with a key from this list, as in `o[k]`, is rejected.
 - The proof assumes every enumerable field, including extra fields, is a plain data property. `--checked-exports` rejects these loops because a getter on an extra field could run code.
 
 ## Read the length of an array-like value

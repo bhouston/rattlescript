@@ -282,11 +282,15 @@ export type Expr = { loc: Location } & (
   // A test of the type of an unknown value. `of` is the text that typeof gives, or the name of a global class. `defined`
   // asks whether that global exists, and has no operand.
   | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'defined'; of: string; operand?: Expr }
-  // `x.length` of an unknown value. Oblige it not to be null or undefined.
-  | { kind: 'lengthOf'; operand: Expr }
+  // `x.length` of an unknown value. Oblige it not to be null or undefined. After Array.isArray(x), `array` is set, and the
+  // length is that of an array where x is one.
+  | { kind: 'lengthOf'; operand: Expr; array?: true }
+  // `x[index]` of an unknown value, which can be any value again. Oblige it to be an array.
+  | { kind: 'elementOf'; operand: Expr; index: Expr }
   // The time value of a Date, or of `new Date(x)` for a number, a string or a Date. Oblige the operand to be one.
   // The operand can also be the time value of a Date that the function makes itself. `own` is that value, `get` the value
   // of a getter in UTC, and `set` the time value after a setter. Their names have no `set` or `get`, as in `UTCHours`.
+  // The setter `Parts` gives the time value of `new Date(year, month, ...)`, whatever the operand is.
   // `made` is a new object with that time value.
   | { kind: 'date'; of: 'time' | 'new' | 'own' | 'made'; operand: Expr }
   | { kind: 'date'; of: 'get' | 'set'; name: string; operand: Expr; args: Expr[] }
@@ -340,6 +344,8 @@ export type Expr = { loc: Location } & (
       body: Expr;
       /** `Promise.all` waits for the calls that a `map` starts. Only the guarantees of the function are known. */
       waits?: true;
+      /** The `map` only reads the elements as another sort, so its value is the array `name` itself. */
+      same?: true;
       /** The array has the keys of a Map, and the body tests whether the element is this key. */
       key?: Expr;
       sort?: ArraySort;
@@ -375,8 +381,9 @@ export type Expr = { loc: Location } & (
   | { kind: 'slice'; name: string; from?: Expr; to?: Expr }
   // The length of a `slice` or a `filter` that has no name.
   | { kind: 'count'; array: Expr }
-  // `array.join(separator)` for an array of strings.
-  | { kind: 'joined'; array: Expr; separator: Expr }
+  // `array.join(separator)` for an array of strings. `implicit` marks the text of an array in a template or `String(x)`,
+  // which calls `toString` and `join` without their names in the source.
+  | { kind: 'joined'; array: Expr; separator: Expr; implicit?: true }
   // The row lengths of consecutive slices with a stride of at least one.
   | { kind: 'chunks'; name: string; stride: Expr }
   // The elements of `name` at the positions in the array `at`, which are all inside.
@@ -481,6 +488,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'matchLengths':
     case 'parts':
       return { ...e, operand: f(e.operand) };
+    case 'elementOf':
+      return { ...e, operand: f(e.operand), index: f(e.index) };
     case 'test':
       return e.operand ? { ...e, operand: f(e.operand) } : e;
     case 'binary':
@@ -571,7 +580,17 @@ export type Stmt = {
   // Without a value, the field gets an unknown one.
   // For a direct scalar store through an object parameter, the owner temporary
   // always names that same parameter throughout a loop.
-  | { kind: 'write'; object: Expr; field: string; index?: Expr; value?: Expr; objectParameter?: string }
+  // With `moved`, each element of an array from the index `from` on gets the one at `offset + index`, or at
+  // `offset - index` if reversed. Without such an element it gets an unknown value.
+  | {
+      kind: 'write';
+      object: Expr;
+      field: string;
+      index?: Expr;
+      value?: Expr;
+      objectParameter?: string;
+      moved?: { from: Expr; offset: Expr; reversed?: true };
+    }
   | { kind: 'return' | 'assert'; expr: Expr; fields?: Expr[]; refinement?: string }
   | {
       kind: 'while';
@@ -631,7 +650,7 @@ export function expressions(s: Stmt): Expr[] {
     case 'if':
       return [s.test];
     case 'write':
-      return [s.object, s.index, s.value].filter((e) => e !== undefined);
+      return [s.object, s.index, s.value, s.moved?.from, s.moved?.offset].filter((e) => e !== undefined);
     case 'throw':
     case 'start':
       return s.values;
@@ -704,6 +723,8 @@ export type Shape = {
   collection?: 'Map' | 'Set';
   /** An array of these. Only the type of a schema gives a field that is one. See `schemas.ts`. */
   array?: true;
+  /** The length of an element that is an array itself, whose elements have this sort. See `cellOf`. */
+  row?: Exclude<Sort, 'object' | 'unknown'>;
   /** An object that can be null or undefined has an input of this sort under its own name. See `Param.object`. */
   nil?: Nullable;
   /** A key of an index signature. TypeScript leaves the undefined of an absent one out of its type. */

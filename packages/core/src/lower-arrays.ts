@@ -11,16 +11,17 @@ import {
   nullableElements,
   primitive,
   refuseAny,
-  refuseRestricted,
   scalarAnnotation,
 } from './declared-sorts.js';
 import { builtIn } from './extensions.js';
 import { promiseAll, refuseStarted, startedMap } from './lower-await.js';
-import type { ArrayMethod, ArraySort, Expr, Scalar, Sort, Stmt } from '@verifyscript/ir';
+import type { ArrayMethod, ArraySort, Expr, Fn, Scalar, Sort, Stmt } from '@verifyscript/ir';
 import {
   instantiateSort,
   arrayOf,
+  children,
   elementSort,
+  expressions,
   isArray,
   isCollection,
   isGeneric,
@@ -67,7 +68,9 @@ import {
 import { mappedMatchLengths, splitArray } from './lower-strings.js';
 import { numeric, untested, type Typed } from './scalar.js';
 import { canBe, checked } from './tagged-unions.js';
+import { typedParameter, typedResult, typeOf } from './typed-callbacks.js';
 import { fail, holesUnsupported, location } from './unsupported.js';
+import { commentReturnType, commentType } from './syntax.js';
 
 export function aliasing(operation: string) {
   return (
@@ -188,7 +191,7 @@ function callbackBody(
         if (projected && scope.has('#' + d.name.text) && (!outer || isArray(outer) || isCollection(outer)))
           return fail(d, 'Shadowing is supported only for scalar locals in isolated mode');
         let value = lowering.expression(d.initializer, scope, { ...inner, callbackLocals: env });
-        const annotation = d.type ?? ts.getJSDocType(d);
+        const annotation = d.type ?? commentType(d);
         if (annotation) {
           if (
             !numericAnnotationName(annotation, checker) &&
@@ -266,64 +269,6 @@ function callbackBody(
     return fail(first, 'Array callbacks support only const declarations, if statements and returns');
   }
   return lowerCallback(callbackStatements ?? body.statements, mode.callbackLocals ?? new Map());
-}
-
-/**
- * Give a value the numeric type of a callback parameter or result, as `const name: type = value` does. TypeScript takes
- * any number for it, so `check` makes the proof show that the value fits. Without such a type there is no `check`.
- */
-function typedAs(
-  lowering: Lowering,
-  type: ts.TypeNode | undefined,
-  name: string,
-  value: Typed,
-): { sort: Sort; check?: (body: Typed) => Typed } {
-  const { checker, policy } = lowering;
-  const { sort } = value;
-  if (!type) return { sort };
-  const scalar = scalarAnnotation(type);
-  const numericName = numericAnnotationName(scalar, checker);
-  if (!numericName) refuseRestricted(scalar, checker, policy);
-  // `number` and `float64` say nothing more about a number.
-  if (!numericName || numericName === 'float64') return { sort };
-  const parts = sortParts(sort);
-  if (!parts.base || !numeric(parts.base)) fail(type, `This value cannot have the type ${numericName}`);
-  const base = declared('number', scalar, checker, policy);
-  const wanted = isNullable(sort) ? nullable(base, parts) : base;
-  const converted = convert(value, wanted, type);
-  const obligation = lowering.obligation(type, name, type, wanted);
-  if (wanted === sort && !obligation) return { sort };
-  // Its callers would take the converted value for a fact.
-  if (lowering.fn.trusted)
-    fail(
-      type,
-      `Nothing proves in a trusted contract that this value is ${numericName}. Write number and state the range`,
-    );
-  const check = ({ sort: result, expr: body }: Typed): Typed => ({
-    sort: result,
-    expr: {
-      kind: 'binding',
-      loc: location(type),
-      name,
-      value: converted,
-      body,
-      ...(obligation && { check: obligation }),
-    },
-  });
-  return { sort: wanted, check };
-}
-
-const typeOf = (param: ts.ParameterDeclaration) => param.type ?? ts.getJSDocType(param);
-
-/** {@link typedAs} for a parameter whose value has the given name and sort. */
-export const typedParameter = (lowering: Lowering, param: ts.ParameterDeclaration, name: string, sort: Sort) =>
-  typedAs(lowering, typeOf(param), name, { sort, expr: { kind: 'var', name, loc: location(param) } });
-
-/** {@link typedAs} for the result of a callback. */
-export function typedResult(lowering: Lowering, arrow: ts.SignatureDeclaration, value: Typed): Typed {
-  const name = '#returned';
-  const { sort, check } = typedAs(lowering, arrow.type ?? ts.getJSDocReturnType(arrow), name, value);
-  return check ? check({ sort, expr: { kind: 'var', name, loc: value.expr.loc } }) : value;
 }
 
 /** The numeric type that a type names, also through an alias or in a field, if it says more than `number` does. */
@@ -499,7 +444,7 @@ export function iterate(
       make ||
       ts.isBlock(body) ||
       arrow.type ||
-      ts.getJSDocReturnType(arrow)
+      commentReturnType(arrow)
     )
       return fail(node, message);
     const innerMode = { ...mode, quantified: true, inCallback: true };
@@ -526,7 +471,7 @@ export function iterate(
     return { sort: result, expr };
   }
   const wanted = method === 'map' ? target : 'boolean';
-  const type = arrow.type ?? ts.getJSDocReturnType(arrow);
+  const type = arrow.type ?? commentReturnType(arrow);
   if (make && type)
     fail(type, 'Leave out this type, and give the type of the new array to the const or the result of the function');
   let value = callbackBody(
@@ -883,14 +828,7 @@ export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   if (ts.isOptionalChain(node) || node.typeArguments || extra || (separator && ts.isSpreadElement(separator)))
     fail(node, 'Expected join(separator) with at most one argument');
   const loc = location(node);
-  const source = receiver(lowering, object, scope, mode);
-  const own = source && scope.get(source.name);
-  const array =
-    source && !source.records && isArray(own)
-      ? { sort: own, expr: { kind: 'array', name: source.name, loc } as const }
-      : source
-        ? fail(node, joinForm)
-        : arrayValue(lowering, object, scope, mode, undefined, true);
+  const array = joinable(lowering, object, node, scope, mode, joinForm);
   if (!array) return withoutName(object, mode);
   if (elementSort(array.sort) !== 'string') fail(node, joinForm);
   const between: Expr = separator
@@ -898,6 +836,49 @@ export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     : { kind: 'literal', value: ',', loc };
   return { sort: 'string', expr: { kind: 'joined', array: array.expr, separator: between, loc } };
 }
+
+/** The text of an array of numbers, strings, booleans or bigints in a template or `String(x)`: its elements with commas between them. */
+export function listText(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Expr | undefined {
+  if (!lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(node))) return;
+  const array = joinable(lowering, node, node, scope, mode, listForm);
+  if (!array) return;
+  if (!['number', 'float64', 'string', 'boolean', 'bigint'].includes(elementSort(array.sort) as string))
+    fail(node, listForm);
+  const loc = location(node);
+  return { kind: 'joined', array: array.expr, separator: { kind: 'literal', value: ',', loc }, implicit: true, loc };
+}
+
+/** The methods that the text of an array calls. The source does not name them. */
+export const listTextCalls = ['join', 'toString'];
+export const textReplacedHere = 'The text of an array may be replaced, because this file writes to join or toString';
+
+/** Whether a function uses the text of an array. */
+export const readsListText = (fn: Fn) => evaluates(fn, (e) => e.kind === 'joined' && !!e.implicit);
+
+/** Whether the contract or the body of a function has such an expression. */
+export function evaluates({ requires, ensures, body }: Fn, test: (e: Expr) => boolean): boolean {
+  const found = (e: Expr): boolean => test(e) || children(e).some(found);
+  const own = [...requires, ...ensures.map(({ expr }) => expr), ...[...statements(body)].flatMap(expressions)];
+  return own.some(found);
+}
+
+function joinable(
+  lowering: Lowering,
+  node: ts.Expression,
+  whole: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+  message: string,
+) {
+  const source = receiver(lowering, node, scope, mode);
+  const own = source && scope.get(source.name);
+  if (source && !source.records && isArray(own))
+    return { sort: own, expr: { kind: 'array', name: source.name, loc: location(whole) } as const };
+  return source ? fail(whole, message) : arrayValue(lowering, node, scope, mode, undefined, true);
+}
+
+const listForm =
+  'The text of an array needs a local or a parameter with elements that are numbers, strings, booleans or bigints. Convert other elements first, as in xs.map((x) => x.name)';
 const joinForm =
   'join needs an array of strings without null and undefined. Convert other elements first, as in const words = xs.map((x) => String(x))';
 
@@ -1204,7 +1185,7 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
   const init = d.initializer!;
   const fill = fillLoop(init, checker);
   if (fill) {
-    const sort = arraySort(d.type ?? ts.getJSDocType(d), checker, policy, 'local') ?? fn.arrayResult;
+    const sort = arraySort(d.type ?? commentType(d), checker, policy, 'local') ?? fn.arrayResult;
     if (!sort) return fail(d, 'Declare the array element type, as in const out: number[] = Array(n)');
     const symbol = checker.getSymbolAtLocation(d.name);
     // Array length, iteration and aliases could expose the holes. Reads through
@@ -1255,7 +1236,7 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
     if (ts.isOmittedExpression(e)) fail(e, holesUnsupported);
     return lowering.expression(e, scope, executable);
   });
-  const annotation = d.type ?? ts.getJSDocType(d);
+  const annotation = d.type ?? commentType(d);
   const sort =
     (annotation && arraySort(annotation, checker, policy, 'local')) ??
     (!annotation && lowering.numbers.floats.has(d)
@@ -1365,12 +1346,15 @@ export function shift(
   };
 }
 
-// Only the outer length is represented. Check every use of the original
-// binding, including contracts, so that a row never becomes a scalar.
-export function checkRows(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
+/**
+ * Whether a function returns a map of numeric reductions of a matrix and otherwise reads only its length. The outer
+ * length is then enough to represent the matrix. Any other use needs its rows. See `rowShape`.
+ */
+export function checkRows(param: ts.ParameterDeclaration, checker: ts.TypeChecker): boolean {
   const symbol = checker.getSymbolAtLocation(param.name);
-  if (!symbol || param.initializer || param.dotDotDotToken || checker.isOptionalParameter(param))
-    fail(param, 'A matrix must be a required parameter');
+  if (!symbol || param.initializer || param.dotDotDotToken || checker.isOptionalParameter(param)) return false;
+  let reduced = false;
+  let other = false;
   function visit(node: ts.Node): void {
     if (ts.isIdentifier(node) && node !== param.name && valueSymbol(node, checker) === symbol) {
       const access = node.parent;
@@ -1383,17 +1367,22 @@ export function checkRows(param: ts.ParameterDeclaration, checker: ts.TypeChecke
           call.expression === access &&
           ts.isReturnStatement(call.parent) &&
           call.parent.expression === call &&
-          ts.findAncestor(call, ts.isFunctionLike) === param.parent
+          ts.findAncestor(call, ts.isFunctionLike) === param.parent &&
+          call.arguments[0] &&
+          ts.isArrowFunction(call.arguments[0]) &&
+          ts.isCallExpression(call.arguments[0].body)
         ) {
           checkRowMap(call, param, checker);
+          reduced = true;
           return;
         }
       }
-      fail(node, 'Read the matrix length or return a map of numeric reductions');
+      other = true;
     }
     ts.forEachChild(node, visit);
   }
   visit(param.parent);
+  return reduced && !other;
 }
 
 // An arithmetic reduction with a numeric seed is total for dense rows of

@@ -339,6 +339,12 @@ function typeErrors(program: ts.Program, source: ts.SourceFile) {
   );
 }
 
+// Errors for a declaration whose type is `any` because nobody wrote one. TypeScript gives it the same type without strict
+// mode. Codes for other uses, as a missing key or an untyped package, are not here.
+const untyped = new Set([
+  7005, 7006, 7008, 7010, 7011, 7013, 7018, 7019, 7020, 7022, 7023, 7024, 7031, 7032, 7033, 7034, 7051,
+]);
+
 // A required parameter after an optional one, and a `@param` whose name no parameter has. JavaScript runs such code.
 const onlyTypes = new Set([1016, 8024]);
 
@@ -392,6 +398,7 @@ function checkTypes(
     annotationErrors,
     parsedSource,
     unmodeled: rejected,
+    files: named,
   }: LoadedProgram,
   verbatim: boolean,
   projected: boolean,
@@ -460,7 +467,10 @@ function checkTypes(
       sources.push(source);
       continue;
     }
-    const errors = typeErrors(program, source);
+    // Nobody asked to check a file that only an import names. Its code without types counts as if it said `any`.
+    const errors = typeErrors(program, source).filter(
+      ({ code }) => projected || named.includes(file) || !untyped.has(code),
+    );
     const owners = errors.map((error) => (projected ? ownersOf(source, error.start!) : undefined));
     // The projection of the other file has no such function, and says why. Only the functions that call it need it.
     const missing = (i: number) => !!owners[i]?.some(importsHelper);
@@ -632,6 +642,7 @@ async function checkGroup(
       program.getCompilerOptions(),
       !config.projected && config.closedRegexImports,
       browserArguments,
+      (file) => !!parsedSource(file)?.replacesText,
     );
   if (sources.length !== files.length) {
     // The other problems of the modules, so that one run lists them all.

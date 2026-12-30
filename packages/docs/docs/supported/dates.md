@@ -30,6 +30,7 @@ export function timeOf(date: Date | null): number {
 
 - **Time value.** `date.getTime()`, `date.valueOf()`, `+date` and `<`, `<=`, `>`, `>=` between two dates read it, in code and in contracts. It is `NaN` or a whole number of at most 8.64e15 in size, and two reads of one `Date` agree. `===` compares the objects.
 - **`new Date(x)`** takes one number, string or `Date`. A number is cut to a whole number, and one that is out of range gives `NaN`. Use the time value at once, as in `+new Date(x)` or `new Date(x).getTime()`, or keep the `Date` in a [`const`](#change-a-date).
+- **`new Date(year, month, ...)`** takes two to seven numbers in local time, as in `new Date(2024, 1, 29)` for 29 February. A year from 0 to 99 is one from 1900 to 1999, and a part that is out of range moves the date. The proof covers every time zone: the time is that of the parts in UTC, moved by at most 26 hours. So it can show that the date is valid, but not its exact time. An argument that is `NaN` or infinite gives an invalid date. For very large arguments, the [limit for setters](#change-a-date) applies.
 - **Tests.** `date instanceof Date`, `typeof date === 'number'` and `date === null` tell the types apart.
 - **Getters** such as `getMonth()`, `getUTCDay()` and `getTimezoneOffset()` are supported in executable code. Each result is in [its range](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/es/README.md#dates), and is `NaN` exactly if the time value is. For a `Date` you construct, UTC getters follow the time value exactly. For example, `new Date('2024-02-29').getUTCDate()` is 29. Local getters and getters on a parameter that might override them still give independent results, so keep the result in a local.
 - **Results.** A top-level function can return a `Date`: one from a parameter or a call, such as `date` or `toDate(date)`, a `new Date(x)`, or one that it [makes and changes](#change-a-date). Declare the result type. The caller can read the `Date`, and can change it only if the function has [`@fresh`](#return-a-new-date).
@@ -43,9 +44,9 @@ export function timeOf(date: Date | null): number {
 **Limits.**
 
 - A checked function can change only a `Date` that it [makes itself](#change-a-date).
-- Unsupported are `new Date()`, `Date.parse`, `new Date(year, month)`, a `new Date(x)` as an argument, methods that give text, and `Date.now()` in contracts.
+- Unsupported are `new Date()`, `Date.parse`, a `new Date(x)` as an argument, methods that give text, and `Date.now()` in contracts.
 - A `Date` is unsupported in an array or in a record without a [Zod schema](../contracts.md#zod-schemas), in a class method, for a type parameter without a `Date` constraint, and for a function of a package. Pass the time as a number there.
-- `new Date(x)` for a string is unsupported in an array callback and in a `spec` function.
+- `new Date(x)` for a string and `new Date(year, month)` are unsupported in an array callback and in a `spec` function.
 - The local getters do not follow from the time value: a subclass such as `TZDate` of date-fns uses a time zone of its own, so it can give another day than a `Date` with the same time.
 - An interface with a field, such as `readonly zone: string`, is an object with that field and has no time value. A constraint that is a class or that has `null` follows the [rules for other type parameters](generics.md).
 - Two different exact differences of time values can round to the same binary64 value.

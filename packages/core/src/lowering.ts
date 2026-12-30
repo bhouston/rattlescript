@@ -295,6 +295,8 @@ export interface RecordPath {
   name: string;
   sort: Sort | Shape;
   index?: Expr;
+  /** The position in the element, for an element that is an array itself. See `cellOf`. */
+  cell?: Expr;
   /** The array itself. */
   array?: true;
   /** The entries of a local Map, or one of them. */
@@ -478,6 +480,8 @@ export class Lowering {
   /** The calls of `next` and the constants with their results, by the local that has the text of the match. */
   readonly captures = new Map<ts.Symbol, { name: string; prefix: number; suffix: number }>();
   readonly matches = new Map<ts.Node | ts.Symbol, string>();
+  /** The constants with one of some regular expressions, by the local that has its position in the list. */
+  readonly patterns = new Map<ts.Symbol, { name: string; literals: ts.RegularExpressionLiteral[] }>();
   /** The constants with the result of `s.match(pattern)`, by the local that has the text of the match. */
   readonly firstMatches = new Map<ts.Symbol, string>();
   /** A let can receive another array, so its presence must be checked on every read. */
@@ -1338,6 +1342,8 @@ export class Lowering {
 
   /** A test that asks only whether a value is true. The operands of its `&&` and `||` can have different sorts. */
   condition(node: ts.Expression, scope: Scope, mode: Mode): Expr {
+    // What a statement before this one keeps has no operands left to read.
+    if (this.updates.has(node)) return truth(this.expression(node, scope, mode), node, fail);
     if (ts.isParenthesizedExpression(node)) return this.condition(node.expression, scope, mode);
     const op = ts.isBinaryExpression(node) ? node.operatorToken.getText() : '';
     if (!ts.isBinaryExpression(node) || !/^(?:&&|\|\|)$/.test(op))
