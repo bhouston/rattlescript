@@ -399,8 +399,9 @@ export function classesAsJavaScript(
       if (typeOnly.has(m.kind)) edits.push({ start: m.getStart(), end: m.end, text: '' });
   }
   // JavaScript cannot parse type arguments in an expression, as in new Map<string, number>().
-  function typeSyntax(node: ts.Node) {
-    if (ts.isNonNullExpression(node) && idle(node, checker)) remove(node, node.expression.end);
+  // `same` is the node in the program, because only that one has types. The source can be another parse of the text.
+  function typeSyntax(node: ts.Node, same: ts.Node) {
+    if (ts.isNonNullExpression(node) && idle(same as ts.NonNullExpression, checker)) remove(node, node.expression.end);
     if (
       (ts.isCallOrNewExpression(node) ||
         ts.isTaggedTemplateExpression(node) ||
@@ -414,7 +415,10 @@ export function classesAsJavaScript(
         open.getStart(),
       );
     }
-    ts.forEachChild(node, typeSyntax);
+    const parts: ts.Node[] = [];
+    ts.forEachChild(same, (part) => void parts.push(part));
+    let i = 0;
+    ts.forEachChild(node, (part) => typeSyntax(part, parts[i++]!));
   }
   // TypeScript ignores a type in a comment, but in JavaScript it would count, also before the generated tag.
   // Keep the description separate from any preceding contract clause.
@@ -432,8 +436,9 @@ export function classesAsJavaScript(
     ignoreTypes(cls);
     modifiers(cls);
     // `implements` has no effect at run time. The base class keeps its name, without type arguments.
-    for (const clause of cls.heritageClauses ?? [])
-      if (clause.token === ts.SyntaxKind.ExtendsKeyword) typeSyntax(clause);
+    const twin = program.statements[source.statements.indexOf(cls)] as ts.ClassDeclaration;
+    for (const [i, clause] of (cls.heritageClauses ?? []).entries())
+      if (clause.token === ts.SyntaxKind.ExtendsKeyword) typeSyntax(clause, twin.heritageClauses![i]!);
       else remove(clause);
     for (const member of cls.members) {
       if (ts.isMethodDeclaration(member) && !member.body && numericGetters(cls)) {
@@ -443,7 +448,7 @@ export function classesAsJavaScript(
       modifiers(member);
       // The value of a static field is code of the module, which `context` restates.
       const dropped = ts.isPropertyDeclaration(member) && isStaticMember(member) && member.initializer;
-      if (!dropped) typeSyntax(member);
+      if (!dropped) typeSyntax(member, twin.members[cls.members.indexOf(member)]!);
       if (ts.isPropertyDeclaration(member)) {
         const last = source.text[member.end - 1] === ';' ? member.end - 1 : member.end;
         const start = dropped ? (member.type ?? member.exclamationToken ?? member.name).end : last;
@@ -464,9 +469,7 @@ export function classesAsJavaScript(
             document(member, ['@type {boolean}']);
           else if (ts.isStringLiteral(member.initializer)) document(member, ['@type {string}']);
           else {
-            const same = (program.statements[source.statements.indexOf(cls)] as ts.ClassDeclaration).members[
-              cls.members.indexOf(member)
-            ]!;
+            const same = twin.members[cls.members.indexOf(member)]!;
             const symbol = checker.getTypeAtLocation(same).getSymbol();
             const view = viewNamed(symbol?.name);
             if (view && checker.resolveName(view, undefined, ts.SymbolFlags.Type, false) === symbol)
@@ -478,9 +481,7 @@ export function classesAsJavaScript(
       // A plain class has only fields, methods, constructors and accessors.
       const method = member as ts.MethodDeclaration | ts.ConstructorDeclaration | ts.AccessorDeclaration;
       const tags: string[] = [];
-      const same = (program.statements[source.statements.indexOf(cls)] as ts.ClassDeclaration).members[
-        cls.members.indexOf(member)
-      ] as typeof method;
+      const same = twin.members[cls.members.indexOf(member)] as typeof method;
       for (const [i, param] of method.parameters.entries()) {
         if (ts.isParameterPropertyDeclaration(param, method)) {
           // Instance field initializers run before the constructor assigns these
