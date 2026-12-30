@@ -66,8 +66,8 @@ Like any other local, a loop forgets the array, so it needs invariants for the l
 
 **Limits.**
 
-- Initialize the local with an array literal. Annotate an empty literal, as in `const r: int[] = []`, unless the function returns it. The elements of a literal such as `[1]` can be any `number`, so you can push `0.5` later.
-- Only `push` and `r[i] = e` change the array. The array of a split has [`shift`](../strings.md#take-parts-off-with-shift) instead. `r[i] = e` must write within the current length. `push` must not grow the array past 2^32 - 1 elements, so a loop without a bound on its iterations is reported.
+- Initialize the local with an array literal or a new array, as in `xs.slice()`, `[...xs]` and `xs.map(f)`. Annotate an empty literal, as in `const r: int[] = []`, unless the function returns it. The elements of a literal such as `[1]` can be any `number`, so you can push `0.5` later.
+- Only `push` and `r[i] = e` change the array. The array of a split has [`shift`](../strings.md#take-parts-off-with-shift) instead. `r[i] = e` must write within the current length. In an array that starts as `[]` and never uses `push`, it can also write at `i === r.length`, which adds an element. `push` must not grow the array past 2^32 - 1 elements, so a loop without a bound on its iterations is reported.
 - The array cannot escape while it can still change. You can read it, return it, or pass it to a checked function that does not return an array. Assigning it to another binding, passing it to a function that returns an array, reassigning it and using the result of `push` are rejected.
 - Pushing to the array that a `for...of` loop is visiting makes the measure fail.
 - Array parameters stay readonly, because the caller could hold another reference.
@@ -118,6 +118,7 @@ Write `xs.slice(i)` and the checker reports that the result is one element too l
 **Limits.**
 
 - `includes` and `indexOf` treat `0` and `-0` as equal, `includes` finds `NaN` and `indexOf` never does, as in JavaScript. A second argument is rejected.
+- `includes` and `indexOf` also work on an array literal without spreads, as in `['a', 'b'].includes(s)` and `['string', 'number'].includes(typeof x)`.
 - `xs.slice(start, end)` takes zero to two positions. A `number` parameter, also with an integer added as in `end + 1`, can have any value, and JavaScript cuts off its fraction. Any other position needs a proof that it is a safe integer.
 - `xs.join(separator)` works on an array of strings without `null` and `undefined`. It is exact for an array literal, for an array whose length is known to be at most 3, and for [the parts of a split with their own separator](../strings.md#join-the-parts-of-a-split). For a longer array the checker knows only that the result contains each element and how it starts and ends. Convert the elements of a `bigint[]` or `int[]` first, as in `xs.map((x) => String(x)).join(', ')`.
 - A spread can be a named array, a `map`, `filter` or `slice` of one, an array-returning call or a local array that still changes. Every part needs the same element type. An array of `int` and one of `number` together make an array of `number`. Strings and a local `Map` or `Set` cannot be spread, and [`[...map]`](#read-a-map-parameter) works only on its own.

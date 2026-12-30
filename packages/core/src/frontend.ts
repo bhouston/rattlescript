@@ -231,7 +231,7 @@ import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
 import { asksTypeof, known, typeTest, unknownLength } from './lower-unknown.js';
 import { elementSearch } from './record-search.js';
-import { search } from './value-search.js';
+import { search, searchLiteral } from './value-search.js';
 import { ranges } from './record-storage.js';
 import { refuseFeatures } from './refused-features.js';
 import {
@@ -1155,6 +1155,12 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   if (ts.isCallExpression(node) && (member || ts.isIdentifier(node.expression)) && !node.questionDotToken)
     return functionCall(lowering, node, scope, mode, use);
+  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && !ts.isOptionalChain(node)) {
+    const made = strip(node.expression.expression);
+    const method = node.expression.name.text;
+    if (ts.isArrayLiteralExpression(made) && (method === 'includes' || method === 'indexOf'))
+      return searchLiteral(lowering, node, made.elements, method, scope, mode);
+  }
   if (ts.isOptionalChain(node))
     fail(node, 'Optional chaining is unsupported. Compare the value with null or undefined first');
   let read = ts.isCallExpression(node) ? node.expression : node;

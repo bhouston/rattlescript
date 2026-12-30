@@ -1583,6 +1583,13 @@ class Execution {
     return comparison && valid.and(comparison);
   }
 
+  /** The same comparison of the bits suits sums of masked numbers, as in a bit count. Only a proof uses it. */
+  private alsoWords(op: string, a: IntegerTerm, b: IntegerTerm, comparison: Bool) {
+    if (this.quantifierDepth || ![a, b].some((x) => x.word?.origin === 'mixed')) return;
+    const same = compareWords(op, a, b, true);
+    if (same && !same.eqIdentity(comparison)) this.relaxed.push([comparison, same]);
+  }
+
   /**
    * Whether a remainder is zero, without its sign. The sign of a converted float64 takes many steps to find, and then
    * the solver no longer sees that a multiple of 400 is a multiple of 4.
@@ -2394,6 +2401,7 @@ class Execution {
     loc: Location,
     negativeZero?: Bool,
     bits?: () => BitVec<32>,
+    operands: IntegerTerm[] = [],
   ): Term {
     if (sort === 'number') {
       this.queries.push({
@@ -2403,7 +2411,8 @@ class Execution {
         formula: path.and(safe(z).not()),
       });
     }
-    return { sort, z, negativeZero, ...(bits && sort === 'number' && { word: word(bits) }) };
+    const origin = operands.some((x) => x.word?.origin) ? 'mixed' : undefined;
+    return { sort, z, negativeZero, ...(bits && sort === 'number' && { word: { ...word(bits), origin } }) };
   }
 
   // A readonly array binding or the current state of a local array.
@@ -3392,6 +3401,60 @@ class Execution {
   }
 
   private bitwise(e: Extract<Expr, { kind: 'binary' }>, a: Term, b: Term, path: Bool): Term {
+    const result = this.bitwiseValue(e, a, b, path);
+    if (result.sort !== 'number' || !result.word) return result;
+    const [x, y] = [a, b].map((t) => (t.sort === 'float64' ? t.integer : t.sort === 'number' ? t : undefined));
+    const origin = [x, y].some((t) => t?.word?.origin === 'mixed') ? 'mixed' : 'masked';
+    const made: IntegerTerm = { ...result, word: { ...result.word, origin } };
+    return x && y && result.word.native && !this.quantifierDepth ? this.joined(e.op, x, y, made) : made;
+  }
+
+  /**
+   * What `x << k` and an `|` or `^` of numbers without a common bit are as integers, for the attempt that can only
+   * prove. `x | y` is `x + y` if the lowest k bits of y are 0 and x is at least 0 and below 2^k.
+   */
+  private joined(op: string, x: IntegerTerm, y: IntegerTerm, result: IntegerTerm): IntegerTerm {
+    const count = literalInteger(y.z);
+    const { z } = result;
+    const facts: Bool[] = [];
+    let zeros = 0;
+    if (op === '<<' && count !== undefined) {
+      zeros = count & 31;
+      const shifted = x.z.mul(2 ** zeros);
+      facts.push(
+        shifted
+          .ge(-(2 ** 31))
+          .and(shifted.lt(2 ** 31))
+          .implies(z.eq(shifted)),
+        z.eq(
+          shifted
+            .add(2 ** 31)
+            .mod(2 ** 32)
+            .sub(2 ** 31),
+        ),
+      );
+    } else if (op === '|' || op === '^') {
+      const [left, right] = [x.word?.zeros ?? 0, y.word?.zeros ?? 0];
+      zeros = Math.min(left, right);
+      for (const [other, k] of [
+        [y, left],
+        [x, right],
+      ] as const)
+        if (k)
+          facts.push(
+            other.z
+              .ge(0)
+              .and(other.z.lt(2 ** k))
+              .implies(z.eq(x.z.add(y.z))),
+          );
+    } else if (op === '>>>' && count === 0 && x.word?.zeros !== undefined) facts.push(z.eq(x.z.mod(2 ** 32)));
+    if (!facts.length) return result;
+    this.relaxed.push([z, this.ctx.Int.const('#word' + z.id())]);
+    this.relaxFacts.push(...facts);
+    return { ...result, word: { ...result.word!, zeros } };
+  }
+
+  private bitwiseValue(e: Extract<Expr, { kind: 'binary' }>, a: Term, b: Term, path: Bool): Term {
     if (a.sort === 'bigint' && e.right.kind === 'literal' && typeof e.right.value === 'bigint') {
       // For negative inputs too, the low k bits are the Euclidean residue modulo 2^k.
       if (e.op === '&') {
@@ -3407,6 +3470,15 @@ class Execution {
     if ((a.sort !== 'number' && a.sort !== 'float64') || (b.sort !== 'number' && b.sort !== 'float64'))
       throw new Unsupported(e.loc, 'Bitwise operators require numbers');
     const literal = e.right.kind === 'literal' && !e.right.floating ? Number(e.right.value) : NaN;
+    // `x & -(2 ** k)` clears the lowest k bits.
+    const mask = e.op === '&' && b.sort === 'number' ? literalInteger(b.z) : undefined;
+    const cleared = mask !== undefined && mask < 0 ? Math.log2(-mask) : NaN;
+    if (a.sort === 'number' && !a.word?.native && cleared <= 31 && Number.isInteger(cleared)) {
+      const low = a.z.mod(2 ** 32);
+      const signed = this.ctx.If(low.ge(2 ** 31), low.sub(2 ** 32), low);
+      const z = signed.sub(signed.mod(2 ** cleared));
+      return { sort: 'number', z, word: word(() => toWord(a).and(toWord(b)), 'int32') };
+    }
     if (a.sort === 'float64' || a.word?.native || Number.isNaN(literal)) {
       const result = operate(e.op, toWord(a), toWord(b))!;
       // Integer arithmetic cannot see that `hash & (size - 1)` is an index below the size.
@@ -3920,6 +3992,7 @@ class Execution {
                     compareWords(op, left[0], right[0], this.words))
                   : undefined;
               const comparison = words ?? compareIntegers(op, lift(left), lift(right));
+              if (comparison && !left[1] && !right[1]) this.alsoWords(op, left[0], right[0], comparison);
               if (comparison && e.op === 'is') return bool(comparison.and(minusZero(left[0]).eq(minusZero(right[0]))));
               if (comparison) return bool(comparison);
             }
@@ -4162,7 +4235,10 @@ class Execution {
           this.compareRemainder(e.op, a.z, b.z) ??
           compareWords(e.op, a, b, this.words) ??
           compareIntegers(e.op, a.z, b.z);
-        if (comparison) return bool(comparison);
+        if (comparison) {
+          this.alsoWords(e.op, a, b, comparison);
+          return bool(comparison);
+        }
         switch (e.op) {
           case '+':
             return this.arithmetic(
@@ -4172,6 +4248,7 @@ class Execution {
               loc,
               a.sort === 'number' ? minusZero(a).and(minusZero(b)) : undefined,
               () => toWord(a).add(toWord(b)),
+              [a, b],
             );
           case '-':
             return this.arithmetic(
@@ -4181,6 +4258,7 @@ class Execution {
               loc,
               a.sort === 'number' ? minusZero(a).and(b.z.eq(0)).and(minusZero(b).not()) : undefined,
               () => toWord(a).sub(toWord(b)),
+              [a, b],
             );
           case '*':
             return this.arithmetic(
@@ -4195,6 +4273,7 @@ class Execution {
                     .and(signed(a).xor(signed(b)))
                 : undefined,
               () => toWord(a).mul(toWord(b)),
+              [a, b],
             );
           case '/':
           case '%': {
@@ -5098,6 +5177,11 @@ class Execution {
     }
     // The arrays of an array of records have one length.
     const lengths = new Map<string, Arith>();
+    /** The value of a local that the loop does not change, where the path gives one. */
+    const bounds = (name: string) => {
+      const term = changed.has(name) ? undefined : env.get(name);
+      return term?.sort === 'float64' ? fp.constant(term.z) : undefined;
+    };
     for (const name of changed) {
       const old = env.get(name);
       if (!old || old.sort === 'field') continue;
@@ -5144,7 +5228,12 @@ class Execution {
         old.whole.limit <= maxTime &&
         [...statements(body)].every(isTime);
       // Every state that the loop reaches satisfies its invariants.
-      if (old.sort === 'float64' && this.wholeMeasure && this.integers.allowed && isWhole(invariants, name, true)) {
+      if (
+        old.sort === 'float64' &&
+        this.wholeMeasure &&
+        this.integers.allowed &&
+        isWhole(invariants, name, true, bounds)
+      ) {
         this.integers.used = true;
         const integer = this.symbol('number', symbol) as IntegerTerm;
         path = path.and(safe(integer.z));
@@ -6479,18 +6568,24 @@ function forEachLoop(body: Stmt[], visit: (loop: Loop) => void) {
 
 /**
  * Whether some conditions say in so many words that a value is a safe integer, or -0. With `words`, a comparison with
- * its 32-bit form says so too, as in `(x | 0) === x`.
+ * its 32-bit form says so too, as in `(x | 0) === x`. `known` gives the value of another variable that is a constant.
  */
-function isWhole(requires: Expr[], name: string, words = false): boolean {
+function isWhole(
+  requires: Expr[],
+  name: string,
+  words = false,
+  known: (name: string) => number | undefined = () => undefined,
+): boolean {
   const split = (e: Expr): Expr[] =>
     e.kind === 'binary' && e.op === '&&' ? [...split(e.left), ...split(e.right)] : [e];
   const facts = requires.flatMap(split);
   const isName = (e: Expr) => e.kind === 'var' && e.name === name;
   const isTest = (e: Expr, method: string) => e.kind === 'math' && e.method === method && isName(e.args[0]!);
-  const isSafe = (e: Expr): boolean =>
-    e.kind === 'convert' || (e.kind === 'unary' && e.op === '-')
-      ? isSafe(e.operand)
-      : e.kind === 'literal' && typeof e.value === 'number' && Math.abs(e.value) <= Number.MAX_SAFE_INTEGER;
+  const isSafe = (e: Expr): boolean => {
+    if (e.kind === 'convert' || (e.kind === 'unary' && e.op === '-')) return isSafe(e.operand);
+    const value = e.kind === 'literal' ? e.value : e.kind === 'var' ? known(e.name) : undefined;
+    return typeof value === 'number' && Math.abs(value) <= Number.MAX_SAFE_INTEGER;
+  };
   const isSize = (e: Expr) => isTest(e, 'abs');
   /** Whether one of the comparisons has these sides, the smaller one first. */
   const ordered = (small: (e: Expr) => boolean, large: (e: Expr) => boolean) =>
