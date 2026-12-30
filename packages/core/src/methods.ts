@@ -876,6 +876,31 @@ export class Methods {
     return found;
   }
 
+  /** A direct import of an empty, stable subclass with the standard Error constructor. */
+  importedError(id: ts.Identifier) {
+    const file = id.getSourceFile();
+    const binding = importedName(file, id.text);
+    if (!binding || foreignWrites(file).changesPrototype) return;
+    const source = this.load(binding.path);
+    if (foreignWrites(source).changesPrototype) return;
+    for (const cls of source.statements) {
+      if (
+        !ts.isClassDeclaration(cls) ||
+        cls.name?.text !== binding.name ||
+        cls.members.length ||
+        ts.getDecorators(cls)?.length ||
+        !cls.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ||
+        cls.modifiers.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword)
+      )
+        continue;
+      const base = cls.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+      if (base && ts.isIdentifier(base) && base.text === 'Error' && isGlobal(base)) {
+        stable(cls);
+        return true;
+      }
+    }
+  }
+
   // Expand a closed, exported const without running the imported module.
   /** The value of an imported constant. Set `at` for a name in a comment, to the node with the comment. */
   numericImport(id: ts.Identifier, at: ts.Node = id) {

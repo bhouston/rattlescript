@@ -283,6 +283,15 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
   }
   parts.reverse();
   for (const [name, [id, at]] of names) {
+    if (
+      id === at &&
+      ts.isNewExpression(id.parent) &&
+      ts.isThrowStatement(id.parent.parent) &&
+      methods.importedError(id)
+    ) {
+      parts.push({ origin: at.getStart(), text: 'class ' + name + ' extends Error {}\n' });
+      continue;
+    }
     const value = methods.numericImport(id, at);
     if (value !== undefined) parts.push({ origin: at.getStart(), text: 'const ' + name + ' = ' + value + ';\n' });
   }
@@ -322,10 +331,13 @@ function objectFunctions(source: ts.SourceFile, imported: (item: ts.ImportSpecif
     function visit(node: ts.Node) {
       if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && ts.isIdentifier(node.expression)) {
         const target = bindingOf(node.expression)?.parent;
+        // A throw needs only the inherited constructor, checked by inheritedError.
+        const thrown = ts.isNewExpression(node) && ts.isThrowStatement(node.parent);
         if (target && ts.isFunctionDeclaration(target) && target.parent === source)
           callers.set(target, [...(callers.get(target) ?? []), fn]);
         if (
           target &&
+          !(thrown && ts.isImportSpecifier(target)) &&
           (ts.isClassDeclaration(target) ||
             (ts.isImportSpecifier(target) &&
               !imported(target) &&
