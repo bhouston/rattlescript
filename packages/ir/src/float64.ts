@@ -94,6 +94,8 @@ export interface FloatTerm {
   partly?: boolean;
   /** The value is a finite whole number of at most 2^bits, possibly rounded and possibly -0. */
   bits?: number | undefined;
+  /** The value is a whole number of any size, an infinity or NaN. */
+  integral?: boolean;
   /** The low 32 bits, for arithmetic with the result of a 32-bit operator. Builds no Z3 term before the first call. */
   word?: (() => WordParts | undefined) | undefined;
   /** The value is a binary32 value, so Math.fround returns it unchanged. */
@@ -168,6 +170,44 @@ export function resultBits(op: string, a: FloatTerm, b: FloatTerm): number | und
   if (!x || !y) return;
   const bits = op === '+' || op === '-' ? Math.max(x, y) + 1 : op === '*' ? x + y : Infinity;
   return bits <= 1000 ? bits : undefined;
+}
+
+/**
+ * Whether a value is a whole number, an infinity or NaN. A sum, a difference and a product of such values is one too, as
+ * for `resultBits`.
+ */
+export const isIntegral = (x: FloatTerm): boolean => !!x.integral || bitsOf(x) !== undefined;
+
+/**
+ * How large a sum or a difference of rounded quotients can be, and each of these terms with a free value for it. A bound
+ * of the exact result is a power of two or the dividend, which rounding does not go past.
+ */
+export function sizeFacts(z: FP): { relaxed: [FP, FP][]; facts: Bool[] } {
+  const { ctx } = z;
+  const relaxed: [FP, FP][] = [];
+  const facts: Bool[] = [];
+  const small = (x: FP, sums: number) => x.abs().le(2 ** (53 + sums));
+  /** Returns how many sums are inside each other. */
+  const visit = (x: FP): number => {
+    if (!ctx.isApp(x)) return 0;
+    const kind = x.decl().kind();
+    const [, a, b] = x.children() as FP[];
+    let sums = 0;
+    if (kind === Op.Z3_OP_FPA_ADD || kind === Op.Z3_OP_FPA_SUB) {
+      const inner = Math.max(visit(a!), visit(b!));
+      sums = inner + 1;
+      facts.push(small(a!, inner).and(small(b!, inner)).implies(small(x, sums)));
+    } else if (kind === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) {
+      visit(a!);
+      facts.push(small(a!, 0).implies(small(x, 0)));
+    } else if (kind === Op.Z3_OP_FPA_DIV)
+      facts.push(b!.abs().ge(1).and(a!.abs().le(Number.MAX_VALUE)).implies(x.abs().le(a!.abs())));
+    else return 0;
+    relaxed.push([x, ctx.Float.const('#size' + x.id(), ctx.Float.sort64())]);
+    return sums;
+  };
+  visit(z);
+  return { relaxed, facts };
 }
 
 /** An exact integer of magnitude at most 2^53 as a sum of one part. */
@@ -895,9 +935,9 @@ export function classify(method: string, term: FloatTerm): Bool {
     case 'isFinite':
       return term.finiteCondition ?? x.isInf().or(x.isNaN()).not();
     case 'isInteger':
-      return integer(x);
+      return term.integral ? classify('isFinite', term) : integer(x);
     case 'isSafeInteger':
-      return integer(x).and(x.abs().le(Number.MAX_SAFE_INTEGER));
+      return (term.integral ? classify('isFinite', term) : integer(x)).and(x.abs().le(Number.MAX_SAFE_INTEGER));
     default:
       throw new Error('Unknown Number predicate');
   }

@@ -264,3 +264,43 @@ export function wrap(x,y) { return ~~(x / y); }`,
   );
   expect(await verify([file])).toMatchObject({ verified: ['wrap'], diagnostics: [] });
 });
+
+// Each row: the result, a claim that holds and one that does not.
+test.each([
+  ['(x / 8) | 0', 'implies(x >= 0, result * 8 <= x && x - result * 8 < 8)', 'result * 8 <= x'],
+  ['(x / 8) >> 0', 'implies(x <= 0, x <= result * 8)', 'x - result * 8 < 7'],
+  ['(x / 8) >>> 0', 'implies(x >= 0, result * 8 <= x)', 'result <= 125000'],
+  ['(x / 0) | 0', 'result === 0', 'result === x'],
+  ['Math.floor(x / 1e3)', 'result * 1000 <= x && x - result * 1000 < 1000', 'result <= 999'],
+])('%s cuts off the fraction like JavaScript', async (body, right, wrong) => {
+  const source = (claim: string) =>
+    `export function f(x: number): number requires -1000000 <= x && x <= 1000000; ensures ${claim}; { return ${body}; }`;
+  expect(await check(source(right))).toMatchObject({ verified: ['f'], diagnostics: [] });
+  const { verified, diagnostics } = await check(source(wrong));
+  expect(verified).toEqual([]);
+  expect(diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+  // oxlint-disable-next-line no-new-func
+  const run = new Function('x', `const result = ${body}; return ${wrong};`);
+  expect(run(Number(diagnostics[0]!.counterexample!['x']))).toBe(false);
+});
+
+test('a quotient beyond 32 bits wraps in an operator', async () => {
+  const source = (claim: string) =>
+    `export function f(x: number): number requires x === 34359738376; ensures ${claim}; { return (x / 8) | 0; }`;
+  expect(await check(source('result === 1'))).toMatchObject({ verified: ['f'], diagnostics: [] });
+  expect((await check(source('result === 4294967297'))).verified).toEqual([]);
+});
+
+test('a limit such as 1e7 is a whole number in a float64 function', async () => {
+  const file = join(directory, 'carry.js');
+  const source = (most: number) => `const BASE = 1e7;
+/** @param {int} t
+ * @returns {int}
+ * @requires 0 <= t && t <= 9000000000000000
+ * @ensures 0 <= result && result <= ${most} */
+export function carryOf(t) { return Math.floor(t / BASE); }`;
+  writeFileSync(file, source(900_000_000));
+  expect(await verify([file])).toMatchObject({ verified: ['carryOf'], diagnostics: [] });
+  writeFileSync(file, source(899_999_999));
+  expect(await verify([file])).toMatchObject({ verified: [], diagnostics: [{ message: 'Postcondition failed' }] });
+});

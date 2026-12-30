@@ -225,7 +225,17 @@ export function mathCall(
       // Rounding the binary64 quotient of two safe integers is exact.
       // See integerQuotient in engine.ts.
       const left = lowering.expression(division.left, scope, mode);
-      const right = lowering.expression(division.right, scope, mode);
+      let right = lowering.expression(division.right, scope, mode);
+      // A literal such as 1e7 is a whole number too.
+      const { expr } = right;
+      if (
+        expr.kind === 'literal' &&
+        expr.floating &&
+        expr.value &&
+        Number.isSafeInteger(expr.value) &&
+        left.sort === 'number'
+      )
+        right = { sort: 'number', expr: { ...expr, floating: false } };
       if (left.sort === 'number' && right.sort === 'number') {
         const args: Expr[] = [{ kind: 'binary', loc: location(division), op: '/', left: left.expr, right: right.expr }];
         return { sort: 'number', expr: { kind: 'math', loc, method, args, quotient: true } };

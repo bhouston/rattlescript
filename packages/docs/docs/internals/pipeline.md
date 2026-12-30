@@ -294,7 +294,9 @@ A test of a calculated float64 for zero is first tried on its operands (`zeroTes
 
 A comparison in the body of a loop can use the same integer approximation of a floating limit as the loop condition. The engine tries this form early for a counter that can trigger a return inside the loop.
 
-A quotient of safe integers with a nonzero divisor rounds to an integer exactly when the remainder is zero. Otherwise the distance to any integer is at least the reciprocal of the divisor’s magnitude, greater than the binary64 rounding error. The engine uses this test when converting the quotient to an integer and keeps the sign of zero. For `~~` it truncates the quotient toward zero and wraps to a signed 32-bit integer. A zero divisor gives a nonfinite quotient, which `~~` maps to zero.
+A quotient of safe integers with a nonzero divisor rounds to an integer exactly when the remainder is zero. Otherwise the distance to any integer is at least the reciprocal of the divisor’s magnitude, greater than the binary64 rounding error. The engine uses this test when converting the quotient to an integer and keeps the sign of zero. For `~~`, or as the left operand of another 32-bit operator, it truncates the quotient toward zero and wraps to 32 bits. A zero divisor gives a nonfinite quotient, which these operators map to zero.
+
+A rounded float64 is a whole number, an infinity or NaN, and so are sums, differences and products of such values (`FloatTerm.integral`). `Number.isInteger` of one then only asks whether it is finite. `sizeFacts` in `float64.ts` bounds sums of rounded quotients for the attempt that can only prove.
 
 A safe integer plus a quotient equals the original integer under `===` if the dividend is zero and the divisor is a finite nonzero literal. `unchangedInteger` in `float64.ts` tests the dividend and compares the two integers before promotion. This condition is sufficient. A nonzero fraction can also disappear in rounding. `Object.is` still needs the exact sum because adding zero can change its sign.
 

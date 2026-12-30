@@ -186,6 +186,50 @@ export function mix(a, b, t) {
 }`,
     ['result <= 1000.0000000000005', 'result <= 0.5'],
   ],
+  [
+    'a difference of rounded quotients is a whole number',
+    `/**
+ * @param {number} min
+ * @param {number} max
+ * @param {number} size
+ * @returns {number}
+ * @requires 1 <= size && size <= 100 && 0 <= min && min <= max && max <= 1000
+ * @ensures Number.isInteger(result)
+ */
+export function steps(min, max, size) {
+  return Math.ceil(max / size) - Math.floor(min / size);
+}`,
+    ['1 <= size', '0 <= size'],
+  ],
+  [
+    'only rounded quotients have a whole difference',
+    `/**
+ * @param {number} min
+ * @param {number} max
+ * @param {number} size
+ * @returns {number}
+ * @requires 1 <= size && size <= 100 && 0 <= min && min <= max && max <= 1000
+ * @ensures Number.isInteger(result)
+ */
+export function steps(min, max, size) {
+  return Math.ceil(max / size) - Math.floor(min / size);
+}`,
+    ['- Math.floor(min / size)', '- min / size'],
+  ],
+  [
+    'a sum of rounded values is whole and finite',
+    `/**
+ * @param {number} a
+ * @param {number} b
+ * @returns {number}
+ * @requires Math.abs(a) <= 1e6 && Math.abs(b) <= 1e6
+ * @ensures Number.isSafeInteger(result)
+ */
+export function total(a, b) {
+  return Math.floor(a / 3) + Math.trunc(b / 7) - Math.ceil(a);
+}`,
+    ['Math.trunc(b / 7)', 'b / 7'],
+  ],
 ];
 test.each(bounded)('%s, with and without --isolated', async (_, source, [from, to]) => {
   const file = join(directory, 'bounded.js');

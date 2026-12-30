@@ -749,6 +749,7 @@ function select(
       }),
       ...((a.partly || b.partly) && { partly: true }),
       bits: m && n && Math.max(m, n),
+      integral: fp.isIntegral(a) && fp.isIntegral(b),
       ...(integer
         ? { integer }
         : p && q && { sum: { z: ctx.If(test, p.z, q.z), nonnegative: p.nonnegative && q.nonnegative } }),
@@ -3406,6 +3407,12 @@ class Execution {
     }
     if ((a.sort !== 'number' && a.sort !== 'float64') || (b.sort !== 'number' && b.sort !== 'float64'))
       throw new Unsupported(e.loc, 'Bitwise operators require numbers');
+    // ToInt32 cuts off the fraction, and gives 0 for a division by zero.
+    if (a.sort === 'float64' && a.quotient) {
+      const { dividend, divisor } = a.quotient;
+      const { z } = integerQuotient(this.ctx, 'trunc', dividend, divisor);
+      return this.bitwise(e, { sort: 'number', z: this.ctx.If(divisor.z.eq(0), 0, z) }, b, path);
+    }
     const literal = e.right.kind === 'literal' && !e.right.floating ? Number(e.right.value) : NaN;
     if (a.sort === 'float64' || a.word?.native || Number.isNaN(literal)) {
       const result = operate(e.op, toWord(a), toWord(b))!;
@@ -4140,8 +4147,17 @@ class Execution {
               if (partly) result.partly = true;
             }
           }
-          if (result)
-            return { ...result, ...quotient, scaledUnit: fp.scaleUnit(e.op, a, b), bits: fp.resultBits(e.op, a, b) };
+          if (result) {
+            const bits = fp.resultBits(e.op, a, b);
+            const integral = ['+', '-', '*'].includes(e.op) && fp.isIntegral(a) && fp.isIntegral(b);
+            // Whether such a value is whole depends only on its size.
+            if (integral && !bits && !this.quantifierDepth) {
+              const { relaxed, facts } = fp.sizeFacts(result.z);
+              this.relaxed.push(...relaxed);
+              this.relaxFacts.push(...facts);
+            }
+            return { ...result, ...quotient, scaledUnit: fp.scaleUnit(e.op, a, b), bits, integral };
+          }
           throw new Unsupported(loc, 'Unsupported floating-point operation ' + e.op);
         }
         if (a.sort === 'object' && b.sort === 'object' && this.heap) {
@@ -4451,6 +4467,7 @@ class Execution {
           const result: fp.FloatTerm = {
             ...fp.floating(value),
             scaledUnit: fp.roundUnit(e.method as 'floor' | 'ceil' | 'trunc' | 'round' | 'sign', terms[0]),
+            integral: true,
           };
           if (e.method === 'floor') result.floorOf = args[0];
           if (e.method === 'round') result.roundedFrom = args[0];
