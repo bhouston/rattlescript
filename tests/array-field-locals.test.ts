@@ -55,3 +55,61 @@ test.each([
   expect(result).not.toBe('verified');
   expect(result).not.toBe('');
 });
+
+const change = async (ensures: string, body: string, requires = 'true') => {
+  const { verified, diagnostics } = await check(`export class Model {
+    constructor() {
+      /** @type {number[]} */
+      this.weights = [];
+      /** @type {string[]} */
+      this.names = [];
+    }
+    /** @returns {void} @ensures this.weights.length === 0 */
+    clear() { this.weights = []; }
+    /**
+     * @param {Model} other
+     * @returns {number}
+     * @requires ${requires}
+     * @ensures ${ensures}
+     */
+    change(other) { ${body} }
+  }`);
+  expect(verified).toContain('Model.clear');
+  return verified.includes('Model.change') ? 'verified' : diagnostics.map((d) => d.message).join();
+};
+
+test('a method stores a new array in a field without a read of the elements (#1881)', async () => {
+  const both = 'this.weights = []; this.names = []; return 0;';
+  expect(await change('this.weights.length === 0 && this.names.length === 0', both)).toBe('verified');
+  expect(await change('this.weights.length === 1', both)).toBe(failed);
+  expect(await change('this.weights.length === 0', 'this.clear(); return 0;')).toBe('verified');
+  const push = 'this.weights = []; this.weights.push(1); return 0;';
+  expect(await change('this.weights.length === 1', push)).toBe('verified');
+  expect(await change('this.weights.length === 0', push)).toBe(failed);
+});
+
+test('whoever holds the old array keeps it (#1881)', async () => {
+  const held = 'const old = this.weights; this.weights = []; return old.length;';
+  expect(await change('result === old(this.weights.length)', held)).toBe('verified');
+  expect(await change('result === 0', held)).toBe(failed);
+  // Both fields can hold one array.
+  const shared = 'this.weights = []; return other.weights.length;';
+  expect(await change('result === old(other.weights.length)', shared, 'other !== this')).toBe('verified');
+  expect(await change('result === 0', shared, 'other !== this && other.weights === this.weights')).toBe(failed);
+});
+
+test('the other object can be the receiver (#1881)', async () => {
+  const other = 'other.weights = []; return 0;';
+  expect(await change('this.weights.length === old(this.weights.length)', other, 'other !== this')).toBe('verified');
+  expect(await change('this.weights.length === old(this.weights.length)', other)).toBe(failed);
+  expect(await change('result === old(other.weights.length)', 'this.clear(); return other.weights.length;')).toBe(
+    failed,
+  );
+});
+
+test('only an empty array can be stored (#1881)', async () => {
+  const expected = 'Expected [] as the new value of an array field';
+  for (const value of ['[1]', 'other.weights'])
+    expect(await change('true', `this.weights = ${value}; return 0;`), value).not.toBe('verified');
+  expect(await change('true', 'this.weights = other.weights = []; return 0;')).toBe(expected);
+});
