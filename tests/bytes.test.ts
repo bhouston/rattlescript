@@ -292,7 +292,8 @@ export function f(): number { const a = new Uint8Array(1); const b = new Uint8Ar
     `/** @requires b.length >= 13
  * @ensures b.length === old(b.length) && b[9] === old(b[9]) */
 export function f(b: Uint8Array): void {
-  /** @invariant 0 <= i && i <= 4 && b[9] === old(b[9]) */
+  const ninth = b[9];
+  /** @invariant 0 <= i && i <= 4 && b[9] === ninth */
   for (let i = 0; i < 4; i++) b[i] = i * 100;
 }`,
     ['b[i] = i * 100', 'b[i + 9] = i * 100'],
