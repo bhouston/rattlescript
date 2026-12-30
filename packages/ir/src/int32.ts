@@ -1,4 +1,4 @@
-import { Z3_decl_kind as Op, type BitVec, type Bool, type Context, type FP } from 'z3-solver';
+import { Z3_decl_kind as Op, type BitVec, type Bool, type Context, type Expr as Z3Expr, type FP } from 'z3-solver';
 import { classify, constant, floating, type FloatTerm, type IntegerTerm } from './float64.js';
 
 /** The low 32 bits of a number, which are all that the 32-bit operators read. */
@@ -69,7 +69,11 @@ export interface WordParts {
   tests: Bool[];
 }
 
-function wordParts(x: FloatTerm): WordParts | undefined {
+/** Terms that an attempt which can only prove a goal replaces by unknown ones. */
+type Relaxed = [Z3Expr, Z3Expr][];
+const freed = (bits: BitVec<32>): [Z3Expr, Z3Expr] => [bits, bits.ctx.BitVec.const('#bits' + bits.id(), 32)];
+
+function wordParts(x: FloatTerm, relaxed: Relaxed | undefined): WordParts | undefined {
   if (x.word) return x.word();
   const { ctx } = x.z;
   if (x.integer) {
@@ -91,8 +95,10 @@ function wordParts(x: FloatTerm): WordParts | undefined {
   if (!ctx.isConst(x.z)) return;
   // The same tests as in `equalsSource`, so the solver need not read the bits.
   const [int32, uint32] = [ranges.int32, ranges.uint32].map(([min, max]) => x.z.ge(min).and(x.z.le(max)));
+  const bits = truncate(x.z);
+  relaxed?.push(freed(bits));
   return {
-    bits: truncate(x.z),
+    bits,
     size: 2 ** 32,
     tests: [classify('isInteger', floating(x.z)).and(int32!.or(uint32!))],
   };
@@ -102,19 +108,21 @@ function wordParts(x: FloatTerm): WordParts | undefined {
  * The low 32 bits of the float64 `z`, a sum, a difference or a product with the result of a 32-bit operator. The exact
  * result of whole numbers is a float64 while it is below 2^53, so its low bits come from those of the operands.
  */
-export function arithmeticWord(op: string, a: FloatTerm, b: FloatTerm, z: FP): FloatTerm['word'] {
+export function arithmeticWord(op: string, a: FloatTerm, b: FloatTerm, z: FP, relaxed?: Relaxed): FloatTerm['word'] {
   if (op !== '+' && op !== '-' && op !== '*') return;
   if (![a, b].some((x) => x.word ?? x.integer?.word?.native)) return;
   let made: { parts: WordParts | undefined } | undefined;
   const make = (): WordParts | undefined => {
-    const [x, y] = [wordParts(a), wordParts(b)];
+    const [x, y] = [wordParts(a, relaxed), wordParts(b, relaxed)];
     if (!x || !y) return;
     const size = op === '*' ? x.size * y.size : x.size + y.size;
     if (size >= 2 ** 53) return;
     const { ctx } = z;
     const tests = [...x.tests, ...y.tests];
     const exact = op === '*' ? x.bits.mul(y.bits) : op === '+' ? x.bits.add(y.bits) : x.bits.sub(y.bits);
-    const bits = tests.length ? (ctx.If(ctx.And(...tests), exact, truncate(z)) as BitVec<32>) : exact;
+    const rounded = tests.length ? truncate(z) : exact;
+    const bits = tests.length ? (ctx.If(ctx.And(...tests), exact, rounded) as BitVec<32>) : exact;
+    if (tests.length) relaxed?.push(freed(rounded));
     sources.set(ctx, (sources.get(ctx) ?? new Map()).set(bits.id(), { result: bits, x: z }));
     return { bits, size, tests };
   };

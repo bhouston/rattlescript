@@ -10,7 +10,8 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const check = async (source: string) => {
   const file = join(dir, 'bits.ts');
   writeFileSync(file, source);
-  const report = await verify([file]);
+  // In the default mode, a product of two masks is integer arithmetic, which must stay safe.
+  const report = await verify([file], { numericMode: 'float64' });
   return { verified: report.verified, messages: report.diagnostics.map((d) => d.message) };
 };
 const witness = { v: expect.any(String) as unknown as string };

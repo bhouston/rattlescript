@@ -3941,7 +3941,8 @@ class Execution {
             if (b.integer) result.product = { factor: a, bound: b.integer };
             else if (a.integer) result.product = { factor: b, bound: a.integer };
           }
-          if (result) result.word = arithmeticWord(e.op, a, b, result.z);
+          if (result)
+            result.word = arithmeticWord(e.op, a, b, result.z, this.quantifierDepth ? undefined : this.relaxed);
           const [x, y] = [leftPart ?? a.sum, rightPart ?? b.sum];
           if (result && x && y && (e.op === '+' || e.op === '-')) {
             const nonnegative = e.op === '+' && x.nonnegative && y.nonnegative;
