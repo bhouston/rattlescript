@@ -291,6 +291,8 @@ export interface RecordPath {
   name: string;
   sort: Sort | Shape;
   index?: Expr;
+  /** The position in the element, for an element that is an array itself. See `cellOf`. */
+  cell?: Expr;
   /** The array itself. */
   array?: true;
   /** The entries of a local Map, or one of them. */
