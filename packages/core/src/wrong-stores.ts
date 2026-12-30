@@ -572,14 +572,16 @@ export function wrongStores(
     all ??= [...files, ...apart].map((source) => ({ source, stores: fieldChanges(source) }));
     extending ??= [...files, ...apart].flatMap(derivedClasses);
     const subclasses = cls ? extending.filter((sub) => sub !== cls && mayDerive(sub, cls, checker)) : [];
-    const mayBe = (object: FieldChange['object']) => {
+    const mayBe = (object: FieldChange['object'], anyKey = false) => {
+      // `(this.parts as any)[name] = 1` with `parts: T` names neither the object nor the field.
+      const from = ts.isClassLike(object) ? object : origin(object);
+      const { flags } = checker.getTypeAtLocation(from);
+      const hidden = from !== object && !(anyKey && flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.Unknown));
       // A function reading an interface relies on stores through that same declaration.
       if (!literal && !('file' in given) && ts.isInterfaceDeclaration(given))
         return checker.getTypeAtLocation(object).getSymbol() === checker.getSymbolAtLocation(given.name);
-      if (!cls) return shape!.fits(object) || (!ts.isClassLike(object) && shape!.fits(origin(object)));
-      if (mayHold(object, cls, subclasses, checker)) return true;
-      const from = ts.isClassLike(object) ? object : origin(object);
-      return from !== object && mayHold(from, cls, subclasses, checker);
+      if (!cls) return shape!.fits(object) || (hidden && shape!.fits(from));
+      return mayHold(object, cls, subclasses, checker) || (hidden && mayHold(from, cls, subclasses, checker));
     };
     for (const found of all)
       for (const store of found.stores) {
@@ -594,7 +596,7 @@ export function wrongStores(
         // Such a store can be to any field of any object, so it says too little about a copy.
         if (store.key === undefined && path) continue;
         if (dynamic && cls && freshDictionary(store.object)) continue;
-        if (!mayBe(store.object)) {
+        if (!mayBe(store.object, dynamic)) {
           // A caller can pass a wider interface on to another one that no longer fits the class.
           if (!target || !cls || !widerStore(store, key, target)) continue;
           const through = checker.getTypeAtLocation(store.object);

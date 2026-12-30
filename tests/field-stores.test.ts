@@ -577,6 +577,17 @@ test.each<[string, string[], string[]]>([
   for (const store of valid) expect((await stores(store)).verified, store).toEqual(['L.read']);
 });
 
+test('a calculated key on an object of a type parameter says neither the object nor the field', async () => {
+  const store = (change: string) =>
+    run({
+      'main.ts': `import './b.js';\nexport class L {\n  f: number = 1;\n  /** @ensures result === true */\n  read(): boolean { return typeof this.f === 'number'; }\n}\n`,
+      'b.ts': `import { L } from './main.js';\nexport class Parts<T> { parts!: T; add(name: string, l: L): void { ${change}; } }\n`,
+    });
+  expect((await store("(this.parts as any)[name] = 'a'")).verified).toEqual(['L.read']);
+  for (const change of ["(l as any)[name] = 'a'", "(this.parts as any).f = 'a'"])
+    expect((await store(change)).verified, change).toEqual([]);
+});
+
 test('compares the new element of an array behind a cast or in a wider type', async () => {
   const code = `export class L {\n  xs: number[] = [1];\n  /** @ensures result === true */\n  read(): boolean { return this.xs.every((x) => typeof x === 'number'); }\n}\n`;
   const store = (change: string) =>
