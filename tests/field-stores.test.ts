@@ -577,7 +577,7 @@ test.each<[string, string[], string[]]>([
   for (const store of valid) expect((await stores(store)).verified, store).toEqual(['L.read']);
 });
 
-test('counts a calculated key behind a cast, but not on an unknown object for a field of an interface', async () => {
+test('counts a calculated key behind a cast, also on an object of an unknown type', async () => {
   const store = (change: string, own = '') =>
     run({
       'main.ts': `import './b.js';
@@ -601,8 +601,8 @@ export class Parts<T> {
 }
 `,
     });
-  expect((await store("(this.parts as any)[name] = 'a'")).verified).toEqual(['Reader.size']);
   for (const change of [
+    "(this.parts as any)[name] = 'a'",
     "(l as any)[name] = 'a'",
     "(m as any)[name] = 'a'",
     "(u as any)[name] = 'a'",
@@ -614,6 +614,88 @@ export class Parts<T> {
     expect((await store(change)).verified, change).toEqual([]);
   for (const own of ["(this as any)[name] = 'a'", "const a: any = this; a[name] = 'a'"])
     expect((await store('', `put(name: string): void { ${own}; }`)).verified, own).not.toContain('L.read');
+});
+
+test('counts a calculated key behind a cast on an object of an unknown type for a function', async () => {
+  const store = (parts: string, claim = "typeof s.width === 'number'", width = 'width: number') =>
+    run({
+      'main.ts': `export interface Size { ${width} }
+/** @ensures result === true */
+export function claim(s: Size): boolean { return ${claim}; }
+export class Reader {
+  /** @ensures result === true */
+  size(s: Size): boolean { return ${claim}; }
+}
+export class Parts<T> {
+  ${parts}
+  put(name: string): void { (this.parts as any)[name] = 'a'; }
+}
+`,
+    });
+  const given = 'parts: T; constructor(parts: T) { this.parts = parts; }';
+  expect((await store(given)).verified).toEqual([]);
+  expect((await store('parts: { a: number } = { a: 1 };')).verified).toEqual(['claim', 'Reader.size']);
+  // A new dictionary with the type T is assumed to be no object of the interface, but one with another type is not.
+  expect((await store('readonly parts = Object.create(null) as T;')).verified).toEqual(['claim', 'Reader.size']);
+  for (const type of ['Size', 'T & Size'])
+    expect((await store(`readonly parts = Object.create(null) as ${type};`)).verified, type).not.toContain(
+      'Reader.size',
+    );
+  // A new dictionary can be an object without required members.
+  const optional = ["typeof s.width !== 'string'", 'width?: number'] as const;
+  expect((await store('readonly parts = Object.create(null) as T;', ...optional)).verified).toEqual([]);
+});
+
+test('counts a calculated key on a new dictionary if code reads the dictionary as an object with the field', async () => {
+  const store = (use: string, own = '', other = '') =>
+    run({
+      'main.ts': `import './b.js';
+export interface Size { width: number }
+/** @ensures result === true */
+export function claim(s: Size): boolean { return typeof s.width !== 'string'; }
+export class L { width: number = 1; }
+/** @ensures result === true */
+export function wide(l: L): boolean { return typeof l.width !== 'string'; }
+export class Parts<T> {
+  readonly parts = Object.create(null) as T;
+  put(name: string): void { (this.parts as any)[name] = 'a'; }
+  value(name: string): unknown { return (this.parts as any)[name]; }
+  clear(): void { (this.parts as null) = null; }
+  ${own}
+}
+`,
+      'b.ts': `import { claim, type Size, Parts } from './main.js';
+export interface Pipe { run(): void }
+export const pipes = new Parts<{ pipe: Pipe }>();
+export function use(p: Parts<Size>): void { ${use} }
+${other}
+`,
+    });
+  const all = ['claim', 'wide'];
+  expect((await store('')).verified).toEqual(all);
+  expect((await store('pipes.parts.pipe.run(); const { pipe } = pipes.parts; pipe.run();')).verified).toEqual(all);
+  for (const use of [
+    'claim(p.parts);',
+    "claim(p['parts']);",
+    "const at = (k: 'parts' | 'put') => { const v = p[k]; return typeof v === 'function' || claim(v); }; at('parts');",
+    'const { parts } = p; claim(parts);',
+    'const { parts: q } = p; claim(q);',
+    'const { ...q } = p; claim(q.parts);',
+    'let q: Size; ({ parts: q } = p); claim(q);',
+    'let parts: Size; ({ parts } = p); claim(parts);',
+    'const q: { parts: Size } = p; claim(q.parts);',
+    'claim((p as Parts<unknown>).parts as Size);',
+  ])
+    expect((await store(use)).verified, use).toEqual([]);
+  // Other code gets the object under the type `T`, and can use it as any object.
+  for (const own of [
+    'get(): T { return this.parts; }',
+    'get(): T | null { return this.parts || null; }',
+    'run(f: (parts: T) => void): void { f(this.parts); }',
+    'run(): boolean { const s: any = this.parts; return claim(s); }',
+  ])
+    expect((await store('', own)).verified, own).toEqual([]);
+  expect((await store('', '', 'export const get = <T>(p: Parts<T>): T => p.parts;')).verified).toEqual([]);
 });
 
 test('compares the new element of an array behind a cast or in a wider type', async () => {

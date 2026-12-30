@@ -285,7 +285,7 @@ test.each<[string, Record<string, string>, string, string]>([
         'let n = 1;\nexport function g(): void { n = 2; }\n/** @ensures result === 1 */\nexport function f(): number { return n; }\n',
     },
     'f',
-    'variable that can change',
+    'Postcondition failed',
   ],
   [
     'a table',
@@ -1222,4 +1222,25 @@ test('a reader outside the class depends on a rejected store even if a reset ver
   const report = await check({ 'batch.ts': code });
   expect(report.verified).toEqual(['Batch.clear']);
   expect(report.problems).toContainEqual(contains('TS2322'));
+});
+
+test('a getter that a file without contracts stores is no data field', async () => {
+  const stored = (literal: string) => ({
+    'a.ts': `type Size = { width: number };
+export class Box {
+  size: Size = { width: 1 };
+  /** @ensures result === true */
+  same(): boolean { return Object.is(this.size.width, this.size.width); }
+}
+`,
+    'main.ts': `import { Box } from './a';\nconst box = new Box();\nbox.size = ${literal};\nbox.same();\n`,
+  });
+  const run = async (literal: string) => {
+    const { files, skipped, compilerOptions } = loadProject([], { project: project(stored(literal)) });
+    return verify(files, { compilerOptions, contractsOnly: true, otherFiles: skipped });
+  };
+  const getter = await run("Object.freeze({ get width() { return Math.random(); }, unit: 'px' })");
+  expect(getter.verified).toEqual([]);
+  expect(getter.diagnostics.map((d) => d.message)).toEqual([contains('Field size.width can be a getter or a setter')]);
+  expect((await run("Object.freeze({ width: 2, unit: 'px' })")).verified).toEqual(['Box.same']);
 });

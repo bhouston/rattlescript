@@ -5,7 +5,7 @@ sidebar_label: OpenLayers
 
 # Verifying OpenLayers with VerifyScript
 
-[OpenLayers](https://github.com/openlayers/openlayers) shows interactive maps on web pages and reads many geographic file formats. We verified contracts on **406 of 4,186 functions and methods** and found twelve bugs. For example, the interior point of a polygon can lie outside it, simplifying a polygon with heights can give only `NaN`, and the distance to a circle is measured to its center.
+[OpenLayers](https://github.com/openlayers/openlayers) shows interactive maps on web pages and reads many geographic file formats. We verified contracts on **406 of 4,186 functions and methods** and found eleven bugs. For example, the interior point of a polygon can lie outside it, simplifying a polygon with heights can give only `NaN`, and the distance to a circle is measured to its center.
 
 ## Bugs found
 
@@ -19,7 +19,6 @@ sidebar_label: OpenLayers
 | **The altitude modes of the IGC format are swapped.** The mode for GPS gives the pressure altitude, and the mode for the barometer gives the GPS altitude ([known](https://github.com/openlayers/openlayers/issues/17829)). | `IGC.readFeature`, `IGC.readFeatures`                                              |
 | **An IGC file is read with the columns of the file before it.** After a file with extra digits for the position, a file without them gives `NaN` ([known](https://github.com/openlayers/openlayers/issues/17825)).          | `IGC.readFeature`, `IGC.readFeatures`                                              |
 | **Reading the same TopoJSON object twice gives other coordinates.** The first call changes the object ([known](https://github.com/openlayers/openlayers/issues/17828)).                                                     | `TopoJSON.readFeatures`                                                            |
-| **The distance between two opposite points on the sphere can be `NaN`.** An example is (-180, -87.5) and (0, 87.5) ([known](https://github.com/openlayers/openlayers/issues/17806)).                                        | `getDistance`, `getLength`                                                         |
 | **A small number in a WebGL style stops the layer.** The factor 0.0000001 becomes `1e-7.0` in the shader, which does not compile. This needs a number below 0.000001.                                                       | `numberToGlsl`                                                                     |
 | **A polyline with a factor of 10,000,000 comes back with other coordinates.** This needs an unusually large factor. The usual one is 100,000.                                                                               | `Polyline.writeGeometry`, `Polyline.writeFeature`, `Polyline.writeFeatures`        |
 | **Texts that only start with a boolean are read as one.** `10` and `trueish` give `true`, and `20` gives `false`. This needs an invalid file.                                                                               | `KML.readFeature`, `KML.readFeatures`, `WMSCapabilities.read`                      |

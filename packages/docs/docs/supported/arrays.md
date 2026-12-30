@@ -22,7 +22,7 @@ To append with `target.push(value)` or `target[target.length] = value`, prove `t
 | Reading `xs[i]`                                                                    | Supported   | With an index in bounds, or a [test for a missing element](#element-reads).                                                                                             |
 | `map`, `filter`, `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex` | Supported   | With [inline arrow callbacks](../vts/collections.md#check-array-callbacks), or the name of a [function inside the function](functions.md#functions-inside-functions).   |
 | `includes`, `indexOf`, `lastIndexOf`, `slice`, `join`, array spread                | Supported   | Without a start position for a search. See [the rules](../vts/collections.md#search-copy-and-join-arrays).                                                              |
-| `flatMap`                                                                          | Partial     | [Fixed-length array literals or a split on a nonempty literal separator](../vts/collections.md#flatten-an-array-of-parts) in executable code.                           |
+| `flatMap`                                                                          | Partial     | [Equal-length array literals or a split on a nonempty literal separator](../vts/collections.md#flatten-an-array-of-parts) in executable code.                           |
 | `reduce`                                                                           | Partial     | Needs an initial value, and usually an [`invariant`](../vts/collections.md#fold-an-array-with-reduce).                                                                  |
 | Filling a preallocated array                                                       | Partial     | Follow `const out = Array(n)` immediately with a `for` loop. Write each position in order, read only initialized positions, and prove the loop fills all `n` positions. |
 | Building a local array with `push`                                                 | Partial     | Usually needs [loop invariants](../vts/collections.md#build-an-array-with-push).                                                                                        |
@@ -373,6 +373,7 @@ Methods can [read and write the elements of a typed array in a field](../classes
 - `at`, `includes`, `indexOf`, `byteLength` and `byteOffset` use the contracts of the [es pack](../contracts.md). A function with one of these cannot use `every` or `some`, or pass the array on.
 - A function can write to an element, make an array with `new Uint8Array(length)`, and return one, also of the other kinds of numbers. A write needs a proof that the index is in bounds, and converts the number as at run time.
 - `subarray`, `slice`, `set`, `fill` and a new typed array from an array or a buffer are unsupported in a function that writes.
-- Such a function cannot use `every`, `some` or `forall`. An async or recursive function cannot return a typed array.
+- Such a function can use `every`, `some` and `forall` on the array, for example in a loop invariant.
+- An async or recursive function cannot return a typed array.
 - Assignments to another array’s length do not replace the typed array’s length getter.
 - Deleting or redefining `length` may invalidate the check.

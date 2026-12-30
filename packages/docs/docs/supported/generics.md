@@ -5,7 +5,7 @@ sidebar_label: Type parameters
 
 # Type parameters
 
-This page shows what a generic function can do with a value of a type parameter, with the fields of such a value, and with an object that a call passes for one.
+This page shows [what a generic function can do with a value of a type parameter](#values-of-a-type-parameter), with the fields of such a value, and with an object that a call passes for one.
 
 ## Values of a type parameter
 

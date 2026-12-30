@@ -4,7 +4,7 @@ sidebar_label: Overview
 
 # Compare VerifyScript with other tools
 
-Each guide shows one task in another tool and in VerifyScript, and says what carries over.
+Each guide shows the same task in two tools. The VerifyScript examples use TypeScript with [JSDoc contracts](../jsdoc.md#check-a-typescript-function). To try one, install `verifyscript` and `@verifyscript/core` as development dependencies, save the function in `example.ts` and run `npx vsc check example.ts`.
 
 ## JavaScript and TypeScript tools
 

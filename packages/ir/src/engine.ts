@@ -945,8 +945,8 @@ class Execution {
   private readonly relaxFacts: Bool[] = [];
   private readonly vague: Bool[] = [];
   private readonly relaxed: Problem['relaxed'] = [];
-  /** The code units that the function reads, each with a free value that depends only on the text and the index. */
-  private readonly units: { code: Arith; unit: Arith; text: Seq; index: Arith }[] = [];
+  /** The code units that the function reads. */
+  private readonly units: { code: Arith; text: Seq; index: Arith }[] = [];
   /** The smallest and the largest code unit of a text that passes a test. */
   private readonly alphabets: { text: Seq; test: Bool; min: number; max: number }[] = [];
   /** Whether the function multiplies two values that are not constants. */
@@ -1063,6 +1063,17 @@ class Execution {
       const equal = (a.z as Bool).eq(b.z as Bool);
       return a.sort === 'number' && b.sort === 'number' ? equal.and(minusZero(a).eq(minusZero(b))) : equal;
     };
+    const domain = (field: HeapField, value: Term | UnknownTerm) => {
+      const facts: Bool[] = [];
+      if (value.sort === 'number') {
+        facts.push(safe(value.z));
+        if (field.arrayLength) facts.push(minusZero(value).not());
+      }
+      const loc = { file: '', line: 0, column: 0 };
+      const type = field.refinement && numericRefinement(field.refinement, 'value', loc, false, field.sort);
+      if (type) facts.push(predicate(this.expr(type, new Map([['value', value]]), this.ctx.Bool.val(true)), loc));
+      return facts.length ? this.ctx.And(...facts) : undefined;
+    };
     return new Heap(
       {
         ctx: this.ctx,
@@ -1091,18 +1102,25 @@ class Execution {
             .and(a.null.or(a.undefined).or(same(a.value, b.value)));
         },
         select: (test, yes, no) => select<FieldValue>(this.ctx, test, yes, no, { file: '', line: 0, column: 0 }),
-        assume: (assume) => this.queries.push({ assume }),
-        domain: (field, value) => {
-          const facts: Bool[] = [];
-          if (value.sort === 'number') {
-            facts.push(safe(value.z));
-            if (field.arrayLength) facts.push(minusZero(value).not());
-          }
-          const loc = { file: '', line: 0, column: 0 };
-          const type = field.refinement && numericRefinement(field.refinement, 'value', loc, false, field.sort);
-          if (type) facts.push(predicate(this.expr(type, new Map([['value', value]]), this.ctx.Bool.val(true)), loc));
-          return facts.length ? this.ctx.And(...facts) : undefined;
+        assume: (assume) => {
+          // Not about the state. In a quantifier or a callback, only a fact without its variables can stay.
+          const ground = this.quantifierDepth > 0 && !/\b(?:bound|acc\d)/.test(assume.sexpr());
+          this.queries.push({ assume, ...(ground && { total: true }) });
         },
+        bound: () => this.quantifierDepth > 0,
+        elements: (field) => {
+          const sort = arrayOf(field.sort as Scalar);
+          const cells = freshCells(this.ctx, sort, 'heap' + this.fresh++, this.ctx.Int.val(0));
+          const { read } = view(this.ctx, cells);
+          return (address) => {
+            const raw = read(address) as Term;
+            if (raw.sort !== 'number') return raw;
+            // An element of a typed array of integers is never -0.
+            const value: Term = { sort: 'number', z: raw.z };
+            return { sort: 'number', z: this.ctx.If(domain(field, value)!, raw.z, this.ctx.Int.val(0)) };
+          };
+        },
+        domain,
         entered: (object, { class: type, nullable }, since) => {
           if (!type) return;
           const live = { object, type, nullable, since };
@@ -2733,18 +2751,22 @@ class Execution {
   private flatMap(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool): ArrayValue {
     const { ctx } = this;
     const map = (body: Expr) => this.arrayValue({ ...e, method: 'map', body }, env, path);
-    if (e.body.kind === 'elements') {
+    // An element without a row adds nothing, as if a filter took it out before.
+    const kept = e.body.kind === 'conditional' ? this.keptPositions({ ...e, body: e.body.test }, env, path) : undefined;
+    const rows = e.body.kind === 'conditional' ? e.body.yes : e.body;
+    if (rows.kind === 'elements') {
       // Each output position selects one column of a fixed-width row.
-      const columns = e.body.values.map(map);
+      const columns = rows.values.map(map);
       const width = columns.length;
-      const { sort, length } = columns[0]!;
-      const total = length.mul(width);
+      const { sort } = columns[0]!;
+      const total = (kept ?? columns[0]!).length.mul(width);
       // FlattenIntoArray uses CreateDataProperty. Keys above the last array index do not grow length.
       return {
         length: ctx.If(total.le(maxLength), total, ctx.Int.val(maxLength)),
         sort,
         read: (index) => {
-          const row = index.div(width);
+          const place = index.div(width);
+          const row = kept ? kept.at(place) : place;
           const column = index.mod(width);
           return columns
             .slice(1)
@@ -2822,7 +2844,8 @@ class Execution {
     return { ...value, partly: true, guardedSum: { guard: some, z: result.z as Arith } };
   }
 
-  private filter(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool): ArrayValue {
+  /** The number of elements that pass the test of the body, and the position of each. */
+  private keptPositions(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool) {
     const { body, ...visit } = this.callback(e, env, path);
     const test = predicate(body, e.body.loc);
     const { array, index } = visit;
@@ -2834,8 +2857,12 @@ class Execution {
       same = { n: array.length, key, ...filtered(this.ctx, visit, test, id, 'bound' + this.fresh++) };
       this.kept.push(same);
     }
-    const { length, at, facts } = same;
-    this.queries.push({ assume: facts });
+    this.queries.push({ assume: same.facts });
+    return { array, length: same.length, at: same.at };
+  }
+
+  private filter(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool): ArrayValue {
+    const { array, length, at } = this.keptPositions(e, env, path);
     const read = (i: Arith) => array.read(at(i));
     const sort = elementSort(e.sort!);
     if (!isNullable(array.sort) || array.sort === sort) return { length, sort: array.sort, read };
@@ -3242,7 +3269,11 @@ class Execution {
           read: (at) => {
             const replace = <T extends Bool | Arith | FP | Seq>(t: T) => this.ctx.substitute(t, [index, at]) as T;
             const moved = (term: Term): Term => {
-              if (term.sort === 'float64') return fp.floating(replace(term.z));
+              if (term.sort === 'float64') {
+                // An index stays an integer, so that a comparison of it does not go through its bits.
+                const integer = term.integer && (moved(term.integer) as IntegerTerm);
+                return { ...fp.floating(replace(term.z)), ...(integer && { integer }) };
+              }
               if (term.sort === 'boolean') return bool(replace(term.z));
               if (term.sort === 'generic') return { ...term, z: replace(term.z) };
               if (term.sort === 'string') return { sort: 'string', z: replace(term.z) };
@@ -3273,8 +3304,12 @@ class Execution {
         return mapped;
       }
       case 'conditional': {
-        const test = predicate(this.expr(e.test, env, path), e.loc);
-        const [yes, no] = [this.arrayValue(e.yes, env, path), this.arrayValue(e.else, env, path)];
+        const value = this.expr(e.test, env, path);
+        const test = predicate(value, e.loc);
+        const [left, right] = [new Map(env), new Map(env)];
+        const yes = this.within(apart(value).yes, () => this.arrayValue(e.yes, left, path.and(test)));
+        const no = this.within(apart(value).no, () => this.arrayValue(e.else, right, path.and(test.not())));
+        this.join(env, test, left, right, apart(value), e.loc);
         return {
           length: this.ctx.If(test, yes.length, no.length),
           sort: yes.sort,
@@ -5035,8 +5070,7 @@ class Execution {
         );
         if (e.method === 'charCodeAt' && !this.quantifierDepth) {
           const [text, index] = args.map(({ z }) => z) as [Seq, Arith];
-          const unit = this.ctx.Function.declare('#unit', text.sort, index.sort, index.sort).call(text, index) as Arith;
-          this.units.push({ code: result.z as Arith, unit, text, index });
+          this.units.push({ code: result.z as Arith, text, index });
         }
         // Only the first matches are counted, so a counterexample with more of them can be impossible.
         if (e.regex && e.method === 'split().length') this.fresh++;
@@ -6897,7 +6931,10 @@ class Execution {
     } = this;
     // A weighted sum of code units is hard together with the theory of texts, and does not need it.
     if (this.multiplies)
-      for (const { code, unit, text, index } of this.units) {
+      for (const { code, text, index } of this.units) {
+        // A free value that depends only on the text and the index. Another term that no formula uses changes the order in
+        // which Z3 searches, so it is made only here.
+        const unit = this.ctx.Function.declare('#unit', text.sort, index.sort, index.sort).call(text, index);
         relaxed.push([code, unit]);
         const known = this.alphabets.filter((each) => each.text.eqIdentity(text));
         for (const { test, min, max } of [{ test: this.ctx.Bool.val(true), min: 0, max: 0xffff }, ...known]) {

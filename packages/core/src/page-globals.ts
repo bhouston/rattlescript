@@ -21,6 +21,7 @@ import { packFile, platformFile, platformGlobal } from './library.js';
 import { convert, generated, marker, type Lowering, type ObjectForms, type Signature } from './lowering.js';
 import { assignments } from './patches.js';
 import type { Typed } from './scalar.js';
+import { isAmbient } from './scopes.js';
 import { fail, location } from './unsupported.js';
 import { isModule } from './var-scope.js';
 
@@ -39,10 +40,6 @@ const around = (node: ts.Node): ts.Node =>
 const outside = (d: ts.Declaration) => platformFile(d.getSourceFile()) || packFile(d.getSourceFile());
 
 const isPlainObject = (type: ts.Type) => !!(type.flags & ts.TypeFlags.Object) && !type.getCallSignatures().length;
-
-const isAmbient = (d: ts.VariableDeclaration) =>
-  !!(ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Ambient) ||
-  !!ts.findAncestor(d, ({ flags }) => !!(flags & ts.NodeFlags.GlobalAugmentation));
 
 /** Whether a name is `window`, or a variable that the project only declares, as in `declare const w: { x?: number }`. */
 function isRoot(node: ts.Node, checker: ts.TypeChecker): node is ts.Identifier {
