@@ -131,6 +131,8 @@ For a generic rest parameter, `instantiation` in `lower-calls.ts` infers the ele
 
 **Argument forwarding.** `pageSignature` recognizes a strict, parameterless function whose sole action is `window.queue.push(arguments)`. It records the ordinary-array assumption as `nativeQueuePush`. Missing globals, absent queues and maximum-length arrays take exceptional paths. For normal returns, `forms` keeps the queue identity and computes its new length from the entry length. The appended slot and the native arguments object share a reference, a count and the same unknown value at each observed literal index. A missing argument remains unconstrained. No other use of the queue elements or escape of the arguments object is modeled.
 
+**Anchored captures.** `captureBounds` checks that the first capture is mandatory and the pattern consumes a fixed number of code units on either side. `matchLocal` saves the input and membership test once. `matchRead` requires a match before slicing out its interior. For radix 10, the engine excludes NaN when the input starts with a digit or a sign and a digit.
+
 **Local match iterators.** For a supported `const it = s.matchAll(/a+/g)`, `matchLocal` in [lower-matches.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-matches.ts) saves the original string in a mutable local. Before each statement that always evaluates `it.next()` once, `matchReads` saves the first match and assigns the remaining suffix to that local. Both operations use the same decomposition in `firstMatch`. Since the pattern must consume at least one code unit, an empty match means the iterator is done. An unchecked read of `m.value[0]` must prove that a match exists.
 
 ## 4. Execute symbolically
@@ -191,6 +193,8 @@ For `Array.from(s.matchAll(/a+/g), m => m[0].length)`, `mappedMatchLengths` chec
 
 **Array callback proofs.** `callbackBody` in `lower-arrays.ts` sequences a comment calling a lemma as an unused binding. The engine evaluates the initializer as erased proof code. After checking the preconditions, it guards the lemma's guarantee with the path and preconditions and universally quantifies all enclosing array indices. This permits the fact to be used in a callback without leaking a free index. The usual purity checks still reject other calls that introduce assumptions.
 
+**String operations.** `substr` uses the start position of `slice` and extracts a count of UTF-16 units. For literal replacement text without dollar substitutions, `replacementPattern` can turn a choice of single characters into a class. `regex.ts` uses the case sets from refa for `i`. For case conversion the engine adds conditional equalities for a bounded set of non-ASCII literals using the verifier runtime's Unicode tables.
+
 **Text and numbers.** `stringOperation` projects an integer to one UTF-16 unit modulo 65536 for `String.fromCharCode`. For `decodeURIComponent`, the engine checks the exception path and models a normal return as a function that fixes strings without percent signs and never increases length. It supplies consequences of exact string operations to Z3. When `includes` finds a concatenation, the same string contains each of its parts. The engine keeps the full match test, since the parts alone can occur out of order. Removing trailing space from a prefix preserves a prefix. A literal replacement can only reintroduce an absent code unit through its replacement text.
 
 For a safe integer and a literal radix of 2 or 16, `radixText` uses integer division and remainder to form each digit. The solver receives the corresponding digit count. For an uppercased concatenation of ASCII literals and digits, `upperDigits` prints uppercase digits directly. A radix of 10 uses decimal conversion.
@@ -200,6 +204,8 @@ For a global replacement with a delimited capture, `capturePattern` checks that 
 For an explicit `String(x)` of a binary64 value the engine selects exact decimal digits for safe integers and a nonempty function of the input otherwise. When `endsWith` tests a single decimal digit at the end of an integer string, `stringOperation` compares it to the magnitude modulo ten. For `parseInt` in radix ten or sixteen, `Execution.external` relates the result to up to eight digit strings per radix from the function. The digits must represent a safe integer, and both the text and the radix must match.
 
 For `startsWith` and `endsWith`, the engine can use the count of a repeated literal at the corresponding end of a concatenation. Enough copies prove the test immediately. With fewer copies, the solver checks the whole concatenation because the next piece may complete the prefix or suffix.
+
+For an implication whose guard fixes a string to a literal, `specializeText` substitutes that value into the consequent. For a short disjunction it does this separately under each alternative and keeps all the guards. The solver can then simplify a lookup and its fallback before reasoning about replacements.
 
 The solver does not connect a suffix with the slice of the same length. For a string variable and a suffix that is not a literal, `endsWith` is therefore that slice compared with the suffix.
 
