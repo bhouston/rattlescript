@@ -2128,12 +2128,19 @@ function lowerWith(
           ts.findAncestor(node.parent, (n) => !ts.isParenthesizedExpression(n))!,
         );
         const layouts = { view: views.views, integer: views.integers, flag: views.flags, owner: views.owners };
+        const { parent } = node;
+        const emptied =
+          kind === 'write' &&
+          ts.isBinaryExpression(parent) &&
+          parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          isEmptyArray(parent.right);
         const stated = states('arrays')
           ? 'sequence'
           : states('capacities')
             ? 'capacity'
             : ((Object.keys(layouts) as (keyof typeof layouts)[]).find((kind) => layouts[kind].has(path + '.' + key)) ??
               (widths.has(path + '.' + key) ? 'array' : undefined) ??
+              (emptied && type && isScalarArray(methods.fieldTypeNode(type, key)) ? 'sequence' : undefined) ??
               // A field that the code reads through holds an object.
               ((through && !(type && !methods.fieldTypeNode(type, key) && methods.arrayField(type, key))) ||
               // The local then leads to the length, as the field does.
@@ -3579,7 +3586,8 @@ function lowerWith(
         if (!initializer) return [];
         const nullable = nullableField(self, name.text, member, {}, 'write');
         if (nullable) return storeNullish(lowering, nullable, 'this.' + name.text, initializer, new Map());
-        const declared = use(self, name.text, member);
+        const scalars = isEmptyArray(initializer) && isScalarArray(methods.fieldTypeNode(type, name.text));
+        const declared = use(self, name.text, member, scalars ? 'sequence' : undefined);
         accesses.push({ root: 'this', key: name.text, kind: 'write' });
         const place = { object: self.expr, key: name.text, declared, id: temporaries++ };
         return assign([place], () => lowering.expression(initializer, new Map(), {}), initializer);

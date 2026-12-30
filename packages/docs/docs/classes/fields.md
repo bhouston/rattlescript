@@ -210,6 +210,7 @@ A synchronous method can use a field declared as an array of numbers, strings, b
 
 **Limits.**
 
+- A method that reads only the length can also store `[]` in the field of another object, as in `other.xs = []`, or call a method that does. Any other new value, such as `this.xs = [1]` or `this.xs = ys`, is unsupported.
 - Writes through other references or callees and in-place updates such as `this.xs.push(y)` are unsupported with these reads.
 
 ## Add an element to an array in a field
