@@ -99,7 +99,7 @@ test('whoever holds the old array keeps it (#1881)', async () => {
   const push = (before: string) => `${before} this.weights.push(1); return other.weights.length;`;
   const kept = 'result === old(other.weights.length)';
   expect(await change(kept, push('this.weights = [];'), 'other !== this')).toBe('verified');
-  expect(await change(kept, push(''), 'other !== this')).toBe(failed);
+  expect(await change(kept, push(''), 'other !== this && this.weights.length < 9')).toBe(failed);
 });
 
 test('the other object can be the receiver (#1881)', async () => {
