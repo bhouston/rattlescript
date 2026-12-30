@@ -4582,9 +4582,8 @@ class Execution {
           this.longest.set(text.id(), { z: text, most: digits ? maxDigits : Infinity });
           if (digits) lemma(path.implies(text.length().le(maxDigits)));
         }
-        if (e.method === 'encodeURIComponent' || e.method === 'decodeURIComponent' || e.method === 'replaceCapture')
-          this.fresh++;
-        const grows = /^(?:replace|pad|repeat|encodeURIComponent)/.test(e.method);
+        if (['encodeURIComponent', 'decodeURIComponent', 'quote', 'replaceCapture'].includes(e.method)) this.fresh++;
+        const grows = /^(?:replace|pad|repeat|quote|encodeURIComponent)/.test(e.method);
         return result.sort === 'string' && grows ? this.concat(result.z, path) : result;
       }
       case 'sequence': {
