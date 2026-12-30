@@ -412,3 +412,40 @@ test('two scripts beside a declaration file are ambiguous', async () => {
   expect(report.verified).not.toContain('quadruple');
   expect(report.messages.join()).toContain('Ambiguous relative import');
 });
+
+test('an imported file without types stops only the functions that need them', async () => {
+  const untyped = 'const formats = {\n  text(value) { return String(value); },\n};\nexport default formats;\n';
+  const files = {
+    'src/b.js': untyped,
+    'src/a.ts': `import formats from './b.js';
+export const defaults = { callback: formats.text };
+/** @ensures result === x */
+export function same(x: string): string { return x; }`,
+  };
+  expect(await check(files, { allowJs: true })).toMatchObject({ verified: ['same'], messages: [] });
+  const used = `${files['src/a.ts']}
+/** @ensures result === '1' */
+export function one(): string { return formats.text(1); }`;
+  const report = await check({ ...files, 'src/a.ts': used }, { allowJs: true });
+  expect(report).toMatchObject({ verified: ['same'], messages: [expect.stringContaining('formats is an imported')] });
+  // A file that the command names keeps the errors.
+  const named = await check({ 'src/a.ts': 'export const f = (v) => v;\n' + id(1) });
+  expect(named).toMatchObject({ verified: [], messages: [expect.stringContaining('TS7006')] });
+});
+
+test.each([
+  // A value of another type.
+  ["export const n: number = 'a';", /TS2322/],
+  ['export const n = 1;\nexport const f = (v) => v;\nMath.abs = () => -7;', /Math may be replaced/],
+  // The type of the element is unknown, not missing.
+  ['export const n = 1;\nconst o = { a: 1 };\nexport const get = (k: string) => o[k];', /TS7053/],
+])('an imported file without types still has to be right: %s', async (code, message) => {
+  const report = await check({
+    'src/b.ts': code,
+    'src/a.ts': `import { n } from './b';
+/** @ensures result >= 0 */
+export function size(x: number): number { return Math.abs(Number.isFinite(x) ? x : n); }`,
+  });
+  expect(report.verified).not.toContain('size');
+  expect(report.messages.join()).toMatch(message);
+});
