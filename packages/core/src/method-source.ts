@@ -5,7 +5,6 @@ import { methodContracts } from './jsdoc.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
 import type { ClassInputs } from './load-program.js';
 import { libraryTypes, type Libraries } from './library.js';
-import { namedNamespaces } from './module-scope.js';
 import { hiddenMisfits, unsetNames } from './undone-checks.js';
 import { locate } from './unsupported.js';
 import type { UnsetField } from './early-reads.js';
@@ -184,9 +183,7 @@ export class MethodSources {
     const { shared } = this;
     if (!shared.has(path)) {
       const file = this.declarations(path);
-      const script = file && javascriptFile.test(path) ? parseScript(path, file.text) : file;
-      const named = script && script !== file && !this.generated ? namedNamespaces(script) : undefined;
-      shared.set(path, named ? parseScript(path, named.text) : script);
+      shared.set(path, file && javascriptFile.test(path) ? parseScript(path, file.text) : file);
     }
     return shared.get(path);
   }

@@ -31,7 +31,7 @@ import {
   type Stored,
   wrapper,
 } from './module-writes.js';
-import { moduleSpecifier } from './module-scope.js';
+import { moduleSpecifier, namedNamespaces } from './module-scope.js';
 import { clauseNames, hasContractTag, trustedBody } from './contract-expression.js';
 import { constructorFieldType, declaredType, stringFields } from './string-tokens.js';
 import {
@@ -770,6 +770,8 @@ export class Methods {
     const named = clauseNames(source);
     if (named?.problem) throw new Error(`${named.problem.message} in ${path}`);
     if (named) source = parse(named.text);
+    const namespaces = this.checked && !this.checked.generated ? namedNamespaces(source) : undefined;
+    if (namespaces) source = parse(namespaces.text);
     if ((source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length)
       throw new Error('Invalid JavaScript in ' + path);
     this.parsed.set(path, source);
