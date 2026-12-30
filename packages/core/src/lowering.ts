@@ -1334,6 +1334,8 @@ export class Lowering {
 
   /** A test that asks only whether a value is true. The operands of its `&&` and `||` can have different sorts. */
   condition(node: ts.Expression, scope: Scope, mode: Mode): Expr {
+    // What a statement before this one keeps has no operands left to read.
+    if (this.updates.has(node)) return truth(this.expression(node, scope, mode), node, fail);
     if (ts.isParenthesizedExpression(node)) return this.condition(node.expression, scope, mode);
     const op = ts.isBinaryExpression(node) ? node.operatorToken.getText() : '';
     if (!ts.isBinaryExpression(node) || !/^(?:&&|\|\|)$/.test(op))
