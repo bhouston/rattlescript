@@ -85,8 +85,8 @@ function moduleTable(
   checker: ts.TypeChecker,
   constants: Constants,
   files?: ReadonlySet<ts.SourceFile>,
-) {
-  return tableOf(d, (key) => {
+): Table | string | undefined {
+  const numericKey = (key: ts.Expression) => {
     let value = unwrap(key);
     if (ts.isIdentifier(value)) {
       const declaration = resolveSymbol(value, checker)?.valueDeclaration;
@@ -119,7 +119,19 @@ function moduleTable(
     if (!ts.isNumericLiteral(digits)) return;
     const n = Number(digits.text);
     return Number.isSafeInteger(n) ? String(negative ? -n : n) : undefined;
+  };
+  return tableOf(d, numericKey, (value) => {
+    const file = namedConstant(value, checker, constants)?.getSourceFile();
+    return file === d.getSourceFile() ? constantTable(value, checker, constants) : undefined;
   });
+}
+
+/** Whether an expression reads a field of a constant object by its name, and the value of the field is known. */
+function constantField(node: ts.Expression, checker: ts.TypeChecker, constants: Constants): boolean {
+  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return false;
+  const table = constantTable(unwrap(node.expression), checker, constants);
+  const field = table?.kind === 'object' && table.entries.findLast(({ name }) => name === node.name.text);
+  return !!field && closed(field.value, checker, constants);
 }
 
 /** The contents of a constant that is a lookup table. */
@@ -577,10 +589,18 @@ export function constantPower(node: ts.Expression, checker: ts.TypeChecker, cons
   return Number.isSafeInteger(value) ? value : undefined;
 }
 
+/** The exponent of a power of 2, unless it is a constant for which the power is not known exactly. */
+export function exponentOfTwo(node: ts.Expression, checker: ts.TypeChecker, constants: Constants) {
+  const [base, exponent] = powerOperands(node, checker) ?? [];
+  if (!base || !exponent || integer(base, checker, constants) !== 2) return;
+  const known = integer(exponent, checker, constants);
+  return known === undefined || (known >= 0 && known <= 1023) ? exponent : undefined;
+}
+
 /** Say which power in an initializer has no known value. */
 export function inexactPower(node: ts.Node, checker: ts.TypeChecker, constants: Constants): string | undefined {
   if (powerOperands(node, checker) && constantPower(node as ts.Expression, checker, constants) === undefined)
-    return `${node.getText()} is unsupported. A power works only on integer constants of type number, with a result that is a safe integer, or in a function with the exponent 2. Write the value or a product instead`;
+    return `${node.getText()} is unsupported. A power works only on integer constants of type number, with a result that is a safe integer, or in a function with the base 2 or the exponent 2. Write the value or a product instead`;
   return ts.forEachChild(node, (child) => inexactPower(child, checker, constants));
 }
 
@@ -687,7 +707,7 @@ export function closed(
       recurse(node.right)
     );
   }
-  if (imports && namedConstant(node, checker, constants)) return true;
+  if (imports && (namedConstant(node, checker, constants) || constantField(node, checker, constants))) return true;
   if (ts.isIdentifier(node)) {
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
     return (
@@ -924,6 +944,10 @@ export function moduleSpecifier(node: ts.Node) {
         : undefined;
   return module && ts.isStringLiteral(module) ? module : undefined;
 }
+
+/** Whether a declaration is a named or default import, whose name means one export of a module. */
+export const importsOne = (node: ts.Node): node is ts.ImportSpecifier | ts.ImportClause =>
+  ts.isImportSpecifier(node) || ts.isImportClause(node);
 
 /** Whether an import or re-export names only types, so that it loads nothing. `verbatim` is `verbatimModuleSyntax`. */
 export function loadsNothing(node: ts.Node, verbatim: boolean) {

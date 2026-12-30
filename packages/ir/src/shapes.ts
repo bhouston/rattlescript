@@ -17,6 +17,10 @@ import {
 /** Whether a shape is that of an array with a fixed length. */
 export const isPair = (sort: Sort | Shape): sort is Shape => typeof sort !== 'string' && sort[0]?.name === '0';
 
+/** Whether a shape is that of an array with a fixed length, or has one at any depth. */
+export const holdsPair = (sort: Sort | Shape): boolean =>
+  typeof sort !== 'string' && (sort[0]?.name === '0' || sort.some((field) => holdsPair(field.sort)));
+
 /** The inputs for the fields of an object. `outer` says when there is an object. */
 export function inputsOf(prefix: string, shape: Shape, outer?: When): Param[] {
   const at = (when: When): When => ({ ...when, tag: prefix + '.' + when.tag });

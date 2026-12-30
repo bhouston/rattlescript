@@ -68,6 +68,14 @@ test.each([
     '/** @elements -128 127 */ interface A {\n/** @reads 1 @range 0 255 @encoding le */ read(i:number):number }',
     'Encoded reads require unsigned byte elements',
   ],
+  ['interface A { get x(): int; get x(): int }', 'Duplicate member x'],
+  ['interface A { get x(): int; readonly x: int }', 'Duplicate member x'],
+  ['interface A { readonly x: int; set x(value: int) }', 'Duplicate member x'],
+  ['interface A { get x(): void }', 'Expected a type for the value that a read gives'],
+  ['interface A { get x(): symbol }', 'Expected a scalar or void return type'],
+  ['interface A { set x(value?: int) }', 'Expected one required parameter'],
+  ['interface A { set x(a: int, b: int) }', 'Expected one required parameter'],
+  ['interface A {\n/** @ensures this.x === value */ set x(value: int) }', 'Void methods only support @requires'],
 ])('rejects invalid contract declarations: %s', (source, reason) => {
   expect(() => load(source)).toThrow(reason);
 });

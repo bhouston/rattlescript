@@ -24,6 +24,7 @@ import {
   isArray,
   isCollection,
   isGeneric,
+  isPair,
   isNullable,
   nullable,
   sortParts,
@@ -340,7 +341,9 @@ function visited(
 ) {
   const pattern =
     !!records &&
-    (lowering.isMap(records) ? ts.isArrayBindingPattern(item!.name) : ts.isObjectBindingPattern(item!.name));
+    (lowering.isMap(records) || isPair(records.sort)
+      ? ts.isArrayBindingPattern(item!.name)
+      : ts.isObjectBindingPattern(item!.name));
   if (pattern && (item!.dotDotDotToken || item!.initializer))
     fail(item!, 'Only simple required parameters are supported');
   const name = pattern ? item!.name : parameterName(item!);

@@ -1,0 +1,137 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+import { expectProofPair } from './proof-pair.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-power-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const check = async (source: string, options: Parameters<typeof verify>[1] = {}) => {
+  const file = join(dir, 'power.ts');
+  writeFileSync(file, `import type { int } from '@verifyscript/core';\n${source}`);
+  const report = await verify([file], options);
+  return { verified: report.verified, messages: report.diagnostics.map((d) => d.message) };
+};
+const literal = (x: number) => (Object.is(x, -0) ? '-0' : String(x));
+
+test('proves the range of a bit mask', async () => {
+  await expectProofPair({
+    source: `/**
+ * @requires Number.isSafeInteger(bits) && 0 <= bits && bits <= 31
+ * @ensures target: result >= 0
+ */
+export function subject(bits: number): number {
+  return 2 ** bits - 1;
+}`,
+    property: 'result >= 0',
+    replacement: 'result > 0',
+    witness: { bits: '0', $result: '0' },
+  });
+});
+
+const exact = [0, -0, 1, 2, 10, 31, 52, 53, 64, 300, 1022, 1023, NaN, Infinity, -Infinity];
+test.each(['mixed', 'float64'] as const)('matches Node where the result is known in %s mode', async (numericMode) => {
+  const source = (claim: (x: number) => string) =>
+    exact
+      .map(
+        (x, i) => `/**
+ * @requires Object.is(x, ${literal(x)})
+ * @ensures ${claim(x)}
+ */
+export function f${i}(x: number): number { return ${i % 2 ? '2 ** x' : 'Math.pow(2, x)'}; }`,
+      )
+      .join('\n');
+  // Hexadecimal, because a decimal integer literal must be a safe integer.
+  const value = (x: number) => (Number.isFinite(2 ** x) ? '0x' + BigInt(2 ** x).toString(16) : literal(2 ** x));
+  const right = await check(
+    source((x) => `Object.is(result, ${value(x)})`),
+    { numericMode },
+  );
+  expect(right.messages).toEqual([]);
+  expect(right.verified).toHaveLength(exact.length);
+  expect(
+    (
+      await check(
+        source((x) => `!Object.is(result, ${value(x)})`),
+        { numericMode },
+      )
+    ).verified,
+  ).toEqual([]);
+});
+
+test('bounds every other power, and does not claim its value', async () => {
+  const report = await check(`
+/** @ensures Number.isNaN(x) || result >= 0 */
+export function sign(x: number): number { return 2 ** x; }
+/** @requires x <= 0
+ * @ensures result <= 1 */
+export function low(x: number): number { return 2 ** x; }
+/** @requires 0 <= x && x <= 300
+ * @ensures 0.5 < result && result < 1e301 */
+export function high(x: number): number { return 2 ** x; }
+/** @ensures Object.is(result, 2 ** x) */
+export function same(x: number): number { return Math.pow(2, x); }
+/** @requires 0 <= n && n <= 1023
+ * @ensures Number.isInteger(result) && result >= 1 */
+export function whole(n: int): number { return 2 ** n; }
+/** @requires 0 <= n && n <= 30
+ * @ensures 1 <= result && result <= 1073741824 */
+export function size(n: int): int { return 2 ** n; }
+/** @requires 1 <= base && base <= 1000 && Number.isInteger(n) && 0 <= n && n <= 20
+ * @ensures result === base * 2 ** n */
+export function delay(base: number, n: number): number { return base * Math.pow(2, n); }
+/** @requires 0 <= n && n <= 30
+ * @ensures result === (1 << n) */
+export function shifted(n: int): int { return 2 ** n; }
+/** @ensures result === 0x20000000000000 */
+export function constant(): number { return 2 ** 53; }`);
+  expect(report.messages).toEqual([]);
+  expect(report.verified).toHaveLength(9);
+
+  const wrong = await check(`
+/** @ensures result >= 0 */
+export function nan(x: number): number { return 2 ** x; }
+/** @requires x > 0
+ * @ensures Number.isInteger(result) */
+export function fraction(x: number): number { return 2 ** x; }
+/** @requires x === -1
+ * @ensures result === 0.5 */
+export function half(x: number): number { return 2 ** x; }
+/** @requires x === 0.5
+ * @ensures result > 1 */
+export function root(x: number): number { return 2 ** x; }
+/** @requires x === 1024
+ * @ensures Number.isFinite(result) */
+export function overflow(x: number): number { return 2 ** x; }
+/** @requires 0 <= n && n <= 31
+ * @ensures result === (1 << n) */
+export function signed(n: int): number { return 2 ** n; }
+/** @requires x === y
+ * @ensures Object.is(result, 2 ** y) */
+export function other(x: number, y: number): number { return 2 ** (x + 1); }`);
+  expect(wrong.verified).toEqual([]);
+  expect(new Set(wrong.messages)).toEqual(new Set(['Postcondition failed']));
+});
+
+test('other powers stay unsupported', async () => {
+  for (const [body, numericMode] of [
+    ['3 ** x', 'mixed'],
+    ['2 ** -1', 'mixed'],
+    ['2 ** 1024', 'mixed'],
+    ['(-2) ** x', 'mixed'],
+    ['2 ** x', 'safe-integer'],
+  ] as const)
+    expect(
+      (await check(`export function f(x: number): number { return ${body}; }`, { numericMode })).messages[0],
+      body,
+    ).toContain('A power works only on integer constants');
+});
+
+test('a spread argument and another Math are no power of two', async () => {
+  for (const source of [
+    '/** @ensures result >= 0 || result !== result */\nexport function f(x: readonly [number]): number { return Math.pow(2, ...x); }',
+    '/** @ensures result === 8 */\nexport function f(Math: { pow(a: number, b: number): number }): number { return Math.pow(2, 3); }',
+  ])
+    expect((await check(source)).verified).toEqual([]);
+});

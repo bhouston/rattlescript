@@ -118,7 +118,7 @@ Other limitations made us rewrite code or drop a claim:
 - `normalizeScore` promises its result only for a weight of 0 or a sum of 0, because the range of the quotient is undecided ([#1643](https://github.com/bhouston/verifyscript/issues/1643)).
 - `computeScoreSingle` takes its default from a constant of its own, because `Config` is built with spreads ([#1656](https://github.com/bhouston/verifyscript/issues/1656)).
 - Methods cannot use a `$` in a name ([#1658](https://github.com/bhouston/verifyscript/issues/1658)) or `JSON.stringify` ([#1662](https://github.com/bhouston/verifyscript/issues/1662)), and one suppression comment stops all methods of a class that call the function ([#1659](https://github.com/bhouston/verifyscript/issues/1659)).
-- `2 ** n` ([#1657](https://github.com/bhouston/verifyscript/issues/1657)), powers of 1 ([#1646](https://github.com/bhouston/verifyscript/issues/1646)), whole numbers in a loop measure ([#1645](https://github.com/bhouston/verifyscript/issues/1645)) and `typeof navigator` ([#1639](https://github.com/bhouston/verifyscript/issues/1639)) are unsupported or undecided.
+- `2 ** n` ([#1657](https://github.com/bhouston/verifyscript/issues/1657)), powers of 1 ([#1646](https://github.com/bhouston/verifyscript/issues/1646)) and whole numbers in a loop measure ([#1645](https://github.com/bhouston/verifyscript/issues/1645)) are unsupported or undecided.
 
 ## Example contract
 

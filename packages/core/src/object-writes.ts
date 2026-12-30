@@ -146,7 +146,7 @@ const unwrap = (node: ts.Expression): ts.Expression =>
   ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) ? unwrap(node.expression) : node;
 
 /** The target of an assignment, `++` or `--`. */
-function written(node: ts.Node): ts.Expression | undefined {
+export function written(node: ts.Node): ts.Expression | undefined {
   if (ts.isBinaryExpression(node)) {
     const { kind } = node.operatorToken;
     return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment
@@ -579,19 +579,24 @@ export class ObjectWrites {
   /** The fields of an object parameter. */
   private shape(at: ts.Node, type: ts.Type, annotation: ts.TypeNode | undefined, policy: Policy): Shape {
     this.refuseClass(at, type);
-    const shape = recordShape(annotation, this.checker, policy, {
-      ...reading(),
-      arrays: true,
-      unions: (node) => {
-        const field = this.checker.getTypeFromTypeNode(node);
-        if (field.isUnion() && field.types.every((t) => t.flags & ts.TypeFlags.Object))
-          fail(
-            node,
-            'A field of an object that can change cannot hold a tagged union. Pass the tag and the scalar fields the function needs separately',
-          );
-        return undefined;
+    const shape = recordShape(
+      annotation,
+      this.checker,
+      { ...policy, changes: true },
+      {
+        ...reading(),
+        arrays: true,
+        unions: (node) => {
+          const field = this.checker.getTypeFromTypeNode(node);
+          if (field.isUnion() && field.types.every((t) => t.flags & ts.TypeFlags.Object))
+            fail(
+              node,
+              'A field of an object that can change cannot hold a tagged union. Pass the tag and the scalar fields the function needs separately',
+            );
+          return undefined;
+        },
       },
-    });
+    );
     if (!shape) return fail(at, `Expected an object type with fields that are ${fieldTypes}`);
     this.oneType(at, shape);
     arrayFields(at, this.heap, shape);

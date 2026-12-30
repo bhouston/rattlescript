@@ -152,7 +152,7 @@ test('String accepts all binary64 numbers and stays exact for safe integers', as
 const optional = 'Optional chaining on toString() is unsupported. Compare the value with null or undefined first';
 test.each([
   ['String()', 'Expected String(x) with the global String and one argument'],
-  ['s.length.toString(s.length)', 'Expected a number and a literal radix of 2, 10 or 16 for toString'],
+  ['s.length.toString(s.length)', 'Expected a number and a literal radix from 2 to 36 for toString'],
   ['s.length?.toString()', optional],
   ['s?.length.toString()', optional],
 ])('rejects %s', async (expr, message) => {

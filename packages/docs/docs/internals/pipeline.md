@@ -125,7 +125,7 @@ For a string-or-array result, `returned` checks each return arm against its type
 
 **A result that is one object.** If the result type is written in place with scalar `readonly` fields and every `return` gives an object literal, the result is a list of fields (`recordFields` in `records.ts`). No other name can lead to such an object. In any other case `recordResult` in `record-results.ts` returns the object as the only element of an array, which has its fields and its identity. An isolated function with such a result uses mixed mode.
 
-**Function defaults.** `closed` admits the non-coercing `Number` predicates when checking a parameter initializer. `defaultOf` substitutes the earlier arguments in the caller. `repeatableArgument` permits only deterministic numeric calls with repeatable operands and no spread or quotient rewrite. A user call still needs a local binding.
+**Function defaults.** `closed` admits the non-coercing `Number` predicates when checking a parameter initializer. It also admits a named field of a constant object whose value is known. `defaultOf` substitutes the earlier arguments in the caller. `repeatableArgument` permits only deterministic numeric calls with repeatable operands and no spread or quotient rewrite. A user call still needs a local binding.
 
 A constructor call packs its trailing scalar arguments into a sequence. When the constructor stores a `readonly number[]` rest parameter in a field of the same type, `method-lowering.ts` allocates a fresh array and records the length of that sequence. The stored elements remain unknown. Storing the array more than once is unsupported.
 
@@ -175,6 +175,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **A bounded spread.** For `Math.max(0, ...xs)`, `mathCall` in `lower-math.ts` stores the array separately from the fixed arguments on the `math` expression. `Execution` evaluates the fixed arguments and then the array once. It asks whether the total can exceed nine and folds up to that limit with the ordinary maximum operation. Each slot beyond the array length repeats the first argument, preserving NaN and the sign of zero.
 
+**Powers of two.** `exponentOfTwo` in `module-scope.ts` finds `2 ** x` and `Math.pow(2, x)`. For a whole `x` from 0 to 1,023, `powerOfTwo` in `float64.ts` writes `x` into the exponent bits of the result. That trusts the engine to return a power that binary64 can represent, as for a power of constants. Any other result is a function of `x` with the bounds of the `Math.pow` contract.
+
 **Exceptions.** A `throw` ends the path without a result.
 
 - The caller may assume the guarantees only after the call. `inOrder` keeps the checks before a call from relying on them.
@@ -207,7 +209,7 @@ For `Array.from(s.matchAll(/a+/g), m => m[0].length)`, `mappedMatchLengths` chec
 
 **Text and numbers.** `stringOperation` projects an integer to one UTF-16 unit modulo 65536 for `String.fromCharCode`. For `decodeURIComponent`, the engine checks the exception path and models a normal return as a function that fixes strings without percent signs and never increases length. It supplies consequences of exact string operations to Z3. When `includes` finds a concatenation, the same string contains each of its parts. The engine keeps the full match test, since the parts alone can occur out of order. Removing trailing space from a prefix preserves a prefix. A literal replacement can only reintroduce an absent code unit through its replacement text.
 
-For a safe integer and a literal radix of 2 or 16, `radixText` uses integer division and remainder to form each digit. The solver receives the corresponding digit count. For an uppercased concatenation of ASCII literals and digits, `upperDigits` prints uppercase digits directly. A radix of 10 uses decimal conversion.
+For a safe integer and a literal radix from 2 to 36, `radixText` uses integer division and remainder to form each digit. The solver receives the corresponding digit count and a function that gives the integer of the text, so different integers have different texts. For an uppercased concatenation of ASCII literals and digits, `upperDigits` prints uppercase digits directly. A radix of 10 uses decimal conversion.
 
 For a global replacement with a delimited capture, `capturePattern` checks that neither delimiter can appear in the captured run. `replaceCapture` returns the input when there is no match. A match covering the input uniquely determines the capture and the result. Other matches produce an abstract result, independent of the model for callbacks that preserve the whole match.
 
@@ -237,9 +239,9 @@ The solver does not connect a suffix with the slice of the same length. For a st
 
 1. Simple values, such as 1 or 0, for the float64 inputs, the integers that become a float64 and the strings. These can only find a counterexample or an input for the preconditions.
 2. An unknown value for each term that is calculated from a float. This can only establish a proof, for a goal that does not depend on the floats.
-3. The same claims in terms that Z3 decides without a circuit. Comparisons of converted integers become comparisons of integers, `a - b >= 0` becomes `a >= b` with the cases for NaN and infinity, and a square root is negative for no input.
+3. The same claims in terms that Z3 decides without a circuit. Comparisons of converted integers become comparisons of integers, the comparison of a safe float64 with a literal needs no conversion to an integer, `a - b >= 0` becomes `a >= b` with the cases for NaN and infinity, and a square root is negative for no input.
 4. If only the order of the float64 values is left, an integer for each value: its place in that order. The values of a model are then tried on the original query.
-5. For a query that is only about float64 values and bits, a new solver translates the whole query once. This attempt gets the same step limit as the main query. For example, bounding a duration multiplied by a scale can take over eight million steps in isolation.
+5. For a query that is only about float64 values and bits, a new solver translates the whole query once. This attempt gets the same step limit as the main query. For example, bounding a duration multiplied by a scale can take over eight million steps in isolation. If the easier form of item 3 has only float64 values, bits and calls of unknown functions, such as `x ** 2`, an unknown value replaces each call. That form gets a smaller limit and can only establish a proof.
 
 Only then does the main query get all its steps, in a solver that has seen none of these forms. Like the rest of the encoding, the rules in `restate.ts` are trusted. Its tests compare each rule with the values that Z3 calculates for the original formula. `--require-certificates` does not use them.
 
@@ -249,7 +251,15 @@ For a sum returned on a path that requires an input to be zero, `specializeZero`
 
 For an integer bound `k` with `|k| < 2^52`, `roundedComparison` in `float64.ts` compares the input of `Math.round` directly to an exact half-integer. For example, `Math.round(x) < 60` becomes `x < 59.5`. Ties go toward positive infinity, and either comparison is false for `NaN`. Other bounds keep the full floating-point operation.
 
-A separate proof attempt uses a fresh function of the operand positions for each binary64 operation with round-to-nearest ties-to-even. Equal operands in the same order give the same result, with distinct positions for positive and negative zero. The actual calculation is one possible interpretation, so only an unsatisfiable query proves the goal. This attempt never supplies a witness. For queries containing only floats, bits and conditions, the engine tries this before translating the whole circuit. A square root circuit can exhaust the solver. For other calculations it comes last because creating new terms can change the search order of earlier queries.
+**Rounded results by their order.** Before the fifth form, a separate proof attempt keeps the integer places of form 4 and replaces each other operation by a fresh function of its operands (`ordered` with `abstract` in `restate.ts`). Equal operands in the same order give the same result, with distinct places for the two zeros. For a sum, difference, product, quotient or square root that rounds to nearest, [rounding-facts.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/rounding-facts.ts) adds facts that hold for every pair of operands:
+
+- when the result is NaN
+- its sign, also for a product that underflows to 0
+- bounds that follow because rounding is monotone. A factor of size at most 1 does not increase the size of the other factor, and `x / y` is at most 1 if the size of `x` is at most that of `y`.
+
+Comparisons with literals that hold for the whole query also give a range for each operand. Interval arithmetic with the corners of these ranges, as in `binary64-range.ts`, bounds the results, such as a polynomial of an input from 0 to 1. A converted safe integer keeps its order relative to the others. What a quantifier says about its own variable gets no such facts.
+
+The actual calculation is one of the possible functions, so an unsatisfiable query proves the goal. A part of the query without such a form is left out, which only adds models. This attempt never supplies a counterexample.
 
 A test of a calculated float64 for zero is first tried on its operands (`zeroTest` in [float64.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/float64.ts)). For example, a sum of squares is zero if each squared value is, and `x - y` is zero exactly if `x` is finite and `x === y`. Whether another product underflows to zero stays open there, so this form alone can only establish a proof. The inputs of its model are then tried on the original query. Like the rest of the encoding, these rules are trusted. `--require-certificates` does not use them.
 
@@ -305,6 +315,8 @@ Locations of methods carry a marked file name (`methodFile` in `extensions.ts`),
 
 **Lemma calls in methods.** `method-lowering.ts` records the name and argument sorts of each lemma use. `checkGroup` in `pipeline.ts` links it to a proof in the same file and rejects mismatched arguments and dependencies on other functions. The class pass checks the original lemma body and measure again with its caller. The ordinary pass reports the lemma once. Isolated callers share the projected lemma directly.
 
+**Calls of functions in TypeScript methods.** The JavaScript form of a class has no functions of the program, so `linkedCall` in `method-lowering.ts` asks `linkedFunctions` in `pipeline.ts` for the signature from the ordinary pass. It gives only a verified function whose inputs and result are scalars, with every function that its proof needs. `checkGroup` adds them to the functions of the class pass with the mark `linked`. The engine proves them again there, so that a method never relies on a loop guess or a string limit that its own run has not established, and leaves them out of the report.
+
 **Classes in ordinary modules** take a second pass. The first pass skips them. Then `analyze` calls `checkClasses`, which runs the same stages with isolated checking on the files that contain contract classes. `classInputs` chooses those files, and `classesAsJavaScript` converts TypeScript classes to JavaScript with JSDoc types. `checkClasses` maps the results back to the TypeScript source.
 
 ## Where a mistake can cause a false proof
@@ -331,9 +343,15 @@ The scan for ignored tags skips a detached line comment with `@requires` followe
 
 `constants` in `isolated.ts` inspects the original file for references to private regular expressions. It copies a stateless literal only when every use calls its `test` method directly. A constant alias for `Array.isArray` keeps its initializer so the checker can resolve the platform binding. `namedWrites` keeps assignments to shadowing locals in `bindings` for field type checks. Only assignments that could affect the outer declaration enter `moduleBindings` for function stability checks. A constant that calls `Math` functions keeps its initializer too, so that `closed` in `module-scope.ts` decides whether JavaScript fixes the value. A constant bound with `var` must pass `varProblem`, which works from syntax there because a projection has no type checker, and nothing in the file may write a global property of its name. `moduleNumber` in `methods.ts` applies `varProblem` to an imported `var`. `reserved` in `methods.ts` refuses a `$` in the names of members and of the function itself, the names that a projection adds, and escapes in names. A local or a parameter may have a `$`, because it is resolved by symbol.
 
-For a direct call of a function with `@ensures` or `@trusted`, or a lemma used only in comments, the isolated projection keeps a named import from a relative JavaScript file if `MethodSources.contractExports` finds its declaration. The import connects the projected files for checking. The function checker verifies the imported body unless its contract is trusted. Each caller must establish the preconditions. Calls that need class state still go through the method checker.
+An isolated function that calls an imported helper has two paths. `lowerMethod` reads it as a method and runs the body of the helper, which can say more than its contract. If that path refuses the form of the function, as for an array or a function parameter, the projection keeps the call and imports the helper. The function checker then uses the contract of the helper, or its body if it has no contract. The form of the code alone decides between the paths: a proof that fails is not tried again on the other one.
+
+For such a call, `contractImport` finds the declaration of the helper behind any export, and `MethodSources.want` asks the projection of its file for it. That projection exports it as `verifyscript$name`, also if it has no contract, and leaves out the rest of a file that no input names. `rewriteProgram` projects a file again if another one asks for more of its functions later, and `MethodSources.refuse` drops the imports of a file whose projection fails as a whole. If a file cannot give the function, only the callers are unverified.
+
+For a lemma used only in comments, the projection keeps a named import from a relative JavaScript file if `MethodSources.lemmaExports` finds its declaration. The import connects the projected files for checking. The imported proof must succeed, and each use must meet the lemma's preconditions.
 
 For a direct throw of an imported error, `Methods.importedError` checks the original module for a stable, empty subclass of the global `Error`. The projection keeps that class under its imported name. The ordinary throw checker still checks the message and constructor.
+
+An isolated function that writes to an object parameter without a class takes the ordinary path through `ObjectWrites`. No class is known there, so `keepInvariants` in `isolated.ts` first refuses writes to a field that a class invariant of the run reads. A function with a class parameter, and its callers, go to `lowerMethod`, which checks the invariants itself.
 
 For an isolated function with a string parameter, the default numeric policy uses integer lengths and positions alongside floating-point numbers. An explicit numeric mode still takes precedence. A required record field read with `?.` follows the same path as a direct read. Nullable records keep their conditional access. Inline readonly scalar results declared with JSDoc use the same fresh object checks as other scalar records.
 
