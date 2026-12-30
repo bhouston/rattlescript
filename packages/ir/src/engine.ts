@@ -742,7 +742,7 @@ class Execution {
   private readonly remainders = new Map<number, { z: Arith; zero: Bool }>();
   /** Facts that hold for the original terms before substituting free constants in a relaxation. */
   private readonly relaxFacts: Bool[] = [];
-  private readonly relaxed: [Bool | FP, Bool | FP][] = [];
+  private readonly relaxed: Problem['relaxed'] = [];
   private readonly ratios: Problem['ratios'] = [];
   private readonly rounded: Problem['rounded'] = [];
   private readonly zeroTests: Problem['zeroTests'] = { tests: [], inputs: [] };
@@ -1341,6 +1341,8 @@ class Execution {
   private readonly utcLiterals = new Map<string, number>();
   /** A bounded set of integer thresholds for truncated setters and rounded interpolation. */
   private readonly comparisonBounds = new Set<number>([0]);
+  /** Literal factors at which to evaluate the rounded floor of a product. */
+  private readonly unitSamples = new Set<number>();
   /** Whether a safe integer in a `number` parameter can be an integer for the solver too, and whether one is. */
   readonly integers = { allowed: true, used: false };
   /** The function that the queries are about. */
@@ -3299,16 +3301,47 @@ class Execution {
                   .and(product.factor.z.lt(1).and(product.bound.z.ge(1)).implies(abstract.lt(product.bound.z))),
               ),
             });
+            // At a literal scale, evaluate the same rounded product as JavaScript.
+            if (this.ctx.isIntVal(product.bound.z)) {
+              const n = Number(product.bound.z.value());
+              if (Number.isSafeInteger(n) && n >= 0)
+                for (const sample of this.unitSamples)
+                  this.queries.push({
+                    assume: path
+                      .and(product.factor.z.eq(this.ctx.Float.val(sample, product.factor.z.sort)))
+                      .implies(abstract.eq(Math.floor(sample * n))),
+                  });
+            }
             projected = this.ctx.If(guard, abstract, projected);
+          }
+          const valid = this.isSafe(source.sort === 'float64' ? source : fp.floating(value));
+          if (source.sort === 'float64' && source.floorOf && !product && !this.quantifierDepth) {
+            const input = source.floorOf;
+            const upper = fp.upperInteger(path, input);
+            if (upper) {
+              // This implication holds independently of the path. Ignore the expensive
+              // conversions only in the proof attempt that keeps these integer bounds.
+              const { bound, n, limit } = upper;
+              this.relaxFacts.push(
+                bound
+                  .and(input.ge(0))
+                  .and(safe(n))
+                  .implies(valid.and(projected.ge(0)).and(projected.le(limit))),
+                input.isZero().implies(projected.eq(0)),
+              );
+              this.relaxed.push(
+                [valid, this.ctx.Bool.const('#floorSafe' + valid.id())],
+                [projected, this.ctx.Int.const('#floorIndex' + projected.id())],
+                [bound, this.ctx.Bool.const('#floorBound' + bound.id())],
+              );
+            }
           }
           this.queries.push({
             loc,
             kind: e.message ? 'needed-integer' : undefined,
             message: e.message ?? 'Conversion to int requires a safe integer',
             hint: e.hint,
-            formula: path
-              .and(guard ? guard.not() : this.ctx.Bool.val(true))
-              .and(this.isSafe(source.sort === 'float64' ? source : fp.floating(value)).not()),
+            formula: path.and(guard ? guard.not() : this.ctx.Bool.val(true)).and(valid.not()),
           });
           return {
             sort: 'number',
@@ -3762,6 +3795,7 @@ class Execution {
                 q.isNaN().eq(x.isNaN()),
                 x.ge(0).implies(q.ge(0)),
                 x.le(0).implies(q.le(0)),
+                x.le(b.z).implies(q.le(1)),
                 x.isNaN().or(q.abs().le(x.abs())),
               );
             } else if (divisor === undefined && b.integer) {
@@ -4124,6 +4158,7 @@ class Execution {
             ...fp.floating(value),
             scaledUnit: fp.roundUnit(e.method as 'floor' | 'ceil' | 'trunc' | 'round' | 'sign', terms[0]),
           };
+          if (e.method === 'floor') result.floorOf = args[0];
           if (e.method === 'round') result.roundedFrom = args[0];
           if (e.method === 'floor' && terms[0].floor) result.whole = terms[0].floor;
           if (e.method === 'floor' && terms[0].product) result.floorProduct = terms[0].product;
@@ -5172,6 +5207,16 @@ class Execution {
             });
           }
     }
+    if (abstractTrig && !this.quantifierDepth)
+      for (const param of spec.params) {
+        const { z } = env.get(param.name) as fp.FloatTerm;
+        if (this.ctx.isConst(z)) continue;
+        const finite = fp.finiteOnUnit(z);
+        if (finite) {
+          this.relaxed.push([z, this.ctx.Float.const('#angle' + z.id(), z.sort)]);
+          this.relaxFacts.push(finite);
+        }
+      }
     if (invalid) {
       const same = fp.classify('isNaN', result as fp.FloatTerm).eq(invalid);
       this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(same) });
@@ -5624,7 +5669,7 @@ class Execution {
         scope.set(post.result, exit.result);
         const known = this.equalities.length;
         const value = this.within(exit.apart, () => this.clause(post.expr, scope, exit.path));
-        const test = predicate(value, post.expr.loc);
+        let test = predicate(value, post.expr.loc);
         if (
           exit.result.sort === 'float64' &&
           !this.usesExp &&
@@ -5633,6 +5678,7 @@ class Execution {
           !post.refinement
         ) {
           const z = exit.result.z;
+          if (this.ctx.isApp(z) && z.decl().kind() === Op.Z3_OP_FPA_ADD) test = fp.specializeZero(exit.path, test);
           const facts = fp.rangeFacts(z, this.comparisonBounds);
           if (facts.length) {
             this.relaxed.push([z, this.ctx.Float.const('#range' + z.id(), this.ctx.Float.sort64())]);
@@ -5873,6 +5919,10 @@ class Execution {
       if (e.kind === 'literal' && typeof e.value === 'string' && this.utcLiterals.size < 4) {
         const time = utcLiteral(e.value);
         if (time !== undefined) this.utcLiterals.set(e.value, time);
+      }
+      if (e.kind === 'binary' && e.op === '===' && this.unitSamples.size < 8) {
+        const value = floatingLiteral(e.left) ?? floatingLiteral(e.right);
+        if (value !== undefined && value > 0 && value <= 1) this.unitSamples.add(value);
       }
       if (e.kind === 'binary' && this.comparisonBounds.size < 16 && (e.op === '===' || /^[<>]=?$/.test(e.op))) {
         const k = integerLiteral(e.left) ?? integerLiteral(e.right);
