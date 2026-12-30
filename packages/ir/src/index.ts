@@ -33,7 +33,11 @@ export {
   fixedText,
   literalParts,
   capturePattern,
+<<<<<<< HEAD
   replacementPattern,
+=======
+  captureBounds,
+>>>>>>> origin/vspr1779
   parseMatch,
   parseRegex,
 } from './regex.js';
