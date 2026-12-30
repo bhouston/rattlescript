@@ -12,6 +12,7 @@ import { isPattern, memberKey, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { isGlobal, isVoidZero } from './scopes.js';
 import { location } from './unsupported.js';
+import { commentReturnType, commentType } from './syntax.js';
 
 // A constructor can read a field before it sets it. The field is undefined then, although its type does not say so, and
 // TypeScript finds only a direct read. This walks through the code that `new` runs, in its order, also through the
@@ -880,7 +881,7 @@ function walk(
         isAccess(one) && ts.isExpressionStatement(one.parent) && one.expression.kind !== ts.SyntaxKind.ThisKeyword,
     );
     if (!onPrototype && (!chain.includes(owner) || ambient(owner))) continue;
-    const given = (ts.isBinaryExpression(d) || isAccess(d) ? undefined : d.type) ?? ts.getJSDocType(d);
+    const given = (ts.isBinaryExpression(d) || isAccess(d) ? undefined : d.type) ?? commentType(d);
     const declared = given && checker.getTypeFromTypeNode(given);
     if (declared && (declared.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) || nilOf(declared).undefined)) continue;
     const key = fieldName(property);
@@ -1072,7 +1073,7 @@ function walk(
       hasBody(code) &&
       (ts.isFunctionDeclaration(code) || isFunctionValue(code)) &&
       (code.body === node || ts.isReturnStatement(parent)) &&
-      (code.type ?? ts.getJSDocReturnType(code)) &&
+      (code.type ?? commentReturnType(code)) &&
       !isGenerator(code) &&
       !(ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async)
     ) {

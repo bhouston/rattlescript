@@ -181,6 +181,11 @@ import {
   checkRows,
   count,
   join,
+  evaluates,
+  listText,
+  listTextCalls,
+  readsListText,
+  textReplacedHere,
   isNewArray,
   iterate,
   noteArrays,
@@ -231,7 +236,8 @@ import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
-import { asksTypeof, known, typeTest, unknownLength } from './lower-unknown.js';
+import { asksTypeof, known, typeTest, unknownRead } from './lower-unknown.js';
+import { byteInput, viewOf } from './lower-views.js';
 import { elementSearch } from './record-search.js';
 import { search, searchLiteral } from './value-search.js';
 import { ranges } from './record-storage.js';
@@ -286,7 +292,7 @@ import {
 import { checkOverloads } from './overloads.js';
 import { ObjectWrites } from './object-writes.js';
 import { pageSignature, usesPage } from './page-globals.js';
-import { isEntryDeclaration, scalarSnapshot } from './entry-value.js';
+import { isEntryDeclaration, nativeCall, scalarSnapshot } from './entry-value.js';
 import {
   arraySort,
   allOfOneKind,
@@ -317,7 +323,7 @@ import {
   type Policy,
 } from './declared-sorts.js';
 import { constantType, parameterType, resultType, returnType } from './signature-types.js';
-import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
+import { isLemma, isNative, proofOnly, refinement, commentReturnType, commentType } from './syntax.js';
 import { builtIn, javascriptFile, relativePath } from './extensions.js';
 import { libraryTypes, platformFile, platformGlobal, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
@@ -510,7 +516,7 @@ function testsMissingIndex(lowering: Lowering, node: ts.Expression, scope: Scope
     !(parent.parent.flags & ts.NodeFlags.Const)
   )
     return false;
-  const type = parent.type ?? ts.getJSDocType(parent);
+  const type = parent.type ?? commentType(parent);
   if (type && !nilOf(lowering.checker.getTypeFromTypeNode(type)).undefined) return false;
   const symbol = lowering.checker.getSymbolAtLocation(parent.name);
   return (
@@ -588,7 +594,7 @@ function takesUndefined(lowering: Lowering, node: ts.Expression): boolean {
   if (ts.isReturnStatement(parent) || parent === lowering.declaration) return sortParts(lowering.fn.sort).undefined;
   if (ts.isCallExpression(parent)) return takesMissing(lowering, parent, parent.arguments.indexOf(node));
   if (ts.isVariableDeclaration(parent)) {
-    const type = parent.type ?? ts.getJSDocType(parent);
+    const type = parent.type ?? commentType(parent);
     if (type) return nilOf(lowering.checker.getTypeFromTypeNode(type)).undefined;
     if (!ts.isIdentifier(parent.name)) return false;
     // Without a test, the place to report is the one that reads the value.
@@ -690,6 +696,13 @@ function optionalArray(lowering: Lowering, node: ts.Expression, scope: Scope, mo
   return other ? coalesce(node, value, other) : value;
 }
 
+// The same answer for each call, because an engine has a built-in or not.
+function nativeProbe(node: ts.Expression): Typed | undefined {
+  if (!ts.isCallExpression(node) || node.expression.getText() !== nativeCall) return;
+  const name = '#native.' + (node.arguments[0] as ts.StringLiteral).text;
+  return { sort: 'boolean', expr: { kind: 'apply', name, sort: 'boolean', args: [], loc: location(node) } };
+}
+
 // The host can omit Intl or individual constructors. Evaluate only a guarded
 // presence test, so the right side cannot throw when Intl is absent.
 function intlProbe(lowering: Lowering, node: ts.Expression, scope: Scope): Typed | undefined {
@@ -760,12 +773,17 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (asked) return asked;
   const own =
     intlProbe(lowering, node, scope) ??
+    nativeProbe(node) ??
     methods?.expression(lowering, node, scope, mode, use) ??
     awaited(lowering, node, scope, mode, use) ??
     localFunction(lowering, node, scope, mode, use) ??
     (lowering.nullable ? stringChain(lowering, node, scope, mode) : undefined);
   // A call or an alias can invalidate TypeScript's narrowing of a mutable field.
-  if (own) return own.expr.kind === 'field' && isMixed(own.sort) ? narrowed(lowering, node, own, mode) : own;
+  if (own)
+    return isMixed(own.sort) &&
+      (own.expr.kind === 'field' || ts.isPropertyAccessExpression(node) || ts.isNonNullExpression(node))
+      ? narrowed(lowering, node, own, mode)
+      : own;
   const matched = matchRead(lowering, node, scope, use.condition) ?? patternArgument(lowering, node, mode);
   if (matched) return matched;
   const loc = location(node);
@@ -943,7 +961,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (simple?.sort === 'unknown' && ts.isBinaryExpression(node) && node.operatorToken.getText() === '||')
     return narrowed(lowering, node, simple, mode);
   if (simple) return simple;
-  const string = text(lowering, node, scope, mode);
+  const string = text(lowering, node, scope, mode, (part) => listText(lowering, part, scope, mode));
   if (string) return string;
   const converted = conversion(lowering, node, scope, mode);
   if (converted) return converted;
@@ -1027,8 +1045,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       fail(node, 'Use a Map or Set only through size, has, get and its update methods. It cannot be aliased');
     return narrowed(lowering, node, { sort, expr: { loc, kind: 'var', name }, object: methods?.known.get(name) }, mode);
   }
-  const length = unknownLength(lowering, node, scope, mode);
-  if (length) return length;
+  const part = unknownRead(lowering, node, scope, mode);
+  if (part) return part;
   const accessed =
     (ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node)) && !lowering.skips(node)
       ? objectPath(lowering, node.expression)
@@ -1255,7 +1273,7 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
       fn.fields,
       (e, sort) => lowering.expected(e, scope, executable, sort),
       fail,
-      !!(lowering.declaration.flags & ts.NodeFlags.JavaScriptFile) && !!ts.getJSDocReturnType(lowering.declaration),
+      !!commentReturnType(lowering.declaration),
     );
     return [{ loc, kind: 'return', expr: { kind: 'literal', loc, value: true }, fields }];
   }
@@ -1456,11 +1474,7 @@ function errorStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
 }
 
 /** Whether a function uses the time value of a Date. */
-function readsDate({ requires, ensures, body }: Fn): boolean {
-  const reads = (e: Expr): boolean => e.kind === 'date' || children(e).some(reads);
-  const own = [...requires, ...ensures.map(({ expr }) => expr), ...[...statements(body)].flatMap(expressions)];
-  return own.some(reads);
-}
+const readsDate = (fn: Fn) => evaluates(fn, (e) => e.kind === 'date');
 
 /** Refuse a clause that asks whether a parameter is undefined, although its default has replaced undefined. */
 function refuseReplaced(lowering: Lowering, node: ts.Node, scope: Scope): void {
@@ -1885,7 +1899,7 @@ export function lowerOnce(signature: Signature, environment: Environment, number
     whole.set(d, { loc, ...(loop && { loop }) });
     floats.delete(d);
   };
-  const typeOf = (d: Counted) => (ts.isVariableDeclaration(d) ? (d.type ?? ts.getJSDocType(d)) : undefined);
+  const typeOf = (d: Counted) => (ts.isVariableDeclaration(d) ? (d.type ?? commentType(d)) : undefined);
   names.clear();
   widened.clear();
   try {
@@ -2543,6 +2557,8 @@ export function lower(
   closedRegexImports = false,
   // Where the code gives a browser object the type of an object that a function changes.
   argumentsOfBrowser: typeof browserArguments = () => [],
+  // Whether the original of a projection writes to a method that the text of an array calls.
+  replacesText: (file: string) => boolean = () => false,
 ): {
   functions: Fn[];
   diagnostics: Diagnostic[];
@@ -3075,6 +3091,7 @@ export function lower(
                       !!rowShape(present, checker, float64Policy) ||
                       // The fields and calls of a pack can have integers.
                       !!libraryOf(type) ||
+                      !!byteInput(p, checker) ||
                       readsFieldArray(p, type, checker) ||
                       ((present !== type || checker.isOptionalParameter(p)) && collectionParameter(present, checker))
                     );
@@ -3234,6 +3251,13 @@ export function lower(
           const dated = hasDate(given);
           if (dated && external)
             fail(param, 'it takes a Date, and its declaration does not show that it leaves the Date unchanged');
+          const bytes =
+            !external && !trusted && !isAsync(node) && numericPolicy.mixed ? byteInput(param, checker) : undefined;
+          if (bytes) {
+            const plain = numericPolicy.defaultSort === 'float64' ? 'float64[]' : 'number[]';
+            params.push({ name: id, sort: bytes.refinement ? 'number[]' : plain, ...bytes, typed: true });
+            continue;
+          }
           const library = dated ? undefined : libraryOf(type);
           if (float64 && !numericPolicy.mixed && library)
             fail(param, 'Library object parameters are unsupported in float64 mode');
@@ -3418,6 +3442,13 @@ export function lower(
         const result = isGenerator(node)
           ? checker.getTypeFromTypeNode(resultAnnotation(node, checker)!)
           : (givesPromise(node) && checker.getAwaitedType(declared)) || declared;
+        // Only the heap has an identity for a typed array.
+        const view = viewOf(result) && !trusted && !uncallable && writes.signature(node, name, numericPolicy);
+        if (view) {
+          signatures.set(name, view);
+          for (const part of readParts(node)) checkNames(part);
+          return;
+        }
         const returnsVoid = uncallable || (result.flags & ts.TypeFlags.Void) !== 0;
         const lemma = isLemma(node);
         if (trusted && proofOnly(node) && !lemma) fail(node, 'A specification cannot have @trusted');
@@ -3452,7 +3483,7 @@ export function lower(
         if (refused && (givesArrays(node, checker) || (forceMixed !== 'results' && holds())))
           fail(node, 'Array results are unsupported in float64 mode');
         // Only inline type syntax declares record fields.
-        const inline = ts.getJSDocReturnType(node) ? node.type : resultType(node, checker);
+        const inline = commentReturnType(node) ? node.type : resultType(node, checker);
         if (
           plain &&
           !object &&
@@ -3530,8 +3561,8 @@ export function lower(
           !callback &&
           !proofOnly(node) &&
           (newFields || !plain) &&
-          (projected || readonlyResult(ts.getJSDocReturnType(node)))
-            ? jsdocFields(ts.getJSDocReturnType(node), numericPolicy.defaultSort)
+          (projected || readonlyResult(commentReturnType(node)))
+            ? jsdocFields(commentReturnType(node), numericPolicy.defaultSort)
             : undefined;
         const fields =
           identityResult || factory || uncallable
@@ -4030,6 +4061,12 @@ export function lower(
       if (!use && unknown && unknown !== written.get(own))
         reject(cls, `A built-in object that the methods use ${mayReplace(unknown)}`);
     });
+  for (const { fn, declaration } of projected ? signatures.values() : [])
+    if (!unsupported.has(fn.name) && replacesText(declaration.getSourceFile().fileName) && readsListText(fn))
+      attempt(() => {
+        owner = fn.name;
+        fail(declaration, textReplacedHere);
+      });
   for (const { fn, declaration, uncallable } of signatures.values()) {
     if ((!replaced.size && !unknown && !assigned.size) || uncallable || unsupported.has(fn.name)) continue;
     if (externals.has(declaration)) continue;
@@ -4065,6 +4102,11 @@ export function lower(
         fail(
           declaration,
           `valueOf of a Date ${unknown ? mayReplace(unknown) : 'may be replaced: code that is not checked writes to this name'}`,
+        );
+      if ((unknown || listTextCalls.some((name) => foreignNames.has(name))) && readsListText(fn))
+        fail(
+          declaration,
+          `The text of an array ${unknown ? mayReplace(unknown) : 'may be replaced: code that is not checked writes to join or toString'}`,
         );
       const member = find(foreignNames);
       if (member) fail(member, `${member.getText()} may be replaced: code that is not checked writes to this name`);

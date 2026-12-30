@@ -709,7 +709,7 @@ export const run = (lamp: Lamp) => store(lamp.at);
   const { verified, messages } = await run(files("'a'"));
   expect(verified).toEqual([]);
   expect(messages).toEqual(inLine('2 of store\\.ts'));
-  expect((await run(files('1'))).verified).toEqual(['Lamp.known']);
+  expect((await run(files('1'))).verified).toEqual(['store', 'Lamp.known']);
 });
 
 const constants = {

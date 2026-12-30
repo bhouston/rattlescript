@@ -380,6 +380,7 @@ export function toCount(value: any): number {
 - **Conversions.** `Number(x)`, `+x`, `String(x)`, `` `${x}` `` and `x + 'a'` [convert](#conversions-of-a-value-of-any-type) the value.
 - **Classes.** `Array.isArray(x)` and `x instanceof Date` work for the classes that the platform declares. The proof knows only that the value is then an object or, for `instanceof`, a function, and that the same question gets the same answer. It does not know that a `Date` is not a `Map`.
 - **`x.length`** works if `x` is neither `null` nor `undefined`. The result is a value of any type again, because an object such as `{ length: -5 }` can have any value there. For a string it is the length, and for a number, a bigint, a boolean and a symbol it is `undefined`. After a test such as `Number.isSafeInteger(x.length)`, write `x.length as number` in a contract, or keep the length in a `const` and test that.
+- **Arrays.** After `Array.isArray(x)`, `x.length` is a whole number from 0 to 2<sup>32</sup> - 1, and `x[i]` is a value of any type again, as in `Array.isArray(x) && Array.isArray(x[0])`. The proof knows nothing about `x[i]`, also not that it is `undefined` past the end, except that the same array and index give the same value. Give an element a name to test it further, as in `const row = x[0]`. A class method cannot read such an element.
 - **Fields.** A field of an object parameter can have the type `unknown` or `any` too, as in `typeof options.limit === 'number' ? options.limit : 10`. The same rules hold for its value.
 - **A local for `typeof x`,** as in `const type = typeof x`, has the answer for the value that `x` had there, also if `x` changes later. A comparison such as `type === 'object'` does not narrow `x`, so write `typeof x === 'number' && x > 0` where you use the value.
 
@@ -392,7 +393,7 @@ export function toCount(value: any): number {
 - VerifyScript does not accept a value of type `any` for a type such as `0 | 1` where the solver does not prove that type, as in the field of an object for a package function, also where it knows that the value is a number. A cast to a type such as `0 | 1` or `'up' | 'down'` needs a value that TypeScript already knows to be one of them. Declare the value as `unknown` and test it, as in `if (x === 0 || x === 1)`.
 - A wrong type predicate can make TypeScript give a value the type `never`. Such a value is accepted in calculations, conditions and the message of a `throw`, and where only a type such as `number`, `string` or `boolean` is wanted. Elsewhere it is an error. After a test of every case, end with a `throw`.
 - The claim of a predicate about an object, such as `x is Date`, is not checked, and no proof uses it.
-- The proof assumes that no code changes prototypes or `Symbol.hasInstance` of the platform classes. It leaves out two rare values: `document.all`, whose `typeof` is `'undefined'`, and a revoked `Proxy`, for which `Array.isArray` and `instanceof` throw.
+- The proof assumes that no code changes prototypes or `Symbol.hasInstance` of the platform classes. It leaves out two rare values: `document.all`, whose `typeof` is `'undefined'`, and a `Proxy` that is revoked, so that `Array.isArray` and `instanceof` throw, or that gives an array another length.
 
 ### Arrays of any values
 

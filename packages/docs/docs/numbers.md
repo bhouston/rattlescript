@@ -124,7 +124,7 @@ The checker tests each type at verified call sites, annotated local writes and r
 
 **Locals, constants and collections**
 
-- Annotate a local with `/** @type {uint8} */` on the preceding line to check its initializer and later writes. The comment must start on its own line, or stand directly before the name as in `for (let /** @type {uint8} */ i = 0; ...)`. TypeScript ignores a comment that follows `{` or `;` on the same line, so the checker rejects a type there.
+- In JavaScript, annotate a local with `/** @type {uint8} */` on the preceding line to check its initializer and later writes. The comment must start on its own line, or stand directly before the name as in `for (let /** @type {uint8} */ i = 0; ...)`. TypeScript ignores a comment that follows `{` or `;` on the same line, so the checker rejects a type there. In a TypeScript file, write `let i: uint8 = 0`. A type in a comment has no effect there, as in TypeScript itself.
 - The checker rejects these types where no check covers them: in a cast such as `/** @type {uint8} */ (x)`, in `@satisfies`, in a JSDoc comment before the last one, unless the last one replaces the type, and on a getter that has no contract, unless it returns a field of the same type.
 - A module constant with such a type needs a value of that type. Only `--isolated` checks and class methods that import the constant accept the type. Elsewhere, leave it out.
 - Use `readonly uint8[]` for a dense, stable array of bytes. The verifier checks the element constraint across the whole array at calls. These annotations do not describe a mutable typed array or its storage conversions.
@@ -246,8 +246,9 @@ export function high(address) {
 - JavaScript rounds `Number(x)` for a large `x`, and VerifyScript rejects it instead. Compare `x` with `9007199254740991n` and `-9007199254740991n` before the call.
 - For `BigInt(x)`, declare `x` as an `int` or test `Number.isInteger(x)`.
 - `Number(x)` of a number and `BigInt(x)` of a `bigint` give `x` itself, also for `NaN` and `-0`.
-- `Number(x)` of a string gives [a number that the proof does not know](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/es/README.md#numbers-from-text), like `parseFloat(x)`.
-- `Number(x)` of a boolean and `BigInt(x)` of a string or boolean are unsupported. Write `b ? 1 : 0` or `b ? 1n : 0n` for a boolean, and convert a string to a `bigint` in the code that calls the checked function.
+- `Number(x)` of a string with 1 to 15 digits is exact in a comparison with a whole number. Any other string gives [a number that the proof does not know](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/es/README.md#numbers-from-text), like `parseFloat(x)`.
+- `BigInt(x)` of a string needs proof that the text is an integer, or reports `BigInt(x) throws a SyntaxError unless the text x is an integer`. Test it first, as in `/^-?[0-9]+$/.test(x)`. The result is exact for decimal digits, also after a minus sign. JavaScript also takes white space around the digits, a plus sign, `0x`, `0o` and `0b`, and gives `0n` for an empty text. The proof knows those values only for a literal in the function or its contracts.
+- `Number(x)` and `BigInt(x)` of a boolean are unsupported. Write `b ? 1 : 0` or `b ? 1n : 0n`.
 
 ## Check floating-point code
 

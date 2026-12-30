@@ -666,7 +666,14 @@ function constructorName(lowering: Lowering, node: ts.Expression, scope: Scope, 
   return { sort: 'string', expr: { kind: 'literal', loc: location(node), value } };
 }
 
-export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+/** An expression with a text. `list` gives the text of an array, and undefined for anything else. */
+export function text(
+  lowering: Lowering,
+  node: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+  list: (node: ts.Expression) => Expr | undefined,
+): Typed | undefined {
   const { checker } = lowering;
   const loc = location(node);
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
@@ -674,7 +681,8 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   if (ts.isTemplateExpression(node)) {
     let expr: Expr = { kind: 'literal', loc, value: node.head.text };
     for (const span of node.templateSpans) {
-      const part = toText(lowering.expression(span.expression, scope, mode), span.expression, fail);
+      const part =
+        list(span.expression) ?? toText(lowering.expression(span.expression, scope, mode), span.expression, fail);
       expr = { kind: 'binary', op: '+', loc, left: expr, right: part };
       expr = { kind: 'binary', op: '+', loc, left: expr, right: { kind: 'literal', loc, value: span.literal.text } };
     }
@@ -703,6 +711,8 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
       const input = lowering.expected(arg!, scope, mode, 'string');
       return { sort: 'string', expr: { kind: 'string', loc, method: node.expression.text, args: [input] } };
     }
+    const listed = list(arg!);
+    if (listed) return { sort: 'string', expr: listed };
     const value = lowering.expression(arg!, scope, mode);
     if (value.sort === 'float64' || value.sort === 'float32')
       return { sort: 'string', expr: { kind: 'string', loc, method: 'String', args: [value.expr] } };

@@ -85,6 +85,78 @@ export function readArray(
   };
 }
 
+/** The method of an array that a call names, if a function can call it on an array parameter to change the array. */
+export function arrayChange(node: ts.Node): 'push' | 'reverse' | 'splice' | undefined {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
+  const name = node.expression.name.text;
+  return name === 'push' || name === 'reverse' || name === 'splice' ? name : undefined;
+}
+
+/** `xs.reverse()` or `xs.splice(start, count, ...items)` as a statement. */
+export function moveElements(
+  lowering: Lowering,
+  scope: Scope,
+  object: Expr,
+  sort: Sort,
+  call: ts.CallExpression,
+): Stmt[] {
+  const loc = location(call);
+  const statements: Stmt[] = [];
+  const save = (expr: Expr): Expr => {
+    const name = lowering.freshCallbackBinding();
+    statements.push({ kind: 'const', name, expr, loc });
+    return { kind: 'var', name, loc };
+  };
+  const spread = call.arguments.find(ts.isSpreadElement);
+  if (spread) fail(spread, 'Give splice each element as an argument of its own');
+  const array = save(object);
+  const zero = number(0, array);
+  const move = (from: Expr, offset: Expr, reversed?: true) =>
+    statements.push({ kind: 'write', object: array, field: item, moved: { from, offset, reversed }, loc });
+  const choose = (test: Expr, yes: Expr, no: Expr): Expr => ({ kind: 'conditional', test, yes, else: no, loc });
+  if (arrayChange(call) === 'reverse') {
+    move(zero, op('-', size(array), number(1, array)), true);
+    return statements;
+  }
+  const [start, count, ...items] = call.arguments;
+  if (!start) return statements;
+  // JavaScript evaluates every argument before it reads the length.
+  const given = save(lowering.expected(start, scope, {}, 'number'));
+  const wanted = count && save(lowering.expected(count, scope, {}, 'number'));
+  const values = items.map((value) => save(lowering.expected(value, scope, {}, sort)));
+  const length = save(size(array));
+  // A negative start counts from the end, and both numbers stop at the ends of the array.
+  const fromEnd = op('+', length, given);
+  const first = save(
+    choose(
+      op('<', given, zero),
+      choose(op('<', fromEnd, zero), zero, fromEnd),
+      choose(op('<', given, length), given, length),
+    ),
+  );
+  const rest = save(op('-', length, first));
+  const removed = wanted
+    ? save(choose(op('<', wanted, zero), zero, choose(op('<', wanted, rest), wanted, rest)))
+    : rest;
+  const added = number(items.length, array);
+  const next = save(op('+', op('-', length, removed), added));
+  if (items.length)
+    statements.push({ kind: 'assert', expr: op('<=', next, number(0xffffffff, next)), refinement: 'uint32', loc });
+  move(op('+', first, added), op('-', removed, added));
+  values.forEach((value, i) =>
+    statements.push({
+      kind: 'write',
+      object: array,
+      field: item,
+      index: op('+', first, number(i, array)),
+      value,
+      loc,
+    }),
+  );
+  statements.push({ kind: 'write', object: array, field: 'length', value: next, loc });
+  return statements;
+}
+
 /** Evaluate the reference, index and right hand side in order. A call in
  * the arguments can affect the array before push reads its length. */
 export function writeArray(

@@ -72,6 +72,8 @@ An object of a subclass can be passed, stored or returned where its base class i
 
 A method can create an object with `new Point(x, y)`, or with `new this.constructor(x, y)` if no known class derives from its own. VerifyScript runs the constructor like a called method, and that of a [base class](inheritance.md#subclasses) where it calls `super(...)`. The new object differs from every other object. The `@requires` of the constructor must hold for the arguments, and the class invariants must hold when it returns.
 
+A constructor can keep an array without a check of its contents, as in `this.table = table` for `@param {readonly number[] | null} table`. This needs a class without a base class, and `table` cannot have another use in the constructor. Pass `[]`, or `null` or `undefined` where the type of the parameter has it. An array with elements is rejected, because nothing checks them against that type. Nothing is known about the field after the call, so a method that reads or writes it cannot be checked together with the call.
+
 A parameter can have a new object as its default, as in `getPoint(t, target = new Point())`. The method is checked for any object of the class, and each call that omits the argument gets a new one.
 
 **Limits.**
@@ -106,13 +108,19 @@ export class Counter {
 
 In TypeScript, the function is checked on its own, as for a call from another function. The method proves its `@requires` and learns only its `@ensures`. If the function is not verified, neither is the method. In a JavaScript class, each call checks the body of the function with these arguments, so the function needs no `@ensures` of its own and can change an object that it gets, as in `reset(this);`.
 
-In TypeScript, an argument is a number, bigint, string, boolean, `null`, `undefined`, or the name of an array of such values. The array is a parameter of the method or a `const` in it, as in `this.total = count(xs)`. An array in a field, a new array such as `[1, 2]` and an object cannot be arguments. Neither can an array for a function that writes to it.
+In TypeScript, an argument is one of these:
+
+- A number, bigint, string, boolean, `null` or `undefined`.
+- The name of an array of such values. It is a parameter of the method or a `const` in it, as in `this.total = count(xs)`. An array in a field and a new array such as `[1, 2]` cannot be arguments.
+- An object that a parameter, a `const` or a field holds, or `this`, as in `this.width = widthOf(box)` or `widthOf(this.box)`. A new object such as `{ width: 1 }` cannot be an argument. The function gets the values that its fields have at the call. The type of the parameter has only fields with a number, bigint, string or boolean, and none is optional. If another argument calls code, store its result in a `const` first.
+
+A function that writes to the array or the object cannot be called.
 
 A method can also read module constants, [lookup tables](../supported/arrays.md#lookup-tables), and an array of numbers, strings, booleans or bigints that it takes as `readonly number[]` or another of the [array types](../vts/collections.md#check-array-callbacks) for functions.
 
 **Limits.**
 
-- In a TypeScript class, the parameters and the result of the function are numbers, bigints, strings, booleans, `null`, `undefined`, `unknown` or a type parameter. An object or an array cannot be an argument. Pass a value for a parameter with a default.
+- In a TypeScript class, the parameters and the result of the function are numbers, bigints, strings, booleans, `null`, `undefined`, `unknown` or a type parameter. A parameter can also be an array or an object as above. Pass a value for a parameter with a default.
 - In a JavaScript class, recursion is unsupported.
 - An `async` function is unsupported here, and so is a call through `import * as name` without `--isolated`.
 - A module constant is initialized with numeric literals, `Math.PI`, arithmetic and calls such as `Math.sqrt(2)`, or with a `bigint` literal. A call whose result ECMAScript does not fix, such as `Math.exp(1)`, is rejected.
