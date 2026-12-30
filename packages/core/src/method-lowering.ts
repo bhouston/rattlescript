@@ -2869,15 +2869,9 @@ function lowerWith(
       const paths = new Map([['this', receiver?.object?.path]]);
       const calls = [callee, ...(supplied ?? [])].some(hasMethodCall);
       const values = new Map<string, Typed>();
-      const actuals = args.map(({ arg, omitted }, i): Expr => {
+      const fixedArgs = rest < 0 ? args : args.slice(0, rest);
+      const actuals = fixedArgs.map(({ arg, omitted }, i): Expr => {
         const { name, sort: kind } = formals[i]!;
-        if (i === rest) {
-          if (!isArray(kind) || !ts.isCallExpression(node)) return fail(node, 'Expected a rest array of scalars');
-          const tail = node.arguments.slice(i);
-          if (tail.some(ts.isSpreadElement)) return joined(lowering, node, scope, mode, kind, i).expr;
-          const elements = tail.map((a) => lowering.expected(a, scope, mode, elementSort(kind)));
-          return { kind: 'elements', values: elements, sort: kind, loc: location(node) };
-        }
         const sort = kind as Sort;
         const type = annotated(target, target.parameters[i]!)?.declared;
         const known = type?.nil && arg && optional(lowering, arg, scope);
@@ -2904,6 +2898,17 @@ function lowerWith(
         values.set(name, { sort, expr });
         return expr;
       });
+      // Evaluate the tail after the fixed arguments and pass it as one fresh sequence.
+      if (rest >= 0) {
+        const kind = formals[rest]!.sort;
+        if (!isArray(kind) || !ts.isCallExpression(node)) return fail(node, 'Expected a rest array of scalars');
+        const tail = node.arguments.slice(rest);
+        if (tail.some(ts.isSpreadElement)) actuals.push(joined(lowering, node, scope, mode, kind, rest).expr);
+        else {
+          const elements = tail.map((a) => lowering.expected(a, scope, mode, elementSort(kind)));
+          actuals.push({ kind: 'elements', values: elements, sort: kind, loc: location(node) });
+        }
+      }
       // A callee that calls itself has this list, and the engine rejects it.
       const moved = (path?: string) => {
         if (isMade(path)) return path;
