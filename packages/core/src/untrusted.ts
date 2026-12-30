@@ -1143,6 +1143,9 @@ function keepsFields(cls: ts.ClassDeclaration, checker: ts.TypeChecker, files: r
   return cls.members.filter(hasContractTag).every((member) => {
     let own = ts.isMethodDeclaration(member) || ts.isAccessor(member);
     visitAll(member, (node) => {
+      // TypeScript reads the name of a tag such as `<p>` as a variable if something asks for its type.
+      own &&= !ts.isJsxOpeningLikeElement(node) && !ts.isJsxOpeningFragment(node);
+      if (!own) return;
       if (ts.isJSDoc(node))
         own &&= [...node.getText().matchAll(/([\w$]+)\s*(?:\.\s*([\w$]+)|\[)/g)].every(([, object, name = '']) =>
           object === 'this' ? kept.has(name) : ['Object', 'Math', 'Number'].includes(object!),
@@ -1516,7 +1519,7 @@ export function untrustedStatements(
     return all;
   };
   const checked = new Map<ts.Node, Set<ts.Node> | undefined>(
-    queue.flatMap((s) =>
+    (wrongValues.size || fields.size ? queue : []).flatMap((s) =>
       ts.isClassDeclaration(s) && hasContractTag(s) && !keepsFields(s, checker, files) ? [[s, undefined]] : [],
     ),
   );
