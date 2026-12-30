@@ -174,7 +174,7 @@ A method can read `size` and `has(k)`, call `set`, `add`, `delete` and `clear` a
 
 ## Read a scalar array field
 
-A synchronous method can use a field declared as an array of numbers, strings, booleans or bigints like a read-only parameter. Calls such as `this.xs.some(x => x > 0)` and `this.xs.includes(y)` work in code and contracts. A method can return the field itself with a read-only result type, return a copy such as `this.xs.slice()`, or replace the field with `this.xs = []`. Later reads follow the new value, while `old(this.xs.length)` still measures the original array.
+A synchronous method can use a field declared as an array of numbers, strings, booleans or bigints like a read-only parameter. Calls such as `this.xs.some(x => x > 0)` and `this.xs.includes(y)` work in code and contracts. A method can return the field itself with a read-only result type, return a copy such as `this.xs.slice()`, or replace the field with `this.xs = []`. Later reads follow the new value, while `old(this.xs.length)` still measures the original array. A `const xs = this.xs` keeps the array that the field holds at that point.
 
 **Limits.**
 
