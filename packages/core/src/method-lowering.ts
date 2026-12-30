@@ -745,7 +745,7 @@ function lowerWith(
       named && methods.hasNoForm(named)
         ? supportedClass
         : readonly || ts.isArrayTypeNode(type)
-          ? 'For objects of a class C that another file declares, write Array<C>'
+          ? 'For objects of a class C, write Array<C>'
           : 'Objects need a class that can be found';
     const field =
       element.kind === ts.SyntaxKind.NumberKeyword ? ', or as Array<number> to return a field of that type' : '';
@@ -1323,10 +1323,12 @@ function lowerWith(
       if (unknown.includes(tagName.text)) fail(method, '@' + tagName.text + ' is unsupported here');
     // An array of plain objects that the method only reads is an array of each field, as in a function.
     const records: NonNullable<Fn['records']> = [];
+    // The copy of a TypeScript class has other declarations.
+    const instances = !sources.generated?.has(resolve(file.fileName));
     for (const [i, param] of method.parameters.entries()) {
       const given = annotated(method, param);
       if (!given || given.supported || given.declared || param.initializer || canBeOmitted(param)) continue;
-      const shape = plainElements(ts.getJSDocType(declaration.parameters[i]!), checker, policy, file, true);
+      const shape = plainElements(ts.getJSDocType(declaration.parameters[i]!), checker, policy, file, instances);
       if (shape) records.push({ name: param.name.getText(), sort: shape, array: true });
     }
     // So is `this.items` with such objects, if the method uses more of it than the length.

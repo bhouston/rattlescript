@@ -340,7 +340,7 @@ const overSpots = (body: string, claim: string, result = 'number', more = '') =>
    * @returns {${result}}
    * @requires spots.length > 0
    * @ensures ${claim} */
-  export function use(spots, s) { ${body} }`;
+  export function use(spots${more && ', s'}) { ${body} }`;
 test('a function reads the objects of a class in an array (#1842)', async () => {
   const loop = (claim: string) => `${spots}
   /** @param {Spot[]} spots
@@ -375,7 +375,7 @@ test.each([
   [
     'a value of another type',
     "class Spot { constructor() { this.x = 0; } name() { this.x = 'a'; } }",
-    'Field x is given a value of another type',
+    "Field x holds 'a'",
   ],
   [
     'a field without a value',
