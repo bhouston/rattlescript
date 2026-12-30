@@ -58,6 +58,7 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 | `s.split("text")[k]`                             | The part at a literal index `k` from 0 to 8. See [reads of a split](#parts-of-a-split).                                              |
 | `s.trim()`, `s.trimStart()`, `s.trimEnd()`       | Removes all JavaScript white space and line terminators, including non-ASCII ones such as U+00A0 and U+FEFF.                         |
 | `s.toLowerCase()`, `s.toUpperCase()`             | Known facts for all strings, and more for ASCII. See [upper and lower case](#upper-and-lower-case).                                  |
+| `s.normalize("NFC")`                             | Known facts for all strings, exact for ASCII. See [normal forms](#normal-forms).                                                     |
 | `s.padStart(n, "c")`, `s.padEnd(n, "c")`         | Pads to `n` code units with one code unit, a space by default. A longer string is unchanged.                                         |
 | `/pattern/.test(s)`                              | Membership in a regular language. No `g` or `y` flag. See [regular expressions](#regular-expressions).                               |
 | `s.replace(/pattern/, "literal")`                | The first match changes. No groups, `\|` or lazy quantifiers. See [replace and split](#replace-and-split-with-a-regular-expression). |
@@ -71,8 +72,8 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 - Numeric arguments must be safe integers. A helper can calculate one in a `number` parameter or result, such as a position limited to `0..s.length`. Its contract must say when it returns its argument, for example `implies(low <= x && x <= high, result === x)`, and the caller must require `Number.isSafeInteger(x)`.
 - The separator of `split` must be a string literal or a [regular expression](#replace-and-split-with-a-regular-expression). The filler of `padStart` and `padEnd` must be a string literal of one code unit. A top-level `const` with a string literal as its value counts as a literal.
 - Iterate with an index `while` loop or a [counted `for` loop](vts/loops.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
-- Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat`, `normalize` and `localeCompare`. `x?.toString()` is rejected too.
-- Inside a quantifier or an array callback, these report `String method X is unsupported in a quantifier or an array callback`: `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `padStart`, `padEnd`, the `length` of a split, `repeat` with a count that is not a literal, and `replace`, `split` and `search` with a character class or quantifier in a regular expression.
+- Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat` and `localeCompare`. `x?.toString()` is rejected too.
+- Inside a quantifier or an array callback, these report `String method X is unsupported in a quantifier or an array callback`: `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `normalize`, `padStart`, `padEnd`, the `length` of a split, `repeat` with a count that is not a literal, and `replace`, `split` and `search` with a character class or quantifier in a regular expression.
 - Checked exports guard string parameters with `typeof x === "string"` and evaluate string preconditions at runtime.
 
 ## Guard a part that can be missing
@@ -371,6 +372,25 @@ export function isYes(answer: string): boolean {
 - If `s.toLowerCase()` equals an ASCII literal, the input has at least as many UTF-16 code units as that literal, also when the input may have non-ASCII characters. This does not extend to `toUpperCase`.
 
 The Unicode tables of the engine decide the case of non-ASCII letters, and changing the case can change the length: `'ß'.toUpperCase()` is `'SS'`. So a contract about the case of a non-ASCII letter, such as `'é'.toUpperCase() === 'É'`, is not proved, and the counterexample is marked as possibly abstract.
+
+## Normal forms
+
+`s.normalize()` means `s.normalize('NFC')`. The other forms are `'NFD'`, `'NFKC'` and `'NFKD'`. The form must be a string literal or a constant that holds one, because any other text throws a `RangeError`.
+
+```ts
+/** @ensures text !== '' || result === '' */
+export function composed(text: string): string {
+  return text.normalize('NFC');
+}
+```
+
+VerifyScript knows these facts about a result `r`:
+
+- Equal strings give equal results for the same form, and a second call with that form changes nothing.
+- `r` is empty exactly when `s` is empty.
+- If `s` is ASCII, `r === s`.
+
+The Unicode tables of the engine decide everything else. A normal form can be shorter or longer than `s`, and a string that is not ASCII can have an ASCII one.
 
 ## Convert integers to strings
 

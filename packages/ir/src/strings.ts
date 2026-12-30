@@ -1,7 +1,7 @@
 import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type IntNum, type Model, type Seq } from 'z3-solver';
 import { fromWhole } from './float64.js';
 import type { ArrayValue } from './arrays.js';
-import type { StringMethod } from './ir.js';
+import { normalForms, type StringMethod } from './ir.js';
 import {
   capturePattern,
   countDelimiter,
@@ -20,6 +20,7 @@ import {
   lastPart,
   matchCount,
   matchIndex,
+  normalized,
   padding,
   partCount,
   partsTerm,
@@ -422,6 +423,8 @@ export function stringOperation(
       return str(cased(ctx, { source: s, to: 'Lower' }, define));
     case 'toUpperCase':
       return str(cased(ctx, { source: s, to: 'Upper' }, define));
+    case 'normalize':
+      return str(normalized(ctx, s, args.length > 1 ? text(1).asString() : normalForms[0]!, define));
     case 'search': {
       // §22.1.3.21: the search starts at 0 and leaves lastIndex as it was, so the g flag changes nothing.
       if (!exactMatch(regex!)) return num(matchIndex(ctx, s, regex!, define));
