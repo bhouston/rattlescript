@@ -296,6 +296,91 @@ export class P {
     expect((await check(spreads(body, type), 'ts')).verified).toEqual(['P.ok']);
   });
 
+  const c = 'const c = { ...this.options, ...x }; ';
+  const checkedSpreads: [name: string, body: string, code?: string][] = [
+    ['Number.isInteger', `${c}if (!Number.isInteger(c.size)) throw new Error(); this.n = c.size;`],
+    [
+      'a pattern',
+      'const { size } = { size: 1, ...x }; if (this.n > 5 || !Number.isInteger(size)) throw new Error(); this.n = size;',
+    ],
+    ['Object.assign', 'const c = Object.assign({}, this.options, x); if (!(c.size > 0)) return; this.n = c.size;'],
+    ['typeof in a condition', `${c}this.n = typeof c.size === 'number' ? c.size : 1;`],
+    ['== null', `${c}if (c.size == null) return; this.options = c;`],
+    ['!== undefined', `${c}if (c.size !== undefined && this.n < 5) this.n = c.size;`],
+    ['else', `${c}if (Number.isFinite(c.size)) this.n = 2; else return; const { size } = c; this.n = size;`],
+    ['a constant', `${c}const s = c.size; if (s === undefined) return; this.n = s;`],
+    ['a change after the read', `${c}if (!Number.isInteger(c.size)) return; this.n = c.size; c.size = 3;`],
+  ];
+  test.each(checkedSpreads)('a value after a spread is accepted with a check: %s', async (_, body) => {
+    expect((await check(spreads(body), 'ts')).verified).toEqual(['P.ok']);
+  });
+
+  const wipe = 'function wipe(c: Opt, x: Partial<Opt>): void { Object.assign(c, x); }';
+  const uncheckedSpreads: [name: string, body: string, code?: string][] = [
+    ['undefined passes', `${c}if (c.size < 0) throw new Error(); this.n = c.size;`],
+    ['is not on every path', `${c}if (this.n > 5 && c.size === undefined) return; this.n = c.size;`],
+    ['does not leave', `${c}if (!Number.isInteger(c.size)) this.n = 4; this.n = c.size;`],
+    ['comes later', `${c}this.n = c.size; if (!Number.isInteger(c.size)) throw new Error();`],
+    ['holds for the other branch', `${c}this.n = c.size === undefined ? c.size : 1;`],
+    ['holds for one of two uses', `${c}this.options = c.size !== undefined ? c : this.n > 5 ? this.options : c;`],
+    [
+      'is about another object',
+      `${c}const d = { ...this.options }; if (!Number.isInteger(d.size)) return; this.n = c.size;`,
+    ],
+    ['a function undoes', `${c}if (!Number.isInteger(c.size)) return; wipe(c, x); this.n = c.size;`, wipe],
+    [
+      'another name undoes',
+      `${c}const d = c; if (!Number.isInteger(c.size)) return; wipe(d, x); this.n = c.size;`,
+      wipe,
+    ],
+    [
+      'the loop undoes',
+      `${c}if (!Number.isInteger(c.size)) return; for (let i = 0; i < 2; i++) { this.n = c.size; wipe(c, x); }`,
+      wipe,
+    ],
+    [
+      'an assignment undoes',
+      'let { size } = { size: 1, ...x }; const q = size; if (!Number.isInteger(size)) size = 1; size = q; this.n = size;',
+    ],
+  ];
+  test.each(uncheckedSpreads)('a value after a spread is refused if the check %s', async (_, body, code) => {
+    expect((await check(spreads(body, undefined, code), 'ts')).verified).toEqual([]);
+  });
+
+  // `note` can be undefined in the field `s`, but not in `t`.
+  const targets = (body: string) => `type S = { size: number; note?: string };
+const base = { size: 1, note: '' };
+function make(y: { note?: string }): S { const o = { ...base, ...y }; return o; }
+function id<T>(t: T): T { return t; }
+export class P {
+  s: S = { size: 1 };
+  o: { size: number } = { size: 1 };
+  t: { note: string } = { note: '' };
+  take(s: S): void { this.s = s; }
+  part(y: { note?: string }): void { const c = { ...base, ...y }; ${body} }
+  /** @ensures result === true */
+  ok(): boolean { return typeof this.s.size === 'number' && typeof this.o.size === 'number' && typeof this.t.note === 'string'; }
+}`;
+  test('the type of the place that gets the object says whether a member can be undefined', async () => {
+    for (const body of [
+      'this.s = c;',
+      'this.s = Object.freeze({ ...base, ...y });',
+      'this.take(c);',
+      'this.s = make(y);',
+      'this.o = c;',
+      'this.s = { ...this.s, ...(y as { note: string }) };',
+    ])
+      expect((await check(targets(body), 'ts')).verified, body).toEqual(['P.ok']);
+    for (const body of [
+      'this.s = c; this.t = c;',
+      'this.t = Object.freeze({ ...base, ...y });',
+      'this.t = id(c);',
+      'this.s = c; this.t = { note: c.note };',
+      'this.t = { ...this.t, ...(y as { note?: string }) };',
+    ])
+      expect((await check(targets(body), 'ts')).verified, body).toEqual([]);
+  });
+
   test('the message about a spread says what to write', async () => {
     const message = async (body: string, type?: string) =>
       (await check(spreads(body, type), 'ts')).diagnostics.map((d) => d.message).join();

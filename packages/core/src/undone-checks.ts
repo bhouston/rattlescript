@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { checksOf } from './checked-values.js';
 import { marker } from './lowering.js';
 import { setsField } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
@@ -86,7 +87,7 @@ const isThis = (node: ts.Node) => node.kind === ts.SyntaxKind.ThisKeyword;
  * each with the reason. For `{ ...options, ...patch }` with `patch: Partial<Options>`, TypeScript takes the type in `options`.
  */
 function lostMembers(object: ts.Expression, checker: ts.TypeChecker) {
-  const found = new Map<string, string>();
+  const found = new Map<string, Loss>();
   const parts = ts.isObjectLiteralExpression(object)
     ? object.properties.map((p) => (ts.isSpreadAssignment(p) ? p.expression : p))
     : reflected(object) === 'assign'
@@ -110,18 +111,20 @@ function lostMembers(object: ts.Expression, checker: ts.TypeChecker) {
     !!member.declarations?.some((d) => ts.isObjectLiteralElementLike(d));
   const replaced = new Set<string>();
   const add = (value: ts.Expression, before: readonly ts.Node[]) => {
-    const node = unwrap(value);
+    let node = value;
+    // A cast is trusted.
+    while (wrapper(node) && !ts.isAssertionExpression(node) && !commentType(node)) node = node.expression;
     if (ts.isConditionalExpression(node)) {
       add(node.whenTrue, before);
       add(node.whenFalse, before);
       return;
     }
-    const lose = (name: string, what = 'undefined') => {
+    const lose = (name: string, what = 'undefined', unset = true) => {
       const to = declared(name);
       if (!to || isAny(to) || replaced.has(name) || found.has(name)) return;
       if (what === 'undefined' && canBeUnset(to)) return;
       const way = what === 'undefined' ? wayOut(node, name, before, checker) : `Write the member ${name} after it`;
-      found.set(name, `${node.getText()} can have ${what} in its member ${name}. ${way}`);
+      found.set(name, { name, unset, message: `${node.getText()} can have ${what} in its member ${name}. ${way}` });
     };
     const given = checker.getTypeAtLocation(node);
     for (const part of given.isUnion() ? given.types : [given]) {
@@ -138,7 +141,11 @@ function lostMembers(object: ts.Expression, checker: ts.TypeChecker) {
       for (const { name } of checker.getPropertiesOfType(own!)) {
         const to = !checker.getPropertyOfType(part, name) && declared(name);
         if (to && !checker.isTypeAssignableTo(values, to))
-          lose(name, canBeUnset(values) ? 'undefined' : `a value of type ${checker.typeToString(values)}`);
+          lose(
+            name,
+            canBeUnset(values) ? 'undefined' : `a value of type ${checker.typeToString(values)}`,
+            checker.isTypeAssignableTo(checker.getNonNullableType(values), to),
+          );
       }
     }
   };
@@ -156,25 +163,74 @@ function lostMembers(object: ts.Expression, checker: ts.TypeChecker) {
   return found;
 }
 
-/** Why what a path of members reads from a value can be `undefined`, or have a member that is, because of a spread. */
-export function lostMember(value: ts.Expression, path: readonly string[], checker: ts.TypeChecker): string | undefined {
+/** Why a value, or the member `name` of the new object that it is, can have another type than TypeScript says. */
+interface Loss {
+  name: string | undefined;
+  message: string;
+  /** Whether it can only be `undefined` instead, so that a check for that is enough. */
+  unset: boolean;
+}
+
+/** The types without members of their own that a union can have next to an object. */
+const plain = ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void | ts.TypeFlags.Never;
+
+/** Each {@link Loss} of what a path of members reads from a value, without those that the code has checked. */
+function losses(
+  value: ts.Expression,
+  path: readonly string[],
+  checker: ts.TypeChecker,
+  /** The values on the way here. In a cycle, no value has a source. */
+  open: readonly ts.Expression[] = [],
+): Loss[] {
+  if (open.includes(value)) return [];
   const [name, ...rest] = path;
-  for (const read of sources(value, checker)) {
+  const inner = (next: ts.Expression, names: readonly string[]) => losses(next, names, checker, [...open, value]);
+  return sources(value, checker, undefined, undefined, undefined, (read) => !!checksOf(read)).flatMap((read) => {
+    const checks = ts.isIdentifier(read) ? checksOf(read) : undefined;
+    const holder = checks && nameSymbol(read as ts.Identifier, checker)?.valueDeclaration;
+    const start = holder && ts.isVariableDeclaration(holder) && !commentType(holder) ? holder.initializer : undefined;
     const members = rest.length ? undefined : lostMembers(read, checker);
-    const lost = name === undefined ? members?.values().next().value : members?.get(name);
-    if (lost) return lost;
     const { symbol, object: from } = fieldRead(read, checker) ?? {};
     const object = from && ts.isParameter(from) ? from.initializer : from;
     const property =
       rest.length && ts.isObjectLiteralExpression(read)
         ? read.properties.find((p) => p.name && memberKey(p.name) === name)
         : undefined;
-    const found =
-      property && ts.isPropertyAssignment(property)
-        ? lostMember(property.initializer, rest, checker)
-        : symbol && object && ts.isExpression(object) && lostMember(object, [symbol.name, ...path], checker);
-    if (found) return found;
-  }
+    const found = [
+      ...(start ? inner(start, path) : []),
+      ...(name === undefined ? (members?.values() ?? []) : [members?.get(name) ?? []].flat()),
+      ...(property && ts.isPropertyAssignment(property)
+        ? inner(property.initializer, rest)
+        : symbol && object && ts.isExpression(object)
+          ? inner(object, [symbol.name, ...path]).map((loss) => ({ ...loss, name: undefined }))
+          : []),
+    ];
+    return checks && !rest.length ? found.filter((loss) => !loss.unset || !checks(name ?? loss.name)) : found;
+  });
+}
+
+/**
+ * Why what a path of members reads from a value can be `undefined`, or have a member that is, because of a spread. Only
+ * a member that `target` has, the type of the place that gets the value, counts.
+ */
+export function lostMember(
+  value: ts.Expression,
+  path: readonly string[],
+  checker: ts.TypeChecker,
+  target?: ts.Type,
+): string | undefined {
+  /** Whether the value of a loss does not fit the member of a type. */
+  const counts = (type: ts.Type, { name, unset }: Loss): boolean => {
+    if (type.isUnion()) return type.types.some((part) => counts(part, { name, unset, message: '' }));
+    const values = checker.getIndexTypeOfType(type, ts.IndexKind.String);
+    // Such a type, as `any`, `object` or `T`, says nothing about the members.
+    const says = type.flags & plain || values || checker.getPropertiesOfType(type).length;
+    if (name === undefined || !says || type.flags & (ts.TypeFlags.Any | ts.TypeFlags.TypeParameter)) return true;
+    const member = checker.getPropertyOfType(type, name);
+    const wanted = member ? checker.getTypeOfSymbol(member) : values;
+    return !!wanted && !(unset && checker.isTypeAssignableTo(checker.getUndefinedType(), wanted));
+  };
+  return losses(value, path, checker).find((loss) => !target || counts(target, loss))?.message;
 }
 
 /** The expressions that can give a value its result, also through a variable without a type. */
@@ -186,10 +242,12 @@ function sources(
   left = false,
   /** Gets the sources that are an array, of which the value is an element. */
   arrays = new Set<ts.Expression>(),
+  /** Whether not to follow a variable any further. */
+  stops: (variable: ts.Identifier) => boolean = () => false,
 ): ts.Expression[] {
   if (seen.has(value)) return [];
   seen.add(value);
-  const inner = (...values: ts.Expression[]) => values.flatMap((x) => sources(x, checker, seen, left, arrays));
+  const inner = (...values: ts.Expression[]) => values.flatMap((x) => sources(x, checker, seen, left, arrays, stops));
   // A cast is trusted.
   if (ts.isSatisfiesExpression(value) || (ts.isParenthesizedExpression(value) && !commentType(value)))
     return inner(value.expression);
@@ -210,7 +268,9 @@ function sources(
   const holds =
     variable && (ts.isVariableDeclaration(variable) || ts.isParameter(variable) || ts.isBindingElement(variable));
   if (holds && variable.initializer && !(ts.isVariableDeclaration(variable) && commentType(variable)))
-    return [value, ...inner(variable.initializer)];
+    return ts.isVariableDeclaration(variable) && stops(value as ts.Identifier)
+      ? [value]
+      : [value, ...inner(variable.initializer)];
   // `const [n] = [q.n]`
   if (variable && ts.isBindingElement(variable) && ts.isArrayBindingPattern(variable.parent)) {
     const { initializer: list } = variable.parent.parent;
@@ -479,15 +539,22 @@ function items(value: ts.Expression, checker: ts.TypeChecker) {
 }
 
 /** Why a value can be undefined because it comes from a field without a value. */
-function unsetSource(value: ts.Expression, context: Context, seen = new Set<ts.Node>()): string | undefined {
+function unsetSource(
+  value: ts.Expression,
+  context: Context,
+  /** The type of the place that gets the value. */
+  target?: ts.Type,
+  seen = new Set<ts.Node>(),
+): string | undefined {
   const { checker, passed } = context;
+  const lost = context.wrong ? undefined : lostMember(value, [], checker, target);
+  if (lost) return lost;
   const arrays = new Set<ts.Expression>();
   for (const read of sources(value, checker, seen, !!context.wrong, arrays)) {
-    const lost = context.wrong ? undefined : lostMember(read, [], checker);
-    if (lost) return lost;
     if (ts.isObjectLiteralExpression(read) || ts.isArrayLiteralExpression(read))
       for (const item of ts.isObjectLiteralExpression(read) ? contents(read) : read.elements) {
-        const nested = unsetSource(ts.isSpreadElement(item) ? item.expression : item, context, seen);
+        const inside = ts.isSpreadElement(item) ? item.expression : item;
+        const nested = unsetSource(inside, context, checker.getContextualType(inside), seen);
         if (nested) return nested;
       }
     const access = ts.isNonNullExpression(read) ? read.expression : read;
@@ -495,7 +562,9 @@ function unsetSource(value: ts.Expression, context: Context, seen = new Set<ts.N
       const index = Number(access.argumentExpression.text);
       const item = items(access.expression, checker)?.[index];
       const rest = ts.isIdentifier(access.expression) && nameSymbol(access.expression, checker);
-      const message = item ? unsetSource(item, context, seen) : rest && passed.members.get(rest)?.get(String(index));
+      const message = item
+        ? unsetSource(item, context, undefined, seen)
+        : rest && passed.members.get(rest)?.get(String(index));
       if (message) return message;
     }
     const name = ts.isIdentifier(read) && nameSymbol(read, checker);
@@ -541,6 +610,8 @@ export function wrongCopy(value: ts.Expression, context: Context): string | unde
   const from = results(value, context.checker).find((result) => wrongResult(result, context));
   return from && `${from.value.getText()} can return the value of a field that holds one`;
 }
+
+const isRest = ({ valueDeclaration: d }: ts.Symbol) => !!d && ts.isParameter(d) && !!d.dotDotDotToken;
 
 /** The variables and the parameters that the code of the files gives a field without a value, as in `this.set(q.n)`. */
 export function unsetNames(
@@ -604,12 +675,14 @@ export function unsetNames(
         const param = checker.getResolvedSignature(node)?.parameters[i];
         if (param) callbacks.set(param, (callbacks.get(param) ?? new Set()).add(fn));
       }
-      const message = unsetSource(arg, context);
-      const taker = context.wrong ? undefined : written(checker.getResolvedSignature(node)?.parameters[i]);
+      const own = checker.getResolvedSignature(node)?.parameters[i];
+      const target = own && !isRest(own) ? checker.getTypeOfSymbol(own) : undefined;
+      const message = unsetSource(arg, context, target);
+      const taker = context.wrong ? undefined : written(own);
       const pattern = taker?.valueDeclaration;
       const holder = pattern && ts.isParameter(pattern) && !ts.isIdentifier(pattern.name) ? pattern : taker;
-      for (const read of holder ? sources(arg, checker) : [])
-        for (const [name, lost] of lostMembers(read, checker)) remember(holder!, name, lost);
+      for (const { name, message: lost } of holder ? losses(arg, [], checker) : [])
+        if (name !== undefined) remember(holder!, name, lost);
       // Passing a class instance to a structural parameter can hide a field declared with !.
       if (
         !message &&
@@ -654,7 +727,7 @@ export function unsetNames(
       const params = checker.getResolvedSignature(node)?.parameters;
       const taken = params?.[i] ?? params?.at(-1);
       // A generic class such as a pool gets objects of many classes, so a field without a value is not followed into it.
-      const parameter = !context.wrong && lostMember(arg, [], checker) ? written(taken) : taken;
+      const parameter = !context.wrong && lostMember(arg, [], checker, target) ? written(taken) : taken;
       const d = parameter?.valueDeclaration;
       // A default replaces undefined.
       if (!parameter || !d || !ts.isParameter(d) || d.initializer) continue;
@@ -701,7 +774,7 @@ function unsetStores(node: ts.Node, context: Context) {
   const given = value ? type : type.getNumberIndexType();
   return (given ? stored(target, given, value, checker) : []).flatMap((place) => {
     const message = place.value
-      ? unsetSource(place.value, context)
+      ? unsetSource(place.value, context, checker.getTypeAtLocation(place.target))
       : unsetField({ symbol: place.symbol, object: value }, place.target, context);
     return message ? [{ target: place.target, message }] : [];
   });
@@ -773,7 +846,7 @@ function wrongResult(
       const plain = result && plainValue(result, target, checker);
       if (plain) return checker.typeToString(plain);
       if (result && (!defined || context.wrong) && !allowsUnset(target, context))
-        if (unsetSource(result, context)) return 'undefined';
+        if (unsetSource(result, context, target)) return 'undefined';
       for (const inner of result ? results(result, checker, { defined, awaited: awaits || awaited }) : []) {
         const found = wrongResult(inner, context, seen);
         if (found) return found;
@@ -908,7 +981,7 @@ export function hiddenIn(
       });
   }
   const unset =
-    !added && !checker.isTypeAssignableTo(checker.getUndefinedType(), target) && unsetSource(value, context);
+    !added && !checker.isTypeAssignableTo(checker.getUndefinedType(), target) && unsetSource(value, context, target);
   if (unset) found.push({ store: node, message: unset, nullable: false });
   for (const read of sources(value, checker)) {
     const symbol = ts.isPropertyAccessExpression(read) && checker.getSymbolAtLocation(read.name);
