@@ -1407,6 +1407,11 @@ function isFresh(given: ts.Expression, checker: ts.TypeChecker): boolean {
 const isTag = (node: ts.Node) =>
   (ts.isJsxOpeningLikeElement(node.parent) || ts.isJsxClosingElement(node.parent)) && node.parent.tagName === node;
 
+const hasCalls = (type: ts.Type, checker: ts.TypeChecker) => {
+  const base = checker.getBaseConstraintOfType(type) ?? type;
+  return (base.isUnion() ? base.types : [base]).some((part) => part.getCallSignatures().length);
+};
+
 /**
  * The types that a cast, a type guard or a value of the type `any` can give to an object of another type: to any object
  * (`aliased`), or also to a new one (`claimed`). `opened` has the types of what a cast gives another type.
@@ -1434,7 +1439,16 @@ function disguises(files: readonly ts.SourceFile[], checker: ts.TypeChecker): Di
         const to = checker.getTypeAtLocation(node);
         const fits = !hides(from) && checker.isTypeAssignableTo(from, to);
         if (!fits) written(node.type, isFresh(node, checker));
-        if ((!fits || hides(to)) && !opaque(from) && !scalarType(from)) found.opened.add(from);
+        let outer: ts.Node = node;
+        while (ts.isExpression(outer.parent) && unwrap(outer.parent) === unwrap(node)) outer = outer.parent;
+        const { parent } = outer;
+        const reads =
+          (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
+          parent.expression === outer &&
+          !assigned(parent);
+        // Code can give the object a method through the other type.
+        const callable = opaque(to) || to.getProperties().some((p) => hasCalls(checker.getTypeOfSymbol(p), checker));
+        if ((!fits || hides(to)) && !reads && callable && !opaque(from) && !scalarType(from)) found.opened.add(from);
       }
       if (!ts.isExpression(node) || ts.isPartOfTypeNode(node) || isTag(node)) return;
       if (!hides(checker.getTypeAtLocation(node))) return;
@@ -1484,6 +1498,10 @@ function giftReaders(
   const isAliased = fitting(aliased);
   const isClaimed = fitting(claimed);
   const isInstance = fitting(instances);
+  // Any object fits a type without a member that it needs, so a cast from one says nothing.
+  const openedShapes = [...opened].filter((type) =>
+    checker.getPropertiesOfType(type).some((member) => !(member.flags & ts.SymbolFlags.Optional)),
+  );
   /** Whether a value of one type can be in a place of the other. */
   const sameType = (a: ts.Type | undefined, b: ts.Type | undefined) =>
     !a ||
@@ -1529,14 +1547,12 @@ function giftReaders(
       (!!wanted && opaque(base(wanted))) ||
       ts.isSpreadAssignment(parent) ||
       (ts.isCallExpression(parent) && !!reflected(parent)) ||
-      [...opened].some((type) => made.some((m) => partsOf(m).some((part) => hasShape(part, type)))) ||
+      openedShapes.some((type) => made.some((m) => partsOf(m).some((part) => hasShape(part, type)))) ||
       [made.at(-1)!].some((type) =>
         partsOf(type).some((part) =>
           checker.getPropertiesOfType(part).some((member) => {
             const held = checker.getTypeOfSymbol(member);
-            return (
-              member.name === '__proto__' || opaque(held) || partsOf(held).some((t) => t.getCallSignatures().length)
-            );
+            return member.name === '__proto__' || opaque(held) || hasCalls(held, checker);
           }),
         ),
       );
@@ -2145,21 +2161,35 @@ export function untrustedStatements(
   };
   let index: ReturnType<typeof makeIndex> | undefined;
   /** The code that can read a member of this name, or one that a gift reaches. */
+  const wholes = new Map<string, { read: [ts.Type, Set<Code>][]; copied: [ts.Type, Set<Code>][] }>();
+  const wholesWith = (key: string) => {
+    const { objects, copied } = (index ??= makeIndex());
+    const having = (all: Map<ts.Type, Set<Code>>) => [...all].filter(([object]) => hasMember(object, key, checker));
+    const found = wholes.get(key) ?? { read: having(objects), copied: having(copied) };
+    wholes.set(key, found);
+    return found;
+  };
   const readersOf = (key: string, gift?: Gift) => {
-    const { names, objects, copied } = (index ??= makeIndex());
+    const { names } = (index ??= makeIndex());
+    const { read, copied } = wholesWith(key);
     const found = new Set<Code>();
     const gets = (object: ts.Type) =>
-      hasMember(object, key, checker) &&
-      (!gift || (!checker.isArrayType(object) && reaches(gift, object, memberType(object, key, checker))));
+      !gift || (!checker.isArrayType(object) && reaches(gift, object, memberType(object, key, checker)));
     for (const [code, reads] of names.get(key) ?? [])
       if (!gift || reads.some((read) => read.certain && reaches(gift, read.object, read.type))) found.add(code);
-    for (const [object, all] of objects) if (gets(object)) for (const code of all) found.add(code);
+    for (const [object, all] of read) if (gets(object)) for (const code of all) found.add(code);
     for (const [object, all] of gift ? copied : []) if (gets(object)) for (const code of all) found.add(code);
     return found;
   };
   const holdersOf = (kind: 'elements' | 'entries', element: ts.Type) => {
     index ??= makeIndex();
     return new Set([...index[kind]].flatMap(([type, all]) => (sameType(type, element) ? [...all] : [])));
+  };
+  const changing = new Map<ts.Node, boolean>();
+  const changesAny = (code: ts.Node) => {
+    const known = changing.get(code) ?? changesObjects(code, checker, true, true);
+    changing.set(code, known);
+    return known;
   };
   const numbers = new Map<ts.Type, number>();
   const numberOf = (type: ts.Type) => {
@@ -2195,12 +2225,7 @@ export function untrustedStatements(
         const part = memberParts.get(code) ?? node;
         const { name } = code as ts.ClassElement;
         // Any code can use a member with a calculated name.
-        if (
-          code !== node &&
-          part === node &&
-          !(name && ts.isComputedPropertyName(name)) &&
-          !changesObjects(code, checker, true, true)
-        ) {
+        if (code !== node && part === node && !(name && ts.isComputedPropertyName(name)) && !changesAny(code)) {
           if (name) followName(name.text, origin);
         } else if (!wrongValues.has(part)) {
           wrongValues.set(part, origin);
@@ -2232,6 +2257,7 @@ export function untrustedStatements(
           held.some(([kind, element]) => takesElement(cls, kind, element))
         )
           reject(cls, from);
+      if (!checked.size) return;
       for (const gift of members)
         if (gift.key !== undefined) follow(idOf(gift), () => readersOf(gift.key!, gift), from);
       for (const [kind, type] of held) follow(`${kind} ${numberOf(type)}`, () => holdersOf(kind, type), from);

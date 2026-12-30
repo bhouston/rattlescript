@@ -3662,7 +3662,13 @@ export function misfitOf(
   const reported = (giver: ts.Node, misfit: Misfit) =>
     args.has(giver) && !misfit.argument && !!checking && !!ts.findAncestor(giver, (n) => n === checking);
   // To read a member of a missing object throws. Only `o?.x` and `o && o.x` give a missing value then.
-  const throws = scalar && ![whole, ...givers].some((code) => /\?\.|&&/.test(code.getText()));
+  const skips = (code: ts.Node): boolean =>
+    (isAccess(code) && !!code.questionDotToken) ||
+    (ts.isBinaryExpression(code) &&
+      code.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+      isAccess(unwrap(code.right))) ||
+    !!ts.forEachChild(code, skips);
+  const throws = scalar && ![whole, ...givers].some(skips);
   const found = misfits.find(
     (misfit) =>
       !(proven && misfit.provable) &&
