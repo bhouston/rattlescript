@@ -1066,7 +1066,7 @@ export function mergedLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
       return fail(p, 'Spread an object with declared fields. This one has any number of keys');
     lowering.fn.spread = loc;
     const undefinedValue: Typed = { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } };
-    const object = path.nil && there(lowering, path, loc);
+    const object = path.nil ? there(lowering, path, loc) : undefined;
     const next: typeof fields = new Map();
     for (const field of path.sort) {
       const { sort } = field;
@@ -1075,8 +1075,8 @@ export function mergedLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
       // Used only where the object is there.
       const own = keep({ sort, expr: read(fieldOf(path, field).name, undefined, loc) });
       const prior = fields.get(field.name);
-      const missable = field.optional || field.indexed;
-      const absent = object || missable;
+      const missable = field.optional ?? field.indexed;
+      const absent = object ?? missable;
       if (!absent) {
         next.set(field.name, own);
         continue;
