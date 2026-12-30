@@ -236,6 +236,8 @@ A trusted function is never reported as verified, and does not change the exit c
 Cannot trust toDate: the contracts of dates.ts are not approved
 ```
 
+A trusted function cannot change an object that its caller can have too. VerifyScript refuses one whose own code assigns to a field or an element of an argument, or calls a built-in method or function that changes it, such as `push`, `set`, `setTime` or `Object.assign`. It does not look into the functions that the body calls or into callbacks, so make sure that these change nothing either.
+
 **A wrong contract on a trusted function can make a false contract pass.** Keep the tag for the few functions that cannot be proved, make them small, and test them. Try the edge cases: with `Object.is(result.getTime(), date)`, the contract above would be false for `0.5` and for `-0`. [`vsc build --checked-exports`](jsdoc.md#check-calls-at-run-time) also tests the contract at run time. Add `--gen-tests contracts.test.mjs` to generate Node tests for exported trusted functions.
 
 **What you trust.** The same things as for a [package function](#contracts-of-packages):
