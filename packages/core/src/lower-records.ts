@@ -1440,6 +1440,11 @@ export function recordArgument(
       return convert({ sort: elementSort(elements), expr }, sort as Sort, arg);
     });
   }
+  const scalars = shape.every((f) => typeof f.sort === 'string' && !f.array && !f.optional && !f.when && !f.nil);
+  const names = shape.map(({ name }) => name);
+  const held =
+    scalars && !mode.inContract ? lowering.methods?.returnedFields?.(lowering, arg, names, scope) : undefined;
+  if (held) return held.map((value, i) => convert(value, shape[i]!.sort as Sort, arg));
   const pair = isPair(all) && ts.isArrayLiteralExpression(arg);
   if (!pair && !ts.isObjectLiteralExpression(arg))
     return fail(
