@@ -81,6 +81,8 @@ The real insertion is on one line, the original comment stays in place, and an i
 
 `loadProgram` in [load-program.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/load-program.ts) gives the rewritten text to the TypeScript compiler API through a custom compiler host, in strict mode. A type error in a contract is therefore an ordinary TypeScript error.
 
+An isolated projection sees the ES declarations and the packs, but no globals of a page. `isolatedGlobals` declares the logging methods of `console` and each object of a page, such as `navigator`, that `project` in `isolated.ts` finds as a global name in the projected code. `project` refuses such a name if the file declares it and the projection leaves the declaration out.
+
 - **Groups.** `checkGroup` checks files together if relative imports, re-exports or path aliases to source connect them.
 - **Packages.** The host gives every function in a package's `.d.ts` file a body made of its contract tags ([library-imports.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/library-imports.ts)), so the next step reads it like a function of the project. A function of `@types/node` gets the contract that the Node pack declares for it in a module such as `verifyscript:fs`, and keeps its type.
 - **Hidden errors.** A comment such as `@ts-ignore` can hide a wrong type. `untrustedStatements` in [untrusted.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/untrusted.ts) finds every top-level statement that depends on one. In a TypeScript class without a base class or an invariant, `memberDependencies` follows the names of the members, so an error in the code of one member stops the class only if a checked member can depend on it.

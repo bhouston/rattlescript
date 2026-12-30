@@ -33,7 +33,8 @@ import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
 import { boundArrow, importsOne, mathPattern, unstableArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { mathConstant } from './numeric-limits.js';
-import { bindingOf, bindingsFrom, bindingsOf, namesOf } from './scopes.js';
+import { bindingOf, bindingsFrom, bindingsOf, isGlobal, namesOf, scopeOf } from './scopes.js';
+import { pageObjects } from './library.js';
 import { varProblem } from './var-scope.js';
 import { topLevel } from './untrusted.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
@@ -1087,6 +1088,23 @@ function project(
     return d;
   }
   if ('message' in parsed) return original(parsed);
+  // The projection leaves out a `const screen = ...` that it cannot copy, which must not become the screen of the page.
+  if (!classesOnly) {
+    const names = namesOf(ts.createSourceFile(source.fileName, parsed.text, ts.ScriptTarget.ES2022, true));
+    for (const name of pageObjects) {
+      const isUse = (id: ts.Identifier) => !(ts.isPropertyAccessExpression(id.parent) && id.parent.name === id);
+      if (!names.get(name)?.some((id) => isUse(id) && isGlobal(id))) continue;
+      const own = namesOf(source)
+        .get(name)
+        ?.find((id) => isUse(id) && bindingsOf(id).some((d) => ts.isSourceFile(scopeOf(d))));
+      if (own)
+        return error(
+          own.getStart(),
+          `Isolated mode leaves out the declaration of ${name}. Rename it, because a page has an object of this name`,
+        );
+      methodSources.page.add(name);
+    }
+  }
   checkNumericBindings(source.fileName, parsed.text, [source, ...methods.sources()], packTypes);
   const read = new Map([...methods.sources(), ...(checked.length ? direct.sources() : [])].map((f) => [f.fileName, f]));
   const dependencyCalls = [...read.values()].flatMap((file) => contractCalls(file, true).map(({ name }) => name));

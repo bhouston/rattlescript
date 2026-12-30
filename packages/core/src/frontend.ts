@@ -1028,6 +1028,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       ? objectPath(lowering, node.expression)
       : undefined;
   if (accessed) return objectRead(lowering, node as ts.AccessExpression, accessed, scope, mode);
+  const nested =
+    ts.isPropertyAccessExpression(node) && !lowering.isName(node.expression) && globalRead(lowering, node, mode);
+  if (nested) return nested;
   if (
     (ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node)) &&
     !lowering.skips(node) &&
