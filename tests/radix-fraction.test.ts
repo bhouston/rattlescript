@@ -1,0 +1,47 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-radix-fraction-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const check = async (claim: string, body = 'x.toString(36)', isolated = false) => {
+  const file = join(dir, 'radix.js');
+  writeFileSync(
+    file,
+    `/**
+ * @param {number} x
+ * @returns {string}
+ * @ensures ${claim}
+ */
+export function subject(x) {
+  return ${body};
+}
+`,
+  );
+  const report = await verify([file], { isolated });
+  return report.diagnostics.map((d) => d.message.replace(/ solver result.*/, '')).join() || report.verified.join();
+};
+
+test.each([false, true])('a random number has a text in base 36 (isolated %s)', async (isolated) => {
+  expect(await check('result.length > 0', 'Math.random().toString(36)', isolated)).toBe('subject');
+  expect(await check('result.length > 20', 'Math.random().toString(36)', isolated)).toBe('Postcondition failed');
+});
+
+test.each([
+  ["implies(Number.isNaN(x), result === 'NaN')", undefined, 'subject'],
+  ["implies(x === Infinity, result === 'Infinity')", undefined, 'subject'],
+  ["implies(x === -Infinity, result === '-Infinity')", undefined, 'subject'],
+  ["implies(Object.is(x, -0), result === '0')", undefined, 'subject'],
+  ["implies(x === 35, result === 'z')", undefined, 'subject'],
+  ["implies(x < 0, result.startsWith('-'))", undefined, 'subject'],
+  ["implies(x === Infinity, result === 'INFINITY')", 'x.toString(36).toUpperCase()', 'subject'],
+  // JavaScript leaves the digits of a fraction to the engine, so the text is not known.
+  ["implies(x === 0.5, result === '0.i')", undefined, 'Inconclusive'],
+  ["implies(x === 0.5, result === '0.j')", undefined, 'Postcondition failed'],
+  ["result !== 'NaN'", undefined, 'Postcondition failed'],
+  ["implies(Object.is(x, -0), result === '-0')", undefined, 'Postcondition failed'],
+])('%s of %s: %s', async (claim, body, expected) => {
+  expect(await check(claim, body)).toBe(expected);
+});

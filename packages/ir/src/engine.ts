@@ -710,6 +710,8 @@ interface Formatted {
 /** An assumption that a formula with a quantifier cannot have. */
 const impure = (q: Query | Assumption) => 'assume' in q && !q.total;
 
+type Whole = { sort: 'number'; z: Arith };
+
 /** `Number(text)`, or undefined where an engine can round a number with more than 20 significant digits in two ways. */
 const numberOf = (text: string) => (text.replace(/\D/g, '').length <= 20 ? Number(text) : undefined);
 
@@ -2167,6 +2169,30 @@ class Execution {
     const any = ctx.Function.declare('#text', x.sort, ctx.String.sort()).call(x) as Seq;
     const zero = ctx.String.val('0');
     return { sort: 'string', z: this.special(x, ctx.If(x.isZero().or(any.length().le(0)), zero, any) as Seq) };
+  }
+
+  /** The text of a float64 in a radix. JavaScript leaves the digits of a fraction to the engine. */
+  private radixText(x: fp.FloatTerm, radix: Whole, upper?: Whole): StringTerm {
+    const { ctx } = this;
+    const { z } = x;
+    const base = Number(ctx.isIntVal(radix.z) && radix.z.value());
+    const print = (text: string) => (upper ? text.toUpperCase() : text);
+    const literal = (text: string) => ctx.String.val(print(text));
+    const integer = { sort: 'number' as const, z: this.projected(x) };
+    const lemma = (assume: Bool) => {
+      if (!this.quantifierDepth) this.queries.push({ assume });
+    };
+    const args = upper ? [integer, radix, upper] : [integer, radix];
+    const exact = stringOperation(ctx, 'radixText', args, () => {}, lemma, lemma) as StringTerm;
+    const any = ctx.Function.declare(print('#digits' + base), z.sort, ctx.String.sort()).call(z.abs()) as Seq;
+    const digits = ctx.If(z.isInf(), literal('Infinity'), ctx.If(any.length().gt(0), any, literal('0'))) as Seq;
+    const signed = ctx.If(z.isNegative(), literal('-').concat(digits), digits) as Seq;
+    const rest = ctx.If(z.isNaN(), literal('NaN'), signed) as Seq;
+    const text = ctx.If(this.isSafe(x), exact.z, rest) as Seq;
+    this.fresh++;
+    if (!this.quantifierDepth)
+      this.hosted.push({ input: z, result: text, value: (input) => print(Number(input).toString(base)) });
+    return { sort: 'string', z: text };
   }
 
   /** `Number(x)` or `String(x)` where the kind of the value does not say the result. */
@@ -4444,8 +4470,15 @@ class Execution {
             return { sort: 'string', z };
           }
         }
+        if (e.method === 'radixText') {
+          const [x, radix, upper] = operands;
+          if (x!.sort === 'float64') {
+            if (!x.integer) return this.radixText(x, radix as Whole, upper as Whole | undefined);
+            operands[0] = x.integer;
+          }
+        }
         // Remaining methods take only strings and integers.
-        const args = operands as (StringTerm | { sort: 'number'; z: Arith })[];
+        const args = operands as (StringTerm | Whole)[];
         if (e.method === 'test') {
           const test = this.ctx.InRe(args[0]!.z as Seq, regexTerm(this.ctx, parseRegex(e.regex!)));
           this.testCased(args[0]!.z as Seq, test, e.regex!);
