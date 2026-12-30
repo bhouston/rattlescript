@@ -586,7 +586,8 @@ function chosenField(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   const members = type.isUnion() ? type.types : [type];
   if (!members.every((t) => t.flags & ts.TypeFlags.StringLike)) return;
   const owner = recordPath(lowering, node.expression, scope, mode);
-  if (!owner || owner.array || typeof owner.sort === 'string' || isPair(owner.sort) || lowering.isMap(owner)) return;
+  if (!owner || owner.array || typeof owner.sort === 'string' || owner.sort[0]?.name === '0' || lowering.isMap(owner))
+    return;
   const names = members.every((t) => t.isStringLiteral()) && new Set(members.map((t) => t.value));
   const fields = owner.sort.filter(({ name }) => !names || names.has(name));
   const sorts = fields.map(({ sort, array }) => (typeof sort === 'string' && !array ? sort : undefined));
