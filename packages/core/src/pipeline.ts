@@ -61,7 +61,7 @@ import { checkSettings, type Settings } from './settings.js';
 import { indirectStores, outsideStores } from './outside-stores.js';
 import { namedWrites } from './module-writes.js';
 import { mayDerive, memberPlace, unrelatedObjects, type Overrider } from './patches.js';
-import { browserObjects, otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
+import { browserArguments, browserObjects, otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
 import { boundArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
 import { shownName } from './object-methods.js';
 import { findJsx, location } from './unsupported.js';
@@ -581,6 +581,7 @@ async function checkGroup(
       config.contractsOnly && !config.projected,
       program.getCompilerOptions(),
       !config.projected && config.closedRegexImports,
+      browserArguments,
     );
   if (sources.length !== files.length) {
     // The other problems of the modules, so that one run lists them all.

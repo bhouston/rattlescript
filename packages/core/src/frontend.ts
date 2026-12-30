@@ -318,7 +318,7 @@ import { libraryTypes, platformFile, platformGlobal, type Libraries } from './li
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
-import { browserArguments, type BuiltinWrite } from './wrong-stores.js';
+import type { browserArguments, BuiltinWrite } from './wrong-stores.js';
 import { checkVars, isModule } from './var-scope.js';
 import {
   isParse,
@@ -2440,6 +2440,8 @@ export function lower(
   contractsOnly = false,
   options: ts.CompilerOptions = {},
   closedRegexImports = false,
+  // Where the code gives a browser object the type of an object that a function changes.
+  argumentsOfBrowser: typeof browserArguments = () => [],
 ): {
   functions: Fn[];
   diagnostics: Diagnostic[];
@@ -3945,7 +3947,7 @@ export function lower(
     for (const { fn, declaration, methods, uncallable } of signatures.values())
       if (methods && !uncallable && !fn.trusted && !unsupported.has(fn.name))
         changers.set(declaration, declaredName(fn.name));
-  for (const { node, key, changer } of changers.size ? browserArguments([...all], checker, changers) : [])
+  for (const { node, key, changer } of changers.size ? argumentsOfBrowser([...all], checker, changers) : [])
     attempt(() => {
       const within = ts.findAncestor(node, (at) => names.has(at as ts.Declaration));
       owner = within ? names.get(within as ts.Declaration)! : '';
