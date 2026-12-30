@@ -59,7 +59,7 @@ import { platformFile, platformGlobal } from './library.js';
 import { asDeclared } from './property-origin.js';
 import { valueSymbol } from './module-scope.js';
 import { arrayKeys, literalKey } from './read-keys.js';
-import type { Typed } from './scalar.js';
+import { either, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 export function bindRecord(lowering: Lowering, id: ts.Identifier, fields: NonNullable<Fn['fields']>) {
@@ -630,6 +630,56 @@ export function firstField({ name, sort }: RecordPath) {
 }
 
 /**
+ * `p[key]` with a string that names one of several scalar fields: those that the type of the key lists, or else all. The
+ * key has to name one of them, so the read finds a field of the object itself. Undefined for any other read.
+ */
+function chosenField(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  const { checker } = lowering;
+  if (!ts.isElementAccessExpression(node) || lowering.skips(node) || literalKey(node) !== undefined) return;
+  const { argumentExpression: at } = node;
+  const given = checker.getTypeAtLocation(at);
+  const type = checker.getBaseConstraintOfType(given) ?? given;
+  const members = type.isUnion() ? type.types : [type];
+  if (!members.every((t) => t.flags & ts.TypeFlags.StringLike)) return;
+  const owner = recordPath(lowering, node.expression, scope, mode);
+  if (!owner || owner.array || typeof owner.sort === 'string' || owner.sort[0]?.name === '0' || lowering.isMap(owner))
+    return;
+  const names = members.every((t) => t.isStringLiteral()) && new Set(members.map((t) => t.value));
+  const fields = owner.sort.filter(({ name }) => !names || names.has(name));
+  const sorts = fields.map(({ sort, array }) => (typeof sort === 'string' && !array ? sort : undefined));
+  // A field that an index signature gives is known only if code reads it by name.
+  if (!sorts.length || (names && sorts.length < names.size) || !sorts.every((sort) => sort !== undefined)) return;
+  const sort = sorts.reduce((all, one) => either(all, one, node, fail));
+  const loc = location(node);
+  const read = (key: Expr, { index }: { index?: Expr }): Expr => {
+    const tests = fields.map(({ name }): Expr => ({
+      kind: 'binary',
+      op: '===',
+      left: key,
+      right: { kind: 'literal', value: name, loc },
+      loc,
+    }));
+    const values = fields.map((field, i) =>
+      convert(
+        { sort: sorts[i]!, expr: readField(lowering, fieldOf({ ...owner, ...(index && { index }) }, field), loc) },
+        sort,
+        node,
+      ),
+    );
+    return checked(
+      lowering.freshCallbackBinding(),
+      values.reduce((rest, yes, i): Expr => ({ kind: 'conditional', test: tests[i]!, yes, else: rest, loc })),
+      tests.reduce((left, right): Expr => ({ kind: 'binary', op: '||', left, right, loc })),
+      'The key must name a field of the object',
+      loc,
+    );
+  };
+  const chosen = (path: { index?: Expr }) =>
+    once(lowering, lowering.expression(at, scope, mode), ({ expr }) => ({ sort, expr: read(expr, path) }));
+  return owner.index ? withIndex(lowering, owner, (index) => chosen({ index })) : chosen({});
+}
+
+/**
  * A field that a record parameter leads to, or the length of an array of records. With `whole`, the value only says
  * whether an object is there, so the type of the object says nothing about it.
  */
@@ -659,63 +709,8 @@ export function recordValue(
       return { sort: 'number', expr: reached(lowering, object, loc, false, length)[0] ?? length };
     }
   }
-  if (
-    ts.isElementAccessExpression(node) &&
-    ts.isIdentifier(node.expression) &&
-    !node.questionDotToken &&
-    literalKey(node) === undefined
-  ) {
-    const binding = lowering.checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
-    if (
-      binding &&
-      ts.isVariableDeclaration(binding) &&
-      binding.initializer &&
-      ts.isObjectLiteralExpression(binding.initializer)
-    ) {
-      const owner = recordPath(lowering, node.expression, scope, mode);
-      if (owner && !owner.array && !owner.nil && typeof owner.sort !== 'string' && owner.sort[0]?.name !== '0') {
-        const fields = owner.sort;
-        const sort = fields[0]?.sort;
-        if (
-          typeof sort === 'string' &&
-          fields.every((field) => field.sort === sort && !field.array && !field.when && !field.nil)
-        ) {
-          const key = lowering.expression(node.argumentExpression, scope, mode);
-          if (key.sort === 'string')
-            return once(lowering, key, ({ expr }) => {
-              const tests = fields.map(({ name }): Expr => ({
-                kind: 'binary',
-                op: '===',
-                left: expr,
-                right: { kind: 'literal', value: name, loc },
-                loc,
-              }));
-              const inRange = tests.reduce((left, right): Expr => ({ kind: 'binary', op: '||', left, right, loc }));
-              const choice = fields.reduce<Expr>(
-                (rest, field, i) => ({
-                  kind: 'conditional',
-                  loc,
-                  test: tests[i]!,
-                  yes: readField(lowering, fieldOf(owner, field), loc),
-                  else: rest,
-                }),
-                readField(lowering, fieldOf(owner, fields[0]!), loc),
-              );
-              return {
-                sort,
-                expr: checked(
-                  lowering.freshCallbackBinding(),
-                  choice,
-                  inRange,
-                  'The key must name a field of the object',
-                  loc,
-                ),
-              };
-            });
-        }
-      }
-    }
-  }
+  const chosen = chosenField(lowering, node, scope, mode);
+  if (chosen) return chosen;
   const path = optionalPath(lowering, node, scope, mode);
   if (!path) return;
   const { sort, index, optional, indexed } = path;
@@ -1105,6 +1100,94 @@ export function missingBinding(lowering: Lowering, id: ts.Identifier) {
   if (!element || !ts.isBindingElement(element)) return;
   const field = checker.getTypeAtLocation(element.parent).getProperty(propertyKey(element));
   missing(id, field, checker);
+}
+
+/**
+ * `const merged = { min: 0, ...options }`: the scalar fields of a new object that copies named objects. The type of a
+ * copied object can leave out a field that it has, so an earlier field stays known only if that type declares it too. An
+ * optional field that reads as undefined can be absent, which keeps the earlier value, or be there and replace it.
+ */
+export function mergedLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  const literal = d.initializer && strip(d.initializer);
+  if (!literal || !ts.isObjectLiteralExpression(literal) || lowering.methods) return;
+  if (!literal.properties.some(ts.isSpreadAssignment)) return;
+  if (!ts.isIdentifier(d.name) || (d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
+    return fail(d, 'An object with a spread needs a const with a name');
+  const made: Stmt[] = [];
+  let fields = new Map<string, Typed & { optional?: true }>();
+  const name = `#merged${d.pos}`;
+  const keep = ({ sort, expr }: Typed): Typed => {
+    const own = `${name}part${made.length}`;
+    made.push({ kind: 'const', name: own, expr, loc: expr.loc });
+    return { sort, expr: { kind: 'var', name: own, loc: expr.loc } };
+  };
+  for (const p of literal.properties) {
+    const loc = location(p);
+    if (!ts.isSpreadAssignment(p)) {
+      const [key, value] = namedField(p);
+      fields.delete(key);
+      if (isObject(lowering.checker.getTypeAtLocation(value)) || isFunctionValue(strip(value)))
+        for (const expr of effects(lowering, value, scope, executable)) keep({ sort: 'number', expr });
+      else fields.set(key, keep(lowering.expression(value, scope, executable)));
+      continue;
+    }
+    const source = strip(p.expression);
+    const path = ts.isIdentifier(source) ? recordPath(lowering, source, scope, executable) : undefined;
+    if (!path || typeof path.sort === 'string' || path.array || path.index || path.optional || path.when)
+      return fail(p, 'Spread an object parameter or a const with an object by its name, as in { min: 0, ...options }');
+    if (path.sort[0]?.name === '0' || lowering.isMap(path))
+      return fail(p, 'Spread an object with declared fields. This one has any number of keys');
+    lowering.fn.spread = loc;
+    const undefinedValue: Typed = { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } };
+    const object = path.nil && there(lowering, path, loc);
+    const next: typeof fields = new Map();
+    for (const field of path.sort) {
+      const { sort } = field;
+      if (typeof sort !== 'string' || sort === 'object') continue;
+      if (field.array || field.collection || field.nil || field.when) continue;
+      // Used only where the object is there.
+      const own = keep({ sort, expr: read(fieldOf(path, field).name, undefined, loc) });
+      const prior = fields.get(field.name);
+      const missable = field.optional || field.indexed;
+      const absent = object || missable;
+      if (!absent) {
+        next.set(field.name, own);
+        continue;
+      }
+      const other = prior ?? undefinedValue;
+      const wide = either(sort, other.sort, p, fail);
+      const tests: Expr[] = object ? [object] : [];
+      // Nothing says whether a field is there that reads as undefined.
+      if (missable && prior)
+        tests.push({
+          kind: 'binary',
+          op: '||',
+          left: { kind: 'binary', op: '!==', left: own.expr, right: undefinedValue.expr, loc },
+          right: { kind: 'apply', name: '#present', sort: 'boolean', args: [], fresh: true, loc },
+          loc,
+        });
+      const value: Expr = tests.reduceRight(
+        (yes, test): Expr => ({ kind: 'conditional', test, yes, else: convert(other, wide, p), loc }),
+        convert(own, wide, p),
+      );
+      const optional = !prior || prior.optional;
+      next.set(field.name, { ...keep({ sort: wide, expr: value }), ...(optional && { optional }) });
+    }
+    fields = next;
+  }
+  const sort: Shape = [...fields].map(([key, field]) => ({
+    name: key,
+    sort: field.sort,
+    ...(field.optional && { optional: true as const }),
+    // TypeScript leaves the undefined of a field that replaces a default out of its type.
+    ...(sortParts(field.sort).undefined && { indexed: true as const }),
+  }));
+  for (const [key, field] of fields) {
+    scope.set(`${name}.${key}`, field.sort);
+    made.push({ kind: 'const', name: `${name}.${key}`, expr: field.expr, loc: location(d) });
+  }
+  bindPath(lowering, d.name, { name, sort }, scope);
+  return made;
 }
 
 const returnedSpread = (node: ts.ObjectLiteralExpression) =>
