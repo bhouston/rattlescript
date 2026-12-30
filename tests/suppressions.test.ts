@@ -870,6 +870,20 @@ test('a name or a module that TypeScript cannot find has the type any, not a wro
 
 const text = (name: string) => `export function ${name}(): number { return 'x'; }\n`;
 const goes = (code: string) => `export function go(l: L): void { ${code} }\n`;
+test.each([
+  ['a method', open, `${im}export function go(l: L): void { COMMENT l.set(); }\n`],
+  [
+    'a constructor',
+    'export class L { n: number; constructor(x: number) { this.n = x; }\n' +
+      bad("typeof this.n === 'number'") +
+      '\n}\n',
+    `${im}COMMENT export const l = new L();\n`,
+  ],
+])('a call of %s without an argument that it needs gives undefined', async (_, cls, code) => {
+  const files = (comment: string) => ({ 'a.ts': cls, 'b.ts': code.replace('COMMENT', comment) });
+  for (const comment of ['', '\n// @ts-ignore\n']) expect((await check(files(comment))).verified).toEqual([]);
+});
+
 test.each<[string, Record<string, string>]>([
   [
     'in the file of the class',
