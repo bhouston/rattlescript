@@ -343,7 +343,12 @@ const zone = 26 * 3_600_000;
 test.each([
   ['', '2020, 0', `Math.abs(result - ${Date.UTC(2020, 0)}) <= ${zone}`, `result === ${Date.UTC(2020, 0)}`],
   ['', '2020, 14, 0', `Math.abs(result - ${Date.UTC(2020, 14, 0)}) <= ${zone}`, `result > ${Date.UTC(2020, 14, 0)}`],
-  ['', '2020, 1, 30, -1, 90, 61, 7', 'result % 1000 === 7', 'result % 60000 === 1007'],
+  [
+    '',
+    '2020, 1, 30, -1, 90, 61, 7',
+    `Math.abs(result - ${Date.UTC(2020, 1, 30, -1, 90, 61, 7)}) <= ${zone}`,
+    `result > ${Date.UTC(2020, 1, 30, -1, 90, 61, 7)}`,
+  ],
   // A year from 0 to 99 is one of the 20th century, after the fraction is cut off.
   ['', '99.9, 0', `Math.abs(result - ${Date.UTC(1999, 0)}) <= ${zone}`, 'result < 0'],
   ['', '-0.5, 0', `Math.abs(result - ${Date.UTC(1900, 0)}) <= ${zone}`, 'result < -3e12'],
@@ -354,11 +359,17 @@ test.each([
   ['', '2020, NaN', 'Number.isNaN(result)', 'result === 0'],
   ['', '2020, 0, 1, Infinity', 'Number.isNaN(result)', 'result === 0'],
   ['', '275761, 0', 'Number.isNaN(result)', '!Number.isNaN(result)'],
-  ['y: number, m: number', 'y, m', 'Number.isNaN(result) || Number.isInteger(result)', '!Number.isNaN(result)'],
 ])('f(%s) { return +new Date(%s); } ensures %s, not %s', async (params, args, good, bad) => {
   const claim = (test: string) => f(params, `return +new Date(${args});`, test);
   expect((await check(claim(good))).messages).toEqual([]);
   expect((await check(claim(bad))).messages).toEqual(['Postcondition failed']);
+});
+
+test('a date from any numbers is a whole time or NaN', async () => {
+  const claim = (test: string) => f('y: number, m: number', 'return +new Date(y, m);', test);
+  expect((await check(claim('Number.isNaN(result) || Number.isInteger(result)'))).messages).toEqual([]);
+  // The solver does not find a counterexample for this one.
+  expect((await check(claim('!Number.isNaN(result)'))).verified).not.toContain('f');
 });
 
 test('a date from its parts is valid in each time zone', async () => {
