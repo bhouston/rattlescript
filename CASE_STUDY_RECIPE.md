@@ -22,6 +22,15 @@ These studies are our own test cases. The original project must not notice them.
 
 When in doubt about a bug, say so. Report it as a **suspected bug**, with the reason for the doubt. Do not leave it out, and do not present it as certain.
 
+## Where the work lives
+
+**Do all the work in git worktrees, and keep every file in the folder for worktrees.** Never work in the main checkout of this repository. Never keep anything in a temporary folder such as `/tmp` or `/private/tmp`, because a restart of the computer deletes it. This includes the results, reproductions, scripts, notes and unmodified copies.
+
+- The report gets a worktree of this repository on its own branch.
+- Each project gets one clone, with the study branch checked out. The unmodified copy is a second worktree of that clone at the base commit.
+- The results, reproductions and scripts go in one folder beside them.
+- Commit and push the study branch after each finished group of files. Then a crash costs little.
+
 ## Coordinator: prepare
 
 1. Choose projects that are widely used, maintained, permissively licensed and rich in pure logic: arithmetic, indexing, parsing, dates, geometry. Skip projects that are mostly DOM, network or regular expressions. Check [projects.json](studies/expansion/projects.json) for ones we have.
@@ -34,6 +43,7 @@ When in doubt about a bug, say so. Report it as a **suspected bug**, with the re
    git -C <clone> remote set-url --push upstream DISABLED
    git -C <clone> switch -c verifyscript-contracts
    git -C <clone> rev-parse HEAD   # the base commit
+   git -C <clone> worktree add --detach <unmodified copy> HEAD
    ```
 
 3. **Use the latest official release of VerifyScript from npm, never a build from this repository.** Readers have to get the same results. Install it in an empty folder, and give every worker that path as `VS`. Check out the release's tag in another folder, and give its path as `VS_SOURCE`, for reading the documentation that matches the release.
@@ -46,7 +56,7 @@ When in doubt about a bug, say so. Report it as a **suspected bug**, with the re
 
 4. Try the recipe on one project first. Then start the others, about four at a time, since the solver uses a lot of memory.
 
-A worker's prompt needs only this file, the project, its page slug, the clone, the base commit, `VS`, `VS_SOURCE` and the folder for the results.
+A worker's prompt needs only this file, the project, its page slug, the clone, the base commit, `VS`, `VS_SOURCE`, the unmodified copy and the folder for the results.
 
 ## Worker: study one project
 
@@ -57,7 +67,7 @@ A worker's prompt needs only this file, the project, its page slug, the clone, t
 - Read `skills/verifyscript/SKILL.md`, [Use it with AI agents](packages/docs/docs/ai-agents.md) and [Will it work on my code?](packages/docs/docs/supported.md) in `$VS_SOURCE`. Read one finished page, such as [Ramda](packages/docs/docs/case-studies/ramda.md) for JavaScript or [es-toolkit](packages/docs/docs/case-studies/es-toolkit.md) for TypeScript.
 - Where a finished page and this recipe differ, follow the recipe.
 - Install the project's dependencies with `--ignore-scripts` and run its tests before changing anything. Record the result.
-- Keep an unmodified copy of the base commit outside the clone. Every bug has to reproduce there.
+- Leave the unmodified copy of the base commit as it is, apart from installing dependencies and building it. Every bug has to reproduce there.
 
 ### 2. Cover the whole project
 
