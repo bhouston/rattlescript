@@ -196,6 +196,31 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
     if (!asks(question)) return;
     if (!ts.isStringLiteral(answer) || answer.text === 'null' || !tags.includes(answer.text)) fail(node, typeofHint);
     const value = ts.isTypeOfExpression(question) ? inner(question.expression) : question;
+    if (
+      ts.isTypeOfExpression(question) &&
+      ts.isIdentifier(value) &&
+      Object.hasOwn(lowering.fn.functions ?? {}, value.text)
+    ) {
+      // Promises and streams also use function entries to model fresh
+      // values on each read. That says nothing about their typeof.
+      const entry = lowering.fn.functions![value.text]!;
+      const param = checker.getSymbolAtLocation(value)?.valueDeclaration;
+      if (
+        !entry.promise &&
+        !entry.asyncIterable &&
+        param &&
+        ts.isParameter(param) &&
+        param.parent === lowering.declaration
+      )
+        return {
+          sort: 'boolean',
+          expr: {
+            kind: 'literal',
+            loc,
+            value: (answer.text === 'function') === (node.operatorToken.getText()[0] === '='),
+          },
+        };
+    }
     if (ts.isTypeOfExpression(question) && regexOf(value, checker, lowering.constants))
       return {
         sort: 'boolean',

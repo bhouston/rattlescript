@@ -72,6 +72,14 @@ export function encodedComponent(ctx: Context, source: Seq, assume: Assume): Seq
   return result;
 }
 
+/** A normal decode copies unescaped text. Decoding a UTF-8 escape never lengthens it. */
+export function decodedComponent(ctx: Context, source: Seq, assume: Assume): Seq {
+  const result = declare(ctx, 'decodeURIComponent')(source);
+  assume(source.contains('%').or(result.eq(source)));
+  assume(result.length().le(source.length()));
+  return result;
+}
+
 /** A string whose case changed. */
 export type Cased = { source: Seq; to: 'Lower' | 'Upper' };
 

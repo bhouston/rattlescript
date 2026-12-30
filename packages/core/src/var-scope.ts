@@ -118,6 +118,19 @@ function checkVar(d: ts.VariableDeclaration, within: ts.Node, checker: ts.TypeCh
   }
 }
 
+/** A stable array binding can use the same IR as a const. Element writes have separate checks. */
+export function checkArrayBinding(d: ts.VariableDeclaration) {
+  if (d.parent.flags & ts.NodeFlags.Const) return;
+  const name = d.name;
+  if (
+    !ts.isIdentifier(name) ||
+    namesOf(d.getSourceFile())
+      .get(name.text)
+      ?.some((use) => assigned(use) && bindingsOf(use).includes(name))
+  )
+    fail(d, 'Array locals must be const or never assigned again');
+}
+
 /** Check each `var` of a function, so that lowering can treat it like `let`. */
 export function checkVars(fn: ts.FunctionLikeDeclaration, checker: ts.TypeChecker) {
   const visit = (node: ts.Node): void => {
@@ -192,6 +205,28 @@ export function letProblem(d: ts.VariableDeclaration & { name: ts.Identifier }, 
   if (write)
     return `The top-level let ${text} is assigned again at ${basename(file.fileName)}:${location(write).line}, so it can be another function. Remove the assignment and declare it with const`;
   return names.has('eval') ? `eval could assign to the top-level let ${text}. ${constant}` : undefined;
+}
+
+/** A projection has no type checker to resolve imports or hoisting.
+ * Accept a unique module var before any code could have run, with no
+ * dependencies that could call into the module before initialization. */
+export function stableModuleVar(d: ts.VariableDeclaration) {
+  const source = d.getSourceFile();
+  const list = d.parent;
+  return (
+    ts.isVariableDeclarationList(list) &&
+    !(list.flags & ts.NodeFlags.BlockScoped) &&
+    list.declarations.length === 1 &&
+    ts.isIdentifier(d.name) &&
+    bindingsOf(d.name).length === 1 &&
+    !letProblem(d as typeof d & { name: ts.Identifier }) &&
+    !source.statements.some(
+      (s) =>
+        ts.isImportDeclaration(s) ||
+        ts.isExportDeclaration(s) ||
+        (s.pos < list.parent.pos && !ts.isFunctionDeclaration(s)),
+    )
+  );
 }
 
 /** The files that a file imports or re-exports from. Undefined for one whose code is not read. */

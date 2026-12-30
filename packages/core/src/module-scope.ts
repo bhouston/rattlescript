@@ -771,7 +771,13 @@ export function constant(
   const lost = javascriptFile.test(node.getSourceFile().fileName) && lostConstantType(node);
   for (const d of node.declarationList.declarations) {
     if (inertArrowBinding(d)) continue;
-    const known = !!d.initializer && closed(d.initializer, checker, constants);
+    const known =
+      !!d.initializer &&
+      (closed(d.initializer, checker, constants) ||
+        (kind === ts.NodeFlags.Const &&
+          ts.isPropertyAccessExpression(d.initializer) &&
+          d.initializer.getText() === 'Array.isArray' &&
+          globalObject(d.initializer.expression, checker)));
     const type = d.type ?? ts.getJSDocType(d);
     const table = !known && moduleTable(d, checker, constants, files);
     const regex = regexConstant(d, checker, constants);

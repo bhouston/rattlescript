@@ -284,6 +284,8 @@ import {
   scalarSort,
   changedCollection,
   collectionParameter,
+  identitySort,
+  identityMaps,
   mapShape,
   rangedSet,
   setSort,
@@ -1095,6 +1097,22 @@ const canBeNull = ({ params }: Fn, { name }: ts.ParameterDeclaration) =>
 
 function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: Location): Stmt[] {
   const { fn } = lowering;
+  if (lowering.stringOrArray) {
+    const arms = returnedArms(lowering, value, scope, (arm, inner) => returned(lowering, arm, inner, loc));
+    if (arms) return arms;
+    const before: Stmt[] = [];
+    const array = arrayValue(
+      lowering,
+      value,
+      scope,
+      executable,
+      lowering.stringOrArray,
+      true,
+      chained(lowering, scope, before),
+    );
+    const operand = array ? array.expr : lowering.expected(value, scope, executable, 'string');
+    return [...before, { kind: 'return', loc, expr: { kind: 'convert', target: 'unknown', operand, loc } }];
+  }
   if (fn.collectionResult) {
     const arms = returnedArms(lowering, value, scope, (arm, inner) => returned(lowering, arm, inner, loc));
     return arms ?? returnedCollection(lowering, value, scope);
@@ -2070,10 +2088,13 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
             !fn.fields &&
             !fn.arrayResult &&
             !fn.recordResult &&
+            !(signature.stringOrArray && scalarUnion(resultType, undefined, false, true) === 'string|Array') &&
             !(resultType.flags & ts.TypeFlags.Unknown)
           ) {
             const [given, own] = [
-              scalarSort(resultType, param, undefined, checker, lowering.policy, true),
+              sortParts(fn.sort).base === identitySort && resultType === returnType(lowering.declaration, checker)
+                ? fn.sort
+                : scalarSort(resultType, param, undefined, checker, lowering.policy, true),
               fn.sort,
             ].map((sort) => sortParts(sort));
             const kind = (sort: Sort | undefined) => (sort && numeric(sort) ? 'number' : sort);
@@ -2761,11 +2782,13 @@ export function lower(
           return (
             !!arraySort(type, checker, float64Policy, plain) ||
             (!!plain && !!elementsShape(type, checker, float64Policy)) ||
-            (!!plain &&
-              !!written &&
-              !!arrayUnion(written, checker.getTypeFromTypeNode(written), checker, float64Policy))
+            (!!written && !!arrayUnion(written, checker.getTypeFromTypeNode(written), checker, float64Policy))
           );
         };
+        const identity =
+          !external && !trusted && !proofOnly(node) && !isAsync(node) && !uncallable
+            ? identityMaps(node, checker)
+            : undefined;
         const general = numericDefaults(
           node,
           checker,
@@ -2774,18 +2797,21 @@ export function lower(
           trusted
             ? true
             : forceMixed === 'arrays' || forceMixed === 'results'
-              ? !declaredName(name).includes('$') &&
-                (node.parameters.some((p) => {
-                  const type = parameterType(p, checker);
-                  const present = presentType(type, checker);
-                  return (
-                    array(type, 'parameter') ||
-                    readsFieldArray(p, type, checker) ||
-                    ((present !== type || checker.isOptionalParameter(p)) && collectionParameter(present, checker))
-                  );
-                }) ||
-                  array(resultType(node, checker)) ||
-                  (forceMixed === 'results' && givesArrays(node, checker)))
+              ? !!identity?.maps.size ||
+                (!declaredName(name).includes('$') &&
+                  (node.parameters.some((p) => {
+                    const type = parameterType(p, checker);
+                    const present = presentType(type, checker);
+                    return (
+                      // String lengths and positions are integer indices too.
+                      (forceMixed === 'results' && type?.kind === ts.SyntaxKind.StringKeyword) ||
+                      array(type, 'parameter') ||
+                      readsFieldArray(p, type, checker) ||
+                      ((present !== type || checker.isOptionalParameter(p)) && collectionParameter(present, checker))
+                    );
+                  }) ||
+                    array(resultType(node, checker)) ||
+                    (forceMixed === 'results' && givesArrays(node, checker))))
               : forceMixed,
         );
         const ranged = general.floating ? rangedParameters(node, checker) : [];
@@ -2852,6 +2878,23 @@ export function lower(
             (callbackContext || callbacks.has(param) || increasingCallback(param.type, checker, !!callbackContext))
           )
             fail(param, onlyScalars);
+          if (identity?.maps.has(param)) {
+            firstOrder(param, 'Object maps');
+            const sort: Shape = [
+              { name: 'key', sort: identitySort },
+              { name: 'value', sort: identitySort },
+            ];
+            records.push({ name: id, sort, array: true, map: true });
+            params.push(...arrayInputs(id, { sort }));
+            continue;
+          }
+          if (identity?.identities.has(checker.getTypeAtLocation(param))) {
+            firstOrder(param, 'Object identities');
+            if (param.initializer || checker.isOptionalParameter(param))
+              fail(param, 'An object identity needs a required parameter');
+            params.push({ name: id, sort: identitySort });
+            continue;
+          }
           if (callbackContext && param === node.parameters[2]) continue;
           if (callbacks.has(param) || increasingCallback(param.type, checker, !!callbackContext)) {
             if (
@@ -3089,9 +3132,13 @@ export function lower(
           (float64 && !numericPolicy.mixed)
         );
         // Nothing reads a field of a Date or a function.
-        const whole = !!scalarUnion(result, undefined, true);
-        const object = plain && !whole ? objectResult(node, checker, numericPolicy) : undefined;
+        const identityResult = identity?.identities.has(checker.getNonNullableType(result));
         const written = resultAnnotation(node, checker);
+        const unionResult =
+          plain && !external && !givesPromise(node) ? arrayUnion(written, result, checker, numericPolicy) : undefined;
+        const stringOrArray = unionResult?.kinds === 'string|Array' ? unionResult.sort : undefined;
+        const whole = identityResult || !!stringOrArray || !!scalarUnion(result, undefined, true);
+        const object = plain && !whole ? objectResult(node, checker, numericPolicy) : undefined;
         // With 'results', a claim about the array changes the mode.
         const refused = float64 && !numericPolicy.mixed && !uncallable && !trusted;
         const holds = () => objectResult(node, checker, { ...numericPolicy, mixed: true }, true)?.made;
@@ -3133,12 +3180,22 @@ export function lower(
         const setResult = setSort(collectionType, checker, numericPolicy);
         const collectionResult = mapResult ? 'Map' : setResult ? 'Set' : undefined;
         const missing = present && (list ?? collectionResult) && (nullable('boolean', nil) as Nullable);
+        const readonlyResult = (type?: ts.TypeNode) =>
+          type &&
+          ts.isTypeLiteralNode(type) &&
+          type.members.every(
+            (m) => ts.isPropertySignature(m) && m.modifiers?.some((mod) => mod.kind === ts.SyntaxKind.ReadonlyKeyword),
+          );
         const freshFields =
-          projected && node.flags & ts.NodeFlags.JavaScriptFile && !trusted && !callback && !proofOnly(node)
+          node.flags & ts.NodeFlags.JavaScriptFile &&
+          !trusted &&
+          !callback &&
+          !proofOnly(node) &&
+          (projected || readonlyResult(ts.getJSDocReturnType(node)))
             ? jsdocFields(ts.getJSDocReturnType(node), numericPolicy.defaultSort)
             : undefined;
         const fields =
-          factory || uncallable
+          identityResult || factory || uncallable
             ? undefined
             : object
               ? resultFields(object)
@@ -3168,25 +3225,38 @@ export function lower(
         if (list && !arrayResult && !recordsResult) fail(list, 'The elements of an array result need a supported type');
         // TypeScript accepts any object here, but only inline type syntax declares record fields.
         const returnTag =
-          !freshFields && !inline && !arrayResult && !recordsResult && !object && ts.getJSDocReturnTag(node);
+          !identityResult &&
+          !freshFields &&
+          !inline &&
+          !arrayResult &&
+          !recordsResult &&
+          !object &&
+          ts.getJSDocReturnTag(node);
         if (returnTag && result.getProperties().length && result.symbol?.flags & ts.SymbolFlags.TypeLiteral)
           fail(returnTag, trusted ? literalResult : literalProblem(node, checker, numericPolicy));
-        const sort = factory
-          ? nullable('boolean', { null: true, undefined: false })
-          : arrayResult || recordsResult
-            ? 'number'
-            : returnsVoid || fields
-              ? (object?.nil ?? 'boolean')
-              : scalarSort(result, node, written, checker, numericPolicy, !external && !proofOnly(node));
+        const sort = identityResult
+          ? nullable(identitySort, nil)
+          : factory
+            ? nullable('boolean', { null: true, undefined: false })
+            : arrayResult || recordsResult
+              ? 'number'
+              : returnsVoid || fields
+                ? (object?.nil ?? 'boolean')
+                : stringOrArray
+                  ? 'unknown'
+                  : scalarSort(result, node, written, checker, numericPolicy, !external && !proofOnly(node));
         const fresh = !external && freshTag(node);
         if (fresh && !hasDate(result)) fail(fresh, '@fresh is supported only for a function that returns a Date');
         const changing = !trusted && !uncallable && writes?.signature(node, name, numericPolicy);
+        if (changing && identity?.maps.size)
+          fail(node, 'Object map parameters require a function that does not change its arguments');
         signatures.set(name, {
           declaration: node,
           policy: numericPolicy,
           returnsVoid,
           ...(uncallable && { uncallable }),
           ...(factory && { jsxFactory: factory }),
+          ...(stringOrArray && { stringOrArray }),
           ...(trusted && { trusted }),
           preconditions: 0,
           objects,

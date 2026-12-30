@@ -159,8 +159,6 @@ const unproved: Record<string, RegExp | string[]> = {
     'Cannot check scalarStep because twiceWith has no checked signature',
     'Cannot check recordStep because twiceWith has no checked signature',
   ],
-  // Functions in JavaScript cannot return a record.
-  halves: /^JSDoc functions cannot return a new object|^Unverified callee halves/,
   inventory: /^TS2322/,
 };
 

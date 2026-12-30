@@ -87,7 +87,7 @@ test.each([
   ['(o: { x: number } | null)', 'return Object.keys(o!).length;', 'o can be null'],
   ['(o: readonly { x: number }[])', count('o[0]'), 'Array index out of bounds'],
   [dictionary, 'return Object.keys(o)[0].length;', 'Array index out of bounds'],
-  ['(o: readonly number[])', count(), kind],
+  ['(o: readonly number[])', count(), 'no extra enumerable string keys'],
   ['(o: string)', count(), kind],
   ['(o: any)', count(), kind],
   ['<T extends object>(o: T | null)', count('o!'), kind],
@@ -175,4 +175,26 @@ export function first(o: { x: number }): number {
 test('entries require a pair of simple names', async () => {
   const bad = await one(point, 'number', 'for (const entry of Object.entries(o)) {} return 1;');
   expect(bad.messages.join()).toContain('for (const [key, value]');
+});
+
+test('an array parameter can have a different key count even when dense', async () => {
+  const xs = Object.assign(['a'], { extra: true });
+  expect(Object.keys(xs)).toHaveLength(2);
+  const source = `/** @param {readonly string[]} xs
+   * @returns {int}
+   * @ensures result === xs.length */
+  export function count(xs) { return Object.keys(xs).length; }`;
+  expect((await check(source, 'js')).messages).toEqual([expect.stringContaining('enumerable own property')]);
+});
+
+test.each(['var', 'let'])('stable %s array bindings keep the length of their source', async (keyword) => {
+  const source = `/** @param {readonly string[]} a
+   * @returns {int}
+   * @ensures result === a.length */
+  export function size(a) { ${keyword} keys = a.slice(); return keys.length; }`;
+  expect(await check(source, 'js')).toEqual({ verified: ['size'], messages: [] });
+  expect((await check(source.replace('a.length', 'a.length + 1'), 'js')).messages).toEqual(['Postcondition failed']);
+  expect((await check(source.replace('return keys', 'keys = []; return keys'), 'js')).messages).toEqual([
+    expect.stringContaining('never assigned again'),
+  ]);
 });

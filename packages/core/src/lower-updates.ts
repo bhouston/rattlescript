@@ -8,8 +8,8 @@ import { unnamed } from './record-results.js';
 import { compoundOperator } from './scalar.js';
 import { proofOnly } from './syntax.js';
 import type { Scope } from './loop-inference.js';
-import { isArray, isCollection, type Stmt } from '@verifyscript/ir';
-import { location } from './unsupported.js';
+import { isArray, isCollection, type Expr, type Stmt } from '@verifyscript/ir';
+import { fail, location } from './unsupported.js';
 import { isCaptured } from './var-scope.js';
 
 type Update = (ts.PrefixUnaryExpression | ts.PostfixUnaryExpression) & { operand: ts.Identifier };
@@ -114,6 +114,64 @@ function evaluatedBefore(node: ts.Expression, statement: ts.Statement, checker: 
   return found;
 }
 
+/** Leading updates in arithmetic returns. Only descend through the first operand.
+ * Save a conditional's test before either arm can change the value it read. */
+function arithmeticUpdates(lowering: Lowering, root: ts.Expression, scope: Scope): Stmt[] {
+  const { updates } = lowering;
+  const plain = (e: ts.Expression): boolean =>
+    ts.isIdentifier(e) ||
+    ts.isNumericLiteral(e) ||
+    (ts.isParenthesizedExpression(e) && plain(e.expression)) ||
+    (ts.isBinaryExpression(e) &&
+      /^[+*/%<>-]=?$/.test(e.operatorToken.getText()) &&
+      !compoundOperator(e.operatorToken.kind) &&
+      plain(e.left) &&
+      plain(e.right));
+  const first = (e: ts.Expression): ts.Expression => {
+    if (ts.isParenthesizedExpression(e)) return first(e.expression);
+    if (ts.isBinaryExpression(e) && /^(?:[+*/%-]|[<>]=?|===|!==)$/.test(e.operatorToken.getText()) && plain(e.right))
+      return first(e.left);
+    return e;
+  };
+  const step = (e: ts.Expression): Stmt[] => {
+    const left =
+      ts.isPrefixUnaryExpression(e) && isUpdate(e)
+        ? e.operand
+        : ts.isBinaryExpression(e) &&
+            compoundOperator(e.operatorToken.kind) &&
+            ts.isIdentifier(e.left) &&
+            plain(e.right)
+          ? e.left
+          : undefined;
+    if (!left) return [];
+    const name = lowering.irName(left);
+    const sort = scope.get(name);
+    if (sort !== 'float64' && sort !== 'number') return [];
+    updates.delete(e);
+    const result = assign(lowering, e, e, scope)!;
+    updates.set(e, { sort, expr: { kind: 'var', name, loc: location(e) } });
+    return result;
+  };
+  const head = first(root);
+  if (!ts.isConditionalExpression(head)) return step(head);
+  const before = step(first(head.condition));
+  const yes = step(first(head.whenTrue));
+  const no = step(first(head.whenFalse));
+  if (!yes.length && !no.length) return before;
+  let condition = head.condition;
+  while (ts.isParenthesizedExpression(condition)) condition = condition.expression;
+  const loc = location(condition);
+  const name = lowering.freshCallbackBinding();
+  const test: Expr = { kind: 'var', name, loc };
+  // Only simple comparisons can be replaced by a saved boolean (no short circuit).
+  if (!ts.isBinaryExpression(condition) || !/^(?:[<>]=?|===|!==)$/.test(condition.operatorToken.getText()))
+    return fail(condition, 'Use a comparison before a conditional update');
+  updates.delete(condition);
+  const expr = lowering.condition(condition, scope, executable);
+  updates.set(condition, { sort: 'boolean', expr: test });
+  return [...before, { kind: 'const', name, expr, loc }, { kind: 'if', test, yes, else: no, loc }];
+}
+
 /**
  * Lower a statement with assignments that are used as values, as in `Number.isFinite(x = +x) ? x : 0`, or with calls of
  * `parts.shift()`, whose value is in a const. Each one runs before the statement, in the order of JavaScript, and its
@@ -177,5 +235,7 @@ export function withAssignments(lowering: Lowering, node: ts.Statement, scope: S
     updates.set(part, { sort, expr: { kind: 'var', name, loc: location(part) } });
   };
   visit(root);
+  if (!made.length && ts.isReturnStatement(node) && node.expression)
+    made.push(...arithmeticUpdates(lowering, node.expression, scope));
   return [...made, ...lower()];
 }

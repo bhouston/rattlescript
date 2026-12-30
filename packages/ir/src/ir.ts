@@ -56,6 +56,8 @@ export type StringMethod =
   | 'substring'
   | 'replace'
   | 'replaceAll'
+  // A global replacement callback surrounding a single capture with args[1] and args[2].
+  | 'replaceCapture'
   // args[2] is the literal index of the part that is read, or -1 for the last one.
   | 'split'
   // The number of parts.
@@ -76,8 +78,11 @@ export type StringMethod =
   // after it, which is '' without a match. Only `it.next()` of a `matchAll` has them.
   | 'match'
   | 'afterMatch'
-  // String(x) of a safe integer or bigint; args[0] is the number.
+  // String(x) of a number or bigint; args[0] is the number.
   | 'String'
+  | 'radixText'
+  | 'fromCharCode'
+  | 'decodeURIComponent'
   | 'encodeURIComponent';
 /** Whether a `math` method is `Number(x)` of a bigint or `BigInt(x)` of a number. */
 export const isConversion = (method: string) => method === 'Number' || method === 'BigInt';

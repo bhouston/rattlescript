@@ -38,6 +38,7 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `===`, `!==`, `<`, `<=`, `>`, `>=`               | Equality and code-unit order, so `"a" < "B"` is false. `==` and `!=` between two strings mean `===` and `!==`.                       |
 | `a + b`, `s += t`, `` `x${s}` ``                 | Concatenation. A number, bigint or boolean operand or template part is converted with `String(x)`.                                   |
+| `String.fromCharCode(n)`                         | One UTF-16 code unit with value `n` modulo 65536 for an integer argument.                                                            |
 | `String(x)`, `x.toString()`                      | Exact decimal for a safe integer or bigint, or `true`/`false`. See [conversion](#convert-integers-to-strings).                       |
 | `s.length`                                       | The number of UTF-16 code units. `"😀".length` is 2.                                                                                 |
 | `s[i]`                                           | The code unit at `i`. You must prove `0 <= i && i < s.length`, since JavaScript returns `undefined` otherwise.                       |
@@ -70,7 +71,7 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 - Numeric arguments must be safe integers. A helper can calculate one in a `number` parameter or result, such as a position limited to `0..s.length`. Its contract must say when it returns its argument, for example `implies(low <= x && x <= high, result === x)`, and the caller must require `Number.isSafeInteger(x)`.
 - The separator of `split` must be a string literal or a [regular expression](#replace-and-split-with-a-regular-expression). The filler of `padStart` and `padEnd` must be a string literal of one code unit. A top-level `const` with a string literal as its value counts as a literal.
 - Iterate with an index `while` loop or a [counted `for` loop](vts/loops.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
-- Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat`, `normalize` and `localeCompare`. `toString(radix)` and `x?.toString()` are rejected too.
+- Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat`, `normalize` and `localeCompare`. `x?.toString()` is rejected too.
 - Inside a quantifier or an array callback, these report `String method X is unsupported in a quantifier or an array callback`: `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `padStart`, `padEnd`, the `length` of a split, `repeat` with a count that is not a literal, and `replace`, `split` and `search` with a character class or quantifier in a regular expression.
 - Checked exports guard string parameters with `typeof x === "string"` and evaluate string preconditions at runtime.
 
@@ -345,10 +346,10 @@ The same holds for `replaceAll` with a pattern that is empty or not a string lit
 
 - without a match, the result is the string itself. An empty pattern always has a match.
 - `replace` changes only the first match, and a replacement without `$` is put there as it is.
-- `replaceAll` does not make the string shorter if the pattern is a string and the replacement is at least as long and has no `$`, or if the replacement is a function.
+- `replaceAll` does not make the string shorter if the pattern is a string and the replacement is at least as long and has no `$`, or if the replacement is a function that keeps the whole match.
 - the same call gives the same result.
 
-A replacement function, such as `(match) => open + match + close`, must have one parameter and use it, and the other parts must be string literals or variables. Other functions are rejected. A failed contract shows a solver model that may be impossible, because the text of the result is unknown.
+A replacement function such as `(match) => open + match + close` can surround the whole match with string literals or variables. A global pattern can also capture a single run between two one-character delimiters outside the run. Use the second parameter once, as in `text.replace(/&(\d+);/g, (match, digits) => '<' + digits + '>')`. For `"&123;"` this gives `"<123>"`. If no match occurs the input stays unchanged. Where matches cover only part of the string, the proof leaves the result unspecified. A failed contract shows a solver model that may be impossible, because the text of the result is unknown.
 
 ## Upper and lower case
 
@@ -384,11 +385,16 @@ export function label(n: int): string {
 
 - The result is the decimal digits with a leading `-` for negatives. `-0` prints as `"0"`, and a bigint has no `n` suffix.
 - `String(s)` of a string is `s`. A boolean converts to `"true"` or `"false"`.
-- A plain `number` may hold `0.5`, `1e21` or `NaN`, which print with fractions, exponents or letters. Converting one reports `Number to string conversion requires a safe integer` unless the checker proves `Number.isSafeInteger(n)`, for example from a precondition, or the number comes directly from `Number(s)`.
-- `toString(radix)` is unsupported. So is `toString()` on an object, or on a value that can be `null` or `undefined`: compare it with them first.
+- A plain `number` may hold `0.5`, `1e21` or `NaN`, which print with fractions, exponents or letters. `String(n)` of such a number gives nonempty text that agrees across calls on the same value. Implicit conversion and `n.toString()` report `Number to string conversion requires a safe integer` unless the checker proves `Number.isSafeInteger(n)`, for example from a precondition, or the number comes directly from `Number(s)`.
+- On a safe integer, `n.toString(2)`, `n.toString(10)` and `n.toString(16)` print exact digits in the given base. Hexadecimal letters are lowercase. The radix must be a literal. For example, `(-31).toString(16)` is `"-1f"`.
+- `toString()` on an object or on a value that can be `null` or `undefined` is unsupported. Check for null and undefined first.
 - `n.toFixed()` and `n.toFixed(digits)` produce a nonempty string, even for NaN or infinity. For constant inputs and precision the checker uses the host’s binary64 formatting, so it can prove `(1.25).toFixed(1) === "1.3"`. The text is also exact where the number and the precision each equal a constant. The constants come from the choices that a value has, as in `x.toFixed(short ? 0 : 1)`, and from comparisons with `===`, `!==`, `Object.is` or `switch` in the code and the contracts, as in `@requires x === 1.25`. The checker uses at most 8 constants for each. For other values, and inside quantifiers and array callbacks, the digits remain unspecified. The checker verifies that the precision is from 0 to 100 after truncating toward zero. An omitted precision or NaN means zero.
 - `n.toExponential(digits)` and `n.toPrecision(digits)` work in the same way. The digits must be from 0 to 100 for `toExponential` and from 1 to 100 for `toPrecision`, so NaN is out of range for `toPrecision`. You can omit them. For NaN and the infinities the text is exact, and JavaScript does not look at the digits.
 - `Number(s).toString()` and `String(Number(s))` print a number that JavaScript read from a string `s`. The text is exact for NaN, the infinities, zero and a constant `s` with at most 20 digits, and nonempty for every other number. So a contract can say that `Number(n.toPrecision(4)).toString()` is not empty.
+
+## Decode a URI component
+
+`decodeURIComponent(value)` keeps text without a percent sign unchanged. Other inputs may throw a `URIError`. A normal return has at most the input length. The verifier leaves the decoded characters unspecified when an escape occurs. Use the call in executable code outside callbacks.
 
 ## Encode a URI component
 

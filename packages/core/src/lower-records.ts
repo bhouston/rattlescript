@@ -247,8 +247,7 @@ export function optionalPath(
   if (pair && key === undefined) return fail(node, pairUses);
   if (key === undefined && checker.isArrayType(checker.getTypeAtLocation(node.expression)))
     return fail(node, innerArray);
-  if ((node.questionDotToken && !missable) || key === undefined || typeof parent.sort === 'string')
-    return fail(node, 'Read record fields by name, as in p.x');
+  if (key === undefined || typeof parent.sort === 'string') return fail(node, 'Read record fields by name, as in p.x');
   const field = parent.sort.find((f) => f.name === key);
   // An array of scalars has a name like any other. See `Lowering.irName`.
   if (field?.array && !(stored && (field.when ?? field.nil ?? whenOf(parent)))) {
@@ -1163,6 +1162,11 @@ export function objectKeys(lowering: Lowering, node: ts.Expression, scope: Scope
   const object = node.arguments.length === 1 && !ts.isOptionalChain(node) && node.arguments[0];
   const keys = (checks: Expr[]) => ({ sort: 'string[]' as const, expr: { kind: 'keys', checks, loc } satisfies Expr });
   const sort = object && ts.isIdentifier(object) ? scope.get(lowering.irName(object)) : undefined;
+  if (isArray(sort) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'keys')
+    fail(
+      node,
+      'Object.keys on an array needs every index to be an enumerable own property and no extra enumerable string keys. The array type alone does not guarantee this. Use length to count elements',
+    );
   // Every value but null and undefined has an array of keys.
   if (
     ts.isPropertyAccessExpression(node.expression) &&

@@ -26,6 +26,7 @@ type Branch = { start: boolean; end: boolean; items: Regex[] };
 interface Pattern {
   branches: Branch[];
   multiline: boolean;
+  delimitedCapture: boolean;
   lazy: boolean;
   membership?: Regex;
   match?: Match;
@@ -132,7 +133,9 @@ function lower(literal: string): Pattern {
     const end = elements.at(-1)?.raw === '$';
     return { start, end, items: elements.slice(start ? 1 : 0, end ? -1 : undefined).map(atom) };
   });
-  return { branches, multiline: flags.includes('m'), lazy };
+  const parts = pattern.alternatives[0]!.elements;
+  const delimitedCapture = parts.length === 3 && parts[1]?.type === 'CapturingGroup';
+  return { branches, multiline: flags.includes('m'), lazy, delimitedCapture };
 }
 
 // Lowering and execution share only context-free data. Bound retained source length even in a long-lived editor.
@@ -169,6 +172,22 @@ export function parseRegex(literal: string): Regex {
       ],
     })),
   ));
+}
+
+/** A single capture between two one-unit delimiters, with no delimiter in the capture.
+ * If the entire input has this form, there is exactly one match, and the capture is the interior.
+ */
+export function capturePattern(literal: string): Regex | undefined {
+  const { branches, delimitedCapture } = parsed(literal);
+  if (!delimitedCapture || branches.length !== 1) return;
+  const { items } = branches[0]!;
+  const [left, group, right] = items;
+  if (left?.kind !== 'units' || right?.kind !== 'units' || group?.kind !== 'seq' || group.items.length !== 1) return;
+  const [item] = group.items;
+  const unit = item?.kind === 'repeat' ? item.body : item;
+  if (unit?.kind !== 'units' || !unit.units.isDisjointWith(left.units) || !unit.units.isDisjointWith(right.units))
+    return;
+  return { kind: 'seq', items };
 }
 
 /** From `min` to `max` code units of one set. */
