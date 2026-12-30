@@ -443,6 +443,14 @@ function ownFields(method: ts.Node): ts.PropertyAccessExpression[] {
 
 const isLength = (node: ts.Node) => ts.isPropertyAccessExpression(node) && node.name.text === 'length';
 
+/** `xs.push(x)` as a statement. */
+const isPushed = (node: ts.Node) =>
+  ts.isPropertyAccessExpression(node) &&
+  node.name.text === 'push' &&
+  ts.isCallExpression(node.parent) &&
+  node.parent.expression === node &&
+  ts.isExpressionStatement(node.parent.parent);
+
 /** The first value of a local. Undefined if two locals have the name. */
 function firstValue(body: ts.Node, name: string): ts.Expression | undefined {
   const declared: ts.VariableDeclaration[] = [];
@@ -1319,7 +1327,8 @@ function lowerWith(
     const declaredSequences = sequencePaths(declaration.body!, checker, storedIn(type)).arrays;
     for (const key of new Set(uses.map(({ name }) => name.text))) {
       const nodes = uses.filter(({ name }) => name.text === key);
-      if (declaredSequences.has('this.' + key) || nodes.every(({ parent }) => isLength(parent))) continue;
+      if (declaredSequences.has('this.' + key) || nodes.every(({ parent }) => isLength(parent) || isPushed(parent)))
+        continue;
       const array = storedArray(declaration.parent as ts.ClassDeclaration, key, checker, policy, file);
       if (array) {
         records.push(array);
@@ -2260,12 +2269,73 @@ function lowerWith(
       scope: Scope,
     ): Stmt[] | undefined {
       const target = lowering.expression(array, scope, {});
-      if (!target.object?.sequence) return;
+      const { object } = target;
+      const pushed = name === 'push' && inField(target) && !args.some(ts.isSpreadElement);
+      if (!object?.sequence && !pushed) return;
       if (name !== 'length' && moduleWrites(file).properties.has(name))
         fail(array, 'The array method ' + name + ' may be replaced in this file');
       resizes = array;
-      accesses.push({ root: target.object.path, key: 'length', kind: 'write', array: { field: target.object.field } });
+      accesses.push({ root: object!.path, key: 'length', kind: 'write', array: { field: object!.field } });
+      if (!object!.sequence) return push(lowering, array, target, args, scope);
       return sequenceEffect(lowering, array.parent as ts.Expression, target, name, args, scope, slot(array));
+    }
+
+    /** Whether a value is the array of a field, by the declaration of the field or by what the class stores in it. */
+    const inField = ({ object }: Typed) =>
+      !!object?.field?.owner && !object.view && !object.map && methods.arrayField(object.field.owner, object.field.key);
+
+    /** Add elements to an array in a field. The model has only its new length, so no element is read in such a method. */
+    function push(
+      lowering: Lowering,
+      node: ts.Expression,
+      target: Typed,
+      args: readonly ts.Expression[],
+      scope: Scope,
+    ): Stmt[] {
+      const loc = location(node);
+      const { owner, key } = target.object!.field!;
+      const { elements } = target.object!;
+      methods.checkContainer(owner, key!, 'Array');
+      const annotation = methods.fieldTypeNode(owner!, key!);
+      const scalar = annotation && storedScalars(annotation, plainSort);
+      const cls = elements && realClass(elements, file) ? elements : undefined;
+      const keep = (expr: Expr, at: ts.Node): Stmt => ({
+        kind: 'const',
+        name: '#pushed' + temporaries++,
+        expr,
+        loc: location(at),
+      });
+      // TypeScript has checked the type of the element. A literal is no object that the method can read later.
+      const evaluated = (arg: ts.Expression): Stmt[] => {
+        if (scalar) return [keep(lowering.expected(arg, scope, {}, elementSort(scalar)), arg)];
+        if (cls) return [keep(assigned(lowering.expression(arg, scope, {}), { sort: 'object', type: cls }, arg), arg)];
+        if (!ts.isObjectLiteralExpression(arg)) return [keep(lowering.expression(arg, scope, {}).expr, arg)];
+        return arg.properties.flatMap((p) =>
+          ts.isPropertyAssignment(p) && !ts.isComputedPropertyName(p.name)
+            ? evaluated(p.initializer)
+            : ts.isShorthandPropertyAssignment(p)
+              ? evaluated(p.name)
+              : fail(p, 'Expected a field with a name and a value'),
+        );
+      };
+      // JavaScript reads the field first, and the length after the arguments.
+      const name = '#array' + temporaries++;
+      const array: Expr = { kind: 'var', name, loc };
+      const read: Expr = { kind: 'field', object: array, field: field('length', lengthField, node), loc };
+      const count: Expr = { kind: 'literal', value: args.length, loc };
+      const longer: Expr = { kind: 'binary', op: '+', left: read, right: count, loc };
+      const limit: Expr = { kind: 'literal', value: 0xffffffff, loc };
+      return [
+        { kind: 'const', name, expr: target.expr, loc },
+        ...args.flatMap(evaluated),
+        {
+          kind: 'assert',
+          expr: { kind: 'binary', op: '<=', left: longer, right: limit, loc },
+          refinement: 'uint32',
+          loc,
+        },
+        { kind: 'write', object: array, field: 'length', value: longer, loc },
+      ];
     }
 
     /**
@@ -2853,7 +2923,13 @@ function lowerWith(
       const cls = direct
         ? methods.forwardedConstructor(direct)
         : owner || (receiver ? receiver.object?.type : { file, name });
-      if (!cls) return fail(node, 'Expected an object with a known class');
+      if (!cls)
+        return fail(
+          node,
+          receiver && inField(receiver)
+            ? `Unsupported use of ${name} on an array in a field. A method can use push(...) as a statement there`
+            : 'Expected an object with a known class',
+        );
       const target =
         setter ??
         (owner && ts.isPropertyAccessExpression(callee)
