@@ -10,7 +10,7 @@ const [name, directory] = process.argv.slice(2);
 const here = import.meta.dirname;
 const projects = JSON.parse(readFileSync(join(here, 'projects.json'), 'utf8'));
 if (!Object.hasOwn(projects, name) || !directory) throw new Error('Expected a study name and a disposable checkout');
-const { manager, setup, args, added, strip } = projects[name];
+const { manager, setup, args, moreArgs = [], added, strip } = projects[name];
 const cli = resolve(here, '../../packages/cli/dist/cli.js');
 const cwd = realpathSync(directory);
 
@@ -59,7 +59,14 @@ if (projects[name].upstreamProofs) {
   const contracted = report.summaries.filter((s) => s.postconditions > s.trivialPostconditions);
   deepStrictEqual(contracted.map((s) => s.name).toSorted(), projects[name].upstreamProofs.toSorted());
 } else if (projects[name].proofs) {
-  checkInventory(cwd, projects[name], verify('fork'));
+  // Files that cannot share one check have a command of their own.
+  const reports = [args, ...moreArgs].map((params, i) => verify('fork' + (i || ''), params));
+  const all = (key) => reports.flatMap((report) => report[key]);
+  checkInventory(cwd, projects[name], {
+    verified: all('verified'),
+    diagnostics: all('diagnostics'),
+    summaries: all('summaries'),
+  });
   // These supplementary checks omit the return statement. Keep their
   // results separate from the count of directly verified functions.
   if (name === 'gl-matrix') {
@@ -97,7 +104,9 @@ if (projects[name].upstreamProofs) {
   }
 }
 
-const { strength } = verify('strength', ['--review', ...args]);
+const strength = [args, ...moreArgs].flatMap(
+  (params, i) => verify('strength' + (i || ''), ['--review', ...params]).strength,
+);
 const counts = Object.groupBy(strength, ({ status }) => status);
 const restated = strength.filter((item) => item.status === 'exact' && item.restated).length;
 console.log(
