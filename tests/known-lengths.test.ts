@@ -1,8 +1,9 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, expect, test } from 'vitest';
+import { afterAll, expect, test, vi } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
+import { contexts } from '../packages/ir/src/engine.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'verifyscript-known-lengths-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
@@ -163,4 +164,32 @@ test.each([
   expect((await verify([file])).verified).toEqual(['scaled']);
   writeFileSync(file, scaled(requires, fewer));
   expect((await verify([file])).verified).toEqual([]);
+});
+
+// A term that no formula uses changes the order in which Z3 searches, and can lose another proof.
+test('a free code unit is made only for a function that multiplies two unknown values', async () => {
+  const file = join(directory, 'unit-terms.ts');
+  const names: unknown[] = [];
+  const create = contexts.create.bind(contexts);
+  using _create = vi.spyOn(contexts, 'create').mockImplementation(async () => {
+    const ctx = await create();
+    const declare = ctx.Function.declare.bind(ctx.Function);
+    vi.spyOn(ctx.Function, 'declare').mockImplementation((name, ...sorts) => {
+      names.push(name);
+      return declare(name, ...sorts);
+    });
+    return ctx;
+  });
+  const units = async (source: string) => {
+    names.length = 0;
+    writeFileSync(file, source);
+    const { verified } = await verify([file]);
+    return [verified, names.includes('#unit')];
+  };
+  const digits = '/^[0-9]+$/.test(str)';
+  expect(await units(scaled(digits, 57))).toEqual([['scaled'], true]);
+  expect(await units(scaled(digits, 57).replace('return i *', 'return 1 *').replace('57 * i', '57'))).toEqual([
+    ['scaled'],
+    false,
+  ]);
 });

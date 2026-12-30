@@ -4632,6 +4632,52 @@ class Sub extends Owner { z: number = 1; }`,
   ['a variable of type any', 't: Tree = { v: 1, b: { a: 1 } }; set(): void { const o: any = M; this.t.b = o; }'],
   ['a prototype', 't: Tree = { v: 1, b: Object.create(M) };'],
   ['Object.create', 't: Tree = { v: 1, b: Object.create(null, { a: { get() { return Math.random(); } } }) };'],
+  [
+    'a literal in __proto__',
+    't: { b: { a: number; c: number } } = { b: { __proto__: M, c: 1 } as unknown as { a: number; c: number } };',
+  ],
+  ['Object.setPrototypeOf', 't: { b: { a: number; c: number } } = { b: Object.setPrototypeOf({ c: 1 }, M) };'],
+  [
+    'a constant that Object.assign extends',
+    't: { b: { a: number; c: number } } = { b: Object.assign(more, { c: 1 }) };',
+    'const more = M;',
+  ],
+  [
+    'a constant that a function extends',
+    't: { b: { a: number; c: number } } = { b: merge(more, { c: 1 }) };',
+    'const more = M; function merge<X extends object, Y>(x: X, y: Y): X & Y { return Object.assign(x, y); }',
+  ],
+  [
+    'a cast of a constant',
+    't: { b: { a: number; c: number } } = { b: more as unknown as { a: number; c: number } };',
+    'const more = M;',
+  ],
+  [
+    'a getter of another type in a variable of type any',
+    't: Tree = { v: 1, b: other };',
+    "const other: any = { get a() { return 'x'; } };",
+  ],
+  [
+    'a getter of another type in a result of type any',
+    't: Tree = { v: 1, b: make() };',
+    "function make(): any { return { get a() { return 'x'; } }; }",
+  ],
+  ['a cast of a larger literal', "t: Tree = { v: 1, b: { get a() { return 'x'; } } } as unknown as Tree;"],
+  [
+    'Object.defineProperty with a constant key',
+    't: Tree = { v: 1, b: Object.defineProperty({ a: 1 }, key, { get: () => Math.random() }) };',
+    "const key = 'a';",
+  ],
+  [
+    'Object.create with constant descriptors',
+    't: Tree = { v: 1, b: Object.create(null, members) };',
+    'const members = { a: { get: () => Math.random() } };',
+  ],
+  [
+    'Object.defineProperties with constant descriptors',
+    't: Tree = { v: 1, b: Object.defineProperties({ a: 1 }, members) };',
+    'const members = { a: { get: () => Math.random() } };',
+  ],
   ['a spread', 't: Tree = { v: 1, ...{ b: G } };'],
   ['a default', 't: Tree = { v: 1, b: { a: 1 } }; set(b: B = G): void { this.t.b = b; }'],
   ['a computed name', 't: Tree = { v: 1, b: { a: 1, get [name]() { return Math.random(); } } };'],
@@ -4713,6 +4759,15 @@ test.each([
     'export function lazy<X>(f: () => X) { return { a: 1, get q() { return f(); } }; }',
   ],
   [
+    'a getter of another type behind a cast to another type',
+    "export const x = { get a() { return 'x'; } } as unknown as { a: string; c: number };",
+  ],
+  ['a getter of another type in a larger literal', "export const x = { b: { get a() { return 'x'; } } };"],
+  [
+    'constant descriptors for another member',
+    'const members = { q: { get: () => 1 } }; export const x = Object.create(null, members);',
+  ],
+  [
     'a value with one more member',
     "const x = { a: 1, unit: 'px' }; export function g(c: C): void { c.t = { v: 1, b: x }; }",
   ],
@@ -4776,6 +4831,8 @@ test.each(
       ['Object.defineProperty', "Object.defineProperty({ a: 1 }, 'a', { get: () => Math.random() })"],
       ['Object.defineProperties', 'Object.defineProperties({ a: 1 }, { a: { get: () => Math.random() } })'],
       ['Object.create', 'Object.create(null, { a: { get: () => Math.random() } })'],
+      ['a constant key', 'Object.defineProperty({ a: 1 }, key, { get: () => Math.random() })', "const key = 'a';"],
+      ['constant descriptors', 'Object.create(null, members)', 'const members = { a: { get: () => Math.random() } };'],
       [
         'Reflect.defineProperty',
         'w',

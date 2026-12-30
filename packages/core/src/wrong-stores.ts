@@ -31,6 +31,7 @@ import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './
 import { bindingOf, namesOf } from './scopes.js';
 import { testedCast } from './tested-casts.js';
 import { element, hiddenIn, lostMember, typeErrors, unsetField, unsetNames, wrongCopy } from './undone-checks.js';
+import { visitAll } from './untrusted.js';
 import type { Location } from '@verifyscript/ir';
 
 /**
@@ -199,6 +200,11 @@ function addedValues({ parent }: ts.Node) {
   return parent.parent.arguments.slice(text === 'splice' ? 2 : 0, text === 'fill' ? 1 : undefined);
 }
 
+/** An expression with the parentheses and the casts around it. */
+function outermost(node: ts.Expression): ts.Expression {
+  return wrapper(node.parent) ? outermost(node.parent) : node;
+}
+
 const wordsOf = (node: ts.Node) => node.getFullText().match(/[\w$]+/g) ?? [];
 
 /**
@@ -354,6 +360,7 @@ export function wrongStores(
     const variable = ts.isIdentifier(value) && bindingOf(value)?.parent;
     if (variable && ts.isVariableDeclaration(variable) && variable.initializer) return among(variable.initializer);
   };
+  const isParameter = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.TypeParameter);
   const isAny = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Any);
   const partsOf = (type: ts.Type) => (type.isUnion() ? type.types : [type]);
   /** The type of a member of an object, or of any element without a key. */
@@ -605,6 +612,57 @@ export function wrongStores(
     dictionaries.set(field, !replaced);
     return !replaced;
   };
+  /** Each place that can read a member, by its name, or by '' for a key known only at run time. */
+  let reads: Map<string, ts.Expression[]> | undefined;
+  const readsOf = (name: string) => {
+    if (!reads) {
+      reads = new Map();
+      const add = (key = '', node: ts.Expression) => {
+        const list = reads!.get(key);
+        if (list) list.push(node);
+        else reads!.set(key, [node]);
+      };
+      const visit = (node: ts.Node): void => {
+        if (ts.isPropertyAccessExpression(node)) add(node.name.text, node);
+        else if (ts.isElementAccessExpression(node)) add(literalKey(node.argumentExpression), node);
+        else if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent))
+          add(node.propertyName ? memberKey(node.propertyName) : node.name.getText(), node.name as ts.Expression);
+        // Also the pattern of an assignment, as in `({ parts: x } = p)`.
+        else if (ts.isPropertyAssignment(node)) add(memberKey(node.name), node.initializer);
+        else if (ts.isShorthandPropertyAssignment(node)) add(node.name.text, node.name);
+        ts.forEachChild(node, visit);
+      };
+      for (const source of [...files, ...apart]) visit(source);
+    }
+    const computed = (reads.get('') ?? []).filter(
+      (node) =>
+        !ts.isElementAccessExpression(node) ||
+        checker.getPropertyOfType(checker.getApparentType(checker.getTypeAtLocation(node.expression)), name),
+    );
+    return [...(reads.get(name) ?? []), ...computed];
+  };
+  /** Whether code of the run reads the dictionary in a field, or a field with the same name, as an object that `fits`. */
+  const readsAs = (dictionary: ts.Expression, fits: (node: ts.Expression) => boolean) =>
+    readsOf((unwrap(dictionary) as ts.PropertyAccessExpression).name.text).some((read) => {
+      let node = read;
+      let generic = false;
+      for (;;) {
+        if (fits(node)) {
+          if (!isParameter(node)) return true;
+          generic = true;
+        }
+        if (!wrapper(node.parent)) break;
+        node = node.parent as ts.Expression;
+      }
+      // Other code can use a value of the type `T` as any object. A read or a change of one of its members cannot.
+      const { parent } = node;
+      const member = isAccess(parent) && parent.expression === node;
+      const replaced =
+        ts.isBinaryExpression(parent) &&
+        parent.left === node &&
+        parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+      return generic && !member && !replaced;
+    });
   const isApart = new Set(apart);
   const at = (node: ts.Node) => {
     const place = placeOf(node.getSourceFile(), node.getStart());
@@ -642,6 +700,53 @@ export function wrongStores(
       return checker.getTypeArguments(type as ts.TypeReference).flatMap((one) => literals(one, seen));
     return literal ? [type] : [];
   };
+  /** Whether the object of a literal becomes a part of another one behind a cast, or a value of type `any`. */
+  const hidden = (literal: ts.Expression) => {
+    let node = literal;
+    let inside = false;
+    for (;;) {
+      if ((checker.getContextualType(node)?.flags ?? 0) & ts.TypeFlags.Any) return true;
+      const { parent } = node;
+      if (ts.isPropertyAssignment(parent) || ts.isArrayLiteralExpression(parent)) {
+        inside = true;
+        node = ts.isPropertyAssignment(parent) ? parent.parent : parent;
+      } else if (wrapper(parent) || ts.isConditionalExpression(parent)) {
+        if (inside && ts.isAssertionExpression(parent) && !ts.isConstTypeReference(parent.type)) return true;
+        node = parent;
+      } else return false;
+    }
+  };
+  let others: Map<ts.Node, (ts.Expression | undefined)[]> | undefined;
+  /**
+   * The calls and casts that give the object of a literal another type, as in `merge(lit, more)` and
+   * `lit as unknown as B`, and undefined if it can get any other members, as the prototype of an object.
+   */
+  const othersOf = (literal: ts.Node) => {
+    if (others) return others.get(literal) ?? [];
+    const found = new Map<ts.Node, (ts.Expression | undefined)[]>();
+    others = found;
+    const add = (type: ts.Type, other?: ts.Expression): void => {
+      if (type.isUnionOrIntersection()) return type.types.forEach((part) => add(part, other));
+      for (const made of type.symbol?.declarations ?? [])
+        if (ts.isObjectLiteralExpression(made)) found.set(made, [...(found.get(made) ?? []), other]);
+    };
+    const visit = (node: ts.Node) => {
+      if (wrapper(node)) add(checker.getTypeAtLocation(node.expression), outermost(node));
+      else if (ts.isPropertyAssignment(node) && memberKey(node.name) === '__proto__')
+        add(checker.getTypeAtLocation(node.initializer));
+      else if (ts.isCallExpression(node)) {
+        const type = checker.getTypeAtLocation(node);
+        add(type, node);
+        const name = reflected(node);
+        // With many arguments, the result of `Object.assign` has the type `any`.
+        const extended = name === 'create' || (name === 'assign' && type.flags & ts.TypeFlags.Any);
+        const given = node.arguments[name === 'setPrototypeOf' ? 1 : 0];
+        if (given && (extended || name === 'setPrototypeOf')) add(checker.getTypeAtLocation(given));
+      }
+    };
+    for (const source of [...files, ...apart]) visitAll(source, visit);
+    return found.get(literal) ?? [];
+  };
   /** An accessor of an object that can have a type which declares the member as data, from a literal or a definition. */
   const accessorIn = (key: string, fits: (object: FieldChange['object']) => boolean) => {
     // Callers of a generic function see its object with other types than the code there. A function can also get its type
@@ -652,25 +757,26 @@ export function wrongStores(
         : ts.isFunctionLike(node) &&
           !!checker.getTypeAtLocation(node) &&
           !!checker.getSignatureFromDeclaration(node)?.typeParameters;
+    const stands = (object?: ts.Expression) =>
+      !object || fits(object) || !!(checker.getTypeAtLocation(object).flags & ts.TypeFlags.Any);
     const mayStand = (object: ts.Expression) => {
       if (ts.findAncestor(object, generic)) return true;
       // The type `this` of a class is a type parameter too, as in `{ get a() { ... }, owner: this }`.
       const members = checker.getPropertiesOfType(checker.getTypeAtLocation(object));
       if (members.some((member) => checker.getTypeOfSymbol(member).flags & ts.TypeFlags.TypeParameter)) return true;
-      // A cast such as `{ get a() { ... } } as unknown as B` gives the object another type.
-      let outer = object;
-      while (wrapper(outer.parent)) outer = outer.parent;
-      return fits(object) || fits(outer) || !!(checker.getTypeAtLocation(outer).flags & ts.TypeFlags.Any);
+      return (
+        fits(object) ||
+        // A cast such as `{ get a() { ... } } as unknown as B` gives the object another type.
+        stands(outermost(object)) ||
+        (ts.isObjectLiteralExpression(object) && (hidden(object) || othersOf(object).some(stands)))
+      );
     };
     const sources = [...files, ...apart];
     const found = sources.flatMap(accessorsOfObjects).find(({ name, object }) => {
       const type = ts.isComputedPropertyName(name) && checker.getTypeAtLocation(name.expression);
       const known = !type || type.isStringLiteral() || type.flags & ts.TypeFlags.ESSymbolLike;
       if (known && key !== (type && type.isStringLiteral() ? type.value : memberKey(name))) return false;
-      // `Object.assign` adds members to its first argument and gives it back.
-      const call = object.parent;
-      const extended = ts.isCallExpression(call) && reflected(call) === 'assign' && call.arguments[0] === object;
-      return mayStand(extended ? call : object);
+      return mayStand(object);
     });
     return found?.name ?? sources.flatMap((file) => namedWrites(file).accessors.get(key) ?? []).find(mayStand);
   };
@@ -719,7 +825,7 @@ export function wrongStores(
     all ??= [...files, ...apart].map((source) => ({ source, stores: fieldChanges(source) }));
     extending ??= [...files, ...apart].flatMap(derivedClasses);
     const subclasses = cls ? extending.filter((sub) => sub !== cls && mayDerive(sub, cls, checker)) : [];
-    const isParameter = (object: ts.Node) => !!(checker.getTypeAtLocation(object).flags & ts.TypeFlags.TypeParameter);
+    const fits = (object: ts.Expression) => (cls ? mayHold(object, cls, subclasses, checker) : shape!.fits(object));
     /** Whether the object has a type parameter such as `T` as its type, without a constraint. */
     const isUnknown = (object: FieldChange['object']) => {
       const from = ts.isClassLike(object) ? object : unwrap(object);
@@ -749,9 +855,11 @@ export function wrongStores(
         if (!dynamic && !changes(store, key, checker)) continue;
         // Such a store can be to any field of any object, so it says too little about a copy.
         if (store.key === undefined && path) continue;
-        // `Object.create(null) as T` has no members, so it is never an object with a required one.
+        // `Object.create(null) as T` has no members, so it counts as an object with a required one only if code reads it
+        // as such an object.
         const required = !!cls || (!!property && !(property.flags & ts.SymbolFlags.Optional));
-        if (dynamic && required && (cls || isUnknown(store.object)) && freshDictionary(store.object)) continue;
+        const fresh = dynamic && required && (!!cls || isUnknown(store.object)) && freshDictionary(store.object);
+        if (fresh && !readsAs(store.object as ts.Expression, fits)) continue;
         if (!mayBe(store.object, dynamic)) {
           // A caller can pass a wider interface on to another one that no longer fits the class.
           if (!target || !cls || !widerStore(store, key, target)) continue;
