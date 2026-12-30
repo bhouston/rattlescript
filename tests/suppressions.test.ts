@@ -510,3 +510,111 @@ test('a function that uses a value of a class with such a member is not checked'
   expect(read.problems).toContain('a.ts:3 f');
   expect((await check({ 'a.ts': loader(start) + f('return 1;') })).verified).toEqual(['Loader.stop', 'f']);
 });
+
+// `L.bad` makes a claim about a value that `start` can replace with the result of `build`.
+const bad = (claim: string) => `/** @ensures result === true */\nbad(): boolean { return ${claim}; }`;
+const badField = bad("typeof this.n !== 'string'");
+const badBox = bad("typeof this.b.v !== 'string'");
+const badItems = bad("this.b.every((x) => typeof x === 'number')");
+const box = 'export class Box { v: number = 0; }\n';
+const twoBoxes = `${box}export class L {
+a: Box; b: Box;
+constructor() { const s = new Box(); this.a = s; this.b = s; }
+`;
+const twoArrays = `export class L {
+a: number[]; b: number[];
+constructor() { const s: number[] = []; this.a = s; this.b = s; }
+`;
+const poison = 'function poison(l: { n: number }): void { l.n = build(); }\n';
+const start2 = (code: string, params = 'l: L') => `export function start(${params}): void { ${code} }`;
+const loaderClass = `export class Loader { n = 0; start(): void { this.n = build(); }
+/** @ensures true */
+stop(): void {} }
+`;
+test.each([
+  ['an object in two fields', `${twoBoxes}start(): void { this.a.v = build(); }\n${badBox}\n}`],
+  [
+    'one parameter in two fields',
+    `export interface Box { v: number }\nexport class L { a: Box; b: Box;
+constructor(s: Box) { this.a = s; this.b = s; }\nstart(): void { this.a.v = build(); }\n${badBox}\n}`,
+  ],
+  ['an array in two fields', `${twoArrays}start(): void { this.a.push(build()); }\n${badItems}\n}`],
+  [
+    'an array parameter',
+    `export class L { b: number[] = [];\nstart(xs: number[]): void { xs.push(build()); }\n${badItems}\n}`,
+  ],
+  [
+    'an array in a constant',
+    `const shared: number[] = [];\nexport class L { b: number[] = shared;
+start(): void { shared.push(build()); }\n${badItems}\n}`,
+  ],
+  [
+    'an object parameter',
+    `${box}export class L { b = new Box();\nstart(b: Box): void { b.v = build(); }\n${badBox}\n}`,
+  ],
+  [
+    'an object that it passes on',
+    `${poison}export class L { n: number = 0;\nstart(o: L): void { poison(o); }\n${badField}\n}`,
+  ],
+  ['a parameter of a function', `export class L { n: number = 0;\n${badField}\n}\n${start2('l.n = build();')}`],
+  ['a pattern in a function', `export class L { n: number = 0;\n${badField}\n}\n${start2('[l.n] = [build()];')}`],
+  ['a function and an object in two fields', `${twoBoxes}${badBox}\n}\n${start2('l.a.v = build();')}`],
+  ['a function and an array in two fields', `${twoArrays}${badItems}\n}\n${start2('l.a.push(build());')}`],
+  [
+    'a function that gets the array of a field',
+    `export class L { b: number[] = [];\n${badItems}\n}\n${start2('xs.push(build());', 'xs: number[]')}
+export function go(l: L): void { start(l.b); }`,
+  ],
+  [
+    'a function and an array in a constant',
+    `const shared: number[] = [];\nexport class L { b: number[] = shared;\n${badItems}\n}\n${start2('shared.push(build());', '')}`,
+  ],
+  [
+    'a function and an array in a static field',
+    `class All { static items: number[] = []; }\nexport class L { b: number[] = All.items;\n${badItems}\n}
+${start2('All.items.push(build());', '')}`,
+  ],
+  [
+    'a function that a callback reaches',
+    `export class L { n: number = 0;\n${badField}\n}\nconst only = new L();
+function run(f: (o: { n: number }) => void): void { f(only); }\n${start2('run((o) => { o.n = build(); });', '')}`,
+  ],
+  [
+    'another class',
+    `export class L { n: number = 0;\n${badField}\n}\nclass M { start(l: L): void { l.n = build(); } }`,
+  ],
+  [
+    'a derived class',
+    `export class L { n: number = 0;\n${badField}\n}\nclass D extends L { start(): void { this.n = build(); } }`,
+  ],
+  [
+    'an object of another class with a wrong field',
+    `${loaderClass}export class L { n: number = 0;\n${badField}\n}
+function copy(from: { n: number }, to: L): void { to.n = from.n; }\n${start2('copy(from, l);', 'from: Loader, l: L')}`,
+  ],
+  [
+    'a name that is not ASCII',
+    `export class L { größe: number = 0; ready = false;\nstart(): void { this.größe = build(); }
+/** @ensures typeof this.größe === 'number' */\nstop(): void { this.ready = false; }\n}`,
+  ],
+  [
+    'a name with an escape',
+    `export class L { \\u0061: number = 0; ready = false;\nstart(): void { this.a = build(); }
+/** @ensures typeof this.\\u0061 === 'number' */\nstop(): void { this.ready = false; }\n}`,
+  ],
+])('no method of a class is checked if a hidden error can reach its fields through %s', async (_, code) => {
+  const { verified, problems } = await check({
+    'a.ts': `function build(): number {\n  // @ts-ignore\n  return BUILD_NUMBER;\n}\n${code}\n`,
+  });
+  expect(verified.filter((name) => name.startsWith('L.'))).toEqual([]);
+  expect(problems).toContain('a.ts:2 L');
+});
+
+test('a class is checked beside code that cannot give its objects a wrong value', async () => {
+  const vec = 'export class Vec { x = 1;\n/** @ensures this.x === 0 */\nclear(): void { this.x = 0; } }\n';
+  const read = 'export function log(v: Vec): string { return build() + v.x; }\n';
+  const other = 'export function unrelated(xs: string[]): void { xs.push(build()); }\n';
+  const use = 'export function main(l: Loader, v: Vec): void { l.start(); l.stop(); v.clear(); }\n';
+  const { verified } = await check({ 'a.ts': loader(start) + vec + read + other + use });
+  expect(verified).toEqual(['Loader.stop', 'Vec.clear']);
+});

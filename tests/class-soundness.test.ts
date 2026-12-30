@@ -2850,7 +2850,8 @@ Q = class {
   }
 };
 R = Q;`,
-    message: 'Q is assigned or declared again in this file, so its declaration may not run',
+    message:
+      'TypeScript diagnostic suppressions are unsupported in code that Q uses. Fix the error and remove this comment',
   },
   {
     name: 'ts derived field',

@@ -228,7 +228,15 @@ export class Loader {
 }
 ```
 
-This holds for a TypeScript class without a base class, type parameters, decorators and tags on the class such as `@invariant`. VerifyScript follows the names of the members. The class is rejected if code that uses the hidden error, or a checked method, can reach members without their names, as in `this[key]`, `Object.assign(this, options)` and `register(this)`. It is also rejected if the comment is in the class itself.
+This holds for a TypeScript class without a base class, type parameters, decorators and tags on the class such as `@invariant`. VerifyScript follows the names of the members and the objects that code can reach. It rejects the whole class in these cases:
+
+- Code that uses the hidden error stores something outside its own variables, or passes an argument to a call, and can reach an object of the class. It can reach one if it names the class, or a function, type or constant that leads to the class. It can also reach one if both use the same variable or static field. The code can be in a method of the class, in another class or in a function.
+- That code, or a checked method, can reach members without their names, as in `this[key]`, `Object.assign(this, options)` and `register(this)`.
+- The comment is in the class itself.
+
+A store in a field of `this` with a number, a string or a boolean, as in `start`, does not reject the class. An argument of `console`, `Math`, `Number`, `String` or `Boolean` does not either. A function that takes a `Loader` and stores the result of `build` in its `name` does.
+
+To keep the proofs of a class, give `build` a correct result type, for example with a check of the value, and remove the comment.
 
 **What else a comment stops**
 
