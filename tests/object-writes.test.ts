@@ -423,6 +423,76 @@ export function same(x: bigint): bigint
   expect(await verify([save(own, 'vts')])).toEqual({ verified: ['old', 'same'], diagnostics: [] });
 });
 
+// A Map or a Set of scalars is no object that such a function can change (#1864).
+// A Map can have the value NaN, which is not equal to itself.
+const store = `/** @ensures Object.is(out.total, counts.get(name) ?? 0) */
+export function store(out: { total: number }, counts: ReadonlyMap<string, number>, name: string): void {
+  out.total = counts.get(name) ?? 0;
+}
+`;
+test('reads a Map and a Set beside an object that changes', async () => {
+  const source = `${store}/** @ensures Object.is(out.total, counts.get('a') ?? 0) */
+export function outer(out: { total: number }, counts: ReadonlyMap<string, number>): void { store(out, counts, 'a'); }
+/** @ensures out.found === names.has(name) */
+export function find(out: { found: boolean }, names: ReadonlySet<string>, name: string): void {
+  out.found = names.has(name);
+}`;
+  expect(await verify([save(source)])).toEqual({ verified: ['store', 'outer', 'find'], diagnostics: [] });
+  const out = { total: 0, found: false };
+  const { outer, find } = await load(source);
+  outer(out, new Map([['a', 4]]));
+  find(out, new Set(['b']), 'b');
+  expect(out).toEqual({ total: 4, found: true });
+  const js = `/** @param {{ total: number }} out
+ * @param {ReadonlyMap<string, bigint>} counts
+ * @returns {void}
+ * @ensures out.total === (counts.has('a') ? 1 : 2) */
+export function pick(out, counts) { out.total = counts.has('a') ? 1 : 2; }`;
+  expect(await verify([save(js, 'js')], { isolated: true })).toEqual({ verified: ['pick'], diagnostics: [] });
+});
+test.each([
+  [
+    '/** @ensures out.total === (counts.get("a") ?? 0) */',
+    'out: { total: number }, counts: ReadonlyMap<string, number>',
+    "out.total = counts.get('a') ?? 0;",
+    'Postcondition failed',
+  ],
+  [
+    '/** @ensures Object.is(out.total, 0) */',
+    'out: { total: number }, counts: ReadonlyMap<string, number>',
+    "out.total = counts.get('a') ?? 0;",
+    'Postcondition failed',
+  ],
+  [
+    "/** @ensures Object.is(out.total, counts.get('a') ?? 0) */",
+    'out: { total: number }, counts: ReadonlyMap<string, number>, more: ReadonlyMap<string, number>',
+    "store(out, more, 'a');",
+    'Postcondition failed',
+  ],
+  // The object in the Map can be the one that changes.
+  [
+    '/** @ensures true */',
+    'out: { total: number }, m: ReadonlyMap<string, { total: number }>',
+    'out.total = 1;',
+    'a ReadonlyMap or',
+  ],
+  ['/** @ensures true */', 'out: { total: number }, m: Map<string, number>', 'out.total = 1;', 'a ReadonlyMap or'],
+])('proves no more with a Map beside an object that changes: %s (%s)', async (contract, params, body, message) => {
+  const report = await verify([save(`${store}${contract}\nexport function f(${params}): void { ${body} }`)]);
+  expect(report.verified).toEqual(['store']);
+  expect(messages(report)).toEqual([expect.stringContaining(message)]);
+});
+test('an async function that changes an object takes no Map', async () => {
+  const report = await verify([
+    save(`/** @ensures true */
+export async function f(out: { total: number }, m: ReadonlyMap<string, number>, p: Promise<number>): Promise<void> {
+  const n = await p; out.total = n;
+}`),
+  ]);
+  expect(report.verified).toEqual([]);
+  expect(messages(report)).toEqual([expect.stringContaining('a ReadonlyMap or')]);
+});
+
 const rejected: [name: string, body: string, message: string][] = [
   ['a readonly field', 'export function f(a: { readonly value: bigint }): void { a.value = 1n; }', 'TS2540'],
   ['a Readonly object', 'export function f(a: Readonly<Account>): void { a.value = 1n; }', 'TS2540'],

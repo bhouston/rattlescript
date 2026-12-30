@@ -25,7 +25,16 @@ import {
   type ObjectForms,
   type Signature,
 } from './lowering.js';
-import { arraySort, arrayType, literalValues, parameterSort, scalarSort, type Policy } from './declared-sorts.js';
+import {
+  annotatedCollection,
+  arraySort,
+  arrayType,
+  literalValues,
+  parameterSort,
+  readonlyCollection,
+  scalarSort,
+  type Policy,
+} from './declared-sorts.js';
 import { arrayFields, declareArray, readArray, writeArray } from './object-array-writes.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
@@ -463,15 +472,21 @@ export class ObjectWrites {
         continue;
       }
       let sort: Param['sort'];
+      const annotation = parameterType(param, checker);
+      // Scalars and their Map or Set are apart from every object that the function changes. Other code can change them
+      // during an await.
+      const collection = !async && readonlyCollection(annotation, checker);
       try {
-        sort = parameterSort(param, checker, policy, true);
+        sort =
+          (collection && annotatedCollection(annotation, checker, policy)?.sort) ||
+          parameterSort(param, checker, policy, true);
       } catch {
         sort = 'unknown';
       }
-      if (isCollection(sort) || !scalars.has(isArray(sort) ? elementSort(sort) : sortParts(sort).base!))
+      if (isCollection(sort) ? !collection : !scalars.has(isArray(sort) ? elementSort(sort) : sortParts(sort).base!))
         fail(
           param,
-          `In a function that takes an object which can change, a parameter is a number, bigint, boolean or string, an array of those, or an object. Pass the values of ${id} that the function needs`,
+          `In a function that takes an object which can change, a parameter is a number, bigint, boolean or string, an array of those, a ReadonlyMap or ReadonlySet of those, or an object. Pass the values of ${id} that the function needs`,
         );
       if (isArray(sort)) arrayParams.set(id, param);
       params.push({ name: id, sort });
@@ -839,9 +854,9 @@ export class ObjectWrites {
           return supplied.value.expr;
         }
         if (passed.includes(arg)) fail(arg, cannotPass(arg));
-        if (isArray(sort)) {
+        if (isArray(sort) || isCollection(sort)) {
           if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort)
-            fail(arg, `Expected the name of a ${sort} array`);
+            fail(arg, `Expected the name of a ${sort}${isArray(sort) ? ' array' : ''}`);
           if (lowering.mutable.has(lowering.irName(arg)))
             fail(arg, 'A mutable local array cannot be passed to a function that takes an object which can change');
           return { loc: location(arg), kind: 'var', name: lowering.irName(arg) };
