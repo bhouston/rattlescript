@@ -60,19 +60,20 @@ function steps(body: Stmt[], scope: Scope, test: Expr): Map<string, Step> {
       if (side.kind !== 'var' || out.has(side.name) || !writes.has(side.name)) continue;
       const sort = scope.get(side.name);
       if (sort !== 'number' && sort !== 'bigint') continue;
-      const delta = fixedStep(body, side.name, sort);
+      const delta = counterStep(body, side.name, sort)?.fixed;
       if (delta) out.set(side.name, delta);
     }
   }
   return out;
 }
 
-/** A nonzero literal step with the same total across all analyzed paths. */
-export function fixedStep(body: Stmt[], name: string, sort: 'number' | 'bigint') {
+/** For overshoot use the largest advance. Exact relations need equal progress on every path. */
+export function counterStep(body: Stmt[], name: string, sort: 'number' | 'bigint') {
   const range = stepBounds(body, name);
-  if (!range || range[0] !== range[1] || range[0] === 0n) return;
-  if (sort === 'number' && !Number.isSafeInteger(Number(range[0]))) return;
-  return range[0];
+  if (!range) return;
+  const largest = range[0] > 0n ? range[1] : range[1] < 0n ? range[0] : undefined;
+  if (!largest || (sort === 'number' && !Number.isSafeInteger(Number(largest)))) return;
+  return { largest, fixed: range[0] === range[1] ? largest : undefined };
 }
 
 /** Candidate range of literal steps. Walk backwards so continue discards the remaining steps. */
@@ -117,6 +118,18 @@ const mirrored: Record<string, string> = { '<': '>', '>': '<', '<=': '>=', '>=':
 // know: a counter that goes down to any limit, `<=`, `!==` and a limit on the left.
 function guard(test: Expr, scope: Scope, body: Stmt[], start: string): Inferred | undefined {
   const step = steps(body, scope, test);
+  // For unequal steps, the largest possible advance bounds overshoot.
+  // Keep it local to the guard. It is not an exact step for a sum or a previous value.
+  for (const part of conjuncts(test)) {
+    if (part.kind !== 'binary' || !(part.op in mirrored) || part.op === '!==') continue;
+    for (const side of [part.left, part.right]) {
+      if (side.kind !== 'var' || step.has(side.name)) continue;
+      const sort = scope.get(side.name);
+      if (sort !== 'bigint' && sort !== 'number') continue;
+      const advance = counterStep(body, side.name, sort);
+      if (advance) step.set(side.name, advance.largest);
+    }
+  }
   const changed = new Set([...statements(body)].map((s) => (s.kind === 'assign' ? s.name : '')));
   for (const part of conjuncts(test)) {
     if (part.kind !== 'binary' || !(part.op in mirrored)) continue;
