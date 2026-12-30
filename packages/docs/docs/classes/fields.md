@@ -224,7 +224,7 @@ Declare the array as `Item[]` or `readonly Item[]`, where `Item` is an interface
 
 These forms cover other kinds of state in a receiver.
 
-- **Inline records.** A field typed with an inline numeric record such as `@type {{start:number,count:number}}` supports writes to its named properties. A property can also use `float64`, as in `@type {{x: float64, y: number}}`. For a range such as `uint8`, declare a class for the object.
+- **Inline records.** A field typed with an inline numeric record such as `@type {{start:number,count:number}}` supports writes to its named properties. A property can also use `float64`, as in `@type {{x: float64, y: number}}`. For `float32`, `int` and range types such as `uint8`, initialize the record with an object literal and assign numeric literals that fit. The check considers stores by property name, including through aliases. Computed or reflective writes can prevent the proof. For computed values, declare a class for the object.
 - **Array elements.** A method can write to the elements of a parameter such as `@param {Array<uint8>} a` at a constant index below a stated length. `Array<number>` and all numeric types work, and each write must fit the type. In a field, use `Array<number>` or `Array<float64>`.
 - **Void methods.** Use `@returns {void}` on straight-line assignment methods and specify their final fields without `result`.
 - **Absent collaborators.** A requirement such as `@requires this.handler === null` lets the checker skip a guarded branch that begins with `this.handler !== null`. Checked calls must preserve the restriction.
