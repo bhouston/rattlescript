@@ -460,8 +460,10 @@ function signed(value: IntegerTerm) {
 // |q| <= |a| < 2^53 so binary64 represents it. Otherwise q lies at distance at
 // least 1 / |b| from every integer, while rounding to nearest moves it by at
 // most |q| * 2^-53 = |a| / |b| * 2^-53 < 1 / |b|, so it never reaches an integer.
-// Math.round also needs exactness at half integers, so the frontend limits it
-// to power-of-two divisors, where binary64 division is exact.
+// A quotient that is no half integer lies at least 1 / (2 * |b|) from each, so
+// Math.round is exact up to |a| = 2^52, and for the divisors for which binary64
+// division is exact. Otherwise the quotient can reach a half integer, but not
+// pass it, so the result differs by at most 1.
 function integerQuotient(ctx: Context, method: string, a: IntegerTerm, b: IntegerTerm): IntegerTerm {
   // SMT div rounds toward -infinity for a positive divisor.
   const floor = (x: Arith, y: Arith) => ctx.If(y.gt(0), x.div(y), x.neg().div(y.neg()));
@@ -474,9 +476,28 @@ function integerQuotient(ctx: Context, method: string, a: IntegerTerm, b: Intege
         ? up
         : method === 'trunc'
           ? ctx.If(a.z.lt(0).xor(b.z.lt(0)), up, down)
-          : floor(a.z.mul(2).add(b.z), b.z.mul(2));
+          : floor(a.z.mul(2).add(b.z), b.z.mul(2)).add(isExactQuotient(b) ? 0 : nudge(a.z, b.z));
   // A zero result is -0 exactly when the quotient is negative or -0.
   return { sort: 'number', z, negativeZero: z.eq(0).and(signed(a).xor(signed(b))) };
+}
+
+/** Whether the quotient of any safe integer by this divisor is a binary64 value. */
+function isExactQuotient({ z }: IntegerTerm) {
+  const divisor = z.ctx.isIntVal(z) ? Math.abs(Number(z.value())) : NaN;
+  return 2 ** Math.round(Math.log2(divisor)) === divisor;
+}
+
+/** How far a rounded quotient is from the exact one: an unknown -1, 0 or 1 where they can differ. */
+function nudge(a: Arith, b: Arith): Arith {
+  const { ctx } = a;
+  const int = ctx.Int.sort();
+  const any = ctx.Function.declare('#nudge', int, int, int).call(a, b) as Arith;
+  const exact = a
+    .ge(-(2 ** 52))
+    .and(a.le(2 ** 52))
+    .or(b.eq(1))
+    .or(b.eq(-1));
+  return ctx.If(exact.or(any.lt(-1)).or(any.gt(1)), ctx.Int.val(0), any) as Arith;
 }
 
 // A field map has the key '.' + its name, which no binding has.
@@ -3900,7 +3921,7 @@ class Execution {
           if (e.op === '*' && m !== undefined && n !== undefined)
             return fp.floating(this.ctx.Float.val(m * n, this.ctx.Float.sort64()));
           const result = fp.arithmetic(this.ctx, e.op, a, b);
-          if (e.op === '%' && !fp.isExactDivisor(fp.constant(b.z)!)) this.fresh++;
+          if (e.op === '%' && !fp.isExactDivisor(fp.divisorSize(b.z))) this.fresh++;
           const facts =
             result && !this.quantifierDepth
               ? result.remainder
@@ -4258,11 +4279,7 @@ class Execution {
             if (value.sort === 'float64') ({ dividend: a, divisor: b } = value.quotient ?? {});
           }
           if (a?.sort !== 'number' || b?.sort !== 'number') throw new Unsupported(loc, 'Expected safe integers');
-          if (e.method === 'round') {
-            const divisor = this.ctx.isIntVal(b.z) ? Number(b.z.value()) : NaN;
-            if (!(divisor > 0) || 2 ** Math.round(Math.log2(divisor)) !== divisor)
-              throw new Unsupported(loc, 'Math.round of an integer quotient requires a power-of-two divisor');
-          }
+          if (e.method === 'round' && !isExactQuotient(b)) this.fresh++;
           this.queries.push({ loc: quotient.loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
           return integerQuotient(this.ctx, e.method, a, b);
         }

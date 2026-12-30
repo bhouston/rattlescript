@@ -110,8 +110,8 @@ export interface FloatTerm {
   whole?: Whole;
   /** The floor of a whole number divided by a positive safe integer. */
   floor?: Whole;
-  /** The value is `dividend % divisor`. `rest` is the size of the remainder where the dividend is not smaller. */
-  remainder?: { dividend: FP; divisor: number; rest: FP };
+  /** The value is a remainder of a division by `±divisor`. `rest` is its size where the dividend is not smaller. */
+  remainder?: { divisor: FP; applies: Bool; rest: FP };
   /** The value is `Number(s)` of a string, so its text can be any number. */
   parsed?: boolean;
   /** The value is this one % 1. */
@@ -693,9 +693,7 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
       };
     }
     case '%': {
-      const divisor = constant(b);
-      if (divisor === undefined || !(divisor > 0 && divisor < Infinity)) return;
-      if (divisor !== 1) return remainder(left, divisor);
+      if (divisorSize(b) !== 1) return remainder(left, right);
       // Subtracting the integral part is exact, and an infinity minus itself is NaN. A zero has the sign of a.
       const whole = classify('isInteger', left);
       const finite = classify('isFinite', left);
@@ -715,51 +713,64 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
   }
 }
 
+/** The size of a literal divisor. Its sign does not change a remainder. */
+export const divisorSize = (divisor: FP) => {
+  const value = constant(divisor);
+  return value === undefined ? undefined : Math.abs(value);
+};
+
 /** Whether `x % divisor` has an exact model for every x: a power of two from 1 to 2^64. */
-export const isExactDivisor = (divisor: number) =>
-  divisor >= 1 && divisor <= 2 ** 64 && 2 ** Math.round(Math.log2(divisor)) === divisor;
+export const isExactDivisor = (divisor: number | undefined): divisor is number =>
+  divisor !== undefined && divisor >= 1 && divisor <= 2 ** 64 && 2 ** Math.round(Math.log2(divisor)) === divisor;
 
 /**
- * The remainder of a division by a finite positive number other than 1. JavaScript truncates the quotient, where
- * fp.rem rounds it to nearest. The exact remainder is always a binary64 value. This is exact for a power of two from 2
- * to 2^64, and otherwise for a dividend below twice the divisor. Elsewhere the same operands give the same unknown number
- * in the right range, so a model proves nothing.
+ * The remainder of a division by anything but 1. JavaScript truncates the quotient, where fp.rem rounds it to nearest.
+ * The exact remainder is always a binary64 value, and the sign of the divisor does not matter. This is exact for a power
+ * of two from 2 to 2^64, and otherwise for a dividend below twice the divisor. Elsewhere the same operands give the same
+ * unknown number in the right range, so a model proves nothing.
  */
-function remainder(left: FloatTerm, divisor: number): FloatTerm {
+function remainder(left: FloatTerm, right: FloatTerm): FloatTerm {
   const x = left.z;
   const { ctx } = x;
   const sort = ctx.Float.sort64();
   const rounding = ctx.FloatRM.RNE();
   const val = (n: number) => ctx.Float.val(n, sort);
+  const literal = divisorSize(right.z);
+  const divisor = literal === undefined ? right.z.abs() : val(literal);
   const size = x.abs();
+  const positive = literal !== undefined && literal > 0;
   const finite = classify('isFinite', left);
+  const defined = positive ? finite : finite.and(classify('isNaN', right).or(right.z.isZero()).not());
+  const reached = size.ge(divisor).and(x.isInf().not());
   let rest: FP;
   let zeroCondition: Bool | undefined;
-  if (isExactDivisor(divisor)) {
-    zeroCondition = integer(x, Math.log2(divisor));
+  if (isExactDivisor(literal)) {
+    zeroCondition = integer(x, Math.log2(literal));
     // Scaling by a power of two is exact here. The quotient is at least 1, so it does not underflow.
-    const quotient = math(ctx, 'trunc', [size.mul(rounding, val(1 / divisor))])!;
-    rest = size.sub(rounding, quotient.mul(rounding, val(divisor)));
+    const quotient = math(ctx, 'trunc', [size.mul(rounding, val(1 / literal))])!;
+    rest = size.sub(rounding, quotient.mul(rounding, divisor));
   } else {
-    const any = ctx.Function.declare('#remainder', sort, sort, sort).call(size, val(divisor)) as FP;
+    const any = ctx.Function.declare('#remainder', sort, sort, sort).call(size, divisor) as FP;
     const known = ctx.If(any.ge(0).and(any.lt(divisor)), any, val(0)) as FP;
-    // For divisor <= size <= 2 * divisor the difference is exact, by Sterbenz's lemma.
-    rest = ctx.If(size.lt(2 * divisor), size.sub(rounding, val(divisor)), known) as FP;
+    // For divisor <= size <= 2 * divisor the difference is exact, by Sterbenz's lemma. A variable divisor needs no double:
+    // rounding is monotone, so the difference is below the divisor for just those sizes.
+    const difference = size.sub(rounding, divisor);
+    const below = literal === undefined ? difference.ge(0).and(difference.lt(divisor)) : size.lt(val(2 * literal));
+    rest = ctx.If(below, difference, known) as FP;
   }
   // A zero has the sign of the dividend.
   const signed = ctx.If(x.isNegative(), rest.neg(), rest);
   return {
-    ...floating(ctx.If(size.lt(divisor), x, ctx.If(finite, signed, val(NaN))) as FP),
-    nanCondition: finite.not(),
-    finiteCondition: finite,
+    ...floating(ctx.If(size.lt(divisor), x, ctx.If(defined, signed, val(NaN))) as FP),
+    nanCondition: defined.not(),
+    finiteCondition: defined,
     ...(zeroCondition && { zeroCondition }),
-    remainder: { dividend: x, divisor, rest },
+    remainder: { divisor, applies: positive ? reached : reached.and(right.z.isZero().not()), rest },
   };
 }
 
 /** Bounds of a remainder, which spare the solver the subtraction. */
-export function remainderFacts({ dividend, divisor, rest }: NonNullable<FloatTerm['remainder']>): Bool {
-  const applies = dividend.abs().ge(divisor).and(dividend.isInf().not());
+export function remainderFacts({ divisor, applies, rest }: NonNullable<FloatTerm['remainder']>): Bool {
   return applies.implies(rest.ge(0).and(rest.lt(divisor)));
 }
 
@@ -768,10 +779,11 @@ export function shiftedRemainder(op: string, a: FloatTerm, b: FloatTerm, z: FP):
   const apply = op === '+' || op === '-' ? operations.get(op)! : undefined;
   const [term, other] = a.remainder ? [a, b] : [b, a];
   const step = constant(other.z);
-  if (!apply || !term.remainder || step === undefined || !Number.isFinite(step)) return;
+  const divisor = term.remainder && constant(term.remainder.divisor);
+  if (!apply || step === undefined || !Number.isFinite(step) || divisor === undefined || !(divisor > 0)) return;
   // The largest remainder is the number just below the divisor.
   const view = new DataView(new ArrayBuffer(8));
-  view.setFloat64(0, term.remainder.divisor);
+  view.setFloat64(0, divisor);
   view.setBigUint64(0, view.getBigUint64(0) - 1n);
   const largest = view.getFloat64(0);
   const bounds = (from: number, to: number) => {

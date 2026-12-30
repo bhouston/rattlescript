@@ -173,18 +173,18 @@ Use `int` for an index and `float64` for data that can include fractions, NaN or
 
 ## Integer division
 
-`Math.floor(a / b)`, `Math.ceil(a / b)` and `Math.trunc(a / b)` on two safe integers are exact integer division in every numeric mode. The repository has a [binary search](https://github.com/bhouston/verifyscript/blob/main/examples/search.js) that uses `Math.floor((lo + hi) / 2)` over `readonly number[]`, with `@numeric int` making plain numbers safe integers. Download it and run `vsc check search.js`. The midpoint `(lo + hi) >>> 1` fails without `@requires values.length < 2147483648`, since the sum can exceed 32 bits.
+`Math.floor(a / b)`, `Math.ceil(a / b)`, `Math.trunc(a / b)` and `Math.round(a / b)` on two safe integers are integer division in every numeric mode. The repository has a [binary search](https://github.com/bhouston/verifyscript/blob/main/examples/search.js) that uses `Math.floor((lo + hi) / 2)` over `readonly number[]`, with `@numeric int` making plain numbers safe integers. Download it and run `vsc check search.js`. The midpoint `(lo + hi) >>> 1` fails without `@requires values.length < 2147483648`, since the sum can exceed 32 bits.
 
 - The divisor must be nonzero. The result is a safe integer with JavaScript's sign of zero, so `Math.trunc(-1 / 2)` is `-0`.
 - In mixed functions, the quotient can also be held in a constant, as in `const q = a / b` followed by `Math.trunc(q)`.
-- `Math.round(a / b)` qualifies only for a positive power-of-two literal divisor, because another divisor can move a quotient across a half integer once |a| ≥ 2⁵². Other rounding falls back to binary64 in mixed functions and is rejected otherwise.
+- `Math.floor`, `Math.ceil` and `Math.trunc` are exact. `Math.round` is exact for |a| ≤ 2⁵² and for a literal divisor that is a power of two. For a larger |a| the binary64 quotient can reach the next half integer, so the checker only knows the result to within 1, and a counterexample can be abstract.
 
 ### Remainder
 
 For two safe integers, `a % b` follows JavaScript's truncated remainder: the result has the sign of `a`, including `-0` for a negative dividend with zero remainder. The checker requires proof that `b !== 0`, including in mixed mode. It does not model the NaN produced by a zero divisor.
 
 - For a floating-point `x`, `x % 1` is the exact fraction of `x` with its sign, so `-1.5 % 1` is `-0.5` and `-2 % 1` is `-0`. NaN and the infinities give NaN. `x % 1 === 0` is therefore the same test as `Number.isInteger(x)`, and either can prove the other.
-- Another floating-point remainder needs a positive finite literal, or a constant equal to one, as the divisor. The result has the sign of `x`, also if it is zero, and its size is below the divisor. So `((x % 180) + 180) % 180` lies in [0, 180) for every finite `x`. The result is exact for a power of two from 1 to 2⁶⁴, as in `x % 2`, and for any other divisor where `|x|` is less than twice the divisor. Beyond that the checker knows only the sign and the range, so it does not prove that `x % 3` is whole for a whole `x`, and a counterexample can be abstract.
+- The divisor of another floating-point remainder can be any number. The result has the sign of `x`, also if it is zero, and its size is below the size of the divisor. So `((x % 180) + 180) % 180` lies in [0, 180) for every finite `x`, and `x % size` lies in [0, `size`) for a finite `x` from 0 and a positive `size`. A zero divisor gives NaN, and an infinite one gives a finite `x` itself. The result is exact for a literal power of two from 1 to 2⁶⁴, as in `x % 2`, and for any other divisor where `|x|` is less than twice its size. Beyond that the checker knows only the sign and the range, so it does not prove that `x % 3` is whole for a whole `x`, and a counterexample can be abstract.
 - For an expression such as `Math.round(seconds) % 60`, the checker first proves that the rounded value is a safe integer, and then uses integer remainder. This works with a positive safe integer literal divisor and a direct call to `Math.round`, `Math.trunc`, `Math.floor` or `Math.ceil`. For example, `Math.round(-61.4) % 60` is `-1` and `Math.round(-120) % 60` is `-0`.
 - A parameter can stay typed as `number`. In [normalizing an angle](https://github.com/bhouston/verifyscript/blob/main/examples/normalize-angle.ts), `Number.isSafeInteger(angle)` and bounds of −360 through 360 prove that `((angle % 180) + 180) % 180` lies in [0, 180) and differs from the input by a multiple of 180. With those bounds the checker treats the angle as an integer. The bounds on the result hold for a fractional angle too, but the last property does not, because the sum can round to 180.
 
@@ -333,7 +333,7 @@ Two tools state how far a floating-point result can be from the exact one. [Adva
 ## Limits
 
 - By default the model supplies no trigonometric identities or accuracy bounds, and counterexamples that involve the trigonometric functions can be abstract.
-- For unannotated functions, `--float64` rejects remainder outside the [supported cases](#remainder), unsupported Math methods, arrays, library object parameters and quantified expressions. Termination measures must use `bigint`.
+- For unannotated functions, `--float64` rejects unsupported Math methods, arrays, library object parameters and quantified expressions. Termination measures must use `bigint`.
 - If the solver gives no answer on a possible violation, the checker retries in a fresh solver, and then with floating-point arguments fixed to values that satisfy the preconditions, which can only find a counterexample. Otherwise the diagnostic remains inconclusive.
 - Proofs about bits have no linear certificates, so `--require-certificates` rejects them.
 - Relating `x | 0` to a fractional `x`, as in `(x | 0) === Math.floor(x)`, can take several seconds or reach the solver limit. Masks and shifts of the same inputs do not.
