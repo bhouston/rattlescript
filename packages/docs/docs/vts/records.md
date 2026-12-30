@@ -397,6 +397,7 @@ export function above(order: Order, limit: number): boolean {
 - **Arrays inside elements.** Of an array inside an element, only the length can be read, as in `orders[i].items.length` and `orders.filter((order) => order.items.length > 0)` for a parameter `orders: readonly Order[]`. `orders[i].items[j]` and a loop over `orders[i].items` are rejected everywhere.
 - **Outer array of such a read.** The outer array is a parameter, or an array of its elements such as `orders.filter(...)`, `[...orders]` or `[orders[0]]`. An array built with `push`, the result of a function and an array in a field such as `shop.orders` are rejected.
 - **Elements with only arrays.** The elements of an array can have only arrays in their fields, as in `readonly { items: Item[] }[]`.
+- **Arrays of browser objects.** Of an array such as `items: Array<HTMLElement | null>`, only the length can be read.
 - **Identity.** Two fields can hold the same array. Two arrays cannot be compared with `===`.
 - **Rejected.** An array in a record that can be missing or in a tagged union, and an array of arrays, which only a [parameter](../supported/arrays.md#arrays-of-arrays) can be. An [array with a fixed length](../supported/arrays.md#arrays-with-a-fixed-length) works. A [class method](../classes.md) cannot read an element of such an array. `--float64` rejects arrays.
 
@@ -470,7 +471,7 @@ A missing key gives `undefined`, although TypeScript says `T`, so `return link.a
 **Limits.**
 
 - `r.a`, `r['a']`, `const { a } = r` and a pattern such as `{ a = 'x' }: Record<string, string>` read the same key. Only a plain name works as the key: `r['data-id']` and a calculated key such as `r[k]` are rejected for read-only records. For a write followed by a read, see [dictionary entries](#write-a-dictionary-entry). For a table that never changes, use a [lookup table](../supported/arrays.md#lookup-tables).
-- The keys of `Record<'a' | 'b', T>` are always there, also in `Pick`, `Omit` and `Required` of one. Fields that the type declares beside the index signature are read as in any record.
+- The keys of `Record<'a' | 'b', T>` and of a mapped type such as `{ [key in 'a' | 'b']: T }` are always there, also in `Pick`, `Omit` and `Required` of one. A mapped type needs the same type for each key, and its keys cannot be written as `keyof T`. Fields that the type declares beside the index signature are read as in any record.
 - Reading a member that every object has, such as `toString` or `constructor`, is an error. Declare it as a field if you need it.
 - `T` is a scalar or a [union of scalar types](../supported/values.md#unions-of-scalar-types), also with `null` or `undefined`. If `T` is `unknown` or `any`, the value of a key is an [unknown value](../supported/values.md#values-of-any-type). If `T` is a record or array type, a key can be [a missing record](#pass-a-record-that-can-be-missing) or [a missing array](#read-an-array-in-a-field), as in `r.a?.x` and `r.a?.length`.
 - A key that is missing and one that holds `undefined` are the same in a proof, so `'a' in r`, `Object.hasOwn(r, 'a')` and `for...in` are rejected.

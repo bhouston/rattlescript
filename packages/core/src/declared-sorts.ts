@@ -601,6 +601,59 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
   visit(node);
 }
 
+/**
+ * Whether `x as T` is a result of a function `f<T extends string>(...): T`. It claims only that the result is a string,
+ * and `refuseCastResult` keeps callers from a claim about T.
+ */
+export function castResult(node: ts.AsExpression, checker: ts.TypeChecker): boolean {
+  const type = checker.getTypeAtLocation(node);
+  if (!(type.flags & ts.TypeFlags.TypeParameter)) return false;
+  let at: ts.Node = node;
+  while (
+    ts.isParenthesizedExpression(at.parent) ||
+    (ts.isConditionalExpression(at.parent) && at.parent.condition !== at)
+  )
+    at = at.parent;
+  let code = at.parent;
+  if (ts.isReturnStatement(code)) while (!ts.isFunctionLike(code)) code = code.parent;
+  else if (!ts.isArrowFunction(code) || code.body !== at) return false;
+  // A call of a method or of a local function does not get to `refuseCastResult`.
+  const declared = ts.isArrowFunction(code) && ts.isVariableDeclaration(code.parent) ? code.parent.parent.parent : code;
+  if (!(ts.isFunctionDeclaration(code) || ts.isArrowFunction(code)) || !ts.isSourceFile(declared.parent)) return false;
+  const own = code.typeParameters?.find((p) => checker.getTypeAtLocation(p) === type)?.constraint;
+  const signature = checker.getSignatureFromDeclaration(code);
+  // Not the constraint 'a' | 'b', and no name of a type, which could be a numeric one.
+  return (
+    own?.kind === ts.SyntaxKind.StringKeyword && !!signature && checker.getReturnTypeOfSignature(signature) === type
+  );
+}
+
+const casting = new WeakMap<ts.Node, boolean>();
+/**
+ * Refuse a use of a function with a `castResult` that gives its result another type than string. For
+ * `f<T extends string>(x: string): T`, TypeScript takes `f<'a'>(x)` for 'a', but no proof says so.
+ */
+export function refuseCastResult(name: ts.Node, code: ts.Node, checker: ts.TypeChecker) {
+  let casts = casting.get(code);
+  if (casts === undefined) {
+    const visit = (node: ts.Node): boolean =>
+      (ts.isAsExpression(node) && castResult(node, checker)) || !!ts.forEachChild(node, visit);
+    casting.set(code, (casts = ts.isFunctionLike(code) && !!code.typeParameters && visit(code)));
+  }
+  if (!casts) return;
+  const { parent } = name;
+  if (
+    ts.isCallExpression(parent) &&
+    parent.expression === name &&
+    checker.getTypeAtLocation(parent).flags & ts.TypeFlags.String
+  )
+    return;
+  fail(
+    name,
+    `${name.getText()} casts its result to a type parameter, which proves nothing about that type. Call it directly with string as the type argument, as in ${name.getText()}<string>(...)`,
+  );
+}
+
 type Numeric = 'number' | 'float64' | 'float32';
 
 export interface Policy {

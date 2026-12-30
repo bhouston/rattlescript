@@ -345,7 +345,12 @@ export function libraryImports(
     const relativePath = '. Import it by its relative path, so that it is checked';
     if (module.startsWith('#') || owners.some(({ name }) => name && (module + '/').startsWith(name + '/')))
       reject('this is the package being checked' + relativePath);
-    const [found, ...others] = use.symbol?.declarations ?? [];
+    const declared = use.symbol?.declarations ?? [];
+    const cls = declared.find(ts.isClassDeclaration);
+    // A namespace with the name of a class adds nothing to its objects.
+    const [found, ...others] = cls
+      ? [cls, ...declared.filter((d) => d !== cls && !(ts.isModuleDeclaration(d) && d.parent === cls.parent))]
+      : declared;
     if (!found || (ts.isModuleDeclaration(found) && !found.body)) return reject('it has no type declaration');
     const source = found.getSourceFile();
     if (!source.isDeclarationFile)
