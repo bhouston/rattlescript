@@ -238,7 +238,13 @@ import {
   takesNever,
 } from './tagged-unions.js';
 import { fail, findJsx, literalResult, location, replacesNames, Unsupported } from './unsupported.js';
-import { addsToPrototype, oldClassUnsupported, unsupportedStyle } from './unsupported-styles.js';
+import {
+  addsToPrototype,
+  assignedFunctionUnsupported,
+  assignsFunction,
+  oldClassUnsupported,
+  unsupportedStyle,
+} from './unsupported-styles.js';
 import { tableOf } from './constant-tables.js';
 import {
   arrowBinding,
@@ -378,6 +384,7 @@ function unsupportedStatement(node: ts.Node, native: boolean) {
   }
   if (addsToPrototype(node)) return oldClassUnsupported;
   if (commonJs(node)) return commonJsUnsupported;
+  if (assignsFunction(node)) return assignedFunctionUnsupported;
   const kind = (): string => {
     if (ts.isFunctionDeclaration(node)) {
       if (node.asteriskToken) return 'a generator function. Checked functions return one value';
@@ -2351,7 +2358,7 @@ export function lower(
   libs: Libraries = new Map(),
   float64 = false,
   // 'arrays' is the float64 mode of a projection. Array indices and lengths are integers,
-  // so a top-level function with a readonly array needs mixed mode. Projected
+  // so a top-level function with a readonly array or a library object needs mixed mode. Projected
   // methods, whose names contain $, keep float64 mode.
   // With 'results', a function that returns an object with an array needs it too.
   forceMixed: boolean | 'arrays' | 'results' = false,
@@ -2640,8 +2647,7 @@ export function lower(
           );
     if (use.node !== node) names.set(use.node as ts.PropertyAccessExpression, name);
   }
-  // Isolated functions use the heap for indexed writes to array parameters and calls that reach them.
-  const writes = new ObjectWrites(sources, checker, names, projected);
+  const writes = new ObjectWrites(sources, checker, names);
   // With `contractsOnly`, the functions with a contract and all that they name, directly or not. The others are code that
   // this check does not read, like one that it cannot, so no proof can depend on them.
   const wanted = new Set<string>();
@@ -2872,6 +2878,16 @@ export function lower(
             (!!written && !!arrayUnion(written, checker.getTypeFromTypeNode(written), checker, float64Policy))
           );
         };
+        // A pack describes its own type and the standard library's, not one of
+        // the same name that the project declares, even in a `.d.ts` file.
+        const libraryOf = (type: ts.TypeNode | undefined) =>
+          type &&
+          ts.isTypeReferenceNode(type) &&
+          ts.isIdentifier(type.typeName) &&
+          !type.typeArguments &&
+          !checker.getSymbolAtLocation(type.typeName)?.declarations?.some((d) => foreign(d, libs))
+            ? libs.get(type.typeName.text)
+            : undefined;
         const identity =
           !external && !trusted && !proofOnly(node) && !isAsync(node) && !uncallable
             ? identityMaps(node, checker)
@@ -2894,6 +2910,8 @@ export function lower(
                       (forceMixed === 'results' && type?.kind === ts.SyntaxKind.StringKeyword) ||
                       array(type, 'parameter') ||
                       numericRows(type) ||
+                      // The fields and calls of a pack can have integers.
+                      !!libraryOf(type) ||
                       readsFieldArray(p, type, checker) ||
                       ((present !== type || checker.isOptionalParameter(p)) && collectionParameter(present, checker))
                     );
@@ -3047,17 +3065,7 @@ export function lower(
           const dated = hasDate(given);
           if (dated && external)
             fail(param, 'it takes a Date, and its declaration does not show that it leaves the Date unchanged');
-          // A pack describes its own type and the standard library's, not one of
-          // the same name that the project declares, even in a `.d.ts` file.
-          const library =
-            type &&
-            ts.isTypeReferenceNode(type) &&
-            ts.isIdentifier(type.typeName) &&
-            !type.typeArguments &&
-            !dated &&
-            !checker.getSymbolAtLocation(type.typeName)?.declarations?.some((d) => foreign(d, libs))
-              ? libs.get(type.typeName.text)
-              : undefined;
+          const library = dated ? undefined : libraryOf(type);
           if (float64 && !numericPolicy.mixed && library)
             fail(param, 'Library object parameters are unsupported in float64 mode');
           if (library && isAsync(node))

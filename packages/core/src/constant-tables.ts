@@ -40,6 +40,8 @@ export function frozenValue(initializer: ts.Expression) {
 export function tableOf(
   { initializer }: Pick<ts.VariableDeclaration, 'initializer'>,
   numericKey?: (key: ts.Expression) => string | undefined,
+  /** The table that an expression names, whose fields a spread copies. */
+  named?: (value: ts.Expression) => Table | undefined,
 ): Table | string | undefined {
   const value = initializer && frozenValue(initializer);
   if (!value) return;
@@ -52,7 +54,8 @@ export function tableOf(
         Set: 'List the elements in the initializer, as in new Set([10, 13])',
         Map: "List the entries in the initializer, as in new Map([['a', 1], ['b', 2]])",
         array: 'List every element in the initializer, without a spread',
-        object: 'Give each field a plain name and a value, without a spread, a computed name, a method or __proto__',
+        object:
+          'Give each field a plain name and a value, without a computed name, a method or __proto__. A spread needs the name of an earlier constant object of the file with such fields',
       }[kind];
     if (entries.length > limit) return `It has ${entries.length} entries, and the limit is ${limit}`;
     return { kind, entries, frozen: frozen && (kind === 'array' || kind === 'object') };
@@ -77,19 +80,24 @@ export function tableOf(
       elements(node)?.map((value) => ({ value })),
     );
   if (ts.isObjectLiteralExpression(node)) {
-    const entries = node.properties.flatMap((field) => {
+    const fields = node.properties.map((field): Table['entries'] | undefined => {
+      // This copies the fields in their place, so the last one with a name counts, as in a table without a spread.
+      if (ts.isSpreadAssignment(field)) {
+        const copied = named?.(unwrap(field.expression));
+        return copied?.kind === 'object' ? copied.entries : undefined;
+      }
       // `__proto__: x` sets the prototype.
-      if (!ts.isPropertyAssignment(field)) return [];
+      if (!ts.isPropertyAssignment(field)) return;
       if (ts.isComputedPropertyName(field.name)) {
         const key = field.name.expression;
         const name = numericKey?.(key);
-        return name === undefined ? [] : [{ name, value: field.initializer }];
+        return name === undefined ? undefined : [{ name, value: field.initializer }];
       }
-      if (ts.isBigIntLiteral(field.name) || memberKey(field.name) === '__proto__') return [];
+      if (ts.isBigIntLiteral(field.name) || memberKey(field.name) === '__proto__') return;
       const { text } = field.name;
       return [{ name: ts.isNumericLiteral(field.name) ? String(Number(text)) : text, value: field.initializer }];
     });
-    return found('object', entries.length === node.properties.length ? entries : undefined);
+    return found('object', fields.includes(undefined) ? undefined : fields.flatMap((field) => field!));
   }
   if (!ts.isNewExpression(node)) return;
   const kind = globalName(node.expression);

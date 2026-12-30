@@ -180,12 +180,40 @@ export class Quota {
 
 Two calls can both pass the test before one of them adds its amount. Write `this.used += amount` before the `await`, or repeat the test after it.
 
-**Limits.**
+A method without `await` that returns no promise and no result of a call has run to its end when the call returns. No other code runs in between. Its postcondition describes the state when the call returns its promise, not the state when a caller that awaits the promise goes on:
+
+```ts
+interface Item {
+  id: number;
+  name: string;
+}
+
+export class Store {
+  count = 0;
+
+  /**
+   * @requires Number.isSafeInteger(this.count + 1)
+   * @ensures this.count >= old(this.count)
+   */
+  async add(item: Item): Promise<void> {
+    this.count += 1;
+  }
+
+  /** @ensures result.length === 0 */
+  async all(): Promise<Item[]> {
+    return [];
+  }
+}
+```
+
+After `await store.add(item)`, other code can have changed `store.count` again, so `this.count >= old(this.count)` need not hold there. A checked method that waits for such a call forgets the fields like at any other `await`.
+
+**Limits.** Those on postconditions, parameters, snapshots and elements of arrays are for a method that waits.
 
 - **`this.x = await e` writes the field after the wait,** so the check knows its value until the next `await`. `this.x += await e` reads `this.x` before the wait and can overwrite a concurrent update, so write `const value = await e; this.x += value;`. For a nested target such as `this.a.x` or an `await` inside another expression, give the awaited value a name first.
 - **A postcondition reads fields of `this` and object parameters only in `old(...)`,** as in `@ensures result === old(this.count)`, because more code can run before the caller goes on. Write the whole path in it, as in `old(this.a.b)`. What the object keeps belongs in the `@invariant`.
 - **Snapshots.** A scalar snapshot such as `@snapshot n = this.count` keeps the entry value across every wait. A snapshot of an object and `@preserves` are rejected.
-- **Parameters and results** are numbers, bigints, booleans and strings. A parameter can also be an instance of a class, whose fields can change during a wait. A promise of a scalar is a parameter if no checked method calls the method. An object result or a promise of an object is not supported.
+- **Parameters and results** are numbers, bigints, booleans and strings. A parameter can also be an instance of a class, whose fields can change during a wait. A promise of a scalar is a parameter if no checked method calls the method. A result that is one object is not supported. A method without `await` can also take plain objects and arrays of them, and return a new array of new plain objects.
 - **`await this.load(x)` runs the body of `load`,** like any call of a method. Without `await` or `return` the call is rejected, and so is a call from a method that is not `async`, a constructor or a getter.
 - **Fields** can hold numbers, bigints, booleans, strings, class instances, maps and sets. At each `await`, VerifyScript forgets the size and entries of every map and set, so check `this.items.has(key)` again after the wait. A method can read the length of an array in a field, but not its elements, because a wait can change the length.
 - **A write to a field that an invariant uses** has to be a write to `this`, as in `this.count = 1`. A path such as `this.b` may lead to another object after each wait.

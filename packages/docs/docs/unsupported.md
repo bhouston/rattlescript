@@ -12,6 +12,7 @@ This page lists the features that VerifyScript leaves out by decision, with what
 | [`call`, `apply` and `bind`](supported/older-javascript.md#call-apply-and-bind)                      | A normal call, or an arrow function                |
 | [`this` outside a class](supported/older-javascript.md#this-outside-a-class)                         | A parameter                                        |
 | [Methods on a prototype](supported/older-javascript.md#methods-on-a-prototype)                       | `class`                                            |
+| [Functions assigned to a field](supported/older-javascript.md#functions-assigned-to-a-field)         | A static method or a function declaration          |
 | [Parameter properties](#parameter-properties)                                                        | A field, and an assignment in the constructor      |
 | [Namespaces](#namespaces)                                                                            | Declarations at the top level of a file            |
 | [`arguments`](supported/older-javascript.md#arguments)                                               | Named parameters                                   |
