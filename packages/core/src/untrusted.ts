@@ -85,8 +85,16 @@ const directives = (source: ts.SourceFile) =>
 export const suppresses = (source: ts.SourceFile) =>
   directives(source).length > 0 || uncheckedFile(source) >= 0 || acceptedErrors.has(source);
 
-// The lines on which TypeScript hides errors, with the position of the comment, and those with an accepted error.
-function suppressedLines(source: ts.SourceFile): Map<number, number> {
+// A read through null or undefined throws, or gives a scalar of the declared type. An implicit `any` is an `any` as if the
+// code had written it. No other error is known to leave every value with its declared type.
+const keepsTypes = (code: number) =>
+  [2531, 2532, 2533, 18047, 18048, 18049].includes(code) || (code >= 7000 && code < 8000);
+
+/**
+ * The lines on which TypeScript hides errors, with the position of the comment, and those with an accepted error. With
+ * `wrong`, only those where a value can get another type than its declared one.
+ */
+function suppressedLines(source: ts.SourceFile, wrong = false): Map<number, number> {
   const lines = new Map<number, number>();
   const starts = source.getLineStarts();
   for (const { range } of directives(source)) {
@@ -94,7 +102,8 @@ function suppressedLines(source: ts.SourceFile): Map<number, number> {
     do lines.set(++line, range.pos);
     while (line < starts.length && /^\s*(?:\/\/.*)?$/.test(source.text.slice(starts[line], starts[line + 1]).trim()));
   }
-  for (const { start } of acceptedErrors.get(source) ?? []) {
+  for (const { start, code } of acceptedErrors.get(source) ?? []) {
+    if (wrong && keepsTypes(code)) continue;
     const { line } = source.getLineAndCharacterOfPosition(start);
     if (!lines.has(line)) lines.set(line, start);
   }
@@ -102,10 +111,10 @@ function suppressedLines(source: ts.SourceFile): Map<number, number> {
 }
 
 /** The top-level statements that can contain a hidden error, with the position of the comment. */
-function suppressedStatements(source: ts.SourceFile): Map<ts.Node, number> {
+function suppressedStatements(source: ts.SourceFile, wrong = false): Map<ts.Node, number> {
   const found = new Map<ts.Node, number>();
   const unchecked = uncheckedFile(source);
-  const lines = suppressedLines(source);
+  const lines = suppressedLines(source, wrong);
   if (!lines.size && unchecked < 0) return found;
   const line = (pos: number) => source.getLineAndCharacterOfPosition(pos).line;
   for (const node of [...source.statements, source.endOfFileToken]) {
@@ -1090,6 +1099,8 @@ export function untrustedStatements(
       (file) => !platformFile(file) && !(file.isDeclarationFile && program.isSourceFileFromExternalLibrary(file)),
     );
   const symbolOf = (node: ts.Node) => symbolAt(node, checker);
+  // Each part that a value of a wrong type reaches, with the part that has the error.
+  const wrongValues = new Map<Part, Part>();
   for (const source of files) {
     for (const [node, pos] of suppressedStatements(source)) {
       if (ts.isClassDeclaration(node) && hasContractTag(node) && independentMembers(node)) {
@@ -1100,6 +1111,13 @@ export function untrustedStatements(
         }
       } else add(node, within(source, pos), usedBy(source, pos), hidesType(node, checker), errorsIn(node));
     }
+    const wrong = suppressedStatements(source, true);
+    const start = (statement: ts.Node) => {
+      for (const node of [statement, ...innerTypes(statement)])
+        for (const part of [node, partsOf(node).types, partsOf(node).reach])
+          if (found.has(part)) wrongValues.set(part, part);
+    };
+    for (const node of wrong.keys()) start(node);
     // TypeScript allows no assignment to a function and no conflicting field in a derived class, but a
     // hidden line may contain one. Then the function or the base class is not what its declaration says.
     const lines = suppressedLines(source);
@@ -1115,8 +1133,10 @@ export function untrustedStatements(
           if (pos < 0) return;
           const inTypes = hidesType(node, checker);
           for (const d of baseClasses(node, checker))
-            if (files.includes(d.getSourceFile()))
+            if (files.includes(d.getSourceFile())) {
               add(topLevel(d), usedBy(source, pos), usedBy(source, pos), inTypes, errorsIn(node));
+              if (wrong.has(topLevel(node))) start(topLevel(d));
+            }
         }
         if (!ts.isIdentifier(node) || !assigned(node)) return;
         const pos = hidden(node);
@@ -1124,12 +1144,12 @@ export function untrustedStatements(
         const symbol = symbolOf(node);
         const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
         for (const d of target?.declarations ?? [])
-          if (ts.isFunctionDeclaration(d))
+          if (ts.isFunctionDeclaration(d)) {
             add(topLevel(d), usedBy(source, pos), usedBy(source, pos), true, errorsIn(topLevel(node)));
+            if (wrong.has(topLevel(node))) start(topLevel(d));
+          }
       });
   }
-  // Each part that a hidden error reaches, with the part that has the error.
-  const hiddenErrors = new Map([...found.keys()].map((part) => [part, part]));
   for (const statement of indexed ? files.flatMap((file) => [...file.statements]) : []) {
     const types = givenTypes(statement, checker);
     const wrong = givenTypes(statement, indexed!).flatMap(([node, type], k) =>
@@ -1345,7 +1365,7 @@ export function untrustedStatements(
     checked.set(cls, known);
     return known;
   };
-  for (const [part, origin] of hiddenErrors) {
+  for (const [part, origin] of wrongValues) {
     if (!checked.size) break;
     // `reach` only says that a type leads to the error, not that the code runs with a wrong value.
     if ('reach' in part) continue;
@@ -1361,7 +1381,7 @@ export function untrustedStatements(
         }
     }
     for (const user of [origin, part].flatMap((p) => [...(users.get(p) ?? []), ...(holders.get(p) ?? [])]))
-      if (!hiddenErrors.has(user)) hiddenErrors.set(user, origin);
+      if (!wrongValues.has(user)) wrongValues.set(user, origin);
   }
   const spread = (except?: Set<Part>) => {
     for (const { part, indirect } of pending)
