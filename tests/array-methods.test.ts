@@ -510,3 +510,30 @@ export function ${prefix}${count}(xs: readonly ${type}[], ys: readonly ${type}[]
   expect(report.verified).toEqual(expected);
   expect(new Set(report.messages)).toEqual(new Set(['Postcondition failed']));
 }, 240_000);
+
+const literalSearch = (post: string, type: string, call: string) =>
+  `/** @ensures ${post} */\nexport function f(x: ${type}, y: ${type}): ${call.includes('indexOf') ? 'number' : 'boolean'} { return ${call}; }`;
+test.each([
+  ['string', "['a', 'b'].includes(x)", "result === (x === 'a' || x === 'b')"],
+  ['string', "['a', 'b', 'a'].indexOf(x)", "result === (x === 'a' ? 0 : x === 'b' ? 1 : -1)"],
+  ['number', '[y, -0].includes(x)', 'result === (x === 0 || x === y || Object.is(x, y))'],
+  ['number', '[NaN, 1].indexOf(x)', 'result === (x === 1 ? 1 : -1)'],
+  ['string | null', "[y, 'a'].includes(x)", "result === (x === y || x === 'a')"],
+  ['string | number', "['string', 'number'].includes(typeof x)", 'result'],
+  ['unknown', "['string', 'number'].indexOf(typeof x)", "(result === 1) === (typeof x === 'number')"],
+])('%s: %s', async (type, call, post) => {
+  expect(await check(literalSearch(post, type, call))).toEqual({ verified: ['f'], messages: [] });
+  expect(await check(literalSearch(`!(${post})`, type, call))).toEqual({
+    verified: [],
+    messages: ['Postcondition failed'],
+  });
+});
+
+test('a search in an array literal evaluates every element and accepts one value', async () => {
+  const one = async (value: string) =>
+    (await check(`export function f(xs: readonly number[]): boolean { return ${value}; }`)).messages;
+  expect(await one('[1, xs[0]].includes(1)')).toEqual(['Array index out of bounds']);
+  expect(await one('[1, 2].includes(xs[0])')).toEqual(['Array index out of bounds']);
+  expect(await one('[1, 2].includes(1, 1)')).toEqual([expect.stringContaining('A start position is unsupported')]);
+  expect(await one('[...xs, 1].includes(1)')).toEqual([expect.stringContaining('without spreads or holes')]);
+});

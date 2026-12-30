@@ -160,13 +160,13 @@ function tested(lowering: Lowering, op: string, value: ts.Expression, scope: Sco
 }
 
 /** The value of `switch (typeof x)`, or of a local that keeps a typeof, and the test of a case. */
-export function typeofSwitch(lowering: Lowering, node: ts.Expression, scope: Scope) {
+export function typeofSwitch(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode = executable) {
   const at = inner(node);
   const stored = storedTypeof(at, lowering.checker);
   if (!ts.isTypeOfExpression(at) && !(stored && scope.has(stored.name))) return;
   return {
     expr: ts.isTypeOfExpression(at)
-      ? tested(lowering, 'typeof', at.expression, scope, executable)
+      ? tested(lowering, 'typeof', at.expression, scope, mode)
       : ({ kind: 'var', name: stored!.name, loc: location(at) } as Expr),
     is(operand: Expr, label: ts.Expression): Expr {
       const answer = inner(label);
