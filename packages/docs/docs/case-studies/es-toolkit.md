@@ -70,3 +70,5 @@ The denominator is the [saved inventory](https://github.com/bhouston/verifyscrip
 The check flags 37 calls where unchecked code must meet a precondition. The `every` contract assumes a pure predicate. A [callback that changes a captured variable](https://github.com/bhouston/verifyscript/issues/491), such as a counter of visited entries, falls outside that model.
 
 In `toFinite`, the expression `value === 0 ? value : 0` can return a value typed as `any`. The checker requires a type guard before treating it as a number. This also blocks the proof of `toInteger`, which calls `toFinite` ([#1428](https://github.com/bhouston/verifyscript/issues/1428)).
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 67 of the 182 contracts, helpers included, allow only one result for each permitted input, and 40 of these repeat the body of the function. Another 81 allow more than one result for some input. The review gives no answer for the other 34.

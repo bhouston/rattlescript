@@ -62,3 +62,5 @@ pnpm verify
 ## Limits to further coverage
 
 The contracts cover path parsing. Which files a directory scan visits also depends on the file system. A command can be a string or an array of strings in an optional parameter ([#1412](https://github.com/bhouston/verifyscript/issues/1412)).
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 3 of the 5 contracts allow only one result for each permitted input, and 1 of these repeats the body of the function. The review gives no answer for the other 2.

@@ -67,6 +67,8 @@ The inventory includes 142 top-level function declarations, two variable-bound f
 
 The study branch replaces three uses of numeric exponentiation with `Math.pow`, spells out two coordinate reads and compares missing values directly with `null`. The [comparison script](https://github.com/bhouston/color.js/blob/verifyscript-contracts/verifyscript-equivalence.mjs) checked 10,284 results against the original source. The proofs assume ordinary number inputs and arrays with standard iteration. They leave the full conversion pipeline and the rounding scale in `toPrecision` unchecked.
 
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 5 of the 20 contracts allow only one result for each permitted input, and 1 of these repeats the body of the function. Another 14 allow more than one result for some input. The review gives no answer for the last one.
+
 ## Run it yourself
 
 From the [study branch](https://github.com/bhouston/color.js/tree/verifyscript-contracts), check the contracts and run the [three reproductions](https://github.com/bhouston/color.js/blob/verifyscript-contracts/verifyscript-repro.mjs).

@@ -67,3 +67,5 @@ pnpm verify
 ## Limits to further coverage
 
 The 16-bit and 32-bit readers require complete input. Truncated buffers and the 64-bit reader remain unchecked.
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 4 of the 11 contracts allow only one result for each permitted input. Another 4 allow more than one result for some input. The review gives no answer for the other 3.
