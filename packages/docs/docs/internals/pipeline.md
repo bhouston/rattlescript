@@ -211,7 +211,7 @@ For `vsc build`, `analyze` continues only if there are no diagnostics:
 
 - `emit` in [emit.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/emit.ts) erases contracts and proof-only code from the `.vts` module and prints JavaScript and declarations.
 - [contract-docs.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/contract-docs.ts) prints each contract as JSDoc tags for both outputs.
-- With `--checked-exports`, `guardExports` in [guards.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/guards.ts) adds runtime checks on exported functions. It prints them from the lowered contract, so they have the meaning that was proved. It also takes `.ts` and `.js` modules, which `emitSources` compiles from the text that the user wrote.
+- With `--checked-exports`, `guardExports` in [guards.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/guards.ts) adds runtime checks on exported functions. It prints them from the lowered contract, so they have the meaning that was proved. It also takes `.ts` and `.js` modules, which `emitSources` compiles from the text that the user wrote. Its JavaScript transform removes a module-local lemma only when no identifier outside its proof names it or refers to `eval`. This keeps exports and possible runtime references intact.
 
 ## Methods and classes
 
