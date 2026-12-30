@@ -43,6 +43,30 @@ const pick =
 // Each row: the helpers, the body of `probe`, its result type, a true guarantee and a false one.
 const calls: [string, string, string, string, string, string][] = [
   [
+    'a numeric predicate on a value from a repeatable call',
+    '/** @ensures result === finite */\nfunction finiteByDefault(a: number, finite: boolean = Number.isFinite(a)): boolean { return finite; }\n',
+    'return finiteByDefault(Math.abs(-4));',
+    'boolean',
+    'result',
+    '!result',
+  ],
+  [
+    'a numeric predicate with a missing argument',
+    '/** @ensures result === safe */\nfunction valid(a: number, safe: boolean = Number.isSafeInteger(a)): boolean { return safe; }\n',
+    'return valid(0.5, undefined);',
+    'boolean',
+    '!result',
+    'result',
+  ],
+  [
+    'an explicit argument in place of a predicate',
+    '/** @ensures result === nan */\nfunction valid(a: number, nan: boolean = Number.isNaN(a)): boolean { return nan; }\n',
+    'return valid(NaN, false);',
+    'boolean',
+    '!result',
+    'result',
+  ],
+  [
     'an array element at an earlier index',
     '/** @requires 0 <= i && i < xs.length\n * @ensures result === b */\nfunction item(xs: readonly bigint[], i: int, b: bigint = xs[i]!): bigint { return b; }\n',
     'const data = [4n,5n]; const i:int = 0; return item(data,1);',
@@ -160,7 +184,7 @@ export function probe(): number { return above(255); }
   expect(safe.messages).toContain('Unsafe integer arithmetic');
 });
 
-const constant = 'Parameter defaults must be closed constant expressions without calls';
+const constant = 'Parameter defaults must be closed constant expressions or use supported Math and Number calls';
 test.each([
   [
     'a call',
@@ -180,6 +204,16 @@ test.each([
     'a value of a type parameter',
     'export function probe<T>(a: T, b: boolean = a === a): boolean { return b; }',
     constant,
+  ],
+  [
+    'a shadowed Number predicate',
+    'const Number = { isInteger: (_: number) => true };\nexport function probe(x: number, b: boolean = Number.isInteger(x)): boolean { return b; }',
+    constant,
+  ],
+  [
+    'a call hidden inside a numeric argument',
+    `${next}export function probe(x: number): number { return next(Math.abs(next(x))); }`,
+    'The default of b reads a. Pass b, or pass a name or a literal for a',
   ],
   [
     'an argument that runs a function',

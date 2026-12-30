@@ -11,6 +11,7 @@ import {
   type Shape,
   type Sort,
   errorChecks,
+  fieldArrays,
   holdsArray,
   inputsOf,
   instantiateSort,
@@ -357,6 +358,7 @@ function instantiation(
   node: ts.CallExpression,
   fn: Fn,
   inputs: string[],
+  rest: number,
   offset: number,
   scope: Scope,
   mode: Mode,
@@ -405,7 +407,21 @@ function instantiation(
     const own = sort && parameter(sort);
     const base = own && sortParts(own).base;
     if (!own || !isGeneric(base)) continue;
-    if (isArray(sort)) {
+    if (i === rest) {
+      // Infer from the elements at this call, including every named spread.
+      // Cache ordinary arguments so the array construction uses the same reads.
+      for (const item of node.arguments.slice(offset + i)) {
+        if (ts.isSpreadElement(item)) {
+          const sort = arrayArgument(lowering, item.expression, scope);
+          if (!isArray(sort)) return fail(item, 'Spread a named array of scalars for a generic rest parameter');
+          learn(own, item, elementSort(sort));
+        } else {
+          const value = lowering.expression(item, scope, mode);
+          lowered.set(item, value);
+          learn(own, item, value.sort);
+        }
+      }
+    } else if (isArray(sort)) {
       const records = givenRecords(lowering, arg, typeParameterName(base), declaredName(fn.name));
       if (records) lowered.set(arg, records);
       const array = records ? undefined : arrayArgument(lowering, arg, scope);
@@ -488,7 +504,7 @@ function objectsIn(lowering: Lowering, given: ts.Expression | undefined, shape: 
 const givenFunction = (input: string, name: string) =>
   `${input} of ${name} can be a function, and this one could change something. Leave it out, or pass undefined or a function that is a parameter, as in options?.in`;
 
-// A later default substitutes this argument. Never duplicate a call, a read through a
+// A later default substitutes this argument. Never duplicate a user call, a read through a
 // reference, or a computation that can run user code. Local scalar bindings cannot be
 // assigned by another argument of a supported call.
 function repeatableArgument(expr: Expr): boolean {
@@ -502,6 +518,26 @@ function repeatableArgument(expr: Expr): boolean {
       return repeatableArgument(expr.operand);
     case 'binary':
       return repeatableArgument(expr.left) && repeatableArgument(expr.right);
+    case 'math':
+      // No user code, approximation, iteration or fresh result on the repeated evaluation.
+      return (
+        !expr.spread &&
+        !expr.quotient &&
+        [
+          'abs',
+          'min',
+          'max',
+          'floor',
+          'ceil',
+          'round',
+          'trunc',
+          'isNaN',
+          'isFinite',
+          'isInteger',
+          'isSafeInteger',
+        ].includes(expr.method) &&
+        expr.args.every(repeatableArgument)
+      );
     default:
       return false;
   }
@@ -717,7 +753,7 @@ export function functionCall(
       fail(value, 'Expected a bigint literal or binding for the callback context');
     lowering.expected(value, scope, mode, 'bigint');
   }
-  const { types, lowered, sortOf } = instantiation(lowering, node, target.fn, inputs, offset, scope, mode);
+  const { types, lowered, sortOf } = instantiation(lowering, node, target.fn, inputs, rest, offset, scope, mode);
   const elements = target.fn.arrayResult && sortParts(elementSort(sortOf(target.fn.arrayResult))).base;
   if (recordFields(elements))
     fail(
@@ -916,11 +952,65 @@ export function functionCall(
       return [];
     }
     if (i === rest) {
-      const sort = target.fn.params.find((p) => p.name === input)!.sort as ArraySort;
+      const rows = target.fn.records?.find((r) => r.name === input && r.array);
+      if (rows) {
+        const shape = rows.sort as Shape;
+        const suppliedRows = node.arguments.slice(rest + offset);
+        const cols = fieldArrays(input, shape);
+        const [spread] = suppliedRows;
+        if (suppliedRows.length === 1 && spread && ts.isSpreadElement(spread) && ts.isIdentifier(spread.expression)) {
+          const arrays = records(spread.expression, shape, i);
+          return arrays.map((array, j): Expr => ({
+            kind: 'join',
+            sort: cols[j]!.sort,
+            arrays: [array.kind === 'var' ? { ...array, kind: 'array' } : array],
+            loc: location(spread),
+            ...(j === 0 && { spreadArgs: true }),
+          }));
+        }
+        // Transpose only effect-free literals. A computed field could otherwise
+        // run out of order when fields become separate argument arrays.
+        const values = suppliedRows.map((arg) => {
+          if (
+            !ts.isObjectLiteralExpression(arg) ||
+            arg.properties.length !== shape.length ||
+            !arg.properties.every(
+              (p) =>
+                ts.isPropertyAssignment(p) &&
+                ts.isIdentifier(p.name) &&
+                (ts.isNumericLiteral(p.initializer) ||
+                  ts.isBigIntLiteral(p.initializer) ||
+                  ts.isStringLiteral(p.initializer) ||
+                  p.initializer.kind === ts.SyntaxKind.TrueKeyword ||
+                  p.initializer.kind === ts.SyntaxKind.FalseKeyword),
+            )
+          )
+            return fail(
+              arg,
+              'Pass fresh record literals with scalar literal fields or spread one named array of records',
+            );
+          const fields = recordArgument(lowering, arg, shape, scope, mode);
+          if (fields.length !== cols.length - 1) return fail(arg, 'Expected one scalar per record field');
+          const identity: Expr = {
+            kind: 'apply',
+            name: '#object',
+            sort: 'bigint',
+            args: [],
+            fresh: true,
+            loc: location(arg),
+          };
+          return [...fields, identity];
+        });
+        return cols.map(({ sort }, j): Expr => ({ kind: 'elements', sort, values: values.map((row) => row[j]!), loc }));
+      }
+      const sort = sortOf(target.fn.params.find((p) => p.name === input)!.sort) as ArraySort;
       const start = rest + offset;
       const remaining = node.arguments.slice(start);
-      if (remaining.some(ts.isSpreadElement)) return [joined(lowering, node, scope, mode, sort, start).expr];
-      const values = remaining.map((arg) => lowering.expected(arg, scope, mode, elementSort(sort)));
+      if (remaining.some(ts.isSpreadElement)) return [joined(lowering, node, scope, mode, sort, start, lowered).expr];
+      const values = remaining.map((arg) => {
+        const value = lowered.get(arg);
+        return value ? convert(value, elementSort(sort), arg) : lowering.expected(arg, scope, mode, elementSort(sort));
+      });
       return [{ kind: 'elements', loc: location(node.arguments[start] ?? node), sort, values }];
     }
     // A default also replaces undefined.

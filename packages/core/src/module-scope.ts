@@ -560,18 +560,18 @@ export function closed(
   checker: ts.TypeChecker,
   constants: Constants,
   imports = false,
-  earlier: readonly ts.Declaration[] = [],
+  earlier?: readonly ts.Declaration[],
 ): boolean {
   const global = (id: ts.Expression) => globalObject(id, checker);
   const recurse = (child: ts.Expression) => closed(child, checker, constants, imports, earlier);
-  if (ts.isNonNullExpression(node) && ts.isElementAccessExpression(node.expression) && earlier.length)
+  if (ts.isNonNullExpression(node) && ts.isElementAccessExpression(node.expression) && earlier?.length)
     return recurse(node.expression);
   const read =
     (ts.isPropertyAccessExpression(node) && node.name.text === 'length') || ts.isElementAccessExpression(node)
       ? node.expression
       : node;
   const declared = ts.isIdentifier(read) && checker.getSymbolAtLocation(read)?.valueDeclaration;
-  if (declared && earlier.includes(declared)) {
+  if (declared && earlier?.includes(declared)) {
     const scalar = (type: ts.Type): boolean =>
       type.isUnion()
         ? type.types.every(scalar)
@@ -641,7 +641,7 @@ export function closed(
     // A string that gets too long throws, and nothing says that a default runs.
     if (
       op === ts.SyntaxKind.PlusToken &&
-      earlier.length &&
+      earlier?.length &&
       !(checker.getTypeAtLocation(node).flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike))
     )
       return closed(node, checker, constants, imports);
@@ -665,6 +665,21 @@ export function closed(
   }
   if (ts.isPropertyAccessExpression(node))
     return !node.questionDotToken && ['Math', 'Number'].includes(node.expression.getText()) && global(node.expression);
+  // The defaults of a function can test numbers without converting them or calling user code.
+  if (
+    earlier &&
+    ts.isCallExpression(node) &&
+    !node.questionDotToken &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    !node.expression.questionDotToken &&
+    node.expression.expression.getText() === 'Number' &&
+    global(node.expression.expression)
+  )
+    return (
+      ['isFinite', 'isNaN', 'isInteger', 'isSafeInteger'].includes(node.expression.name.text) &&
+      node.arguments.length === 1 &&
+      recurse(node.arguments[0]!)
+    );
   if (ts.isCallExpression(node))
     return (
       !node.questionDotToken &&

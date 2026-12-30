@@ -783,13 +783,14 @@ export function joined(
   mode: Mode,
   target?: ArraySort,
   start = 0,
+  lowered?: ReadonlyMap<ts.Expression, Typed>,
 ): { sort: ArraySort; expr: Expr } {
   let sort = target;
   const spreadArgs = ts.isCallExpression(node);
   const elements = spreadArgs ? node.arguments.slice(start) : node.elements;
   const parts = elements.map((e) => {
     if (ts.isOmittedExpression(e)) return fail(e, holesUnsupported);
-    if (!ts.isSpreadElement(e)) return { node: e, value: lowering.expression(e, scope, mode) };
+    if (!ts.isSpreadElement(e)) return { node: e, value: lowered?.get(e) ?? lowering.expression(e, scope, mode) };
     // A spread copies the elements that a local array has now, so it creates no alias.
     const local = localLists(lowering, e.expression, scope)?.lists;
     if (local?.[1]) fail(e, 'An entry of a Map has no name. Copy its keys, as in [...map.keys()], or its values');
