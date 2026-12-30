@@ -4,7 +4,7 @@ title: How much the contracts rule out
 
 # How much the contracts rule out
 
-A proof says that a function meets its contract. It does not say whether the contract would catch a wrong result. [`vsc check --review`](../ai-agents.md#review-the-contract) measures that for 33 of the projects: **1,275 verified: 467 exact (172 repeat the body), 544 loose, 25 inconclusive, 239 unsupported**.
+A proof says that a function meets its contract. It does not say whether the contract would catch a wrong result. [`vsc check --review`](../ai-agents.md#review-the-contract) measures that for 33 of the projects: **1,276 verified: 468 exact (172 repeat the body), 544 loose, 25 inconclusive, 239 unsupported**.
 
 - An **exact** contract allows only one result for each permitted input. It can still state the wrong rule, and one that repeats the body also repeats its mistakes.
 - A **loose** contract allows two results for some input. That can be deliberate.
@@ -33,7 +33,7 @@ A proof says that a function meets its contract. It does not say whether the con
 | jest-gpu            |        5 |     1 |                         0 |     0 |            1 |           3 |
 | Koa                 |       13 |     9 |                         4 |     4 |            0 |           0 |
 | lodash              |      108 |    42 |                        12 |    44 |            2 |          20 |
-| node-prewarm        |        7 |     4 |                         0 |     2 |            1 |           0 |
+| node-prewarm        |        8 |     5 |                         0 |     2 |            1 |           0 |
 | node-semver         |       18 |    15 |                         4 |     3 |            0 |           0 |
 | nodemon             |       14 |    12 |                         0 |     2 |            0 |           0 |
 | PixiJS              |      105 |    12 |                         3 |    11 |            1 |          81 |

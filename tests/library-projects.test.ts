@@ -345,6 +345,28 @@ export function f(path: string): number { ${body} }
     const stat = exists('return existsSync(path) ? statSync(path).size : 0;');
     await rejected({ ...node, 'main.ts': stat }, "Cannot use statSync from 'node:fs': ", {}, types);
   });
+  test('a missing file and a read failure after existsSync both return zero', async () => {
+    const source = (missing: number, failure: number) => `import { existsSync } from 'node:fs';
+/** @ensures !fails && result === 1 */
+function read(fails: boolean): number {
+  if (fails) throw new Error('file disappeared');
+  return 1;
+}
+/** @ensures result === 0 || result === 1
+ * @ensures !fails || result === 0 */
+export function f(path: string, fails: boolean): number {
+  if (!existsSync(path)) return ${missing};
+  try { return read(fails); } catch { return ${failure}; }
+}`;
+    const run = (missing: number, failure: number) =>
+      check({ ...node, 'main.ts': source(missing, failure) }, {}, types);
+    expect(await run(0, 0)).toEqual({ verified: ['read', 'f'], messages: [] });
+    for (const [a, b] of [
+      [1, 0],
+      [0, 1],
+    ] as const)
+      expect((await run(a, b)).messages.join()).toContain('Postcondition failed');
+  });
   test('the contract of existsSync leaves its type alone', async () => {
     const url = `import { existsSync } from 'node:fs';
 export const here = existsSync(new URL('file:///'));

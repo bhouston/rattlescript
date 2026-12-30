@@ -207,3 +207,41 @@ test('reduction postconditions must provide a predicate', async () => {
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]?.message).toContain('one expression on one line after @ensures');
 });
+
+test.each(['bigint', 'number'])(
+  'infers the exact left sum of %s arrays',
+  async (type) => {
+    const zero = type === 'bigint' ? '0n' : '0';
+    const sum = `xs.reduce((acc, x) => acc + x, ${zero})`;
+    const post = type === 'bigint' ? `result === ${sum}` : `Object.is(result, ${sum})`;
+    const code = `/** @param {readonly ${type}[]} xs
+ * @returns {${type}}
+ * @ensures ${post}
+ */
+export function total(xs) {
+  let s = ${zero};
+  for (let i = 0; i < xs.length; i++) s += xs[i];
+  return s;
+}`;
+    expect(await check(code)).toEqual({ verified: ['total'], diagnostics: [] });
+    expect((await check(code.replace('s +=', 's -='))).verified).toEqual([]);
+  },
+  60000,
+);
+
+test('a zero-seeded float sum preserves the order of rounding and the sign of its seed', async () => {
+  const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
+  expect(sum([1e20, -1e20, 1])).toBe(1);
+  expect(sum([1, -1e20, 1e20])).toBe(0);
+  const code = `/** @param {readonly number[]} xs
+ * @returns {number}
+ * @ensures Object.is(result, xs.reduce((s, x) => s + x, 0))
+ */
+export function total(xs) {
+  let s = 0;
+  for (let i = 0; i < xs.length; i++) s += xs[i];
+  return s;
+}`;
+  expect((await check(code.replace('let s = 0;', 'let s = -0;'))).verified).toEqual([]);
+  expect((await check(code.replace('xs[i]', 'xs[xs.length - 1 - i]'))).verified).toEqual([]);
+}, 60_000);

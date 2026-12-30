@@ -53,7 +53,7 @@ export const isEnumValue = ({ body }: ts.ModuleDeclaration) => {
  * Reject the features that checked code cannot use on purpose, with a message that names them. The page "Unsupported
  * features" of the documentation gives the reasons.
  */
-export function refuseFeatures(node: ts.Node, checker: ts.TypeChecker): void {
+export function refuseFeatures(node: ts.Node, checker: ts.TypeChecker, forwarded = false): void {
   if (ts.isEnumDeclaration(node)) fail(node, enumUnsupported(node.name.text));
   if (ts.isAsExpression(node) && !ts.isConstTypeReference(node.type))
     if (checker.getTypeFromTypeNode(node.type).flags & ts.TypeFlags.EnumLike)
@@ -67,7 +67,7 @@ export function refuseFeatures(node: ts.Node, checker: ts.TypeChecker): void {
     const symbol = valueSymbol(node, checker);
     const declaration = symbol?.valueDeclaration;
     // The object that JavaScript makes has no declaration, unlike a parameter or a field of this name.
-    if (text === 'arguments' && symbol && !symbol.declarations) fail(node, argumentsUnsupported);
+    if (text === 'arguments' && symbol && !symbol.declarations && !forwarded) fail(node, argumentsUnsupported);
     if (
       text === 'Array' &&
       ts.isCallOrNewExpression(parent) &&
@@ -82,5 +82,5 @@ export function refuseFeatures(node: ts.Node, checker: ts.TypeChecker): void {
       if (!ts.findAncestor(node, ts.isTypeNode)) fail(node, namespaceUnsupported(text));
     }
   }
-  ts.forEachChild(node, (child) => refuseFeatures(child, checker));
+  ts.forEachChild(node, (child) => refuseFeatures(child, checker, forwarded));
 }

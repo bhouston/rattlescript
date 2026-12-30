@@ -2,6 +2,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { isBuiltin } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { proofImport } from './proof-imports.js';
 import { anything } from './declared-sorts.js';
 import { markers } from './emit.js';
 import {
@@ -333,7 +334,8 @@ export function resolveImports(
           ? found(annotations + '.d.ts', ts.Extension.Dts)
           : found(annotations + '.ts', ts.Extension.Ts);
       const proof = resolve(dirname(from), literal.text + '.ts');
-      if (native.has(resolve(from)) && native.has(proof)) return found(proof, ts.Extension.Ts);
+      if ((native.has(resolve(from)) || proofImport(literal.parent)) && native.has(proof))
+        return found(proof, ts.Extension.Ts);
       const mode = ts.getModeForUsageLocation(source, literal, options);
       return ts.resolveModuleName(literal.text, from, options, host, cache, redirected, mode);
     });
