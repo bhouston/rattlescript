@@ -35,8 +35,8 @@ export type ModuleWrites = {
   properties: Set<string>;
   /** The part of `properties` that may reach an instance of a class from another file, with the objects that get it. */
   foreign: Map<string, ts.Expression[]>;
-  /** The rest of `properties`, which a method can give another object that it runs on, with each `this` there. */
-  own: Map<string, ts.Expression[]>;
+  /** The rest of `properties`, which a method can give another object that it runs on. */
+  own: Set<string>;
   /** The objects that get a value under a key which only the run knows, and each text that can be the key `prototype`. */
   computed: ts.Expression[];
   /** The objects that get members whose names the code does not write, as in `Object.assign(object, source)`. */
@@ -689,7 +689,7 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     moduleBindings: new Set(),
     properties: new Set(),
     foreign: new Map(),
-    own: new Map(),
+    own: new Set(),
     computed: [],
     unnamed: [],
     stores: new Map(),
@@ -722,7 +722,7 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     if (ownInstance(object) && key !== 'prototype') {
       // The object in a constructor or an initializer is a new one.
       const member = ts.findAncestor(object, ts.isClassElement)!;
-      if (!ts.isConstructorDeclaration(member) && !ts.isPropertyDeclaration(member)) put(writes.own, key, object);
+      if (!ts.isConstructorDeclaration(member) && !ts.isPropertyDeclaration(member)) writes.own.add(key);
     }
     // As in `const modes = {}; modes.add = [1, 1]`. This object is no instance of a class. If a cast or a prototype
     // makes it one, a call of the member throws and gives no wrong result. A function there still counts.

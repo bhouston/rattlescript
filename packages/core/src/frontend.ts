@@ -98,8 +98,6 @@ import {
   typedLength,
   usedClasses,
   webAttribute,
-  mayHoldMethod,
-  type ReplacedNames,
 } from './patches.js';
 import {
   either,
@@ -2555,8 +2553,8 @@ export function lower(
   overriders: ReadonlyMap<string, readonly Overrider[]>;
   /** The writes to a member of an object that can be a built-in one. */
   builtinWrites: BuiltinWrite[];
-  /** The members of built-ins that other code may replace. */
-  replacedNames: ReplacedNames;
+  /** The members of built-ins that other code may replace, with whether it can replace an accessor. */
+  replacedNames: ReadonlyMap<string, boolean>;
   /** With `contractsOnly`, how many functions were left out. */
   withoutContract: number;
   /** Declarations to look for in project files outside the proof groups. */
@@ -3870,7 +3868,6 @@ export function lower(
   };
   const isKept = (d: ts.Declaration) => {
     const name = ts.getNameOfDeclaration(d)?.getText() ?? '';
-    if (ts.isMethodSignature(d) || ts.isFunctionDeclaration(d)) return !replacedNames.method(name);
     return (typedLength(d) || (webAttribute(d) && settable(name))) && onlyAssigns(name);
   };
   const foreignNames = new Set(
@@ -3882,10 +3879,8 @@ export function lower(
   );
   for (const name of foreignNames) replaced.add(name);
   // A method can run with another object as `this`.
-  const ownWrites = [...written].flatMap(([file, writes]) =>
-    'own' in writes && !elsewhere.has(file) ? [writes.own] : [],
-  );
-  for (const own of ownWrites) for (const name of own.keys()) replaced.add(name);
+  for (const [file, writes] of written)
+    if ('own' in writes && !elsewhere.has(file)) for (const name of writes.own) replaced.add(name);
   const builtinWrites = [...written.values()].flatMap((writes) =>
     writes instanceof Unsupported
       ? []
@@ -3893,24 +3888,6 @@ export function lower(
           [...writes[kind]].flatMap(([key, to]) => to.filter(mayBeBuiltin).map((object) => ({ key, object, kind }))),
         ),
   );
-  const methodNames = new Map<string, boolean>();
-  const replacedNames: ReplacedNames = {
-    has: (name) => replaced.has(name),
-    // Only a few of the names are those of a method that checked code calls, so look at the types when one is.
-    method(name) {
-      let found = replaced.has(name) && methodNames.get(name);
-      if (found === undefined) {
-        const objects = [...written.values()].flatMap((writes) =>
-          'foreign' in writes ? (writes.foreign.get(name) ?? []).filter(mayBeBuiltin) : [],
-        );
-        const own = ownWrites.flatMap((names) => names.get(name) ?? []);
-        found = [...objects, ...own].some((object) => mayHoldMethod(object, name, checker));
-        methodNames.set(name, found);
-      }
-      return found;
-    },
-    accessor: (name) => builtinWrites.some(({ key, kind }) => kind === 'redefined' && key === name),
-  };
   // The check of a class reads its own file, so look for the writes of the others here.
   const patchedClasses: string[] = [];
   const replacedMembers = new Map<string, string>();
@@ -4057,13 +4034,12 @@ export function lower(
       const use = unknown && find();
       if (use) fail(use, `${use.getText().split('\n')[0]} ${mayReplace(unknown!)}`);
       try {
-        for (const part of parts)
-          standardCalls(part, { has: replacedNames.method }, names, 'by code that is not checked');
+        for (const part of parts) standardCalls(part, replaced, names, 'by code that is not checked');
       } catch (e) {
         fail(declaration, (e as Error).message);
       }
       // The source does not name the method that + and < call.
-      if ((unknown || replacedNames.method('valueOf')) && readsDate(fn))
+      if ((unknown || foreignNames.has('valueOf')) && readsDate(fn))
         fail(
           declaration,
           `valueOf of a Date ${unknown ? mayReplace(unknown) : 'may be replaced: code that is not checked writes to this name'}`,
@@ -4145,7 +4121,10 @@ export function lower(
     replacedMembers,
     overriders,
     builtinWrites,
-    replacedNames,
+    replacedNames: new Map([
+      ...[...replaced].map((name) => [name, false] as const),
+      ...builtinWrites.flatMap(({ key, kind }) => (kind === 'redefined' ? [[key, true] as const] : [])),
+    ]),
     ...rest,
   };
 }

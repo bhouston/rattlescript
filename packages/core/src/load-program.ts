@@ -41,7 +41,7 @@ import {
 } from './untrusted.js';
 import { classStandIns, standInForClass, sourceProgram } from './class-types.js';
 import { earlyReads, type UnsetField } from './early-reads.js';
-import { usedClasses, type Overrider, type ReplacedNames, type StaticScope } from './patches.js';
+import { usedClasses, type Overrider, type StaticScope } from './patches.js';
 import { location } from './unsupported.js';
 import type { Diagnostic, Location } from '@verifyscript/ir';
 import type { Settings } from './settings.js';
@@ -65,8 +65,8 @@ export interface ClassInputs {
   indirectStores: ReturnType<typeof indirectStores>;
   /** Why a file that no import connects can replace a method or an accessor of a class. */
   replaced: (cls: ts.ClassDeclaration, key: string) => string | undefined;
-  /** The members of built-ins that other code may replace, for a file. */
-  replacedNames: (file: string) => ReplacedNames | undefined;
+  /** The members of built-ins that other code may replace, for a file, with whether it can replace an accessor. */
+  replacedNames: (file: string) => ReadonlyMap<string, boolean> | undefined;
   /** Whether a write of a name in another file can change an object of a class. The generated form has fewer types. */
   mayWrite: (
     file: ts.SourceFile,

@@ -4475,11 +4475,8 @@ function lowerWith(
   const written = new Set(lowered.flatMap(({ file }) => [...moduleWrites(file).properties]));
   const elsewhere = sources.replacedNames?.(root.getSourceFile().fileName);
   // An assignment cannot replace an accessor such as the size of a set.
-  const isKept = (d: ts.Declaration) => {
-    const name = ts.getNameOfDeclaration(d)?.getText() ?? '';
-    if (ts.isMethodSignature(d) || ts.isFunctionDeclaration(d)) return !elsewhere!.method(name);
-    return !builtIn(d) || ((ts.isPropertySignature(d) || ts.isAccessor(d)) && !elsewhere!.accessor(name));
-  };
+  const isKept = (d: ts.Declaration) =>
+    !builtIn(d) || ((ts.isPropertySignature(d) || ts.isAccessor(d)) && !elsewhere!.get(d.name.getText()));
   for (const { copy, part, fn, file } of lowered) {
     // Only the contract of such a method was lowered.
     const read =
@@ -4488,7 +4485,7 @@ function lowerWith(
         : [copy];
     for (const node of read) {
       standardCalls(node, written, own);
-      if (elsewhere) standardCalls(node, { has: elsewhere.method }, own, 'by code that is not checked');
+      if (elsewhere) standardCalls(node, elsewhere, own, 'by code that is not checked');
       const used = elsewhere && builtinUse(node, sources.read(file).checker, new Set(), elsewhere, isKept);
       if (used) fail(used, `${used.getText()} may be replaced: code that is not checked writes to this name`);
     }
