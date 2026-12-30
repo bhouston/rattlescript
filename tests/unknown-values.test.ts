@@ -409,7 +409,7 @@ export function isNested(x: unknown): boolean { return Array.isArray(x) && Array
 export function first(x: unknown): number { return Array.isArray(x) && typeof x[0] === 'number' ? x[0] : 1; }
 export function outer(x: unknown): number { return Array.isArray(x) ? size(x[0]) : 0; }
 /** @ensures result */
-export function same(x: any, y: any): boolean { return !(Array.isArray(x) && x === y) || Object.is(x[2], y[2]); }
+export function same(x: any, y: any): boolean { return !(Array.isArray(x) && Array.isArray(y) && x === y) || Object.is(x[2], y[2]); }
 `);
 });
 
