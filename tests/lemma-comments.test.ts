@@ -565,3 +565,36 @@ test.each([
   const report = await check('/** @spec */ function valid(x: bigint) { return x >= 0n; }\n' + body);
   expect(report.problems.length).toBeGreaterThan(0);
 });
+
+test.each(['ts', 'js'])(
+  'erase module-local lemmas in %s',
+  async (ext) => {
+    const file = join(dir, 'local.' + ext);
+    writeFileSync(
+      file,
+      `/**
+ * @lemma
+ * @returns {void}
+ * @ensures true
+ */
+function fact()${ext === 'ts' ? ': void' : ''} {}
+/**
+ * @returns {bigint}
+ * @ensures result === 1n
+ */
+export function one()${ext === 'ts' ? ': bigint' : ''} {
+ /** @lemma fact() */
+ return 1n;
+}`,
+    );
+    const { diagnostics, outputs } = await compile([file], {
+      checkedExports: true,
+      compilerOptions: { noUnusedLocals: true },
+    });
+    expect(diagnostics).toEqual([]);
+    expect(outputs[0]!.javascript).not.toContain('function fact');
+    const built = await import('data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript));
+    expect(built.one()).toBe(1n);
+  },
+  120_000,
+);
