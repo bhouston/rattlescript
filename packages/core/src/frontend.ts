@@ -835,8 +835,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   const joined = join(lowering, node, scope, mode);
   if (joined) return joined;
-  const member = memberTest(lowering, node, scope, mode);
-  if (member) return member;
+  const tested = memberTest(lowering, node, scope, mode);
+  if (tested) return tested;
   const entry = maybeMissing(lowering, node, scope, mode);
   if (entry) {
     const missing = `${node.getText()} can be undefined`;
