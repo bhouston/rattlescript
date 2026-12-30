@@ -578,3 +578,29 @@ export function case${i}(year) { return ${isLeap}; }`;
   expect(report.diagnostics).toEqual([]);
   expect(report.verified).toHaveLength(years.length);
 }, 60000);
+
+test('Recharts angles and point distances allow unrestricted float64 inputs', async () => {
+  const file = source(
+    `
+/** @ensures implies(Number.isFinite(angle), result >= 0 && result < 180) */
+export function normalizeAngle(angle: number) {
+  return ((angle % 180) + 180) % 180;
+}
+
+type Coordinate = { x: number; y: number };
+/** @ensures Number.isNaN(result) || result >= 0 */
+export const distanceBetweenPoints = (point: Coordinate, anotherPoint: Coordinate) => {
+  const { x: x1, y: y1 } = point;
+  const { x: x2, y: y2 } = anotherPoint;
+  return Math.sqrt((x1 - x2) ** 2 + (y1 - y2) ** 2);
+};
+`,
+    'ts',
+  );
+  expect(await verify([file])).toEqual({ verified: ['normalizeAngle', 'distanceBetweenPoints'], diagnostics: [] });
+}, 60_000);
+
+test('a sum of squares can give a NaN distance', async () => {
+  const report = await verify([source(distance('result >= 0', 'Number.isNaN(ax)'))]);
+  expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+}, 60_000);
