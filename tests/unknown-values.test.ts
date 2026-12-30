@@ -263,8 +263,6 @@ test.each([
   ...[
     'type == null',
     'type === y',
-    'type === typeof y',
-    'type === other',
     "typeof type === 'string'",
     'Array.isArray(type)',
     'Object.is(type, y)',
@@ -302,6 +300,32 @@ test.each([
   else expect(shown).toMatch(value);
 });
 
+const several = [undefined, null, true, 0, NaN, 1n, 'x', Symbol('s'), () => 1, {}, [], new Date(0)];
+test.each([
+  ['typeof a === typeof b', "a !== 1 || b !== 'x' || !result", true],
+  ['typeof a === typeof b', "typeof a !== 'object' || result === (typeof b === 'object')", true],
+  ['typeof a === typeof b', 'a !== b || result', true],
+  ['typeof a !== typeof b', "result || (typeof a === 'string') === (typeof b === 'string')", true],
+  ['typeof b === typeof a', 'b !== undefined || result === (a === undefined)', true],
+  ['typeof a === typeof a', 'result', true],
+  ['typeof a === typeof b', '!result || a === b', false],
+  ['typeof a === typeof b', 'a !== null || b === null || !result', false],
+  ['typeof a !== typeof b', '!result', false],
+  ['typeof a === typeof b', "typeof a !== 'function' || !result", false],
+])('compares two answers of typeof: %s with %s', async (value, post, ok) => {
+  const code = (body: string) =>
+    `/** @ensures ${post} */\nexport function f(a: unknown, b: unknown): boolean { ${body} }`;
+  // A local keeps the answer for the value that it had.
+  const locals = `const x = typeof a; const y = typeof b; return ${value.replaceAll('typeof a', 'x').replaceAll('typeof b', 'y')};`;
+  for (const body of [`return ${value};`, ...(value.includes('b') ? [locals] : [])])
+    expect((await check(code(body))).verified).toEqual(ok ? ['f'] : []);
+  const claim = new Function('a', 'b', `const result = ${value}; return ${post};`) as (
+    a: unknown,
+    b: unknown,
+  ) => boolean;
+  expect(several.every((a) => several.every((b) => claim(a, b)))).toBe(ok);
+});
+
 const expected = (sort: string) =>
   `Expected ${sort}, got a value that can have another type. Test its type first, as in typeof x === 'number'`;
 const typeofOnly = 'typeof is supported only in a comparison with one of its results';
@@ -328,8 +352,7 @@ test.each([
   ['{ readonly a: number }', 'return { a: x };', expected('float64')],
   ['readonly number[]', 'return [x];', expected('float64')],
   ['string', 'return typeof x;', typeofOnly],
-  ['boolean', 'return typeof x === typeof y;', typeofOnly],
-  ['0 | 1', 'return x as 0 | 1;', 'x can be something other than number'],
+  ['0 | 1', 'return x as 0 | 1;', 'The checker cannot prove that the value has this type. Test the value instead'],
   ['boolean', 'return x instanceof Own;', 'Own must be a supplied function declaration or constant'],
 ])('rejects %s: %s', async (result, body, message) => {
   const { verified, messages } = await check(`
