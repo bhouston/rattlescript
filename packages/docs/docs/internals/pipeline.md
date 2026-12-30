@@ -320,6 +320,8 @@ For `vsc replay`, `pipeline` requests concrete inputs. While Z3's model is still
 
 The [property testing helpers](../comparisons/fast-check.md) run trusted callbacks in the caller's process. Input generators, model commands and scheduled promises can demonstrate a failing case. They never contribute a proof to `analyze`.
 
+For [`vsc export-lean`](../cli-guide.md#export-a-lean-proof), `generateLeanProof` in `lean.ts` passes a snapshot of one source file to `analyze`. When the check succeeds, the `verifiedFunctions` collector reads the checked functions from each group's signatures. The exporter translates the supported intermediate expressions, returning branches and contract clauses into Lean. It evaluates the preconditions on an entry witness while translating them. Lean checks the witness and proves the theorem with `omega` when you run the generated file. This path shares the JavaScript front end with ordinary verification. Lean checks the translated definitions independently of Z3, but it cannot catch a translation error or a stale copy of a package.
+
 For `vsc build`, `analyze` continues only if there are no diagnostics:
 
 - `emit` in [emit.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/emit.ts) erases contracts and proof-only code from the `.vts` module and prints JavaScript and declarations.
@@ -361,7 +363,7 @@ VerifyScript has no verified backend and no proof that its translation is correc
 - **Z3.** With `--require-certificates`, [certificates.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/certificates.ts) also checks a certificate in integer arithmetic for each `unsat` answer and rejects the function if there is none. The translation, the certificate checker and `sat` answers remain trusted.
 - **External contracts.** The verifier assumes that contract packs and the contracts in package declarations describe the real library. For a parse or decoder, it assumes the installed library enforces the rules read by its schema provider.
 - **Proof reuse.** A verification session trusts the comparison in [incremental.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/incremental.ts) when it reuses a result.
-- **Output and runtime.** For `vsc build`, the emitter, the TypeScript printer and transpiler, and any generated guards. In every mode, the JavaScript engine that runs the code.
+- **Output and runtime.** For `vsc export-lean`, the translation from the checked function and its contract to Lean. For `vsc build`, the emitter, the TypeScript printer and transpiler, and any generated guards. In every mode, the JavaScript engine that runs the code.
 - **Callers.** Unchecked code must pass values that meet the declared types and preconditions.
 
 These can be wrong without making a false proof: guessed loop invariants, which the engine must prove, suggested properties, which the verifier checks, and the display of counterexamples.

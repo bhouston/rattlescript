@@ -4,12 +4,13 @@ description: Use the vsc command to verify JavaScript and TypeScript contracts, 
 
 # CLI guide
 
-The `vsc` command has five subcommands. This page shows the usual call of each, starting with `check`, and links to the generated list of flags.
+This page shows how to run the `vsc` subcommands, starting with `check`, and links to the generated list of flags.
 
 | Command                                             | What it does                                                               | Runs your code |
 | --------------------------------------------------- | -------------------------------------------------------------------------- | -------------- |
 | [`vsc check`](cli/vsc-check.md)                     | Checks the contracts in JavaScript, TypeScript and `.vts` files.           | No             |
 | [`vsc build`](cli/vsc-build.md)                     | Checks `.vts` modules, then writes JavaScript and TypeScript declarations. | No             |
+| [`vsc export-lean`](cli/vsc-export-lean.md)         | Verifies a bigint function and prints a Lean 4 proof script.               | No             |
 | [`vsc replay`](cli/vsc-replay.md)                   | Checks contracts and runs supported counterexamples on the actual exports. | Yes            |
 | [`vsc suggest`](cli/vsc-suggest.md)                 | Suggests preconditions, postconditions or loop annotations.                | No             |
 | [`vsc explore-aliases`](cli/vsc-explore-aliases.md) | Runs a fixture with each pair of its objects made the same object.         | Yes            |
@@ -178,3 +179,18 @@ export VERIFYSCRIPT_CRASH_REPORTS=1
 | The versions of VerifyScript and Node.js, and the operating system                         | Your user name, host name and environment      |
 
 As with any request, the server sees your IP address. The report asks Sentry not to store it. `vsc` prints the ID of each report that it sends, which you can add to an issue. [crash-report.ts](https://github.com/bhouston/verifyscript/blob/main/packages/cli/src/crash-report.ts) builds the report.
+
+## Export a Lean proof
+
+Check [discount.js](https://github.com/bhouston/verifyscript/blob/main/examples/discount.js) and print a standalone Lean 4 file. Run Lean separately to check the generated theorem and the example showing that the preconditions can hold.
+
+```sh
+vsc export-lean examples/discount.js > Discount.lean
+lean -DwarningAsError=true Discount.lean
+```
+
+Supply a JavaScript or TypeScript file containing one named `export function` with simple `bigint` parameters, a `bigint` result and at least one postcondition. Use returns, returning `if` branches, conditional expressions, integer addition, subtraction, negation, comparisons and Boolean connectives. The entry example tries zero for every parameter. Use `--witness=10,2` to give an input in parameter order, with decimal integers and no `n` suffix.
+
+For [FormalJS](comparisons/formaljs.md), use `--package name@1.2.3` and `--source-path dist/file.js` to identify the release and original file. If you applied a patch, `--patch fix.patch` records its hash. These options supply metadata. The command reads the annotated local source and does not fetch, patch or execute a package.
+
+Lean proves the claim about the generated definition over mathematical integers. Review it against the published implementation and compare their outputs on boundary cases. Regenerate in the same directory layout and compare the files in CI to detect changes to the source, contract or patch. A successful export alone does not establish that Lean checked the proof.

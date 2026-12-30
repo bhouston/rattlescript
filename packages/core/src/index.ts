@@ -17,6 +17,7 @@ export {
   type PromiseLimits,
 } from './promise-order.js';
 export * from './verify.js';
+export { generateLeanProof } from './lean.js';
 export {
   findCounterexample,
   type GenerationOptions,

@@ -72,6 +72,8 @@ import type { CompileOptions, CompileReport, Evidence, Options, Output } from '.
 interface Collectors {
   /** Source forms of inferred loop clauses. The suggester checks them again as explicit annotations. */
   loops?: (at: Location, name: string, invariant?: string, decreases?: string) => void;
+  /** Verified top-level functions in their checked representation, for proof export. */
+  verifiedFunctions?: Fn[];
   clauses?: ClauseInventory;
   tape?: ProofTape;
   pass?: ProofPass;
@@ -1788,6 +1790,9 @@ export async function analyze(
       column: 1,
       message: 'No functions with a contract to verify',
     });
+  if (collectors.verifiedFunctions && !diagnostics.length)
+    for (const group of checked.groups)
+      for (const name of group.verified) collectors.verifiedFunctions.push(group.signatures.get(name)!.fn);
   const built = build && !diagnostics.length ? emitOutputs(checked, config.checkedExports) : undefined;
   if (built) diagnostics.push(...built.diagnostics);
   return {
