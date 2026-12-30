@@ -5512,10 +5512,12 @@ class Execution {
     this.before = new Map(env);
     const exits: Exit[] = [];
     if (fn.recursive) {
-      const changed = new Set([...this.running(fn.body)].map((s) => s.kind === 'write' && s.field));
+      const changed = new Set([...this.running(fn.body)].flatMap((s) => (s.kind === 'write' ? [s.field] : [])));
+      // Typed arrays of two kinds can share a buffer.
+      const cells = [...changed].some(isViewCells);
       this.fresh++;
       for (const field of this.heap!.fields)
-        if (changed.has(field.name)) {
+        if (changed.has(field.name) || (cells && isViewCells(field.name))) {
           const key = '.' + field.name;
           env.set(key, this.heap!.arbitrary(field, [], env.get(key) as FieldMap));
         }
