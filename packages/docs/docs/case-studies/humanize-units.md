@@ -107,3 +107,5 @@ pnpm verify
 ## Limits to further coverage
 
 The proof covers selection and scaling on normal returns. The helper factory, the table builder and the public formatter remain unchecked. The postconditions leave open which inputs throw and whether the public formatter prints the right string. The regression tests call the public formatter to check rejection and the zero fallback. The formatter reads a shared defaults object through optional parameters ([#1414](https://github.com/bhouston/verifyscript/issues/1414)).
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 1 of the 2 contracts allows only one result for each permitted input. The review gives no answer for the last one.

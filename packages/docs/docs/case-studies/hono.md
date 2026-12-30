@@ -39,3 +39,5 @@ The [Hono study fork](https://github.com/bhouston/hono/tree/rattlescript-contrac
 ## Limits to further coverage
 
 `splitPath` removes a leading empty segment with `shift()`, an unsupported mutation of a local array ([#1416](https://github.com/bhouston/verifyscript/issues/1416)). The static site generator's `normalizePath` uses a capture group in a regular expression replacement. Its `isDynamicRoute` calls `some` directly on a split result, which the checker needs in a named local.
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 11 of the 37 contracts allow only one result for each permitted input, and 3 of these repeat the body of the function. Another 21 allow more than one result for some input. The review gives no answer for the other 5.

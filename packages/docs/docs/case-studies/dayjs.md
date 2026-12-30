@@ -76,6 +76,8 @@ The study scanned the functions under `src` and tried contracts on more than 80 
 
 The [English ordinal formatter](https://github.com/bhouston/dayjs/blob/verifyscript-contracts/src/locale/en.js) intentionally falls back to `th` after reading a missing suffix. The verifier reports an out-of-bounds access before considering the fallback ([#1501](https://github.com/bhouston/verifyscript/issues/1501)). In the duration class a constructor may return a different object, which blocks isolated method checks such as `asMilliseconds`.
 
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 25 of the 51 contracts allow only one result for each permitted input, and 7 of these repeat the body of the function. Another 24 allow more than one result for some input. The review gives no answer for the other 2.
+
 ## Run it yourself
 
 From the [Day.js study branch](https://github.com/bhouston/dayjs/tree/verifyscript-contracts), run the [full verification command](https://github.com/bhouston/dayjs/blob/verifyscript-contracts/VERIFYSCRIPT.md) with the VerifyScript CLI on your path. To check the example alone, run `vsc check --isolated src/plugin/duration/index.js`.
