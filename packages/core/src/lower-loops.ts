@@ -1,7 +1,15 @@
 import { bucketStep } from './bucket-results.js';
 import ts from 'typescript';
 import type { Expr, Scalar, Sort, Stmt } from '@verifyscript/ir';
-import { arrayName, arrayOf, elementSort, isArray, sourceNames, statements as allStatements } from '@verifyscript/ir';
+import {
+  arrayName,
+  arrayOf,
+  elementSort,
+  isArray,
+  isNullable,
+  sourceNames,
+  statements as allStatements,
+} from '@verifyscript/ir';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { afterWait } from './lower-await.js';
 import { setUses } from './lower-arrays.js';
@@ -198,7 +206,7 @@ function loop(
   }
   // A local that starts without a value often has one before the loop, and then keeps one.
   for (const name of new Set([...allStatements(body)].map((s) => (s.kind === 'assign' ? s.name : ''))))
-    if (lowering.unset.has(name) && scope.has(name)) {
+    if (lowering.unset.has(name) && isNullable(scope.get(name))) {
       const loc = location(node);
       const [left, right]: Expr[] = [
         { kind: 'var', name, loc },
@@ -271,10 +279,16 @@ function firstOrAgain(test: Expr, scope: Scope, body: Stmt[], start: string) {
 function startsAt(lowering: Lowering, node: ts.IterationStatement, name: string, value: string) {
   const { parent } = node;
   const before: ts.Node[] = ts.isBlock(parent) ? parent.statements.slice(0, parent.statements.indexOf(node)) : [];
-  if (ts.isForStatement(node) && node.initializer) before.push(node.initializer);
+  if (ts.isForStatement(node) && node.initializer) {
+    const { initializer } = node;
+    before.push(...(ts.isVariableDeclarationList(initializer) ? [initializer] : initialStores(initializer)));
+  }
   const names = (n: ts.Node): boolean =>
     (ts.isIdentifier(n) && lowering.nameOf(n) === name) || !!ts.forEachChild(n, names);
   const last = before.findLast(names);
+  const store = last && ts.isExpressionStatement(last) ? last.expression : last;
+  if (store && ts.isBinaryExpression(store) && store.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+    return names(store.left) && store.right.getText().replace(/n$/, '') === value;
   const list = last && ts.isVariableStatement(last) ? last.declarationList : last;
   return (
     !!list &&
@@ -542,15 +556,41 @@ function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, 
   ];
 }
 
+/** The assignments of `for (i = 0, n = xs.length; ...)`, from left to right. */
+function initialStores(init: ts.Expression): ts.BinaryExpression[] {
+  if (ts.isBinaryExpression(init)) {
+    if (init.operatorToken.kind === ts.SyntaxKind.CommaToken)
+      return [...initialStores(init.left), ...initialStores(init.right)];
+    if (init.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(init.left)) return [init];
+  }
+  return fail(init, 'Expected a let declaration or an assignment such as i = 0 in the for initializer');
+}
+
+const startValues = (lowering: Lowering, node: ts.ForStatement, init: ts.Expression, scope: Scope) =>
+  lowering.withCalls(init, () =>
+    initialStores(init).flatMap((store) =>
+      unnamed(
+        lowering,
+        store.right,
+        scope,
+        () =>
+          lowering.methods?.declare(lowering, store, scope, node.parent) ?? assign(lowering, store, store, scope) ?? [],
+      ),
+    ),
+  );
+
 // `for (let i = a; test; update) body` is `let i = a; while (test) { body; update }`,
 // and a `continue` goes to the update. Without closures the per-iteration binding is unobservable.
 export function forLoop(lowering: Lowering, node: ts.ForStatement, scope: Scope): Stmt[] {
-  const inner = new Map(scope);
   const init = node.initializer;
-  if (init && (!ts.isVariableDeclarationList(init) || (init.flags & ts.NodeFlags.BlockScoped) > ts.NodeFlags.Let))
+  const declares = init && ts.isVariableDeclarationList(init);
+  if (declares && (init.flags & ts.NodeFlags.BlockScoped) > ts.NodeFlags.Let)
     fail(init, 'Expected a let declaration in the for initializer');
   if (!node.condition) fail(node, 'Unsupported for loop without a condition');
-  const start = init ? variables(lowering, init, inner, false) : [];
+  // A variable from above the loop keeps its last value after the loop, so it stays in the outer scope.
+  const before = init && !declares ? startValues(lowering, node, init, scope) : [];
+  const inner = new Map(scope);
+  const start = declares ? variables(lowering, init, inner, false) : before;
   const test = lowering.condition(node.condition, inner, loopTest);
   const { incrementor } = node;
   const update = incrementor
