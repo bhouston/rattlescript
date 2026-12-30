@@ -42,6 +42,7 @@ async function check(text: string) {
 }
 const put = (body: string) => `function put(w: Wide): void { ${body} }`;
 const wrong = "w[0] = 'a';";
+const box = 'class Box<T> { ys: T[] = []; put(x: T): void { this.ys[0] = x; } }';
 const putAny = "function put(w: (number | boolean | string)[]): void { w[0] = 'a'; }";
 
 test.each<[name: string, code: string, use: string]>([
@@ -59,6 +60,22 @@ test.each<[name: string, code: string, use: string]>([
     'a type parameter with a constraint',
     `function put<T extends Wide>(v: T): void { const w: Wide = v; ${wrong} }`,
     'put(a);',
+  ],
+  ['a class with a type parameter', box, "const b = new Box<number | string>(); b.ys = a; b.put('a');"],
+  [
+    'a class behind its base class',
+    `${box}\nclass Sub<U> extends Box<U> { override put(x: U): void { this.ys[0] = x; } }`,
+    "const b: Box<number | string> = new Sub<number | string>(); b.ys = a; b.put('a');",
+  ],
+  [
+    'a type parameter that another one gives its type',
+    'function f<A>(w: A[], x: A): void { w[0] = x; }\nfunction g<C>(w: C[], x: C): void { f(w, x); }',
+    "g<number | string>(a, 'a');",
+  ],
+  [
+    'a generic function that is used as a value',
+    'function f<A>(w: A[], x: A): void { w[0] = x; }\nconst g: (w: Wide, x: string) => void = f;',
+    "g(a, 'a');",
   ],
   ['a function type', `const g: (w: number[]) => void = (w: Wide) => { ${wrong} };`, 'g(a);'],
   ['a callback', put(wrong), '[a].forEach(put);'],
@@ -130,6 +147,11 @@ function put(w: Wide): string {
   ],
   ['a swap', put('const t = w[0]!; w[0] = w[1]!; w[1] = t; [w[0], w[1]] = [w[1]!, w[0]!];'), 'put(a);'],
   ['a value that fits', put('w[0] = 2;'), 'put(a);'],
+  [
+    'a generic class for other values, as a pool of objects',
+    `${box}\nfunction size(w: Wide): number { const both = [w]; return both.length; }`,
+    'const pool = new Box<{ k: number }>(); pool.put({ k: 1 }); size(a);',
+  ],
   ['another array', "function put(w: (boolean | string)[]): void { w[0] = 'a'; }", 'const b = [true]; put(b);'],
 ])('correct code is accepted: %s', async (_, code, use) => {
   expect(await check(source(code, use))).toMatchObject({ holds: true, verified: true });

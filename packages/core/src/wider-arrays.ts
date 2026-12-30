@@ -69,6 +69,10 @@ export function arrayElements(type: ts.Type, checker: ts.TypeChecker, seen = new
   return [...own, ...[...own, ...inner].flatMap((one) => arrayElements(one, checker, seen))];
 }
 
+/** Whether a name is in an import or an export, which uses no value. */
+const isImported = ({ parent }: ts.Node) =>
+  ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent) || ts.isImportClause(parent);
+
 /** Whether an expression makes an array that has no other name yet. */
 function isNew(value: ts.Expression, checker: ts.TypeChecker): boolean {
   const node = unwrap(value);
@@ -374,6 +378,76 @@ export function widerArrays(
     return found;
   };
 
+  /** The types that the code gives each type parameter. */
+  const findArguments = () => {
+    const found = new Map<ts.Type, Set<ts.Type>>();
+    const add = (parameters: readonly ts.Type[] | undefined, given: readonly ts.Type[]) =>
+      parameters?.forEach((parameter, i) => {
+        if (given[i] && given[i] !== parameter) found.set(parameter, (found.get(parameter) ?? new Set()).add(given[i]));
+      });
+    /** The generic functions that the code uses as a value, so that a call through another name can choose the types. */
+    const values = new Set<ts.Node>();
+    const seen = new Set<ts.Type>();
+    const visit = (node: ts.Node): void => {
+      ts.forEachChild(node, visit);
+      if (ts.isIdentifier(node) && !(ts.isCallExpression(node.parent) && node.parent.expression === node)) {
+        const name = checker.getSymbolAtLocation(node);
+        const symbol = name && name.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(name) : name;
+        for (const code of symbol?.declarations ?? [])
+          if (ts.isFunctionDeclaration(code) && code.name !== node && code.typeParameters && !isImported(node))
+            values.add(code);
+      }
+      if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+        const signature = checker.getResolvedSignature(node);
+        const code = signature?.declaration;
+        const given = signature && checker.getTypeArgumentsForResolvedSignature(signature);
+        // The parameters of `new Pool(…)` are those of the class, which the type of the object has.
+        if (given && code && !ts.isJSDocSignature(code) && !ts.isConstructorDeclaration(code))
+          add(
+            code.typeParameters?.map((one) => checker.getTypeAtLocation(one)),
+            given,
+          );
+      }
+      if (!ts.isExpression(node) && !ts.isExpressionWithTypeArguments(node)) return;
+      for (const type of partsOf(checker.getTypeAtLocation(node))) {
+        if (seen.has(type) || !((type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference)) continue;
+        seen.add(type);
+        const { target } = type as ts.TypeReference;
+        if (!target.symbol?.declarations?.some(builtIn))
+          add(target.typeParameters, checker.getTypeArguments(type as ts.TypeReference));
+      }
+    };
+    sources.forEach(visit);
+    return { found, values };
+  };
+  let given: ReturnType<typeof findArguments> | undefined;
+  /** The types that a type parameter can stand for, or undefined if a call through another name can choose any. */
+  const standsFor = (parameter: ts.Type, seen = new Set<ts.Type>()): ts.Type[] | undefined => {
+    if (seen.has(parameter)) return [];
+    seen.add(parameter);
+    const owner = parameter.symbol?.declarations?.[0]?.parent;
+    // A class or an object can have such a function for one of an interface, whose parameter has a name of its own.
+    if (!owner || !(ts.isClassLike(owner) || ts.isInterfaceDeclaration(owner) || ts.isFunctionDeclaration(owner)))
+      return;
+    given ??= findArguments();
+    if (given.values.has(owner)) return;
+    const found: ts.Type[] = [];
+    for (const type of given.found.get(parameter) ?? [])
+      for (const part of partsOf(type)) {
+        const real = isParameter(part) ? standsFor(part, seen) : [part];
+        if (!real) return;
+        found.push(...real);
+      }
+    return found;
+  };
+  /** Whether an array of `type` can have elements of the type `from`. */
+  const holds = (type: ts.Type, from: ts.Type) => {
+    if (fits(from, type)) return true;
+    const parts = partsOf(type);
+    if (!parts.some(isParameter)) return false;
+    const real = parts.map((part) => (isParameter(part) ? standsFor(part) : [part]));
+    return partsOf(from).every((part) => real.some((types) => !types || types.some((one) => fits(part, one))));
+  };
   let stores: ElementStore[] | undefined;
   let widenings: Widening[] | undefined;
   const results = new Map<ts.Type, { store: ts.Node; widening: ts.Node; message: string } | undefined>();
@@ -388,8 +462,7 @@ export function widerArrays(
     for (const { node, type, misfit } of (stores ??= findStores())) {
       const wrong = misfit(target);
       if (!wrong) continue;
-      const isGeneric = partsOf(type).some(isParameter);
-      const way = (widenings ??= findWidenings()).find((one) => comes(one) && (isGeneric || fits(one.to, type)));
+      const way = (widenings ??= findWidenings()).find((one) => comes(one) && holds(type, one.to));
       if (!way) continue;
       const result = { store: node, widening: way.node, message: wrong.message };
       results.set(target, result);
