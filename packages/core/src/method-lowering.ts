@@ -67,6 +67,7 @@ import {
   sequenceClause,
   newArray,
   sequenceEffect,
+  shorter,
   sequenceFact,
   sequencePaths,
 } from './lower-sequences.js';
@@ -287,7 +288,15 @@ const fresh = '#new';
 const local = '#made';
 const isMade = (path = '') => path.startsWith(local) && !path.includes('.');
 /** What an assignment writes. The id names its temporaries. */
-type Place = { object: Expr; key: string; index?: Expr; declared: Declared; id: number };
+type Place = {
+  object: Expr;
+  key: string;
+  index?: Expr;
+  declared: Declared;
+  id: number;
+  /** Whether the key is the length of an object that can be an array. */
+  resizes?: boolean;
+};
 /**
  * A field that can hold null or undefined, or one of these literals, which has no domain. The kind is 0 for null, 1
  * for undefined and any other integer for a value. Only a number has its value in the field itself.
@@ -561,6 +570,9 @@ function lowerWith(
   const absent = new Map<string, ts.Node>();
   /** An `async` method or function that runs. Any code can run at its `await`. */
   let waiting: Callable | undefined;
+  /** Whether a field is the length of an object that can be an array: any object but one of a class. */
+  const sizesArray = (key: string, type?: ClassRef) =>
+    key === 'length' && typeof (type && methods.kindOfName(type)) !== 'object';
   /** The classes of the objects that the checked method makes for omitted arguments. */
   const newDefaults: ClassRef[] = [];
   let readsCell: ts.Node | undefined;
@@ -2568,6 +2580,8 @@ function lowerWith(
       if (mode.quantified || mode.inCallback) fail(node, 'Fields are unsupported in a quantifier or a callback');
       if (methods.accessor(type, key) || (stated && (methods.stringFields(type)?.has(key) || methods.field(type, key))))
         fail(node, 'Expected an ordinary untyped null field');
+      if (kind === 'write' && sizesArray(key, type))
+        fail(node, 'The object can be an array, so its length cannot change here. Declare the object as a class');
       if (stated) absent.set(key, node);
       const state: Declared = { sort: 'bigint' };
       field(key + '.kind', state, node);
@@ -3411,7 +3425,14 @@ function lowerWith(
         if ((object.object?.array || object.object?.view) && key === 'length') fail(target, 'Expected a field');
         // The writes before it could change the index.
         if (index && targets.length > 1) fail(node, 'Expected only fields in a chained assignment');
-        return { object: object.expr, key, index, declared, id: temporaries++ };
+        return {
+          object: object.expr,
+          key,
+          index,
+          declared,
+          id: temporaries++,
+          resizes: sizesArray(key, object.object?.type),
+        };
       });
       // A field that can be null takes the parameter as it is.
       const given = !op && places.every(({ declared }) => declared.nullable) && optional(lowering, right, scope);
@@ -3490,7 +3511,7 @@ function lowerWith(
         ];
       }
       let stored = value();
-      if (places.length === 1 && !first!.declared.refinement)
+      if (places.length === 1 && !first!.declared.refinement && !first!.resizes)
         return [
           {
             kind: 'write',
@@ -3512,12 +3533,16 @@ function lowerWith(
         statements.push({ kind: 'const', name: shared, expr: stored.expr, loc });
         stored = { ...stored, expr: { kind: 'var', name: shared, loc } };
       }
-      for (const { key, declared, id } of places.toReversed()) {
+      for (const { key, declared, id, resizes: array } of places.toReversed()) {
         statements.push({ kind: 'const', name: '#stored' + id, expr: assigned(stored, declared, right), loc });
         const { sort, refinement } = declared;
         const domain = refinement && numericRefinement(refinement, '#stored' + id, loc, false, sort);
         if (domain) statements.push({ kind: 'assert', expr: domain, refinement: declared.refinement!, loc });
-        statements.push({ kind: 'write', object: name(id, '#owner'), field: key, value: name(id, '#stored'), loc });
+        const object = name(id, '#owner');
+        const next = name(id, '#stored');
+        const old: Expr = { kind: 'field', object, field: key, loc };
+        const value = array ? shorter('#shorter' + id, next, old) : next;
+        statements.push({ kind: 'write', object, field: key, value, loc });
       }
       return statements;
     }
@@ -4162,10 +4187,7 @@ function lowerWith(
     (storesCell ||
       resizes ||
       // An object that is not one of a class can be an array.
-      used.some(
-        ({ key, kind, type }) =>
-          kind === 'write' && key === 'length' && typeof (type && methods.kindOfName(type)) !== 'object',
-      )) &&
+      used.some(({ key, kind, type }) => kind === 'write' && sizesArray(key, type))) &&
     bodies.some(({ fn }) => fn.params.some(({ sort }) => isArray(sort)))
   )
     // A readonly array can be the array of a field.

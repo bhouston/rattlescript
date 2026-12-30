@@ -143,7 +143,7 @@ xs[1]; // undefined
 xs.every((x) => x !== undefined); // true
 ```
 
-VerifyScript assumes that every element exists, also in the arrays that [callers pass](values.md#values-that-can-be-null-or-undefined). Write a value for every element, such as `[1, 0, 3]`.
+VerifyScript assumes that every element exists, also in the arrays that [callers pass](values.md#values-that-can-be-null-or-undefined). Write a value for every element, such as `[1, 0, 3]`. An assignment to `length` has to be proved not to make the array longer.
 
 For a `const` initialized with `Array(n)` or `new Array(n)`, an immediately following `for` loop can fill each position in order. During the loop the checker permits indexed access only, and each read must be in the initialized prefix. It checks that the prefix reaches the allocated length on exit. For other uses of the constructor, write `[1, 2]`, or start with `[]` and [`push`](../vts/collections.md#build-an-array-with-push) the elements.
 
