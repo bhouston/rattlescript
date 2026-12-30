@@ -650,7 +650,7 @@ function boundExpressions(source: ts.SourceFile): string | undefined {
       if (/^export[ \t]+default[ \t]+$/.test(header)) {
         // Keep the original offsets and expose only the default export to importers.
         chars ??= source.text.split('');
-        chars.splice(start, header.length, ...'const vsArrow ='.padEnd(header.length));
+        chars.splice(start, header.length, ...'const vsArrow ='.padEnd(header.length).split(''));
         defaultArrow = true;
       }
     }
