@@ -14,7 +14,13 @@ export const entryScalars =
 /** The function in `const name = snapshot(e)`, which `annotate` writes for `@snapshot name = e`. No code can use this name. */
 export const snapshotCall = '__verifyscript_js_snapshot';
 
-/** The declaration of `old`, as the last statement of a file, or of {@link snapshotCall}. */
+/**
+ * Whether the engine has a built-in, for a function that replaces it otherwise, as in `Math.sign || function (x) {}`.
+ * `annotate` writes `if (native('Math.sign')) return Math.sign(x);` in that function. No code can use this name.
+ */
+export const nativeCall = '__verifyscript_js_native';
+
+/** The declaration of `old`, as the last statement of a file, or of {@link snapshotCall} or {@link nativeCall}. */
 export const entryDeclaration = (file: string, name = 'old') =>
   javascriptFile.test(file)
     ? `/** @type {<T>(value: T) => T} */ var ${name};\n`
@@ -33,10 +39,11 @@ export function declaredNames(node: ts.Statement): Set<string> {
   return new Set(names.flatMap((name) => (name && ts.isIdentifier(name) ? [name.text] : [])));
 }
 
-/** Whether a statement is the declaration of `old` or of {@link snapshotCall} that `annotate` adds. */
+/** Whether a statement is the declaration of `old`, {@link snapshotCall} or {@link nativeCall} that `annotate` adds. */
 export function isEntryDeclaration(statement: ts.Node | undefined): boolean {
   if (!statement) return false;
-  if (ts.isStatement(statement) && declaredNames(statement).has(snapshotCall)) return true;
+  const names = ts.isStatement(statement) ? declaredNames(statement) : undefined;
+  if (names?.has(snapshotCall) || names?.has(nativeCall)) return true;
   const source = statement.getSourceFile();
   if (statement !== source.statements.at(-1)) return false;
   // Only the comments with the numeric types of a JavaScript file can follow it.
