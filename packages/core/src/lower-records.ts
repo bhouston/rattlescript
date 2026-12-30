@@ -1053,7 +1053,7 @@ export function mergedLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
     if (!ts.isSpreadAssignment(p)) {
       const [key, value] = namedField(p);
       fields.delete(key);
-      if (isObject(lowering.checker.getTypeAtLocation(value), lowering.checker) || isFunctionValue(strip(value)))
+      if (isObject(lowering.checker.getTypeAtLocation(value)) || isFunctionValue(strip(value)))
         for (const expr of effects(lowering, value, scope, executable)) keep({ sort: 'number', expr });
       else fields.set(key, keep(lowering.expression(value, scope, executable)));
       continue;
@@ -1062,7 +1062,7 @@ export function mergedLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
     const path = ts.isIdentifier(source) ? recordPath(lowering, source, scope, executable) : undefined;
     if (!path || typeof path.sort === 'string' || path.array || path.index || path.optional || path.when)
       return fail(p, 'Spread an object parameter or a const with an object by its name, as in { min: 0, ...options }');
-    if (isPair(path.sort) || lowering.isMap(path))
+    if (path.sort[0]?.name === '0' || lowering.isMap(path))
       return fail(p, 'Spread an object with declared fields. This one has any number of keys');
     lowering.fn.spread = loc;
     const undefinedValue: Typed = { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } };
