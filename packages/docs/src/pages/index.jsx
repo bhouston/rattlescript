@@ -180,6 +180,8 @@ const verifiedExamples = {
   'Generated sequences of model commands': ['Account balances', '/docs/comparisons/fast-check#command-sequences'],
   'Randomized delivery of wrapped promises': ['Stale results', '/docs/comparisons/fast-check#promise-order'],
   JavaScript: ['JSX returns', '/docs/supported/files#jsx'],
+  'Library contracts': ['UTC timestamps', '/docs/supported/dates#bound-a-utc-timestamp'],
+  'Contents of split() results': ['Month names', '/docs/strings#split-a-constant-into-a-lookup-table'],
   'Floating-point rounding': ['Percentage bounds', '/docs/comparisons/fast-check'],
   'JSDoc contracts': ['Tag syntax', '/docs/jsdoc'],
   'Infers loop invariants': ['Exact array sums', '/docs/vts/loops#sum-an-array-in-order'],
@@ -189,7 +191,7 @@ const verifiedExamples = {
   'Arrays of objects': ['Record fields', '/docs/supported/arrays#arrays-of-objects'],
   'Closures and function parameters': ['Callbacks', '/docs/supported/functions#functions-as-arguments'],
   'Generic functions': ['Optional fields', '/docs/supported/generics#fields-of-a-type-parameter'],
-  'Writes to object parameters': ['Array outputs', '/docs/supported/arrays'],
+  'Writes to object parameters': ['Swap elements', '/docs/supported/arrays#swap-two-elements'],
   Classes: ['Getter contracts', '/docs/classes/accessors#read-a-getter-with-an-early-return'],
   await: ['Async generators', '/docs/supported/async#async-generators'],
 };
