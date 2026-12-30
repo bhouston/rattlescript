@@ -139,3 +139,5 @@ Apply the [additional date-fns contracts](https://github.com/bhouston/verifyscri
 - Several contracts cover only invalid inputs. A [UTC getter](../supported/dates.md) on a newly constructed Date follows the timestamp. For a parameter that may override the getter, the proof knows only its range.
 - The proofs cover the `parseISO` validation helpers. The complete parser remains unchecked. In `parseTimeUnit`, the checker cannot establish that `(value && parseFloat(value.replace(",", "."))) || 0` always yields a number ([#1433](https://github.com/bhouston/verifyscript/issues/1433)).
 - Calls from unchecked code must satisfy the preconditions on the quarter boundaries. The [leap-year calculation](https://github.com/bhouston/verifyscript/issues/1434) reaches the solver resource limit.
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 14 of the 154 contracts, helpers included, allow only one result for each permitted input, and 1 of these repeats the body of the function. Another 125 allow more than one result for some input. The review gives no answer for the other 15.
