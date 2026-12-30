@@ -359,18 +359,24 @@ export interface Environment {
 }
 
 /**
- * The locals of type `number` that start at an integer. The checker keeps one as an integer where it can, because that
- * makes proofs about counters possible. See `inferNumbers`.
+ * A local that starts at an integer, or as an array of integers. For a field of the objects in an array, it is the value
+ * of the field in the first object.
+ */
+export type Counted = ts.VariableDeclaration | ts.Expression;
+
+/**
+ * The locals of type `number` that start at an integer, and the arrays that start with integers. The checker keeps one as
+ * an integer where it can, because that makes proofs about counters possible. See `inferNumbers`.
  */
 export interface Numbers {
   /** Those that hold any number. */
-  floats: Set<ts.VariableDeclaration>;
+  floats: Set<Counted>;
   /** Those that code needs as an integer, with the place that does. */
-  whole: Map<ts.VariableDeclaration, { loc: Location; loop?: boolean }>;
+  whole: Map<Counted, { loc: Location; loop?: boolean }>;
   /** All that are declared so far, with their IR names. */
-  names: Map<ts.VariableDeclaration, string>;
+  names: Map<Counted, string>;
   /** The integers that get a value of another numeric type. */
-  widened: Set<ts.VariableDeclaration>;
+  widened: Set<Counted>;
   /** Whether the accumulator of a `reduce` that starts at an integer holds any number. */
   folds: boolean;
 }

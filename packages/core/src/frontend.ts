@@ -120,6 +120,7 @@ import {
   isDestructured,
   isUndefined,
   Lowering,
+  type Counted,
   type Numbers,
   marker,
   narrowTo,
@@ -1684,11 +1685,11 @@ const plainNumbers = ({ fn, declaration }: Signature, checker: ts.TypeChecker) =
   );
 const bodyExpressions = (body: Stmt[]) => [...statements(body)].flatMap((s) => expressions(s));
 
-/** The locals and parameters that code needs as an integer, for an index, a 32-bit operator or another conversion. */
+/** The locals, parameters and arrays that code needs as an integer, for an index, a 32-bit operator or another conversion. */
 function neededIntegers(body: Stmt[]): Map<string, Location> {
   const uses = new Map<string, Location>();
   const value = (e: Expr, loc: Location): void => {
-    if (e.kind === 'var' && !uses.has(e.name)) uses.set(e.name, loc);
+    if ((e.kind === 'var' || e.kind === 'index') && !uses.has(e.name)) uses.set(e.name, loc);
     else if (e.kind === 'conditional') [e.yes, e.else].forEach((arm) => value(arm, loc));
     else if (e.kind === 'binding') value(e.body, loc);
     else if (e.kind === 'math' && /^(?:floor|ceil|trunc|round)$/.test(e.method)) return;
@@ -1799,10 +1800,11 @@ function lowerNumbers(signature: Signature, environment: Environment, numbers: N
 /** Lower a body. Returns true if locals turned out to be of the other kind, so that it has to be lowered again. */
 export function lowerOnce(signature: Signature, environment: Environment, numbers: Numbers): boolean {
   const { floats, whole, names, widened } = numbers;
-  const keep = (d: ts.VariableDeclaration, loc: Location, loop?: boolean) => {
+  const keep = (d: Counted, loc: Location, loop?: boolean) => {
     whole.set(d, { loc, ...(loop && { loop }) });
     floats.delete(d);
   };
+  const typeOf = (d: Counted) => (ts.isVariableDeclaration(d) ? (d.type ?? ts.getJSDocType(d)) : undefined);
   names.clear();
   widened.clear();
   try {
@@ -1813,9 +1815,7 @@ export function lowerOnce(signature: Signature, environment: Environment, number
     const uses = more.length ? undefined : new Map([...dividends(body), ...neededIntegers(body)]);
     const typed = more.length ? undefined : dividends(body);
     const found = [...names.keys()].filter(
-      (d) =>
-        !whole.has(d) &&
-        (floats.has(d) ? uses : (d.type ?? ts.getJSDocType(d)) ? typed : undefined)?.has(names.get(d)!),
+      (d) => !whole.has(d) && (floats.has(d) ? uses : typeOf(d) ? typed : undefined)?.has(names.get(d)!),
     );
     if (!more.length && !found.length) {
       const { requires, ensures, body } = signature.fn;
@@ -1827,6 +1827,11 @@ export function lowerOnce(signature: Signature, environment: Environment, number
     for (const d of found) keep(d, uses!.get(names.get(d)!)!);
   } catch (e) {
     if (!(e instanceof Unsupported)) throw e;
+    const more = [...widened].filter((d) => !whole.has(d) && !floats.has(d));
+    if (more.length) {
+      for (const d of more) floats.add(d);
+      return true;
+    }
     // Only an integer has a remainder, and only one can count the passes of a loop.
     const tested = ts.isWhileStatement(e.node) || ts.isDoStatement(e.node);
     const loop = tested || ts.isForStatement(e.node);
@@ -1834,9 +1839,9 @@ export function lowerOnce(signature: Signature, environment: Environment, number
     const found = [...names.keys()].filter(
       (d) =>
         !whole.has(d) &&
-        (floats.has(d) || d.type || ts.getJSDocType(d)) &&
+        (floats.has(d) || typeOf(d)) &&
         at &&
-        mention(at, d.name, environment.checker),
+        mention(at, ts.findAncestor(d, ts.isVariableDeclaration)!.name, environment.checker),
     );
     if (!found.length) throw e;
     for (const d of found) keep(d, location(at!), loop);
