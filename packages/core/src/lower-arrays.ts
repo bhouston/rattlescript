@@ -1365,12 +1365,15 @@ export function shift(
   };
 }
 
-// Only the outer length is represented. Check every use of the original
-// binding, including contracts, so that a row never becomes a scalar.
-export function checkRows(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
+/**
+ * Whether a function returns a map of numeric reductions of a matrix and otherwise reads only its length. The outer
+ * length is then enough to represent the matrix. Any other use needs its rows. See `rowShape`.
+ */
+export function checkRows(param: ts.ParameterDeclaration, checker: ts.TypeChecker): boolean {
   const symbol = checker.getSymbolAtLocation(param.name);
-  if (!symbol || param.initializer || param.dotDotDotToken || checker.isOptionalParameter(param))
-    fail(param, 'A matrix must be a required parameter');
+  if (!symbol || param.initializer || param.dotDotDotToken || checker.isOptionalParameter(param)) return false;
+  let reduced = false;
+  let other = false;
   function visit(node: ts.Node): void {
     if (ts.isIdentifier(node) && node !== param.name && valueSymbol(node, checker) === symbol) {
       const access = node.parent;
@@ -1383,17 +1386,22 @@ export function checkRows(param: ts.ParameterDeclaration, checker: ts.TypeChecke
           call.expression === access &&
           ts.isReturnStatement(call.parent) &&
           call.parent.expression === call &&
-          ts.findAncestor(call, ts.isFunctionLike) === param.parent
+          ts.findAncestor(call, ts.isFunctionLike) === param.parent &&
+          call.arguments[0] &&
+          ts.isArrowFunction(call.arguments[0]) &&
+          ts.isCallExpression(call.arguments[0].body)
         ) {
           checkRowMap(call, param, checker);
+          reduced = true;
           return;
         }
       }
-      fail(node, 'Read the matrix length or return a map of numeric reductions');
+      other = true;
     }
     ts.forEachChild(node, visit);
   }
   visit(param.parent);
+  return reduced && !other;
 }
 
 // An arithmetic reduction with a numeric seed is total for dense rows of

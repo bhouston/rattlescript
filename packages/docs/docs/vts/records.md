@@ -13,6 +13,24 @@ A reducer can return `{ ...state, count }`. The new count replaces the old one. 
 
 The proof assumes the copied fields are enumerable own data properties. Extra enumerable properties must also be data properties because copying can run a getter. Checked exports reject these spreads because they cannot guarantee this for extra fields.
 
+## Merge options with defaults
+
+A `const` can copy objects over defaults, and code can read the scalar fields of the result:
+
+```ts
+/** @ensures implies(options.min === undefined, result === 0) */
+export function minimum(options: { min?: number; max?: number }): number {
+  const merged = { min: 0, max: 10, ...options };
+  return merged.min ?? 0;
+}
+```
+
+- **A field with `undefined` replaces the default.** VerifyScript cannot tell it from a field that is not there. So where `options.min` is `undefined`, `merged.min` is the default or `undefined`, although TypeScript gives it the type `number`. Test the field, as here with `??`, before you calculate with it.
+- **Missing objects.** `options` can be `null` or `undefined`, which copies nothing.
+- **Hidden fields.** An object can have more fields than its type declares. So a field before a spread is known only if the type of the spread object declares it too. A field after the spread keeps its value.
+
+**Limits.** Spread an object parameter or a `const` with an object by its name. Fields that hold objects or arrays cannot be read from the result, and class methods cannot make one. The assumption about [copied fields](#copy-a-record-in-a-return-statement) applies, and checked exports reject the function.
+
 ## Verify a record result
 
 A function can return a fresh object literal, and a caller can use each guarantee about its fields. This is [halves.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/halves.vts):
@@ -82,9 +100,12 @@ Declare the type inline, with an `interface` or a `type` alias, or with a JSDoc 
 
 Read fields by name, as in `box.min.x` or `box['min']`, or name them with a local pattern such as `const { x, y } = box.min`. Pass the parameter, a nested record such as `box.min`, or a fresh object literal to another verified function or a specification. The fields do not have to be `readonly`: a function can also [assign to them](#change-a-record).
 
+A key with a [literal type](../supported/values.md#literal-types), as in `item[axis]` with `axis: 'x' | 'y'`, reads one of the listed fields. They have to be scalars. The key must name one of them, so a key of type `string` needs a precondition such as `@requires axis === 'x' || axis === 'y'`.
+
 **Limits.**
 
-- The record itself cannot be stored in a local, returned, read with a computed key, used with `delete` or passed to a function that is not checked.
+- The record itself cannot be stored in a local, returned, read with a computed key that can have any value, used with `delete` or passed to a function that is not checked.
+- The parameter can have a constant object as its default, as in `options: { final?: boolean } = {}`. A function that [assigns to the fields](#change-a-record) and a class method cannot have such a default.
 - In a local pattern, a scalar field can have a literal default, as in `const { z = 5n } = s`, which replaces only `undefined`. Rest elements are unsupported.
 - The type of an argument must declare each field that the parameter declares, also one that is optional or cannot be read. A fresh literal can leave out optional fields.
 - The type can have fields that the function cannot read, such as methods. Reading one is an error. A literal argument can give such a field an object, an array literal, a function, a fresh empty `new Map()` or `new Set()`, or a copy `[...xs]` of a named array.
@@ -377,7 +398,7 @@ export function above(order: Order, limit: number): boolean {
 - **Outer array of such a read.** The outer array is a parameter, or an array of its elements such as `orders.filter(...)`, `[...orders]` or `[orders[0]]`. An array built with `push`, the result of a function and an array in a field such as `shop.orders` are rejected.
 - **Elements with only arrays.** The elements of an array can have only arrays in their fields, as in `readonly { items: Item[] }[]`.
 - **Identity.** Two fields can hold the same array. Two arrays cannot be compared with `===`.
-- **Rejected.** An array in a record that can be missing or in a tagged union, and an array of arrays. An [array with a fixed length](../supported/arrays.md#arrays-with-a-fixed-length) works. A [class method](../classes.md) cannot read an element of such an array. `--float64` rejects arrays.
+- **Rejected.** An array in a record that can be missing or in a tagged union, and an array of arrays, which only a [parameter](../supported/arrays.md#arrays-of-arrays) can be. An [array with a fixed length](../supported/arrays.md#arrays-with-a-fixed-length) works. A [class method](../classes.md) cannot read an element of such an array. `--float64` rejects arrays.
 
 ## Return an object with an array
 
@@ -492,7 +513,7 @@ export function positive(o: Record<string, number>): number {
 - `o` is a parameter with a record type or a type parameter that extends `object`, a field of such a record, or an element of an array of records. If it can be `null` or `undefined`, test it first.
 - The keys of an array, a string, a value of type `unknown` or `any`, and an object in a class are rejected, and so is a parameter with a field that the function changes.
 - The array works like the result of `filter`. In a contract, a loop condition or a callback, it is rejected. For a loop condition, store it first, as in `const keys = Object.keys(o)`.
-- A read with a calculated key such as `o[k]` is rejected.
+- A read with a key from this list, as in `o[k]`, is rejected.
 - The proof assumes every enumerable field, including extra fields, is a plain data property. `--checked-exports` rejects these loops because a getter on an extra field could run code.
 
 ## Read the length of an array-like value

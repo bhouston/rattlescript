@@ -124,7 +124,8 @@ test.each([
   const source = `${before}\n${js(['{number} x'], 'boolean', ['ensures result === (x !== x)'], 'return isNaN(x);')}`;
   for (const isolated of [false, true]) {
     const { verified } = await check(source, { isolated, other: 'export const isNaN = (x) => true;' });
-    expect(verified).toEqual([]);
+    // The imported function is checked too.
+    expect(verified).not.toContain('f');
   }
 });
 

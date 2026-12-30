@@ -41,7 +41,7 @@ import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, objectPath, presence, setField } from './lower-objects.js';
 import { genericPattern, heldRecord } from './generic-fields.js';
 import { matchLocal } from './lower-matches.js';
-import { bindRecord, changedRecord, elementAssign, ofRecord, recordLocal } from './lower-records.js';
+import { bindRecord, changedRecord, elementAssign, mergedLocal, ofRecord, recordLocal } from './lower-records.js';
 import { defaultsPattern } from './lower-tables.js';
 import {
   chained,
@@ -107,6 +107,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
         (d.initializer &&
           (parsedLocal(lowering, d, scope) ??
             missingLocal(lowering, d, scope) ??
+            mergedLocal(lowering, d, scope) ??
             objectLocal(lowering, d, scope) ??
             createdLocal(lowering, d, scope) ??
             recordLocal(lowering, d, scope))));

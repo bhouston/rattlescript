@@ -702,6 +702,8 @@ export type Shape = {
   collection?: 'Map' | 'Set';
   /** An array of these. Only the type of a schema gives a field that is one. See `schemas.ts`. */
   array?: true;
+  /** The length of an element that is an array itself, whose elements have this sort. See `cellOf`. */
+  row?: Exclude<Sort, 'object' | 'unknown'>;
   /** An object that can be null or undefined has an input of this sort under its own name. See `Param.object`. */
   nil?: Nullable;
   /** A key of an index signature. TypeScript leaves the undefined of an absent one out of its type. */

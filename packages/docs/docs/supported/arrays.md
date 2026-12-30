@@ -107,6 +107,35 @@ export function suffix(n: number): string {
 - In a class method, the index must always be in bounds.
 - The check assumes a dense array with no custom numeric properties outside its range or on its prototype.
 
+## Arrays of arrays
+
+A function can read the numbers, strings, booleans or bigints in a parameter that is an array of arrays, as in `number[][]` or `readonly (readonly string[])[]`. State the length of the rows in the contract, because each index must be in bounds.
+
+```ts
+/**
+ * @requires ring.length >= 1
+ * @requires ring.every((point) => point.length === 2)
+ * @ensures Object.is(result, ring[0][0])
+ */
+export function firstX(ring: number[][]): number {
+  return ring[0][0];
+}
+```
+
+- `const [x, y] = ring[i]` and `for (const [x, y] of ring)` give names to the elements of a row, and `const point = ring[i]` gives one to the row.
+- `every`, `some`, `find`, `findIndex`, `map`, `reduce` and the other methods for [arrays of objects](#arrays-of-objects) visit the rows.
+- `ring[0] === ring[1]` compares two rows by identity. The same row has the same elements in both places.
+- A call passes the whole array to a checked function with the same type of rows.
+
+**Limits.**
+
+- The function can only read the array and its rows.
+- A row cannot be returned, passed to a function or used with an array method such as `ring[0].every`. Read its elements by index.
+- A call cannot pass an array literal of arrays.
+- The numbers have the type `number` or `int`, not a range such as `uint8`, and no element can be `null` or `undefined`.
+- An array of arrays of arrays, such an array in a field, and one in a class method or a function that [changes an object](../vts/records.md#change-a-record) are unsupported.
+- [Checked exports](../jsdoc.md#check-calls-at-run-time) reject such a parameter.
+
 ## Arrays of one type or another
 
 A parameter can be a union of arrays, such as `number[] | number[][]` or `string[] | number[]`. The proof knows that all elements are of one kind, and it proves a type predicate about the array.
