@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { arrayValue } from './lower-arrays.js';
 import { contract, executable, type Lowering } from './lowering.js';
 import type { Scope } from './loop-inference.js';
-import { elementSort, isArray, type ArraySort, type Expr, type Stmt } from '@verifyscript/ir';
+import { elementSort, type ArraySort, type Expr, type Stmt } from '@verifyscript/ir';
 import { fail, location } from './unsupported.js';
 
 // A nested result is represented by its vector of row lengths. Never
@@ -65,29 +65,40 @@ export function rowReads(
   visit(body);
 }
 
+const refuseRows = (n: ts.Node): never =>
+  fail(n, 'Return an array of rows or build it by pushing slices with a positive stride');
+
+/** The return of an array literal of rows, such as `[]` or `[[x], xs.slice(1)]`. */
+export function returnedRows(lowering: Lowering, value: ts.Expression, scope: Scope, rows: ArraySort): Stmt[] {
+  if (!ts.isArrayLiteralExpression(value)) return refuseRows(value);
+  const loc = location(value);
+  const values = value.elements.map((row) => {
+    const made = arrayValue(lowering, row, scope, executable, rows, true);
+    if (!made || made.sort !== rows) return refuseRows(row);
+    return { kind: 'count' as const, array: made.expr, loc: location(row) };
+  });
+  return [{ kind: 'return', expr: { kind: 'elements', sort: 'number[]', values, loc }, loc }];
+}
+
+/** Any statements can stand before the return of a literal, or before the declaration and the loop that build the rows. */
 export function rowBody(lowering: Lowering, scope: Scope, body: readonly ts.Statement[], rows: ArraySort): Stmt[] {
+  const last = body.at(-1)!;
+  const literal = !ts.isReturnStatement(last) || !last.expression || ts.isArrayLiteralExpression(last.expression);
+  if (literal) return body.flatMap((s) => lowering.statement(s, scope));
+  return [
+    ...body.slice(0, -3).flatMap((s) => lowering.statement(s, scope)),
+    ...sliceLoop(lowering, scope, body.slice(-3), rows),
+  ];
+}
+
+function sliceLoop(lowering: Lowering, scope: Scope, body: readonly ts.Statement[], rows: ArraySort): Stmt[] {
   const [start, loop, end] = body;
-  const bad = (n: ts.Node): never =>
-    fail(n, 'Return an array of rows or build it by pushing slices with a positive stride');
+  const bad = refuseRows;
   const loc = location(start!);
-  if (
-    body.length === 1 &&
-    ts.isReturnStatement(start!) &&
-    start.expression &&
-    ts.isArrayLiteralExpression(start.expression)
-  ) {
-    const values = start.expression.elements.map((row) => {
-      const made = arrayValue(lowering, row, scope, executable, rows, true);
-      if (!made || made.sort !== rows) return bad(row);
-      return { kind: 'count' as const, array: made.expr, loc: location(row) };
-    });
-    return [{ kind: 'return', expr: { kind: 'elements', sort: 'number[]', values, loc }, loc }];
-  }
   if (
     !start ||
     !loop ||
     !end ||
-    body.length !== 3 ||
     !ts.isVariableStatement(start) ||
     !ts.isForStatement(loop) ||
     !ts.isReturnStatement(end)
@@ -133,15 +144,9 @@ export function rowBody(lowering: Lowering, scope: Scope, body: readonly ts.Stat
     return bad(loop);
   const input = condition.right.expression,
     step = incrementor.right;
-  const name = lowering.nameOf(input);
-  const param = checker.getSymbolAtLocation(step)?.valueDeclaration;
-  if (
-    !param ||
-    !ts.isParameter(param) ||
-    param.parent !== lowering.declaration ||
-    !isArray(scope.get(name)) ||
-    scope.get(name) !== rows
-  )
+  const name = lowering.irName(input);
+  // The loop changes neither the stride nor the input. Its own names are not in scope here.
+  if (same(step, i.id) || same(step, out.id) || same(input, i.id) || same(input, out.id) || scope.get(name) !== rows)
     return bad(loop);
   const push = ts.isBlock(statement) ? statement.statements.length === 1 && statement.statements[0] : statement;
   if (!push || !ts.isExpressionStatement(push) || !ts.isCallExpression(push.expression)) return bad(statement);
