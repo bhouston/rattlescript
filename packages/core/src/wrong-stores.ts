@@ -7,8 +7,24 @@ import { calculates, fieldChanges, modifies, placesOf, placeValue, replaces, typ
 import { knownNumericType } from './jsdoc-numeric.js';
 import { misfitsOf } from './method-source.js';
 import { classesOf, classStandIns, typeAt } from './class-types.js';
-import { browserAttribute, classPlace, misfitOf, type ClassRef } from './methods.js';
-import { isAccess, isPattern, literalKey, memberKey, reflected, unwrap, wrapper } from './module-writes.js';
+import {
+  accessorAdvice,
+  accessorsOfObjects,
+  browserAttribute,
+  classPlace,
+  misfitOf,
+  type ClassRef,
+} from './methods.js';
+import {
+  isAccess,
+  isPattern,
+  literalKey,
+  memberKey,
+  namedWrites,
+  reflected,
+  unwrap,
+  wrapper,
+} from './module-writes.js';
 import type { MethodSources, Misfit } from './method-source.js';
 import { anyArguments, changes, keyOf, outsideStores } from './outside-stores.js';
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
@@ -158,7 +174,8 @@ function mayFit(object: FieldChange['object'], shape: ts.Type, checker: ts.TypeC
     if (!(type.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection))) return false;
     return checker.isTypeAssignableTo(type, shape) || checker.isTypeAssignableTo(shape, type);
   };
-  const type = checker.getTypeAtLocation(object);
+  // The type of a literal itself allows no other members, but TypeScript accepts its object with them from a variable.
+  const type = checker.getWidenedType(checker.getTypeAtLocation(object));
   return (ts.isClassLike(object) && !!object.typeParameters) || fits(checker.getBaseConstraintOfType(type) ?? type);
 }
 
@@ -625,6 +642,26 @@ export function wrongStores(
       return checker.getTypeArguments(type as ts.TypeReference).flatMap((one) => literals(one, seen));
     return literal ? [type] : [];
   };
+  /** An accessor of an object that can have a type which declares the member as data, from a literal or a definition. */
+  const accessorIn = (key: string, fits: (object: FieldChange['object']) => boolean) => {
+    const mayStand = (object: ts.Expression) => {
+      // A cast such as `{ get a() { ... } } as unknown as B` gives the object another type.
+      let outer = object;
+      while (wrapper(outer.parent)) outer = outer.parent;
+      return fits(object) || fits(outer) || !!(checker.getTypeAtLocation(outer).flags & ts.TypeFlags.Any);
+    };
+    const sources = [...files, ...apart];
+    const found = sources.flatMap(accessorsOfObjects).find(({ name, object }) => {
+      const type = ts.isComputedPropertyName(name) && checker.getTypeAtLocation(name.expression);
+      const known = !type || type.isStringLiteral() || type.flags & ts.TypeFlags.ESSymbolLike;
+      if (known && key !== (type && type.isStringLiteral() ? type.value : memberKey(name))) return false;
+      // `Object.assign` adds members to its first argument and gives it back.
+      const call = object.parent;
+      const extended = ts.isCallExpression(call) && reflected(call) === 'assign' && call.arguments[0] === object;
+      return mayStand(extended ? call : object);
+    });
+    return found?.name ?? sources.flatMap((file) => namedWrites(file).accessors.get(key) ?? []).find(mayStand);
+  };
   const judge = (
     given: Parameters<WrongStore>[0],
     key: string | undefined,
@@ -656,6 +693,11 @@ export function wrongStores(
       const owner = ts.isClassLike(broken.node) ? broken.node : ts.findAncestor(broken.node, ts.isClassLike);
       const reason = owner && owner !== cls && mayDerive(owner, cls, checker) ? unseenBase(owner, checker) : '';
       return `Cannot use the invariant of ${name}, because ${what} is changed ${at(broken.node)}${reason}. Move the change to a method of a class with contracts`;
+    }
+    const accessor = shape && accessorIn(key, shape.fits);
+    if (accessor) {
+      const place = placeOf(accessor.getSourceFile(), accessor.getStart());
+      return `Field ${key} can be a getter or a setter, which runs code, because an object that fits the type gets one in line ${place.line} of ${basename(place.file)}. ${accessorAdvice}`;
     }
     // A static field belongs to the constructor. The instance can have an unrelated field with the same name.
     const ctor = isStatic && cls?.name && checker.getSymbolAtLocation(cls.name);
