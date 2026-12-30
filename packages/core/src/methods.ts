@@ -2,7 +2,7 @@ import { integerInRange } from './verified-es.js';
 import { integerDomain } from '@verifyscript/ir';
 import type { MethodSources, Misfit } from './method-source.js';
 import type { ViewName } from './lower-views.js';
-import { derivedClasses, returnedBefore, returnsGiven } from './patches.js';
+import { changesInstanceof, derivedClasses, instanceofChanged, returnedBefore, returnsGiven } from './patches.js';
 import { hasBase, superCall } from './subclasses.js';
 import {
   bindingName,
@@ -1339,6 +1339,7 @@ export class Methods {
       if (constructor?.body && !returnsInstance(cls, constructor)) {
         if (!returnsGiven(cls))
           throw new Error('The constructor of ' + name + ' returns a value, so its instances are unknown');
+        if (changesInstanceof(this.program())) throw new Error(instanceofChanged(name));
         // `new Child(x)` gives `x`, which is no `Child`.
         if (cls !== givenCls)
           throw new Error(

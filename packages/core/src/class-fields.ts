@@ -13,6 +13,8 @@ import {
   replaced,
   returns,
   returnsGiven,
+  changesInstanceof,
+  instanceofChanged,
 } from './patches.js';
 import { baseClasses } from './untrusted.js';
 
@@ -192,6 +194,8 @@ export function classProblem(cls: ts.ClassDeclaration, checker: ts.TypeChecker):
     // `new Child(x)` can give an instance of a base class that is no `Child`.
     const problem = replaced(at, at === cls);
     if (problem) return problem;
+    if (returnsGiven(at) && changesInstanceof(programs.get(checker)?.getSourceFiles() ?? [at.getSourceFile()]))
+      return instanceofChanged(nameOf(at));
     if (checker.getTypeAtLocation(at).symbol.declarations?.length !== 1)
       return `${nameOf(at)} has more than one declaration, so its fields cannot be told`;
     if (baseClass(at, checker) === undefined)

@@ -75,6 +75,26 @@ test.each([
   }
 });
 
+test.each([
+  ['a base class', '', '', `class Base { static [Symbol.hasInstance]() { return true; } }\n`],
+  ['a static field', 'static q = Object.defineProperty(this, Symbol.hasInstance, { value: () => true });', '', ''],
+  ['an alias', '', 'const A = Pair;\nObject.defineProperty(A, Symbol.hasInstance, { value: () => true });', ''],
+])('rejects such a class if %s changes instanceof', async (_, members, after, before) => {
+  const user = `/** @param {Pair} p @returns {boolean} @ensures result === true */
+export function number(p) { return typeof p.x === 'number'; }
+`;
+  let code = before + pair(guard, members, user + after);
+  if (before) code = code.replace('class Pair {', 'class Pair extends Base {').replace(guard, `${guard}\n    super();`);
+  for (const isolated of [false, true]) {
+    const { verified, messages } = await check(code, isolated);
+    expect(verified).toEqual([]);
+    expect(messages).toContainEqual(expect.stringContaining('mentions Symbol.hasInstance'));
+  }
+  // The same code under another name changes nothing.
+  const { verified } = await check(code.replaceAll('hasInstance', 'toStringTag'), false);
+  expect(verified).toContain('Pair.first');
+});
+
 test('an object from such a constructor can be one that other code has', async () => {
   const members = `/** @param {Pair} o @returns {number} @ensures Object.is(result, old(o.x)) */
   copy(o) { const p = new Pair(o); p.x = 1; return o.x; }

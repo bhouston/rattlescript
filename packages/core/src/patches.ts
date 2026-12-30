@@ -303,6 +303,16 @@ export function returnsGiven(cls: ts.ClassLikeDeclaration): boolean {
   );
 }
 
+/**
+ * Whether code of the project can change the answer of `instanceof`, so that `returnsGiven` says nothing about the object.
+ * ponytail: any mention of the name counts. Look for the class that gets it if a project needs both.
+ */
+export const changesInstanceof = (files: readonly ts.SourceFile[]) =>
+  files.some((file) => !file.isDeclarationFile && file.text.includes('hasInstance'));
+
+export const instanceofChanged = (name: string) =>
+  `The constructor of ${name} returns a value after a test with instanceof, and code of the project mentions Symbol.hasInstance, which can change that test`;
+
 /** The class that a parameter of a constructor is no instance of where a name uses it, because the constructor has returned it. */
 export function returnedBefore(use: ts.Identifier): ts.ClassLikeDeclaration | undefined {
   const name = bindingOf(use);
