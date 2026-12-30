@@ -18,6 +18,7 @@ import {
   type Fn,
   type Location,
   type Nullable,
+  type Scalar,
   type Shape,
   type Sort,
   type Stmt,
@@ -45,6 +46,7 @@ import {
   type RecordPath,
   once,
 } from './lowering.js';
+import { search } from './value-search.js';
 import { missingField, mixedElement, maybeOf, padding, propertyKey, refuseKey } from './records.js';
 import { canBe, checked, onlyIf, present, tagValues } from './tagged-unions.js';
 import { platformFile, platformGlobal } from './library.js';
@@ -192,8 +194,8 @@ export function optionalPath(
   }
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
     const { expression: object, name } = node.expression;
-    // No method of a Map gives an object. See `mapRead`.
-    if (lowering.mapOf(object)) return;
+    const map = lowering.mapOf(object);
+    if (map) return mapValue(lowering, node, map, scope, mode);
     const records = lowering.isName(object) && recordPath(lowering, object, scope, mode);
     if (
       !records ||
@@ -270,6 +272,35 @@ export function optionalPath(
       ? 'An object in a field of a tagged union needs the same type in each member that has the field. Give the function the object as a parameter of its own'
       : 'In a union, give this field the same scalar type in each member that has it, or another name in each';
   return missing(node, symbol, checker, tagged ? other : undefined);
+}
+
+/** `m.get(k)` where the values are objects. Without the key there is no entry, and so no value. */
+function mapValue(
+  lowering: Lowering,
+  node: ts.CallExpression,
+  map: RecordPath,
+  scope: Scope,
+  mode: Mode,
+): RecordPath | undefined {
+  const [key, value] = map.sort as Shape;
+  const callee = node.expression as ts.PropertyAccessExpression;
+  if (callee.name.text !== 'get' || typeof value!.sort === 'string') return;
+  if (lowering.chains(node)) return fail(node, `Expected ${map.name}.get(key)`);
+  const keys = arrayOf(key!.sort as Scalar);
+  const { expr } = search(lowering, node, scope, mode, `${map.name}[].key`, keys, 'position', true);
+  let { parent } = node as ts.Node;
+  while (ts.isParenthesizedExpression(parent)) parent = parent.parent;
+  if (!ts.isNonNullExpression(parent)) {
+    const entry = elementPath(map, expr);
+    return { ...fieldOf(entry, value!), optional: entry };
+  }
+  // `m.get(k)!` has to find the key, also where nothing reads a field.
+  const loc = location(node);
+  const name = lowering.freshCallbackBinding();
+  const at: Expr = { kind: 'var', name, loc };
+  const found: Expr = { kind: 'binary', op: '>=', left: at, right: { kind: 'literal', value: 0, loc }, loc };
+  const check = { expr: found, message: 'Map key may be missing' };
+  return fieldOf(elementPath(map, { kind: 'binding', name, value: expr, check, body: at, loc }), value!);
 }
 
 /** A claim that reads the first array in a value of this type, for which `read` stands. */
@@ -1627,7 +1658,7 @@ function pathInputs(
 export function mapSorts(lowering: Lowering, arg: ts.Expression, scope: Scope): Sort[] {
   const local = ts.isIdentifier(arg) ? scope.get(lowering.nameOf(arg)) : undefined;
   const map = lowering.mapNamed(arg);
-  if (map) return (map.sort as Shape).map(({ sort }) => sort as Sort);
+  if (map) return (map.sort as Shape).map(({ sort }) => (typeof sort === 'string' ? sort : 'object'));
   if (!isCollection(local)) return fail(arg, 'Expected the name of a Map');
   const { key, value } = collectionParts(local);
   return [key, value!];
@@ -1641,6 +1672,18 @@ export function mapArgument(
   sortOf: (sort: Sort) => Sort,
   scope: Scope,
 ): Expr[] {
+  if (shape.some(({ sort }) => typeof sort !== 'string')) {
+    const map = lowering.mapOf(arg);
+    const other = () =>
+      fail(
+        arg,
+        'Expected a parameter that is a Map with the same types of keys and values. For numbers, use int or number in both places',
+      );
+    if (!map) return other();
+    return arraysFor(lowering, arg, map, shape, other).map((array) =>
+      array.kind === 'array' ? { ...array, kind: 'var' } : array,
+    );
+  }
   const given = mapSorts(lowering, arg, scope);
   if (shape.some(({ sort }, i) => sortOf(sort as Sort) !== given[i]))
     fail(arg, 'Expected a Map with the same types of keys and values. For numbers, use int or number in both places');

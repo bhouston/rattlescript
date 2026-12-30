@@ -20,7 +20,7 @@ import {
 } from '@verifyscript/ir';
 import { callbackArgument, strip } from './inner-functions.js';
 import type { Scope } from './loop-inference.js';
-import { aliasing, checkRecordType, iterate, receiver, type Naming } from './lower-arrays.js';
+import { aliasing, checkRecordType, entriesUnnamed, iterate, receiver, type Naming } from './lower-arrays.js';
 import {
   arraysFor,
   bindPath,
@@ -35,7 +35,15 @@ import {
   recordPath,
   there,
 } from './lower-records.js';
-import { executable, isUndefined, parameterName, type Lowering, type Mode, type RecordPath } from './lowering.js';
+import {
+  executable,
+  isUndefined,
+  parameterName,
+  type Lowering,
+  type Mode,
+  type RecordPath,
+  localLists,
+} from './lowering.js';
 import { elementFields, isObject, maybeElement, maybeOf, objectShape, presentType } from './records.js';
 import { convert } from './scalar.js';
 import { elementsShape, taggedShape, wherePresent, withUnions } from './tagged-unions.js';
@@ -243,6 +251,7 @@ export function listed(
     if (ts.isOmittedExpression(value)) fail(value, holesUnsupported);
     if (ts.isSpreadElement(value)) {
       const node = strip(value.expression);
+      if (lowering.mapOf(node) || localLists(lowering, node, scope)?.lists[1]) fail(value, entriesUnnamed);
       const path = receiver(lowering, node, scope, executable, naming)?.records;
       if (!path)
         return fail(value, 'Expected to spread an array of objects by name, or a literal, map, filter, slice or call');

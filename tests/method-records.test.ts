@@ -173,7 +173,6 @@ test.each([
     inArray,
   ],
   ['a write to an element', 'f(): void { this.items[0]!.id = 7; }', 'Assignment only supported for let locals'],
-  ['push to the field', `f(): void { this.items.push(${item}); }`, 'push is supported only on a local array'],
   ['a new array in the field', 'f(): number { this.items = []; return 1; }', 'Assignment only supported'],
   [
     'a new length',

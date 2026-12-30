@@ -15,8 +15,10 @@ async function run(source: string) {
 }
 const check = (method: string) =>
   run(`interface Item { id: number; score: number }
+interface Extra { id: number; name?: string; max: number | null }
 export class Best {
   items: Item[] = [];
+  extras: Extra[] = [];
   scores: Array<number> = [];
   others: Array<number> = [];
   names: string[] = [];
@@ -33,6 +35,7 @@ test.each([
   ['a string', 'names', 1, 'v: string', 'this.names.push(v);'],
   ['an object', 'items', 1, 'item: Item', 'this.items.push(item);'],
   ['two elements', 'items', 2, 'id: number, item: Item', 'this.items.push({ id, score: 1 }, item);'],
+  ['an object with empty fields', 'extras', 1, 'id: number', 'this.extras.push({ id, name: undefined, max: null });'],
   ['no element', 'scores', 0, '', 'this.scores.push();'],
   ['one of two', 'names', 1, 'b: boolean', "if (b) this.names.push('a'); else this.names.push('b');"],
   ['a new array', 'scores', 1, '', 'const n = this.scores.length; this.scores.push(n);'],
