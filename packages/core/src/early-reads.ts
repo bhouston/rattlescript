@@ -872,7 +872,12 @@ function walk(
     if (!d || !(isClassField(d) || isAccess(d)) || property.flags & ts.SymbolFlags.Optional) continue;
     // A base class that is not in the chain is trusted to set its fields, and so is one without a source.
     const owner = ts.findAncestor(d, ts.isClassLike)!;
-    if (!chain.includes(owner) || ambient(owner)) continue;
+    // A statement `C.prototype.x;` is outside the class, and gives no value either.
+    const onPrototype = property.declarations!.every(
+      (one) =>
+        isAccess(one) && ts.isExpressionStatement(one.parent) && one.expression.kind !== ts.SyntaxKind.ThisKeyword,
+    );
+    if (!onPrototype && (!chain.includes(owner) || ambient(owner))) continue;
     const given = (ts.isBinaryExpression(d) || isAccess(d) ? undefined : d.type) ?? ts.getJSDocType(d);
     const declared = given && checker.getTypeFromTypeNode(given);
     if (declared && (declared.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) || nilOf(declared).undefined)) continue;

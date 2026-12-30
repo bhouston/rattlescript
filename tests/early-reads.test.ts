@@ -2091,6 +2091,7 @@ export class ${heading} {
   /** @ensures result === true */
   claim() { return typeof this.x === 'number'; }
 }`;
+  const onPrototype = (cls: string) => `\n/** @type {number} */\n${cls}.prototype.x;\n`;
   const base = `export class B {\n  constructor() {\n    ${x}\n  }\n}`;
   // Whether each object has a number in the field, as `run` finds with Node.
   const cases: [name: string, holds: boolean, source: string][] = [
@@ -2109,6 +2110,16 @@ export class ${heading} {
     ['in a base class, set in the subclass', true, source('super(); this.x = 1;', '', base, 'A extends B')],
     ['with a string as key', false, source(x.replace('.x', "['x']"))],
     ['with a string as key, set after it', true, source(`${x.replace('.x', "['x']")} this.x = 1;`)],
+    ['on the prototype', false, source('') + onPrototype('A')],
+    ['on the prototype, with a string as key', false, source('') + onPrototype('A').replace('.x', "['x']")],
+    ['on the prototype, set by the constructor', true, source('this.x = 1;') + onPrototype('A')],
+    ['on the prototype, set on one path', false, source('if (y) this.x = 1;') + onPrototype('A')],
+    ['on the prototype of a base class', false, source('super();', '', 'class B {}' + onPrototype('B'), 'A extends B')],
+    [
+      'on the prototype of a base class that sets it',
+      true,
+      source('super();', '', 'class B { constructor() { this.x = 1; } }' + onPrototype('B'), 'A extends B'),
+    ],
     [
       'of a private field',
       false,
@@ -2128,8 +2139,10 @@ export class ${heading} {
     test.each(cases)('%s', async (_, holds, text) => {
       expect(await run(text)).toBe(holds);
       const { verified, diagnostics } = await check(text, { isolated });
-      if (holds) expect(diagnostics).toEqual([]);
-      else expect(diagnostics.map((d) => d.message).join()).toMatch(/x can be undefined in a new A/);
+      const messages = diagnostics.map((d) => d.message).join();
+      // The default mode also reports every other statement at the top level.
+      if (holds) expect(messages).not.toMatch(/can be undefined|is read before/);
+      else expect(messages).toMatch(/x can be undefined in a new A/);
       expect(verified).toEqual(holds ? ['A.claim'] : []);
     });
 
