@@ -224,7 +224,7 @@ export function lostMember(
     if (type.isUnion()) return type.types.some((part) => counts(part, { name, unset, message: '' }));
     const values = checker.getIndexTypeOfType(type, ts.IndexKind.String);
     // Such a type, as `any`, `object` or `T`, says nothing about the members.
-    const says = type.flags & plain || values || checker.getPropertiesOfType(type).length;
+    const says = !!(type.flags & plain) || !!values || checker.getPropertiesOfType(type).length > 0;
     if (name === undefined || !says || type.flags & (ts.TypeFlags.Any | ts.TypeFlags.TypeParameter)) return true;
     const member = checker.getPropertyOfType(type, name);
     const wanted = member ? checker.getTypeOfSymbol(member) : values;
