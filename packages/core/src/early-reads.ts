@@ -183,6 +183,9 @@ function tested(node: ts.Node): boolean {
     return ts.isExpressionStatement(chain.parent) || tested(chain);
   }
   if (ts.isTypeOfExpression(parent)) return true;
+  // These do nothing without a timer.
+  if (ts.isCallExpression(parent) && ts.isIdentifier(parent.expression) && parent.arguments[0] === node)
+    return /^clear(Timeout|Interval)$/.test(parent.expression.text) && isGlobal(parent.expression);
   if (ts.isPrefixUnaryExpression(parent)) return parent.operator === ExclamationToken;
   if (ts.isIfStatement(parent) || ts.isWhileStatement(parent) || ts.isDoStatement(parent))
     return parent.expression === node;
@@ -204,6 +207,15 @@ function tested(node: ts.Node): boolean {
   if (kind === ts.SyntaxKind.BarBarEqualsToken || kind === ts.SyntaxKind.QuestionQuestionEqualsToken)
     return parent.left === node;
   return (kind === BarBarToken || kind === QuestionQuestionToken) && (parent.left === node || tested(parent));
+}
+
+/** Whether a statement always waits, as in `await e;`, `const r = await e;` and `r = await e;`. */
+function waits(node: ts.Node): boolean {
+  const isAwait = (given: ts.Expression | undefined) => !!given && ts.isAwaitExpression(unwrap(given));
+  if (ts.isVariableStatement(node)) return node.declarationList.declarations.some((d) => isAwait(d.initializer));
+  if (!ts.isExpressionStatement(node)) return false;
+  const e = unwrap(node.expression);
+  return isAwait(ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.EqualsToken ? e.right : e);
 }
 
 /** A literal initial value and bound can settle the first test without simulating the loop. */
@@ -2220,6 +2232,12 @@ function walk(
 
   function visit(node: ts.Node, self: boolean): void {
     if (found || !set) return;
+    if (waits(node)) {
+      ts.forEachChild(node, (child) => visit(child, self));
+      // `new` has finished when the rest runs. A variable can still hold a missing value.
+      fields.forEach((key) => set?.add(key));
+      return;
+    }
     if (ts.isIdentifier(node) || node.kind === ts.SyntaxKind.ThisKeyword) {
       const symbol = ts.isIdentifier(node) && names.size + held.size ? symbolOf(node) : undefined;
       if (symbol && held.has(symbol)) read(node, symbol);
