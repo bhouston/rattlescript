@@ -1212,6 +1212,39 @@ export function go(l) { ${code} }
   expect((await check({ 'a.js': source }, { isolated: true })).verified).toEqual(holds ? ['L.bad'] : []);
 });
 
+// The code throws if it reads a member of a missing object, so the field gets no wrong value.
+test.each([
+  ['o.size', true],
+  ['o?.size', false],
+  ['o && o.size', false],
+])('an isolated check of a value from an object that can be missing: %s', async (value, holds) => {
+  const source = `/** @type {Map<string, { size: number }>} */
+const all = new Map();
+/** @returns {{ size: number }} */
+function find() {
+  // @ts-ignore
+  return all.get('a');
+}
+export class L {
+  /** @type {number} */ n = 0;
+  /** @param {number} x
+   * @returns {void} */
+  set(x) { this.n = x; }
+  /** @returns {boolean}
+   * @ensures result === true */
+  bad() { return typeof this.n === 'number'; }
+}
+/** @param {L} l
+ * @param {{ size: number }} o
+ * @returns {void} */
+function use(l, o) { l.set(${value}); }
+/** @param {L} l
+ * @returns {void} */
+export function go(l) { use(l, find()); }
+`;
+  expect((await check({ 'a.js': source }, { isolated: true })).verified).toEqual(holds ? ['L.bad'] : []);
+});
+
 test('a checked method that gives a setter a text reports the call, and stops the other readers of the field', async () => {
   const source = `export class A {
   /** @type {number} */ x = 0;

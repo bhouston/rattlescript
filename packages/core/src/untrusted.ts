@@ -1563,7 +1563,7 @@ function giftReaders(
 
 /**
  * The members that code gives a value from elsewhere. The object can be one of any class with such a member, except where
- * its type is another class or a dictionary that no object of another type gets. With `everywhere` those count
+ * its type is another class or a dictionary that no object of another type gets. With `everywhere` other classes count
  * too, because a method of a class can run with any object as `this`.
  */
 function giftsOf(
@@ -1622,9 +1622,8 @@ function giftsOf(
       if (!any && !dictionary && declared.some((d) => platformFile(d.getSourceFile()))) continue;
       const hidden = any || isAliased(part);
       if (
-        !everywhere &&
         !hidden &&
-        (dictionary ? key === undefined : declared.some(ts.isClassLike) && !isInstance(part))
+        (dictionary ? key === undefined : !everywhere && declared.some(ts.isClassLike) && !isInstance(part))
       )
         continue;
       if (key !== undefined) gifts.members.push({ key, type: hidden ? undefined : memberType(part, key, checker) });
