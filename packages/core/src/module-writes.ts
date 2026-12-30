@@ -371,7 +371,13 @@ function plainName(use: ts.Node): ts.Identifier | undefined {
     ts.isFunctionDeclaration(parent) &&
     !ts.isSourceFile(parent.parent) &&
     !(ts.isBlock(parent.parent) && ts.isFunctionLike(parent.parent.parent));
-  return namesOf(name.getSourceFile()).get(name.text)!.some(inBlock) ? undefined : name;
+  // In `catch (s) { var s = 5; }` the `var` stores in the parameter, and in `var f = g; function f() {}` in the function.
+  const again = (at: ts.Identifier) => at !== name && bindingName(at) && bindingOf(at) === name;
+  return namesOf(name.getSourceFile())
+    .get(name.text)!
+    .some((at) => inBlock(at) || again(at))
+    ? undefined
+    : name;
 }
 
 /** Where a variable or a function gets a value: its declaration, and each store in it. */
