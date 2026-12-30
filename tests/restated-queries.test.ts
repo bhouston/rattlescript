@@ -108,3 +108,18 @@ export function convertToPx(value:float64,unit:Unit):float64 {
   writeFileSync(file, source.replace('px:1', 'px:0'));
   expect((await verify([file])).diagnostics[0]?.message).toBe('Postcondition failed');
 });
+
+test('IES interpolation retains its endpoint proofs without classifying the product', async () => {
+  const file = join(directory, 'profile.ts');
+  writeFileSync(
+    file,
+    `/**
+ * @ensures t !== 0 || !Number.isFinite(b - a) || result === a
+ * @ensures a !== b || !Number.isFinite(a) || !Number.isFinite(t) || result === a
+ */
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}`,
+  );
+  expect(await verify([file])).toMatchObject({ verified: ['lerp'], diagnostics: [] });
+});

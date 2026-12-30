@@ -27,6 +27,8 @@ export interface FloatTerm {
   atMostOneOrNaN?: boolean;
   atLeastMinusOneOrNaN?: boolean;
   nanCondition?: Bool;
+  /** Avoid constructing classification terms in unrelated arithmetic queries. */
+  productNaN?: () => Bool;
   finiteCondition?: Bool;
   /** The value is a quotient of integers, also in a conditional. */
   ratio?: boolean;
@@ -491,15 +493,19 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
   if (op === '*' && a.eqIdentity(one)) return right;
   // Rounding a product may overflow or underflow, but only NaN operands
   // and zero times infinity produce NaN. Keep the actual product for its value.
+  let classified: Bool | undefined;
   const productNaN = () =>
-    classify('isNaN', left).or(classify('isNaN', right)).or(a.isZero().and(b.isInf())).or(a.isInf().and(b.isZero()));
+    (classified ??= classify('isNaN', left)
+      .or(classify('isNaN', right))
+      .or(a.isZero().and(b.isInf()))
+      .or(a.isInf().and(b.isZero())));
   // Lift a conditional unit factor or divisor out of the arithmetic.
   if ((op === '*' || op === '/') && ctx.isApp(b) && b.decl().kind() === Op.Z3_OP_ITE) {
     const [condition, factor, other] = b.children();
     if (ctx.isBool(condition) && ctx.isFP(factor) && other.eqIdentity(one)) {
       const scaled = op === '*' ? a.mul(rounding, factor) : a.div(rounding, factor);
       const result = floating(ctx.If(condition, scaled, a));
-      if (op === '*') result.nanCondition = productNaN();
+      if (op === '*') result.productNaN = productNaN;
       return result;
     }
   }
@@ -559,7 +565,7 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
       const product = a.id() < b.id() ? a.mul(rounding, b) : b.mul(rounding, a);
       if (left.binary32 && constant(b) === 2) return doubled(product, a);
       if (right.binary32 && constant(a) === 2) return doubled(product, b);
-      return { ...floating(product), nanCondition: productNaN() };
+      return { ...floating(product), productNaN };
     }
     case '/': {
       // Division by a positive finite constant is monotone. Rounding preserves the exact endpoints 0/d and d/d.
@@ -726,7 +732,7 @@ export function classify(method: string, term: FloatTerm): Bool {
   if (term.bits && method !== 'isSafeInteger') return x.ctx.Bool.val(method !== 'isNaN');
   switch (method) {
     case 'isNaN':
-      return term.nanCondition ?? x.isNaN();
+      return term.nanCondition ?? term.productNaN?.() ?? x.isNaN();
     case 'isFinite':
       return term.finiteCondition ?? x.isInf().or(x.isNaN()).not();
     case 'isInteger':
