@@ -257,31 +257,28 @@ function packageCall(
       fail(arg, `Pass only scalars to ${name}, because no contract says what it changes`);
     return lowering.expression(arg, scope, executable);
   });
-  const spec: ExternalMethod = {
-    name,
-    params: args.map((arg, i) => ({ name: 'arg' + i, sort: arg.sort })),
-    fields: new Set(),
-    float64: sort.startsWith('float'),
-    sort,
-    requires: [],
-    ensures: [],
-    throws: true,
-    declaration: {
-      package: packageName(at.getSourceFile().fileName),
-      name,
-      declaration: at.getText(),
-      ...location(at),
-    },
-  };
-  // Its code can change every element of the page, also this one.
-  lowering.pageWrites.add(spec);
   return {
     kind: 'external',
     loc: location(call),
     receiver,
     args: args.map(({ expr }) => expr),
     guard: [],
-    spec,
+    spec: {
+      name,
+      params: args.map((arg, i) => ({ name: 'arg' + i, sort: arg.sort })),
+      fields: new Set(),
+      float64: sort.startsWith('float'),
+      sort,
+      requires: [],
+      ensures: [],
+      throws: true,
+      declaration: {
+        package: packageName(at.getSourceFile().fileName),
+        name,
+        declaration: at.getText(),
+        ...location(at),
+      },
+    },
   };
 }
 
@@ -359,6 +356,8 @@ export function selectorMatch(lowering: Lowering, node: ts.Expression): Typed | 
   const [selector] = node.arguments;
   const path = objectPath(lowering, node.expression.expression);
   if (!path || !selector || !ts.isStringLiteralLike(selector) || !plainSelector.test(selector.text)) return;
+  // Any method of an object of a package can change the page, so `packageCall` gives each call a value of its own.
+  if (lowering.objects.get(path)?.unknown) return;
   const name = matchInput(lowering, path, selector.text);
   return { sort: 'boolean', expr: input(lowering, location(node), name, guardOf(lowering, path)) };
 }
