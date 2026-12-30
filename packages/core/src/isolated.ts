@@ -24,6 +24,7 @@ import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
 import { boundArrow, unstableArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { bindingOf, bindingsFrom, bindingsOf, namesOf } from './scopes.js';
+import { stableModuleVar } from './var-scope.js';
 import { topLevel } from './untrusted.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 
@@ -240,8 +241,13 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
   const parts: Piece[] = [];
   const earlier = new Set<ts.VariableDeclaration>();
   for (const stmt of fn.getSourceFile().statements) {
-    if (!ts.isVariableStatement(stmt) || !(stmt.declarationList.flags & ts.NodeFlags.Const)) continue;
+    if (!ts.isVariableStatement(stmt)) continue;
     for (const d of stmt.declarationList.declarations) {
+      if (
+        !(stmt.declarationList.flags & ts.NodeFlags.Const) &&
+        !(d.initializer && ts.isNumericLiteral(d.initializer) && stableModuleVar(d))
+      )
+        continue;
       if (names.has(d.name.getText()) && privateTest(d, stmt)) {
         parts.push({ origin: d.getStart(), text: copied(d) + 'export {};\n' });
         continue;

@@ -569,11 +569,17 @@ test('an imported var is a constant of a module without a cycle', async () => {
   expect((await check({ ...files, 'b.js': 'export var MAX = 6;' })).verified).toEqual([]);
 });
 
-test('isolated functions accept a local var, but no top-level one', async () => {
+test('isolated functions accept a local var or a stable module var', async () => {
   const local = contract('result === 6') + 'export function f() { var x = 6; return x; }';
   expect(await check(local, { isolated: true })).toMatchObject({ verified: ['f'], diagnostics: [] });
   const top = await check('var MAX = 5;\n' + five, { isolated: true });
-  expect(top).toMatchObject({ verified: [], diagnostics: [{ message: "TS2304 Cannot find name 'MAX'." }] });
+  expect(top).toMatchObject({ verified: ['f'], diagnostics: [] });
+  for (const code of [
+    'var MAX = 5;\n' + five.replace('export ', ''),
+    'var MAX = 5;\n' + five + 'MAX = 7;',
+    'f(); var MAX = 5;\n' + five,
+  ])
+    expect((await check(code, { isolated: true })).verified).toEqual([]);
 });
 
 test('methods follow the same rules', async () => {

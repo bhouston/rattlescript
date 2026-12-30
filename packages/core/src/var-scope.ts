@@ -194,6 +194,28 @@ export function letProblem(d: ts.VariableDeclaration & { name: ts.Identifier }, 
   return names.has('eval') ? `eval could assign to the top-level let ${text}. ${constant}` : undefined;
 }
 
+/** A projection has no type checker to resolve imports or hoisting.
+ * Accept a unique module var before any code could have run, with no
+ * dependencies that could call into the module before initialization. */
+export function stableModuleVar(d: ts.VariableDeclaration) {
+  const source = d.getSourceFile();
+  const list = d.parent;
+  return (
+    ts.isVariableDeclarationList(list) &&
+    !(list.flags & ts.NodeFlags.BlockScoped) &&
+    list.declarations.length === 1 &&
+    ts.isIdentifier(d.name) &&
+    bindingsOf(d.name).length === 1 &&
+    !letProblem(d as typeof d & { name: ts.Identifier }) &&
+    !source.statements.some(
+      (s) =>
+        ts.isImportDeclaration(s) ||
+        ts.isExportDeclaration(s) ||
+        (s.pos < list.parent.pos && !ts.isFunctionDeclaration(s)),
+    )
+  );
+}
+
 /** The files that a file imports or re-exports from. Undefined for one whose code is not read. */
 function imports(file: ts.SourceFile, checker: ts.TypeChecker) {
   // Compiled JSX imports a package, and `require` can load any file, also under another name.
