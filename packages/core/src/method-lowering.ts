@@ -1842,6 +1842,7 @@ function lowerWith(
       if (
         heldByBrowser(object?.field) ||
         types.some((type) => type && browserField(type, key)) ||
+        (!object?.array && !object?.view && !object?.map && types.some((type) => methods.hidesBrowser(type, key))) ||
         fields.some((field) => methods.storesBrowser(field, key))
       )
         page.set(pageField(expr, key), node);

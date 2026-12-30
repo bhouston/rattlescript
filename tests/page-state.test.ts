@@ -490,6 +490,56 @@ describe('a method that writes to a browser object', () => {
     expect(await check(right.replace('$', claim))).toEqual({ verified: ['C.f'], messages: [] });
     expect(await check(wrong)).toEqual({ verified: [], messages: [stale] });
   });
+  const drawing = "document.createElement('canvas').getContext('2d')!";
+  /** A class with a field of the type `Line`, whose method claims what it wrote. */
+  const lines = async (members: string, claim = 'this.line.lineWidth === -1', rest = '') => {
+    const file = join(dir, `line${++id}.ts`);
+    writeFileSync(
+      file,
+      `interface Line { lineWidth: number }
+export class Pen {
+  ${members}
+  /** @ensures ${claim} */
+  draw(): void { this.line.lineWidth = -1; }
+}
+${rest}
+`,
+    );
+    const { verified, diagnostics } = await verify([file], { compilerOptions: dom });
+    return { verified, messages: diagnostics.map((d) => d.message) };
+  };
+  test.each([
+    ['a type that only TypeScript infers', `line: Line; constructor() { this.line = ${drawing}; }`, ''],
+    ['the value of a declaration', `line: Line = ${drawing};`, ''],
+    ['a cast', 'line: Line; constructor(c: Line) { this.line = c as CanvasRenderingContext2D; }', ''],
+    ['a value of the type any', 'line: Line; constructor(c: any) { this.line = c; }', ''],
+    ['a cast of any', 'line: Line; constructor(c: string) { this.line = JSON.parse(c) as Line; }', ''],
+    ['a constant with a type', `line: Line; constructor() { const l: Line = ${drawing}; this.line = l; }`, ''],
+    ['one of two values', `line: Line; constructor(c: Line, own: boolean) { this.line = own ? c : ${drawing}; }`, ''],
+    [
+      'Object.assign',
+      `line: Line; constructor(c: Line) { this.line = c; Object.assign(this, { line: ${drawing} }); }`,
+      '',
+    ],
+    [
+      'an argument of a caller',
+      'line: Line; constructor(c: Line) { this.line = c; }',
+      `export const make = () => new Pen(${drawing});`,
+    ],
+  ])('finds a browser object in a field with another type: %s', async (_, members, rest) => {
+    const { verified, messages } = await lines(members, undefined, rest);
+    expect(verified).not.toContain('Pen.draw');
+    expect(messages).toContain(stale);
+    expect((await lines(members, 'true', rest)).verified).toContain('Pen.draw');
+  });
+  test('an object of the project keeps what a method writes', async () => {
+    const own = 'line: Line; constructor(c: Line) { this.line = c; }';
+    const wide = 'export const width = (c: { width: number }): number => c.width;';
+    const other = `${wide} export const wide = (c: HTMLCanvasElement): number => width(c);`;
+    expect((await lines(own)).messages).toEqual([]);
+    expect((await lines(own, undefined, other)).verified).toContain('Pen.draw');
+    expect((await lines('line: Line = { lineWidth: 1 };')).messages).toEqual([]);
+  });
   test('a JavaScript class that keeps a browser object in a field without a type', async () => {
     const pens = (claim: string) =>
       run(`export class Pen {

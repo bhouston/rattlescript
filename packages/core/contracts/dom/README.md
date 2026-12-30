@@ -75,7 +75,7 @@ Code can also set any other field that TypeScript declares as writable, such as 
 
 A function can pass a DOM object to another function with a contract. The caller then forgets what the called function can change, and knows what its postconditions say.
 
-A class method can write to a DOM object too, but it cannot read a field of one after that. Read the field into a `const` before the write.
+A class method can write to a DOM object too, but it cannot read a field of one after that. Read the field into a `const` before the write. The same holds for an object with an interface or object type of your own, if some code gives it a DOM object, or a value of the type `any` or `unknown`, and the DOM has a writable field of that name.
 
 ### Fields of a global
 

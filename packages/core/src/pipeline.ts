@@ -61,7 +61,7 @@ import { checkSettings, type Settings } from './settings.js';
 import { indirectStores, outsideStores } from './outside-stores.js';
 import { namedWrites } from './module-writes.js';
 import { mayDerive, memberPlace, unrelatedObjects, type Overrider } from './patches.js';
-import { otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
+import { browserObjects, otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
 import { boundArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
 import { shownName } from './object-methods.js';
 import { findJsx, location } from './unsupported.js';
@@ -1366,6 +1366,9 @@ function classInputs(
         return !cls || !from || mayDerive(cls, from, checker);
       },
       seenAs: seenAs(sources, checker),
+      browserObject: browserObjects([...sources, ...others], checker, (file) =>
+        program.getSourceFile(written(resolve(file.fileName))),
+      ),
       otherMap: otherMaps(program, [...sources, ...others], original, builtinWrites),
       unsetField: (file, ...field) => unsetField?.(written(resolve(file)), ...field),
       linked: (file, name) => linked(written(resolve(file)), name),

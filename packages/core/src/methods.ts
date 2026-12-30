@@ -743,6 +743,20 @@ export const browserField = (type: ClassRef, key: string) => {
   return !!name && browserProperty(name, key);
 };
 
+let attributes: Set<string> | undefined;
+/** Whether some interface of the browser has a property of this name that code can write. */
+function browserAttribute(key: string) {
+  browserInterfaces('');
+  attributes ??= new Set(
+    [...browser!.values()]
+      .flatMap((nodes) => nodes.flatMap(({ members }) => [...members]))
+      .flatMap((m) =>
+        (ts.isPropertySignature(m) && !m.modifiers) || ts.isAccessor(m) ? (memberKey(m.name) ?? []) : [],
+      ),
+  );
+  return attributes.has(key);
+}
+
 /** Whether an object without a declared class is in a field of a browser object, so it is one too. */
 export const heldByBrowser = (field?: { owner?: ClassRef; key: string; browser?: true }) =>
   !!field && (!!field.browser || (!!field.owner && browserField(field.owner, field.key)));
@@ -2126,6 +2140,16 @@ export class Methods {
       throw new Error(
         `Cannot tell whether ${key} is a data field of ${field}, which only holds null or undefined. ${declareClass}`,
       );
+  }
+
+  /** Whether an object can be one of the browser with this property, although its type is no class or is not known. */
+  hidesBrowser(type: ClassRef | undefined, key: string) {
+    const find = this.checked?.browserObject;
+    if (!find || !browserAttribute(key)) return false;
+    const cls = type && this.classDeclaration(type);
+    return (
+      (!cls || ts.getJSDocTags(cls).some((t) => t.tagName.text === 'structural')) && find(type?.file, type?.name, key)
+    );
   }
 
   /** Whether some code stores a browser object with the property `name` in a field, whose own type can hide that. */
