@@ -336,3 +336,20 @@ export function short(s: string): string {
 }`),
   ).toMatchObject({ verified: [], messages: ['Postcondition failed', expect.stringContaining('undefined')] });
 });
+
+test('a call takes one part of a split', async () => {
+  const program = (body: string, ensures = 'result >= 0') => `
+/** @ensures result === s.length */
+function size(s: string): number { return s.length; }
+/** @ensures ${ensures} */
+export function f(s: string): number { const p = s.split('='); ${body} }`;
+  expect(await check(program('return p.length === 2 ? size(p[1]) : 0;'))).toEqual({
+    verified: ['size', 'f'],
+    messages: [],
+  });
+  expect(await check(program('return size(p[1]);'))).toMatchObject({
+    verified: ['size'],
+    messages: [expect.stringContaining('undefined')],
+  });
+  expect(await check(program('return size(p[0]);', 'result === 0'))).toEqual({ verified: ['size'], messages: [wrong] });
+});
