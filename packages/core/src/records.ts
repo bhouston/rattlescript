@@ -1438,7 +1438,7 @@ export function objectUnion(
   const objects = given.types.filter((t) => t.flags & ts.TypeFlags.Object);
   const [held] = objects;
   if (objects.length !== 1 || !isObject(held!, checker) || held!.getCallSignatures().length) return;
-  // A scalar in the place of the object would have another typeof.
+  // A scalar in the place of the object would not have the kind `object`.
   if (canBeFalse(held!, checker) || takesScalar(held!, checker)) return;
   const kinds = scalarUnion(given, nilOf(given), false, false, held);
   const members = kinds ? membersOf(type!, checker) : [];

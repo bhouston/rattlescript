@@ -86,7 +86,7 @@ export const objectLeaves = (
 
 /** The condition for the fields of an object that can be missing. */
 export const whenObject = (name: string, nil: Presence): When =>
-  nil === 'unknown' ? { tag: name, sort: nil, values: 'Object' } : whenThere(name, nil);
+  nil === 'unknown' ? { tag: name, sort: nil, values: 'object' } : whenThere(name, nil);
 
 /** The same for the elements of an array that can be missing. */
 export const whenThere = (name: string, nil: Presence): When => ({

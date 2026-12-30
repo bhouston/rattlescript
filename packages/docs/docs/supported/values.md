@@ -254,7 +254,7 @@ A parameter or a result of a function can be a scalar or one plain object, also 
  * @ensures typeof range === 'number' || result === (n >= range.min)
  */
 export function isAtLeast(n: number, range: { min: number } | number): boolean {
-  const min = typeof range === 'object' ? range.min : range;
+  const min = typeof range === 'number' ? range : range.min;
   return n >= min;
 }
 
@@ -264,12 +264,13 @@ export function pointFor(n: number): { x: number } | false {
 }
 ```
 
+- **Functions.** TypeScript also accepts a function or a class that has the fields. So test for the scalars, as in `typeof range === 'number'`. After `typeof range !== 'object'` the value can still be a function, unless a precondition such as `@requires typeof range !== 'function'` excludes it.
 - **Tests.** Use `typeof x`, a comparison or `if (x)`. Each read of a field needs a proof that there is an object, and reports `range.min can be read only if range is an object` otherwise.
 - **Calls.** A checked function can pass a scalar, a record, a fresh literal or a parameter of its own with such a type.
 
 **Limits.**
 
-- The union has one object type, whose fields follow the rules for [records](../vts/records.md#pass-a-record). It needs a required field, and TypeScript must accept no scalar for it, as it does for `{ length: number }`. The proof assumes that the object is not a function.
+- The union has one object type, whose fields follow the rules for [records](../vts/records.md#pass-a-record). It needs a required field, and TypeScript must accept no scalar for it, as it does for `{ length: number }`.
 - The parameter cannot have a default or be assigned, and it cannot be in an async function or in a function that changes an object.
 - Fields, elements of an array, parameters of methods, functions with `@trusted` and [runtime checks](../jsdoc.md#check-calls-at-run-time) do not support such a type.
 

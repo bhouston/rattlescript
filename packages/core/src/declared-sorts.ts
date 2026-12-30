@@ -234,7 +234,8 @@ const scalarKinds = ['number', 'string', 'bigint', 'symbol', 'boolean'];
  * The kinds and values of a union of different scalar types as a refinement, as in `number|"auto"|null`. A value of it
  * has the sort 'unknown'. There is none for a type with one kind of scalar or with anything else than scalars. Where
  * `dates` are allowed, `Date`, `RegExp`, `Function` and `object` are kinds, also alone. With `arrays`, the type needs an array beside a
- * scalar, which has the kind `Array`. The member `held` is a plain object, which has the kind `Object`.
+ * scalar, which has the kind `Array`. The member `held` is a plain object. It has the kind `object`, because a function
+ * can also have the fields.
  */
 export function scalarUnion(
   type: ts.Type,
@@ -285,10 +286,9 @@ export function scalarUnion(
   return [
     ...scalarKinds.filter((kind) => found.has(kind)),
     ...(dated ? ['Date'] : []),
-    ...(held ? ['Object'] : []),
     ...(array ? ['Array'] : []),
     ...(called ? ['Function'] : []),
-    ...(object ? ['object'] : []),
+    ...(object || held ? ['object'] : []),
     ...(regex ? ['RegExp'] : []),
     ...values,
     ...(nil.null ? ['null'] : []),

@@ -1479,7 +1479,7 @@ export class Answering {
             const none =
               whole === 'null' ||
               whole === 'undefined' ||
-              (fn.object?.nil === 'unknown' && !whole!.startsWith('object'));
+              (fn.object?.nil === 'unknown' && !/^(object|function)/.test(whole!));
             q.fields?.forEach((value, i) => {
               const field = fn.fields![i];
               if (field.payload && counterexample['$result.ok'] === 'false') return;
