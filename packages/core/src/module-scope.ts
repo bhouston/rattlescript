@@ -313,13 +313,15 @@ function regexProblem(
         (parent.name.text === 'source' && !assigned(parent) && !ts.isDeleteExpression(parent.parent)) ||
         (parent.name.text === 'test' && ts.isCallExpression(parent.parent) && parent.parent.expression === parent)
       );
+    // An unchecked receiver could implement its own search or replace and retain the mutable pattern.
+    if (closedExport) return false;
     return (
       ts.isCallExpression(parent) &&
       parent.arguments[0] === use &&
       ts.isPropertyAccessExpression(parent.expression) &&
       readers.has(parent.expression.name.text) &&
       !!(checker.getTypeAtLocation(parent.expression.expression).flags & ts.TypeFlags.StringLike) &&
-      (isText(parent.expression.expression, checker) || (!closedExport && !running.some(changesPatterns)))
+      (isText(parent.expression.expression, checker) || !running.some(changesPatterns))
     );
   };
   const direct = `${name.text}.source, typeof ${name.text}, ${name.text}.test(s)`;

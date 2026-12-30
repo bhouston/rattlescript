@@ -335,6 +335,7 @@ describe('a frozen regular expression', () => {
     'p.exec = () => null;',
     'const copy = p;',
     'declare function leak(r:RegExp): void; leak(p);',
+    '/** @ensures true */\nexport function search(s:string) { return s.search(p); }',
     'export {p};',
     'export default p;',
     "export * from './b.ts';",
