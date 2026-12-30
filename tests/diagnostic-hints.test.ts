@@ -21,6 +21,10 @@ test.each([
     'Array parameter x is changed here, but a checked function can only read it. Build a new array with map or push instead',
   ],
   [
+    fn('Iterable<number>', 'number', 'result >= 0', 'let n = 0; for (const v of x) n++; return n;'),
+    'Expected bigint, number, boolean or string, found Iterable. It can be endless, and one pass can use it up. Take an array, such as readonly number[], and let callers write [...items]',
+  ],
+  [
     fn('readonly Date[]', 'number', 'result >= 0', 'return 0;'),
     'Date is supported only in parameters and results of top-level functions. Use a timestamp number here, such as date.getTime()',
   ],

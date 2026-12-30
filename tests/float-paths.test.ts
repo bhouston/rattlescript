@@ -155,3 +155,45 @@ export function scaled(t,x) {
   expect((await check(source, false)).diagnostics).toEqual([]);
   expect((await check(source.replace('Object.is(result, t)', 'Object.is(result, 0)'), false)).verified).toEqual([]);
 });
+
+test('a zero remainder preserves the integer part of a duration', async () => {
+  const source = `/**
+ * @param {string} unit
+ * @param {int} days
+ * @param {int} ms
+ * @returns {number}
+ * @requires Math.abs(days) <= 100000 && Math.abs(ms) <= 1000000000
+ * @ensures implies(unit === 'day' && ms === 0, days === result)
+ * @ensures implies(unit === 'second' && ms === 0, result === 86400 * days)
+ */
+export function duration(unit, days, ms) {
+  switch (unit) {
+    case 'day': return ms / 864e5 + days;
+    case 'second': return days * 86400 + ms / 1000;
+    default: return 0;
+  }
+}`;
+  const file = join(directory, 'duration.js');
+  writeFileSync(file, source);
+  expect(await verify([file], { isolated: true, queryResourceLimit: 100000 })).toMatchObject({
+    verified: ['duration'],
+    diagnostics: [],
+  });
+});
+
+test('a nonzero fraction, zero divisor or change of zero sign can invalidate the equality', async () => {
+  const source = `/**
+ * @param {int} days
+ * @param {int} ms
+ * @returns {number}
+ * @requires Object.is(days, -0) && Object.is(ms, 0)
+ * @ensures result === days
+ */
+export function seconds(days, ms) { return days + ms / 1000; }`;
+  for (const wrong of [
+    source.replace('ms, 0', 'ms, 1'),
+    source.replace('/ 1000', '/ 0'),
+    source.replace('result === days', 'Object.is(result, days)'),
+  ])
+    expect((await check(wrong, true)).diagnostics[0]?.message).toContain('Postcondition failed');
+});

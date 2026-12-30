@@ -765,6 +765,7 @@ class Execution {
   private readonly remainders = new Map<number, { z: Arith; zero: Bool }>();
   /** Facts that hold for the original terms before substituting free constants in a relaxation. */
   private readonly relaxFacts: Bool[] = [];
+  private readonly vague: Bool[] = [];
   private readonly relaxed: Problem['relaxed'] = [];
   private readonly ratios: Problem['ratios'] = [];
   private readonly rounded: Problem['rounded'] = [];
@@ -2563,6 +2564,77 @@ class Execution {
     );
   }
 
+  /**
+   * The lengths of the rows that `for (let i = 0; i < n; i += stride) rows.push(xs.slice(i, i + stride))` builds. The
+   * lowering has proved that the stride is at least 1.
+   *
+   * `cut` is the stride without its fraction, or n if that is less. Each round starts at least `cut` further, also where
+   * the sum rounds, because multiples of `cut` below 2^33 are exact. So round k starts at k * cut or later and its row is
+   * not empty. A whole stride below n makes each sum exact, and then the last row takes what is left. A stride of n or
+   * more gives one row, and n / 2 or more gives two. Rounding decides the count for other fractions.
+   */
+  private chunks(n: Arith, stride: AnyTerm, path: Bool): ArrayValue {
+    const { ctx } = this;
+    const id = this.fresh++;
+    const count = ctx.Int.const('#rows' + id);
+    const some = path.and(n.gt(0));
+    let cut: Arith;
+    let whole = ctx.Bool.val(true);
+    let known = whole;
+    if (stride.sort === 'float64') {
+      cut = ctx.Int.const('#stride' + id);
+      const x = stride.z;
+      whole = ctx.Or(...[1, 2, 3].map((k) => x.ge(k).and(x.le(k))));
+      // Only strides below 4 have a known integer part, because the conversion of any other one is too hard for the solver.
+      known = x.lt(4);
+      this.queries.push({
+        assume: some.implies(
+          ctx.And(
+            cut.ge(1),
+            cut.le(n),
+            x.ge(fp.promote(n)).eq(cut.eq(n)),
+            ...[1, 2, 3].map((k) =>
+              x
+                .ge(k)
+                .and(x.lt(k + 1))
+                .implies(cut.eq(ctx.If(n.lt(k), n, ctx.Int.val(k)))),
+            ),
+          ),
+        ),
+      });
+    } else {
+      const { z } = stride as IntegerTerm;
+      cut = ctx.If(z.lt(n), z, n);
+    }
+    const two = n.le(cut.mul(2));
+    const before = count.sub(1).mul(cut);
+    this.queries.push({
+      assume: some.implies(
+        ctx.And(
+          count.ge(1),
+          count.le(n),
+          cut.eq(n).eq(count.eq(1)),
+          two.and(cut.lt(n)).implies(count.eq(2)),
+          before.lt(n),
+          whole.implies(n.le(count.mul(cut))),
+        ),
+      ),
+    });
+    if (stride.sort === 'float64') this.vague.push(ctx.And(some, cut.lt(n), known.and(whole.or(two)).not()));
+    const length = ctx.If(n.eq(0), n, count);
+    const sizes = freshArray(ctx, 'number[]', '#sizes' + id, length);
+    return {
+      sort: 'number',
+      length,
+      read: (i) => {
+        const size = (sizes.read(i) as IntegerTerm).z;
+        const other = ctx.If(size.lt(1).or(size.gt(n)), n, size);
+        const exact = ctx.If(i.lt(count.sub(1)), cut, n.sub(before));
+        return { sort: 'number', z: ctx.If(i.eq(0), cut, ctx.If(whole.or(two), exact, other)) };
+      },
+    };
+  }
+
   private arrayValue(e: Expr, env: Env, path: Bool): ArrayValue {
     // oxlint-disable-next-line typescript/switch-exhaustiveness-check -- the other cases fall through; an empty default only adds a branch
     switch (e.kind) {
@@ -2579,25 +2651,8 @@ class Execution {
         this.free.push([name, e.spec.sort as ArraySort]);
         return freshArray(this.ctx, e.spec.sort as ArraySort, name, length);
       }
-      case 'chunks': {
-        // After k pushes i >= k by induction. For a stride >= 1,
-        // fl(i + stride) >= fl(k + 1) = k + 1 by monotonicity and the
-        // uint32 array limit. Fractional offsets truncate toward zero,
-        // hence every visited slice contains at least one element.
-        const input = this.array(e.name, env)!;
-        const count = this.ctx.Int.const('#rows' + this.fresh++);
-        const n = input.length;
-        const length = this.ctx.If(n.eq(0), n, this.ctx.If(count.lt(1).or(count.gt(n)), n, count));
-        const sizes = freshArray(this.ctx, 'number[]', '#sizes' + this.fresh++, length);
-        return {
-          sort: 'number',
-          length,
-          read: (i) => {
-            const size = (sizes.read(i) as IntegerTerm).z;
-            return { sort: 'number', z: this.ctx.If(size.lt(1).or(size.gt(n)), n, size) };
-          },
-        };
-      }
+      case 'chunks':
+        return this.chunks(this.array(e.name, env)!.length, this.anyExpr(e.stride, env, path), path);
       case 'pick': {
         const [from, at] = [this.array(e.name, env)!, this.array(e.at, env)!];
         return { length: at.length, sort: from.sort, read: (index) => from.read((at.read(index) as Term).z as Arith) };
@@ -3724,6 +3779,7 @@ class Execution {
             if (loop && !this.testing) this.eager = true;
             this.loopLimits.comparison(e.op, a, b, rounded, loop);
             const sufficient =
+              fp.unchangedInteger(e.op, a, b) ??
               fp.unitImplies(e.op, a, b) ??
               (this.quantifierDepth ? undefined : fp.productOrQuotientImplies(e.op, a.z, b.z)) ??
               (this.inClause && !this.quantifierDepth && e.left.kind === 'var' && e.right.kind === 'var'
@@ -3849,6 +3905,14 @@ class Execution {
             result.nanCondition = a.integer.z.eq(0).and(b.integer.z.eq(0));
             result.ratio = true;
             if (!this.quantifierDepth) this.ratios.push([result.z, this.ratio(a.integer, b.integer, result.z)]);
+          }
+          if (result && e.op === '/' && a.integer) {
+            const divisor = fp.constant(b.z);
+            if (divisor && Number.isFinite(divisor)) result.zeroDividend = a.integer.z;
+          }
+          if (result && e.op === '+') {
+            if (a.integer && b.zeroDividend) result.shiftedInteger = { base: a.integer.z, dividend: b.zeroDividend };
+            if (b.integer && a.zeroDividend) result.shiftedInteger = { base: b.integer.z, dividend: a.zeroDividend };
           }
           if (result && e.op === '*') {
             if (b.integer) result.product = { factor: a, bound: b.integer };
@@ -6158,6 +6222,7 @@ class Execution {
       rounded,
       zeroTests,
       relaxFacts: this.relaxFacts,
+      vague: this.vague,
       limits,
       eager: this.eager && limits.length > 0,
       universals,
