@@ -66,8 +66,8 @@ Like any other local, a loop forgets the array, so it needs invariants for the l
 
 **Limits.**
 
-- Initialize the local with an array literal. Annotate an empty literal, as in `const r: int[] = []`, unless the function returns it. The elements of a literal such as `[1]` can be any `number`, so you can push `0.5` later.
-- Only `push` and `r[i] = e` change the array. The array of a split has [`shift`](../strings.md#take-parts-off-with-shift) instead. `r[i] = e` must write within the current length. `push` must not grow the array past 2^32 - 1 elements, so a loop without a bound on its iterations is reported.
+- Initialize the local with an array literal or a new array, as in `xs.slice()`, `[...xs]` and `xs.map(f)`. Annotate an empty literal, as in `const r: int[] = []`, unless the function returns it. The elements of a literal such as `[1]` can be any `number`, so you can push `0.5` later.
+- Only `push` and `r[i] = e` change the array. The array of a split has [`shift`](../strings.md#take-parts-off-with-shift) instead. `r[i] = e` must write within the current length. In an array that starts as `[]` and never uses `push`, it can also write at `i === r.length`, which adds an element. `push` must not grow the array past 2^32 - 1 elements, so a loop without a bound on its iterations is reported.
 - The array cannot escape while it can still change. You can read it, return it, or pass it to a checked function that does not return an array. Assigning it to another binding, passing it to a function that returns an array, reassigning it and using the result of `push` are rejected.
 - Pushing to the array that a `for...of` loop is visiting makes the measure fail.
 - Array parameters stay readonly, because the caller could hold another reference.
