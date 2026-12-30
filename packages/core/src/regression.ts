@@ -92,6 +92,7 @@ function render(expr: Expr, bindings: Map<string, string>, depth?: number): stri
       if (expr.method === 'radixText') return `(${receiver}).toString(${args[0]})`;
       if (expr.method === 'fromCharCode') return `globalThis.String.fromCharCode(${receiver})`;
       if (expr.method === 'String') return `String(${receiver})`;
+      if (expr.method === 'quote') return `JSON.stringify(${receiver})`;
       if (expr.method === 'length') return `${receiver}.length`;
       if (expr.method === 'index') return `${receiver}[${args[0]}]`;
       if (expr.method === 'split')
