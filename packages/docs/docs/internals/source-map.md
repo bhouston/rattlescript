@@ -20,6 +20,8 @@ This page says what each package and each module of the verifier does, and where
 | [scripts](https://github.com/bhouston/verifyscript/tree/main/scripts), [studies](https://github.com/bhouston/verifyscript/tree/main/studies) | Self-verification, the search for false proofs, package checks, latency and library studies                     |
 | [skills](https://github.com/bhouston/verifyscript/tree/main/skills)                                                                          | Instructions for AI agents that write contracts                                                                 |
 
+The [TLA-ts exporter](https://github.com/bhouston/verifyscript/blob/main/packages/cli/src/export-tla.ts) shares the CLI's `test-plan.ts` contract reader with `vsc test`. It generates a bounded model for an external checker without running the verification pipeline.
+
 ## Modules of the core
 
 `packages/core/src` is one flat folder. Its files fall into these groups. Names are without their extension, and `*` stands for any text.

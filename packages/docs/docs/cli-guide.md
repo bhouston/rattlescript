@@ -4,7 +4,7 @@ description: Use the vsc command to verify JavaScript and TypeScript contracts, 
 
 # CLI guide
 
-The `vsc` command has five subcommands. This page shows the usual call of each, starting with `check`, and links to the generated list of flags.
+This page shows how to use the `vsc` subcommands, starting with `check`, and links to the generated list of flags.
 
 | Command                                             | What it does                                                               | Runs your code |
 | --------------------------------------------------- | -------------------------------------------------------------------------- | -------------- |
@@ -13,6 +13,7 @@ The `vsc` command has five subcommands. This page shows the usual call of each, 
 | [`vsc replay`](cli/vsc-replay.md)                   | Checks contracts and runs supported counterexamples on the actual exports. | Yes            |
 | [`vsc suggest`](cli/vsc-suggest.md)                 | Suggests preconditions, postconditions or loop annotations.                | No             |
 | [`vsc explore-aliases`](cli/vsc-explore-aliases.md) | Runs a fixture with each pair of its objects made the same object.         | Yes            |
+| [`vsc export-tla`](cli/vsc-export-tla.md)           | Generates a bounded TLA-ts model for an npm package.                       | No             |
 
 [Install VerifyScript](tutorial.md#1-install) as a development dependency first. The docs show each command as you write it in a `package.json` script. To run one directly in a terminal, put `npx` in front, as in `npx vsc replay file.ts`.
 
@@ -135,6 +136,36 @@ After confirming a failure on a supported array, `vsc replay` automatically trie
 A reduced example must still satisfy the preconditions and fail the same clause. A timeout, exception or different outcome leaves the last confirmed example intact. The reducer keeps record fields and shared references. It may stop before finding the smallest example.
 
 When a reduction succeeds, the `Reduced` line shows a JavaScript call you can copy into a test that imports the function. In JSON, the replay's `shrink` object includes the original and reduced calls, the reduced result and the number of attempts. The original diagnostic and replay result stay unchanged.
+
+## Check a package with TLA-ts
+
+`vsc export-tla` writes a [TLA-ts](https://tla-ts.com/) model to standard output. It reads the JSDoc contract of a named or default export from one JavaScript or TypeScript file. The model imports the corresponding export from the installed package. Generating it does not load the package or verify the implementation.
+
+For example, save this contract in `major.d.ts` to check how `semver` extracts the major version from two releases.
+
+```ts
+/**
+ * @requires version === "1.2.3" || version === "2.3.4"
+ * @ensures result === (version === "1.2.3" ? 1 : 2)
+ */
+export default function major(version: string): number;
+```
+
+In a [FormalJS](https://github.com/aidenybai/formaljs) checkout with `semver` pinned to `7.8.6` in `packages/formalized/package.json`, run these commands from its root with `vsc` on your path.
+
+```sh
+pnpm install --frozen-lockfile
+vsc export-tla major.d.ts --function default --module semver/functions/major.js \
+  --domain '{"version":["1.2.3","2.3.4"]}' > packages/formalized/semver/major.tla.ts
+pnpm verify
+```
+
+Change the expected second major from `2` to `3`, regenerate and run `pnpm verify` again. The `contractHolds` invariant should now fail. Reproduce any suspected bug in Node against the same package and patches. Only run models for packages you trust.
+
+- Provide a nonempty JSON array for each parameter. TLA-ts explores the Cartesian product. If any combination violates a precondition, the `inputsMeetPreconditions` invariant fails and the model skips that call. Narrow the domain to valid inputs.
+- Use synchronous functions with boolean, ASCII string, safe integer or bigint parameters. Write bigints as strings ending in `n`, such as `"9007199254740993n"`. Use the export name for `--function`, or `default` for a default export.
+- The model checks `@requires` and `@ensures` expressions with parameters, `result` in postconditions, primitive literals, strict equality and inequality, comparisons, boolean operators, conditionals, addition, subtraction and multiplication. At least one guarantee must mention `result`. Calls, property access and `old` are unsupported.
+- A pass covers the selected inputs under TLA-ts semantics. It gives no guarantee for other inputs. Review the generated model and rerun it after a package or contract change.
 
 ## Numeric counterexamples
 
