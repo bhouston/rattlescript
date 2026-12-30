@@ -716,3 +716,66 @@ export function size(n: Node): number { return n.size; }`;
   expect(report.verified).toEqual(['Node.length']);
   expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
 });
+
+describe('a field of a global object', () => {
+  let id = 0;
+  const present = "typeof navigator !== 'undefined'";
+  const run = async (claim: string, body: string, type = 'number', options = dom) => {
+    const file = join(dir, `global${++id}.ts`);
+    writeFileSync(file, `/** @ensures ${claim} */\nexport function f(): ${type} { ${body} }`);
+    const { verified, diagnostics } = await verify([file], { compilerOptions: options });
+    return { verified, messages: diagnostics.map((d) => d.message) };
+  };
+  test.each([
+    [
+      '1 <= result && result <= 8',
+      `const cores = ${present} ? navigator.hardwareConcurrency : 4; return Math.min(Math.max(1, cores), 8);`,
+      'number',
+    ],
+    ['Number.isInteger(result)', `if (!(${present})) return 1; return navigator.hardwareConcurrency;`, 'number'],
+    ['result', `if (${present}) { const n = navigator.hardwareConcurrency; return n === n; } return true;`, 'boolean'],
+    ['result === "" || result.length > 0', `return ${present} ? navigator.userAgent : '';`, 'string'],
+  ])('proves %s', async (claim, body, type) => {
+    expect(await run(claim, body, type)).toEqual({ verified: ['f'], messages: [] });
+  });
+  test.each([
+    ['the global is absent', 'result >= 1', `return ${present} ? navigator.hardwareConcurrency : 0;`, 'number'],
+    ['the global exists', 'result === 4', `return ${present} ? navigator.hardwareConcurrency : 4;`, 'number'],
+    ['the string is empty', 'result !== ""', `return ${present} ? navigator.userAgent : 'x';`, 'string'],
+    [
+      'two reads differ',
+      'result',
+      `return ${present} ? navigator.hardwareConcurrency === navigator.hardwareConcurrency : true;`,
+      'boolean',
+    ],
+  ])('finds the case where %s', async (_, claim, body, type) => {
+    expect(await run(claim, body, type)).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  });
+  const absent = (name: string) => `${name} does not exist everywhere. Test typeof ${name} !== 'undefined' first`;
+  const unknown = (name: string, field: string) =>
+    `${name} is a global object, and no contract describes ${field}. Pass the value as a parameter`;
+  test.each([
+    ['true', 'return navigator.hardwareConcurrency;', absent('navigator')],
+    ['true', "return typeof document !== 'undefined' ? navigator.hardwareConcurrency : 4;", absent('navigator')],
+    ['true', `return ${present} && navigator.onLine ? 1 : 0;`, unknown('navigator', 'navigator.onLine')],
+    [
+      'true',
+      "return typeof localStorage !== 'undefined' ? localStorage.length : 0;",
+      unknown('localStorage', 'localStorage.length'),
+    ],
+    [
+      'result === navigator.hardwareConcurrency',
+      'return 4;',
+      'The value of navigator.hardwareConcurrency can change, so only executable code can read it. Read it into a const',
+    ],
+  ])('rejects with %s: %s', async (claim, body, message) => {
+    expect(await run(claim, body)).toEqual({ verified: [], messages: [message] });
+  });
+  test('names a global without a loaded contract', async () => {
+    const { messages } = await run('true', `return ${present} ? navigator.hardwareConcurrency : 4;`, 'number', {
+      lib: ['lib.es2022.d.ts'],
+      types: ['node'],
+    });
+    expect(messages).toEqual([unknown('navigator', 'navigator.hardwareConcurrency')]);
+  });
+});
