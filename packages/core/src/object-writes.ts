@@ -554,8 +554,14 @@ export class ObjectWrites {
     const annotation = async ? resultAnnotation(node, checker) : (node.type ?? ts.getJSDocReturnType(node));
     let sort: Sort = 'boolean';
     const output = !async && sharedArrays && arraySort(annotation, checker, policy, 'parameter');
+    // No object here holds an array, so none of them can refer to the result.
+    const newArray = !async && !sharedArrays && arraySort(annotation, checker, policy, 'parameter');
+    if (newArray && expanded)
+      fail(node, 'It changes an object and returns an array, so another function cannot call it');
+    const arrayResult = newArray || undefined;
     let reference: Reference | undefined;
-    if (output) {
+    if (arrayResult) sort = 'number';
+    else if (output) {
       const dense = elementSort(output);
       const element = arrayType(annotation, checker)!.element;
       if (
@@ -575,7 +581,7 @@ export class ObjectWrites {
       if (!scalars.has(sortParts(sort).base!))
         fail(
           annotation ?? node,
-          'A function that takes an object which can change returns a number, bigint, boolean, string or nothing',
+          'A function that takes an object which can change returns a number, bigint, boolean, string or nothing, or an array of those if it is synchronous and takes no array that can change',
         );
     }
     const fn: Fn = {
@@ -584,6 +590,8 @@ export class ObjectWrites {
       ...(Object.keys(promises).length && { functions: promises }),
       ...(expanded && { expanded }),
       ...(returnsVoid && { void: true }),
+      ...(arrayResult && { arrayResult }),
+      ...(arrayResult && !arrayType(annotation, checker)?.readonly && { newArray: true as const }),
       lemma: false,
       spec: false,
       loc: location(node),
