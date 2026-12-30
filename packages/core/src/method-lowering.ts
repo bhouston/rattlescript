@@ -610,6 +610,14 @@ function lowerWith(
 
   /** The type of a field, which can also be a map. A parameter with such a type is a value of its own. */
   function fieldType(node: ts.TypeNode | undefined): Declared | undefined {
+    if (
+      node &&
+      ts.isTypeOperatorNode(node) &&
+      node.operator === ts.SyntaxKind.ReadonlyKeyword &&
+      ts.isArrayTypeNode(node.type) &&
+      node.type.elementType.kind === ts.SyntaxKind.NumberKeyword
+    )
+      return { sort: 'object', array: true, known: true };
     const declared = declaredType(node);
     const type = !declared && node && present(node);
     if (!type || canBeUndefined(node)) return declared;
@@ -1515,7 +1523,7 @@ function lowerWith(
       const input = params.find((p) => p.name === param.name.getText());
       const annotation = ts.getJSDocType(declaration.parameters[index]!);
       if (
-        !ts.isMethodDeclaration(method) ||
+        (!ts.isMethodDeclaration(method) && !constructs) ||
         waits ||
         part ||
         !arrayType(annotation, checker) ||
@@ -2818,7 +2826,7 @@ function lowerWith(
         if (!target.body!.statements.length) fail(node, 'A call of the empty method ' + name + ' needs a requirement');
       }
       const rest = target.parameters.findIndex((param) => !!param.dotDotDotToken);
-      if (rest >= 0 && (!ts.isCallExpression(node) || supplied?.slice(0, rest).some(ts.isSpreadElement)))
+      if (rest >= 0 && (ts.isBinaryExpression(node) || supplied?.slice(0, rest).some(ts.isSpreadElement)))
         fail(node, 'Pass each fixed argument before a method rest parameter separately');
       const args = target.parameters.map((param, i) => {
         if (i === rest) return { omitted: false };
@@ -2921,9 +2929,12 @@ function lowerWith(
       // Evaluate the tail after the fixed arguments and pass it as one fresh sequence.
       if (rest >= 0) {
         const kind = formals[rest]!.sort;
-        if (!isArray(kind) || !ts.isCallExpression(node)) return fail(node, 'Expected a rest array of scalars');
-        const tail = node.arguments.slice(rest);
-        if (tail.some(ts.isSpreadElement)) actuals.push(joined(lowering, node, scope, mode, kind, rest).expr);
+        if (!isArray(kind) || ts.isBinaryExpression(node)) return fail(node, 'Expected a rest array of scalars');
+        const tail = node.arguments?.slice(rest) ?? [];
+        if (!ts.isCallExpression(node) && tail.some(ts.isSpreadElement))
+          return fail(node, 'Pass constructor rest arguments separately');
+        if (ts.isCallExpression(node) && tail.some(ts.isSpreadElement))
+          actuals.push(joined(lowering, node, scope, mode, kind, rest).expr);
         else {
           const elements = tail.map((a) => lowering.expected(a, scope, mode, elementSort(kind)));
           actuals.push({ kind: 'elements', values: elements, sort: kind, loc: location(node) });
@@ -3166,6 +3177,8 @@ function lowerWith(
       ];
     }
 
+    let materializedRest = false;
+
     /** Write a value to the places from right to left. */
     function assign(places: Place[], value: () => Typed, right: ts.Expression): Stmt[] {
       const loc = location(right);
@@ -3187,6 +3200,30 @@ function lowerWith(
         return [{ kind: 'write', object: first.object, field: first.key, value: { kind: 'new', loc }, loc }];
       }
       if (!none && places.some(({ declared }) => declared.array)) {
+        // A constructor rest argument is fresh. Keep its length but leave the cells unknown.
+        if (constructs && ts.isIdentifier(right) && first && places.length === 1) {
+          const param = checker.getSymbolAtLocation(right)?.valueDeclaration;
+          if (
+            param &&
+            ts.isParameter(param) &&
+            param.dotDotDotToken &&
+            declaration.parameters.includes(param) &&
+            ts.getJSDocType(param)?.getText() === 'readonly number[]' &&
+            first.declared.field?.owner &&
+            methods.fieldTypeNode(first.declared.field.owner, first.key)?.getText() === 'readonly number[]'
+          ) {
+            if (materializedRest || inLoop(right)) fail(right, 'Store a constructor rest array only once');
+            materializedRest = true;
+            const array = '#array' + first.id;
+            const value: Expr = { kind: 'var', name: array, loc };
+            slot(right)('length', lengthField);
+            return [
+              { kind: 'const', name: array, expr: { kind: 'new', loc }, loc },
+              { kind: 'write', object: value, field: 'length', value: { kind: 'length', name: right.text, loc }, loc },
+              { kind: 'write', object: first.object, field: first.key, value, loc },
+            ];
+          }
+        }
         if (places.length > 1 || !isEmptyArray(right)) fail(right, 'Expected [] as the new value of an array field');
         const { object, key: field, id } = first!;
         return resetArray(object, field, id, right);
