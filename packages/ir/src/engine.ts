@@ -2747,7 +2747,12 @@ class Execution {
     throw new Unsupported(e.loc, 'Expected an array value');
   }
 
-  private call(e: Extract<Expr, { kind: 'call' }>, env: Env, path: Bool): { result: AnyTerm; array?: ArrayValue } {
+  private call(
+    e: Extract<Expr, { kind: 'call' }>,
+    env: Env,
+    path: Bool,
+    proof = false,
+  ): { result: AnyTerm; array?: ArrayValue } {
     const { loc } = e;
     const { starting } = this;
     // The calls in its arguments return before it starts.
@@ -2814,7 +2819,8 @@ class Execution {
         const scope: Env = new Map(fn.params.map((p, i) => [p.name, args[i]!]));
         return { result: this.executingIn(undefined, () => this.anyExpr(statement.expr, scope, path)) };
       }
-      if (this.quantifierDepth && !starting) throw new Unsupported(loc, 'Expected a specification function');
+      if (this.quantifierDepth && !starting && !(proof && fn.lemma && !fn.trusted))
+        throw new Unsupported(loc, 'Expected a specification function');
       if (this.converting.has(fn.name))
         fn.params.forEach(({ name }, i) => {
           const arg = args[i]!;
@@ -3882,7 +3888,15 @@ class Execution {
         return select(this.ctx, test, yes, no, loc);
       }
       case 'binding': {
-        const value = this.anyExpr(e.value, env, path);
+        const init = e.value;
+        const proof =
+          this.quantifierDepth > 0 &&
+          init.kind === 'call' &&
+          this.functions.some((fn) => fn.name === init.name && fn.lemma);
+        if (proof && this.starting) throw new Unsupported(loc, 'A started call cannot contain a proof');
+        const value = proof
+          ? this.unexecuted(() => this.call(init, env, path, true).result)
+          : this.anyExpr(init, env, path);
         // A call in it can change fields, so it runs in this state and not in a copy.
         const before = env.get(e.name);
         env.set(e.name, value);
@@ -5420,11 +5434,20 @@ class Execution {
         return predicate(this.clause(post.expr, scope, this.ctx.Bool.val(false)), post.expr.loc);
       });
       if (fn.trusted) this.satisfiable(fn, facts, path, loc);
-      for (const test of facts)
-        this.queries.push({
-          source,
-          assume: holds.implies(test),
-        });
+      for (const test of facts) {
+        const assume = holds.implies(test);
+        // A proved lemma has no result or effects. Its guarantee follows for every
+        // index where the call is reached and the preconditions hold. Bind all
+        // enclosing indices so that no free callback index escapes into a later query.
+        if (fn.lemma && this.quantifierDepth) {
+          const { bounds } = this;
+          this.queries.push({
+            source,
+            assume: bounds.length ? (this.ctx.ForAll(bounds as [Arith], assume) as Bool) : assume,
+            total: true,
+          });
+        } else this.queries.push({ source, assume });
+      }
       this.before = outer;
       if (given) for (const { name } of this.heap!.fields) caller!.set('.' + name, env.get('.' + name)!);
       return { result, output, arrays, path };

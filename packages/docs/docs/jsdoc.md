@@ -368,7 +368,7 @@ Nothing calls the lemma when the program runs. A file can import a lemma from an
 
 - A lemma is a top-level function declaration with a body. Its parameters are scalars or read-only arrays, its result is `void`, it has at least one `@ensures`, and its body cannot throw, change anything or call a function that is not a lemma. These are the rules of a [`lemma function`](vts/proofs.md#reuse-a-proof-in-a-native-module) in a `.vts` module.
 - A call such as `ordered(xs, 0, 0);` outside a lemma is an error, because it would run.
-- A use stands in a top-level function or in a [function inside one](supported/functions.md#functions-inside-functions). It is an error in a class method and in the callback of an array method.
+- A use stands in a top-level function or in a [function inside one](supported/functions.md#functions-inside-functions). A block callback of an array method such as `every` can use a lemma before a statement. The preconditions must hold for every array index that can reach the use, including any branch conditions. A use in a class method is an error.
 - A lemma that fails its own proof proves nothing. Each function that uses it is reported with `Unverified callee`.
 - `@lemma` is unsupported with `@trusted` and on a function declared by a package's declaration file. A `.ts` or `.js` file cannot import a lemma from a `.vts` module. With `--isolated`, a function uses only the lemmas of its own file.
 - TypeScript's `noUnusedLocals` and linters do not read these comments, so they report a lemma that only comments use. Exporting the lemma avoids that.

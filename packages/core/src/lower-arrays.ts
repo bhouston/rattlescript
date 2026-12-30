@@ -185,6 +185,39 @@ function callbackBody(
     }
     if (ts.isExpressionStatement(first)) {
       const call = ts.isCallExpression(first.expression) && generated(first.expression) && first.expression;
+      if (
+        call &&
+        marker(checker, call) === 'lemma' &&
+        !inner.inContract &&
+        !inner.inAssertion &&
+        !make &&
+        !lowering.fn.lemma &&
+        !lowering.fn.spec &&
+        !lowering.policy.method
+      ) {
+        const use = call.arguments.at(0);
+        if (
+          call.questionDotToken ||
+          call.arguments.length !== 1 ||
+          !use ||
+          !ts.isCallExpression(use) ||
+          use.questionDotToken ||
+          !lowering.signatureOf(use.expression)?.fn.lemma
+        )
+          return fail(first, 'Expected the call of one lemma after @lemma, as in @lemma name(a, b)');
+        const { expr: value } = lowering.expression(use, scope, { ...inner, inContract: true }, { lemma: true });
+        const next = lowerCallback(rest, locals);
+        return {
+          sort: next.sort,
+          expr: {
+            kind: 'binding',
+            loc: location(first),
+            name: lowering.freshCallbackBinding(),
+            value,
+            body: next.expr,
+          },
+        };
+      }
       if (call) fail(first, `@${marker(checker, call)} in a comment is unsupported in the callback of an array method`);
       return fail(
         first,
