@@ -574,7 +574,9 @@ const startValues = (lowering: Lowering, node: ts.ForStatement, init: ts.Express
         store.right,
         scope,
         () =>
-          lowering.methods?.declare(lowering, store, scope, node.parent) ?? assign(lowering, store, store, scope) ?? [],
+          lowering.methods?.declare?.(lowering, store, scope, node.parent) ??
+          assign(lowering, store, store, scope) ??
+          [],
       ),
     ),
   );
