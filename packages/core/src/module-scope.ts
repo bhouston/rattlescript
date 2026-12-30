@@ -201,7 +201,7 @@ const regexConstant = (d: ts.VariableDeclaration, checker: ts.TypeChecker, const
 
 /** Methods of a string whose result is a string. */
 const textMethods = new Set(
-  'charAt concat normalize padEnd padStart repeat replace replaceAll slice substring toLowerCase toUpperCase trim trimEnd trimStart'.split(
+  'charAt concat normalize padEnd padStart repeat replace replaceAll slice substr substring toLowerCase toUpperCase trim trimEnd trimStart'.split(
     ' ',
   ),
 );

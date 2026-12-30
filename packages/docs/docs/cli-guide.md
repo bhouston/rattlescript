@@ -105,6 +105,7 @@ Run `vsc replay next.ts`. The checker reports the failed `grows` clause at zero.
 Details:
 
 - Replay supports synchronous named JavaScript or TypeScript function exports with predicates the checker can reconstruct. Arguments can include scalars and one dense array of up to eight scalars or plain records with required scalar fields. TypeScript must run under Node's built-in type stripping.
+- `--isolated` checks the file as `vsc check --isolated` does, and so also a CommonJS file. Its function must be the export itself, as in `module.exports = next`, or a property of it, as in `module.exports = { next }` or `exports.next = next`.
 - For an array of records such as `{ price: number }[]`, replay uses model values directly and preserves repeated references when the function compares elements by identity. It checks supported preconditions, including array lengths, indexed fields and simple `every` and `some` tests.
 - Replay skips a partial array with `incomplete-model`. It skips multiple input arrays with `unknown-aliasing` because the model cannot tell whether they share a reference. Unsupported predicates or preconditions also produce a skip.
 - An abstract model can supply concrete input values even if its intermediate state is unreachable.

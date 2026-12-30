@@ -127,6 +127,8 @@ Pass a [Date](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-prope
 | `getMilliseconds()`            | Between 0 and 999                                                                                                        |
 | `getTimezoneOffset()`          | Between −1,560 and 1,560, from the widest offsets in [RFC 9636](https://www.rfc-editor.org/rfc/rfc9636.html#section-3.2) |
 
+[`Date.UTC`](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.utc) returns a whole time value or NaN. A year from 1970 to 275759 gives a nonnegative result when the other arguments are omitted or in range. The ranges are 0–11 for the month, 1–31 for the day of the month, 0–23 for the hour, 0–59 for minutes and seconds, and 0–999 for milliseconds. A day such as February 31 rolls over into the next month and stays in bounds.
+
 `Date.now()` gives a whole number between −8.64e15 and 8.64e15, never NaN, in executable code. That is the range of a time value in the language, so the result can be negative. Each call gives an unrelated value, because the clock of the host can be set back.
 
 After a NaN check, a value marked as a whole number can be assigned to an `int`. `getTime()` and `valueOf()` give the same time value each time. Each call of another getter gives an unrelated result, so store it in a local. A NaN check on one getter also holds for the others of the same `Date`. See [Dates](../../../docs/docs/supported/dates.md) for `new Date(x)` and for what is unsupported.
