@@ -880,6 +880,12 @@ class Execution {
   private readonly relaxFacts: Bool[] = [];
   private readonly vague: Bool[] = [];
   private readonly relaxed: Problem['relaxed'] = [];
+  /** The code units that the function reads, each with a free value that depends only on the text and the index. */
+  private readonly units: { code: Arith; unit: Arith; text: Seq; index: Arith }[] = [];
+  /** The smallest and the largest code unit of a text that passes a test. */
+  private readonly alphabets: { text: Seq; test: Bool; min: number; max: number }[] = [];
+  /** Whether the function multiplies two values that are not constants. */
+  private multiplies = false;
   private readonly ratios: Problem['ratios'] = [];
   private readonly rounded: Problem['rounded'] = [];
   private readonly zeroTests: Problem['zeroTests'] = { tests: [], inputs: [] };
@@ -4324,6 +4330,7 @@ class Execution {
               () => toWord(a).sub(toWord(b)),
             );
           case '*':
+            this.multiplies ||= !this.ctx.isIntVal(a.z) && !this.ctx.isIntVal(b.z);
             return this.arithmetic(
               a.sort,
               a.z.mul(b.z),
@@ -4755,6 +4762,15 @@ class Execution {
         if (e.method === 'test') {
           const test = this.ctx.InRe(args[0]!.z as Seq, regexTerm(this.ctx, parseRegex(e.regex!)));
           this.testCased(args[0]!.z as Seq, test, e.regex!);
+          const { start, end, runs = [] } = exactMatch(e.regex!) ?? {};
+          const ranges = runs.flatMap(({ units }) => units.ranges);
+          if (start && end && ranges.length && !this.quantifierDepth)
+            this.alphabets.push({
+              text: args[0]!.z as Seq,
+              test,
+              min: Math.min(...ranges.map(({ min }) => min)),
+              max: Math.max(...ranges.map(({ max }) => max)),
+            });
           return { sort: 'boolean', z: test };
         }
         // The body of a quantifier or a callback must stay free of assumptions.
@@ -4781,6 +4797,11 @@ class Execution {
           lemma,
           e.regex,
         );
+        if (e.method === 'charCodeAt' && !this.quantifierDepth) {
+          const [text, index] = args.map(({ z }) => z) as [Seq, Arith];
+          const unit = this.ctx.Function.declare('#unit', text.sort, index.sort, index.sort).call(text, index) as Arith;
+          this.units.push({ code: result.z as Arith, unit, text, index });
+        }
         // Only the first matches are counted, so a counterexample with more of them can be impossible.
         if (e.regex && e.method === 'split().length') this.fresh++;
         // The same holds for the index of a match that is only known to be there.
@@ -6602,6 +6623,16 @@ class Execution {
       free,
       parsed,
     } = this;
+    // A weighted sum of code units is hard together with the theory of texts, and does not need it.
+    if (this.multiplies)
+      for (const { code, unit, text, index } of this.units) {
+        relaxed.push([code, unit]);
+        const known = this.alphabets.filter((each) => each.text.eqIdentity(text));
+        for (const { test, min, max } of [{ test: this.ctx.Bool.val(true), min: 0, max: 0xffff }, ...known]) {
+          const inside = test.and(index.ge(0)).and(index.lt(text.length()));
+          this.relaxFacts.push(inside.implies(code.ge(min).and(code.le(max))));
+        }
+      }
     const limits = this.loopLimits.used();
     return {
       fn,
