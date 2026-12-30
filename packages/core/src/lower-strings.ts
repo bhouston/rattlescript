@@ -305,7 +305,9 @@ function readsPart(use: ts.Identifier): boolean {
   if (ts.isPropertyAccessExpression(parent) && parent.name.text === 'length') return true;
   const access = ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent);
   if (!access || parent.expression !== use) return false;
-  return partIndex(ts.isCallExpression(parent.parent) ? parent.parent : parent, true) !== undefined;
+  // In `f(parts[1])`, the part is an argument and not what the call runs.
+  const call = ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
+  return partIndex(call ? parent.parent : parent, true) !== undefined;
 }
 
 /** `const [name, value] = s.split('=')`. Each name is a read of one part, which can be undefined. */

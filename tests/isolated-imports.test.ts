@@ -666,3 +666,53 @@ export class Box {
     expect((await check(box('this.n = greeting;'))).verified).toEqual([]);
   });
 });
+
+// The method that `Renderer.size` calls is in a file whose checked text is shorter than the file.
+test('a diagnostic in another checked file keeps its position', async () => {
+  const base = join(dir, String(id++));
+  mkdirSync(base);
+  const files = {
+    'main.js': `import { Layer } from './layer.js';
+class Shape {
+  constructor() { /** @type {number} */ this.side = 1; }
+  /** @returns {number}
+   * @ensures true */
+  area() { return this.side; }
+}
+export class Renderer {
+  constructor() {
+    /** @type {Layer} */
+    this.layer = new Layer();
+    /** @type {Shape} */
+    this.shape = { side: 2, area() { return 3; } };
+  }
+  /** @returns {number}
+   * @ensures true */
+  size() { return this.layer.all.length; }
+  /** @returns {number}
+   * @ensures true */
+  area() { return this.shape.area(); }
+}`,
+    'layer.js': `export class Item { constructor() { this.id = 1; } }
+${'// A comment\n'.repeat(60)}export class Layer {
+  constructor() {
+    /** @type {Item[]} */
+    this.items = [];
+    /** @type {number} */
+    this.n = 1;
+  }
+  /** @returns {Item[]} */
+  get all() { return this.items; }
+  /** @returns {number}
+   * @ensures Object.is(result, this.n) */
+  count() { return this.n; }
+}`,
+  };
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(base, name), text);
+  const paths = Object.keys(files).map((name) => join(base, name));
+  const { verified, diagnostics } = await verify(paths, { isolated: true });
+  expect(verified).toEqual(['Layer.count']);
+  const alone = await verify(paths.slice(0, 1), { isolated: true });
+  expect(diagnostics).toEqual(alone.diagnostics);
+  expect(diagnostics.filter((d) => d.file.endsWith('layer.js')).map((d) => d.line)).toEqual([70]);
+});
