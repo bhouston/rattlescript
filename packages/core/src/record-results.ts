@@ -225,7 +225,10 @@ export function objectResult(
   claimed = givesArrays(node, checker),
 ): ObjectResult | undefined {
   const type = node.type ?? ts.getJSDocReturnType(node);
-  if (!type) return;
+  if (!type) {
+    const pair = inferredPair(node, checker, policy);
+    return pair && { sort: pair };
+  }
   const whole = checker.getTypeFromTypeNode(type);
   const nil = nilOf(whole);
   const missing = nil.null || nil.undefined;
@@ -244,6 +247,30 @@ export function objectResult(
   const sort = recordShape(type, checker, policy, { ...reads, arrays: true });
   if (!sort || !inputsOf('', sort).some((input) => isArray(input.sort)) || givesElement(node, checker)) return;
   return { sort, made: changeable(checker, whole, sort) };
+}
+
+/**
+ * The result type that TypeScript infers for arrays with a fixed length, as in `return [x, 0] as const`. Every return
+ * needs the same length and the same sort at each index. The literal values in such a type are no claim of the function.
+ */
+function inferredPair(node: ts.SignatureDeclaration, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
+  const signature = checker.getSignatureFromDeclaration(node);
+  const result = signature && checker.getReturnTypeOfSignature(signature);
+  if (!result) return;
+  const rows = (result.isUnion() ? result.types : [result]).map((type) => {
+    if (!checker.isTupleType(type)) return [];
+    const { target } = type as ts.TupleTypeReference;
+    return target.fixedLength && target.minLength === target.fixedLength && !target.hasRestElement
+      ? checker.getTypeArguments(type as ts.TypeReference)
+      : [];
+  });
+  const [first] = rows;
+  if (!first?.length || rows.some(({ length }) => length !== first.length)) return;
+  const sortOf = (type: ts.Type) =>
+    scalarSort(checker.getBaseTypeOfLiteralType(type), node, undefined, checker, policy, true);
+  const sorts = first.map(sortOf);
+  if (rows.some((row) => row.some((type, i) => sortOf(type) !== sorts[i]))) return;
+  return sorts.map((sort, i) => ({ name: String(i), sort }));
 }
 
 /** Why a JSDoc function cannot return a new object. */
@@ -372,8 +399,11 @@ export function objectLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
 }
 
 /** Return an object, or null or undefined. */
-export function returnedObject(lowering: Lowering, given: ts.Expression, scope: Scope, object: ObjectResult): Stmt[] {
+export function returnedObject(lowering: Lowering, value: ts.Expression, scope: Scope, object: ObjectResult): Stmt[] {
   const { checker } = lowering;
+  let given = value;
+  while (ts.isParenthesizedExpression(given) || (ts.isAsExpression(given) && ts.isConstTypeReference(given.type)))
+    given = given.expression;
   const lower = (value: ts.Expression, inner: Scope) => returnedObject(lowering, value, inner, object);
   const before = leftCall(lowering, given, scope);
   const arms = returnedArms(lowering, given, scope, lower);

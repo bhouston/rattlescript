@@ -431,3 +431,44 @@ export function f(r) { return ${value}; }`;
   expect(await run(own('number', 'r?.length ?? 0'))).toMatchObject({ verified: ['f'], diagnostics: [] });
   expect(await run(own('[number, number]', '[1, 2]'))).toMatchObject({ verified: ['f'], diagnostics: [] });
 });
+
+// Without a declared result, TypeScript infers the arrays with a fixed length from `as const`.
+test.each([
+  [
+    'x: number',
+    'if (x < 0) return [0, 1] as const; return [x, 0] as const;',
+    'result[1] === 0 || result[1] === 1',
+    true,
+  ],
+  ['x: number', 'if (x < 0) return [0, 1] as const; return [x, 0] as const;', 'result[1] === 1', false],
+  [
+    'x: number',
+    "return [x, 'a'] as const;",
+    "Object.is(result[0], x) && result[1] === 'a' && result.length === 2",
+    true,
+  ],
+  ['b: boolean', "return b ? ([b, 'a'] as const) : ([false, 'b'] as const);", 'result[0] === b', true],
+  ['x: number | null', 'return [x, 1] as const;', 'Object.is(result[0], x)', true],
+  ['x: number | null', 'return [x, 1] as const;', 'result[0] === 1', false],
+  // Other results.
+  ['x: number', 'return x < 0 ? ([x] as const) : ([x, 1] as const);', 'true', false],
+  ['x: number', "return x < 0 ? ([x, 'a'] as const) : ([x, 1] as const);", 'true', false],
+  ['x: number', 'return x < 0 ? undefined : ([x, 1] as const);', 'true', false],
+  ['x: number', 'return [{ x }, 1] as const;', 'true', false],
+])('an inferred result of f(%s) { %s } with %s', async (param, body, post, ok) => {
+  const { verified, diagnostics } = await verify([
+    save(`/** @ensures ${post} */\nexport function f(${param}) { ${body} }`),
+  ]);
+  expect({ ok: verified.includes('f'), messages: diagnostics.map((d) => d.message) }).toMatchObject({ ok });
+});
+
+test('a caller knows of an inferred result only what the contract says', async () => {
+  const code = (post: string) => `/** @ensures Object.is(result[0], x) */
+export function split(x: number) { return x < 0 ? ([x, 1] as const) : ([x, 0] as const); }
+/** @ensures ${post} */
+export function f(x: number): number { const [a, b] = split(x); return b; }
+/** @ensures Object.is(result, x) */
+export function g(x: number): number { return split(x)[0]; }`;
+  expect((await verify([save(code('result === 0 || result === 1'))])).verified).toEqual(['split', 'g']);
+  expect((await verify([save(code('Object.is(result, split(x)[1]) || true'))])).verified).not.toContain('f');
+});
