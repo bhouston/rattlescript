@@ -77,7 +77,9 @@ test('JSON.stringify of a text has its quotes and escapes', async () => {
   expect(await text('string', 'result.length <= 5 * x.length + 2')).toEqual(bad);
   // The compiler knows the text of a literal, also with a surrogate that has no pair.
   for (const value of ['a"b', '\\', '\n\0', '\ud800', '\u{1f600}', '\u2028']) {
-    const [code, json] = [JSON.stringify(value), JSON.stringify(JSON.stringify(value))];
+    // A line separator would end the line of the tag.
+    const quote = (given: string) => JSON.stringify(given).replaceAll('\u2028', String.raw`\u2028`);
+    const [code, json] = [quote(value), quote(JSON.stringify(value))];
     expect(await text('string', `result === ${json}`, code), code).toEqual(good);
     expect(await text('string', `result === ${json} + '.'`, code), code).toEqual(bad);
   }
@@ -89,7 +91,9 @@ export function f(x: string, y: string): boolean { return JSON.stringify(x) === 
 
 // The facts that the solver has about the text, for each code unit alone and beside others.
 test('JSON.stringify quotes each code unit as the solver assumes', () => {
+  // oxlint-disable-next-line no-control-regex -- JSON escapes them.
   const result = /^"(?:[^"\\\0-\x1f]|\\(?:["\\bfnrt]|u[0-9a-f]{4}))*"$/;
+  // oxlint-disable-next-line no-control-regex -- JSON escapes them.
   const plain = /^[^"\\\0-\x1f\ud800-\udfff]*$/;
   for (let code = 0; code <= 0xffff; code++)
     for (const [before, after] of [
