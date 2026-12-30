@@ -17,10 +17,6 @@ const nothing: Regex = { kind: 'seq', items: [] };
 const lineStart: Regex = { kind: 'alt', items: [nothing, { kind: 'seq', items: [anything, lineTerminators] }] };
 const lineEnd: Regex = { kind: 'alt', items: [nothing, { kind: 'seq', items: [lineTerminators, anything] }] };
 
-// Non-ASCII case pairs depend on Unicode tables. Outside whitespace accept all non-ASCII units or none.
-const uncertain = CharSet.fromRange(0xffff, { min: 128, max: 0xffff }).without(
-  JS.createCharSet([{ kind: 'space', negate: false }], {}),
-);
 const alternatives = (items: Regex[]): Regex => (items.length === 1 ? items[0]! : { kind: 'alt', items });
 type Branch = { start: boolean; end: boolean; items: Regex[] };
 interface Pattern {
@@ -111,10 +107,6 @@ function lower(literal: string): Pattern {
         if (node.kind === 'property') return refuse('Unicode properties');
         break;
     }
-    const units = JS.parseCharSet(node, { dotAll });
-    if (!ignoreCase) return { kind: 'units', units };
-    if (!units.isDisjointWith(uncertain) && !uncertain.isSubsetOf(units))
-      refuse('the i flag is only supported for ASCII characters');
     return { kind: 'units', units: JS.parseCharSet(node, { dotAll, ignoreCase }) };
   }
   let pattern: AST.Pattern;
@@ -172,6 +164,27 @@ export function parseRegex(literal: string): Regex {
       ],
     })),
   ));
+}
+
+/** For replacement without capture references, (a|b) consumes exactly the same unit as [ab].
+ * Keep split on the original pattern because its output includes captures. */
+export function replacementPattern(literal: string): string {
+  if (!literal.includes('(')) return literal;
+  // Validate the original escapes, flags and group forms first.
+  parsed(literal);
+  const source = literal.slice(1, literal.lastIndexOf('/'));
+  const pattern = new RegExpParser().parsePattern(source);
+  let result = literal;
+  for (const part of pattern.alternatives.flatMap((branch) => branch.elements).toReversed()) {
+    if ((part.type !== 'CapturingGroup' && part.type !== 'Group') || part.alternatives.length < 2) continue;
+    const units: string[] = [];
+    for (const { elements } of part.alternatives) {
+      if (elements.length !== 1 || elements[0]?.type !== 'Character') return literal;
+      units.push('\\u' + elements[0].value.toString(16).padStart(4, '0'));
+    }
+    result = result.slice(0, part.start + 1) + '[' + units.join('') + ']' + result.slice(part.end + 1);
+  }
+  return result;
 }
 
 /** A single capture between two one-unit delimiters, with no delimiter in the capture.

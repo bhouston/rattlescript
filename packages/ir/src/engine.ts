@@ -1337,6 +1337,7 @@ class Execution {
   private comparesDateCalls = false;
   private usesDates = false;
   private readonly decimalLiterals = new Set<string>();
+  private readonly caseLiterals = new Set<string>();
   private readonly utcLiterals = new Map<string, number>();
   /** A bounded set of integer thresholds for truncated setters and rounded interpolation. */
   private readonly comparisonBounds = new Set<number>([0]);
@@ -4286,6 +4287,12 @@ class Execution {
             value: result,
           };
         if (e.method === 'toLowerCase' || e.method === 'toUpperCase') {
+          // Convert the entire literal so contextual mappings and expansions are preserved.
+          for (const value of this.caseLiterals) {
+            const known = (args[0]!.z as Seq).eq(stringLiteral(this.ctx, value));
+            const mapped = e.method === 'toLowerCase' ? value.toLowerCase() : value.toUpperCase();
+            lemma(known.implies((result.z as Seq).eq(stringLiteral(this.ctx, mapped))));
+          }
           this.cased.set(result.z.id(), {
             source: args[0]!.z as Seq,
             to: e.method === 'toLowerCase' ? 'Lower' : 'Upper',
@@ -5830,6 +5837,14 @@ class Execution {
         Number.isSafeInteger(Number(e.value))
       )
         this.decimalLiterals.add(e.value);
+      if (
+        e.kind === 'literal' &&
+        typeof e.value === 'string' &&
+        this.caseLiterals.size < 16 &&
+        e.value.length <= 200 &&
+        Array.from(e.value).some((c) => c > '\x7f')
+      )
+        this.caseLiterals.add(e.value);
       if (e.kind === 'literal' && typeof e.value === 'string' && this.utcLiterals.size < 4) {
         const time = utcLiteral(e.value);
         if (time !== undefined) this.utcLiterals.set(e.value, time);

@@ -270,6 +270,12 @@ export function stringOperation(
       const to = slicePosition(end, n);
       return str(s.extract(from, ctx.If(to.gt(from), to.sub(from), ctx.Int.val(0))));
     }
+    case 'substr': {
+      const from = slicePosition(int(1), n);
+      const count = optional(2);
+      // SMT extract truncates at the end and returns empty for a negative count.
+      return str(s.extract(from, count ?? n.sub(from)));
+    }
     case 'substring': {
       // §22.1.3.25: clamp both ends, then order them.
       const a = clamp(int(1));
