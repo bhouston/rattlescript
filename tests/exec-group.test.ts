@@ -46,3 +46,16 @@ test.each([false, true])('exec keeps the interior and requires a match %s', asyn
     expect(report.diagnostics.length, name).toBe(name === 'interior' ? 0 : 1);
   }
 });
+
+test('a sign without a digit can parse as NaN', async () => {
+  const file = join(dir, 'sign.js');
+  writeFileSync(
+    file,
+    `/** @returns {number}
+ * @ensures !Number.isNaN(result) */
+ export function f(){return parseInt("-",10);}`,
+  );
+  const report = await verify([file]);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.length).toBeGreaterThan(0);
+});

@@ -5167,7 +5167,7 @@ class Execution {
         const decimalBase = base.z.eq(this.ctx.Float.val(10, base.z.sort));
         this.queries.push({
           source: { kind: 'external', name: spec.name },
-          assume: path.and(decimalBase, digits).implies(fp.classify('isNaN', result).not()),
+          assume: path.and(decimalBase).and(digits).implies(fp.classify('isNaN', result).not()),
         });
       }
     }
