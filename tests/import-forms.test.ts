@@ -480,7 +480,7 @@ test('a relative import runs its module, so the module is checked even if nothin
       'a.ts': "export * from './patch.js';",
     });
     expect(report, statement).toMatchObject({ verified: ['f'] });
-    expect(report.messages.join('\n')).toContain('A function that is assigned to a field is not checked');
+    expect(report.messages.join('\n')).toContain('Unsupported top-level statement');
     expect(report.messages.join('\n')).toContain('Math may be replaced by code that is not checked, at patch.ts:2');
   }
   const run = (code: string) => check({ 'main.ts': main("import './patch.js';"), 'patch.ts': code });
