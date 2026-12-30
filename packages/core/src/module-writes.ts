@@ -68,11 +68,12 @@ export const changes = ({ key, accessors }: ClassChange, member: string, kind: k
     : key === member && (accessors || kind === 'redefined');
 
 // Global values of ES2022. Projections and the solver give several of them a
-// fixed meaning, and a file copied without its imports would find them all.
+// fixed meaning, and a file copied without its imports would find them all. `escape` and
+// `unescape` are not here: nothing gives them a meaning, so a call of the built-in is refused.
 export const intrinsics = new Set(
   (
     'globalThis console Infinity NaN undefined eval isFinite isNaN parseFloat parseInt decodeURI decodeURIComponent encodeURI ' +
-    'encodeURIComponent escape unescape Object Function Boolean Symbol Error AggregateError EvalError RangeError ' +
+    'encodeURIComponent Object Function Boolean Symbol Error AggregateError EvalError RangeError ' +
     'ReferenceError SyntaxError TypeError URIError Number BigInt Math Date String RegExp Array Int8Array Uint8Array ' +
     'Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array BigInt64Array BigUint64Array Float32Array ' +
     'Float64Array Map Set WeakMap WeakSet WeakRef FinalizationRegistry ArrayBuffer SharedArrayBuffer DataView Atomics ' +
