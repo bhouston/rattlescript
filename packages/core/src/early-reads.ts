@@ -711,11 +711,12 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
     ts.forEachChild(node, visit);
     if (!ts.isClassLike(node)) return;
     const chain = lineage(node, checker);
-    const {
-      early = walk(node, chain, checker, files, true).early,
-      unset: keys,
-      members,
-    } = walk(node, chain, checker, files);
+    const first = walk(node, chain, checker, files);
+    const { unset: keys, members } = first;
+    const early =
+      first.early ??
+      (first.waited ? walk(node, chain, checker, files, false, keys).early : undefined) ??
+      walk(node, chain, checker, files, true, keys).early;
     if (members && ts.isSourceFile(node.parent)) indexed.set(idOf(node.parent.fileName, node.name?.text, ''), members);
     for (const [key, message] of keys)
       for (const at of chain) {
@@ -831,6 +832,7 @@ function missingMembers(
  * The first read of a field of a new object of a class that may not be set yet, and the fields that `new` can leave,
  * each with a message. The first walk follows only names and calls that are sure. A `wide` one also follows what can
  * happen, such as each value that a variable can have. Only its early read counts, so it can only reject more.
+ * After an `await`, only the fields in `late` count as set: those that `new` can leave. Without `late`, all do.
  */
 function walk(
   cls: ts.ClassLikeDeclaration,
@@ -838,7 +840,9 @@ function walk(
   checker: ts.TypeChecker,
   files: Iterable<ts.SourceFile>,
   wide = false,
-): { early?: EarlyRead; unset: Map<string, string>; members?: Set<string> } {
+  late?: ReadonlyMap<string, string>,
+): { early?: EarlyRead; unset: Map<string, string>; members?: Set<string>; waited: boolean } {
+  let waited = false;
   const fields = new Set<string>();
   const promised = new Set<string>();
   /** Fields without a type that get a value which can be undefined, such as an optional parameter. */
@@ -922,7 +926,7 @@ function walk(
   }
   const adds = merged && instance && checker.getIndexInfosOfType(instance).length;
   const members = adds ? new Set(checker.getPropertiesOfType(instance).map(fieldName)) : undefined;
-  if (!fields.size) return { unset: new Map(), ...(members && { members }) };
+  if (!fields.size) return { unset: new Map(), waited, ...(members && { members }) };
 
   let found: EarlyRead | undefined;
   let set: Fields = new Set();
@@ -2234,8 +2238,10 @@ function walk(
     if (found || !set) return;
     if (waits(node)) {
       ts.forEachChild(node, (child) => visit(child, self));
-      // `new` has finished when the rest runs. A variable can still hold a missing value.
-      fields.forEach((key) => set?.add(key));
+      waited = true;
+      // A constructor can have thrown before it set its last fields. The proofs that read any other field that is
+      // missing are refused through `unset`. A variable can still hold a missing value.
+      for (const key of late?.keys() ?? fields) if (fields.has(key)) set?.add(key);
       return;
     }
     if (ts.isIdentifier(node) || node.kind === ts.SyntaxKind.ThisKeyword) {
@@ -2518,6 +2524,7 @@ function walk(
   return {
     ...(found && { early: found }),
     ...(members && { members }),
+    waited,
     unset: new Map([...[...left].map((key): [string, string] => [key, message(key)]), ...unclear]),
   };
 }
