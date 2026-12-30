@@ -211,11 +211,17 @@ const isFunction = (type: ts.Type) =>
   type.getCallSignatures().length > 0 &&
   !type.getProperties().length;
 
+/** Whether a type is the RegExp of the platform. A subclass can have an `exec` of its own. */
+export function isRegExp(type: ts.Type): boolean {
+  const { name, declarations } = type.getSymbol() ?? {};
+  return name === 'RegExp' && !!(type.flags & ts.TypeFlags.Object) && !!declarations?.every(builtIn);
+}
+
 const scalarKinds = ['number', 'string', 'bigint', 'symbol', 'boolean'];
 /**
  * The kinds and values of a union of different scalar types as a refinement, as in `number|"auto"|null`. A value of it
  * has the sort 'unknown'. There is none for a type with one kind of scalar or with anything else than scalars. Where
- * `dates` are allowed, `Date`, `Function` and `object` are kinds, also alone. With `arrays`, the type needs an array beside a
+ * `dates` are allowed, `Date`, `RegExp`, `Function` and `object` are kinds, also alone. With `arrays`, the type needs an array beside a
  * scalar, which has the kind `Array`.
  */
 export function scalarUnion(type: ts.Type, nil = nilOf(type), dates = false, arrays = false): string | undefined {
@@ -231,11 +237,16 @@ export function scalarUnion(type: ts.Type, nil = nilOf(type), dates = false, arr
   const array = arrays && type.isUnion() && type.types.some(isArray);
   const called = dates && (type.isUnion() ? type.types : [type]).some(isFunction);
   let object = false;
+  let regex = false;
   for (const t of type.isUnion() ? type.types : [type]) {
     if (t.flags & (Null | Undefined | Void) || (dated && isDate(t)) || (array && isArray(t))) continue;
     if (called && isFunction(t)) continue;
     if (dates && t.flags & ts.TypeFlags.NonPrimitive) {
       object = true;
+      continue;
+    }
+    if (dates && isRegExp(t)) {
+      regex = true;
       continue;
     }
     // Only a whole symbol type admits every symbol. A unique symbol names one identity.
@@ -246,7 +257,7 @@ export function scalarUnion(type: ts.Type, nil = nilOf(type), dates = false, arr
     kinds.add(kind);
     found.add(text);
   }
-  if (arrays ? !array || !kinds.size : kinds.size < 2 && !dated && !called && !object) return;
+  if (arrays ? !array || !kinds.size : kinds.size < 2 && !dated && !called && !object && !regex) return;
   if (found.has('true') && found.has('false')) for (const value of ['true', 'false']) found.delete(value);
   // TypeScript has no type for all booleans, only the union of both values.
   if (kinds.has(BooleanLike) && !found.has('true') && !found.has('false')) found.add('boolean');
@@ -257,6 +268,7 @@ export function scalarUnion(type: ts.Type, nil = nilOf(type), dates = false, arr
     ...(array ? ['Array'] : []),
     ...(called ? ['Function'] : []),
     ...(object ? ['object'] : []),
+    ...(regex ? ['RegExp'] : []),
     ...values,
     ...(nil.null ? ['null'] : []),
     ...(nil.undefined ? ['undefined'] : []),
