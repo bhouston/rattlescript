@@ -215,6 +215,8 @@ For `vsc build`, `analyze` continues only if there are no diagnostics:
 
 **Methods.** `project` in `isolated.ts` gives each method to `lowerMethod` in [method-lowering.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/method-lowering.ts). That passes it to the same `lowerBody` as a function and lowers only the forms that use objects itself: `this`, fields, references and method calls. [heap.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/heap.ts) holds the fields in the engine. If anything in the method is unsupported, the method gets a diagnostic and no proof.
 
+At a call to a synchronous method with a rest parameter, `call` lowers the fixed arguments first and packs the remaining scalar arguments as `elements` or, for a spread, with `joined`. `lowerCallable` gives the method one array input for that sequence. Override checks reject rest parameters because a subclass could pack the arguments differently.
+
 The program of the run does not exist yet at that point, so [method-source.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/method-source.ts) makes one for each file, with the contracts as calls in the bodies and without the imports of the file. Nobody reports its type errors, so a type from its checker may select a form but never prove anything. An error that says that a stored value does not fit its field rejects the methods that read the field.
 
 The class lookup in `methods.ts` stops at the global `Error` and `EventTarget` constructors. It assumes they preserve the receiver, excludes collisions with their instance members and supplies no facts about inherited fields.

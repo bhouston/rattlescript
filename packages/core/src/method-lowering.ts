@@ -27,6 +27,7 @@ import { lowerOnce, noNumbers, sameBodies, withoutIntegers } from './frontend.js
 import type { Nullable, Expr, Fn, HeapField, Location, Param, Shape, Sort, Stmt } from '@verifyscript/ir';
 import {
   arrayOf,
+  elementSort,
   nullable as nullableSort,
   presenceOf,
   declaredName,
@@ -59,6 +60,7 @@ import {
   sequenceFact,
   sequencePaths,
 } from './lower-sequences.js';
+import { joined } from './lower-arrays.js';
 import { builtInText } from './lower-strings.js';
 import { isMapSlot, mapEntry, mapRead, mapType, mapUpdate, newMap, type MapUse } from './lower-maps.js';
 import { element, viewFact, viewLength, viewPaths, type Views } from './lower-views.js';
@@ -1507,6 +1509,23 @@ function lowerWith(
         ...(nil && { nullable: nil }),
       });
     }
+    for (const [index, param] of method.parameters.entries()) {
+      if (!param.dotDotDotToken) continue;
+      const input = params.find((p) => p.name === param.name.getText());
+      const annotation = ts.getJSDocType(declaration.parameters[index]!);
+      if (
+        !ts.isMethodDeclaration(method) ||
+        waits ||
+        part ||
+        !arrayType(annotation, checker) ||
+        !input ||
+        !isArray(input.sort) ||
+        records.some((record) => record.name === param.name.getText()) ||
+        input.when ||
+        input.set
+      )
+        fail(param, 'A method rest parameter needs a synchronous method without overrides and an array of scalars');
+    }
     const stored = records.filter(({ name }) => name.startsWith('this.'));
     params.push(...stored.flatMap(arrayInputs), ...scalarArrays);
     // An array is a sequence of integer length, and its index is an integer.
@@ -1867,6 +1886,7 @@ function lowerWith(
       const text = `${labelOf(target)} overrides ${labelOf(method)}`;
       const reject = (reason: string) => fail(target, `${text}, but ${reason}`);
       if (isAsync(target)) reject('is async, which is unsupported there');
+      if (target.parameters.some((p) => !!p.dotDotDotToken)) reject('has a rest parameter');
       const given = lowerCallable(type, target, true);
       if (views.views.size || layout || given.views.views.size) reject('a Float64Array is unsupported there');
       if (arrayResult || missing || given.fn.arrayResult || given.result?.missing)
@@ -2796,7 +2816,11 @@ function lowerWith(
         // The application can replace it, and nothing says what the replacement keeps.
         if (!target.body!.statements.length) fail(node, 'A call of the empty method ' + name + ' needs a requirement');
       }
+      const rest = target.parameters.findIndex((param) => !!param.dotDotDotToken);
+      if (rest >= 0 && (!ts.isCallExpression(node) || supplied?.slice(0, rest).some(ts.isSpreadElement)))
+        fail(node, 'Pass each fixed argument before a method rest parameter separately');
       const args = target.parameters.map((param, i) => {
+        if (i === rest) return { omitted: false };
         const { name } = param;
         const arg = supplied?.[i];
         const initializer = defaultOf(target, param);
@@ -2838,15 +2862,22 @@ function lowerWith(
       );
       if (!outer) active.delete(target);
       const body = entry.fn;
-      if ((supplied?.length ?? 0) > args.length) fail(node, 'Unexpected argument of ' + name);
+      if (rest < 0 && (supplied?.length ?? 0) > args.length) fail(node, 'Unexpected argument of ' + name);
       if (!isStatement && !created && isVoid(target)) fail(node, 'A void method has no value');
       own.add(callee);
       const formals = body.params.slice(Number(!!receiver));
       const paths = new Map([['this', receiver?.object?.path]]);
       const calls = [callee, ...(supplied ?? [])].some(hasMethodCall);
       const values = new Map<string, Typed>();
-      const actuals = args.map(({ arg, omitted }, i) => {
+      const actuals = args.map(({ arg, omitted }, i): Expr => {
         const { name, sort: kind } = formals[i]!;
+        if (i === rest) {
+          if (!isArray(kind) || !ts.isCallExpression(node)) return fail(node, 'Expected a rest array of scalars');
+          const tail = node.arguments.slice(i);
+          if (tail.some(ts.isSpreadElement)) return joined(lowering, node, scope, mode, kind, i).expr;
+          const elements = tail.map((a) => lowering.expected(a, scope, mode, elementSort(kind)));
+          return { kind: 'elements', values: elements, sort: kind, loc: location(node) };
+        }
         const sort = kind as Sort;
         const type = annotated(target, target.parameters[i]!)?.declared;
         const known = type?.nil && arg && optional(lowering, arg, scope);

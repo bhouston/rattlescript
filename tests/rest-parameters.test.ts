@@ -125,6 +125,56 @@ test('a call proves the requirements of a rest parameter', async () => {
   expect(typed.messages).toContain('Conversion to int requires a safe integer');
 });
 
+const method = (call: string, result: string) => `${int}export class C {
+  n: int = 0;
+  /** @ensures result === xs.length */
+  count(...xs: int[]): int { return xs.length; }
+  /** @requires 0 <= i && i < xs.length
+   * @ensures result === xs[i] */
+  at(i:int, ...xs: int[]): int { return xs[i]!; }
+  /** @ensures ${result} */
+  probe():int { return this.${call}; }
+}`;
+test.each([
+  ['count()', 'result === 0'],
+  ['count(1,2)', 'result === 2'],
+  ['at(1,2,3)', 'result === 3'],
+  ['at(1,...[2,3])', 'result === 3'],
+])('a method packs the rest array for %s', async (call, result) => {
+  const report = await check(method(call, result));
+  expect(report.messages).toEqual('');
+  expect(report.verified).toContain('C.probe');
+});
+test.each([
+  ['count(1,2)', 'result === 1'],
+  ['at(1,...[2,3])', 'result === 2'],
+])('a method refutes the wrong result of %s', async (call, result) => {
+  const report = await check(method(call, result));
+  expect(report.messages).toContain('Postcondition failed');
+  expect(report.verified).not.toContain('C.probe');
+});
+test('a method cannot read an absent rest element', async () => {
+  const report = await check(method('at(0)', 'true'));
+  expect(report.messages).toContain('Precondition failed');
+  expect(report.verified).not.toContain('C.probe');
+});
+test('a method cannot mutate its rest array', async () => {
+  const report = await check(method('count()', 'true').replace('return xs.length;', 'xs.push(2); return xs.length;'));
+  expect(report.verified).not.toContain('C.count');
+});
+
+test('a method preserves floating-point rest arguments', async () => {
+  const report = await check(`export class C {
+  n = 0;
+  /** @requires xs.length > 0
+   * @ensures Object.is(result, xs[0]) */
+  first(...xs: number[]):number { return xs[0]!; }
+  /** @ensures Object.is(result, -0) */
+  probe():number { return this.first(-0); }
+}`);
+  expect(report.messages).toBe('');
+  expect(report.verified).toContain('C.probe');
+});
 test.each([
   [
     'a spread argument before the rest parameter',
@@ -132,9 +182,9 @@ test.each([
     'A spread cannot supply a fixed parameter',
   ],
   [
-    'a rest parameter of a method',
-    'export class C {\n  n: int = 0;\n  /** @ensures result === xs.length */\n  m(...xs: int[]): int { return xs.length; }\n}',
-    'Rest parameters are unsupported in a method',
+    'a method spread at a fixed parameter',
+    'export class C {\n  n: int = 0;\n  /** @ensures result === xs.length */\n  count(i: int, ...xs: int[]): int { return xs.length; }\n  /** @ensures true */\n  m():int { return this.count(...[1, 2] as const); }\n}',
+    'Pass each fixed argument before a method rest parameter separately',
   ],
   [
     'a rest parameter of a type parameter',

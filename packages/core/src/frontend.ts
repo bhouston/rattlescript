@@ -1774,7 +1774,8 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   for (const parameter of declaration.parameters)
     for (const id of isDestructured(parameter) ? boundNames(parameter.name) : [parameterName(parameter, true)]) {
-      if (methods && parameter.dotDotDotToken) fail(parameter, 'Rest parameters are unsupported in a method');
+      if (methods && parameter.dotDotDotToken && !ts.isMethodDeclaration(declaration))
+        fail(parameter, 'Only a method can take a rest parameter in code that accesses the heap');
       lowering.introduce(id, params);
     }
   signature.captured?.(lowering, params);

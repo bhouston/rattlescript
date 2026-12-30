@@ -249,7 +249,7 @@ The argument can be:
 
 ## Rest parameters
 
-A top-level function can take a rest parameter whose elements are scalars, and reads it in the body as an array of any length.
+A top-level function or a synchronous class method can read a rest parameter of scalars as an array of any length. In a method, use a concrete scalar element type and avoid overrides. A method call such as `this.count(1, ...xs)` packs the arguments into a fresh array.
 
 ```ts
 /**
@@ -276,7 +276,7 @@ export function pick(a: bigint, b: bigint): bigint {
 
 - The call may throw if the argument list exceeds the engine limit.
 - Unsupported: a spread argument that supplies a fixed parameter, elements that are objects, arrays or values of a type parameter, and a change of the array, as in `xs.push(1)`.
-- Unsupported places: a method, a function inside a function, a function of a package, a function that [changes an object](../vts/records.md#change-a-record) and the type of a [function parameter](#function-parameters).
+- Unsupported places: a constructor, a function inside a function, a function of a package, a function that [changes an object](../vts/records.md#change-a-record) and the type of a [function parameter](#function-parameters).
 - A function with a rest parameter cannot be [passed](#functions-as-arguments) to another one.
 
 ## Overloads
