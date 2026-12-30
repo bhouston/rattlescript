@@ -143,3 +143,50 @@ export function loop(n: number): { readonly x: number } { return loop(n); }
     'Recursive call to loop requires decreases',
   ]);
 });
+
+const point = (body: string, claim: string, type = '{ x: number }') => `/** @ensures ${claim} */
+export function make(flag: boolean, n: number): ${type} { ${body} }
+`;
+const both = 'let point = { x: 0 }; if (flag) point = { x: 1 }; else point = { x: 1 }; return point;';
+
+test('a function returns an object from a local that is assigned again (#1882)', async () => {
+  const cases: [string, string, string, string?][] = [
+    [both, 'result.x === 1', 'result.x === 0'],
+    [
+      'let point = { x: 0 }; if (flag) point = { x: 1.5 }; return point;',
+      'result.x === (flag ? 1.5 : 0)',
+      'result.x === 1.5',
+    ],
+    ['let point = { x: 0 }; point = { x: n }; return point;', 'Object.is(result.x, n)', 'result.x === n'],
+    ['let point = { x: 0 }; point = { x: -0 }; return point;', 'Object.is(result.x, -0)', 'Object.is(result.x, 0)'],
+    [
+      'let point = { x: 0, y: 0 }; point = { x: point.x, y: n }; return point;',
+      'result.x === 0 && Object.is(result.y, n)',
+      'result.y === 0',
+      '{ x: number; y: number }',
+    ],
+    [
+      'let line = { from: { x: 0 } }; line = { from: { x: 0.5 } }; return line;',
+      'result.from.x === 0.5',
+      'result.from.x === 0',
+      '{ from: { x: number } }',
+    ],
+    // Another name keeps the first object.
+    ['let point = { x: 0 }; const first = point; point = { x: 1 }; return first;', 'result.x === 0', 'result.x === 1'],
+  ];
+  for (const [body, right, wrong, type] of cases) {
+    expect(await check(point(body, right, type)), body).toMatchObject({ verified: ['make'], messages: [] });
+    expect(await check(point(body, wrong, type)), body).toMatchObject({
+      verified: [],
+      messages: ['Postcondition failed'],
+    });
+  }
+});
+
+test('an integer field of such a local stays an integer where the result needs one (#1882)', async () => {
+  const start = "import type { int } from '@verifyscript/core';\n";
+  const body = (value: string) => `let count = { n: 0 }; if (flag) count = { n: ${value} }; return count;`;
+  const source = (value: string) => start + point(body(value), 'result.n >= 0', '{ n: int }');
+  expect(await check(source('2'))).toMatchObject({ verified: ['make'], messages: [] });
+  expect(await check(source('2.5'))).toMatchObject({ verified: [] });
+});

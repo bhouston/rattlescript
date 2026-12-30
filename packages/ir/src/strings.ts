@@ -123,6 +123,35 @@ function charAt(ctx: Context, s: Seq, i: Arith): Seq {
     .reduceRight((rest, char, k) => ctx.If(starts[k]!.lt(parts[k]!.length()), char, rest));
 }
 
+// A switch can leave a finite choice of literal templates. For a fixed-width
+// pattern, find the first match in each template directly. Keep the same
+// symbolic replacement, including any dollar substitution, in each branch.
+function replaceTemplates(ctx: Context, source: Seq, regex: string, replacement: Seq): Seq | undefined {
+  const { runs, start, end } = parseMatch(regex);
+  if (start || end || !runs.length || runs.length > 32 || runs.some((run) => run.min !== 1 || run.max !== 1)) return;
+  let remaining = 128;
+  const visit = (term: Seq): Seq | undefined => {
+    if (--remaining < 0) return;
+    if (ctx.isApp(term) && term.decl().kind() === Op.Z3_OP_ITE) {
+      const [test, yes, no] = term.children() as [Bool, Seq, Seq];
+      const left = visit(yes);
+      const right = left && visit(no);
+      return left && right && ctx.If(test, left, right);
+    }
+    const template = constant(term);
+    if (template === undefined || template.length > 256) return;
+    for (let i = 0; i <= template.length - runs.length; i++) {
+      if (!runs.every((run, j) => run.units.has(template.charCodeAt(i + j)))) continue;
+      const prefix = template.slice(0, i);
+      const suffix = template.slice(i + runs.length);
+      const first = prefix ? stringLiteral(ctx, prefix).concat(replacement) : replacement;
+      return suffix ? first.concat(stringLiteral(ctx, suffix)) : first;
+    }
+    return term;
+  };
+  return visit(source);
+}
+
 /**
  * Exact String.prototype semantics (ECMA-262 §22.1.3) on safe-integer
  * arguments. `obligation` records a state in which the JS result would not be
@@ -304,6 +333,10 @@ export function stringOperation(
         value = args.length > 3 ? unknown : ctx.If(value.contains('$'), unknown, value);
       }
       if (regex) {
+        if (ctx.isApp(s) && s.decl().kind() === Op.Z3_OP_ITE) {
+          const templates = replaceTemplates(ctx, s, regex, value);
+          if (templates) return str(templates);
+        }
         const { found, before, after } = firstMatch(ctx, s, regex, define);
         return str(before.concat(ctx.If(found, value, ctx.String.val(''))).concat(after));
       }

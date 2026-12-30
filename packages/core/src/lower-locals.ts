@@ -14,7 +14,7 @@ import {
 } from '@verifyscript/ir';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
-import { aliasing, arrayValue, mutableLocal, noteArrays } from './lower-arrays.js';
+import { aliasing, arrayValue, makesNewArray, mutableLocal, noteArrays } from './lower-arrays.js';
 import {
   checkLocal,
   fulfilled,
@@ -217,7 +217,18 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       else lowering.newArrays.add(name);
       if (lowering.nullable) refuseAny(d, checker, array.sort);
       scope.set(name, array.sort);
-      return [...before, { loc: location(d), kind: replaceable ? 'let' : 'const', name, expr: array.expr } as Stmt];
+      const changes = !!symbol && lowering.sorted.has(symbol);
+      if (changes) {
+        if (replaceable)
+          fail(d, 'sort changes this array, so the local cannot also be assigned another one. Use a const');
+        if (!makesNewArray(lowering, array.expr))
+          fail(d, 'sort changes this array, which other code may hold. Start with a copy, as in const ys = xs.slice()');
+        lowering.mutable.add(name);
+      }
+      return [
+        ...before,
+        { loc: location(d), kind: changes || replaceable ? 'let' : 'const', name, expr: array.expr } as Stmt,
+      ];
     }
     const initial = lowering.expression(d.initializer, scope, ghost ? contract : executable, {
       bind: !ghost && !d.type && flags === ts.NodeFlags.Const ? name : undefined,
