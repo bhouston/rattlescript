@@ -172,3 +172,44 @@ export class C {
   expect(await check(code('7'), {}, 'ts')).toEqual({ verified: ['C.put'], messages: [] });
   expect((await check(code('-7'), {}, 'ts')).verified).toEqual([]);
 });
+
+test.each(['number', 'float64', 'float32', 'int', 'uint32'])('inline class field %s', async (type) => {
+  const code = (v: string) => `export class C {
+ constructor() {
+   /** @type {{x: ${type}}} */
+   this.p = {x: 1};
+ }
+ /** @ensures this.p.x === 2 */
+ set() { this.p.x = ${v}; }
+}`;
+  expect(await check(code('2'))).toEqual({ verified: ['C.set'], messages: [] });
+  expect((await check(code('3'))).verified).toEqual([]);
+});
+
+test.each([
+  ['float32', '0.1'],
+  ['int', '0.5'],
+  ['uint32', '-1'],
+])('narrow inline %s', async (type, wrong) => {
+  const code = (initial: string, set: string, bad = '') => `export class C {
+ constructor() {
+   /** @type {{x: ${type}}} */
+   this.p = {x: ${initial}};
+ }
+ bad() { ${bad} }
+ /** @ensures true */
+ set() { this.p.x = ${set}; }
+}`;
+  for (const source of [
+    code('1', wrong),
+    code(wrong, '2'),
+    code('1', '2', 'const q = this.p; q.x = ' + wrong + ';'),
+    code('1', '2', "const k = 'x'; this.p[k] = " + wrong + ';'),
+    code('1', '2', 'this.p = {x: ' + wrong + '};'),
+    code('1', '2', 'Object.assign(this.p,{x:' + wrong + '});'),
+    code('1', '2', 'for (this.p.x of [' + wrong + ']) {}'),
+  ]) {
+    const result = await check(source);
+    expect(result.verified, source).toEqual([]);
+  }
+});

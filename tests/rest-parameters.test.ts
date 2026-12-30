@@ -125,6 +125,56 @@ test('a call proves the requirements of a rest parameter', async () => {
   expect(typed.messages).toContain('Conversion to int requires a safe integer');
 });
 
+const method = (call: string, result: string) => `${int}export class C {
+  n: int = 0;
+  /** @ensures result === xs.length */
+  count(...xs: int[]): int { return xs.length; }
+  /** @requires 0 <= i && i < xs.length
+   * @ensures result === xs[i] */
+  at(i:int, ...xs: int[]): int { return xs[i]!; }
+  /** @ensures ${result} */
+  probe():int { return this.${call}; }
+}`;
+test.each([
+  ['count()', 'result === 0'],
+  ['count(1,2)', 'result === 2'],
+  ['at(1,2,3)', 'result === 3'],
+  ['at(1,...[2,3])', 'result === 3'],
+])('a method packs the rest array for %s', async (call, result) => {
+  const report = await check(method(call, result));
+  expect(report.messages).toEqual('');
+  expect(report.verified).toContain('C.probe');
+});
+test.each([
+  ['count(1,2)', 'result === 1'],
+  ['at(1,...[2,3])', 'result === 2'],
+])('a method refutes the wrong result of %s', async (call, result) => {
+  const report = await check(method(call, result));
+  expect(report.messages).toContain('Postcondition failed');
+  expect(report.verified).not.toContain('C.probe');
+});
+test('a method cannot read an absent rest element', async () => {
+  const report = await check(method('at(0)', 'true'));
+  expect(report.messages).toContain('Precondition failed');
+  expect(report.verified).not.toContain('C.probe');
+});
+test('a method cannot mutate its rest array', async () => {
+  const report = await check(method('count()', 'true').replace('return xs.length;', 'xs.push(2); return xs.length;'));
+  expect(report.verified).not.toContain('C.count');
+});
+
+test('a method preserves floating-point rest arguments', async () => {
+  const report = await check(`export class C {
+  n = 0;
+  /** @requires xs.length > 0
+   * @ensures Object.is(result, xs[0]) */
+  first(...xs: number[]):number { return xs[0]!; }
+  /** @ensures Object.is(result, -0) */
+  probe():number { return this.first(-0); }
+}`);
+  expect(report.messages).toBe('');
+  expect(report.verified).toContain('C.probe');
+});
 test.each([
   [
     'a spread argument before the rest parameter',
@@ -132,14 +182,9 @@ test.each([
     'A spread cannot supply a fixed parameter',
   ],
   [
-    'a rest parameter of a method',
-    'export class C {\n  n: int = 0;\n  /** @ensures result === xs.length */\n  m(...xs: int[]): int { return xs.length; }\n}',
-    'Rest parameters are unsupported in a method',
-  ],
-  [
-    'a rest parameter of a type parameter',
-    'export function probe<T>(...xs: T[]): int { return xs.length; }',
-    'A rest parameter must be an array of scalars, as in ...xs: number[]',
+    'a method spread at a fixed parameter',
+    'export class C {\n  n: int = 0;\n  /** @ensures result === xs.length */\n  count(i: int, ...xs: int[]): int { return xs.length; }\n  /** @ensures true */\n  m():int { return this.count(...[1, 2] as const); }\n}',
+    'Pass each fixed argument before a method rest parameter separately',
   ],
   [
     'a rest parameter of arrays',
@@ -216,4 +261,38 @@ export function good(xs: readonly uint8[]): int { return bytes(...xs); }`,
   );
   expect(report.verified, report.messages).toEqual(['bytes', 'good']);
   expect(report.messages).toContain('Precondition failed calling bytes');
+});
+
+test('a generic rest parameter is an array of its type parameter', async () => {
+  expect(await check(int + 'export function probe<T>(...xs: T[]): int { return xs.length; }')).toEqual({
+    verified: ['probe'],
+    messages: '',
+  });
+});
+
+test.each(['first(3n,4n)', 'first(...a,4n)', 'first(3n,...a)'])('a generic rest call %s', async (call) => {
+  const code = (answer: number) => `/** @requires xs.length > 0
+ * @ensures Object.is(result,xs[0]) */
+function first<T>(...xs:T[]):T { return xs[0]!; }
+/** @ensures result === ${answer}n */
+export function probe():bigint { const a=[3n]; return ${call}; }`;
+  expect(await check(code(3))).toEqual({ verified: ['first', 'probe'], messages: '' });
+  expect((await check(code(4))).messages).toContain('Postcondition failed');
+});
+
+test('record rest parameters keep the fields and length of fresh objects and one named spread', async () => {
+  const code = `interface Row { readonly id: bigint; readonly label: string }
+  /** @requires xs.length > 0
+   * @ensures result === xs[0].id */
+  function first(...xs: Row[]): bigint { return xs[0]!.id; }
+  /** @ensures result === 3n */
+  export function literal(): bigint { return first({id:3n,label:'a'}, {id:4n,label:'b'}); }
+  /** @requires rows.length > 0
+   * @ensures result === rows[0].id */
+  export function spread(rows:readonly Row[]): bigint { return first(...rows); }`;
+  expect(await check(code)).toEqual({ verified: ['first', 'literal', 'spread'], messages: '' });
+  const caught = code.replace('return first(...rows);', 'try { return first(...rows); } catch { return 0n; }');
+  expect((await check(caught)).verified).not.toContain('spread');
+  expect((await check(code.replace('result === 3n', 'result === 4n'))).verified).not.toContain('literal');
+  expect((await check(code.replace('id:3n', 'get id(){return 3n;}'))).verified).not.toContain('literal');
 });

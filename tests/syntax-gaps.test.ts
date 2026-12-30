@@ -70,7 +70,7 @@ test('a record parameter can precede a defaulted parameter, but cannot have a de
     'type P = { readonly x: number };\nexport function f(p: P = { x: 1 }): number { return p.x; }',
   );
   expect(messages).toEqual([
-    'Parameter defaults must be closed constant expressions without calls. They can read the parameters before them',
+    'Parameter defaults must be closed constant expressions or use supported Math and Number calls. They can read the parameters before them',
   ]);
 });
 
@@ -122,13 +122,23 @@ test.each([
     'function g(): number { return 1; }\nexport function f(a: number, b = g()): number { return b; }',
     'Parameter defaults must be closed constant',
   ],
-  ['export function f<T>(...xs: T[]): number { return 0; }', 'A rest parameter must be an array of scalars'],
+  [
+    'export function f(...xs: string[][]): number { return 0; }',
+    'Expected bigint, number, boolean or string, found an array',
+  ],
 ])('rejects %s', async (body, message) => {
   const { messages } = await check(body);
   expect(
     messages.some((m) => m.startsWith(message)),
     messages.join('\n'),
   ).toBe(true);
+});
+
+test('a generic rest declaration works in safe-integer mode', async () => {
+  expect(await check('export function f<T>(...xs: T[]): number { return 0; }')).toEqual({
+    verified: ['f'],
+    messages: [],
+  });
 });
 
 test('nullish coalescing on a non-nullable value is that value', async () => {

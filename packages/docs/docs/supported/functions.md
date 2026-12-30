@@ -70,7 +70,7 @@ export function all(ys: readonly number[]): int {
 }
 ```
 
-- A default reads parameters that are numbers, bigints, booleans or strings, also ones that can be `null` or `undefined`, and the `length` or an element of an earlier scalar array. It can combine these values with literals, top-level constants, operators and the `Math` functions that a [constant](../verification.md#what-is-checked) can use.
+- A default reads parameters that are numbers, bigints, booleans or strings, also ones that can be `null` or `undefined`, and the `length` or an element of an earlier scalar array. It can combine these values with literals, top-level constants, operators and the `Math` functions that a [constant](../verification.md#what-is-checked) can use. It can also call `Number.isFinite`, `Number.isNaN`, `Number.isInteger` and `Number.isSafeInteger` on a scalar.
 - A call that leaves the argument out, or passes `undefined`, evaluates the default with its own arguments. A later default that reads the parameter sees the same value.
 - A contract reads the value after the default, so there `undefined` is already replaced.
 
@@ -80,8 +80,8 @@ export function all(ys: readonly number[]): int {
 - A `@requires` clause helps to prove these checks only if it comes before each clause that names the parameter or a later one. Write `@requires a < 100` and `@requires b > a` as two clauses in this order.
 - A default that reads an element needs a bound. `xs: readonly bigint[], i: int, value: bigint = xs[i]!` needs `@requires 0 <= i && i < xs.length`, because the `!` does not prove that the index is in bounds.
 - A clause that compares a parameter with a default with `undefined` is an error, also with `typeof`. For `s: string | undefined = ''`, ask for `s === ''` instead.
-- Each argument that the default reads can be a name, a literal or a scalar expression over names and literals, such as `x + 1`. Store any other expression in a `const` before the call.
-- Unsupported: a call, as in `b = g(a)`, a record field, the `length` of a string, strings joined with `+`, and a parameter that is an object, a `Date`, a function or a value of a type parameter.
+- Each argument that the default reads can be a name, a literal or a scalar expression over names and literals, such as `x + 1`. The number tests above and `Math.abs`, `min`, `max`, `floor`, `ceil`, `round` and `trunc` can also be repeated on these values. Store any other expression in a `const` before the call.
+- Unsupported: a call to a user function, as in `b = g(a)`, a record field, the `length` of a string, strings joined with `+`, and a parameter that is an object, a `Date`, a function or a value of a type parameter.
 
 ## Arrow functions with a type on the constant
 
@@ -249,7 +249,7 @@ The argument can be:
 
 ## Rest parameters
 
-A top-level function can take a rest parameter whose elements are scalars, and reads it in the body as an array of any length.
+A top-level function or a synchronous class method can read a rest parameter of scalars as an array of any length. In a method, use a concrete scalar element type and avoid overrides. A method call such as `this.count(1, ...xs)` packs the arguments into a fresh array.
 
 ```ts
 /**
@@ -269,14 +269,16 @@ export function pick(a: bigint, b: bigint): bigint {
 - A call passes each element, and the caller has to prove what the contract requires of the array.
 - Elements are `number`, `int`, `bigint`, `boolean`, `string`, `unknown`, `any` or a numeric type such as `uint8`, and can be `null` or `undefined` if the type says so.
 - A call evaluates the arguments from left to right, and can pass none. The arguments can include array spreads such as `at(1, ...xs, ...ys)`. The rest array gets a copy of the elements.
+- For `...xs: T[]`, pass scalar arguments or spread named scalar arrays. The verifier infers `T` from all of them and any earlier parameter of that type. At least one argument must determine the type.
+- In a synchronous top-level function declaration, `...rows: Row[]` can collect plain records of scalar fields. Pass fresh literals such as `first({ id: 3n }, { id: 4n })`, or spread a single named array as in `first(...rows)`. The literal fields must have literal values. A getter or a call could have observable effects when the arguments are evaluated.
 - Parameters before the rest parameter can have defaults. Supply those parameters individually.
 - In a `.js` file, declare the type as an array: `@param {number[]} xs`.
 
 **Limits.**
 
 - The call may throw if the argument list exceeds the engine limit.
-- Unsupported: a spread argument that supplies a fixed parameter, elements that are objects, arrays or values of a type parameter, and a change of the array, as in `xs.push(1)`.
-- Unsupported places: a method, a function inside a function, a function of a package, a function that [changes an object](../vts/records.md#change-a-record) and the type of a [function parameter](#function-parameters).
+- Unsupported: a spread argument that supplies a fixed parameter, elements that are arrays, mixtures of record spreads and literals, and a change of the array, as in `xs.push(1)`.
+- Unsupported places: a constructor, a function inside a function, a function of a package, a function that [changes an object](../vts/records.md#change-a-record) and the type of a [function parameter](#function-parameters).
 - A function with a rest parameter cannot be [passed](#functions-as-arguments) to another one.
 
 ## Overloads

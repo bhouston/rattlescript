@@ -1777,7 +1777,8 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   for (const parameter of declaration.parameters)
     for (const id of isDestructured(parameter) ? boundNames(parameter.name) : [parameterName(parameter, true)]) {
-      if (methods && parameter.dotDotDotToken) fail(parameter, 'Rest parameters are unsupported in a method');
+      if (methods && parameter.dotDotDotToken && !ts.isMethodDeclaration(declaration))
+        fail(parameter, 'Only a method can take a rest parameter in code that accesses the heap');
       lowering.introduce(id, params);
     }
   signature.captured?.(lowering, params);
@@ -2865,9 +2866,17 @@ export function lower(
           const id = parameterName(param, true).text;
           if (param.dotDotDotToken) {
             firstOrder(param, 'Rest parameters');
-            const sort = external ? 'unknown' : parameterSort(param, checker, general, true);
-            if (!isArray(sort) || isGeneric(sortParts(elementSort(sort)).base))
-              fail(param, 'A rest parameter must be an array of scalars, as in ...xs: number[]');
+            const rows =
+              !external &&
+              ts.isFunctionDeclaration(node) &&
+              ts.isSourceFile(node.parent) &&
+              !isAsync(node) &&
+              !proofOnly(node) &&
+              elementsShape(parameterType(param, checker), checker, numericPolicy);
+            if (!rows || !rows.every((f) => typeof f.sort === 'string' && !f.nil && !f.array && !f.when)) {
+              const sort = external ? 'unknown' : parameterSort(param, checker, general, true);
+              if (!isArray(sort)) fail(param, 'A rest parameter must be an array of scalars, as in ...xs: number[]');
+            }
           }
           if (param.initializer) {
             firstOrder(param, 'Defaults');
@@ -2875,7 +2884,7 @@ export function lower(
             if (!closed(param.initializer, checker, constants, true, earlier))
               fail(
                 param.initializer,
-                'Parameter defaults must be closed constant expressions without calls. They can read the parameters before them',
+                'Parameter defaults must be closed constant expressions or use supported Math and Number calls. They can read the parameters before them',
               );
           }
           if (taken.has(id)) fail(param, 'Duplicate parameter');

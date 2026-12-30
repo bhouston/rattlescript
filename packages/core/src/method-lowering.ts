@@ -27,6 +27,7 @@ import { lowerOnce, noNumbers, sameBodies, withoutIntegers } from './frontend.js
 import type { Nullable, Expr, Fn, HeapField, Location, Param, Shape, Sort, Stmt } from '@verifyscript/ir';
 import {
   arrayOf,
+  elementSort,
   nullable as nullableSort,
   presenceOf,
   declaredName,
@@ -59,6 +60,7 @@ import {
   sequenceFact,
   sequencePaths,
 } from './lower-sequences.js';
+import { joined } from './lower-arrays.js';
 import { builtInText } from './lower-strings.js';
 import { isMapSlot, mapEntry, mapRead, mapType, mapUpdate, newMap, type MapUse } from './lower-maps.js';
 import { element, viewFact, viewLength, viewPaths, type Views } from './lower-views.js';
@@ -66,6 +68,7 @@ import {
   convert,
   narrowTo,
   marker,
+  generated,
   nothing,
   postcondition,
   type Lowering,
@@ -154,8 +157,8 @@ export interface LoweredMethod {
   /** The code of the method and its callees. */
   texts: string[];
   functions: Fn[];
-  /** Calls that link to a top-level trusted declaration after the ordinary functions have been lowered. */
-  trustedHelpers?: { name: string; params: Sort[]; sort: Sort; loc: Location }[];
+  /** Calls that link to a top-level trusted contract or proof after ordinary functions are lowered. */
+  contractHelpers?: { name: string; params: Param['sort'][]; sort?: Sort; lemma?: true; loc: Location }[];
   /** The method and all code that it runs: methods, constructors, getters and helper functions. */
   callees: ts.Node[];
   returnsVoid: boolean;
@@ -476,7 +479,7 @@ function lowerWith(
   numbers: Numbers,
   base?: Overridable,
 ) {
-  const trustedHelpers: NonNullable<LoweredMethod['trustedHelpers']> = [];
+  const contractHelpers: NonNullable<LoweredMethod['contractHelpers']> = [];
   const plainSort: 'number' | 'float64' = integers ? 'number' : 'float64';
   const number: Declared = { sort: plainSort };
   /** A type that says nothing about the value but that it is a number. */
@@ -1507,6 +1510,23 @@ function lowerWith(
         ...(nil && { nullable: nil }),
       });
     }
+    for (const [index, param] of method.parameters.entries()) {
+      if (!param.dotDotDotToken) continue;
+      const input = params.find((p) => p.name === param.name.getText());
+      const annotation = ts.getJSDocType(declaration.parameters[index]!);
+      if (
+        !ts.isMethodDeclaration(method) ||
+        waits ||
+        part ||
+        !arrayType(annotation, checker) ||
+        !input ||
+        !isArray(input.sort) ||
+        records.some((record) => record.name === param.name.getText()) ||
+        input.when ||
+        input.set
+      )
+        fail(param, 'A method rest parameter needs a synchronous method without overrides and an array of scalars');
+    }
     const stored = records.filter(({ name }) => name.startsWith('this.'));
     params.push(...stored.flatMap(arrayInputs), ...scalarArrays);
     // An array is a sequence of integer length, and its index is an integer.
@@ -1867,6 +1887,7 @@ function lowerWith(
       const text = `${labelOf(target)} overrides ${labelOf(method)}`;
       const reject = (reason: string) => fail(target, `${text}, but ${reason}`);
       if (isAsync(target)) reject('is async, which is unsupported there');
+      if (target.parameters.some((p) => !!p.dotDotDotToken)) reject('has a rest parameter');
       const given = lowerCallable(type, target, true);
       if (views.views.size || layout || given.views.views.size) reject('a Float64Array is unsupported there');
       if (arrayResult || missing || given.fn.arrayResult || given.result?.missing)
@@ -2769,7 +2790,7 @@ function lowerWith(
         const params = target.parameters.map((p) => scalar(ts.getJSDocType(p)));
         const sort = scalar(returnType(target));
         const args = node.arguments.map((arg, i) => lowering.expected(arg, scope, mode, params[i]!));
-        trustedHelpers.push({ name, params, sort, loc });
+        contractHelpers.push({ name, params, sort, loc });
         // The contract rules out writes but does not describe reads through shared references.
         accesses.push({ kind: 'read', key: 'any field' });
         own.add(callee);
@@ -2796,7 +2817,11 @@ function lowerWith(
         // The application can replace it, and nothing says what the replacement keeps.
         if (!target.body!.statements.length) fail(node, 'A call of the empty method ' + name + ' needs a requirement');
       }
+      const rest = target.parameters.findIndex((param) => !!param.dotDotDotToken);
+      if (rest >= 0 && (!ts.isCallExpression(node) || supplied?.slice(0, rest).some(ts.isSpreadElement)))
+        fail(node, 'Pass each fixed argument before a method rest parameter separately');
       const args = target.parameters.map((param, i) => {
+        if (i === rest) return { omitted: false };
         const { name } = param;
         const arg = supplied?.[i];
         const initializer = defaultOf(target, param);
@@ -2838,15 +2863,35 @@ function lowerWith(
       );
       if (!outer) active.delete(target);
       const body = entry.fn;
-      if ((supplied?.length ?? 0) > args.length) fail(node, 'Unexpected argument of ' + name);
+      if (rest < 0 && (supplied?.length ?? 0) > args.length) fail(node, 'Unexpected argument of ' + name);
       if (!isStatement && !created && isVoid(target)) fail(node, 'A void method has no value');
       own.add(callee);
       const formals = body.params.slice(Number(!!receiver));
       const paths = new Map([['this', receiver?.object?.path]]);
       const calls = [callee, ...(supplied ?? [])].some(hasMethodCall);
       const values = new Map<string, Typed>();
-      const actuals = args.map(({ arg, omitted }, i) => {
+      const fixedArgs = rest < 0 ? args : args.slice(0, rest);
+      const actuals = fixedArgs.map(({ arg, omitted }, i): Expr => {
         const { name, sort: kind } = formals[i]!;
+        if (
+          isArray(kind) &&
+          ts.isFunctionDeclaration(target) &&
+          target.parameters.length === 1 &&
+          !target.parameters[0]!.initializer &&
+          arg &&
+          ts.isIdentifier(arg) &&
+          !omitted &&
+          /^readonly (?:bigint|boolean|string)\[\]$/.test(ts.getJSDocType(target.parameters[i]!)?.getText() ?? '') &&
+          declaration.parameters.some(
+            (p) =>
+              ts.isIdentifier(p.name) &&
+              checker.getSymbolAtLocation(arg)?.valueDeclaration === p &&
+              ts.getJSDocType(p)?.getText() === ts.getJSDocType(target.parameters[i]!)?.getText(),
+          ) &&
+          scope.get(lowering.irName(arg)) === kind
+        ) {
+          return { kind: 'var' as const, name: lowering.irName(arg), loc: location(arg) };
+        }
         const sort = kind as Sort;
         const type = annotated(target, target.parameters[i]!)?.declared;
         const known = type?.nil && arg && optional(lowering, arg, scope);
@@ -2873,6 +2918,17 @@ function lowerWith(
         values.set(name, { sort, expr });
         return expr;
       });
+      // Evaluate the tail after the fixed arguments and pass it as one fresh sequence.
+      if (rest >= 0) {
+        const kind = formals[rest]!.sort;
+        if (!isArray(kind) || !ts.isCallExpression(node)) return fail(node, 'Expected a rest array of scalars');
+        const tail = node.arguments.slice(rest);
+        if (tail.some(ts.isSpreadElement)) actuals.push(joined(lowering, node, scope, mode, kind, rest).expr);
+        else {
+          const elements = tail.map((a) => lowering.expected(a, scope, mode, elementSort(kind)));
+          actuals.push({ kind: 'elements', values: elements, sort: kind, loc: location(node) });
+        }
+      }
       // A callee that calls itself has this list, and the engine rejects it.
       const moved = (path?: string) => {
         if (isMade(path)) return path;
@@ -3321,6 +3377,66 @@ function lowerWith(
 
     function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined {
       const loc = location(node);
+      if (
+        ts.isExpressionStatement(node) &&
+        ts.isCallExpression(node.expression) &&
+        generated(node.expression) &&
+        marker(checker, node.expression) === 'lemma'
+      ) {
+        const call = node.expression;
+        const use = call.arguments[0];
+        if (
+          file !== source ||
+          call.questionDotToken ||
+          call.arguments.length !== 1 ||
+          !use ||
+          !ts.isCallExpression(use) ||
+          use.questionDotToken ||
+          !ts.isIdentifier(use.expression)
+        )
+          return fail(node, 'A method requires the name of a lemma declared in its file');
+        const name = use.expression.text;
+        const binding = checker.getSymbolAtLocation(use.expression)?.valueDeclaration;
+        // The TypeScript class projection omits ordinary top-level functions.
+        const original = sources.generated?.get(resolve(file.fileName))?.source;
+        const target =
+          binding ?? original?.statements.find((s) => ts.isFunctionDeclaration(s) && s.name?.text === name);
+        if (
+          !target ||
+          !ts.isFunctionDeclaration(target) ||
+          !ts.isSourceFile(target.parent) ||
+          !target.body ||
+          !ts.getJSDocTags(target).some((t) => t.tagName.text === 'lemma')
+        )
+          return fail(node, 'A method requires the name of a lemma declared in its file');
+        const params: Param['sort'][] = [];
+        const args = use.arguments.map((arg): Expr => {
+          if (ts.isArrayLiteralExpression(arg)) fail(arg, 'Pass a readonly array parameter to the lemma');
+          if (ts.isIdentifier(arg)) {
+            const key = lowering.irName(arg);
+            const sort = scope.get(key);
+            if (isArray(sort)) {
+              if (
+                !declaration.parameters.some(
+                  (p) =>
+                    checker.getSymbolAtLocation(arg)?.valueDeclaration === p &&
+                    /^readonly (?:bigint|string|boolean)\[\]$/.test(ts.getJSDocType(p)?.getText() ?? ''),
+                )
+              )
+                fail(arg, 'Pass a readonly array parameter to the lemma');
+              params.push(sort);
+              return { kind: 'var', name: key, loc: location(arg) };
+            }
+          }
+          const value = lowering.expression(arg, scope, { inContract: true });
+          if (!['number', 'float64', 'bigint', 'boolean', 'string'].includes(value.sort))
+            fail(arg, 'Pass a scalar or a readonly array parameter to the lemma');
+          params.push(value.sort);
+          return value.expr;
+        });
+        contractHelpers.push({ name, params, lemma: true, loc });
+        return [{ kind: 'lemma', loc, expr: { kind: 'call', name, args, loc } }];
+      }
       if (ts.isIterationStatement(node, false)) {
         const first = ts.isBlock(node.statement) ? node.statement.statements[0] : undefined;
         const annotation = first && ts.isExpressionStatement(first) ? first.expression : undefined;
@@ -3818,7 +3934,7 @@ function lowerWith(
     ),
     texts: [...texts, ...[...elementTypes].map((type) => `/** @type {${type}} */`)],
     functions: bodies.map(({ fn }) => fn),
-    trustedHelpers,
+    contractHelpers,
     callees: [...bodies.map(({ method }) => method), ...expandedGetters],
     returnsVoid: ts.isConstructorDeclaration(root) || isVoid(root),
     accesses,
