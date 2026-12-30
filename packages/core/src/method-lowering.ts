@@ -97,7 +97,7 @@ import {
   stable,
 } from './methods.js';
 import { setsField, structural } from './class-fields.js';
-import { constant, type Constants } from './module-scope.js';
+import { constant, importsOne, type Constants } from './module-scope.js';
 import { moduleWrites, wrapper } from './module-writes.js';
 import { recordResult } from './record-results.js';
 import { jsdocFields, maybeOf, members } from './records.js';
@@ -2594,7 +2594,7 @@ function lowerWith(
     /** Whether the callee is a function of the file or of a module that it imports. */
     function isHelper({ expression: callee }: ts.CallExpression): boolean {
       const binding = ts.isIdentifier(callee) && checker.getSymbolAtLocation(callee)?.declarations?.[0];
-      return !!binding && !builtIn(binding) && (ts.isFunctionDeclaration(binding) || ts.isImportSpecifier(binding));
+      return !!binding && !builtIn(binding) && (ts.isFunctionDeclaration(binding) || importsOne(binding));
     }
 
     /** The object of a module constant with `@scratch` or `@fixed`. */
@@ -2666,10 +2666,7 @@ function lowerWith(
       if (given) return methods.freshDefault(node, ts.findAncestor(node, ts.isFunctionLike)!);
       if (callee.getText() === 'this.constructor') return self.object!.type;
       const binding = ts.isIdentifier(callee) && checker.getSymbolAtLocation(callee)?.declarations?.[0];
-      if (
-        binding &&
-        (ts.isImportSpecifier(binding) || (ts.isClassDeclaration(binding) && ts.isSourceFile(binding.parent)))
-      )
+      if (binding && (importsOne(binding) || (ts.isClassDeclaration(binding) && ts.isSourceFile(binding.parent))))
         return { file, name: callee.getText() };
     }
 
@@ -3005,8 +3002,7 @@ function lowerWith(
       if (ts.isIdentifier(node) && objects.get(lowering.irName(node))?.missing) fail(node, unreadableResult);
       const count = counterValue(node);
       if (count !== undefined) return integer(count, loc);
-      const imported =
-        ts.isIdentifier(node) && checker.getSymbolAtLocation(node)?.declarations?.some(ts.isImportSpecifier);
+      const imported = ts.isIdentifier(node) && checker.getSymbolAtLocation(node)?.declarations?.some(importsOne);
       const text = imported ? methods.numericImport(node) : undefined;
       if (text) {
         // The initializer is lowered as it is, so that it has the terms of a contract that repeats it.

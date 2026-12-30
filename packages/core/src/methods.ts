@@ -604,10 +604,11 @@ function importedName(file: ts.SourceFile, name: string) {
   for (const node of file.statements) {
     if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
     const bindings = node.importClause?.namedBindings;
-    if (!bindings || !ts.isNamedImports(bindings)) continue;
-    const binding = bindings.elements.find((item) => item.name.text === name);
-    const path = binding && importedScript(file.fileName, node.moduleSpecifier.text);
-    if (path) return { path, name: (binding.propertyName ?? binding.name).text };
+    const binding =
+      bindings && ts.isNamedImports(bindings) ? bindings.elements.find((item) => item.name.text === name) : undefined;
+    const isDefault = node.importClause?.name?.text === name;
+    const path = (binding || isDefault) && importedScript(file.fileName, node.moduleSpecifier.text);
+    if (path) return { path, name: binding ? (binding.propertyName ?? binding.name).text : 'default' };
   }
 }
 
@@ -906,6 +907,10 @@ export class Methods {
         if (s.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === name))
           return this.moduleNumber(source, name, inner, new Set());
       }
+      if (ts.isExportAssignment(s) && !s.isExportEquals && name === 'default')
+        return ts.isIdentifier(s.expression)
+          ? this.moduleNumber(source, s.expression.text, inner, new Set())
+          : numericExpression(s.expression);
       if (!ts.isExportDeclaration(s) || !s.exportClause || !ts.isNamedExports(s.exportClause)) continue;
       const item = s.exportClause.elements.find((e) => e.name.text === name);
       if (!item) continue;

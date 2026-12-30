@@ -21,7 +21,7 @@ import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } fro
 import { fieldChanges } from './field-types.js';
 import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
-import { boundArrow, unstableArrow, type CheckedFunction } from './module-scope.js';
+import { boundArrow, importsOne, unstableArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { bindingOf, bindingsFrom, bindingsOf, namesOf } from './scopes.js';
 import { stableModuleVar } from './var-scope.js';
@@ -293,7 +293,7 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
 const callsExec = new Set(['test', 'match', 'matchAll', 'replace', 'replaceAll', 'search', 'split']);
 
 /** Functions that need the same object state and imported bodies as methods, including their callers. */
-function objectFunctions(source: ts.SourceFile, imported: (item: ts.ImportSpecifier) => string | undefined) {
+function objectFunctions(source: ts.SourceFile) {
   const selected = new Set<ts.FunctionDeclaration>();
   const callers = new Map<ts.FunctionDeclaration, ts.FunctionDeclaration[]>();
   const classes = new Set<string>();
@@ -302,6 +302,7 @@ function objectFunctions(source: ts.SourceFile, imported: (item: ts.ImportSpecif
   function remember(node: ts.ImportDeclaration | ts.JSDocImportTag) {
     if (!localImport(node)) return;
     const names = node.importClause?.namedBindings;
+    if (node.importClause?.name) classes.add(node.importClause.name.text);
     if (names && ts.isNamedImports(names)) for (const item of names.elements) classes.add(item.name.text);
   }
   for (const stmt of [...source.statements, source.endOfFileToken]) {
@@ -327,9 +328,7 @@ function objectFunctions(source: ts.SourceFile, imported: (item: ts.ImportSpecif
         if (
           target &&
           (ts.isClassDeclaration(target) ||
-            (ts.isImportSpecifier(target) &&
-              !imported(target) &&
-              localImport(target.parent.parent.parent as ts.ImportDeclaration)))
+            (importsOne(target) && localImport(ts.findAncestor(target, ts.isImportDeclaration)!)))
         )
           selected.add(fn);
       }
@@ -631,7 +630,7 @@ function project(
     const name = item.propertyName ? original + ' as ' + item.name.text : original;
     return 'import { ' + name + ' } from ' + JSON.stringify(specifier) + ';\n';
   }
-  const objects = classesOnly ? undefined : objectFunctions(source, contractImport);
+  const objects = classesOnly ? undefined : objectFunctions(source);
   // The members of a class with an invariant about an array, by their place.
   const sequenceMembers = new Set<string>();
   for (const statement of source.statements) {

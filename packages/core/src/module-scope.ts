@@ -887,6 +887,10 @@ export function moduleSpecifier(node: ts.Node) {
   return module && ts.isStringLiteral(module) ? module : undefined;
 }
 
+/** Whether a declaration is a named or default import, whose name means one export of a module. */
+export const importsOne = (node: ts.Node): node is ts.ImportSpecifier | ts.ImportClause =>
+  ts.isImportSpecifier(node) || ts.isImportClause(node);
+
 /** Whether an import or re-export names only types, so that it loads nothing. `verbatim` is `verbatimModuleSyntax`. */
 export function loadsNothing(node: ts.Node, verbatim: boolean) {
   const all = (names: ts.NodeArray<ts.ImportSpecifier | ts.ExportSpecifier>) =>
