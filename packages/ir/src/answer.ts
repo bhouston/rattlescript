@@ -290,7 +290,7 @@ export interface Problem {
   /** Accumulator symbols of reduce calls without an invariant. */
   folds: Map<string, { name: string; known?: Bool }>;
   /** Terms that are hard for the solver and that few proofs need, each with a free constant to replace it. */
-  relaxed: [Bool | FP, Bool | FP][];
+  relaxed: ([Bool, Bool] | [FP, FP] | [Arith, Arith])[];
   relaxFacts: Bool[];
   /** Quotients of integers, each with its exact value where that needs no rounding and a free constant elsewhere. */
   ratios: [FP, FP][];

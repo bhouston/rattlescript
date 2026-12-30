@@ -101,6 +101,8 @@ body:     if (x < low) return low
 
 For indexed writes and appends to a scalar array parameter, `indexedStore` routes the function and callers through the object heap. A returned array reference retains its identity. `writeArray` checks the length limit for an append and checks that an index computed from the length before evaluating the right side still equals the length.
 
+A conditional `for` update lowers to an `if` in the loop tail, including on `continue` paths. For opposite strict comparisons of the same integer locals, `directional` proposes a distance to the limit, bounds on the index and a relation to a counter. The engine checks termination and drops any guess it cannot prove.
+
 For a local `const out = Array(n)` followed by a filling `for` loop, `mutableLocal` checks the capacity and starts with an empty initialized prefix. Until the end of the loop only indexed uses are allowed. Indexed stores can extend that prefix by one, and reads must stay within it. `forLoop` checks that its final length equals the saved capacity.
 
 For destructuring assignment into scalar locals declared without an initializer, `literalStores` matches the pattern against a literal for both type inference and lowering. `assign` saves every value in an IR constant before checking each target and preserves possible interruptions at array iterator steps.
@@ -118,6 +120,8 @@ For an array local declared without an initializer, `undefinedLocal` uses `missi
 For a string-or-array result, `returned` checks each return arm against its type. The engine evaluates every operation of the array expression before converting it to a tagged value of sort `unknown`. It retains the array tag and leaves identity unconstrained. A contract can distinguish the two cases and compare the string, but cannot inspect the array contents.
 
 **Function defaults.** `closed` admits the non-coercing `Number` predicates when checking a parameter initializer. `defaultOf` substitutes the earlier arguments in the caller. `repeatableArgument` permits only deterministic numeric calls with repeatable operands and no spread or quotient rewrite. A user call still needs a local binding.
+
+A constructor call packs its trailing scalar arguments into a sequence. When the constructor stores a `readonly number[]` rest parameter in a field of the same type, `method-lowering.ts` allocates a fresh array and records the length of that sequence. The stored elements remain unknown. Storing the array more than once is unsupported.
 
 For a rest parameter of records, `lower-calls.ts` forms the same columns as an array parameter, including an identity column. Only literal data fields can be regrouped this way. A single named spread copies all columns and carries the argument-count exception on the first one.
 
@@ -148,6 +152,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 **Defaults in object patterns.** `tableProblem` checks mutation and escape of the whole table before `defaultsPattern` selects fields from `options ?? DEFAULTS`. A nested literal or imported array can coexist with scalar fields. `tableIn` refuses to read its contents because an alias can mutate them independently.
 
 **Dictionary writes.** For a mutable `Record<string, T>`, `object-writes.ts` uses two heap fields keyed by object identity and string. One stores the value. The other records a write so a read cannot assume that an arbitrary key was present on entry. The key is evaluated once and checked against `__proto__`.
+
+**Host features.** `intlProbe` in `frontend.ts` gives a guarded availability check such as `typeof Intl !== "undefined" && !!Intl.RelativeTimeFormat` an unknown boolean result. It checks that both identifiers name the platform namespace. For `Date.UTC`, `Execution.external` supplies a whole time value or NaN and applies the bounds in the ES contract pack. As with the clock, different calls can give unrelated results.
 
 **Evaluation order.** For arithmetic returns, `lower-updates.ts` emits a leading prefix or compound update before the expression that reads the new value. For a conditional update it saves the comparison in a temporary and branches on it. The lowering also recognizes a function parameter by its declaration for a `typeof` guard, and preserves the time value of a copied Date through unary plus.
 
@@ -191,7 +197,7 @@ For a safe integer and a literal radix of 2 or 16, `radixText` uses integer divi
 
 For a global replacement with a delimited capture, `capturePattern` checks that neither delimiter can appear in the captured run. `replaceCapture` returns the input when there is no match. A match covering the input uniquely determines the capture and the result. Other matches produce an abstract result, independent of the model for callbacks that preserve the whole match.
 
-For an explicit `String(x)` of a binary64 value the engine selects exact decimal digits for safe integers and a nonempty function of the input otherwise. For `parseInt` in radix ten, `Execution.external` relates the result to up to eight safe decimal digit strings from the function, guarded by equality to the argument.
+For an explicit `String(x)` of a binary64 value the engine selects exact decimal digits for safe integers and a nonempty function of the input otherwise. When `endsWith` tests a single decimal digit at the end of an integer string, `stringOperation` compares it to the magnitude modulo ten. For `parseInt` in radix ten or sixteen, `Execution.external` relates the result to up to eight digit strings per radix from the function. The digits must represent a safe integer, and both the text and the radix must match.
 
 For `startsWith` and `endsWith`, the engine can use the count of a repeated literal at the corresponding end of a concatenation. Enough copies prove the test immediately. With fewer copies, the solver checks the whole concatenation because the next piece may complete the prefix or suffix.
 
@@ -221,6 +227,10 @@ The solver does not connect a suffix with the slice of the same length. For a st
 
 Only then does the main query get all its steps, in a solver that has seen none of these forms. Like the rest of the encoding, the rules in `restate.ts` are trusted. Its tests compare each rule with the values that Z3 calculates for the original formula. `--require-certificates` does not use them.
 
+A strict comparison of `Math.floor(x)` above `x` is false even for NaN. When a path bounds a nonnegative input by a promoted safe integer, the engine can prove that its floor is a safe integer between zero and that bound. The easier query replaces the conversion, its safety check and the comparison by free constants and keeps this implication. The exact query remains available for other cases. For a normalized input multiplied by a literal integer, the floor also has its exact value at up to eight literal factors from equality tests.
+
+For a sum returned on a path that requires an input to be zero, `specializeZero` tries both signs of zero. Multiplication by zero keeps the sign of the product and produces NaN for a nonfinite factor. Adding that product to another zero gives a negative zero only when both are negative. For a calculated argument to a trigonometric function, `finiteOnUnit` checks interval corners through each rounded operation. It supplies a finiteness implication guarded by the unit bounds on the inputs. The function’s range still comes from its contract.
+
 For an integer bound `k` with `|k| < 2^52`, `roundedComparison` in `float64.ts` compares the input of `Math.round` directly to an exact half-integer. For example, `Math.round(x) < 60` becomes `x < 59.5`. Ties go toward positive infinity, and either comparison is false for `NaN`. Other bounds keep the full floating-point operation.
 
 A separate proof attempt uses a fresh function of the operand positions for each binary64 operation with round-to-nearest ties-to-even. Equal operands in the same order give the same result, with distinct positions for positive and negative zero. The actual calculation is one possible interpretation, so only an unsatisfiable query proves the goal. This attempt never supplies a witness. For queries containing only floats, bits and conditions, the engine tries this before translating the whole circuit. A square root circuit can exhaust the solver. For other calculations it comes last because creating new terms can change the search order of earlier queries.
@@ -229,13 +239,15 @@ A test of a calculated float64 for zero is first tried on its operands (`zeroTes
 
 A comparison in the body of a loop can use the same integer approximation of a floating limit as the loop condition. The engine tries this form early for a counter that can trigger a return inside the loop.
 
+A quotient of safe integers with a nonzero divisor rounds to an integer exactly when the remainder is zero. Otherwise the distance to any integer is at least the reciprocal of the divisor’s magnitude, greater than the binary64 rounding error. The engine uses this test when converting the quotient to an integer and keeps the sign of zero. For `~~` it truncates the quotient toward zero and wraps to a signed 32-bit integer. A zero divisor gives a nonfinite quotient, which `~~` maps to zero.
+
 The test of an integer remainder by a positive literal against zero does not go through the sign of the remainder. Z3 then sees that a multiple of 400 is a multiple of 4 without the bits of a converted float64.
 
 A goal of a function with a costly operation, such as a square root, is first tried with each predicate as an independent Boolean (`booleanContradiction` in [float64.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/float64.ts)). This does not expand the operations, so it can only establish a proof. It keeps comparisons of integers with literals and, in a goal with a quotient of two integers, whether integers are equal. Such a quotient is 0 there if the dividend is, 1 if the two are equal and not 0, and unknown otherwise. If this attempt fails, the engine looks for a counterexample with each integer argument set to 1, where such a quotient needs no rounding.
 
 For a product or quotient of two simple inputs, `productOrQuotientImplies` gives sufficient conditions for a bound. If both factors lie in the closed interval from zero to one, the rounded product cannot exceed one, since multiplication is monotone there and one is exactly representable. Nonnegative operands suffice for multiplication unless one is zero and the other infinite. A nonnegative numerator and a finite positive divisor suffice for division. When dividing by a promoted integer, the relaxed query can also use the fact that either signed zero divided by a nonzero number is zero. A direct promotion uses the original integer only within its exact range. Other conversions test the binary64 divisor itself. Underflow prevents the reverse implication.
 
-For extrema and conditional values, `unitBounds` in `float64.ts` keeps a constant upper bound that applies when the result is not NaN. A minimum needs one bounded operand. A maximum or a choice needs a bound on every alternative. For a positive finite constant `d`, binary64 division is monotone and maps `0` and `d` exactly to `0` and `1`. The engine can therefore keep each bound of a normalized interval without expanding the division. It still checks for NaN and uses the rounded quotient for value comparisons.
+For extrema and conditional values, `unitBounds` in `float64.ts` keeps a constant upper bound that applies when the result is not NaN. A minimum needs one bounded operand. A maximum or a choice needs a bound on every alternative. For a positive finite constant `d`, binary64 division is monotone and maps `0` and `d` exactly to `0` and `1`. The engine can therefore keep each bound of a normalized interval without expanding the division. In particular the easier query uses `x <= d` to conclude `x / d <= 1` for a finite constant divisor of at least one. It still checks for NaN and uses the rounded quotient for value comparisons.
 
 A call can return its `number` argument unchanged on some paths, as `implies(low <= x && x <= high, result === x)` says. If the argument is a known integer, `sameInteger` in the engine keeps that integer for those paths, also through a sum with another integer. `Problem.rounded` lists what the bits of the float64 say on the other paths. A query about such a value is first tried on integers alone: each entry of `rounded` becomes a free constant, and every other fact about a float64 is left out. This can only establish a proof.
 
@@ -258,6 +270,8 @@ For `vsc build`, `analyze` continues only if there are no diagnostics:
 - With `--checked-exports`, `guardExports` in [guards.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/guards.ts) adds runtime checks on exported functions. It prints them from the lowered contract, so they have the meaning that was proved. It also takes `.ts` and `.js` modules, which `emitSources` compiles from the text that the user wrote. Its JavaScript transform removes a module-local lemma only when no identifier outside its proof names it or refers to `eval`. This keeps exports and possible runtime references intact.
 
 ## Methods and classes
+
+**Class members.** `methods.ts` checks whether a declaration or a write can replace a method. A literal `Symbol.for` key cannot equal a string name, and a computed assignment on a constant bound to a fresh object literal cannot replace a static method. Before using an undeclared field as a number, the checker rejects stores that read a property from an explicitly `any` or `unknown` parameter or variable.
 
 **Methods.** `project` in `isolated.ts` gives each method to `lowerMethod` in [method-lowering.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/method-lowering.ts). That passes it to the same `lowerBody` as a function and lowers only the forms that use objects itself: `this`, fields, references and method calls. [heap.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/heap.ts) holds the fields in the engine. If anything in the method is unsupported, the method gets a diagnostic and no proof.
 
@@ -299,7 +313,9 @@ For what this means to a user, see [what you still have to trust](../verificatio
 
 `constants` in `isolated.ts` inspects the original file for references to private regular expressions. It copies a stateless literal only when every use calls its `test` method directly. A constant alias for `Array.isArray` keeps its initializer so the checker can resolve the platform binding. `namedWrites` keeps assignments to shadowing locals in `bindings` for field type checks. Only assignments that could affect the outer declaration enter `moduleBindings` for function stability checks. A numeric literal bound with `var` must pass the same module stability checks as a function expression. The reserved-name scan distinguishes regex anchors in parsed loop invariants from dollar signs in identifiers.
 
-For a lemma used only in comments, the isolated projection keeps a named import from a relative JavaScript file if `MethodSources.lemmaExports` finds its declaration. The import connects the projected files for checking. The imported proof must succeed, and each use must meet the lemma's preconditions.
+For a direct call of a function with `@ensures` or `@trusted`, or a lemma used only in comments, the isolated projection keeps a named import from a relative JavaScript file if `MethodSources.contractExports` finds its declaration. The import connects the projected files for checking. The function checker verifies the imported body unless its contract is trusted. Each caller must establish the preconditions. Calls that need class state still go through the method checker.
+
+For a direct throw of an imported error, `Methods.importedError` checks the original module for a stable, empty subclass of the global `Error`. The projection keeps that class under its imported name. The ordinary throw checker still checks the message and constructor.
 
 For an isolated function with a string parameter, the default numeric policy uses integer lengths and positions alongside floating-point numbers. An explicit numeric mode still takes precedence. A required record field read with `?.` follows the same path as a direct read. Nullable records keep their conditional access. Inline readonly scalar results declared with JSDoc use the same fresh object checks as other scalar records.
 
