@@ -180,7 +180,7 @@ export class Quota {
 
 Two calls can both pass the test before one of them adds its amount. Write `this.used += amount` before the `await`, or repeat the test after it.
 
-A method without `await` that returns no promise and no result of a call has run to its end when the call returns. No other code runs in between, so its contract describes the object at that moment, as for a method that is not `async`:
+A method without `await` that returns no promise and no result of a call has run to its end when the call returns. No other code runs in between. Its postcondition describes the state when the call returns its promise, not the state when a caller that awaits the promise goes on:
 
 ```ts
 interface Item {
@@ -206,7 +206,7 @@ export class Store {
 }
 ```
 
-After `await store.add(item)`, other code can have changed `store.count` again. A checked method that waits for such a call forgets the fields like at any other `await`.
+After `await store.add(item)`, other code can have changed `store.count` again, so `this.count >= old(this.count)` need not hold there. A checked method that waits for such a call forgets the fields like at any other `await`.
 
 **Limits.** Those on postconditions, parameters, snapshots and elements of arrays are for a method that waits.
 

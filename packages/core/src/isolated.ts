@@ -16,7 +16,7 @@ import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
 import { tableOf, tableProblem } from './constant-tables.js';
 import { viewClause } from './lower-views.js';
-import { Methods, reserved, stable, isStaticMember, type Overridable } from './methods.js';
+import { Methods, reserved, reservedNames, stable, isStaticMember, type Overridable } from './methods.js';
 import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } from './module-writes.js';
 import { fieldChanges } from './field-types.js';
 import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractTag } from './contract-expression.js';
@@ -24,11 +24,9 @@ import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
 import { boundArrow, unstableArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { bindingOf, bindingsFrom, bindingsOf, namesOf } from './scopes.js';
-import { stableModuleVar } from './var-scope.js';
+import { varProblem } from './var-scope.js';
 import { topLevel } from './untrusted.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
-
-const reservedNames = 'Names and comments in an isolated function cannot contain $ or an escape';
 
 /** Text of the projection, and where it comes from. */
 type Piece = {
@@ -165,13 +163,14 @@ function constantExpression(node: ts.Expression, earlier: Set<ts.VariableDeclara
   if (
     !ts.isPropertyAccessExpression(fn) ||
     !ts.isIdentifier(fn.expression) ||
-    fn.expression.text !== 'Math' ||
+    !['Math', 'Number'].includes(fn.expression.text) ||
     bindingsOf(fn.expression).length
   )
     return false;
+  // The ordinary checker knows for which functions JavaScript fixes the result, and reports a use of the others.
   return ts.isCallExpression(node)
-    ? ['max', 'min'].includes(fn.name.text) && node.arguments.every(accepts)
-    : fn.name.text === 'PI';
+    ? fn.expression.text === 'Math' && !node.questionDotToken && node.arguments.every(accepts)
+    : /^([A-Z][A-Z\d_]*|NaN)$/.test(fn.name.text);
 }
 
 // The projection drops unannotated code. Inspect every reference here,
@@ -201,6 +200,14 @@ function privateTest(d: ts.VariableDeclaration, stmt: ts.VariableStatement) {
       );
     })
   );
+}
+
+/** Why a `var` of the module is no constant. */
+function changedVar(d: ts.VariableDeclaration): string | undefined {
+  const name = d.name.getText();
+  if (moduleWrites(d.getSourceFile()).globals.has(name))
+    return `The file assigns to ${name} as a property of the global object, so the top-level var ${name} is no constant`;
+  return varProblem(d);
 }
 
 // Copy numeric initializers, including the numbers of imported consts. The copies stand
@@ -242,12 +249,15 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
   const earlier = new Set<ts.VariableDeclaration>();
   for (const stmt of fn.getSourceFile().statements) {
     if (!ts.isVariableStatement(stmt)) continue;
-    for (const d of stmt.declarationList.declarations) {
-      if (
-        !(stmt.declarationList.flags & ts.NodeFlags.Const) &&
-        !(d.initializer && ts.isNumericLiteral(d.initializer) && stableModuleVar(d))
-      )
+    const { flags, declarations } = stmt.declarationList;
+    if (flags & ts.NodeFlags.BlockScoped && !(flags & ts.NodeFlags.Const)) continue;
+    for (const d of declarations) {
+      const changed = !(flags & ts.NodeFlags.BlockScoped) && changedVar(d);
+      if (changed) {
+        if (names.has(d.name.getText()) && d.initializer && constantExpression(d.initializer, earlier))
+          throw new Error(changed);
         continue;
+      }
       if (names.has(d.name.getText()) && privateTest(d, stmt)) {
         parts.push({ origin: d.getStart(), text: copied(d) + 'export {};\n' });
         continue;
@@ -271,7 +281,10 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
     const stmt = d.parent.parent as ts.VariableStatement;
     const value = d.initializer!;
     const closed = closedNumericExpression(value);
-    if (!closed && !bigintConstant(d) && (ts.getJSDocType(d) || ts.getJSDocSatisfiesTag(d))) continue;
+    // Copying drops a type. Only a plain number says nothing that has to be checked.
+    const type = ts.getJSDocType(d);
+    const typed = (type && type.kind !== ts.SyntaxKind.NumberKeyword) || ts.getJSDocSatisfiesTag(d);
+    if (!closed && !bigintConstant(d) && typed) continue;
     const claim = closed ? constantClaim(d, value.getText()) : lostStatementType(stmt);
     if (claim) throw new Error(claim);
     function collect(node: ts.Node) {
@@ -283,6 +296,15 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
   }
   parts.reverse();
   for (const [name, [id, at]] of names) {
+    if (
+      id === at &&
+      ts.isNewExpression(id.parent) &&
+      ts.isThrowStatement(id.parent.parent) &&
+      methods.importedError(id)
+    ) {
+      parts.push({ origin: at.getStart(), text: 'class ' + name + ' extends Error {}\n' });
+      continue;
+    }
     const value = methods.numericImport(id, at);
     if (value !== undefined) parts.push({ origin: at.getStart(), text: 'const ' + name + ' = ' + value + ';\n' });
   }
@@ -293,7 +315,7 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
 const callsExec = new Set(['test', 'match', 'matchAll', 'replace', 'replaceAll', 'search', 'split']);
 
 /** Functions that need the same object state and imported bodies as methods, including their callers. */
-function objectFunctions(source: ts.SourceFile) {
+function objectFunctions(source: ts.SourceFile, imported: (item: ts.ImportSpecifier) => string | undefined) {
   const selected = new Set<ts.FunctionDeclaration>();
   const callers = new Map<ts.FunctionDeclaration, ts.FunctionDeclaration[]>();
   const classes = new Set<string>();
@@ -322,12 +344,17 @@ function objectFunctions(source: ts.SourceFile) {
     function visit(node: ts.Node) {
       if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && ts.isIdentifier(node.expression)) {
         const target = bindingOf(node.expression)?.parent;
+        // A throw needs only the inherited constructor, checked by inheritedError.
+        const thrown = ts.isNewExpression(node) && ts.isThrowStatement(node.parent);
         if (target && ts.isFunctionDeclaration(target) && target.parent === source)
           callers.set(target, [...(callers.get(target) ?? []), fn]);
         if (
           target &&
+          !(thrown && ts.isImportSpecifier(target)) &&
           (ts.isClassDeclaration(target) ||
-            (ts.isImportSpecifier(target) && localImport(target.parent.parent.parent as ts.ImportDeclaration)))
+            (ts.isImportSpecifier(target) &&
+              !imported(target) &&
+              localImport(target.parent.parent.parent as ts.ImportDeclaration)))
         )
           selected.add(fn);
       }
@@ -560,7 +587,7 @@ function project(
     const text = source.text.slice(origin, body.getStart());
     const rest = '{ throw 0; }' + source.text.slice(body.end, statement.end) + '\n';
     const [read] = ts.createSourceFile(source.fileName, text + rest, ts.ScriptTarget.ES2022, true).statements;
-    if (reserved(read!)) throw new Error(reservedNames);
+    if (reserved(read!)) throw new Error(`${reservedNames} in an isolated function`);
     checkNumericBindings(source.fileName, text, [source, ...methods.sources()], packTypes);
     return [
       { origin, text },
@@ -578,9 +605,18 @@ function project(
     standardCalls(statement, moduleWrites(source).properties);
     const lost = lostType(fn);
     if (lost) fail(lost.node, lost.message);
-    if (reserved(statement)) throw new Error(reservedNames);
+    if (reserved(statement)) throw new Error(`${reservedNames} in an isolated function`);
     const origin = statement.getFullStart();
     const bindings = constants(statement, fn, methods);
+    function visit(node: ts.Node) {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+        const target = bindingOf(node.expression)?.parent;
+        const text = target && ts.isImportSpecifier(target) && contractImport(target);
+        if (text) bindings.push({ origin: node.getStart(), text, shared: true });
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(fn);
     checkNumericBindings(source.fileName, statement.getFullText(), [source, ...methods.sources()], packTypes);
     return [...bindings, { origin, text: statement.getFullText() + '\n' }];
   }
@@ -603,7 +639,24 @@ function project(
     return tags;
   }
   const functions: { statement: ts.Statement; pieces: Piece[] }[] = [];
-  const objects = classesOnly ? undefined : objectFunctions(source);
+  // Keep a call in the function checker when both files can expose its contract.
+  // Resolve only imports that a call uses. A file may have many other dependencies.
+  const exportsByModule = new Map<string, Set<string>>();
+  function contractImport(item: ts.ImportSpecifier) {
+    const stmt = item.parent.parent.parent;
+    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier) || stmt.attributes) return;
+    const specifier = stmt.moduleSpecifier.text;
+    let exported = exportsByModule.get(specifier);
+    if (!exported) {
+      exported = methodSources.contractExports(source, specifier);
+      exportsByModule.set(specifier, exported);
+    }
+    const original = (item.propertyName ?? item.name).text;
+    if (!/^\w+$/.test(original) || !exported.has(original) || bindingOf(item.name) !== item.name) return;
+    const name = item.propertyName ? original + ' as ' + item.name.text : original;
+    return 'import { ' + name + ' } from ' + JSON.stringify(specifier) + ';\n';
+  }
+  const objects = classesOnly ? undefined : objectFunctions(source, contractImport);
   // The members of a class with an invariant about an array, by their place.
   const sequenceMembers = new Set<string>();
   for (const statement of source.statements) {
@@ -814,7 +867,7 @@ function project(
               ?.every((id) => id === name),
         );
         if (!candidates.length) continue;
-        const lemmas = methodSources.lemmaExports(source, stmt.moduleSpecifier.text);
+        const lemmas = methodSources.contractExports(source, stmt.moduleSpecifier.text, true);
         for (const { name, propertyName } of candidates) {
           const original = (propertyName ?? name).text;
           if (!/^\w+$/.test(original) || !lemmas.has(original)) continue;

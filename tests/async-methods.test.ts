@@ -811,6 +811,18 @@ test.each([
     '(items: Item[]): Promise<Item[]> { const item = items[0]; return [item]; }',
     'cannot use other arrays of objects',
   ],
+  [
+    'for await',
+    'this.count === 1',
+    '(): Promise<void> { this.count = 1; for await (const x of [1, 2]) { } }',
+    'for await is unsupported here',
+  ],
+  [
+    'a nested async function',
+    'this.count === 1',
+    '(): Promise<void> { this.count = 1; const g = async () => { await null; this.count = 2; }; g(); }',
+    'An async function inside a checked function is unsupported',
+  ],
 ])('an async method with %s keeps the limits of a wait', async (_, claim, code, message) => {
   const { verified, messages } = await store(`/** @ensures true */
   async g(): Promise<number> { await null; return this.count; }
@@ -826,4 +838,23 @@ test('the caller of an async method without await still forgets the fields', asy
   /** @ensures result === 1 */
   async f(): Promise<number> { await this.g(); return this.count; }`);
   expect({ verified, messages }).toEqual({ verified: ['Store.constructor', 'Store.g'], messages: [failed] });
+});
+
+test('a postcondition of an async method without await says nothing where it throws', async () => {
+  const text = (last: string) => `/** @requires Number.isFinite(n)
+   * @ensures this.count === n && n >= 0 */
+  async set(n: number): Promise<void> { if (n < 0) throw new Error('no'); this.count = n; }
+  /** @requires Number.isFinite(n)
+   * @ensures result === 1 || result === ${last} */
+  async f(n: number): Promise<number> { try { await this.set(n); return 1; } catch { return 2; } }`;
+  const both = ['Store.constructor', 'Store.set', 'Store.f'];
+  expect(await store(text('2'))).toMatchObject({ verified: both, messages: [] });
+  expect(await store(text('1'))).toMatchObject({ verified: both.slice(0, 2), messages: [failed] });
+});
+
+test('an async method without await cannot break the invariant before it throws', async () => {
+  const { verified, messages } = await store(`/** @ensures true */
+  async f(b: boolean): Promise<void> { this.count = -1; if (b) throw new Error('no'); this.count = 0; }`);
+  expect(verified).toEqual(['Store.constructor']);
+  expect(messages).toEqual(['The class invariant of Store can be broken where this throws']);
 });

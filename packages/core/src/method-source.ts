@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import ts from 'typescript';
-import { javascriptFile, methodFile } from './extensions.js';
+import { describedScript, javascriptFile, methodFile } from './extensions.js';
 import { methodContracts } from './jsdoc.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
 import type { ClassInputs } from './load-program.js';
@@ -189,11 +189,11 @@ export class MethodSources {
 
   // This lookup only decides whether to keep a named import in the projection.
   // The projected program must resolve the binding and verify its proof.
-  lemmaExports(file: ts.SourceFile, specifier: string) {
+  contractExports(file: ts.SourceFile, specifier: string, lemma = false) {
     const names = new Set<string>();
     if (!/^\.{1,2}\//.test(specifier)) return names;
-    const path = ts.resolveModuleName(specifier, file.fileName, this.options, this.host).resolvedModule
-      ?.resolvedFileName;
+    const { resolvedModule: found } = ts.resolveModuleName(specifier, file.fileName, this.options, this.host);
+    const path = describedScript(found, file.fileName, specifier) ?? found?.resolvedFileName;
     if (!path || !javascriptFile.test(path)) return names;
     for (const fn of this.load(path)?.statements ?? []) {
       if (
@@ -201,7 +201,9 @@ export class MethodSources {
         fn.name &&
         fn.body &&
         fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) &&
-        ts.getJSDocTags(fn).some((t) => t.tagName.text === 'lemma')
+        ts
+          .getJSDocTags(fn)
+          .some((t) => (lemma ? t.tagName.text === 'lemma' : ['ensures', 'trusted'].includes(t.tagName.text)))
       )
         names.add(fn.name.text);
     }
