@@ -1042,7 +1042,7 @@ const namedField = (p: ts.ObjectLiteralElementLike): [name: string, value: ts.Ex
 export const dataFields = (literal: ts.ObjectLiteralExpression) => literal.properties.map(namedField);
 
 /** The values in a new array with a fixed length, by index. */
-const pairValues = (literal: ts.ArrayLiteralExpression) =>
+export const pairValues = (literal: ts.ArrayLiteralExpression) =>
   literal.elements.map((value, i): [name: string, value: ts.Expression] =>
     ts.isSpreadElement(value) || ts.isOmittedExpression(value)
       ? fail(value, 'Write each element of an array with a fixed length, as in [a, b]')
