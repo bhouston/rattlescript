@@ -54,7 +54,7 @@ export function swap(xs, i, j) {
 }
 ```
 
-`Object.is` handles `NaN` and distinguishes negative zero from positive zero. Replacing the final `saved` with `xs[i]` copies the same value into both positions and fails the check.
+`Object.is` handles `NaN` and distinguishes negative zero from positive zero. Replacing the final `saved` with `xs[i]` copies the same value into both positions and fails the check. The body can also be the statement `[xs[i], xs[j]] = [xs[j], xs[i]];`, which reads both values before it writes the first one. Such a pattern has only elements or fields on the left, and as many values on the right.
 
 ## Spread into Math.max
 
@@ -306,9 +306,9 @@ export function flip(range: Range): Range {
 
 **Limits.**
 
-- Read the elements by a literal index. Other uses of such a parameter or result are rejected, such as `range[i]`, `[...range]`, `range.map(f)`, `for...of`, `===`, and a call that takes a `readonly number[]`.
+- A function that changes no element reads them by a literal index. Other uses of such a parameter or result are rejected, such as `range[i]`, `[...range]`, `range.map(f)`, `for...of`, `===`, and a call that takes a `readonly number[]`.
 - Rejected types: optional elements or a rest element, and elements that are objects, arrays or dates.
-- [A function that assigns to an element](../vts/records.md#change-a-record), as in `range[0] = 0`, writes only by a literal index. It cannot be async, and it cannot also take another array or an object with one, because both could be the same array. A function that changes an object has the same rules for such a parameter, and cannot read such an array in a field.
+- [A function that assigns to an element](../vts/records.md#change-a-record), as in `range[0] = 0`, can also read and write by a calculated index, as in `range[i] = 0`, if all elements have one type. It cannot be async, and it cannot also take another array or an object with one, because both could be the same array. A function that changes an object has the same rules for such a parameter, and cannot read such an array in a field.
 - Not supported: a pattern as a parameter, class methods, such an array as the whole result of a function checked with `--isolated`, functions with `@trusted` or of a package, and [runtime checks](../jsdoc.md#check-calls-at-run-time).
 
 ## Typed arrays
