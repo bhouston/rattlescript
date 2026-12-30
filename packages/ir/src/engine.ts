@@ -152,6 +152,7 @@ import { exactMatch, parseRegex, regexTerm } from './regex.js';
 import { casedTest, literalPattern, replacedLengths, type Cased } from './string-functions.js';
 import {
   constant as constantText,
+  decimal,
   exactReplacement,
   joinedText,
   matchLengths,
@@ -1335,6 +1336,7 @@ class Execution {
   private wholeTimes = false;
   private comparesDateCalls = false;
   private usesDates = false;
+  private readonly decimalLiterals = new Set<string>();
   private readonly utcLiterals = new Map<string, number>();
   /** A bounded set of integer thresholds for truncated setters and rounded interpolation. */
   private readonly comparisonBounds = new Set<number>([0]);
@@ -3182,6 +3184,19 @@ class Execution {
         if (!Number.isSafeInteger(e.value)) throw new Unsupported(loc, 'Expected a safe integer literal');
         return { sort: 'number', z: this.ctx.Int.val(e.value) };
       case 'convert': {
+        if (e.target === 'unknown' && this.isArrayExpr(e.operand)) {
+          // Evaluate the full expression (including all obligations). Only the
+          // tag and an unconstrained reference escape this conversion.
+          this.arrayValue(e.operand, env, path);
+          const value: UnknownTerm = {
+            sort: 'unknown',
+            tag: this.ctx.Int.val(tags.indexOf('object')),
+            views: {},
+            identity: this.ctx.Int.const('#array identity ' + this.fresh++),
+          };
+          this.queries.push({ assume: path.implies(classTest(value, 'isArray', 'Array')) });
+          return value;
+        }
         const source = this.anyExpr(e.operand, env, path);
         if (source.sort === 'unknown' || source.sort === 'nullable' || source.sort === 'generic' || isMixed(e.target))
           return this.retype(e, source, env, path);
@@ -3596,10 +3611,12 @@ class Execution {
           if (rounded) {
             const [counter, limit] = leftPart ? [a, b] : [b, a];
             const loop =
-              this.testing &&
+              (this.testing || (this.loops > 0 && !this.inClause && !this.quantifierDepth)) &&
               !leftPart !== !rightPart &&
               fp.constant(counter.z) === undefined &&
               !this.checked(limit.z);
+            // A return inside the loop can compare a counter with a floating bound too.
+            if (loop && !this.testing) this.eager = true;
             this.loopLimits.comparison(e.op, a, b, rounded, loop);
             const sufficient =
               fp.unitImplies(e.op, a, b) ??
@@ -4170,8 +4187,24 @@ class Execution {
                 : undefined;
           if (source?.sort === 'float64' && source.parsed) return this.parsedText(source.z);
         }
-        // The frontend fixes each argument to a string or a safe integer.
-        const args = e.args.map((x) => evaluate(x) as StringTerm | { sort: 'number'; z: Arith });
+        if (e.method === 'toUpperCase') {
+          const upper = upperDigits(e.args[0]!);
+          if (upper) return evaluate(upper);
+        }
+        const operands = e.args.map((x) => evaluate(x));
+        if (e.method === 'String') {
+          const x = operands[0]!;
+          if (x.sort === 'float64') {
+            const fallback = this.parsedText(x.z);
+            if (fp.constant(x.z) !== undefined) return fallback;
+            const exact = decimal(this.ctx, x.integer?.z ?? this.projected(x));
+            const z = this.ctx.If(this.isSafe(x), exact, fallback.z);
+            if (!this.quantifierDepth) this.queries.push({ assume: z.length().gt(0) });
+            return { sort: 'string', z };
+          }
+        }
+        // Remaining methods take only strings and integers.
+        const args = operands as (StringTerm | { sort: 'number'; z: Arith })[];
         if (e.method === 'test') {
           const test = this.ctx.InRe(args[0]!.z as Seq, regexTerm(this.ctx, parseRegex(e.regex!)));
           this.testCased(args[0]!.z as Seq, test, e.regex!);
@@ -4255,7 +4288,8 @@ class Execution {
           this.longest.set(text.id(), { z: text, most: digits ? maxDigits : Infinity });
           if (digits) lemma(path.implies(text.length().le(maxDigits)));
         }
-        if (e.method === 'encodeURIComponent') this.fresh++;
+        if (e.method === 'encodeURIComponent' || e.method === 'decodeURIComponent' || e.method === 'replaceCapture')
+          this.fresh++;
         const grows = /^(?:replace|pad|repeat|encodeURIComponent)/.test(e.method);
         return result.sort === 'string' && grows ? this.concat(result.z, path) : result;
       }
@@ -5054,6 +5088,22 @@ class Execution {
         assume: path.implies(fp.smallAngleBound(method, x.z, result.z)),
       });
     }
+    // ECMA-262 ParseInt allows approximation after 20 significant digits. Only use exact safe decimal literals.
+    if (spec.name === 'NumberConstructor.parseInt' && result.sort === 'float64' && call.args.length === 2) {
+      const text = env.get(spec.params[0]!.name);
+      const radix = env.get(spec.params[1]!.name);
+      if (text?.sort === 'string' && radix?.sort === 'float64')
+        for (const digits of this.decimalLiterals) {
+          const when = path
+            .and(radix.z.eq(this.ctx.Float.val(10, radix.z.sort)))
+            .and(text.z.eq(stringLiteral(this.ctx, digits)));
+          const value = this.ctx.Float.val(Number(digits), result.z.sort);
+          this.queries.push({
+            source: { kind: 'external', name: spec.name },
+            assume: when.implies(result.z.eq(value)),
+          });
+        }
+    }
     if (invalid) {
       const same = fp.classify('isNaN', result as fp.FloatTerm).eq(invalid);
       this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(same) });
@@ -5727,6 +5777,14 @@ class Execution {
     let remainder = false;
     dependencies(fn, (e) => {
       if (e.kind === 'date') this.usesDates = true;
+      if (
+        e.kind === 'literal' &&
+        typeof e.value === 'string' &&
+        this.decimalLiterals.size < 8 &&
+        /^\d{1,20}$/.test(e.value) &&
+        Number.isSafeInteger(Number(e.value))
+      )
+        this.decimalLiterals.add(e.value);
       if (e.kind === 'literal' && typeof e.value === 'string' && this.utcLiterals.size < 4) {
         const time = utcLiteral(e.value);
         if (time !== undefined) this.utcLiterals.set(e.value, time);
@@ -6040,6 +6098,25 @@ export function wordRequirements(functions: Fn[]) {
   return { calls, usesWords, widen };
 }
 
+// ASCII uppercasing distributes over concatenation and choices. Use uppercase digits directly,
+// keeping a padded radix conversion out of the Unicode case model.
+function upperDigits(e: Expr): Expr | undefined {
+  if (e.kind === 'string' && e.method === 'radixText')
+    return { ...e, args: [...e.args, { kind: 'literal', value: 1, loc: e.loc }] };
+  if (e.kind === 'literal' && typeof e.value === 'string' && !/[\x80-\uffff]/.test(e.value))
+    return { ...e, value: e.value.toUpperCase() };
+  if (e.kind === 'conditional') {
+    const yes = upperDigits(e.yes),
+      other = upperDigits(e.else);
+    if (yes && other) return { ...e, yes, else: other };
+  }
+  if (e.kind === 'binary' && e.op === '+') {
+    const left = upperDigits(e.left),
+      right = upperDigits(e.right);
+    if (left && right) return { ...e, left, right };
+  }
+}
+
 const calledIn = (body: Stmt[]) => dependencies({ requires: [], ensures: [], body });
 
 /** Whether a statement leaves an integer alone or adds a literal other than 0 to it, or subtracts one. */
@@ -6060,12 +6137,12 @@ function escaping(body: Stmt[]): Stmt[] {
   });
 }
 
-// An unmatched surrogate causes URIError. A flatMap with many large chunks can
+// An unmatched surrogate or malformed escape can cause URIError. A flatMap with many large chunks can
 // reach the safe integer limit of FlattenIntoArray, even after array length stops growing.
 const intrinsicCanThrow = (e: Expr): boolean =>
   // JavaScript engines may throw RangeError for a long argument list, even for a valid array.
   (e.kind === 'join' && !!e.spreadArgs) ||
-  (e.kind === 'string' && e.method === 'encodeURIComponent') ||
+  (e.kind === 'string' && (e.method === 'encodeURIComponent' || e.method === 'decodeURIComponent')) ||
   (e.kind === 'iterate' && e.method === 'flatMap' && e.body.kind === 'parts');
 
 // Projecting a float into integer arithmetic helps an upcoming conversion but can make

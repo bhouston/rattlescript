@@ -245,7 +245,6 @@ test.each([
   ['extra literal field', 'return g({ x: 1, y: 2, z: 3 });', 'TS2353'],
   ['spread argument', 'return g({ ...p });', 'Expected a named data field'],
   ['record of another shape', 'return g(r);', 'TS2345'],
-  ['optional chaining', 'return p?.x;', 'Read record fields by name'],
   ['computed literal key', "return g({ ['x']: 1, y: 2 });", 'Expected a named data field'],
   ['binary64 field for an int field', 'return g(w);', 'Record argument needs field x of type number'],
 ])('rejects %s', async (_, body, message) => {

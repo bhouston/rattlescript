@@ -49,7 +49,7 @@ The proofs assume normalized time. Some contracts also require finite intermedia
 
 The original inventory included 188 functions and methods. The branch moves the 31 fixed easing formulas from object literals into named functions, splits nested assignments into statements and uses three additional helpers for the configurable power curves. A separate [comparison script](https://github.com/bhouston/tween.js/blob/verifyscript-contracts/verifyscript-equivalence.mjs) matched 109,021 results against the original source, including signed zero, infinities and random inputs. This compares numeric behavior only. Moving functions changes their JavaScript names.
 
-The solver reached its limit on the range of `sinusoidalIn`. Class checks stopped at a default call to the clock ([#1489](https://github.com/bhouston/verifyscript/issues/1489)), a possible replacement of `Tween.end` by a timeline label assignment ([#1424](https://github.com/bhouston/verifyscript/issues/1424)) and suppressed TypeScript diagnostics in dependencies. The JSON report attributes class methods to a generated filename such as `TimeScaler.ts.js` ([#1505](https://github.com/bhouston/verifyscript/issues/1505)).
+The solver reached its limit on the range of `sinusoidalIn`. The proof of a [method default](https://github.com/bhouston/verifyscript/blob/main/tests/jsdoc-projections.test.ts) covers a helper that returns a fixed number. It gives no guarantee about a live clock. Other class checks encounter a possible replacement of `Tween.end` by a timeline label assignment ([#1424](https://github.com/bhouston/verifyscript/issues/1424)) and suppressed TypeScript diagnostics in dependencies.
 
 ## Run it yourself
 

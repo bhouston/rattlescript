@@ -65,14 +65,30 @@ export function written(node: ts.Expression): boolean {
 }
 
 /** Whether a node is a call of the built-in Array.isArray. */
-export const isArrayTest = (node: ts.Node, checker: ts.TypeChecker): node is ts.CallExpression =>
-  ts.isCallExpression(node) &&
-  ts.isPropertyAccessExpression(node.expression) &&
-  node.expression.name.text === 'isArray' &&
-  platformGlobal(node.expression.expression, checker) &&
-  node.expression.expression.text === 'Array' &&
-  !node.questionDotToken &&
-  !node.expression.questionDotToken;
+export function isArrayTest(node: ts.Node, checker: ts.TypeChecker): node is ts.CallExpression {
+  if (!ts.isCallExpression(node) || node.questionDotToken) return false;
+  let target = node.expression;
+  if (ts.isIdentifier(target)) {
+    const d = checker.getSymbolAtLocation(target)?.valueDeclaration;
+    if (
+      !d ||
+      !ts.isVariableDeclaration(d) ||
+      !(d.parent.flags & ts.NodeFlags.Const) ||
+      !ts.isSourceFile(d.parent.parent.parent) ||
+      !d.initializer ||
+      !ts.isPropertyAccessExpression(d.initializer)
+    )
+      return false;
+    target = d.initializer;
+  }
+  return (
+    ts.isPropertyAccessExpression(target) &&
+    target.name.text === 'isArray' &&
+    platformGlobal(target.expression, checker) &&
+    target.expression.text === 'Array' &&
+    !target.questionDotToken
+  );
+}
 
 /** Whether an expression is what a function returns, perhaps as an arm of a conditional. */
 function isReturned(node: ts.Expression, root: ts.Node): boolean {

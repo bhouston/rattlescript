@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { fillLoop } from './refused-features.js';
 import { invariantFirst } from './contract-expression.js';
 import { callbackArgument, noteCall } from './inner-functions.js';
 import {
@@ -29,7 +30,7 @@ import {
 import { unsupportedMethod } from './array-reads.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
-import { resolveSymbol } from './module-scope.js';
+import { resolveSymbol, valueSymbol } from './module-scope.js';
 import {
   convert,
   nothing,
@@ -1039,7 +1040,8 @@ export function arrayValue(
   const same =
     returning &&
     result.sort === target &&
-    isGeneric(sortParts(elementSort(target)).base) &&
+    (isGeneric(sortParts(elementSort(target)).base) ||
+      (result.expr.kind === 'array' && lowering.allocated.has(result.expr.name))) &&
     (result.expr.kind === 'slice' || result.expr.kind === 'array');
   if (lowering.nullable && !same)
     for (const at of new Set([original, node])) refuseAny(at, lowering.checker, result.sort);
@@ -1107,6 +1109,49 @@ export function noteArrays(lowering: Lowering, made: Stmt[]) {
 export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name: string, scope: Scope): Stmt[] {
   const { checker, fn, policy, mutable } = lowering;
   const init = d.initializer!;
+  const fill = fillLoop(init, checker);
+  if (fill) {
+    const sort = arraySort(d.type ?? ts.getJSDocType(d), checker, policy, 'local') ?? fn.arrayResult;
+    if (!sort) return fail(d, 'Declare the array element type, as in const out: number[] = Array(n)');
+    const symbol = checker.getSymbolAtLocation(d.name);
+    // Array length, iteration and aliases could expose the holes. Reads through
+    // an index use the usual bound on the initialized prefix.
+    const visit = (node: ts.Node) => {
+      if (
+        ts.isIdentifier(node) &&
+        valueSymbol(node, checker) === symbol &&
+        !(ts.isElementAccessExpression(node.parent) && node.parent.expression === node)
+      )
+        fail(node, 'Use only indexed reads and writes until the array is filled');
+      ts.forEachChild(node, visit);
+    };
+    visit(fill.loop);
+    const loc = location(init);
+    const capacity = lowering.freshCallbackBinding();
+    const value = lowering.expected(fill.capacity, scope, executable, 'number');
+    const size: Expr = { kind: 'var', name: capacity, loc };
+    const bound = (op: string, n: number): Expr => ({
+      kind: 'binary',
+      op,
+      left: size,
+      right: { kind: 'literal', value: n, loc },
+      loc,
+    });
+    scope.set(name, sort);
+    mutable.add(name);
+    lowering.allocated.add(name);
+    lowering.filling.set(fill.loop, { name, capacity });
+    return [
+      { kind: 'const', name: capacity, expr: value, loc },
+      {
+        kind: 'assert',
+        expr: { kind: 'binary', op: '&&', left: bound('>=', 0), right: bound('<=', 4294967295), loc },
+        refinement: 'uint32',
+        loc,
+      },
+      { kind: 'const', name, expr: { kind: 'fresh', loc, sort, values: [] }, loc },
+    ];
+  }
   const made = ts.isCallExpression(init) ? lowering.signatureOf(init.expression)?.fn : undefined;
   if (made?.arrayResult)
     fail(d, `A checked function can only read the array that ${made.name} returns. Build a new array with map or push`);

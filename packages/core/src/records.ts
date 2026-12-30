@@ -178,7 +178,7 @@ export function jsdocFields(type: ts.TypeNode | undefined, numeric: Sort): Field
       !ts.isIdentifier(prop.name) ||
       !prop.type ||
       prop.questionToken ||
-      prop.modifiers?.length ||
+      prop.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ReadonlyKeyword) ||
       prop.name.text === '__proto__' ||
       prop.name.text !== prop.name.getText() ||
       names.has(prop.name.text)

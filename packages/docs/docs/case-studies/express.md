@@ -43,7 +43,7 @@ For forwarded hosts with a comma, the output length cannot exceed the position o
 
 We scanned every production function and probed eleven unannotated declarations in isolation. Most of the original code lives in getters, handlers and prototype assignments. For example, `parseExtendedQueryString` depends on an external `qs.parse` binding. The check uses safe-integer arithmetic for string positions and binary64 for cookie lifetimes. Proxy trust, multi-value protocol parsing and the external freshness comparison remain outside the proofs. All 1,194 tests in `test/*.js` passed in a checkout outside a hidden directory.
 
-The stronger `val.startsWith(result)` claim for `forwardedHost` [reaches the solver limit](https://github.com/bhouston/verifyscript/issues/1494) when the implementation trims the end of the substring.
+For `forwardedHost`, the study checks length bounds. The [prefix property](https://github.com/bhouston/verifyscript/blob/main/tests/query-strings.test.ts) also follows when the input has a comma. Taking the substring before it and trimming only the end preserves a prefix, even when the first field is empty. Trimming the start would lose the leading space in `" host,proxy"`.
 
 ## Run it yourself
 

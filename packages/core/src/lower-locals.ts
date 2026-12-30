@@ -359,7 +359,21 @@ export function assign(
     const sort = scope.get(name) as ArraySort;
     const index = lowering.expected(left.argumentExpression, scope, executable, 'number');
     const value = lowering.expected(assignment.right, scope, executable, elementSort(sort));
-    return [{ loc, kind: 'assign', name, expr: { kind: 'store', loc, name, index, value, append: appends(left) } }];
+    return [
+      {
+        loc,
+        kind: 'assign',
+        name,
+        expr: {
+          kind: 'store',
+          loc,
+          name,
+          index,
+          value,
+          append: appends(left) || [...lowering.filling.values()].some((fill) => fill.name === name),
+        },
+      },
+    ];
   }
   if (!ts.isIdentifier(left))
     fail(

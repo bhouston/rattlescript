@@ -28,6 +28,9 @@ export type ModuleWrites = {
   changesPrototype?: boolean;
   /** Functions, classes and other bindings assigned or declared again. */
   bindings: Set<string>;
+  /** Assignments or redeclarations that can change a top-level declaration.
+   * Field analysis still needs every write, including those to locals. */
+  moduleBindings: Set<string>;
   /** Property names assigned, deleted or redefined. */
   properties: Set<string>;
   /** The part of `properties` that may reach an instance of a class from another file, with the objects that get it. */
@@ -658,6 +661,7 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
   if (cached) return cached;
   const writes: ModuleWrites = {
     bindings: new Set(),
+    moduleBindings: new Set(),
     properties: new Set(),
     foreign: new Map(),
     own: new Set(),
@@ -698,7 +702,7 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     if (!globalObject(object) || (value && value !== 'unseen' && value.getText() === key)) return;
     writes.globals.set(key, object);
     const replaces = (node: ts.Statement) => ts.isFunctionDeclaration(node) && node.name?.text === key;
-    if (!ts.isExternalModule(file) && file.statements.some(replaces)) writes.bindings.add(key);
+    if (!ts.isExternalModule(file) && file.statements.some(replaces)) writes.moduleBindings.add(key);
   }
   function unknownNames(object: ts.Expression, accessors: boolean, source?: ts.Expression) {
     if (accessors) writes.changesPrototype = true;
@@ -725,8 +729,14 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     const node = unwrap(givenNode);
     // A member of a local value still counts, as in `const Math = globalThis.Math; Math.max = f`.
     if (!ts.isIdentifier(node) || !isOwnVariable(node)) refuse(builtin(node));
-    if (ts.isIdentifier(node)) writes.bindings.add(node.text);
-    else if (isAccess(node)) {
+    if (ts.isIdentifier(node)) {
+      // A local variable can have the same spelling as a top-level function.
+      // Keep ambiguous writes and writes to the module binding itself.
+      writes.bindings.add(node.text);
+      const binding = bindingOf(node);
+      if (!binding || !ts.isVariableDeclaration(binding.parent) || !ts.findAncestor(binding, ts.isFunctionLike))
+        writes.moduleBindings.add(node.text);
+    } else if (isAccess(node)) {
       const record = (key: string) => {
         if (key === '__proto__') unknownNames(node.expression, true);
         else property(key, node.expression, value);
@@ -794,7 +804,7 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
         each(source, (key, value) => change(key, value ?? 'unseen', false, source));
   }
   function variable(name: ts.BindingName): void {
-    if (ts.isIdentifier(name)) writes.bindings.add(name.text);
+    if (ts.isIdentifier(name)) writes.moduleBindings.add(name.text);
     else for (const item of name.elements) if (ts.isBindingElement(item)) variable(item.name);
   }
   function visit(node: ts.Node): void {
@@ -841,7 +851,7 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     // Scripts allow a second declaration of a function, and a nested one can
     // be hoisted over it.
     if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name) {
-      if (declared.has(node.name.text)) writes.bindings.add(node.name.text);
+      if (declared.has(node.name.text)) writes.moduleBindings.add(node.name.text);
       declared.add(node.name.text);
     }
     if (
@@ -865,6 +875,7 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
   if (call) note(call.tag, ownCall(call.name));
   ownTypes(file, note);
   visit(file);
+  for (const name of writes.moduleBindings) writes.bindings.add(name);
   cache.set(file, writes);
   return writes;
 }

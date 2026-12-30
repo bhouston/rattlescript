@@ -2,9 +2,19 @@ import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type IntNum, t
 import { fromWhole } from './float64.js';
 import type { ArrayValue } from './arrays.js';
 import type { StringMethod } from './ir.js';
-import { countDelimiter, coversSet, exactMatch, parseMatch, parseRegex, regexTerm, without } from './regex.js';
+import {
+  capturePattern,
+  countDelimiter,
+  coversSet,
+  exactMatch,
+  parseMatch,
+  parseRegex,
+  regexTerm,
+  without,
+} from './regex.js';
 import {
   cased,
+  decodedComponent,
   encodedComponent,
   firstMatch,
   lastPart,
@@ -89,6 +99,11 @@ export function exactReplacement(method: StringMethod, args: Operand[], regex?: 
   return method === 'replace' || (!regex && !!pattern);
 }
 
+/** Signed decimal digits. SMT str.from_int returns an empty string for a negative argument. */
+export function decimal(ctx: Context, x: Arith): Seq {
+  return ctx.If(x.lt(0), ctx.String.val('-').concat(ctx.String.fromInt(x.neg())), ctx.String.fromInt(x));
+}
+
 const num = (z: Arith): Result => ({ sort: 'number', z });
 const str = (z: Seq): Result => ({ sort: 'string', z });
 
@@ -126,12 +141,28 @@ export function stringOperation(
   const text = (i: number) => (args[i] as StringTerm).z;
   const int = (i: number) => (args[i] as { z: Arith }).z;
   const optional = (i: number) => (args.length > i ? int(i) : undefined);
-  if (method === 'String') {
-    // Number::toString and BigInt::toString of an integer are exact decimal
-    // with a leading '-'. str.from_int is "" for negatives, and -0 is 0.
+  if (method === 'radixText') {
+    const radix = Number((int(1) as IntNum).value());
     const x = int(0);
-    return str(ctx.If(x.lt(0), ctx.String.val('-').concat(ctx.String.fromInt(x.neg())), ctx.String.fromInt(x)));
+    if (radix === 10) return str(decimal(ctx, x));
+    if (radix !== 2 && radix !== 16) throw new Error('Invalid radix');
+    const magnitude = ctx.If(x.lt(0), x.neg(), x);
+    const alphabet = args.length === 3 ? '0123456789ABCDEF' : '0123456789abcdef';
+    let text = ctx.String.val('');
+    let digits: Arith = ctx.Int.val(1);
+    // The first digit always prints. Higher digits are present up to the highest nonzero one.
+    for (let place = 1, width = 1; place <= Number.MAX_SAFE_INTEGER; place *= radix, width++) {
+      const digit = magnitude.div(place).mod(radix);
+      const unit = ctx.String.val(alphabet).at(digit);
+      text = place === 1 ? unit : ctx.If(magnitude.ge(place), unit.concat(text), text);
+      if (place > 1) digits = ctx.If(magnitude.ge(place), ctx.Int.val(width), digits);
+    }
+    const result = ctx.If(x.lt(0), ctx.String.val('-').concat(text), text);
+    lemma(result.length().eq(ctx.If(x.lt(0), digits.add(1), digits)));
+    return str(result);
   }
+  if (method === 'fromCharCode') return str(ctx.String.fromCode(int(0).mod(65536)));
+  if (method === 'String') return str(decimal(ctx, int(0)));
   const s = text(0);
   const n = s.length();
   // A prefix or suffix of the end piece also borders the concatenation.
@@ -157,6 +188,8 @@ export function stringOperation(
   };
   const clamp = (x: Arith) => ctx.If(x.lt(0), ctx.Int.val(0), ctx.If(x.gt(n), n, x));
   switch (method) {
+    case 'decodeURIComponent':
+      return str(decodedComponent(ctx, s, define));
     case 'encodeURIComponent':
       return str(encodedComponent(ctx, s, define));
     case 'length':
@@ -237,6 +270,8 @@ export function stringOperation(
       const b = end ? clamp(end) : n;
       const lo = ctx.If(a.lt(b), a, b);
       const hi = ctx.If(a.lt(b), b, a);
+      // A substring starting at zero is a prefix, including when the end clamps to zero.
+      if (ctx.isIntVal(int(1)) && int(1).eqIdentity(ctx.Int.val(0))) return str(s.extract(0, b));
       return str(s.extract(lo, hi.sub(lo)));
     }
     case 'replace': {
@@ -252,6 +287,15 @@ export function stringOperation(
       }
       return str(s.replace(text(1), value));
     }
+    case 'replaceCapture': {
+      const found = ctx.InRe(s, regexTerm(ctx, parseRegex(regex!)));
+      const whole = ctx.InRe(s, regexTerm(ctx, capturePattern(regex!)!));
+      const exact = text(1)
+        .concat(s.extract(1, n.sub(2)))
+        .concat(text(2));
+      const other = replaced(ctx, method, args as StringTerm[], regex);
+      return str(ctx.If(found, ctx.If(whole, exact, other), s));
+    }
     case 'replaceAll': {
       // §22.1.3.20
       const [pattern, value] = [text(1), text(2)];
@@ -264,6 +308,18 @@ export function stringOperation(
         return str(ctx.If(found, result, s));
       }
       const result = s.replaceAll(pattern, value);
+      // A single code unit absent after an earlier replacement can only come from the new text.
+      if (ctx.isApp(s) && s.decl().kind() === Op.Z3_OP_SEQ_REPLACE_ALL) {
+        const [, previous] = s.children() as [Seq, Seq, Seq];
+        lemma(
+          previous
+            .length()
+            .eq(1)
+            .and(s.contains(previous).not())
+            .and(value.contains(previous).not())
+            .implies(result.contains(previous).not()),
+        );
+      }
       lemma(pattern.length().eq(1).and(value.contains(pattern).not()).implies(result.contains(pattern).not()));
       if (apart(pattern.asString(), value.asString())) lemma(result.contains(pattern).not());
       lemma(s.contains(pattern).or(result.eq(s)));
@@ -346,8 +402,15 @@ export function stringOperation(
     }
     case 'trim':
     case 'trimStart':
-    case 'trimEnd':
-      return str(trimmed(ctx, s, method, define));
+    case 'trimEnd': {
+      const result = trimmed(ctx, s, method, define);
+      // Trimming the end of a prefix still gives a prefix of the original text.
+      if (method === 'trimEnd' && ctx.isApp(s) && s.decl().kind() === Op.Z3_OP_SEQ_EXTRACT) {
+        const [source, start] = s.children() as [Seq, Arith, Arith];
+        if (start.eqIdentity(ctx.Int.val(0))) lemma(result.prefixOf(source));
+      }
+      return str(result);
+    }
     case 'toLowerCase':
       return str(cased(ctx, { source: s, to: 'Lower' }, define));
     case 'toUpperCase':

@@ -31,7 +31,7 @@ export function sourceOptions(parser: Argv, describe: string) {
     float64: {
       type: 'boolean',
       conflicts: 'mixed',
-      describe: 'Use float64 mode (the isolated default without array parameters)',
+      describe: 'Use float64 mode (the isolated default without array or string parameters)',
     },
     mixed: { type: 'boolean', describe: 'Use binary64 numbers with integer support (the module default)' },
     'safe-integer': {

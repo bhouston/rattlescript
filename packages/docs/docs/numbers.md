@@ -267,11 +267,11 @@ export function clampUnit(x: number): number
 
 JavaScript's [Number type](https://tc39.es/ecma262/#sec-ecmascript-language-types-number-type) uses IEEE 754 binary64. For code without numeric annotations, select a default with the CLI, or with the API as in `{ numericMode: 'float64' }` passed to `verify` or `compile`. Explicit numeric annotations take precedence.
 
-| Mode                                                                                                   | Input domain                                                              | Arithmetic                                                         |
-| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `--safe-integer`                                                                                       | Safe integers                                                             | Checks that intermediate results stay in range                     |
-| Default for isolated checks (`--float64`), except functions with readonly arrays, which use mixed mode | All binary64 values, including NaN, infinities, subnormals and both zeros | Rounds each supported operation to nearest, with ties to even      |
-| Default for modules (`--mixed`)                                                                        | Plain `number` accepts every binary64 value                               | [Integer and float rules per expression](#mix-integers-and-floats) |
+| Mode                                                                                                                        | Input domain                                                              | Arithmetic                                                         |
+| --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `--safe-integer`                                                                                                            | Safe integers                                                             | Checks that intermediate results stay in range                     |
+| Default for isolated checks (`--float64`), except functions with readonly arrays or string parameters, which use mixed mode | All binary64 values, including NaN, infinities, subnormals and both zeros | Rounds each supported operation to nearest, with ties to even      |
+| Default for modules (`--mixed`)                                                                                             | Plain `number` accepts every binary64 value                               | [Integer and float rules per expression](#mix-integers-and-floats) |
 
 The selected default applies to imported functions too. With `--isolated`, `--mixed` checks only functions, and reports each class with contracts as unsupported. All modes emit ordinary JavaScript.
 

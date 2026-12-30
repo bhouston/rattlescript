@@ -28,7 +28,7 @@ export const dateHint =
   'Date is supported only in parameters and results of top-level functions. Use a timestamp number here, such as date.getTime()';
 
 export const literalResult =
-  'JSDoc functions cannot return a new object yet. TypeScript functions can: in a .ts file, declare the return type with readonly fields';
+  'Declare the new object with required readonly scalar fields in the return type, as in { readonly x: number }';
 export const holesUnsupported = 'Arrays with holes are unsupported. Write a value for every element';
 export const enumUnsupported = (name: string) =>
   `${name} is an enum, which is unsupported in checked code. Declare a constant for each value, or a union of the values as a type`;

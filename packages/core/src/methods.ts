@@ -32,7 +32,7 @@ import {
   wrapper,
 } from './module-writes.js';
 import { moduleSpecifier } from './module-scope.js';
-import { hasContractTag, trustedBody } from './contract-expression.js';
+import { bodyClause, bodyTags, hasContractTag, trustedBody } from './contract-expression.js';
 import { constructorFieldType, declaredType, stringFields } from './string-tokens.js';
 import {
   anyType,
@@ -567,7 +567,7 @@ const declares = (s: ts.Statement, name: string) =>
 
 // The declaration a name denotes only if the module never binds it again.
 export function stable<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(node: T): T {
-  if (node.name && foreignWrites(node.getSourceFile()).bindings.has(node.name.text))
+  if (node.name && foreignWrites(node.getSourceFile()).moduleBindings.has(node.name.text))
     throw new Error(node.name.text + ' is assigned or declared again in this file, so its declaration may not run');
   return node;
 }
@@ -2936,6 +2936,42 @@ export function reserved(code: ts.Node): boolean {
     ts.forEachChild(node, visit);
   };
   visit(code);
+  // A pattern anchor inside a contract is not a generated name. Parse
+  // each clause with its original offsets, keeping identifier checks.
+  if (chars.includes('$'))
+    for (const tag of bodyTags(code)) {
+      const clause = bodyClause(tag);
+      if (!clause.includes('$')) continue;
+      const parsed = ts.createSourceFile('clause.js', '(' + clause + ')', ts.ScriptTarget.ES2022, true);
+      const base = tag.tagName.end - start - 1;
+      function anchors(node: ts.Node) {
+        if (ts.isRegularExpressionLiteral(node)) {
+          for (let i = base + node.getStart(); i < base + node.end; i++) if (chars[i] === '$') chars[i] = '';
+        }
+        ts.forEachChild(node, anchors);
+      }
+      anchors(parsed);
+    }
+  // Ask the parser about trivia. A slash pair inside a string, regex or
+  // block comment must never hide an escaped identifier later on the line.
+  if (chars.includes('\\')) {
+    const text = code.getSourceFile().text;
+    const skip = (pos: number, end: number, kind: ts.CommentKind) => {
+      if (kind === ts.SyntaxKind.SingleLineCommentTrivia)
+        for (let i = pos - start; i < end - start; i++) if (chars[i] === '\\') chars[i] = '';
+    };
+    function comments(node: ts.Node) {
+      if (ts.isJSDoc(node)) return;
+      // Visit punctuation too, for example the opening brace in `{ // path`.
+      if (!ts.isToken(node)) {
+        for (const child of node.getChildren()) comments(child);
+        return;
+      }
+      ts.forEachLeadingCommentRange(text, node.pos, skip);
+      ts.forEachTrailingCommentRange(text, node.end, skip);
+    }
+    comments(code);
+  }
   return /[$\\]/.test(chars.join(''));
 }
 

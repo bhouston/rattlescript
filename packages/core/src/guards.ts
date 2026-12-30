@@ -31,7 +31,7 @@ import ts from 'typescript';
 import { collectionFields, maybeOf } from './records.js';
 import { present } from './tagged-unions.js';
 import { inertArrowBinding } from './module-scope.js';
-import { isDate, nilOf } from './declared-sorts.js';
+import { hasIdentityMap, isDate, nilOf } from './declared-sorts.js';
 import type { Parsed } from './syntax.js';
 
 function scalar(name: string, sort: string): string {
@@ -154,9 +154,11 @@ function predicate(e: Expr): string | undefined {
       if (!receiver || args.includes(undefined)) return;
       if (e.method === 'test') return `${e.regex}.test(${receiver})`;
       // A replacement with a callback, whose text is not here.
-      if (args.length > 2) return;
+      if (args.length > 2 || e.method === 'replaceCapture') return;
       if (e.regex) args[0] = e.regex + (e.method === 'replaceAll' ? 'g' : '');
-      if (['encodeURIComponent', 'match', 'afterMatch'].includes(e.method)) return;
+      if (['encodeURIComponent', 'decodeURIComponent', 'match', 'afterMatch'].includes(e.method)) return;
+      if (e.method === 'radixText') return `(${receiver}).toString(${args[0]})`;
+      if (e.method === 'fromCharCode') return `globalThis.String.fromCharCode(${receiver})`;
       if (e.method === 'String') return `globalThis.String(${receiver})`;
       if (e.method === 'length') return `${receiver}.length`;
       if (e.method === 'index') return `${receiver}[${args[0]}]`;
@@ -476,6 +478,10 @@ export function guardExports(
     }
     if (fn.collectionResult) {
       diagnostics.push(error(fn.loc, 'Checked exports cannot check Map or Set results'));
+      continue;
+    }
+    if (hasIdentityMap(fn)) {
+      diagnostics.push(error(fn.loc, 'Checked exports cannot check object map parameters'));
       continue;
     }
     if (fn.constrained) {

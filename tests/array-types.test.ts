@@ -184,10 +184,7 @@ export function write(xs) { xs[0] = 1; return 1; }
     'b.js': '/** @typedef {readonly number[]} Row */\nexport {};\n',
   });
   expect(verified).toEqual(['alias', 'parentheses', 'utility', 'imported']);
-  expect(messages.toSorted()).toEqual([
-    expect.stringContaining('Array parameter xs is changed here'),
-    'Postcondition failed',
-  ]);
+  expect(messages.toSorted()).toEqual(['Postcondition failed', expect.stringContaining('array index in bounds')]);
 });
 
 test('a function of a package cannot take an array that it can change', async () => {
