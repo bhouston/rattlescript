@@ -101,6 +101,8 @@ body:     if (x < low) return low
 
 For indexed writes and appends to a scalar array parameter, `indexedStore` routes the function and callers through the object heap. A returned array reference retains its identity. `writeArray` checks the length limit for an append and checks that an index computed from the length before evaluating the right side still equals the length.
 
+A `let` local initialized with an array literal can take another literal, including a spread. `lower-locals.ts` checks the same element sort on every replacement. The engine evaluates the new array before updating the local in the path environment. Other bindings keep their old array, and a loop forgets the replaced value before checking the invariant.
+
 A conditional `for` update lowers to an `if` in the loop tail, including on `continue` paths. For opposite strict comparisons of the same integer locals, `directional` proposes a distance to the limit, bounds on the index and a relation to a counter. The engine checks termination and drops any guess it cannot prove.
 
 For a local `const out = Array(n)` followed by a filling `for` loop, `mutableLocal` checks the capacity and starts with an empty initialized prefix. Until the end of the loop only indexed uses are allowed. Indexed stores can extend that prefix by one, and reads must stay within it. `forLoop` checks that its final length equals the saved capacity.
@@ -112,6 +114,8 @@ For a local array copy, `checkArrayBinding` checks assignments to the binding be
 For dense arrays with the standard iterator, `arrayValue` in [lower-arrays.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-arrays.ts) translates `Array.from(xs)` to a full slice. With a mapper, it uses the same iteration as `xs.map`. Each index yields one element, and both operations allocate a fresh result.
 
 The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, which reports the function as unsupported. **No construct inside a function may be skipped and the function then reported as verified.** If that happens, it is a soundness bug.
+
+**Numeric rows.** For a readonly array of numeric rows, `checkRows` in `lower-arrays.ts` checks every use. The function can read the outer length or return a map of pure numeric reductions with an explicit seed. Only the length of the input reaches the proof. An external array expression gives the same length and arbitrary binary64 values. The assumption report records the nested type and standard map and reduce behavior. Calls and generated guards reject this representation because they cannot validate individual rows.
 
 **A scalar or an array.** For a parameter `c: string | readonly string[]`, `arrayUnion` in [records.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/records.ts) gives the function two inputs: `c` with the sort `unknown`, and an array that exists only if `c` is one. `typeof`, `Array.isArray` and comparisons use the first. Where TypeScript has narrowed `c` to the array, reads use the second, and the engine must prove that `c` is an array there. The narrowing selects the input and proves nothing.
 
@@ -151,6 +155,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **Calls.** The caller must prove the callee's `requires` clauses and may then assume its `ensures` clauses. For a function from a package, one more query must be satisfiable: that some result meets those clauses. Its body is never executed.
 
+**Constant tables.** `tableOf` splits literal strings with literal separators and keeps each part with its source. A frozen inner object supplies named fields. For an indexed read from a table of arrays, `privateRows` checks the original module for escapes or writes before `tableRead` selects a column and requires the row to exist. A spread copies a frozen array's elements. A computed read from a local literal checks that the key selects a field and evaluates the key once.
+
 **Defaults in object patterns.** `tableProblem` checks mutation and escape of the whole table before `defaultsPattern` selects fields from `options ?? DEFAULTS`. A nested literal or imported array can coexist with scalar fields. `tableIn` refuses to read its contents because an alias can mutate them independently.
 
 **Dictionary writes.** For a mutable `Record<string, T>`, `object-writes.ts` uses two heap fields keyed by object identity and string. One stores the value. The other records a write so a read cannot assume that an arbitrary key was present on entry. The key is evaluated once and checked against `__proto__`.
@@ -162,6 +168,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 **Classifying products.** When a conditional selects a factor, `arithmetic` in `float64.ts` can decide `Number.isNaN(a * b)` from the operands. The product is `NaN` exactly when an operand is `NaN` or a signed zero multiplies an infinity. This handles a scale factor chosen from a table. With ordinary factors, the NaN check uses the product itself, so a loop invariant can share the same term with a sign comparison. The engine builds this test only on demand, so an unrelated interpolation proof gets no extra terms. Checks of the numeric result still use the rounded multiplication.
 
 **Square roots of sums of squares.** After validating a global ES pack call, `methodCall` in `lower-objects.ts` lowers `Math.sqrt(a ** 2 + b ** 2)` to the IEEE square root intrinsic. The operand can be NaN. The intrinsic preserves it and evaluates the original sum once. Other executable square roots keep their pack precondition.
+
+**Math bindings.** `mathPattern` accepts plain names and aliases in a top-level constant pattern on the global `Math`. The checker resolves the declaration before using a numeric constant or lowering a method call. An isolated projection copies the bindings used in the function after checking for shadowing and writes.
 
 **A bounded spread.** For `Math.max(0, ...xs)`, `mathCall` in `lower-math.ts` stores the array separately from the fixed arguments on the `math` expression. `Execution` evaluates the fixed arguments and then the array once. It asks whether the total can exceed nine and folds up to that limit with the ordinary maximum operation. Each slot beyond the array length repeats the first argument, preserving NaN and the sign of zero.
 
@@ -315,7 +323,9 @@ For what this means to a user, see [what you still have to trust](../verificatio
 
 ### JavaScript bindings and isolated checks
 
-`boundExpressions` in `jsdoc.ts` gives a top-level function expression the same contract handling as an arrow when it uses neither the receiver, the arguments object nor its private name. The rewrite preserves the positions of the contract and body. It checks stability and declaration order before treating a module `var` as a lexical binding.
+The scan for ignored tags skips a detached line comment with `@requires` followed by a dependency name, a comma and prose that fails to parse as an expression. A direct write to a module object keeps its values unknown. The diagnostic explains how to move the state into a parameter for a postcondition.
+
+`boundExpressions` in `jsdoc.ts` gives a top-level function expression the same contract handling as an arrow when it uses neither the receiver, the arguments object nor its private name. For a JavaScript default export of an arrow, the pass binds the arrow to an unused local name and appends its default export. The rewrite preserves the positions of the contract and body. It checks stability and declaration order before treating a module `var` as a lexical binding.
 
 `constants` in `isolated.ts` inspects the original file for references to private regular expressions. It copies a stateless literal only when every use calls its `test` method directly. A constant alias for `Array.isArray` keeps its initializer so the checker can resolve the platform binding. `namedWrites` keeps assignments to shadowing locals in `bindings` for field type checks. Only assignments that could affect the outer declaration enter `moduleBindings` for function stability checks. A constant that calls `Math` functions keeps its initializer too, so that `closed` in `module-scope.ts` decides whether JavaScript fixes the value. A constant bound with `var` must pass `varProblem`, which works from syntax there because a projection has no type checker, and nothing in the file may write a global property of its name. `moduleNumber` in `methods.ts` applies `varProblem` to an imported `var`. The reserved-name scan distinguishes regex anchors in parsed loop invariants from dollar signs in identifiers.
 
