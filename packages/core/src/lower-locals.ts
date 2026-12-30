@@ -298,6 +298,7 @@ export function assign(
   node: ts.Node,
   scope: Scope,
   saved?: Typed,
+  target?: ts.Identifier,
 ): Stmt[] | undefined {
   const { checker, declaration, mixed, float64, mutable } = lowering;
   const loc = location(node);
@@ -321,7 +322,34 @@ export function assign(
       ? update
       : undefined;
   if (!assignment && !step) return;
-  const left = assignment ? assignment.left : step!.operand;
+  const left = target ?? (assignment ? assignment.left : step!.operand);
+  if (!saved && assignment && ts.isExpressionStatement(node)) {
+    const pairs = lowering.literalStores(assignment);
+    if (
+      pairs?.every(({ target }) => {
+        const decl = localDeclaration(target, checker);
+        return (
+          decl && ts.isVariableDeclaration(decl) && !decl.initializer && lowering.unset.has(lowering.nameOf(target))
+        );
+      })
+    ) {
+      // Evaluate every value before the first store, even if the targets overlap.
+      const before: Stmt[] = [];
+      const savedValues = pairs.map(({ target, value }) => {
+        const { sort, expr } = lowering.expression(value, scope, executable);
+        const name = lowering.freshCallbackBinding();
+        before.push({ kind: 'const', name, expr, loc });
+        return { sort, name, target };
+      });
+      const writes = savedValues.flatMap(({ sort, name, target }) => {
+        const stores = assign(lowering, assignment, node, scope, { sort, expr: { kind: 'var', name, loc } }, target)!;
+        // Advancing the array iterator can exhaust the stack before each store.
+        if (ts.isArrayLiteralExpression(left)) for (const stmt of stores) stmt.calls = true;
+        return stores;
+      });
+      return [...before, ...writes];
+    }
+  }
   // Simple local references have no evaluation effects. Save the rightmost expression
   // once and perform each write from right to left, checking every local's refinement.
   if (!saved && assignment && ts.isBinaryExpression(unwrap(assignment.right))) {
@@ -347,7 +375,8 @@ export function assign(
       ];
     }
   }
-  const stored = assignment && (moveLocal(lowering, assignment, scope) ?? elementAssign(lowering, assignment, scope));
+  const stored =
+    !target && assignment && (moveLocal(lowering, assignment, scope) ?? elementAssign(lowering, assignment, scope));
   if (stored) return stored;
   if (ofRecord(lowering, left)) changedRecord(left, checker);
   if (ts.isElementAccessExpression(left)) {

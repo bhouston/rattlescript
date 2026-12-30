@@ -1454,7 +1454,10 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   if (checkedInput) return checkedInput.made;
   if (update && ts.isAwaitExpression(update)) return [awaitedStatement(lowering, update, scope, loc)];
   let assigned: Stmt[] | undefined;
-  const lower = () => (assigned = update && assign(lowering, update, node, scope)) ?? [];
+  const pattern = update && unwrap(update);
+  const store =
+    pattern && ts.isBinaryExpression(pattern) && ts.isObjectLiteralExpression(pattern.left) ? pattern : update;
+  const lower = () => (assigned = store && assign(lowering, store, node, scope)) ?? [];
   const changes = update && ts.isBinaryExpression(update) ? unnamed(lowering, update.right, scope, lower) : lower();
   if (assigned) return changes;
   if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
