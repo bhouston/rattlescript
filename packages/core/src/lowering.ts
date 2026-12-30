@@ -474,6 +474,8 @@ export class Lowering {
   readonly matchIterators = new Map<ts.Symbol, { name: string; regex: string }>();
   /** The calls of `next` and the constants with their results, by the local that has the text of the match. */
   readonly matches = new Map<ts.Node | ts.Symbol, string>();
+  /** The constants with one of some regular expressions, by the local that has its position in the list. */
+  readonly patterns = new Map<ts.Symbol, { name: string; literals: ts.RegularExpressionLiteral[] }>();
   /**
    * The constants with the result of `s.match(pattern)`, by the local that has the whole input, with the places of the
    * match and its groups that are known.

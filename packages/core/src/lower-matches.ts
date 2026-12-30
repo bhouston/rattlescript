@@ -55,7 +55,7 @@ const firstReads =
 
 /** The text and the pattern of a call with a pattern of the type RegExp, of which only the type is known. */
 function patternCall(lowering: Lowering, node: ts.Expression) {
-  const { checker, constants } = lowering;
+  const { checker, constants, patterns } = lowering;
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
   const { name, expression: receiver } = node.expression;
   const [first, ...others] = node.arguments;
@@ -72,8 +72,9 @@ function patternCall(lowering: Lowering, node: ts.Expression) {
     !checker.getSymbolAtLocation(name)?.declarations?.every(builtIn)
   )
     return;
-  // This test is exact.
-  if (name.text === 'test' && constantRegExp(lowering, value)) return;
+  // This test is exact. So is that of a local with one of some constant patterns, which code only tests.
+  const local = checker.getSymbolAtLocation(value);
+  if (name.text === 'test' && ((local && patterns.has(local)) || constantRegExp(lowering, value))) return;
   const plain = !ts.isOptionalChain(node) && !node.typeArguments;
   return { method: name.text, text, pattern, others, plain };
 }
@@ -94,7 +95,7 @@ function firstMatch(
   value: ts.Expression,
   scope: Scope,
 ): Stmt[] | undefined {
-  const { checker, fn } = lowering;
+  const { fn } = lowering;
   const call = patternCall(lowering, value);
   if (!call || (call.method !== 'match' && call.method !== 'exec')) return;
   const isConst = (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;

@@ -24,7 +24,15 @@ interface Context {
   unset: UnsetField;
   /** The parameters and variables that the code gives such a field, each with the reason. */
   passed: ReturnType<typeof unsetNames>;
+  /** If this is given, the search is for the copies of values of another type, and not for fields without a value. */
+  wrong?: WrongField | undefined;
 }
+/** Why a field, or what a path of members reads from the object in it, can have a value of another type. */
+type WrongField = (field: ts.Symbol, path: readonly string[]) => string | undefined;
+
+/** Whether undefined fits a type, so that a field without a value does no harm. A value of another type can. */
+const allowsUnset = (type: ts.Type, { checker, wrong }: Pick<Context, 'checker' | 'wrong'>) =>
+  !wrong && checker.isTypeAssignableTo(checker.getUndefinedType(), type);
 
 /** The variable of a name, also in `{ n }`. */
 const nameSymbol = (name: ts.Identifier, checker: ts.TypeChecker) =>
@@ -52,20 +60,27 @@ const contents = (value: ts.ObjectLiteralExpression) =>
   );
 
 /** The expressions that can give a value its result, also through a variable without a type. */
-function sources(value: ts.Expression, checker: ts.TypeChecker, seen = new Set<ts.Node>()): ts.Expression[] {
+function sources(
+  value: ts.Expression,
+  checker: ts.TypeChecker,
+  seen = new Set<ts.Node>(),
+  /** Whether to follow the left side of `??` and `||` too, which gives no null but can have another type. */
+  left = false,
+): ts.Expression[] {
   if (seen.has(value)) return [];
   seen.add(value);
-  const inner = (...values: ts.Expression[]) => values.flatMap((x) => sources(x, checker, seen));
+  const inner = (...values: ts.Expression[]) => values.flatMap((x) => sources(x, checker, seen, left));
   // A cast is trusted.
   if (ts.isParenthesizedExpression(value) && !ts.getJSDocType(value)) return inner(value.expression);
   if (ts.isConditionalExpression(value)) return inner(value.whenTrue, value.whenFalse);
   // The left side of these gives no null.
-  if (ts.isBinaryExpression(value) && ['??', '||'].includes(value.operatorToken.getText())) return inner(value.right);
+  if (ts.isBinaryExpression(value) && ['??', '||', '??=', '||='].includes(value.operatorToken.getText()))
+    return left ? inner(value.left, value.right) : inner(value.right);
   if (ts.isBinaryExpression(value)) {
     const operator = value.operatorToken.getText();
     if (['&&', '&&=', '+'].includes(operator)) return inner(value.left, value.right);
     // Any other operator gives a new number, string or boolean.
-    return [',', '=', '||=', '??='].includes(operator) ? inner(value.right) : [];
+    return [',', '='].includes(operator) ? inner(value.right) : [];
   }
   const variable = ts.isIdentifier(value) && nameSymbol(value, checker)?.valueDeclaration;
   if (variable && ts.isVariableDeclaration(variable) && variable.initializer && !ts.getJSDocType(variable))
@@ -308,7 +323,7 @@ function items(value: ts.Expression, checker: ts.TypeChecker) {
 /** Why a value can be undefined because it comes from a field without a value. */
 function unsetSource(value: ts.Expression, context: Context, seen = new Set<ts.Node>()): string | undefined {
   const { checker, passed } = context;
-  for (const read of sources(value, checker, seen)) {
+  for (const read of sources(value, checker, seen, !!context.wrong)) {
     if (ts.isObjectLiteralExpression(read))
       for (const item of contents(read)) {
         const nested = unsetSource(item, context, seen);
@@ -329,13 +344,45 @@ function unsetSource(value: ts.Expression, context: Context, seen = new Set<ts.N
       const member = object && passed.members.get(object)?.get(field.symbol.name);
       if (member) return member;
     }
-    const found = (name && passed.values.get(name)) || (field && unsetField(field, read, context));
+    const found =
+      (name && passed.values.get(name)) ||
+      (field && (context.wrong ? wrongRead(read, [], context.wrong, checker) : unsetField(field, read, context)));
     if (found) return found;
   }
 }
 
+/** Why a read can give a value of another type: `this.options.size` does if the code stores an object without `size`. */
+function wrongRead(
+  value: ts.Expression,
+  path: readonly string[],
+  wrong: WrongField,
+  checker: ts.TypeChecker,
+): string | undefined {
+  for (const read of sources(value, checker, new Set(), true)) {
+    const { symbol, object } = fieldRead(read, checker) ?? {};
+    const found =
+      symbol &&
+      (wrong(symbol, path) ??
+        (object && ts.isExpression(object) && wrongRead(object, [symbol.name, ...path], wrong, checker)));
+    if (found) return found;
+  }
+}
+
+/** Why a value can be a copy of one in a field that some code gives a value of another type. */
+export function wrongCopy(value: ts.Expression, context: Context): string | undefined {
+  const message = unsetSource(value, context);
+  if (message) return message;
+  const from = results(value, context.checker).find((result) => wrongResult(result, context));
+  return from && `${from.value.getText()} can return the value of a field that holds one`;
+}
+
 /** The variables and the parameters that the code of the files gives a field without a value, as in `this.set(q.n)`. */
-export function unsetNames(files: readonly ts.SourceFile[], checker: ts.TypeChecker, unset: UnsetField) {
+export function unsetNames(
+  files: readonly ts.SourceFile[],
+  checker: ts.TypeChecker,
+  unset: UnsetField,
+  wrong?: WrongField,
+) {
   const passed = new Map<ts.Symbol, string>();
   const members = new Map<ts.Symbol | ts.Node, Map<string, string>>();
   const callbacks = new Map<ts.Symbol, Set<ts.FunctionLikeDeclaration>>();
@@ -347,7 +394,7 @@ export function unsetNames(files: readonly ts.SourceFile[], checker: ts.TypeChec
       if (name) overrides.set(name, [...(overrides.get(name) ?? []), method]);
     }
   const known = { values: passed, members, callbacks, overrides };
-  const context: Context = { checker, unset, passed: known };
+  const context: Context = { checker, unset, passed: known, wrong };
   let memberCount = 0;
   const remember = (object: ts.Symbol | ts.Node, key: string, message: string) => {
     const fields = members.get(object) ?? new Map<string, string>();
@@ -361,8 +408,7 @@ export function unsetNames(files: readonly ts.SourceFile[], checker: ts.TypeChec
     // TypeScript checks a store of a variable that can be undefined. It finds the type of `let n;` from its stores.
     const d = symbol.valueDeclaration;
     const open = d && ts.isVariableDeclaration(d) && !d.type && !d.initializer;
-    if (open || !checker.isTypeAssignableTo(checker.getUndefinedType(), checker.getTypeOfSymbol(symbol)))
-      passed.set(symbol, message);
+    if (open || !allowsUnset(checker.getTypeOfSymbol(symbol), context)) passed.set(symbol, message);
   };
   const visit = (node: ts.Node): void => {
     ts.forEachChild(node, visit);
@@ -548,7 +594,7 @@ function wrongResult(
       if (!fits(type) || standsForObject(type, target, checker)) return checker.typeToString(type);
       const plain = result && plainValue(result, target, checker);
       if (plain) return checker.typeToString(plain);
-      if (result && !defined && !checker.isTypeAssignableTo(checker.getUndefinedType(), target))
+      if (result && (!defined || context.wrong) && !allowsUnset(target, context))
         if (unsetSource(result, context)) return 'undefined';
       for (const inner of result ? results(result, checker, { defined, awaited: awaits || awaited }) : []) {
         const found = wrongResult(inner, context, seen);

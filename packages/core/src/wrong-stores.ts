@@ -3,7 +3,7 @@ import ts from 'typescript';
 import { builtIn, javascriptFile } from './extensions.js';
 import { hidesNil } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
-import { fieldChanges, placesOf, placeValue, replaces, type FieldChange } from './field-types.js';
+import { calculates, fieldChanges, placesOf, placeValue, replaces, type FieldChange } from './field-types.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { misfitsOf } from './method-source.js';
 import { classesOf, classStandIns, typeAt } from './class-types.js';
@@ -13,7 +13,7 @@ import type { MethodSources, Misfit } from './method-source.js';
 import { anyArguments, changes, keyOf, outsideStores } from './outside-stores.js';
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
-import { hiddenIn, typeErrors, unsetField, unsetNames } from './undone-checks.js';
+import { hiddenIn, typeErrors, unsetField, unsetNames, wrongCopy } from './undone-checks.js';
 import type { Location } from '@verifyscript/ir';
 
 /**
@@ -204,6 +204,45 @@ export function wrongStores(
     checker.isTypeAssignableTo(type, target)
       ? undefined
       : { message: `Type ${checker.typeToString(type)} is not assignable to type ${checker.typeToString(target)}` };
+  /** The same for what a path of members reads from the value. A read from null or undefined throws and copies nothing. */
+  const mismatchAt = (
+    type: ts.Type,
+    target: ts.Type,
+    [name, ...rest]: readonly string[],
+  ): { message: string } | undefined => {
+    if (name === undefined) return mismatch(type, target);
+    const [given, wanted] = [checker.getNonNullableType(type), checker.getNonNullableType(target)];
+    const member = checker.getPropertyOfType(wanted, name);
+    if (!member || checker.isTypeAssignableTo(given, wanted)) return;
+    for (const part of given.isUnion() ? given.types : [given]) {
+      const own = checker.getPropertyOfType(part, name);
+      const found = mismatchAt(
+        own ? checker.getTypeOfSymbol(own) : checker.getUndefinedType(),
+        checker.getTypeOfSymbol(member),
+        rest,
+      );
+      if (found) return own ? found : mismatch(part, wanted);
+    }
+  };
+  /** The problem of a store whose cast can hide it from TypeScript. */
+  const hiddenMismatch = (store: FieldChange, target: ts.Type) => {
+    const value = placeValue(store);
+    const type = value && checker.getTypeAtLocation(unwrap(value));
+    const wrong = type && mismatch(type, target);
+    const operator = calculates(store.node);
+    if (wrong || !operator) return wrong;
+    const isText = (t: ts.Type) => !!(t.flags & ts.TypeFlags.StringLike);
+    const parts = target.isUnion() ? target.types : [target];
+    const [number, bigint] = [checker.getNumberType(), checker.getBigIntType()];
+    // The sum of a text and any other value is a text.
+    const texts = operator === '+=' ? [...parts, ...(type ? [type] : [])].filter(isText) : [];
+    return (
+      (texts.length ? mismatch(checker.getStringType(), target) : undefined) ??
+      (operator === '+=' && (parts.every(isText) || (type && isText(type)))
+        ? undefined
+        : mismatch(bigint, target) && mismatch(number, target))
+    );
+  };
   /** The problem of a store in a base class or an interface that gives the field a wider type than the class of the reader. */
   const widerStore = (store: FieldChange, key: string, target: ts.Type) => {
     const value = placeValue(store);
@@ -235,13 +274,15 @@ export function wrongStores(
     }
     return !receivers.has(cls);
   };
+  /** The stores of a value that the code copies from a field with a wrong one, each with the reason. */
+  const copies = new Map<ts.Node, string>();
   /** The stores of a value that does not fit by `Object.assign`, `Reflect.set` and the like, with the problem. */
-  const reflectedStores = (source: ts.SourceFile, key: string, target: ts.Type) => {
+  const reflectedStores = (source: ts.SourceFile, key: string, target: ts.Type, path: readonly string[] = []) => {
     const found: { node: ts.Node; object: ts.Expression; message: string }[] = [];
     const add = (node: ts.Node, object: ts.Expression, type: ts.Type, fits = target) => {
       if (checker.isTypeAssignableTo(type, fits)) return;
-      const message = `Type ${checker.typeToString(type)} is not assignable to type ${checker.typeToString(target)}`;
-      found.push({ node, object, message });
+      const misfit = path.length ? mismatchAt(type, target, path) : mismatch(type, target);
+      if (misfit) found.push({ node, object, message: misfit.message });
     };
     const typeOf = (of: ts.Type, name: string, at: ts.Node) => {
       const property = checker.getPropertyOfType(of, name);
@@ -255,7 +296,8 @@ export function wrongStores(
       if (value) {
         add(place.node, object, checker.getTypeAtLocation(value));
         const [hidden] = hiddenIn(place.node, value, target, { checker, unset, passed: passed() });
-        if (hidden) found.push({ node: place.node, object, message: hidden.message });
+        const problem = hidden?.message ?? copies.get(place.node);
+        if (problem && !path.length) found.push({ node: place.node, object, message: problem });
       } else if (ts.isGetAccessor(place.node)) add(place.node, object, checker.getTypeAtLocation(place.node));
     }
     for (const call of reflections(source)) {
@@ -278,7 +320,7 @@ export function wrongStores(
               if (given) add(call, object, given);
               const symbol = checker.getPropertyOfType(part, key);
               const message = unsetField({ symbol, object: from }, from, { checker, unset, passed: passed() });
-              if (message && !checker.isTypeAssignableTo(checker.getUndefinedType(), target))
+              if (message && !path.length && !checker.isTypeAssignableTo(checker.getUndefinedType(), target))
                 found.push({ node: call, object, message });
             }
           }
@@ -372,7 +414,13 @@ export function wrongStores(
         (word) => word !== 'float64' && knownNumericType(word),
       ),
     );
-  return (given, key, isStatic = false) => {
+  const judge = (
+    given: Parameters<WrongStore>[0],
+    key: string | undefined,
+    isStatic: boolean,
+    /** For a copy, the members that it reads from the object in the field. Only the types of the stores count then. */
+    path?: readonly string[],
+  ): string | undefined => {
     const [from, name] = 'file' in given ? [given.file, given.name] : [given.getSourceFile(), given.name?.text];
     const source = program.getSourceFile(resolve(written(resolve(from.fileName))));
     if (!source) return;
@@ -415,6 +463,8 @@ export function wrongStores(
           !checker.getTypeAtLocation(store.object).getStringIndexType() &&
           !otherLoopKeys(store.node.argumentExpression, key, checker);
         if (!dynamic && !changes(store, key, checker)) continue;
+        // Such a store can be to any field of any object, so it says too little about a copy.
+        if (store.key === undefined && path) continue;
         if (dynamic && cls && freshDictionary(store.object)) continue;
         if (!mayBe(store.object)) {
           // A caller can pass a wider interface on to another one that no longer fits the class.
@@ -445,26 +495,36 @@ export function wrongStores(
         const value = placeValue(store);
         const hidden =
           target &&
-          value &&
           !ts.isClassLike(store.object) &&
-          (ts.isAssertionExpression(value) || wrapper(store.object) || dynamic)
-            ? mismatch(checker.getTypeAtLocation(unwrap(value)), target)
+          ((value && ts.isAssertionExpression(value)) || wrapper(store.object) || wrapper(store.node.parent) || dynamic)
+            ? hiddenMismatch(store, target)
             : undefined;
         const misfit =
           wrong ??
           override ??
           hidden ??
           (hiding(store) ? { message: `${placeValue(store)!.getText()} hides that the value is missing` } : undefined);
-        if (!misfit) continue;
+        const copy = path?.length ? undefined : copies.get(store.node);
+        // The error of a value does not say which of its members is wrong.
+        const read =
+          path && misfit
+            ? value && target && mismatchAt(checker.getTypeAtLocation(unwrap(value)), target, path)
+            : misfit;
+        if (!read && !copy) continue;
         const place = placeOf(source, store.node.getStart());
-        return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${misfit.message}`;
+        const where = `in line ${place.line} of ${basename(place.file)}`;
+        return read
+          ? `Field ${key} is given a value of another type ${where}: ${read.message}`
+          : `Field ${key} is given a value ${where} that can have another type. ${copy}`;
       }
     for (const { source } of target ? all : [])
-      for (const { node, object, message } of reflectedStores(source, key, target!)) {
+      for (const { node, object, message } of reflectedStores(source, key, target!, path)) {
         if (!mayBe(object) || (isApart.has(source) && !elsewhere!.holds(object, cls))) continue;
         const place = placeOf(source, node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
+    // A number outside the range of its type is no value of another type.
+    if (path) return;
     const ignored = (change: FieldChange) =>
       small(change) ||
       (ts.isPropertyDeclaration(change.node) &&
@@ -475,6 +535,45 @@ export function wrongStores(
       (outside.storeFrom(cls, owner, key, ignored) ?? elsewhere?.storeFrom(cls, owner, key, ignored));
     if (store)
       return `Field ${key} is changed ${at(store)}, which can break the range of its type. Move the change to a method with a contract`;
+  };
+  let followed = false;
+  /** Find the copies, and then the copies of those fields. */
+  const follow = () => {
+    followed = true;
+    const sources = [...files, ...apart];
+    const changed = sources.flatMap((source) => [...fieldChanges(source), ...[...placesOf(source).values()].flat()]);
+    const stores = changed.flatMap((store) => {
+      const value = placeValue(store);
+      return value ? { store, value } : [];
+    });
+    let before: number;
+    do {
+      before = copies.size;
+      const known = new Map<string, Map<ts.Node, string | undefined>>();
+      const wrong = ({ valueDeclaration: d, name }: ts.Symbol, path: readonly string[]) => {
+        const cls = d && ts.findAncestor(d, ts.isClassLike);
+        if (!cls || !ts.isClassDeclaration(cls) || !ts.isSourceFile(cls.parent)) return;
+        // A field, and not a method or a member of an object in it.
+        const field = ts.isPropertyDeclaration(d) ? d.parent === cls : ts.isBinaryExpression(d) || isAccess(d);
+        if (!field) return;
+        const at = path.join('.');
+        const found = known.get(at) ?? new Map<ts.Node, string | undefined>();
+        known.set(at, found);
+        const isStatic = !!(ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Static);
+        if (!found.has(d)) found.set(d, judge(cls, name, isStatic, path));
+        return found.get(d);
+      };
+      const context = { checker, unset: () => undefined, wrong };
+      const names = unsetNames(sources, checker, context.unset, wrong);
+      for (const { store, value } of stores) {
+        const message = copies.has(store.node) ? undefined : wrongCopy(value, { ...context, passed: names });
+        if (message) copies.set(store.node, message);
+      }
+    } while (copies.size > before);
+  };
+  return (given, key, isStatic = false) => {
+    if (!followed) follow();
+    return judge(given, key, isStatic);
   };
 }
 
