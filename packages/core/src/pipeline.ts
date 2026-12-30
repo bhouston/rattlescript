@@ -515,6 +515,8 @@ interface GroupResult {
   overriders: ReadonlyMap<string, readonly Overrider[]>;
   /** The writes to a member of an object that can be a built-in one. */
   builtinWrites: BuiltinWrite[];
+  /** The members of built-ins that other code may replace, with whether it can replace an accessor. */
+  replacedNames: ReadonlyMap<string, boolean>;
   /** Successful queries by function, if requested. */
   goals?: Map<string, ProofGoal[]>;
 }
@@ -583,6 +585,7 @@ async function checkGroup(
   let replacedMembers: GroupResult['replacedMembers'] = new Map();
   let overriders: GroupResult['overriders'] = new Map();
   let builtinWrites: BuiltinWrite[] = [];
+  let replacedNames: GroupResult['replacedNames'] = new Map();
   const rejected = (stop?: Diagnostic): GroupResult => ({
     files,
     diagnostics:
@@ -606,6 +609,7 @@ async function checkGroup(
     replacedMembers,
     overriders,
     builtinWrites,
+    replacedNames,
   });
   let stores: ReturnType<typeof outsideStores> | undefined;
   const lowerAll = (all: ts.SourceFile[], statementsOnly?: boolean) =>
@@ -638,7 +642,7 @@ async function checkGroup(
       const all = files.flatMap((file) => program.getSourceFile(file) ?? []);
       const found = lowerAll(all, true);
       diagnostics.push(...found.diagnostics);
-      ({ patchedClasses, replacedMembers, overriders, builtinWrites } = found);
+      ({ patchedClasses, replacedMembers, overriders, builtinWrites, replacedNames } = found);
     }
     return rejected(diagnostics[0] ?? loaded.diagnostics.find((d) => files.includes(d.file)));
   }
@@ -650,7 +654,7 @@ async function checkGroup(
     }),
   );
   const { unsupported } = lowered;
-  ({ patchedClasses, replacedMembers, overriders, builtinWrites } = lowered);
+  ({ patchedClasses, replacedMembers, overriders, builtinWrites, replacedNames } = lowered);
   const signatures = new Map<string, CheckedSignature>(lowered.signatures);
   let { functions } = lowered;
   const lowerings = files.flatMap((file) => parsedSource(file)?.methods ?? []);
@@ -860,6 +864,7 @@ async function checkGroup(
     replacedMembers,
     overriders,
     builtinWrites,
+    replacedNames,
     unmodeled,
     goals,
   };
@@ -1294,6 +1299,8 @@ function classInputs(
   /** The classes in other files that override a member, in the same way. */
   overriders: ReadonlyMap<string, readonly Overrider[]>,
   builtinWrites: BuiltinWrite[],
+  /** The members of built-ins that other code may replace, for each file of the run. */
+  replacedNames: ReadonlyMap<string, GroupResult['replacedNames']>,
   mayBe: MayBe,
   linked: LinkedFunctions,
 ) {
@@ -1411,6 +1418,7 @@ function classInputs(
       indirectStores: indirectStores(program),
       replaced: (cls, key) =>
         replacedMembers.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)),
+      replacedNames: (file) => replacedNames.get(resolve(written(resolve(file)))),
       mayWrite: (file, cls, key, kind) => {
         const [source, named] = [program.getSourceFile(written(resolve(file.fileName))), inProgram(cls)];
         const objects = source && namedWrites(source)[kind].get(key);
@@ -1769,6 +1777,7 @@ export async function analyze(
     new Map(checked.groups.flatMap((group) => [...group.replacedMembers])),
     new Map(checked.groups.flatMap((group) => [...group.overriders])),
     checked.groups.flatMap((group) => group.builtinWrites),
+    new Map(checked.groups.flatMap((group) => group.files.map((file) => [resolve(file), group.replacedNames]))),
     checked.mayBe,
     linkedFunctions(checked),
   );

@@ -127,7 +127,7 @@ import {
 import { setsField, structural } from './class-fields.js';
 import { constant, importsOne, type Constants } from './module-scope.js';
 import { memberKey, moduleWrites, wrapper } from './module-writes.js';
-import { staticChange, staticValue } from './patches.js';
+import { builtinUse, staticChange, staticValue } from './patches.js';
 import { arrayArgument, instantiation } from './lower-calls.js';
 import { recordResult } from './record-results.js';
 import { jsdocFields, maybeOf, members } from './records.js';
@@ -4473,13 +4473,22 @@ function lowerWith(
   if (notified && lowered.some(({ copy }) => some(copy.body!, ts.isTryStatement)))
     fail(notified, 'A notification that the application can replace is unsupported with try');
   const written = new Set(lowered.flatMap(({ file }) => [...moduleWrites(file).properties]));
-  for (const { copy, part, fn } of lowered) {
+  const elsewhere = sources.replacedNames?.(root.getSourceFile().fileName);
+  // An assignment cannot replace an accessor such as the size of a set.
+  const isKept = (d: ts.Declaration) =>
+    !builtIn(d) || ((ts.isPropertySignature(d) || ts.isAccessor(d)) && !elsewhere!.get(d.name.getText()));
+  for (const { copy, part, fn, file } of lowered) {
     // Only the contract of such a method was lowered.
     const read =
       part || fn.trusted
         ? copy.body!.statements.filter((node) => /^\w*(?:requires|ensures)\(/.test(node.getText()))
         : [copy];
-    for (const node of read) standardCalls(node, written, own);
+    for (const node of read) {
+      standardCalls(node, written, own);
+      if (elsewhere) standardCalls(node, elsewhere, own, 'by code that is not checked');
+      const used = elsewhere && builtinUse(node, sources.read(file).checker, new Set(), elsewhere, isKept);
+      if (used) fail(used, `${used.getText()} may be replaced: code that is not checked writes to this name`);
+    }
   }
   const used = accessed.get(checked)!;
   // An object that is not one of a class can be an array.

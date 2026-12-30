@@ -2553,6 +2553,8 @@ export function lower(
   overriders: ReadonlyMap<string, readonly Overrider[]>;
   /** The writes to a member of an object that can be a built-in one. */
   builtinWrites: BuiltinWrite[];
+  /** The members of built-ins that other code may replace, with whether it can replace an accessor. */
+  replacedNames: ReadonlyMap<string, boolean>;
   /** With `contractsOnly`, how many functions were left out. */
   withoutContract: number;
   /** Declarations to look for in project files outside the proof groups. */
@@ -4119,6 +4121,10 @@ export function lower(
     replacedMembers,
     overriders,
     builtinWrites,
+    replacedNames: new Map([
+      ...[...replaced].map((name) => [name, false] as const),
+      ...builtinWrites.flatMap(({ key, kind }) => (kind === 'redefined' ? [[key, true] as const] : [])),
+    ]),
     ...rest,
   };
 }

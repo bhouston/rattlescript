@@ -868,7 +868,9 @@ test('a wrong value in a file without a contract counts for the fields that can 
 
 const has =
   '/** @param {ReadonlySet<string>} c @param {string} k @returns {boolean} @ensures result === c.has(k) */\n' +
-  'export function has(c, k) { return c.has(k); }\n';
+  'export function has(c, k) { return c.has(k); }\n' +
+  'export class C {\n  /** @param {ReadonlySet<string>} c @param {string} k @returns {boolean} @ensures result === c.has(k) */\n' +
+  '  asks(c, k) { return c.has(k); }\n}\n';
 const set = '/** @param {Set<string>} c */\nexport function f(c) { ';
 test.each<[string, string, boolean]>([
   ['the prototype of a function', 'export function Hash() {}\nHash.prototype.has = () => 1;', true],
@@ -949,12 +951,46 @@ test.each<[string, string, boolean]>([
 ])('a method of %s counts only if it can be one of a built-in', async (_, code, verified) => {
   const options = { 'tsconfig.json': config({ allowJs: true }) };
   const report = await check({ 'a.js': has, 'b.js': code, ...options });
-  expect(report.verified.includes('has')).toBe(verified);
+  expect(report.verified).toEqual(verified ? ['C.asks', 'has'] : []);
   if (!verified) expect(report.messages.join()).toContain('may be replaced');
   // An imported file can also have a type error, which stops the check before.
   const imported = "import * as b from './b.js';\nexport { b };\n" + has;
   const connected = await check({ 'a.js': imported, 'b.js': code + '\nexport {};', ...options });
-  expect(connected.verified.includes('has')).toBe(verified);
+  expect(connected.verified.filter((name) => ['C.asks', 'has'].includes(name))).toEqual(
+    verified ? ['C.asks', 'has'] : [],
+  );
+});
+
+test.each([
+  ['export function f(p: any): void { p.join = () => 1; }', ['counted', 'whole']],
+  ['export function f(p: any): void { p.parseFloat = () => 1; }', ['counted', 'joined']],
+  // An assignment cannot replace the accessor of a set.
+  ['export function f(p: any): void { p.size = 1; p.max = 1; p.length = 1; }', ['counted', 'joined', 'whole']],
+  ["export function f(p: any): void { Object.defineProperty(p, 'size', { value: 1 }); }", ['joined', 'whole']],
+  // Code can run a method on another object, but `new` gives a constructor and an initializer a new one.
+  ['export class K { join = 1; f() { this.join = 2; } }', ['counted', 'whole']],
+  ['export class K { join: number; constructor() { this.join = 2; } }', ['counted', 'joined', 'whole']],
+  ['export const o = { join: 1 }; o.join = 2;', ['counted', 'joined', 'whole']],
+])('methods of a class that code in another file leaves alone: %s', async (code, verified) => {
+  const cls = `export class C {
+  /** @requires xs.length === 0
+   * @ensures result === '' */
+  joined(xs: readonly string[]): string { return xs.join(); }
+  /** @ensures result === s.size */
+  counted(s: ReadonlySet<number>): number { return s.size; }
+  /** @ensures !(result < 1) */
+  whole(s: string): number { return Math.max(1, parseFloat(s)); }
+}
+`;
+  const files = { 'b.ts': code, 'tsconfig.json': config() };
+  for (const start of ['', "import * as b from './b.js';\nexport { b };\n"]) {
+    const report = await check({ 'a.ts': start + cls, ...files });
+    const own = code.includes('class K');
+    // The code of a class that no import connects does not count for `this`.
+    expect(report.verified).toEqual(
+      (own && !start ? ['counted', 'joined', 'whole'] : verified).map((name) => 'C.' + name),
+    );
+  }
 });
 
 test('a method that a file without a contract replaces counts for the methods that use it', async () => {

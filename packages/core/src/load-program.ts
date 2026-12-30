@@ -65,6 +65,8 @@ export interface ClassInputs {
   indirectStores: ReturnType<typeof indirectStores>;
   /** Why a file that no import connects can replace a method or an accessor of a class. */
   replaced: (cls: ts.ClassDeclaration, key: string) => string | undefined;
+  /** The members of built-ins that other code may replace, for a file, with whether it can replace an accessor. */
+  replacedNames: (file: string) => ReadonlyMap<string, boolean> | undefined;
   /** Whether a write of a name in another file can change an object of a class. The generated form has fewer types. */
   mayWrite: (
     file: ts.SourceFile,
@@ -392,6 +394,7 @@ function rewriteProgram(
     classes?.linked,
     classes?.statics,
     classes?.browserObject,
+    classes?.replacedNames,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);

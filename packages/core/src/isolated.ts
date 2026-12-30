@@ -427,7 +427,7 @@ function objectFunctions(source: ts.SourceFile, known: Methods) {
 // `own` has the members of imported namespaces, which no code can replace.
 export function standardCalls(
   node: ts.Node,
-  written: ReadonlySet<string>,
+  written: { has(name: string): boolean },
   own?: { has(node: ts.PropertyAccessExpression): boolean },
   where = 'in this file',
 ): void {

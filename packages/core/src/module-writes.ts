@@ -35,7 +35,7 @@ export type ModuleWrites = {
   properties: Set<string>;
   /** The part of `properties` that may reach an instance of a class from another file, with the objects that get it. */
   foreign: Map<string, ts.Expression[]>;
-  /** The rest of `properties`, which a class gives its own objects. */
+  /** The rest of `properties`, which a method can give another object that it runs on. */
   own: Set<string>;
   /** The objects that get a value under a key which only the run knows, and each text that can be the key `prototype`. */
   computed: ts.Expression[];
@@ -719,7 +719,11 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     writes.properties.add(key);
     if (value) put(writes.stores, key, value);
     // A function can run a method of a class with itself as `this`.
-    if (ownInstance(object) && key !== 'prototype') writes.own.add(key);
+    if (ownInstance(object) && key !== 'prototype') {
+      // The object in a constructor or an initializer is a new one.
+      const member = ts.findAncestor(object, ts.isClassElement)!;
+      if (!ts.isConstructorDeclaration(member) && !ts.isPropertyDeclaration(member)) writes.own.add(key);
+    }
     // As in `const modes = {}; modes.add = [1, 1]`. This object is no instance of a class. If a cast or a prototype
     // makes it one, a call of the member throws and gives no wrong result. A function there still counts.
     else if (isPlainValue(value) && key !== 'prototype' && isNewObject(object)) put(writes.added, key, object);
