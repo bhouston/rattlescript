@@ -49,7 +49,16 @@ import { standardCalls } from './isolated.js';
 import { invariantMethod } from './jsdoc.js';
 import { jsdocNumericName, numericAnnotationName, numericClaim, rejectLostType } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
-import { afterWait, checkAsync, isAsync, promiseType, refuseUnawaited, unwrap, waitsToStore } from './lower-await.js';
+import {
+  afterWait,
+  checkAsync,
+  isAsync,
+  promiseType,
+  refuseUnawaited,
+  runsAtOnce,
+  unwrap,
+  waitsToStore,
+} from './lower-await.js';
 import { refuseFeatures } from './refused-features.js';
 import {
   lengthField,
@@ -638,10 +647,14 @@ function lowerWith(
   function annotated(method: Callable, param?: ts.ParameterDeclaration) {
     const node = param ? ts.getJSDocType(param) : returnType(method);
     if (!node) return;
+    const atOnce = () => {
+      const { declaration, checker } = withContract(sources, method);
+      return runsAtOnce(declaration, checker);
+    };
     const inline =
       param &&
       ts.isMethodDeclaration(method) &&
-      !isAsync(method) &&
+      (!isAsync(method) || atOnce()) &&
       ts.isTypeLiteralNode(node) &&
       !defaultOf(method, param) &&
       !canBeOmitted(param) &&
@@ -1198,12 +1211,12 @@ function lowerWith(
     // The placeholder of a callback that keeps every field but one. Each caller has the same requirement.
     const placeholder = ts.isMethodDeclaration(method) && !code ? notification(method, new Set(), 'this') : undefined;
     const { declaration, checker, file } = code ?? withContract(sources, method);
-    const waits = isAsync(method);
+    const waits = isAsync(method) && !runsAtOnce(declaration, checker);
     const trusted = ts.isMethodDeclaration(method) && !!trustedBody(method);
     if (trusted) {
       if (
         !isMethod ||
-        waits ||
+        isAsync(method) ||
         part ||
         base ||
         file !== source ||
@@ -1220,18 +1233,20 @@ function lowerWith(
       if (!ts.getJSDocTags(method).some((t) => ['requires', 'ensures'].includes(t.tagName.text)))
         fail(method, 'A @trusted method needs a contract');
     }
-    if (waits) {
-      checkAsync(declaration, checker, false, (param) => {
+    const defaults = numericDefaults(declaration, checker, !integers, mixed);
+    const policy = { ...defaults, ...(integers && { defaultSort: plainSort }), method: true };
+    if (isAsync(method)) {
+      const objects = !waits && !!plainElements(returnType(declaration), checker, policy, file);
+      const isInstance = (param: ts.ParameterDeclaration) => {
         const originalParam = method.parameters[declaration.parameters.indexOf(param)]!;
         const declared = annotated(method, originalParam)?.declared;
         return !!declared?.type && !declared.union && !declared.nil && realClass(declared.type, method.getSourceFile());
-      });
+      };
+      checkAsync(declaration, checker, false, isInstance, objects);
       if (part)
         fail(method, 'An async method that a subclass overrides, or that overrides another one, is unsupported');
-      waiting ??= method;
+      if (waits) waiting ??= method;
     }
-    const defaults = numericDefaults(declaration, checker, !integers, mixed);
-    const policy = { ...defaults, ...(integers && { defaultSort: plainSort }), method: true };
     const views = viewPaths(
       declaration.body!,
       checker,
@@ -1241,7 +1256,7 @@ function lowerWith(
     const layout = views.views.size > 0 || method.parameters.some((param) => isView(ts.getJSDocType(param)));
     const permissions = [
       ...(ts.isMethodDeclaration(method) ? [] : ['reads', 'writes']),
-      ...(ts.isMethodDeclaration(method) && !waits ? [] : ['preserves']),
+      ...(ts.isMethodDeclaration(method) && !isAsync(method) ? [] : ['preserves']),
     ];
     // A helper function can have a measure of its own, which is checked where the function is.
     const unknown = ['invariant', 'numeric', 'assert', ...(isMethod ? ['decreases'] : []), ...permissions];
@@ -1330,12 +1345,28 @@ function lowerWith(
         : undefined;
     const signature = checker.getSignatureFromDeclaration(declaration)!;
     const instance = namedType(returned);
-    const elements =
-      records.length && !constructs && !returnsVoid && !arrayResult && !(instance && realClass(instance, file))
+    const chosen =
+      records.length &&
+      !isAsync(method) &&
+      !constructs &&
+      !returnsVoid &&
+      !arrayResult &&
+      !(instance && realClass(instance, file))
         ? recordResult(declaration, checker.getReturnTypeOfSignature(signature), checker, policy)
         : undefined;
+    const madeOf =
+      chosen || constructs || expanded || part || (records.length && !isAsync(method))
+        ? undefined
+        : plainElements(returned, checker, policy, file);
+    const elements = chosen ?? (madeOf && { sort: madeOf, array: true as const });
+    // The caller goes on later, when other code can have changed an object of a parameter or a field.
+    if (elements && isAsync(method) && records.length)
+      fail(
+        method,
+        'An async method that gives an array of objects cannot use other arrays of objects, because other code can change the objects in them before the caller goes on',
+      );
     const fields =
-      !constructs && !waits && !expanded && !part && !elements && ts.isMethodDeclaration(method)
+      !constructs && !isAsync(method) && !expanded && !part && !elements && ts.isMethodDeclaration(method)
         ? jsdocFields(returned, policy.defaultSort)
         : undefined;
     const typed = constructs || elements || fields ? undefined : annotated(method);
