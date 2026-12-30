@@ -14,7 +14,7 @@ import {
 import { sequenceClause } from './lower-sequences.js';
 import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
-import { privateRows, tableOf, tableProblem } from './constant-tables.js';
+import { privateRows, tableOf, tableProblem, type Table } from './constant-tables.js';
 import { viewClause } from './lower-views.js';
 import {
   classInvariants,
@@ -32,7 +32,9 @@ import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractT
 import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
 import { boundArrow, importsOne, mathPattern, unstableArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
-import { bindingOf, bindingsFrom, bindingsOf, namesOf } from './scopes.js';
+import { mathConstant } from './numeric-limits.js';
+import { bindingOf, bindingsFrom, bindingsOf, isGlobal, namesOf, scopeOf } from './scopes.js';
+import { pageObjects } from './library.js';
 import { varProblem } from './var-scope.js';
 import { topLevel } from './untrusted.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
@@ -51,7 +53,7 @@ type Piece = {
 type ErrorAt = (offset: number, message: string) => Diagnostic;
 
 function closedNumericExpression(node: ts.Expression): boolean {
-  if (ts.isNumericLiteral(node) || node.getText() === 'Math.PI') return true;
+  if (ts.isNumericLiteral(node) || mathConstant(node) !== undefined) return true;
   if (ts.isParenthesizedExpression(node)) return closedNumericExpression(node.expression);
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken)
     return closedNumericExpression(node.operand);
@@ -127,10 +129,17 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
 
 const copied = (d: ts.Node) => 'const ' + d.getText() + ';\n';
 
-/** Why the contents of a lookup table are unknown here. This reads the original file, since a projection leaves out code. */
-function tableUnknown(d: ts.VariableDeclaration): string | undefined {
-  const table = tableOf(d);
-  if (!table) return;
+/**
+ * The contents of a lookup table, or why they are unknown here. This reads the original file, since a projection leaves
+ * out code. A spread copies the fields of an earlier table of the file, whose contents have to be known too.
+ */
+function isolatedTable(d: ts.VariableDeclaration): Table | string | undefined {
+  const table = tableOf(d, undefined, (value) => {
+    const source = ts.isIdentifier(value) ? bindingOf(value)?.parent : undefined;
+    const top = source && ts.isVariableDeclaration(source) && source.end <= d.pos;
+    return top && ts.isSourceFile(source.parent.parent.parent) ? isolatedTable(source) : undefined;
+  });
+  if (typeof table !== 'object') return table;
   const literal = (node: ts.Expression) =>
     closedNumericExpression(node) ||
     ts.isStringLiteralLike(node) ||
@@ -139,21 +148,18 @@ function tableUnknown(d: ts.VariableDeclaration): string | undefined {
     node.kind === ts.SyntaxKind.FalseKeyword;
   // Native files keep their own declaration rules. Only a JavaScript
   // projection needs to establish row privacy before dropping other functions.
-  const problem =
-    typeof table === 'string'
-      ? table
-      : tableProblem(
-          d,
-          table,
-          (value) =>
-            literal(value) ||
-            (table.kind === 'object' &&
-              ts.isArrayLiteralExpression(value) &&
-              privateRows(d) &&
-              value.elements.every(literal)),
-        );
+  const problem = tableProblem(
+    d,
+    table,
+    (value) =>
+      literal(value) ||
+      (table.kind === 'object' &&
+        ts.isArrayLiteralExpression(value) &&
+        privateRows(d) &&
+        value.elements.every(literal)),
+  );
   // The names that a projection adds contain $.
-  return problem ?? (/[$\\]/.test(d.getText()) ? 'It has a $ or an escape, which isolated mode reserves' : undefined);
+  return problem ?? (/[$\\]/.test(d.getText()) ? 'It has a $ or an escape, which isolated mode reserves' : table);
 }
 
 /** A bigint literal with its sign. No numeric type describes one, so a constant with a declared type is not copied. */
@@ -287,8 +293,8 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
         parts.push({ origin: d.getStart(), text: copied(d) + 'export {};\n' });
         continue;
       }
-      const problem = names.has(d.name.getText()) && tableUnknown(d);
-      if (problem)
+      const problem = names.has(d.name.getText()) && isolatedTable(d);
+      if (typeof problem === 'string')
         throw new Error(`${d.name.getText()} is a module constant whose contents are unknown here. ${problem}`);
       if (
         ts.isIdentifier(d.name) &&
@@ -1006,13 +1012,17 @@ function project(
     pieces.push({ origin: 0, text: "\nimport { assert as post$$assert } from '@verifyscript/core';\n" });
   // The functions share a lookup table, so it stays outside them.
   const words = new Set(pieces.flatMap(({ text }) => text.match(/\w+/g) ?? []));
-  for (const { declarationList } of source.statements.filter(ts.isVariableStatement))
-    for (const d of declarationList.declarations)
-      if (words.has(d.name.getText()) && tableOf(d) && !tableUnknown(d)) {
+  // A table needs the earlier ones that it spreads, so go backwards.
+  const tables: Piece[] = [];
+  for (const { declarationList } of source.statements.filter(ts.isVariableStatement).toReversed())
+    for (const d of declarationList.declarations.toReversed())
+      if (words.has(d.name.getText()) && typeof isolatedTable(d) === 'object') {
         const type = ts.getJSDocType(d);
         const text = (type ? `/** @type {${type.getText()}} */ ` : '') + copied(d);
-        pieces.push({ origin: d.getStart(), text });
+        tables.push({ origin: d.getStart(), text });
+        for (const word of text.match(/\w+/g)!) words.add(word);
       }
+  pieces.push(...tables.toReversed());
   // A proof-only import connects the two projected modules so that the
   // imported lemma is proved in the same group as each of its uses.
   if (!classesOnly && source.text.includes('@lemma')) {
@@ -1078,6 +1088,23 @@ function project(
     return d;
   }
   if ('message' in parsed) return original(parsed);
+  // The projection leaves out a `const screen = ...` that it cannot copy, which must not become the screen of the page.
+  if (!classesOnly) {
+    const names = namesOf(ts.createSourceFile(source.fileName, parsed.text, ts.ScriptTarget.ES2022, true));
+    for (const name of pageObjects) {
+      const isUse = (id: ts.Identifier) => !(ts.isPropertyAccessExpression(id.parent) && id.parent.name === id);
+      if (!names.get(name)?.some((id) => isUse(id) && isGlobal(id))) continue;
+      const own = namesOf(source)
+        .get(name)
+        ?.find((id) => isUse(id) && bindingsOf(id).some((d) => ts.isSourceFile(scopeOf(d))));
+      if (own)
+        return error(
+          own.getStart(),
+          `Isolated mode leaves out the declaration of ${name}. Rename it, because a page has an object of this name`,
+        );
+      methodSources.page.add(name);
+    }
+  }
   checkNumericBindings(source.fileName, parsed.text, [source, ...methods.sources()], packTypes);
   const read = new Map([...methods.sources(), ...(checked.length ? direct.sources() : [])].map((f) => [f.fileName, f]));
   const dependencyCalls = [...read.values()].flatMap((file) => contractCalls(file, true).map(({ name }) => name));

@@ -65,6 +65,8 @@ The real insertion is on one line, the original comment stays in place, and an i
 
 **Comments inside a body** become calls in the same way. `@invariant` and `@decreases` before a loop go to the start of its body. `@assert` and the use of a lemma, `@lemma name(a)`, go before their statement. `bodyComments` in [contract-expression.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/contract-expression.ts) finds them. A tag that nothing reads is an error.
 
+**Methods of a constant object.** Before `annotate` reads a file, `copyObjectMethods` in [object-methods.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/object-methods.ts) adds a copy of each method with a contract to the end of the text, as a top-level function, and hides the contract tags of the original. An object literal has no scope of its own, so the copy means the same if it does not use `this` or `super`. Every later step, also of an isolated check, sees only a function. The name of the copy has a letter in place of the dot, which `shownName` replaces in reports, and `origin` maps positions back.
+
 **Native proof dependencies.** For a leading named `@import` from a relative `.vts` file, `checkedImport` in `proof-imports.ts` substitutes a same-length import in the checked module only. It marks that declaration for module resolution and rejects names used in source code. The native dependency is checked as a proof module. Emission reads the original file.
 
 **Tags that a comment only shows**, in a code span or a fenced example, are no contract. `withoutExamples` in `jsdoc.ts` blanks the `@` of each one when a file is read, so every later step agrees on which tags exist and every offset stays the same. A tag that is hidden by mistake would leave a guarantee unchecked, so a tag in unclear Markdown stays a real one.
@@ -78,6 +80,8 @@ The real insertion is on one line, the original comment stays in place, and an i
 ## 2. Type check
 
 `loadProgram` in [load-program.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/load-program.ts) gives the rewritten text to the TypeScript compiler API through a custom compiler host, in strict mode. A type error in a contract is therefore an ordinary TypeScript error.
+
+An isolated projection sees the ES declarations and the packs, but no globals of a page. `isolatedGlobals` declares the logging methods of `console` and each object of a page, such as `navigator`, that `project` in `isolated.ts` finds as a global name in the projected code. `project` refuses such a name if the file declares it and the projection leaves the declaration out.
 
 - **Groups.** `checkGroup` checks files together if relative imports, re-exports or path aliases to source connect them.
 - **Packages.** The host gives every function in a package's `.d.ts` file a body made of its contract tags ([library-imports.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/library-imports.ts)), so the next step reads it like a function of the project. A function of `@types/node` gets the contract that the Node pack declares for it in a module such as `verifyscript:fs`, and keeps its type.
@@ -157,7 +161,7 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **Calls.** The caller must prove the callee's `requires` clauses and may then assume its `ensures` clauses. For a function from a package, one more query must be satisfiable: that some result meets those clauses. Its body is never executed.
 
-**Constant tables.** `tableOf` splits literal strings with literal separators and keeps each part with its source. A frozen inner object supplies named fields. For an indexed read from a table of arrays, `privateRows` checks the original module for escapes or writes before `tableRead` selects a column and requires the row to exist. A spread copies a frozen array's elements. A computed read from a local literal checks that the key selects a field and evaluates the key once.
+**Constant tables.** `tableOf` expands a spread of an earlier table of the file in its place. The source of the spread must pass `tableProblem` too. `moduleTable` finds the source with the checker, and `isolatedTable` in `isolated.ts` finds it by scope and copies it into the projection. `tableOf` splits literal strings with literal separators and keeps each part with its source. A frozen inner object supplies named fields. For an indexed read from a table of arrays, `privateRows` checks the original module for escapes or writes before `tableRead` selects a column and requires the row to exist. A spread copies a frozen array's elements. A computed read from a local literal checks that the key selects a field and evaluates the key once.
 
 **Defaults in object patterns.** `tableProblem` checks mutation and escape of the whole table before `defaultsPattern` selects fields from `options ?? DEFAULTS`. A nested literal or imported array can coexist with scalar fields. `tableIn` refuses to read its contents because an alias can mutate them independently.
 
@@ -175,7 +179,7 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **A bounded spread.** For `Math.max(0, ...xs)`, `mathCall` in `lower-math.ts` stores the array separately from the fixed arguments on the `math` expression. `Execution` evaluates the fixed arguments and then the array once. It asks whether the total can exceed nine and folds up to that limit with the ordinary maximum operation. Each slot beyond the array length repeats the first argument, preserving NaN and the sign of zero.
 
-**Powers of two.** `exponentOfTwo` in `module-scope.ts` finds `2 ** x` and `Math.pow(2, x)`. For a whole `x` from 0 to 1,023, `powerOfTwo` in `float64.ts` writes `x` into the exponent bits of the result. That trusts the engine to return a power that binary64 can represent, as for a power of constants. Any other result is a function of `x` with the bounds of the `Math.pow` contract.
+**Powers of two.** `exponentOfTwo` in `module-scope.ts` finds `2 ** x` and `Math.pow(2, x)`. For a whole `x` from 0 to 1,023, `powerOfTwo` in `float64.ts` writes `x` into the exponent bits of the result. That trusts the engine to return a power that binary64 can represent, as for a power of constants. Any other result is a function of `x` with the bounds of the `Math.pow` contract. Most proofs need only the range of the power, so an attempt that can only prove replaces it by any value within `powerBounds`. A power from 0 to 1 is also a `scaledUnit`: rounding is monotone, so a comparison of `power * a + b` with a constant follows from the values at both ends.
 
 **Exceptions.** A `throw` ends the path without a result.
 
@@ -235,7 +239,7 @@ The solver does not connect a suffix with the slice of the same length. For a st
 
 **Limits.** Each attempt has a deterministic resource limit from [solver-limits.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/solver-limits.ts) and a backstop on processor time. The message says which one was reached. If Z3 runs out of memory, the function is inconclusive, and the engine discards the Z3 module and checks the remaining functions in a new one.
 
-**Retries.** Some queries are tried in several forms. A form with extra restrictions, such as sample inputs or short arrays, can find a counterexample but cannot establish a proof. A form with fewer facts can establish a proof but cannot find a counterexample.
+**Retries.** Some queries are tried in several forms. A form with extra restrictions, such as sample inputs, short arrays or an array of the numbers 1, 2 and 1, can find a counterexample but cannot establish a proof. A form with fewer facts can establish a proof but cannot find a counterexample.
 
 **Easier forms.** Z3 turns a float64 into bits and each operation on it into a circuit, which can take millions of steps for a simple claim. So a query about floats gets 30,000 steps at first. If that gives no answer, [restate.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/restate.ts) supplies other forms. The first four have small limits.
 
@@ -263,6 +267,8 @@ Comparisons with literals that hold for the whole query also give a range for ea
 
 The actual calculation is one of the possible functions, so an unsatisfiable query proves the goal. A part of the query without such a form is left out, which only adds models. This attempt never supplies a counterexample.
 
+It runs on a copy of the facts in a Z3 context of its own (`contexts.aside` in `engine.ts`). Each new term changes which way Z3 goes in later searches of the same context, and an attempt that proves nothing must not cost the proof that follows.
+
 A test of a calculated float64 for zero is first tried on its operands (`zeroTest` in [float64.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/float64.ts)). For example, a sum of squares is zero if each squared value is, and `x - y` is zero exactly if `x` is finite and `x === y`. Whether another product underflows to zero stays open there, so this form alone can only establish a proof. The inputs of its model are then tried on the original query. Like the rest of the encoding, these rules are trusted. `--require-certificates` does not use them.
 
 A comparison in the body of a loop can use the same integer approximation of a floating limit as the loop condition. The engine tries this form early for a counter that can trigger a return inside the loop.
@@ -279,7 +285,7 @@ For a product or quotient of two simple inputs, `productOrQuotientImplies` gives
 
 For extrema and conditional values, `unitBounds` in `float64.ts` keeps a constant upper bound that applies when the result is not NaN. A minimum needs one bounded operand. A maximum or a choice needs a bound on every alternative. For a positive finite constant `d`, binary64 division is monotone and maps `0` and `d` exactly to `0` and `1`. The engine can therefore keep each bound of a normalized interval without expanding the division. In particular the easier query uses `x <= d` to conclude `x / d <= 1` for a finite constant divisor of at least one. It still checks for NaN and uses the rounded quotient for value comparisons.
 
-A call can return its `number` argument unchanged on some paths, as `implies(low <= x && x <= high, result === x)` says. If the argument is a known integer, `sameInteger` in the engine keeps that integer for those paths, also through a sum with another integer. `Problem.rounded` lists what the bits of the float64 say on the other paths. A query about such a value is first tried on integers alone: each entry of `rounded` becomes a free constant, and every other fact about a float64 is left out. This can only establish a proof.
+A contract such as `result === xs.length` or `result === (x < 0 ? -x : x)`, with an integer for `x`, says that the result of a call is an integer. A call can also return its `number` argument unchanged on some paths, as `implies(low <= x && x <= high, result === x)` says. If the argument is a known integer, `sameInteger` in the engine keeps that integer for those paths, also through a sum with another integer. `Problem.rounded` lists what the bits of the float64 say on the other paths. A query about such a value is first tried on integers alone: each entry of `rounded` becomes a free constant, and every other fact about a float64 is left out. This can only establish a proof.
 
 A floating-point remainder by a literal is exact where the encoding is small: for powers of two, and for dividends below twice the divisor. For other inputs it is an uninterpreted function of the operands, cut to the range that every remainder has. `x ** 2` is an uninterpreted function too, except for the inputs that ECMAScript fixes. A proof then holds for every such function, and so for the real one, while a counterexample can be abstract. The bounds of a remainder, and of its sum with a literal, are first used in place of the rounded subtraction and addition.
 

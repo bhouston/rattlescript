@@ -78,6 +78,9 @@ interface Navigator {
   readonly maxTouchPoints: int;
   readonly userAgent: string;
   readonly geolocation: Geolocation;
+  get cookieEnabled(): boolean;
+  get language(): string;
+  get onLine(): boolean;
 }
 
 interface ScreenOrientation {

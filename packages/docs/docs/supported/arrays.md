@@ -272,7 +272,7 @@ export function separatorOf(options?: { separator?: string; digits?: number }): 
 - Code that can change the table or pass it on, such as `T.add(3)`, `T.a = 5`, `const alias = T` or `use(T)`, makes the contents unknown, and the error names that line. So does an `export`.
 - `Object.freeze({ small: 1 })` and `Object.freeze([2, 3])` allow all of this. They do not protect a `Set` or a `Map`, so do not export those.
 - Writing to a value, as in `T[k][m] = v`, is always rejected, because `T['__proto__']` is the prototype of every object.
-- With `--isolated`, tables work in functions and class methods if every entry is a literal and there is no spread. A function cannot read a table with `$` or an escape such as `\n` in its text. Methods of a class in a TypeScript file cannot read a table.
+- With `--isolated`, tables work in functions and class methods if every entry is a literal, also in the tables that a spread copies. A function cannot read a table with `$` or an escape such as `\n` in its text. Methods of a class in a TypeScript file cannot read a table.
 - Another package cannot use a contract that reads a table.
 
 ## Arrays with a fixed length

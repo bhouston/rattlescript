@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { bindingName } from './jsdoc-numeric.js';
 
 // The node in which a declared name is visible.
-function scopeOf(name: ts.Identifier): ts.Node {
+export function scopeOf(name: ts.Identifier): ts.Node {
   let node: ts.Node = name.parent;
   while (ts.isBindingElement(node) || ts.isBindingName(node)) node = node.parent;
   if (ts.isParameter(node) || ts.isFunctionExpression(node) || ts.isClassExpression(node))

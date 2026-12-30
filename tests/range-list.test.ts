@@ -45,8 +45,9 @@ test('clears an existing list', async () => {
   const store = clear.replace('class Queue {', 'class Queue {\n  ' + field);
   for (const text of [clear, store.replace('this.list.length=0', 'this.list=[]')])
     expect(await check(text)).toEqual({ verified: ['Queue.clear'], diagnostics: [] });
-  const labeled = await check(clear.replace('@ensures ', '@ensures empty: ').replace('length=0', 'length=1'));
-  expect(labeled.diagnostics[0]).toMatchObject({ clause: 'empty', line: 3 });
+  const shorter = '@requires this.list.length > 1\n   * @ensures empty: ';
+  const labeled = await check(clear.replace('@ensures ', shorter).replace('length=0', 'length=1'));
+  expect(labeled.diagnostics[0]).toMatchObject({ clause: 'empty', line: 4 });
   for (const replacement of ['length=1', 'length=4294967296', 'length+=0', 'other=0', 'length=start'])
     expect((await check(clear.replace('length=0', replacement))).verified).toEqual([]);
   expect((await check(store.replace('this.list.length=0', 'this.list=[1]'))).verified).toEqual([]);

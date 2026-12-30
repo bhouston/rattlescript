@@ -326,6 +326,60 @@ test('a constant object can copy the fields of earlier ones, and the last field 
   expect(report).toEqual({ verified: [], messages: reads.map(() => 'Postcondition failed') });
 });
 
+const isolatedSpread = (tables: string, reads: [read: string, value: unknown][]) => {
+  const tags = (value: unknown) =>
+    `/** @returns {${typeof value}}\n * @ensures result === ${JSON.stringify(value)} */\n`;
+  const functions = reads.map(([read, value], i) => `${tags(value)}export function f${i}() { return ${read}; }\n`);
+  const methods = reads.map(([read, value], i) => `${tags(value)}m${i}() { return ${read}; }\n`);
+  return check(`${tables}\n${functions.join('')}export class Reader {\n${methods.join('')}}`, {
+    extension: 'js',
+    isolated: true,
+  });
+};
+test('an isolated function or method reads a constant that is built with spreads', async () => {
+  const reads: [string, unknown][] = [
+    ['LAST.x', 2],
+    ['LAST.s', 'a'],
+    ['FIRST.x', 1],
+    ['OVER.x', 5],
+    ['TWICE.on', true],
+    ['TWICE.z', 8],
+  ];
+  const names = reads.flatMap((_, i) => ['f' + i, 'Reader.m' + i]);
+  const right = await isolatedSpread(spreads, reads);
+  expect({ ...right, verified: right.verified.toSorted() }).toEqual({ verified: names.toSorted(), messages: [] });
+  const wrong = await isolatedSpread(spreads, [
+    ['LAST.x', 1],
+    ['FIRST.x', 2],
+    ['TWICE.on', false],
+  ]);
+  expect(wrong).toEqual({ verified: [], messages: Array(6).fill('Postcondition failed') });
+});
+
+test.each([
+  ['an object that is written', 'const A = { x: 1 };\nconst T = Object.freeze({ ...A });\nA.x = 2;', /write to A\.x/],
+  [
+    'an object that is passed on',
+    'const A = { x: 1 };\nObject.assign(A, {});\nconst T = Object.freeze({ ...A });',
+    /can change it/,
+  ],
+  ['an exported object', 'export const A = { x: 1 };\nconst T = Object.freeze({ ...A });', /It is exported/],
+  [
+    'an object with a getter',
+    'const A = { get x() { return 1; } };\nconst T = Object.freeze({ ...A });',
+    /A are unknown/,
+  ],
+  ['a later object', 'const T = Object.freeze({ ...A });\nconst A = { x: 1 };', /earlier constant object/],
+  ['a call', 'const g = () => ({ x: 1 });\nconst T = Object.freeze({ ...g() });', /earlier constant object/],
+  ['a let', 'let A = { x: 1 };\nconst T = Object.freeze({ ...A });', /Declare it with const/],
+  ['an object into one that changes', 'const A = { x: 1 };\nconst T = { ...A };\nT.x = 2;', /write to T\.x/],
+])('an isolated check rejects a spread of %s', async (_, tables, message) => {
+  const { verified, messages } = await isolatedSpread(tables, [['T.x', 1]]);
+  expect(verified).toEqual([]);
+  expect(messages.join('\n')).toMatch(message);
+  expect(messages.join('\n')).toMatch(/unknown/);
+});
+
 test('a field of a constant object can be the default of a parameter', async () => {
   const code = (value: number) => `${spreads}
 /** @ensures Object.is(result, x) */

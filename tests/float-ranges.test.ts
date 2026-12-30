@@ -55,3 +55,26 @@ test('rounded interpolation needs slack at the upper endpoint', async () => {
       ?.counterexample,
   ).toBeDefined();
 });
+
+test('the size of an integer stays an integer in a call', async () => {
+  const source = `import type { int } from '@verifyscript/core';
+/** @requires Number.isFinite(x)
+ * @ensures result === (x < 0 ? -x : x) */
+const absolute = (x: number): number => Math.abs(x);
+/** @ensures result.length > 2 */
+export function size(n: int): string { return \`\${absolute(n)}px\`; }
+/** @ensures Object.is(result, n) */
+export function same(n: int): number { return absolute(n); }`;
+  const file = join(directory, 'size.ts');
+  writeFileSync(file, source);
+  let steps = 0;
+  const { verified, diagnostics } = await verify([file], {
+    onQuery: ({ functionName, resources }) => (steps += functionName === 'size' ? resources : 0),
+  });
+  expect(verified).toEqual(['absolute', 'size']);
+  // A text needs a safe integer, which took millions of steps through the bits of the result.
+  expect(steps).toBeLessThan(100_000);
+  expect(diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+  const n = Number(diagnostics[0]!.counterexample!.n);
+  expect(Object.is(Math.abs(n), n)).toBe(false);
+});

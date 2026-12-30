@@ -68,7 +68,7 @@ Isolated methods can reference named constants from relative JavaScript imports.
 
 - A method with field permissions must write `this.mask = this.mask | bit` instead of `this.mask |= bit`.
 - Signed results and unsigned results differ when bit 31 is set.
-- An imported constant must be a closed expression over numeric literals, `Math.PI`, parentheses and basic arithmetic.
+- An imported constant must be a closed expression over numeric literals, constants of `Math` such as `Math.PI`, parentheses and basic arithmetic.
 
 ## Verify fixed-size Float64Array operations
 
@@ -109,7 +109,7 @@ The [bounded queue](https://github.com/bhouston/verifyscript/blob/main/examples/
 
 **Limits.**
 
-- A method can change such an array only with `push`, `shift` and an assignment to `length`, or store a new array with `this.items = []`. It cannot read the elements.
+- A method can change such an array only with `push`, `shift` and an assignment of a length that is at most the old one, or store a new array with `this.items = []`. It cannot read the elements.
 - Each record is an object literal with numeric fields. The order in which its fields are enumerated is outside the contract.
 - `appended`, `appendedRange` and `shifted` compare with the array at entry, so they work only in `@ensures`.
 - The contract can also name a getter of `this` that only returns the field.

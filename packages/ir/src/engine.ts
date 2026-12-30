@@ -147,6 +147,8 @@ import {
   type Seq,
   type SMTArray,
   type AnySort,
+  type AstVector,
+  type Z3_ast_vector,
 } from 'z3-solver';
 import { exactMatch, parseRegex, regexTerm } from './regex.js';
 import { casedTest, literalPattern, replacedLengths, type Cased } from './string-functions.js';
@@ -198,6 +200,7 @@ let release: (() => Promise<void>) | undefined;
 /** Make and delete a context in the module of {@link context}. */
 let make: () => Context;
 let remove: (ctx: Context) => void;
+let copy: (facts: Bool[], target: Context) => Bool[];
 /** The context of the last check. A failure can still be simplified in it. */
 let current: Context | undefined;
 export function getContext() {
@@ -244,6 +247,14 @@ export function getContext() {
       return ctx;
     };
     remove = (ctx) => deleteContext(ctx.ptr);
+    copy = (facts, target) => {
+      if (!facts.length) return [];
+      const { ctx } = facts[0]!;
+      const vector = new ctx.AstVector<Bool>();
+      for (const fact of facts) vector.push(fact);
+      const Copied = target.AstVector as unknown as new (ptr: Z3_ast_vector) => AstVector<'main', Bool>;
+      return [...new Copied(Z3.ast_vector_translate(ctx.ptr, vector.ptr, target.ptr))];
+    };
     // Restrict the string alphabet to 0..0xFFFF before creating the context.
     // Each SMT character is then exactly one UTF-16 code unit, so length,
     // indexing and lexicographic order agree with JavaScript, lone surrogates
@@ -372,6 +383,18 @@ export const contexts = {
     if (current) remove(current);
     return (current = make());
   },
+
+  /**
+   * Run an extra attempt on a copy of the facts. Each new term changes which way Z3 goes in later searches of the same
+   * context, so an attempt that proves nothing could otherwise cost the proof that follows.
+   */
+  aside: async <T>(facts: Bool[], attempt: (copies: Bool[], ctx: Context) => Promise<T>): Promise<T> => {
+    const ctx = make();
+    const result = await attempt(copy(facts, ctx), ctx);
+    // After an error the module can be broken, and it is discarded as a whole.
+    remove(ctx);
+    return result;
+  },
 };
 
 /** Start the next check with a fresh module. */
@@ -379,7 +402,7 @@ async function discardContext() {
   context = undefined;
   current = undefined;
   // These closures hold the module.
-  make = remove = undefined!;
+  make = remove = copy = undefined!;
   await release?.();
   release = undefined;
 }
@@ -418,6 +441,14 @@ const readsLength = (e: Expr): boolean =>
   (e.kind === 'string' && e.method === 'length') || children(e).some(readsLength);
 /** Whether a clause can say something about the length of a string. */
 const measures = (e: Expr): boolean => ['string', 'joined', 'call'].includes(e.kind) || children(e).some(measures);
+
+/** Whether an expression is a variable, a length or a size, its negation, or a choice of these, as in `x < 0 ? -x : x`. */
+function reads(e: Expr): boolean {
+  if (e.kind === 'convert' || (e.kind === 'unary' && e.op === '-')) return reads(e.operand);
+  if (e.kind === 'conditional') return reads(e.yes) && reads(e.else);
+  const from = e.kind === 'string' && e.method === 'length' ? e.args[0]! : e;
+  return ['var', 'length', 'size'].includes(from.kind);
+}
 
 function signed(value: IntegerTerm) {
   return value.z.lt(0).or(minusZero(value));
@@ -2085,7 +2116,8 @@ class Execution {
 
   /**
    * The integer that a guarantee such as `implies(Number.isInteger(x), result === x)` gives as the result of a call with
-   * an integer, or that `result === xs.length` gives. With only the equality, the solver has to go through the bits of the result to get that integer back.
+   * an integer, or that `result === xs.length` or `result === (x < 0 ? -x : x)` gives. With only the equality, the
+   * solver has to go through the bits of the result to get that integer back.
    */
   private sameInteger(
     e: Expr,
@@ -2111,18 +2143,32 @@ class Execution {
       return same ? { ...fp.floating(this.ctx.If(holds.and(when), same.z, result.z)), partly: true } : undefined;
     }
     if ((op !== '===' && op !== 'is') || left.kind !== 'var' || left.name !== name) return;
-    const whole = right.kind === 'convert' ? right.operand : right;
-    const from = whole.kind === 'string' && whole.method === 'length' ? whole.args[0]! : whole;
-    if (!['var', 'length', 'size'].includes(from.kind)) return;
-    const read = value(right);
-    // A value that equals the result is not null or undefined.
-    const same = read.sort === 'nullable' ? read.value : read;
-    if (same?.sort !== 'float64' || !same.integer) return;
-    if (op === 'is') return same;
+    if (!reads(right)) return;
+    const whole = (z: Arith, negativeZero: Bool): fp.FloatTerm & { integer: IntegerTerm } => ({
+      ...fp.floating(fp.promote(z, negativeZero)),
+      integer: { sort: 'number', z, negativeZero },
+    });
+    const read = (part: Expr): (fp.FloatTerm & { integer: IntegerTerm }) | undefined => {
+      // The negation of a float64 does not keep its integer elsewhere, because most queries need only the bits.
+      if (part.kind === 'unary') {
+        const integer = read(part.operand)?.integer;
+        return integer && whole(integer.z.neg(), integer.z.eq(0).and(minusZero(integer).not()));
+      }
+      if (part.kind === 'conditional') {
+        const [yes, no] = [read(part.yes), read(part.else)];
+        return yes && no && select(this.ctx, predicate(value(part.test), part.loc), yes, no, part.loc);
+      }
+      const known = value(part);
+      // A value that equals the result is not null or undefined.
+      const same = known.sort === 'nullable' ? known.value : known;
+      return same?.sort === 'float64' && same.integer ? { ...same, integer: same.integer } : undefined;
+    };
+    const same = read(right);
+    if (!same || op === 'is') return same;
     const { z } = same.integer;
     // The two zeros are equal.
     const negativeZero = z.eq(0).and(this.ctx.Bool.const(symbol + 'MinusZero'));
-    return { ...fp.floating(fp.promote(z, negativeZero)), integer: { sort: 'number', z, negativeZero } };
+    return whole(z, negativeZero);
   }
 
   /** Evaluate a part of a contract, an invariant, a measure, an assertion or a ghost. */
@@ -3697,7 +3743,14 @@ class Execution {
             if (!square && floatingLiteral(e.left) !== 2)
               throw new Unsupported(loc, 'Unsupported floating-point operation **');
             if (fp.constant(b.z) === undefined || square) this.fresh++;
-            return square ? fp.square(a) : fp.powerOfTwo(b);
+            if (square) return fp.square(a);
+            const power = fp.powerOfTwo(b);
+            if (!this.quantifierDepth && fp.constant(b.z) === undefined) {
+              // Most proofs need only the bounds of the power, and not the bits of its exponent.
+              this.relaxed.push([power.z, this.ctx.Float.const('#power' + power.z.id(), this.ctx.Float.sort64())]);
+              this.relaxFacts.push(...fp.powerBounds(b.z, power.z));
+            }
+            return power;
           }
           const wholes = this.wholes(e.op, a, b);
           if (wholes && !('limit' in wholes)) return bool(wholes);
@@ -6585,7 +6638,7 @@ async function solveAlone(
       // limit of a length follows anyway.
       if (execution.readsLength && !limits && !certify)
         for (const q of problem.queries) if ('formula' in q && q.kind === 'overflow') q.brief = true;
-      answering = new Answering(ctx, problem, settings, houdini);
+      answering = new Answering(ctx, problem, settings, contexts.aside, houdini);
       const diagnostic = await answering.check(items, proof);
       if (diagnostic && answering.current?.coverage)
         answering.current.coverage.goal.status = diagnostic.counterexample ? 'refuted' : 'inconclusive';

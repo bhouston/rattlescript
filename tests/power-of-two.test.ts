@@ -60,6 +60,36 @@ export function f${i}(x: number): number { return ${i % 2 ? '2 ** x' : 'Math.pow
   ).toEqual([]);
 });
 
+test('proves a bound from the range of the exponent alone', async () => {
+  await expectProofPair({
+    name: 'tpmt',
+    source: `/**
+ * @requires 0 <= x && x <= 1
+ * @ensures x !== 0 || result === 1
+ * @ensures target: -0.001 <= result && result <= 1
+ */
+export function tpmt(x: number): number {
+  return (Math.pow(2, -10 * x) - 0.0009765625) * 1.0009775171065494;
+}`,
+    property: '-0.001 <= result && result <= 1',
+    replacement: '-0.001 <= result && result < 1',
+    witness: { x: expect.any(String) as unknown as string },
+  });
+  const { verified, messages } = await check(`
+/** @requires 0 <= x && x <= 1
+ * @ensures x !== 0 || result === 1
+ * @ensures -0.001 <= result && result <= 1 */
+function tpmt(x: number): number { return (Math.pow(2, -10 * x) - 0.0009765625) * 1.0009775171065494; }
+/** @requires 0 <= t && t <= 1
+ * @ensures t !== 0.5 || result === 0.5 */
+export function expInOut(t: number): number {
+  t *= 2;
+  return (t <= 1 ? tpmt(1 - t) : 2 - tpmt(t - 1)) / 2;
+}`);
+  expect(messages).toEqual([]);
+  expect(verified).toHaveLength(2);
+});
+
 test('bounds every other power, and does not claim its value', async () => {
   const report = await check(`
 /** @ensures Number.isNaN(x) || result >= 0 */
