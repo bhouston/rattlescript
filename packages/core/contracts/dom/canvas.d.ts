@@ -5,6 +5,52 @@ interface OffscreenCanvas {
 
 interface CanvasRenderingContext2D {
   readonly canvas: HTMLCanvasElement;
+
+  // The drawing state. A read of fillStyle or strokeStyle can give a gradient or a pattern, and some browsers lack a
+  // field that has no `get`. Browsers can round a number to float32.
+  set fillStyle(value: string);
+  set strokeStyle(value: string);
+  get globalAlpha(): NormalizedFloat;
+  set globalAlpha(value: float64);
+  get lineWidth(): float64;
+  set lineWidth(value: float64);
+  get miterLimit(): float64;
+  set miterLimit(value: float64);
+  get lineDashOffset(): float64;
+  set lineDashOffset(value: float64);
+  get shadowBlur(): float64;
+  set shadowBlur(value: float64);
+  get shadowOffsetX(): float64;
+  set shadowOffsetX(value: float64);
+  get shadowOffsetY(): float64;
+  set shadowOffsetY(value: float64);
+  get shadowColor(): string;
+  set shadowColor(value: string);
+  get lineCap(): string;
+  set lineCap(value: string);
+  get lineJoin(): string;
+  set lineJoin(value: string);
+  get font(): string;
+  set font(value: string);
+  get textAlign(): string;
+  set textAlign(value: string);
+  get textBaseline(): string;
+  set textBaseline(value: string);
+  get globalCompositeOperation(): string;
+  set globalCompositeOperation(value: string);
+  get imageSmoothingEnabled(): boolean;
+  set imageSmoothingEnabled(value: boolean);
+  get direction(): string;
+  set direction(value: string);
+  set filter(value: string);
+  set fontKerning(value: string);
+  set fontStretch(value: string);
+  set fontVariantCaps(value: string);
+  set imageSmoothingQuality(value: string);
+  set letterSpacing(value: string);
+  set textRendering(value: string);
+  set wordSpacing(value: string);
+
   /** @requires radius >= 0 */
   arc(x: int, y: int, radius: NonNegativeInteger, startAngle: int, endAngle: int, counterclockwise?: boolean): void;
 
@@ -61,6 +107,50 @@ interface CanvasRenderingContext2D {
 
 interface OffscreenCanvasRenderingContext2D {
   readonly canvas: OffscreenCanvas;
+
+  set fillStyle(value: string);
+  set strokeStyle(value: string);
+  get globalAlpha(): NormalizedFloat;
+  set globalAlpha(value: float64);
+  get lineWidth(): float64;
+  set lineWidth(value: float64);
+  get miterLimit(): float64;
+  set miterLimit(value: float64);
+  get lineDashOffset(): float64;
+  set lineDashOffset(value: float64);
+  get shadowBlur(): float64;
+  set shadowBlur(value: float64);
+  get shadowOffsetX(): float64;
+  set shadowOffsetX(value: float64);
+  get shadowOffsetY(): float64;
+  set shadowOffsetY(value: float64);
+  get shadowColor(): string;
+  set shadowColor(value: string);
+  get lineCap(): string;
+  set lineCap(value: string);
+  get lineJoin(): string;
+  set lineJoin(value: string);
+  get font(): string;
+  set font(value: string);
+  get textAlign(): string;
+  set textAlign(value: string);
+  get textBaseline(): string;
+  set textBaseline(value: string);
+  get globalCompositeOperation(): string;
+  set globalCompositeOperation(value: string);
+  get imageSmoothingEnabled(): boolean;
+  set imageSmoothingEnabled(value: boolean);
+  get direction(): string;
+  set direction(value: string);
+  set filter(value: string);
+  set fontKerning(value: string);
+  set fontStretch(value: string);
+  set fontVariantCaps(value: string);
+  set imageSmoothingQuality(value: string);
+  set letterSpacing(value: string);
+  set textRendering(value: string);
+  set wordSpacing(value: string);
+
   /** @requires radius >= 0 */
   arc(x: int, y: int, radius: NonNegativeInteger, startAngle: int, endAngle: int, counterclockwise?: boolean): void;
 

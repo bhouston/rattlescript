@@ -21,7 +21,8 @@ export function builtinUse(
   constants: Constants,
   /** The names that are written, if only those can be replaced. `limits.max = 5` cannot change `Math.max`. */
   names?: ReadonlySet<string>,
-  onlyAssignsLength = false,
+  /** Whether the code only assigns to a name, as in `x.length = 5`, and never defines or deletes it. */
+  onlyAssigns = (_name: string) => false,
 ): ts.Node | undefined {
   if (ts.isTypeNode(node)) return;
   // A read of a missing field reaches Object.prototype, and code that only reads a table calls built-in methods.
@@ -30,20 +31,20 @@ export function builtinUse(
     const declarations = valueSymbol(node, checker)?.declarations;
     if (declarations?.some((d) => d.getSourceFile().isDeclarationFile))
       return declarations.every(ownLength) ||
-        (names && onlyAssignsLength && declarations.every(typedLength)) ||
+        (names && onlyAssigns(node.text) && declarations.every((d) => typedLength(d) || webAttribute(d))) ||
         (names && (!names.has(node.text) || isStatic(node)))
         ? undefined
         : node;
     const value = resolveSymbol(node, checker)?.valueDeclaration;
     if (value && value !== node.parent && ts.isVariableDeclaration(value) && constants.has(value) && value.initializer)
-      return builtinUse(value.initializer, checker, constants, names, onlyAssignsLength) && node;
+      return builtinUse(value.initializer, checker, constants, names, onlyAssigns) && node;
   }
   if (!names) {
     if (ts.isSpreadElement(node) || ts.isForOfStatement(node) || ts.isArrayBindingPattern(node)) return node;
     const field = inheritedField(node, checker);
     if (field) return field;
   }
-  return ts.forEachChild(node, (child) => builtinUse(child, checker, constants, names, onlyAssignsLength));
+  return ts.forEachChild(node, (child) => builtinUse(child, checker, constants, names, onlyAssigns));
 }
 
 const isStatic = ({ parent }: ts.Node) =>
@@ -56,6 +57,14 @@ const typedLength = (d: ts.Declaration) =>
   ts.isInterfaceDeclaration(d.parent) &&
   /^((Uint|Int)(8|16|32)|Uint8Clamped|Float(16|32|64)|Big(Uint|Int)64)Array$/.test(d.parent.name.text) &&
   builtIn(d);
+
+// Web IDL makes a writable attribute an accessor of the prototype. A dictionary can miss an optional field.
+const webAttribute = (d: ts.Declaration) =>
+  ts.isPropertySignature(d) &&
+  !d.questionToken &&
+  !d.modifiers &&
+  builtIn(d) &&
+  /^lib\.(dom|webworker)\b/.test(basename(d.getSourceFile().fileName));
 
 const ownLength = (d: ts.Declaration) =>
   ts.isPropertySignature(d) &&

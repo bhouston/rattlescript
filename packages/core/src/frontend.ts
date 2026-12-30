@@ -3505,19 +3505,21 @@ export function lower(
       ts.isObjectLiteralExpression(unwrap(declared.initializer))
     );
   };
-  // Ordinary assignment cannot replace the inherited, getter-only length of
-  // a typed array. A deletion or a reflective definition can, even via an alias.
-  const onlyAssignsLength = [...written.values()].every(
-    (writes) =>
-      !(writes instanceof Unsupported) &&
-      (writes.foreign.get('length') ?? []).every(
-        ({ parent }) =>
-          (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
-          ts.isBinaryExpression(parent.parent) &&
-          parent.parent.left === parent &&
-          parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken,
-      ),
-  );
+  // Ordinary assignment cannot replace an accessor of a prototype, such as the length of a typed array or the
+  // lineWidth of a canvas context. A deletion or a reflective definition can, even via an alias.
+  const onlyAssigns = (name: string) =>
+    [...written.values()].every(
+      (writes) =>
+        !(writes instanceof Unsupported) &&
+        (writes.foreign.get(name) ?? []).every(
+          ({ parent }) =>
+            (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
+            ts.isBinaryExpression(parent.parent) &&
+            parent.parent.left === parent &&
+            parent.parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+            parent.parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment,
+        ),
+    );
   const foreignNames = new Set(
     [...written.values()].flatMap((writes) =>
       writes instanceof Unsupported
@@ -3674,7 +3676,7 @@ export function lower(
       const parts = readParts(declaration);
       const find = (names?: ReadonlySet<string>) => {
         for (const part of parts) {
-          const found = builtinUse(part, checker, constants, names, onlyAssignsLength);
+          const found = builtinUse(part, checker, constants, names, onlyAssigns);
           if (found) return found;
         }
         return;

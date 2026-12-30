@@ -30,7 +30,7 @@ import {
 } from './lower-await.js';
 import { newCollection } from './lower-collections.js';
 import { newDate } from './lower-dates.js';
-import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
+import { fieldPath, guardOf, input, objectPath, presence, setField } from './lower-objects.js';
 import { genericPattern, heldRecord } from './generic-fields.js';
 import { matchLocal } from './lower-matches.js';
 import { bindRecord, changedRecord, elementAssign, ofRecord, recordLocal } from './lower-records.js';
@@ -395,6 +395,21 @@ export function assign(
     !target && assignment && (moveLocal(lowering, assignment, scope) ?? elementAssign(lowering, assignment, scope));
   if (stored) return stored;
   if (ofRecord(lowering, left)) changedRecord(left, checker);
+  const compound = compoundOperator(assignment ? assignment.operatorToken.kind : step!.operator);
+  const set = setField(lowering, left, scope, (sort, read) => {
+    if (saved) return convert(saved, sort, left);
+    if (assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+      return lowering.expected(assignment.right, scope, executable, sort);
+    if (!assignment || !compound) return fail(update, `Write ${left.getText()} = ... with the new value`);
+    const { right } = assignment;
+    const value = lowering.expression(right, scope, executable);
+    return convert(
+      scalarBinary(update!, loc, compound, left, read(), right, value, float64, mixed, fail),
+      sort,
+      update,
+    );
+  });
+  if (set) return [set];
   if (ts.isElementAccessExpression(left)) {
     const receiver = left.expression;
     const name = ts.isIdentifier(receiver) ? lowering.irName(receiver) : '';
@@ -475,7 +490,6 @@ export function assign(
     expr = convert(value, sort, assignment.right);
   } else {
     // Exactly the lowering of `x = x op e`, so every obligation of the long form applies.
-    const op = compoundOperator(assignment ? assignment.operatorToken.kind : step!.operator)!;
     const one: Typed =
       sortParts(sort).base === 'bigint'
         ? { sort: 'bigint', expr: { loc, kind: 'literal', value: 1n } }
@@ -487,7 +501,7 @@ export function assign(
     value = scalarBinary(
       update!,
       loc,
-      op,
+      compound!,
       left,
       lowering.expression(left, scope, executable),
       right,
