@@ -161,5 +161,14 @@ export async function generateLeanProof(file: string, witness?: readonly bigint[
   if (values.length !== fn.params.length || values.some((v) => typeof v !== 'bigint'))
     throw new Error('Provide one bigint witness per parameter');
   const { contract, lean } = render(fn, values);
-  return { name: fn.name, lean, sourceHash: await hash(source), contractHash: await hash(contract) };
+  return {
+    /** The name of the verified function. */
+    name: fn.name,
+    /** The proof script for Lean. */
+    lean,
+    /** The SHA-256 hash of the source file. */
+    sourceHash: await hash(source),
+    /** The SHA-256 hash of the Lean theorem that states the contract. */
+    contractHash: await hash(contract),
+  };
 }
