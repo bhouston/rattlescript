@@ -135,3 +135,60 @@ export function f(${param}): number { return 1; }`);
     );
   },
 );
+
+// A new array of such arrays, or of objects, as an argument (#1866).
+const rows = `type Range = readonly [number, number];
+/** @ensures result === ranges.length */
+export function countRanges(ranges: readonly Range[]): number { return ranges.length; }
+/** @requires ranges.length > 0
+ * @ensures Object.is(result, ranges[0][1]) */
+export function firstEnd(ranges: readonly Range[]): number { return ranges[0]![1]; }
+/** @requires xs.length > 0
+ * @ensures result === xs[0].a */
+export function firstName(xs: readonly { a: string; b: number }[]): string { return xs[0]!.a; }
+/** @requires n > 0
+ * @ensures result > 0 */
+export function positive(n: number): number { return n; }
+`;
+const rowFunctions = ['countRanges', 'firstEnd', 'firstName', 'positive'];
+test('passes a new array of tuples or objects', async () => {
+  const callers = `/** @ensures result === 1 */
+export function one(x: number): number { return countRanges([[x, 1]]); }
+/** @ensures result === 2 */
+export function two(x: number, r: Range): number { return countRanges([r, [x, 1]]); }
+/** @ensures result === 0 */
+export function none(): number { return countRanges([]); }
+/** @ensures Object.is(result, y) */
+export function end(x: number, y: number): number { return firstEnd([[x, y], [y, x]]); }
+/** @ensures result === s */
+export function name(s: string): string { return firstName([{ b: 1, a: s }]); }
+/** @requires n > 0 */
+export function called(n: number): number { return countRanges([[positive(n), 1]]); }`;
+  expect(await run(rows + callers)).toEqual({
+    verified: [...rowFunctions, 'one', 'two', 'none', 'end', 'name', 'called'],
+    messages: [],
+  });
+  const js = `/** @param {readonly (readonly [number, number])[]} ranges
+ * @returns {number}
+ * @ensures result === ranges.length */
+export function count(ranges) { return ranges.length; }
+/** @param {number} x
+ * @returns {number}
+ * @ensures result === 1 */
+export function one(x) { return count([[x, 1]]); }`;
+  expect(await run(js, '.js', true)).toEqual({ verified: ['count', 'one'], messages: [] });
+});
+test.each([
+  ['return countRanges([[x, 1]]);', 'Postcondition failed'],
+  ['return firstEnd([]);', 'Precondition failed calling firstEnd'],
+  ['return countRanges([[1, positive(x)]]);', 'Precondition failed calling positive'],
+  ['return firstName([{ a: "", b: positive(x) }]).length;', 'Precondition failed calling positive'],
+  // Each column is an argument, so a check could use what a later call ensures.
+  ['return countRanges([[x, 1], [positive(x), 2]]);', 'Store the result of each call'],
+  ['return countRanges([...rs, [1, 2]]);', 'Give an array with a spread a name'],
+])('a new array of tuples or objects proves no more: %s', async (body, message) => {
+  const { verified, messages } = await run(`${rows}/** @ensures result === 2 */
+export function f(x: number, rs: readonly Range[]): number { ${body} }`);
+  expect(verified).toEqual(rowFunctions);
+  expect(messages.join('\n')).toContain(message);
+});

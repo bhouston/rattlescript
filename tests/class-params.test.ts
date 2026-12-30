@@ -45,7 +45,7 @@ describe('fields', () => {
     ['@mark width = 1;', 'width has a decorator, which can turn it into an accessor'],
     ['width: number; constructor(w: number) { if (w) this.width = w; else this.width = 1; }', unset],
     ['width: number; constructor(w: number) { if (w) { this.width = 1; return; } this.width = w; }', unset],
-    ['width: any = 1;', 'A field of type any is unsupported'],
+    ['width: any = 1;', 'Expected float64, got a value that can have another type'],
     ['width = 1 as unknown as number & object;', 'Declare the type of width'],
     [
       'constructor(readonly width: number) {}',

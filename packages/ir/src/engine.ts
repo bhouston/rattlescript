@@ -3915,7 +3915,6 @@ class Execution {
             const sufficient =
               fp.unchangedInteger(e.op, a, b) ??
               fp.unitImplies(e.op, a, b) ??
-              (this.quantifierDepth ? undefined : fp.productOrQuotientImplies(e.op, a.z, b.z)) ??
               (this.inClause && !this.quantifierDepth && e.left.kind === 'var' && e.right.kind === 'var'
                 ? fp.stepImplies(e.op, a.z, b.z)
                 : undefined);
@@ -5470,16 +5469,6 @@ class Execution {
           }
       }
     }
-    if (abstractTrig && !this.quantifierDepth)
-      for (const param of spec.params) {
-        const { z } = env.get(param.name) as fp.FloatTerm;
-        if (this.ctx.isConst(z)) continue;
-        const finite = fp.finiteOnUnit(z);
-        if (finite) {
-          this.relaxed.push([z, this.ctx.Float.const('#angle' + z.id(), z.sort)]);
-          this.relaxFacts.push(finite);
-        }
-      }
     if (invalid) {
       const same = fp.classify('isNaN', result as fp.FloatTerm).eq(invalid);
       this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(same) });

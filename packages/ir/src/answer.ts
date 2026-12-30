@@ -60,6 +60,7 @@ import {
   withoutCalls,
   withoutFloats,
 } from './restate.js';
+import { approximate } from './rounding-errors.js';
 import { simplestModel, type Special } from './simplest-model.js';
 import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTimeoutMs } from './solver-limits.js';
 import { resourceDelta } from './verified-resources.js';
@@ -1001,9 +1002,10 @@ export class Answering {
             status = await restated(facts);
             // A square root circuit can exhaust the solver before a later retry, and most proofs about rounding end here.
             if (status === 'unknown' && !q.expectSat)
-              status = await this.aside(facts, (copies, ctx) =>
-                weaker(ordered(ctx, copies, true)?.formulas, 'restated'),
-              );
+              status = await this.aside(facts, async (copies, ctx) => {
+                const order = await weaker(ordered(ctx, copies, true)?.formulas, 'restated');
+                return order === 'unknown' ? weaker(approximate(ctx, copies), 'restated') : order;
+              });
             // The model satisfies the rules for sets too.
             if (status === 'sat') first = 'sat';
             // After push() Z3 solves incrementally, which is far slower for bits alone than one translation of the query.

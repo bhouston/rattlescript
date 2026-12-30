@@ -14,6 +14,7 @@ import {
   withoutCalls,
   withoutFloats,
 } from '../src/restate.js';
+import { approximate, fraction } from '../src/rounding-errors.js';
 import { roundingFacts, type Operation } from '../src/rounding-facts.js';
 import { safe } from '../src/terms.js';
 
@@ -352,6 +353,53 @@ describe('the order of float64 values', () => {
     expect(answer).toBe('unsat');
     expect(next() - second).toBe(second - first);
   });
+  test('the actual results stay possible with real numbers and rounding errors', async () => {
+    let state = 11;
+    const random = (below: number) => (state = nextState(state)) % below;
+    const rm = ctx.FloatRM.RNE();
+    const real = (value: number) => ctx.Real.val(fraction(value)) as unknown as Arith;
+    // Numbers of any size, and some with the same exponent.
+    const any = () => {
+      const size = (1 + random(2 ** 30) / 2 ** 30) * 2 ** (random(3) ? random(8) - 4 : random(2098) - 1074);
+      return random(2) ? size : -size;
+    };
+    type Made = [FP, number];
+    const make = (depth: number, inputs: Made[]): Made => {
+      const kind = depth ? random(8) : 0;
+      if (kind < 2) return inputs[random(inputs.length)]!;
+      const [a, m] = make(depth - 1, inputs);
+      const [b, n] = make(depth - 1, inputs);
+      if (kind === 2) return [ctx.If(a.lt(b), a.abs(), b.neg()) as FP, m < n ? Math.abs(m) : -n];
+      if (kind === 3) return [a.add(rm, b), m + n];
+      if (kind === 4) return [a.sub(rm, b), m - n];
+      return kind < 7 ? [a.mul(rm, b), m * n] : [a.div(rm, inputs[2]![0]), m / inputs[2]![1]];
+    };
+    let stated = 0;
+    for (let round = 0; round < 300; round++) {
+      const [a, b, k] = [any(), any(), any()];
+      const [term, value] = make(3, [
+        [x, a],
+        [y, b],
+        [float(k), k],
+      ]);
+      const around = (z: FP, v: number) => [z.ge(v - Math.abs(v) * random(4)), z.le(v + Math.abs(v) * random(4))];
+      const bounds = [...around(x, a), ...around(y, b)];
+      // The value of each input is given as a real number, so the ranges do not have it.
+      const given = [x.toReal().eq(real(a)), y.toReal().eq(real(b))];
+      const claim = Number.isFinite(value) ? term.toReal().eq(real(value)) : term.isInf().or(term.isNaN());
+      const found = approximate(ctx, [...bounds, ...given, claim]);
+      if (!found) continue;
+      stated++;
+      const solver = new ctx.Solver();
+      try {
+        solver.add(...found);
+        expect(await solver.check(), `${term.sexpr()} for ${[a, b, k].join()}`).toBe('sat');
+      } finally {
+        solver.release();
+      }
+    }
+    expect(stated).toBeGreaterThan(100);
+  }, 60_000);
 
   test('abstract arithmetic keeps what does not depend on a quantifier, and leaves out what it cannot say', async () => {
     const rm = ctx.FloatRM.RNE();
