@@ -4,7 +4,7 @@ sidebar_label: Theorem
 
 # VerifyScript versus Theorem
 
-[Theorem](https://github.com/theoremts/theorem) checks TypeScript contracts with Z3 and can [turn a counterexample into a regression test](https://github.com/theoremts/theorem#counterexamples-as-regression-tests), and this page suggests a contract and saves a failing input in both tools.
+[Theorem](https://github.com/theoremts/theorem) checks TypeScript contracts with Z3 and can [turn a counterexample into a regression test](https://github.com/theoremts/theorem#counterexamples-as-regression-tests).
 
 ## Save a failing input
 

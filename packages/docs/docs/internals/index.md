@@ -6,9 +6,9 @@ sidebar_label: Overview
 
 # VerifyScript internals
 
-VerifyScript translates each function into a small intermediate language, executes that with symbols in place of values, and asks the [Z3](https://github.com/Z3Prover/z3) solver whether any input can break the contract. This page follows a function through those steps, then explains the design and where it comes from.
+VerifyScript translates each function into a small intermediate language, executes that with symbols in place of values, and asks the [Z3](https://github.com/Z3Prover/z3) solver whether any input can break the contract.
 
-You do not need any of this to use VerifyScript. For what a passing check means, read [how verification works](../verification.md). To work on the code, continue with [the pipeline in code](pipeline.md), the [source map](source-map.md) and [how to change the verifier](changing-the-verifier.md).
+For what a passing check means, read [how verification works](../verification.md). To work on the code, continue with [the pipeline in code](pipeline.md), the [source map](source-map.md) and [how to change the verifier](changing-the-verifier.md).
 
 ## The pipeline
 

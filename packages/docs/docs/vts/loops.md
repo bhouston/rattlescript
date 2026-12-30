@@ -5,7 +5,7 @@ sidebar_label: Loop proofs
 
 # Loop proofs
 
-This page gives the `.vts` syntax for `invariant` and `decreases` clauses and the rules by which VerifyScript infers them, which also apply to TypeScript and JavaScript, where [the clauses are comments](../loop-invariants.md).
+In `.vts` files, use `invariant` and `decreases` to describe a loop. In JavaScript and TypeScript, [write the clauses in comments](../loop-invariants.md). VerifyScript uses the same inference rules in all three languages.
 
 ## Write an invariant and a measure
 

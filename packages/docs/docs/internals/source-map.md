@@ -5,7 +5,7 @@ sidebar_label: Source map
 
 # Source map
 
-This page says what each package and each module of the verifier does, and where to start reading. [The pipeline in code](pipeline.md) shows how the modules work together.
+Find the package or module responsible for a task below. [The pipeline in code](pipeline.md) shows how the modules work together.
 
 ## Packages
 

@@ -4,7 +4,7 @@ sidebar_label: formver-ts
 
 # VerifyScript versus formver-ts
 
-[formver-ts](https://github.com/n3m6/formver-ts) is a Bun plugin that verifies TypeScript functions and can [keep checks at public entry points](https://github.com/n3m6/formver-ts/blob/a76c4eb/docs/INJECT_NOTES.md), and this page guards the same exported function in both tools.
+[formver-ts](https://github.com/n3m6/formver-ts) is a Bun plugin that verifies TypeScript functions and can [keep checks at public entry points](https://github.com/n3m6/formver-ts/blob/a76c4eb/docs/INJECT_NOTES.md).
 
 ## Protect a library export
 

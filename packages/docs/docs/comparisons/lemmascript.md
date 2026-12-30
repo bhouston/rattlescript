@@ -4,7 +4,7 @@ sidebar_label: LemmaScript
 
 # VerifyScript versus LemmaScript
 
-[LemmaScript](https://github.com/midspiral/LemmaScript) reads [specifications in TypeScript comments](https://github.com/midspiral/LemmaScript/blob/main/SPEC.md) and generates code for Dafny or Lean, and this page writes the same function contract in both tools.
+[LemmaScript](https://github.com/midspiral/LemmaScript) reads [specifications in TypeScript comments](https://github.com/midspiral/LemmaScript/blob/main/SPEC.md) and generates code for Dafny or Lean.
 
 ## Translate a function contract
 

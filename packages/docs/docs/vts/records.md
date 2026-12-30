@@ -5,7 +5,7 @@ sidebar_label: Records
 
 # Records in VerifyScript modules
 
-This page shows how to return, pass and change records, and how to read the arrays, tags and keys in them, in [`.vts` modules](../vts.md) and in TypeScript or JavaScript files with JSDoc contracts, which follow the same rules.
+The same rules for records apply to [`.vts` modules](../vts.md) and to JavaScript and TypeScript files with JSDoc contracts.
 
 ## Copy a record in a return statement
 

@@ -5,8 +5,6 @@ sidebar_label: Values and types
 
 # Values and types
 
-This page lists the types that a checked function can use and shows how to handle `null`, `undefined`, literal types, unions, `unknown` and `any`.
-
 | Feature                       | Status      | Notes                                                                                                                                                |
 | ----------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `number`                      | Supported   | Real JavaScript numbers, with fractions, NaN and infinities                                                                                          |

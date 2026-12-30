@@ -16,7 +16,7 @@
 
 # @verifyscript/core
 
-Check contracts on JavaScript and TypeScript functions from Node.js, and get an input that breaks them. This is the library behind [VerifyScript](https://github.com/bhouston/verifyscript). To check files from a terminal or CI, install [`verifyscript`](https://www.npmjs.com/package/verifyscript) instead.
+Use [VerifyScript](https://github.com/bhouston/verifyscript) from Node.js to check JavaScript and TypeScript contracts. For the CLI, install [`verifyscript`](https://www.npmjs.com/package/verifyscript).
 
 [API guide](https://verifyscript.org/docs/api) · [Tutorial](https://verifyscript.org/docs/tutorial) · [Playground](https://verifyscript.org/playground) · [GitHub](https://github.com/bhouston/verifyscript)
 

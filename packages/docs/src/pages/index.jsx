@@ -250,10 +250,8 @@ export default function Home() {
               </em>
             </h1>
             <p className={styles.lead}>
-              VerifyScript is a JSDoc-powered <Link to="/docs/formal-verification">formal verification</Link> tool for
-              JavaScript and TypeScript inspired by{' '}
-              <a href="https://github.com/anthropics/rattle">Anthropic’s Rattle</a>. It is designed to be adopted
-              incrementally: start with one function and grow coverage over time.
+              VerifyScript uses <Link to="/docs/formal-verification">formal verification</Link> to check JSDoc contracts
+              in JavaScript and TypeScript. Start with one function in your project.
             </p>
           </div>
           <div className={styles.demo}>

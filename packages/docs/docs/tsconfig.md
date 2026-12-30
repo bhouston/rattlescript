@@ -1,6 +1,6 @@
 # TypeScript projects
 
-This guide shows how to check a project that has a `tsconfig.json`: which files and functions `vsc check` covers, how imports are resolved, what stops a check, and which options count.
+Run `vsc check` to check the project defined by the nearest `tsconfig.json`. Use `--project` to choose another project.
 
 ```sh
 vsc check                      # check the project of the nearest tsconfig.json

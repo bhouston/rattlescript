@@ -5,8 +5,6 @@ sidebar_label: Common rejections
 
 # Common rejections and what to do
 
-This page lists the messages that most first checks run into, each with what to write so that the code verifies.
-
 | Message or code                                        | What to write                                                                                                                       |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `Unsupported statement` or `Unsupported expression`    | [Compute in a checked function](#unsupported-statement-or-unsupported-expression), and leave the rest to the code that calls it.    |

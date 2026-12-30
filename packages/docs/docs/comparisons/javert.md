@@ -4,7 +4,7 @@ sidebar_label: JaVerT
 
 # VerifyScript versus JaVerT
 
-[JaVerT](https://gillianplatform.github.io/publications/javert.html) uses separation logic to reason about JavaScript objects, including property descriptors and prototype lookup, and this page checks the same property write in both tools.
+[JaVerT](https://gillianplatform.github.io/publications/javert.html) uses separation logic to reason about JavaScript objects, including property descriptors and prototype lookup.
 
 ## Check a property write
 

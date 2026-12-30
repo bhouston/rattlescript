@@ -4,7 +4,7 @@ description: Catch a pagination bug with a JSDoc contract, turn a counterexample
 
 # Tutorial: catch a bug in five minutes
 
-You write a small function, state what it must do, get an input that breaks it, and keep the check in CI; you need Node.js 22.12 or later and no knowledge of formal verification.
+Find a pagination bug, turn the failing input into a regression test and run the check in CI. You need Node.js 22.12 or later.
 
 ## 1. Install
 

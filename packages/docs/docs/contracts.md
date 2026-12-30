@@ -1,6 +1,6 @@
 # Library contracts
 
-This reference covers the contracts that VerifyScript does not prove but trusts: those of the packages you import, of built-in APIs, of your own `@trusted` functions and of Zod and Effect schemas, and how to publish and audit them.
+VerifyScript trusts contracts from imported packages, built-in APIs, `@trusted` functions, and Zod and Effect schemas. Audit these contracts because proofs can depend on them.
 
 ## Contracts of packages
 

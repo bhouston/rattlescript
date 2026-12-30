@@ -95,16 +95,17 @@ test('fork manifests, reports, index and homepage agree', () => {
   expect(checked).toHaveLength(manifests.length);
   expect(new Set(checked)).toEqual(new Set(manifests));
 
-  const mature = `${forks.bugs} bugs affecting ${forks.functions} functions in ${forks.buggy} of ${forks.projects} projects`;
   expect(index).toContain(
     `${forks.bugs + users.bugs} bugs in ${forks.buggy + users.buggy} of ${forks.projects + users.projects} projects`,
   );
-  expect(index).toContain(mature);
   expect(index).toContain(`These ${users.projects} projects check`);
   expect(index).toContain(`${users.bugs} bugs in ${users.buggy} of them`);
   const home = readFileSync(join(docs, 'src/pages/index.jsx'), 'utf8');
-  expect(home).toContain(`${forks.projects} popular open-source projects`);
-  expect(home).toContain(
-    `${forks.bugs} bugs affecting ${forks.functions} functions and methods</strong> in ${forks.buggy} of them`,
-  );
+  for (const page of [index, home]) {
+    const text = page.replace(/<\/?strong>|\*\*/g, '');
+    expect(text).toContain(`${forks.projects} popular open-source projects`);
+    expect(text).toContain(
+      `${forks.bugs} bugs affecting ${forks.functions} functions and methods in ${forks.buggy} of them`,
+    );
+  }
 });

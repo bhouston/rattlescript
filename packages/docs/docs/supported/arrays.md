@@ -5,8 +5,6 @@ sidebar_label: Arrays and collections
 
 # Arrays and collections
 
-This page lists which array methods, `Map` and `Set` operations and lookup tables a checked function can use.
-
 A local copy such as `var keys = xs.slice()` or `let keys = xs.map(f)` can be read like a `const` when the binding is never assigned again. The usual scope checks for `var` still apply.
 
 Use `xs.length` to count elements. For `Object.keys(xs)` to enumerate exactly the indexes in order, each index must be an enumerable own property and there must be no extra enumerable string keys. An array type alone cannot establish these conditions.

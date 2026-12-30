@@ -4,7 +4,7 @@ sidebar_label: Verus
 
 # VerifyScript versus Verus
 
-[Verus](https://github.com/verus-lang/verus) verifies Rust programs with separate executable code, specifications and [proof functions](https://verus-lang.github.io/verus/guide/proof_functions.html), and this page proves a recursive sum in both tools.
+[Verus](https://github.com/verus-lang/verus) verifies Rust programs with separate executable code, specifications and [proof functions](https://verus-lang.github.io/verus/guide/proof_functions.html).
 
 ## Prove a recursive sum
 

@@ -1,8 +1,8 @@
 # Common functions
 
-Functions that already verify and that people often try first, each with a contract to copy and a change that makes the check fail.
+Each example includes a working contract and a change that makes it fail.
 
-Copy one into a `.js` file of its own (`.ts` for the paging example) and run `vsc check` on it.
+Copy an example into its own `.js` file and run `vsc check` on it. Use `.ts` for the paging example.
 
 | You are writing                   | Example                                                               | What it shows                         |
 | --------------------------------- | --------------------------------------------------------------------- | ------------------------------------- |

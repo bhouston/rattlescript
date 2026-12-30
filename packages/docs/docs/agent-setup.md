@@ -4,7 +4,7 @@ description: Instructions for a coding agent that sets up VerifyScript in an exi
 
 # Set up a project with an agent
 
-These are instructions for a coding agent. To use them, open your project and give your agent this prompt:
+Open your project and give your coding agent this prompt.
 
 ```text
 Use this guide to set up VerifyScript in this project:
@@ -15,13 +15,13 @@ The rest of this page is written for the agent.
 
 ## What to aim for
 
-VerifyScript checks contracts in JSDoc comments and reports inputs that break them. It is designed to be adopted incrementally: functions without contracts stay as they are, and coverage grows over time. In the first session, set up the check, verify about five functions and report what you found. Do not try to cover the whole project.
+Install VerifyScript, write JSDoc contracts for about five functions, run the checks and report what you find.
 
-Do not change what existing code does, unless the user asked you to fix bugs. Report a bug with an input that shows it.
+Report each bug with an input that reproduces it. Preserve existing behavior unless the user asked you to fix bugs.
 
 ## 1. Install
 
-You need Node.js 22.12 or later. Install VerifyScript as a development dependency, not globally, with the package manager of the project:
+Use Node.js 22.12 or later. Install VerifyScript as a development dependency with your project’s package manager.
 
 ```sh
 npm install --save-dev verifyscript

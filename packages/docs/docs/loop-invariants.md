@@ -5,11 +5,11 @@ sidebar_label: Loop invariants
 
 # Loop invariants in JavaScript and TypeScript
 
-A loop invariant is a fact that is true before a loop and after every iteration, and this page shows when you need one and how to write it in a comment before the loop.
+A loop invariant holds before the loop and after every iteration.
 
 ## Start without one
 
-A counted `for` loop or `for...of` over a readonly array infers its index bounds and progress, so many simple loops need no annotation. Save this as `count.js` and check it with `vsc check count.js`.
+VerifyScript often infers index bounds and progress for counted `for` loops and `for...of` loops over readonly arrays. Save this example as `count.js` and run `vsc check count.js` without adding a loop invariant.
 
 ```js
 /**

@@ -5,7 +5,7 @@ sidebar_label: 'Aliasing and calls'
 
 # Aliasing and method calls
 
-This page covers calls from one method to another and the tags that say which objects and fields a method may touch when two names can mean one object.
+Two names can refer to the same object. Use contract tags to specify which objects and fields a method may change.
 
 ## Follow calls between methods
 

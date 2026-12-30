@@ -1,6 +1,6 @@
 # Core API guide
 
-This guide shows how to check files from Node.js with `@verifyscript/core`: the basic call first, then its options, then the functions for caching, proof evidence and typed memory.
+Use `@verifyscript/core` to check files from Node.js.
 
 ```sh
 npm install --save-dev @verifyscript/core
