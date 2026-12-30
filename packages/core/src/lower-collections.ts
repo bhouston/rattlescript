@@ -114,6 +114,8 @@ export function mapEntry(
   const map = ts.isPropertyAccessExpression(callee) && lowering.mapOf(callee.expression);
   if (!map || !ts.isCallExpression(node) || callee.name.text !== 'get') return;
   if (lowering.skips(node) || lowering.skips(callee)) fail(node, `Expected ${map.name}.get(key)`);
+  // `recordPath` gives the way to an object.
+  if (typeof (map.sort as Shape)[1]!.sort !== 'string') return;
   const loc = location(node);
   const [key, value] = leaves(map.name + '[]', map.sort as Shape);
   return lookup(
@@ -143,6 +145,7 @@ export function mapRead(lowering: Lowering, node: ts.Expression, scope: Scope, m
   const used = ts.isPropertyAccessExpression(callee) && !skips && callee.name.text;
   if (used === 'size' && callee === node)
     return { sort: 'number', expr: { kind: 'length', name, loc: location(node) } };
+  if (used === 'get' && ts.isCallExpression(node) && typeof (map.sort as Shape)[1]!.sort !== 'string') return;
   if (used === 'has' && ts.isCallExpression(node))
     return search(lowering, node, scope, mode, name, sort, 'includes', true);
   return fail(node, mapUses);
