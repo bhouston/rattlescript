@@ -324,7 +324,8 @@ export function objectChangers(
           (ts.isPropertyAccessExpression(target) ||
             (ts.isElementAccessExpression(target) &&
               (ts.isStringLiteral(target.argumentExpression) ||
-                ts.isNumericLiteral(target.argumentExpression) ||
+                (ts.isNumericLiteral(target.argumentExpression) &&
+                  checker.isTupleType(checker.getTypeAtLocation(target.expression))) ||
                 scalarArray(target.expression, checker)))) &&
           fromParameter(target.expression, fn, checker)
         );
