@@ -32,7 +32,7 @@ import {
   wrapper,
 } from './module-writes.js';
 import { moduleSpecifier } from './module-scope.js';
-import { bodyClause, bodyTags, hasContractTag, trustedBody } from './contract-expression.js';
+import { bodyClause, bodyTags, clauseNames, hasContractTag, trustedBody } from './contract-expression.js';
 import { constructorFieldType, declaredType, stringFields } from './string-tokens.js';
 import {
   anyType,
@@ -757,13 +757,17 @@ export class Methods {
     if (cached) return cached;
     const text = this.checked?.generated?.get(path)?.text ?? ts.sys.readFile(path);
     if (text === undefined) throw new Error('Cannot resolve method dependency ' + path);
-    const source = ts.createSourceFile(
-      path,
-      text,
-      ts.ScriptTarget.ES2022,
-      true,
-      javascriptFile.test(path) ? ts.ScriptKind.JS : path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-    );
+    const kind = javascriptFile.test(path)
+      ? ts.ScriptKind.JS
+      : path.endsWith('.tsx')
+        ? ts.ScriptKind.TSX
+        : ts.ScriptKind.TS;
+    const parse = (code: string) => ts.createSourceFile(path, code, ts.ScriptTarget.ES2022, true, kind);
+    let source = parse(text);
+    // `annotate` does this for the checked file itself.
+    const named = clauseNames(source);
+    if (named?.problem) throw new Error(`${named.problem.message} in ${path}`);
+    if (named) source = parse(named.text);
     if ((source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length)
       throw new Error('Invalid JavaScript in ' + path);
     this.parsed.set(path, source);
