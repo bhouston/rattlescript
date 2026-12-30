@@ -8,6 +8,7 @@ import type {
   Fn,
   Nullable,
   Param,
+  Place,
   Presence,
   Scalar,
   Shape,
@@ -44,6 +45,7 @@ import {
   hasDate,
   scalarUnion,
   primitive,
+  refuseCastResult,
   refuseFalsy,
   reliedOn,
   scalarAnnotation,
@@ -210,11 +212,15 @@ export interface ObjectForms {
   result?: ObjectType;
   /** Whether a parameter can be undefined. */
   nullable: boolean;
+  /** A parameter without a type counts as a number, as in a method that takes and returns no missing scalar. */
+  untyped?: boolean;
   /** Whether an expression is `this`, a reference, or read from or called on one. It lowers nothing. */
   refers(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): boolean;
   /** Both return undefined for the forms that a function has too. */
   expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed | undefined;
   statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined;
+  /** For a call that changes a map and gives a value: the value, and the statements that run before it is read. */
+  update?(lowering: Lowering, node: ts.CallExpression, scope: Scope): { value: Typed; statements: Stmt[] } | undefined;
   /** The fields that an object has where the method returns it, or undefined for anything else. */
   returnedFields?(lowering: Lowering, node: ts.Expression, keys: string[], scope: Scope): Typed[] | undefined;
   /** The first assignment to `let x;`, which the block declares. */
@@ -291,6 +297,8 @@ export interface RecordPath {
   name: string;
   sort: Sort | Shape;
   index?: Expr;
+  /** The position in the element, for an element that is an array itself. See `cellOf`. */
+  cell?: Expr;
   /** The array itself. */
   array?: true;
   /** The entries of a local Map, or one of them. */
@@ -472,12 +480,14 @@ export class Lowering {
   /** The local iterators of `matchAll`: the local that has the text which is left, and the regular expression. */
   readonly matchIterators = new Map<ts.Symbol, { name: string; regex: string }>();
   /** The calls of `next` and the constants with their results, by the local that has the text of the match. */
-  readonly captures = new Map<ts.Symbol, { name: string; prefix: number; suffix: number }>();
   readonly matches = new Map<ts.Node | ts.Symbol, string>();
   /** The constants with one of some regular expressions, by the local that has its position in the list. */
   readonly patterns = new Map<ts.Symbol, { name: string; literals: ts.RegularExpressionLiteral[] }>();
-  /** The constants with the result of `s.match(pattern)`, by the local that has the text of the match. */
-  readonly firstMatches = new Map<ts.Symbol, string>();
+  /**
+   * The constants with the result of `s.match(pattern)`, by the local that has the whole input, with the places of the
+   * match and its groups that are known.
+   */
+  readonly firstMatches = new Map<ts.Symbol, { name: string; places: (Place | undefined)[] }>();
   /** A let can receive another array, so its presence must be checked on every read. */
   readonly reboundArrays = new Set<string>();
   /** The arrays that can be null or undefined, with the sort of the input that says so. See `presenceOf`. */
@@ -512,6 +522,8 @@ export class Lowering {
   readonly codes = new Map<string, Expr>();
   /** The flags that must hold before a field of an object can be read. */
   readonly guards = new Map<string, string[]>();
+  /** The paths of the results of `getBoundingClientRect`, whose fields are constants. */
+  readonly measured = new Set<string>();
   /** How many calls the source has where no call is written, or where no statement is lowered. */
   hiddenCalls = 0;
   private readonly identifiers = new Set<string>();
@@ -1093,6 +1105,7 @@ export class Lowering {
   signatureOf(node: ts.Node | undefined) {
     const name = this.functionName(node);
     const signature = name ? this.signatures.get(name) : undefined;
+    if (signature && node) refuseCastResult(node, signature.declaration, this.checker);
     // A JSX presence flag cannot be exposed as a scalar to another function.
     if (signature?.fn.rowInputs && node) fail(node, 'Calls taking nested arrays are unsupported');
     if (signature?.fn.rows && node) fail(node, 'Calls returning nested arrays are unsupported');
@@ -1273,7 +1286,7 @@ export class Lowering {
     )
       return value;
     // TypeScript accepts it for a type such as 0 | 1, but no sort does.
-    if (isAny(type) && value.sort !== 'unknown' && reliedOn(node, this.checker, proved))
+    if (isAny(type) && !this.methods?.untyped && value.sort !== 'unknown' && reliedOn(node, this.checker, proved))
       return { sort: 'unknown', expr: convert(value, 'unknown', node) };
     return value;
   }

@@ -45,6 +45,17 @@ const yes = [
   ['/^[a-z0-9-]*$/.test(result)', "return s.replaceAll(/[^a-z0-9]+/g, '-');"],
   ["!s.includes('a') || result.length < s.length", "return s.replace(/[ab]/g, '');"],
   ['result.length >= s.length', "return s.replace(/[&<]/g, '&amp;');"],
+  // Alternatives that can start anywhere.
+  ['result.length <= s.length', "return s.replace(/ab|c/, '');"],
+  [
+    'result.length <= s.length + 2 && result.length >= s.length + 1',
+    "return /ab|c/.test(s) ? s.replace(/ab|c/, 'xyz') : s + 'x';",
+  ],
+  ["!result.includes('<') && result.length <= s.length", "return s.replace(/<[a-z]*>|</g, '');"],
+  ["!result.includes('a') && !result.includes('c')", "return s.replaceAll(/a+|b+a|c/g, '-');"],
+  ['/ab|c/.test(s) || result === s', 'return s.replace(/ab|c/g, v) + s.replace(/ab|c/, v).slice(s.length);'],
+  ['result.length <= s.length', "return s.replace(/x*|y/g, '');"],
+  ['result === s.replace(/ab|c/, (x) => t + x)', 'return s.replace(/ab|c/, (m) => t + m);'],
   // The same call gives the same text.
   ['result === s.replaceAll(t, v)', 'return s.replaceAll(t, v);'],
   ['result === s.replaceAll(/a/g, (x) => t + x + v)', 'return s.replaceAll(/a/g, (m) => t + (m + v));'],
@@ -74,6 +85,14 @@ const wrong = [
   ["!result.includes('a')", "return s.replace(/ba+/g, 'c');"],
   ['result.length === s.length', "return s.replace(/[ab]+/g, 'c');"],
   ["result === s.replace('a', v)", "return s.replaceAll('a', v);"],
+  // Only the first match changes, and an empty match before a `y` leaves it.
+  ["!result.includes('c')", "return s.replace(/ab|c/, '');"],
+  ["!result.includes('y')", "return s.replace(/x*|y/g, '');"],
+  ["!result.includes('b')", "return s.replace(/a|bc/g, '');"],
+  ["!result.includes('a')", "return s.replace(/^a|bc/g, '');"],
+  ['result.length <= s.length', "return s.replace(/x*|y/g, '-');"],
+  ['result.length < s.length', "return s.replace(/ab|c/g, '');"],
+  ["result === s.replace(/ab|c/g, '')", "return s.replace(/ab|c/, '');"],
 ] as const;
 test('rejects contracts that some replacement breaks, and marks the counterexample', async () => {
   const report = await check(wrong.map(print).join(''));
@@ -95,7 +114,7 @@ test.each([
   ["return s.replaceAll('a', (m = v) => v + m);", form],
   ["const n = s.length; return s.replaceAll('a', (m) => m + n);", 'Expected string, got'],
   ["const r = s.replaceAll('a', (m) => m + later); const later = ''; return r;", "unsupported variable 'later'"],
-  ['return s.replaceAll(/a|b/g, v);', 'alternatives'],
+  ['return s.replaceAll(/a|b\\b/g, v);', 'word boundaries'],
   ['return s.replaceAll(/a+/, v);', 'replaceAll throws a TypeError without the g flag'],
 ])('rejects %s', async (body, message) => {
   const report = await check(print(['true', body]));
@@ -125,17 +144,29 @@ test('states only facts that hold for what Node.js gives', async () => {
   for (let k = 0; k < 3; k++) strings = ['', ...strings.flatMap((s) => alphabet.map((c) => s + c))];
   const patterns = ['a+', '[ab]', '[ab]+', '[^a]', 'ab*', 'ba+', 'b?a', '\\s+', '[\\n\\\\]{2}', '[ab]a*', 'a{2,3}'];
   const pinned = ['^a+', '^a*', 'a$', '[ab]+$', 'a*$', '^[ab]*$', 'a?$'];
+  const several = [
+    'a|b',
+    'ab|a',
+    'a|ab|b+',
+    'a*|b',
+    'b|a*',
+    '^a|b',
+    'a$|b+a?',
+    'ab|\\n',
+    '|a',
+    '^|a',
+    'b?a|b{2}',
+    'a+?|bb',
+  ];
   let count = 0;
-  for (const pattern of [...patterns, ...pinned])
+  for (const pattern of [...patterns, ...pinned, ...several])
     for (const text of ['', 'a', 'c', '\\', '\n', 'ab', 'ccc', '\ud83d']) {
       const matched = strings.filter((s) => new RegExp(pattern).test(s));
       const facts = matched.flatMap((s) =>
-        replacedMatches(
-          stringLiteral(ctx, s),
-          stringLiteral(ctx, s.replaceAll(new RegExp(pattern, 'g'), text)),
-          text,
-          `/${pattern}/`,
-        ),
+        [true, false].flatMap((global) => {
+          const result = s.replace(new RegExp(pattern, global ? 'g' : ''), text);
+          return replacedMatches(stringLiteral(ctx, s), stringLiteral(ctx, result), text, `/${pattern}/`, global);
+        }),
       );
       count += facts.length;
       expect(ctx.isTrue(await ctx.simplify(ctx.And(...facts))), `/${pattern}/g ${JSON.stringify(text)}`).toBe(true);

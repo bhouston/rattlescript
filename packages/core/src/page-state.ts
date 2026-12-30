@@ -48,7 +48,9 @@ export function forgetPage(lowering: Lowering, signature: Signature) {
   for (const [path, library] of objects) {
     if (!onPage(library)) continue;
     const add = (name: string) => inputs.has(name) && page.add(name);
-    add(path + ' !== null');
+    // A write to the page does not change whether a parameter is null.
+    if (path.includes('.')) add(path + ' !== null');
+    for (const { name } of fn.params) if (name.startsWith(path + '.matches(')) add(name);
     for (const [key, field] of library.fields) {
       const name = path + '.' + key;
       add(name);
@@ -97,7 +99,9 @@ export function forgetPage(lowering: Lowering, signature: Signature) {
   /** What the contract of a called function says about the inputs that it changed, in terms of the caller. */
   const promised = (call: Call, forgotten: Set<string>, result?: string): Expr[] => {
     const callee = signatures.get(call.name)!.fn;
-    const passed = new Map(callee.params.map(({ name }, i) => [name, call.args[i]!]));
+    // The call itself has checked that an object is not null.
+    const unguarded = (e: Expr): Expr => (e.kind === 'var' && e.guard ? { kind: 'var', name: e.name, loc: e.loc } : e);
+    const passed = new Map(callee.params.map(({ name }, i) => [name, unguarded(call.args[i]!)]));
     return callee.ensures.flatMap((post) => {
       if (!post.exit) return [];
       let known = true;

@@ -22,6 +22,7 @@ import {
   type Location,
   type Param,
   type ProofDiagnostic,
+  type Shape,
 } from '@verifyscript/ir';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
@@ -338,6 +339,12 @@ function typeErrors(program: ts.Program, source: ts.SourceFile) {
   );
 }
 
+// Errors for a declaration whose type is `any` because nobody wrote one. TypeScript gives it the same type without strict
+// mode. Codes for other uses, as a missing key or an untyped package, are not here.
+const untyped = new Set([
+  7005, 7006, 7008, 7010, 7011, 7013, 7018, 7019, 7020, 7022, 7023, 7024, 7031, 7032, 7033, 7034, 7051,
+]);
+
 // A required parameter after an optional one, and a `@param` whose name no parameter has. JavaScript runs such code.
 const onlyTypes = new Set([1016, 8024]);
 
@@ -391,6 +398,7 @@ function checkTypes(
     annotationErrors,
     parsedSource,
     unmodeled: rejected,
+    files: named,
   }: LoadedProgram,
   verbatim: boolean,
   projected: boolean,
@@ -459,7 +467,10 @@ function checkTypes(
       sources.push(source);
       continue;
     }
-    const errors = typeErrors(program, source);
+    // Nobody asked to check a file that only an import names. Its code without types counts as if it said `any`.
+    const errors = typeErrors(program, source).filter(
+      ({ code }) => projected || named.includes(file) || !untyped.has(code),
+    );
     const owners = errors.map((error) => (projected ? ownersOf(source, error.start!) : undefined));
     // The projection of the other file has no such function, and says why. Only the functions that call it need it.
     const missing = (i: number) => !!owners[i]?.some(importsHelper);
@@ -631,6 +642,7 @@ async function checkGroup(
       program.getCompilerOptions(),
       !config.projected && config.closedRegexImports,
       browserArguments,
+      (file) => !!parsedSource(file)?.replacesText,
     );
   if (sources.length !== files.length) {
     // The other problems of the modules, so that one run lists them all.
@@ -1234,30 +1246,47 @@ function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked
       | ts.FunctionDeclaration
       | ts.ArrowFunction;
     const other = Object.entries(fn).some(([key, value]) => value && !scalarParts.has(key));
+    // An object parameter stands for one input for each of its fields.
+    const flat = fn.records?.every(
+      ({ sort, nil, array }) => !nil && !array && typeof sort !== 'string' && sort.every(isScalarField),
+    );
+    const inputs = parameters.flatMap(({ name }) => {
+      const record = fn.records?.find((found) => found.name === name.getText());
+      return record ? (record.sort as Shape).map((field) => `${record.name}.${field.name}`) : [name.getText()];
+    });
     if (
       other ||
+      flat === false ||
       signature.nativeQueuePush ||
       signature.uncallable ||
       [...needed.values()].some(({ objects }) => objects.size) ||
       !isScalar(fn.sort) ||
       fn.params.some(({ sort, set, when }) => !isScalar(isArray(sort) ? elementSort(sort) : sort) || set || when) ||
-      fn.params.length !== parameters.length ||
-      fn.params.some((param, i) => param.name !== parameters[i]!.name.getText() || parameters[i]!.dotDotDotToken)
+      fn.params.length !== inputs.length ||
+      fn.params.some((param, i) => param.name !== inputs[i]) ||
+      parameters.some((param) => param.dotDotDotToken)
     )
-      return `A method can call ${name} only if its result is a number, bigint, string, boolean, null, undefined or unknown, and each parameter is one too or a readonly array of them`;
+      return `A method can call ${name} only if its result is a number, bigint, string, boolean, null, undefined or unknown, and each parameter is one too, a readonly array of them or an object with such fields that the function does not change`;
     for (const each of needed.values()) if (!each.trusted) each.fn.linked = true;
     return { target: signature, needed: [...needed.values()], parameters };
   };
 }
 
+/** Whether a field of an object is always there and holds a scalar. */
+const isScalarField = (field: Shape[number]) =>
+  typeof field.sort === 'string' &&
+  isScalar(field.sort) &&
+  Object.keys(field).every((key) => ['name', 'sort', 'refinement'].includes(key));
+
 /**
- * What a function has that takes only scalars and arrays of scalars, and returns a scalar. Such a function cannot reach the
- * objects of its caller, and `checkArrayReads` makes sure that it only reads an array.
+ * What a function has that takes only scalars, arrays of scalars and objects that it reads, and returns a scalar. Such a
+ * function cannot change the objects of its caller, and `checkArrayReads` makes sure that it only reads an array.
  */
 const scalarParts = new Set<string>([
   'name',
   'loc',
   'params',
+  'records',
   'sort',
   'requires',
   'ensures',

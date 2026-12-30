@@ -10,7 +10,7 @@ import { parameterType } from './signature-types.js';
 import { fail } from './unsupported.js';
 
 export const unsupportedMethod = (method: string) =>
-  `Unsupported array method ${method}. Expected every, some, find, findIndex, findLast, findLastIndex, includes, indexOf, map, flatMap, filter, slice, join or reduce`;
+  `Unsupported array method ${method}. Expected every, some, find, findIndex, findLast, findLastIndex, includes, indexOf, lastIndexOf, map, flatMap, filter, slice, join or reduce`;
 
 /** The element type of a parameter written without `readonly`, such as number[]. */
 function plainElement(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
@@ -32,6 +32,7 @@ const reads = new Set([
   'reduce',
   'includes',
   'indexOf',
+  'lastIndexOf',
   'slice',
   'join',
   'at',
@@ -243,6 +244,7 @@ export function checkArrayReads(
       }
       if (written(node)) changed(node);
       if (ts.isForOfStatement(use) && use.expression === node) return;
+      if (ts.isTemplateSpan(use)) return;
       if (arrayResult && !missing && !promise && !heap && isReturned(node, declaration)) return;
       if (tested(node) || isArrayTest(use, checker)) return;
       if (ts.isSpreadElement(use) && ts.isArrayLiteralExpression(use.parent)) return;

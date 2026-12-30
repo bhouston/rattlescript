@@ -263,8 +263,6 @@ test.each([
   ...[
     'type == null',
     'type === y',
-    'type === typeof y',
-    'type === other',
     "typeof type === 'string'",
     'Array.isArray(type)',
     'Object.is(type, y)',
@@ -302,6 +300,32 @@ test.each([
   else expect(shown).toMatch(value);
 });
 
+const several = [undefined, null, true, 0, NaN, 1n, 'x', Symbol('s'), () => 1, {}, [], new Date(0)];
+test.each([
+  ['typeof a === typeof b', "a !== 1 || b !== 'x' || !result", true],
+  ['typeof a === typeof b', "typeof a !== 'object' || result === (typeof b === 'object')", true],
+  ['typeof a === typeof b', 'a !== b || result', true],
+  ['typeof a !== typeof b', "result || (typeof a === 'string') === (typeof b === 'string')", true],
+  ['typeof b === typeof a', 'b !== undefined || result === (a === undefined)', true],
+  ['typeof a === typeof a', 'result', true],
+  ['typeof a === typeof b', '!result || a === b', false],
+  ['typeof a === typeof b', 'a !== null || b === null || !result', false],
+  ['typeof a !== typeof b', '!result', false],
+  ['typeof a === typeof b', "typeof a !== 'function' || !result", false],
+])('compares two answers of typeof: %s with %s', async (value, post, ok) => {
+  const code = (body: string) =>
+    `/** @ensures ${post} */\nexport function f(a: unknown, b: unknown): boolean { ${body} }`;
+  // A local keeps the answer for the value that it had.
+  const locals = `const x = typeof a; const y = typeof b; return ${value.replaceAll('typeof a', 'x').replaceAll('typeof b', 'y')};`;
+  for (const body of [`return ${value};`, ...(value.includes('b') ? [locals] : [])])
+    expect((await check(code(body))).verified).toEqual(ok ? ['f'] : []);
+  const claim = new Function('a', 'b', `const result = ${value}; return ${post};`) as (
+    a: unknown,
+    b: unknown,
+  ) => boolean;
+  expect(several.every((a) => several.every((b) => claim(a, b)))).toBe(ok);
+});
+
 const expected = (sort: string) =>
   `Expected ${sort}, got a value that can have another type. Test its type first, as in typeof x === 'number'`;
 const typeofOnly = 'typeof is supported only in a comparison with one of its results';
@@ -328,8 +352,7 @@ test.each([
   ['{ readonly a: number }', 'return { a: x };', expected('float64')],
   ['readonly number[]', 'return [x];', expected('float64')],
   ['string', 'return typeof x;', typeofOnly],
-  ['boolean', 'return typeof x === typeof y;', typeofOnly],
-  ['0 | 1', 'return x as 0 | 1;', 'The checker cannot prove that the value has this type. Test the value instead'],
+  ['0 | 1', 'return x as 0 | 1;', 'x can be something other than number'],
   ['boolean', 'return x instanceof Own;', 'Own must be a supplied function declaration or constant'],
 ])('rejects %s: %s', async (result, body, message) => {
   const { verified, messages } = await check(`
@@ -397,6 +420,36 @@ export function size(x: unknown): number { return isArrayLike(x) ? x.length : 0;
     verified: ['isArrayLike', 'isLength', 'size'],
     messages: [],
   });
+});
+
+test('reads the length and the elements of a value of any type after Array.isArray', async () => {
+  await verifies(`
+/** @ensures implies(!Array.isArray(x), result === 0)
+ * @ensures Number.isInteger(result) && result >= 0 && result <= 4294967295 */
+export function size(x: unknown): number { return Array.isArray(x) ? x.length : 0; }
+/** @ensures result === (Array.isArray(x) && Array.isArray(x[0])) */
+export function isNested(x: unknown): boolean { return Array.isArray(x) && Array.isArray(x[0]); }
+export function first(x: unknown): number { return Array.isArray(x) && typeof x[0] === 'number' ? x[0] : 1; }
+export function outer(x: unknown): number { return Array.isArray(x) ? size(x[0]) : 0; }
+/** @ensures result */
+export function same(x: any, y: any): boolean { return !(Array.isArray(x) && Array.isArray(y) && x === y) || Object.is(x[2], y[2]); }
+`);
+});
+
+test.each([
+  ['a positive length', 'Array.isArray(x) && x.length === 0', 'Postcondition failed'],
+  ['an element', 'Array.isArray(x) && x[0] === undefined', 'Postcondition failed'],
+  ['two elements', 'Array.isArray(x) && !Object.is(x[0], x[1])', 'Postcondition failed'],
+  ['two arrays', 'Array.isArray(x) && Array.isArray(y) && !Object.is(x[0], y[0])', 'Postcondition failed'],
+  ['an object that is no array', '(x as any[])[0] === 1', 'x can be something other than an array'],
+  ['an element without a test', 'x[0] === 1', 'A property or method is unsupported'],
+  ['an element as a number', 'Array.isArray(x) && x[0] > 0', 'Test its type first'],
+])('does not prove more than is known after Array.isArray of %s', async (_, body, message) => {
+  const { verified, messages } = await check(`
+/** @ensures !result */
+export function f(x: any, y: any): boolean { return ${body}; }`);
+  expect(verified).toEqual([]);
+  expect(messages.join()).toContain(message);
 });
 
 test('shows the length behind a failed claim about an unknown value', async () => {

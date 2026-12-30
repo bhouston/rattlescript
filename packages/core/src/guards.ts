@@ -28,6 +28,7 @@ import {
 } from '@verifyscript/ir';
 import { basename } from 'node:path';
 import ts from 'typescript';
+import { rowSort } from './lower-records.js';
 import { collectionFields, maybeOf } from './records.js';
 import { present } from './tagged-unions.js';
 import { defaultArrowName } from './jsdoc.js';
@@ -120,6 +121,11 @@ function predicate(e: Expr): string | undefined {
     case 'lengthOf': {
       const value = predicate(e.operand);
       return value && `(${value}).length`;
+    }
+    case 'elementOf': {
+      const value = predicate(e.operand);
+      const index = predicate(e.index);
+      return value && index && `(${value})[${index}]`;
     }
     case 'date': {
       if (e.of !== 'time' && e.of !== 'new') return;
@@ -456,7 +462,7 @@ export function guardExports(
         }),
       );
   for (const fn of functions)
-    if (fn.rowInputs)
+    if (fn.rowInputs || fn.records?.some((r) => rowSort(r.sort)))
       diagnostics.push(parsed.original({ ...fn.loc, message: 'Checked exports do not support matrix parameters' }));
     else if (fn.rows)
       diagnostics.push(parsed.original({ ...fn.loc, message: 'Checked exports do not support nested array results' }));

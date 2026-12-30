@@ -1042,7 +1042,11 @@ test.each([
   [strings, "if (typeof c === 'string') c = [c, c]; return c.length;", 'cannot be assigned'],
   [strings, "if (Array.isArray(c)) c.push('x'); return 0;", 'push is supported only on a local array'],
   [strings, "if (Array.isArray(c) && c.length > 0) c[0] = 'x'; return 0;", 'Index assignment is supported only'],
-  [strings, 'return (c as string[]).length;', 'something other than number'],
+  [
+    strings,
+    'return (c as string[]).length > 0 ? (c as string[])[0]!.length : 0;',
+    'c can be something other than an array',
+  ],
   ['string | readonly string[] | readonly number[]', 'return 0;', 'found an array'],
   ['string | readonly string[][]', 'return 0;', 'found an array'],
   ['string | readonly { a: number }[]', 'return 0;', 'found an array'],

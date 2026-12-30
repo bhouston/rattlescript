@@ -289,6 +289,45 @@ test.each([
   expect(messages[0]).toContain(message);
 });
 
+const mirror = `/** @ensures result.length === text.length */
+  export function mirror<T extends string>(text: T): T { return text.replace('a', 'b') as T; }`;
+test('a cast of the result to a type parameter says only that it is a string', async () => {
+  const { verified, messages } = await check(`${mirror}
+    /** @ensures result.length === 3 */
+    export function explicit(): string { return mirror<string>('abc'); }
+    export function inferred(s: string): number { return mirror(s).length; }
+    export const arrow = <T extends string>(s: T, b: boolean): T => (b ? (s.trim() as T) : s);
+    /** @ensures result === 'abc' */
+    export function wrong(): string { return mirror<string>('abc'); }
+    /** @ensures result === text */
+    export function same<T extends string>(text: T): T { return text.replace('a', 'b') as T; }`);
+  expect(verified).toEqual(['mirror', 'explicit', 'inferred', 'arrow']);
+  expect(messages).toEqual(['Postcondition failed', 'Postcondition failed']);
+});
+
+const provesNothing = 'mirror casts its result to a type parameter, which proves nothing about that type';
+const noCast = 'as is supported only on a value of type unknown or any';
+test.each([
+  // The type of each of these calls would be a wrong claim.
+  ["(): string { return mirror('abc'); }", provesNothing],
+  ["(): string { return mirror<'abc'>('abc'); }", provesNothing],
+  ["(s: 'a' | 'c'): 'a' | 'c' { return mirror(s); }", provesNothing],
+  ['<U extends string>(s: U): U { return mirror(s); }', provesNothing],
+  ["(xs: readonly ('a' | 'c')[]): ('a' | 'c')[] { return xs.map((x) => mirror(x)); }", provesNothing],
+  ['(s: string): string { const m = mirror; return m(s); }', "variable 'mirror'"],
+  // Only a result can have such a cast, for a constraint that is exactly string.
+  ["<T extends 'a' | 'b'>(s: T): T { return s.trim() as T; }", noCast],
+  ['<T extends Name>(s: T): T { return s.trim() as T; }', noCast],
+  ['<T>(s: string): T { return s as T; }', noCast],
+  ['<T extends string>(s: T): T { const t = s.trim() as T; return t; }', noCast],
+  ['<T extends string>(s: T): T[] { return [s.trim() as T]; }', noCast],
+  ['<T extends string>(s: T): T | null { return s.trim() as T; }', noCast],
+])('rejects a cast to a type parameter or its use in %s', async (code, message) => {
+  const { verified, messages } = await check(`type Name = string;\n${mirror}\nexport function f${code}`);
+  expect(verified).toEqual(['mirror']);
+  expect(messages).toEqual([expect.stringContaining(message)]);
+});
+
 test('an array of int and a number give a type parameter the type number', async () => {
   const call = (name: string, claim: string, result: string, n = 'n') => `
     /** @requires xs.length > 1
@@ -319,15 +358,15 @@ test('an array of int and a number give a type parameter the type number', async
   expect(wrong.messages).toEqual(Array(4).fill('Postcondition failed'));
 });
 
-test('a converted array is not claimed to be the same array or another one', async () => {
+test('a returned array with a wider element type is the same array', async () => {
   const { verified, messages } = await check(`
     /** @ensures result === xs */
     export function same(xs: readonly int[]): readonly number[] { return xs; }
     /** @ensures result !== xs */
     export function other(xs: readonly int[]): readonly number[] { return xs; }
   `);
-  expect(verified).toEqual([]);
-  expect(messages).toEqual(['Postcondition failed', 'Postcondition failed']);
+  expect(verified).toEqual(['same']);
+  expect(messages).toEqual(['Postcondition failed']);
 });
 
 const opaque = 'is unsupported on a value of the type parameter T';

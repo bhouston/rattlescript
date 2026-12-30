@@ -2,7 +2,7 @@ import { isEntryDeclaration } from './entry-value.js';
 import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import { proofImport } from './proof-imports.js';
-import { frozenValue, onlyTested, tableOf, tableProblem, unwrap, type Table } from './constant-tables.js';
+import { arrowIn, frozenValue, onlyTested, tableOf, tableProblem, unwrap, type Table } from './constant-tables.js';
 import {
   assetDeclaration,
   assetExtension,
@@ -22,7 +22,7 @@ import type { LibraryImports } from './library-imports.js';
 import { wrapper } from './module-writes.js';
 import { bindingOf, bindingsOf, namesOf } from './scopes.js';
 import { assigned } from './untrusted.js';
-import { isNative, proofOnly } from './syntax.js';
+import { isNative, proofOnly, commentType } from './syntax.js';
 import { contractTag, marker } from './contract-expression.js';
 import { enumUnsupported, fail, namespaceUnsupported } from './unsupported.js';
 import { shownName } from './object-methods.js';
@@ -161,6 +161,43 @@ export function importedArray(value: ts.Expression, checker: ts.TypeChecker): bo
   );
 }
 
+/**
+ * The names that a calculated key can have, if they are certain. A cast, a type predicate or a value of type `any` can
+ * give a variable another one, so its values count too. Only the callers of a function with a contract have to
+ * respect the types of its parameters.
+ */
+function keyNames(key: ts.Expression, checker: ts.TypeChecker, seen: readonly ts.Node[] = []): string[] | undefined {
+  if (ts.isStringLiteralLike(key)) return [key.text];
+  if (ts.isParenthesizedExpression(key)) return keyNames(key.expression, checker, seen);
+  if (ts.isConditionalExpression(key)) {
+    const [yes, no] = [keyNames(key.whenTrue, checker, seen), keyNames(key.whenFalse, checker, seen)];
+    return yes && no && [...yes, ...no];
+  }
+  const symbol = ts.isIdentifier(key) ? checker.getSymbolAtLocation(key) : undefined;
+  // A `var` can have several declarations, each with a value.
+  const [d, ...others] = symbol?.declarations ?? [];
+  if (!symbol || !d || others.length || seen.includes(d)) return;
+  if (!(ts.isVariableDeclaration(d) || ts.isParameter(d)) || !ts.isIdentifier(d.name)) return;
+  const { name, initializer } = d;
+  const type = checker.getTypeOfSymbol(symbol);
+  const members = type.isUnion() ? type.types : [type];
+  if (!members.every((member) => member.isStringLiteral())) return;
+  const known = (value: ts.Expression) => !!keyNames(value, checker, [...seen, d]);
+  const given = ts.isParameter(d) ? !!(d.type ?? ts.getJSDocType(d)) && hasContract(d.parent, checker) : !!initializer;
+  const writes = namesOf(d.getSourceFile())
+    .get(name.text)!
+    .filter((use) => use !== name && assigned(use) && bindingsOf(use).includes(name));
+  if (
+    given &&
+    (!initializer || known(initializer)) &&
+    writes.every(
+      ({ parent }) =>
+        ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && known(parent.right),
+    )
+  )
+    return members.map((member) => (member as ts.StringLiteralType).value);
+}
+
 /** Why the contents of a lookup table are unknown, or undefined if they are known. */
 function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker: ts.TypeChecker, constants: Constants) {
   return typeof table === 'string'
@@ -173,10 +210,12 @@ function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker:
           (table.kind === 'object' &&
             (ts.isRegularExpressionLiteral(value) ||
               importedArray(value, checker) ||
+              !!arrowIn(value) ||
               (!isNative(d.getSourceFile()) &&
                 ts.isArrayLiteralExpression(value) &&
                 value.elements.every((e) => closed(e, checker, constants))))),
         (value) => inexactPower(value, checker, constants),
+        (key) => keyNames(key, checker),
       );
 }
 
@@ -284,7 +323,7 @@ function isText(given: ts.Expression, checker: ts.TypeChecker, seen = new Set<ts
   // Its other values are strings, if this one is.
   if (seen.has(d)) return true;
   seen.add(d);
-  const type = ts.isParameter(d) ? (d.type ?? ts.getJSDocType(d)) : undefined;
+  const type = ts.isParameter(d) ? (d.type ?? commentType(d)) : undefined;
   if (
     ts.isParameter(d) ? type?.kind !== ts.SyntaxKind.StringKeyword || !hasContract(d.parent, checker) : !d.initializer
   )
@@ -515,7 +554,7 @@ export function moduleValue(
   if (regex) return regex;
   const contents = table && unknownTable(declaration as ts.VariableDeclaration, table, checker, constants);
   if (contents) return `${name} is ${a} constant whose contents are unknown here. ${contents}`;
-  const type = ts.isVariableDeclaration(declaration) && (declaration.type ?? ts.getJSDocType(declaration));
+  const type = ts.isVariableDeclaration(declaration) && (declaration.type ?? commentType(declaration));
   const typed = type && !scalarKeywords.has(type.kind as ts.KeywordTypeSyntaxKind);
   return !kind || kind === ts.NodeFlags.Const
     ? `${name} is ${a} constant whose value is unknown here. ${inexactPower(declaration, checker, constants) ?? initialize}` +
@@ -875,7 +914,7 @@ export function constant(
   for (const d of node.declarationList.declarations) {
     if (inertArrowBinding(d)) continue;
     const math = mathPattern(d);
-    if (math && !lost && !d.type && !ts.getJSDocType(d) && globalObject(math.receiver, checker)) {
+    if (math && !lost && !d.type && !commentType(d) && globalObject(math.receiver, checker)) {
       for (const entry of math.elements) constants.add(entry);
       continue;
     }
@@ -886,7 +925,7 @@ export function constant(
           ts.isPropertyAccessExpression(d.initializer) &&
           d.initializer.getText() === 'Array.isArray' &&
           globalObject(d.initializer.expression, checker)));
-    const type = d.type ?? ts.getJSDocType(d);
+    const type = d.type ?? commentType(d);
     const table = !known && moduleTable(d, checker, constants, files);
     const regex = regexConstant(d, checker, constants);
     if (kind === ts.NodeFlags.Let) {
