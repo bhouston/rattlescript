@@ -4,7 +4,6 @@ import { bindingName, lostSignature, lostStatementType } from './jsdoc-numeric.j
 import { foreignWrites, isPattern, memberKey, reflected, storing, wrapper } from './module-writes.js';
 import { bindingOf, bindingsOf, namesOf } from './scopes.js';
 import { declaredType } from './string-tokens.js';
-import { commentType } from './syntax.js';
 
 export function unwrapped(givenNode: ts.Expression) {
   let node = givenNode;
@@ -144,7 +143,9 @@ export function placeType(node: ts.Node): ts.TypeNode | undefined {
   const { parent } = node;
   // The comment before these is attached to the parent.
   const inner = ts.isExpressionStatement(parent) || (modifies(parent) && parent.left === node);
-  const type = inner ? commentType(node) : declaredType(node);
+  // Also in TypeScript, which ignores such a comment: this type is only compared with the declared one, to find a conflict.
+  const stated = inner || ts.isExpressionStatement(node) ? ts.getJSDocType(node) : undefined;
+  const type = stated ?? (inner ? undefined : declaredType(node));
   if (type) return type;
   if (inner || modifies(parent) || ts.isParenthesizedExpression(parent)) return placeType(parent);
 }

@@ -418,8 +418,13 @@ export function classesAsJavaScript(
   // TypeScript ignores a type in a comment, but in JavaScript it would count, also before the generated tag.
   // Keep the description separate from any preceding contract clause.
   function ignoreTypes(node: ts.Node) {
+    // One on an assignment stays, because it is only compared with the declared type, and a conflict is an error. At the
+    // top level of a constructor it would declare the field.
+    const compared = (at: ts.Node) =>
+      ts.isExpressionStatement(at) && !(ts.isBlock(at.parent) && ts.isConstructorDeclaration(at.parent.parent));
     for (const tag of ts.getJSDocTags(node))
-      if (typeTags.has(tag.kind)) edits.push({ start: tag.tagName.getStart(), end: tag.tagName.end, text: 'remarks' });
+      if (typeTags.has(tag.kind) && !compared(tag.parent.parent))
+        edits.push({ start: tag.tagName.getStart(), end: tag.tagName.end, text: 'remarks' });
     ts.forEachChild(node, ignoreTypes);
   }
   for (const cls of classes) {

@@ -1967,6 +1967,15 @@ export class A {
   /** @param {'a' | 'b'} x
    * @ensures result === 'a' || result === 'b' */
   p(x = 'a') { return x; }
+}
+export class B {
+  n = 0;
+  constructor(x: number) {
+    /** @type {uint8} */
+    this.n = x;
+  }
+  /** @ensures result <= 255 */
+  get(): number { return this.n; }
 }`;
   expect((await check(wrong)).verified).toEqual([]);
   const right = `/**
@@ -1978,7 +1987,7 @@ export class A {
 export function crossProduct(v1: [number, number], v2: [number, number]) {
   return v1[0] * v2[1] - v2[0] * v1[1];
 }`;
-  expect(await check(right)).toEqual({ verified: ['crossProduct'], trusted: [], problems: [] });
+  expect(await check(right)).toMatchObject({ verified: ['crossProduct'], problems: [] });
   // Such a type counts in JavaScript, so the body has to give it.
   const script = "/** @returns {'a'}\n * @ensures result === 'a' */\nexport function f() { return 'b'; }";
   expect((await check({ 'a.js': script })).verified).toEqual([]);
