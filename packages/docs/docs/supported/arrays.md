@@ -32,6 +32,27 @@ To append with `target.push(value)` or `target[target.length] = value`, prove `t
 | `Map` and `Set`                                                                    | Partial     | [Reads, updates and loops](#map-and-set). `forEach` is rejected.                                                                                                        |
 | Typed arrays                                                                       | Partial     | Some [buffer patterns](#typed-arrays).                                                                                                                                  |
 
+## Swap two elements
+
+Check this JavaScript file with `vsc check --isolated`. Both indices must be in bounds. They may be equal, in which case the element stays the same. Each `old` expression reads the array before either assignment.
+
+```js
+/**
+ * @param {number[]} xs
+ * @param {int} i
+ * @param {int} j
+ * @requires 0 <= i && i < xs.length && 0 <= j && j < xs.length
+ * @ensures Object.is(xs[i], old(xs[j])) && Object.is(xs[j], old(xs[i]))
+ */
+export function swap(xs, i, j) {
+  const saved = xs[i];
+  xs[i] = xs[j];
+  xs[j] = saved;
+}
+```
+
+`Object.is` handles `NaN` and distinguishes negative zero from positive zero. Replacing the final `saved` with `xs[i]` copies the same value into both positions and fails the check.
+
 ## Spread into Math.max
 
 In a function body, `Math.max` accepts a final spread of a dense numeric array with standard iteration after at least one fixed argument. The checker must prove that at most nine arguments reach the call, including the fixed ones. Use a loop for longer arrays.
@@ -111,7 +132,7 @@ export function chunk<T>(xs: T[], size: number): T[][] {
 }
 ```
 
-The slice loop must start at zero and advance by a parameter between 1 and 4,294,967,295. Each iteration consumes at least one position, even for fractional strides. The proof bounds the count and row lengths without predicting the exact partition. Calls returning nested arrays and checked exports of these functions are unsupported.
+The slice loop must start at zero and advance by a parameter or local of at least 1. Other statements, such as a check of the parameters or an early `return []`, can stand before the declaration of the array, but not between it and the final `return`. For a stride declared as an integer, such as `int`, the checker knows the number of rows and the length of each row. For any other `number` it knows that no row is empty, that a stride of at least `xs.length` gives one row, and what a stride below 4 gives if it is whole. A claim that needs more is inconclusive. Calls returning nested arrays and checked exports of these functions are unsupported.
 
 ## Optional array methods
 
@@ -159,6 +180,7 @@ A function can use `has`, `size`, `get(k) ?? fallback` and [updates to a local](
 
 - `for...of` and spreads work over a [local](../vts/collections.md#visit-a-local-map-or-set), in an unknown order.
 - They also work over a [`Set` parameter](../vts/collections.md#read-a-set-parameter) or a [`Map` parameter](../vts/collections.md#read-a-map-parameter).
+- The values of a `Map` parameter, or of one in a field, can be [objects](../vts/collections.md#read-a-map-with-objects).
 
 **Limits.**
 

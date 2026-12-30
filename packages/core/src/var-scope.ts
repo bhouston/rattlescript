@@ -5,6 +5,7 @@ import { isNative } from './syntax.js';
 import { bindingsOf, namesOf } from './scopes.js';
 import { fail, findJsx, location } from './unsupported.js';
 import { assigned } from './untrusted.js';
+import { mayBeGlobal, moduleWrites } from './module-writes.js';
 
 const contracts = '@verifyscript/core';
 
@@ -301,6 +302,26 @@ function importsItself(file: ts.SourceFile, checker: ts.TypeChecker | undefined)
   return false;
 }
 
+/** Whether a function declaration of a name stands outside every function, also in a block. */
+const declaresFunction = (node: ts.Node, name: string): boolean =>
+  ts.isFunctionLike(node)
+    ? ts.isFunctionDeclaration(node) && node.name?.text === name
+    : !!ts.forEachChild(node, (child) => declaresFunction(child, name));
+
+/**
+ * How code of a file that can run as a script changes a top-level `var` without its name. The `var` is a property of the
+ * global object there, and a function in a block replaces it (ECMAScript, Annex B).
+ */
+function scriptWrite(file: ts.SourceFile, name: string) {
+  if (declaresFunction(file, name)) return repeated(name);
+  const { properties, unnamed } = moduleWrites(file);
+  if (properties.has(name))
+    return `The file assigns to a property ${name}, which is the top-level var ${name} if the object is the global one. Declare it with const`;
+  if (unnamed.some((object) => mayBeGlobal(object)))
+    return `The file gives the global object properties whose names are unknown here, and ${name} could be one of them. Declare it with const`;
+  return undefined;
+}
+
 /**
  * Why a top-level `var` is no constant. In a module, only the code of its file can assign to it. It has its value
  * before any function runs if no earlier statement can call one and no module that the file imports needs the file.
@@ -319,9 +340,11 @@ export function varProblem(d: ts.VariableDeclaration, checker?: ts.TypeChecker):
   if (declarationsOf(d.name, checker).length !== 1) return repeated(name);
   if (uses(file, d.name, checker).some(assigned))
     return `The top-level var ${name} is assigned again, so it is no constant`;
+  const written = !isModule(file, checker) && scriptWrite(file, name);
+  if (written) return written;
   if (contains(file, (node) => ts.isIdentifier(node) && node.text === 'eval'))
     return `eval could assign to the top-level var ${name}. ${constant}`;
-  if (importsItself(file, checker))
+  if (importsItself(file, checker) && (checker || !stableModuleVar(d)))
     return `This file imports a package, or a module that ${checker ? 'imports' : 'may import'} it back. That code could call a function before the top-level var ${name} has a value. ${constant}`;
   // Only a function declaration can be reached before the code that declares it.
   const early = (node: ts.Node) =>

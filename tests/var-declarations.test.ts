@@ -592,7 +592,7 @@ test('isolated functions accept a local var or a stable module var', async () =>
     ['var MAX = 5;\n' + inner + 'MAX = 7;', 'assigned again'],
     ['var MAX = 5;\n' + inner + 'function g() { MAX++; }', 'assigned again'],
     ['var MAX = 5;\n' + inner + 'function g(o) { ({ MAX } = o); }', 'assigned again'],
-    ['var MAX = 5;\n' + inner + 'window.MAX = 7;', 'property of the global object'],
+    ['var MAX = 5;\n' + inner + 'window.MAX = 7;', 'assigns to a property MAX'],
     ['var MAX = 5;\n' + inner + 'var MAX = 7;', 'declared again'],
     ['var MAX = 5;\n' + inner + '{ var MAX = 7; }', 'declared again'],
     ['f(); var MAX = 5;\n' + inner, 'Code before'],
@@ -604,6 +604,51 @@ test('isolated functions accept a local var or a stable module var', async () =>
     expect(result.verified).toEqual([]);
     expect(result.diagnostics.map((d) => d.message)).toEqual([expect.stringContaining(message)]);
   }
+});
+
+const isolatedMax = (more: string) =>
+  check(`var MAX = 5;\n${more}\n${five.replace('export ', '')}`, { isolated: true });
+// In a script or a CommonJS module, a function in a block outside a function replaces the var (ECMAScript, Annex B).
+// The var of a script is also a property of the global object.
+test.each([
+  ['{ function MAX() {} }', 'declared again'],
+  ['if (true) { function MAX() {} }', 'declared again'],
+  ['switch (1) { case 1: function MAX() {} }', 'declared again'],
+  ['try { function MAX() {} } catch {}', 'declared again'],
+  ['this.MAX = 6;', 'assigns to a property MAX'],
+  ['function g() { this.MAX = 6; }\ng();', 'assigns to a property MAX'],
+  ['(function () { this.MAX = 6; })();', 'assigns to a property MAX'],
+  ['(() => { this.MAX = 6; })();', 'assigns to a property MAX'],
+  ['(function (root) { root.MAX = 6; })(this);', 'assigns to a property MAX'],
+  ['const g = globalThis; g.MAX = 6;', 'assigns to a property MAX'],
+  ['globalThis.MAX++;', 'assigns to a property MAX'],
+  ['({ a: globalThis.MAX } = { a: 6 });', 'assigns to a property MAX'],
+  ['for (globalThis.MAX of [6]) ;', 'assigns to a property MAX'],
+  ['Object.assign(this, { MAX: 6 });', 'assigns to a property MAX'],
+  ["Object.defineProperty(globalThis, 'MAX', { value: 6 });", 'assigns to a property MAX'],
+  ['function g(k) { self[k] = 6; }', 'names are unknown'],
+  ['function g(k) { this[k] = 6; }', 'names are unknown'],
+  ['const root = this;\nfunction g(k) { root[k] = 6; }', 'names are unknown'],
+  ["var root = typeof self === 'object' ? self : this;\nfunction g(k) { root[k] = 6; }", 'names are unknown'],
+  ['(function (root, k) { root[k] = 6; })(this, "MAX");', 'names are unknown'],
+  ['const more = { MAX: 6 };\nObject.assign(this, more);', 'names are unknown'],
+  ['function g(k) { Object.defineProperty(this, k, { value: 6 }); }', 'names are unknown'],
+])('an isolated file that can run as a script rejects a var that %s may change', async (code, message) => {
+  const { verified, diagnostics } = await isolatedMax(code);
+  expect(verified).toEqual([]);
+  expect(diagnostics.map((d) => d.message)).toEqual([expect.stringContaining(message)]);
+});
+
+test.each([
+  ['other writes', 'const o = {};\nfunction g(k, xs) { o[k] = 6; xs[k] = 7; o.other = 8; function MAX() {} }'],
+  ['the members of a class', 'class A { set(k, v) { this[k] = v; Object.assign(this, v); } }'],
+  ['a block function of a module', '{ function MAX() {} }\nexport {};'],
+  ['a property of a module', 'globalThis.MAX = 6;\nfunction g(k) { this[k] = 7; }\nexport {};'],
+  // The var has its value before this code runs.
+  ['require in a module', "export function load() { return require('x'); }"],
+  ['JSX in a module', 'export function view() { return <a>{MAX}</a>; }'],
+])('an isolated var keeps its value beside %s', async (_, code) => {
+  expect(await isolatedMax(code)).toMatchObject({ verified: ['f'], diagnostics: [] });
 });
 
 test('methods follow the same rules', async () => {

@@ -398,9 +398,10 @@ export function instantiation(
     if (!arg) continue;
     const map = fn.records?.find((r) => r.name === input && r.map)?.sort as Shape | undefined;
     if (map) {
-      if (!map.some((part) => isGeneric(sortParts(part.sort as Sort).base))) continue;
+      const generic = (sort: Sort | Shape): sort is Sort => typeof sort === 'string' && isGeneric(sortParts(sort).base);
+      if (!map.some(({ sort }) => generic(sort))) continue;
       const given = mapSorts(lowering, arg, scope);
-      map.forEach((part, at) => learn(part.sort as Sort, arg, given[at]!));
+      map.forEach(({ sort }, at) => generic(sort) && learn(sort, arg, given[at]!));
       continue;
     }
     const sort = fn.params.find((p) => p.name === input)?.sort;
