@@ -227,5 +227,21 @@ test('an array of class instances keeps the types of their fields (#1918)', asyn
   expect(await run(source('number|null'))).toEqual({
     verified: expect.not.arrayContaining(['same']),
     messages: expect.arrayContaining([expect.stringContaining('p.x is changed here, which can break the type')]),
+
+test('a recursive function changes its parameter (#1877)', async () => {
+  const reset = (ensures: string, next = 'n - 1') => `/**
+   * @param {{ x: number }} p
+   * @param {int} n
+   * @returns {void}
+   * @requires 0 <= n && n <= 10
+   * @ensures ${ensures}
+   * @decreases n
+   */
+  export function reset(p, n) { if (n > 0) reset(p, ${next}); p.x = 0; }`;
+  expect(await run(reset('p.x === 0'))).toEqual({ verified: ['reset'], messages: [] });
+  expect(await run(reset('p.x === 1'))).toEqual({ verified: [], messages: [failed] });
+  expect(await run(reset('p.x === 0', 'n'))).toEqual({
+    verified: [],
+    messages: ['Recursive call did not strictly decrease'],
   });
 });

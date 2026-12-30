@@ -30,6 +30,8 @@ import {
   whenThere,
 } from '@verifyscript/ir';
 import {
+  allOfOneKind,
+  arrayKinds,
   arrayType,
   declared,
   generic,
@@ -429,6 +431,8 @@ export class Lowering {
   readonly mutated = new Set<ts.Symbol>();
   /** Locals written by `x.shift()`. Only the array of a split can be one. See `splitLocal`. */
   readonly shifted = new Set<ts.Symbol>();
+  /** The variables whose array `sort` changes. */
+  readonly sorted = new Set<ts.Symbol>();
   /** The IR names of the mutated locals in scope. */
   readonly mutable = new Set<string>();
   /** While filling an allocation, only the initialized prefix is represented by the IR array. */
@@ -569,6 +573,9 @@ export class Lowering {
           ? node.left.expression
           : undefined;
     const binding = target && ts.isIdentifier(target) && this.checker.getSymbolAtLocation(target);
+    const inPlace = method?.name.text === 'sort' && ts.isIdentifier(method.expression) && method.expression;
+    const sorted = inPlace && this.checker.getSymbolAtLocation(inPlace);
+    if (sorted) this.sorted.add(sorted);
     if (binding) (shifts ? this.shifted : this.mutated).add(binding);
     ts.forEachChild(node, (child) => this.scan(child));
   }
@@ -1144,6 +1151,15 @@ export class Lowering {
         loc,
       };
       return { ...check, expr };
+    }
+    const kinds = isArray(sort) ? arrayKinds(written, this.checker) : undefined;
+    if (kinds) {
+      const nil = this.optionalArrays.get(name);
+      const there = nil && whenThere(presenceOf(name), nil);
+      return {
+        expr: wherePresent(there, allOfOneKind(kinds, name, location(at))),
+        refinement: kinds.join('[] | ') + '[]',
+      };
     }
     const array = arrayType(type, this.checker);
     const numericType =
