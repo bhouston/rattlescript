@@ -463,8 +463,10 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
       add(t, { min: below ? -Infinity : bound, max: below ? bound : Infinity, mayNaN: !holds });
     }
   }
-  /** Whether the ranges say that a part of a formula cannot hold, or cannot fail. */
+  const stated = new Set(facts.map(([part, holds]) => (holds ? '' : '-') + part.id()));
+  /** Whether the ranges or a fact say that a part of a formula cannot hold, or cannot fail. */
   function excluded([part, holds]: Part): boolean {
+    if (stated.has((holds ? '-' : '') + part.id())) return true;
     const key = (holds ? '' : '-') + part.id();
     let result = checked.get(key);
     if (result === undefined) checked.set(key, (result = excludes([part, holds])));
