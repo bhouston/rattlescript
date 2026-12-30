@@ -3318,7 +3318,19 @@ export function lower(
           );
         // Fields without an identity are enough for an object that no other name leads to. See `recordResult`.
         const newFields = returnsLiterals(node);
-        const identified = plain && inline && ts.isTypeLiteralNode(inline) && !(newFields && readonlyResult(inline));
+        const identified =
+          plain &&
+          inline &&
+          ts.isTypeLiteralNode(inline) &&
+          !(
+            newFields &&
+            readonlyResult(inline) &&
+            result
+              .getProperties()
+              .every(
+                (field) => !(checker.getNonNullableType(checker.getTypeOfSymbol(field)).flags & ts.TypeFlags.Object),
+              )
+          );
         const freshFields =
           node.flags & ts.NodeFlags.JavaScriptFile &&
           !trusted &&

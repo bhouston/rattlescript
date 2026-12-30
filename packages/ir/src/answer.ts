@@ -34,7 +34,7 @@ import {
   unionOf,
   withIndexes,
 } from './ir.js';
-import { isPair } from './shapes.js';
+import { holdsPair } from './shapes.js';
 import type {
   ArraySort,
   Diagnostic,
@@ -253,8 +253,13 @@ function setField(fields: Fields, [key, ...rest]: string[], value: string) {
   setField(inner, rest, value);
 }
 
-const showFields = (fields: Fields): string =>
-  `{ ${[...fields].map(([key, value]) => `${key}: ${typeof value === 'string' ? value : showFields(value)}`).join(', ')} }`;
+const showFields = (fields: Fields): string => {
+  const values = [...fields].map(([key, value]) => [key, typeof value === 'string' ? value : showFields(value)]);
+  // An array with a fixed length. No object has a field with such a name.
+  return fields.has('0')
+    ? `[${values.map(([, value]) => value).join(', ')}]`
+    : `{ ${values.map(([key, value]) => `${key}: ${value}`).join(', ')} }`;
+};
 
 // Print at most this many array cells in a counterexample.
 const CELLS = 8;
@@ -1143,7 +1148,7 @@ export class Answering {
         }
         if (found) {
           // A method can have other names with a number, such as `this.elements.1`.
-          const pairs = [...(fn.records ?? []), ...(fn.object ? [fn.object] : [])].some((r) => isPair(r.sort));
+          const pairs = [...(fn.records ?? []), ...(fn.object ? [fn.object] : [])].some((r) => holdsPair(r.sort));
           const written = (name: string) => (pairs ? withIndexes(name) : name);
           const inSource = ({ cells, witness, counterexample, ...rest }: ReturnType<typeof describe>) => {
             const model = Object.fromEntries(
