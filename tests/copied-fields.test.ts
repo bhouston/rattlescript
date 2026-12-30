@@ -8,12 +8,12 @@ import { verify } from '../packages/core/src/verify.js';
 const directory = mkdtempSync(join(tmpdir(), 'verifyscript-copied-fields-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let count = 0;
-async function check(source: string, ext = 'js') {
+async function check(source: string, ext = 'js', compilerOptions = {}) {
   const folder = join(directory, String(++count));
   mkdirSync(folder);
   const file = join(folder, 'm.' + ext);
   writeFileSync(file, source);
-  return verify([file]);
+  return verify([file], { compilerOptions });
 }
 
 const number = '/** @type {number} */\n    ';
@@ -191,6 +191,123 @@ export class B extends A {
 }`;
     expect((await check(typed('v.options = { size: 2 };'), 'ts')).verified).toEqual(['A.one', 'B.claim']);
     expect((await check(typed('v.options = {};'), 'ts')).verified).toEqual(['A.one']);
+  });
+
+  test('a spread of a value with an optional member can store undefined (#2170)', async () => {
+    const claim = (...fields: string[]) => `/** @ensures result === true */
+  ok(): boolean { return ${fields.map((name) => `typeof this.${name} === 'number'`).join(' && ')}; }`;
+    const program = (body: string) => `type Opt = { size: number };
+function make(x: Partial<Opt>): Opt { return { size: 1, ...x }; }
+export class C {
+  w: Opt = { size: 1 };
+  n: number = 0;
+  options: Opt = { size: 1 };
+  part(x: Partial<Opt>): void { this.w = { ...this.w, ...x }; }
+  copy(): void { this.n = this.w.size; }
+  copyAll(): void { this.options = this.w; }
+  ${claim('n', 'options.size')}
+}
+export class P {
+  options: Opt = { size: 1 };
+  list: Opt[] = [];
+  maybe: { size?: number } = {};
+  n: number = 0;
+  part(x: Partial<Opt>, y: { size?: number }): void { ${body} }
+  take(o: Opt): void { this.options = o; }
+  read({ size }: Opt): void { this.n = size; }
+  ${claim('options.size', 'n')}
+}`;
+    for (const body of [
+      'this.options = { ...this.options, ...x };',
+      'this.options = { ...this.options, ...y };',
+      'this.options = Object.assign({}, this.options, x);',
+      'const q = { a: { ...this.options, ...(this.n > 1 ? x : {}) } }; this.options = q.a;',
+      'const q = { ...this.options, ...x }; this.n = q.size;',
+      'const { size } = { ...this.options, ...x }; this.n = size;',
+      'this.options = make(x);',
+      'this.take({ ...this.options, ...x });',
+      'this.read({ ...this.options, ...x });',
+      'this.list.push({ ...this.options, ...x }); this.n = this.list[0]!.size;',
+    ])
+      expect((await check(program(body), 'ts')).verified, body).toEqual([]);
+    for (const body of [
+      'this.options = { ...x, size: 1 };',
+      'this.options = { ...x, ...this.options };',
+      'this.options = { ...this.options, ...(x.size === 1 ? { size: 2 } : {}) };',
+      'const q = { ...this.options, ...x }; this.n = q.size ?? 1;',
+      'const { size = 1 } = { ...this.options, ...x }; this.n = size;',
+      'this.maybe = { size: 1, ...x };',
+    ])
+      expect((await check(program(body), 'ts')).verified, body).toEqual(['P.ok']);
+    // Then no code can give an optional member `undefined`, unless its type says so.
+    const exact = { exactOptionalPropertyTypes: true };
+    const spread = program('this.options = { ...this.options, ...y };');
+    expect((await check(spread, 'ts', exact)).verified).toEqual(['C.ok', 'P.ok']);
+    const wide = spread.replace('y: { size?: number }', 'y: { size?: number | undefined }');
+    expect((await check(wide, 'ts', exact)).verified).toEqual(['C.ok']);
+  });
+
+  // Each of these gives `n` or `options.size` the value undefined for `part({ size: undefined })`.
+  const spreads = (body: string, type = 'Partial<Opt>', code = '') => `type Opt = { size: number };
+type U = { k: 1; size: number } | { k: 2 };
+interface I { size?: number }
+${code}
+export class P {
+  options: Opt = { size: 1 };
+  n: number = 0;
+  part(x: ${type}${body.includes('= o;') ? ', o: Opt = { size: 1, ...x }' : ''}): void { ${body} }
+  /** @ensures result === true */
+  ok(): boolean { return typeof this.options.size === 'number' && typeof this.n === 'number'; }
+}`;
+  const store = 'this.options = { ...this.options, ...x };';
+  test.each([
+    ['a conditional member after it', 'this.options = { size: 1, ...x, ...(this.n > 5 ? { size: 2 } : {}) };'],
+    ['a lost default', 'const r = { size: 1, ...x }; const { size = r.size } = r; this.options = { size };'],
+    ['a lost default in an assignment', 'const r = { size: 1, ...x }; ({ size: this.n = r.size } = r);'],
+    ['a Partial of a Record', store, "Partial<Record<'size', number>>"],
+    ['a mapped type', store, "{ [K in 'size']?: number }"],
+    ['an interface', store, 'I'],
+    ['satisfies', 'this.options = { ...this.options, ...x } satisfies Opt;'],
+    ['another name', 'this.options = assign({}, this.options, x);', undefined, 'const { assign } = Object;'],
+    ['a union', 'const q: U = { k: 1, size: 1, ...x }; if (q.k === 1) this.n = q.size;'],
+    ['Object.freeze', 'this.options = Object.freeze({ ...this.options, ...x });'],
+    ['a generic function', 'this.options = id({ ...this.options, ...x });', undefined, 'const id = <T>(t: T): T => t;'],
+    ['a default of a parameter', 'this.options = o;'],
+    ['a Record', store, 'Record<string, number | undefined>'],
+    ['a member of type any', store, '{ size?: any }'],
+  ])('a spread that gives undefined through %s is refused', async (_, body, type?: string, code?: string) => {
+    const { verified, diagnostics } = await check(spreads(body, type, code), 'ts');
+    expect(verified).not.toContain('P.ok');
+    expect(diagnostics.map(({ message }) => message).join()).toContain('undefined');
+  });
+
+  test.each([
+    ['a value after it', 'this.options = { ...this.options, ...x, size: x.size ?? this.options.size };'],
+    ['a value after a Record', store.replace(' };', ', size: x.size ?? 1 };'), 'Record<string, number | undefined>'],
+    ['a value after an interface', store.replace(' };', ', size: x.size ?? 1 };'), 'I'],
+    ['a value in Object.assign', 'this.options = Object.assign({}, this.options, x, { size: x.size ?? 1 });'],
+    ['a test', 'this.options = { ...this.options, ...(x.size !== undefined ? { size: x.size } : {}) };'],
+    ['a test before', 'if (x.size !== undefined) this.options = { ...this.options, size: x.size };'],
+    ['a default', 'const { size = 1 } = { size: 1, ...x }; this.options = { size };'],
+    ['Object.freeze', 'this.options = Object.freeze({ ...x, size: 1 });'],
+    // Nothing here can give undefined, although the type of the literal has `size?: undefined`.
+    ['a literal without it', 'const y = this.n > 5 ? { size: 2 } : {}; this.options = { ...this.options, ...y };'],
+  ])('a spread stays accepted with %s', async (_, body, type?: string) => {
+    expect((await check(spreads(body, type), 'ts')).verified).toEqual(['P.ok']);
+  });
+
+  test('the message about a spread says what to write', async () => {
+    const message = async (body: string, type?: string) =>
+      (await check(spreads(body, type), 'ts')).diagnostics.map((d) => d.message).join();
+    const given = 'x can have undefined in its member size. Write';
+    expect(await message(store)).toContain(`${given} size: x.size ?? this.options.size after it`);
+    expect(await message(store, 'Partial<Opt> | undefined')).toContain('size: x?.size ?? this.options.size after it');
+    expect(await message('this.options = { size: 1, ...x };')).toContain(
+      `${given} size after it with a default, as in size: x.size ?? value`,
+    );
+    expect(await message(store, 'Record<string, string>')).toContain(
+      'x can have a value of type string in its member size. Write the member size after it',
+    );
   });
 
   /** Whether the claim about `n` verifies, which `up` copies out of a field that the constructor stores. */
