@@ -169,6 +169,7 @@ import {
 } from './lower-records.js';
 import {
   arrayValue,
+  checkRows,
   count,
   join,
   isNewArray,
@@ -256,6 +257,7 @@ import {
   loadsNothing,
   moduleValue,
   namedConstant,
+  mathBinding,
   resolveSymbol,
   typeImport,
   unstableArrow,
@@ -742,6 +744,11 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const matched = matchRead(lowering, node, scope);
   if (matched) return matched;
   const loc = location(node);
+  const math = mathBinding(node, checker, constants);
+  if (math && float64 && Object.hasOwn(Math, math.method)) {
+    const value = Math[math.method as keyof Math];
+    if (typeof value === 'number') return { sort: 'float64', expr: { kind: 'literal', loc, floating: true, value } };
+  }
   const named = namedConstant(node, checker, constants);
   if (named) {
     wholeTable(lowering, node);
@@ -2851,10 +2858,16 @@ export function lower(
           node.parameters.some((p) => increasingCallback(p.type, checker, true))
         )
           fail(node, 'Expected a generic step with one opaque context');
+        const numericRows = (type: ts.TypeNode | undefined) => {
+          const outer = arrayType(type, checker);
+          return outer?.readonly && arrayType(outer.element, checker)?.element.kind === ts.SyntaxKind.NumberKeyword;
+        };
         const array = (written: ts.TypeNode | undefined, plain?: 'parameter') => {
           const type = presentType(written, checker);
           return (
-            !!arraySort(type, checker, float64Policy, plain) ||
+            // A fresh array result may be mutable too. Keep the shape test
+            // for arrays of objects specific to parameters.
+            !!arraySort(type, checker, float64Policy, 'parameter') ||
             (!!plain && !!elementsShape(type, checker, float64Policy)) ||
             (!!written && !!arrayUnion(written, checker.getTypeFromTypeNode(written), checker, float64Policy))
           );
@@ -2880,6 +2893,7 @@ export function lower(
                       // String lengths and positions are integer indices too.
                       (forceMixed === 'results' && type?.kind === ts.SyntaxKind.StringKeyword) ||
                       array(type, 'parameter') ||
+                      numericRows(type) ||
                       readsFieldArray(p, type, checker) ||
                       ((present !== type || checker.isOptionalParameter(p)) && collectionParameter(present, checker))
                     );
@@ -2890,6 +2904,7 @@ export function lower(
         );
         const ranged = general.floating ? rangedParameters(node, checker) : [];
         const numericPolicy: Policy = ranged.length ? { ...general, mixed: true, defaultSort: 'number' } : general;
+        const rowInputs: string[] = [];
         const taken = new Set<string>();
         const firstOrder = (at: ts.Node, what: string) => {
           if (
@@ -3006,6 +3021,20 @@ export function lower(
           if (called) {
             firstOrder(param, 'Function parameters');
             functions[id] = called;
+            continue;
+          }
+          if (
+            !trusted &&
+            !external &&
+            numericPolicy.mixed &&
+            numericPolicy.defaultSort === 'float64' &&
+            numericRows(type)
+          ) {
+            firstOrder(param, 'Nested numeric arrays');
+            if (isAsync(node)) fail(param, 'A matrix needs a synchronous function');
+            checkRows(param, checker);
+            rowInputs.push(id);
+            params.push({ name: id, sort: 'number[]' });
             continue;
           }
           const given = checker.getTypeAtLocation(param);
@@ -3362,6 +3391,7 @@ export function lower(
             ...(records.length && { records }),
             ...(Object.keys(functions).length && { functions }),
             ...(rows && { rows }),
+            ...(rowInputs.length && { rowInputs }),
             ...(arrayResult && { arrayResult }),
             ...(buckets && { buckets: true }),
             ...(collectionResult && { collectionResult }),

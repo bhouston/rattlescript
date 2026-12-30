@@ -172,16 +172,22 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     // The first element does not show that others can have another type, so the declared type decides.
     const plain = arraySort(note, checker, policy, 'parameter');
     const wide = plain && (plain === 'unknown[]' || isNullable(elementSort(plain)));
-    const target = wide ? plain : arraySort(note, checker, policy);
+    const replaceable =
+      flags === ts.NodeFlags.Let &&
+      ts.isArrayLiteralExpression(unwrap(d.initializer)) &&
+      symbol &&
+      lowering.assigned(symbol).length > 0;
+    const target = wide || replaceable ? plain : arraySort(note, checker, policy);
     const before: Stmt[] = [];
     const array =
       !ghost && arrayValue(lowering, d.initializer, scope, executable, target, false, chained(lowering, scope, before));
     if (array) {
       scalarOnly(false);
-      checkArrayBinding(d);
+      if (!replaceable) checkArrayBinding(d);
+      else lowering.newArrays.add(name);
       if (lowering.nullable) refuseAny(d, checker, array.sort);
       scope.set(name, array.sort);
-      return [...before, { loc: location(d), kind: 'const', name, expr: array.expr } as Stmt];
+      return [...before, { loc: location(d), kind: replaceable ? 'let' : 'const', name, expr: array.expr } as Stmt];
     }
     const initial = lowering.expression(d.initializer, scope, ghost ? contract : executable, {
       bind: !ghost && !d.type && flags === ts.NodeFlags.Const ? name : undefined,
@@ -436,6 +442,22 @@ export function assign(
   const name = lowering.irName(left);
   let sort = scope.get(name);
   if (mutable.has(name)) fail(left, 'A mutable local array cannot be reassigned. Use push or r[i] = e');
+  if (
+    isArray(sort) &&
+    binding &&
+    ts.isVariableDeclaration(binding) &&
+    ts.isVariableDeclarationList(binding.parent) &&
+    binding.parent.flags & ts.NodeFlags.Let &&
+    binding.initializer &&
+    ts.isArrayLiteralExpression(unwrap(binding.initializer)) &&
+    !saved &&
+    assignment &&
+    assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isArrayLiteralExpression(unwrap(assignment.right))
+  ) {
+    const value = arrayValue(lowering, assignment.right, scope, executable, sort)!;
+    return [{ kind: 'assign', name, expr: value.expr, loc }];
+  }
   if (sort === 'object') fail(left, 'Expected a let local');
   if (isCollection(sort)) fail(left, 'A Map or Set cannot be reassigned. Use its update methods');
   if (

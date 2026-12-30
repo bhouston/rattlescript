@@ -570,6 +570,63 @@ export function recordValue(
       return { sort: 'number', expr: reached(lowering, object, loc, false, length)[0] ?? length };
     }
   }
+  if (
+    ts.isElementAccessExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    !node.questionDotToken &&
+    literalKey(node) === undefined
+  ) {
+    const binding = lowering.checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+    if (
+      binding &&
+      ts.isVariableDeclaration(binding) &&
+      binding.initializer &&
+      ts.isObjectLiteralExpression(binding.initializer)
+    ) {
+      const owner = recordPath(lowering, node.expression, scope, mode);
+      if (owner && !owner.array && !owner.nil && typeof owner.sort !== 'string' && owner.sort[0]?.name !== '0') {
+        const fields = owner.sort;
+        const sort = fields[0]?.sort;
+        if (
+          typeof sort === 'string' &&
+          fields.every((field) => field.sort === sort && !field.array && !field.when && !field.nil)
+        ) {
+          const key = lowering.expression(node.argumentExpression, scope, mode);
+          if (key.sort === 'string')
+            return once(lowering, key, ({ expr }) => {
+              const tests = fields.map(({ name }): Expr => ({
+                kind: 'binary',
+                op: '===',
+                left: expr,
+                right: { kind: 'literal', value: name, loc },
+                loc,
+              }));
+              const inRange = tests.reduce((left, right): Expr => ({ kind: 'binary', op: '||', left, right, loc }));
+              const choice = fields.reduce<Expr>(
+                (rest, field, i) => ({
+                  kind: 'conditional',
+                  loc,
+                  test: tests[i]!,
+                  yes: readField(lowering, fieldOf(owner, field), loc),
+                  else: rest,
+                }),
+                readField(lowering, fieldOf(owner, fields[0]!), loc),
+              );
+              return {
+                sort,
+                expr: checked(
+                  lowering.freshCallbackBinding(),
+                  choice,
+                  inRange,
+                  'The key must name a field of the object',
+                  loc,
+                ),
+              };
+            });
+        }
+      }
+    }
+  }
   const path = optionalPath(lowering, node, scope, mode);
   if (!path) return;
   const { sort, index, optional, indexed } = path;
