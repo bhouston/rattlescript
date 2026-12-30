@@ -120,7 +120,7 @@ Write `xs.slice(i)` and the checker reports that the result is one element too l
 - `includes` and `indexOf` treat `0` and `-0` as equal, `includes` finds `NaN` and `indexOf` never does, as in JavaScript. A second argument is rejected.
 - `xs.slice(start, end)` takes zero to two positions. A `number` parameter, also with an integer added as in `end + 1`, can have any value, and JavaScript cuts off its fraction. Any other position needs a proof that it is a safe integer.
 - `xs.join(separator)` works on an array of strings without `null` and `undefined`. It is exact for an array literal, for an array whose length is known to be at most 3, and for [the parts of a split with their own separator](../strings.md#join-the-parts-of-a-split). For a longer array the checker knows only that the result contains each element and how it starts and ends. Convert the elements of a `bigint[]` or `int[]` first, as in `xs.map((x) => String(x)).join(', ')`.
-- A spread can be a named array, a `map`, `filter` or `slice` of one, an array-returning call or a local array that still changes. Every part needs the same element type. An array of `int` and one of `number` together make an array of `number`. Strings and a local `Map` or `Set` cannot be spread, and [`[...map]`](#read-a-map-parameter) works only on its own.
+- A spread can be a named array, a `map`, `filter` or `slice` of one, an array-returning call or a local array that still changes. It can also choose between two of these, or `[]`, as in `[...xs, ...(more ? ys : [])]`. Every part needs the same element type. An array of `int` and one of `number` together make an array of `number`. Strings and a local `Map` or `Set` cannot be spread, and [`[...map]`](#read-a-map-parameter) works only on its own.
 - Bind the result of `slice` or a spread directly to a `const`, or return it. `filter`, `slice` and `map` can follow each other there, as in `return xs.filter((x) => x > 0).slice(0, 3)`.
 - The result of `filter`, `slice`, `map` or a checked function needs no name where a statement always reads it by index, with `length` or with a method such as `some`: in a `return`, an `if` condition, an assignment, the value of a local or `for (const x of xs.filter(...))`. It needs a `const` where the read may not run, as after `&&` or in `?:`, in the condition of a loop, and where something to the left of a call in the chain has a call or a check of its own. A contract or a callback can read only the length, as in `xs.filter(...).length`.
 - A `const` can choose between two arrays with elements of the same type, as in `const shown = all ? xs : xs.filter((x) => x > 0)`. Either can be `[]`.
@@ -244,7 +244,8 @@ Each output of the split is a substring of an input and excludes the separator. 
 
 **Limits.**
 
-- `flatMap` works in executable code only. An array literal in the callback is nonempty and has no spreads. For `xs.flatMap((x, i) => [x, i])`, VerifyScript checks both expressions at each input position and tracks the output order and the length.
+- `flatMap` works in executable code only. An array literal in the callback has no spreads. For `xs.flatMap((x, i) => [x, i])`, VerifyScript checks both expressions at each input position and tracks the output order and the length.
+- The callback can choose between literals, as in `values.flatMap((v, i) => (v > 0 ? [i] : []))`, which filters and maps in one step. All of them are empty or have one length, and at least one is not empty. As for `filter`, a proof knows the order of the results and that each comes from an element that passes the test, but not their exact number.
 - The separator of a split is a nonempty literal. The verifier does not know the exact count or order of the parts.
 
 ## Use Map and Set
