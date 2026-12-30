@@ -2309,6 +2309,7 @@ function lowerWith(
       const evaluated = (arg: ts.Expression): Stmt[] => {
         if (scalar) return [keep(lowering.expected(arg, scope, {}, elementSort(scalar)), arg)];
         if (cls) return [keep(assigned(lowering.expression(arg, scope, {}), { sort: 'object', type: cls }, arg), arg)];
+        if (arg.kind === ts.SyntaxKind.NullKeyword || isUndefined(arg)) return [];
         if (!ts.isObjectLiteralExpression(arg)) return [keep(lowering.expression(arg, scope, {}).expr, arg)];
         return arg.properties.flatMap((p) =>
           ts.isPropertyAssignment(p) && !ts.isComputedPropertyName(p.name)
