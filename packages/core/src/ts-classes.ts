@@ -424,6 +424,12 @@ export function classesAsJavaScript(
         if (member.type) {
           document(member, ['@type {' + type(member.type) + '}']);
           remove(member.type, member.type.getFullStart() - 1);
+        } else if (!dropped && member.initializer) {
+          // TypeScript gives such a field this type and checks every store.
+          const { kind } = member.initializer;
+          if (kind === ts.SyntaxKind.TrueKeyword || kind === ts.SyntaxKind.FalseKeyword)
+            document(member, ['@type {boolean}']);
+          else if (ts.isStringLiteral(member.initializer)) document(member, ['@type {string}']);
         }
         continue;
       }

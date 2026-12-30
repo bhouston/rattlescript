@@ -81,7 +81,7 @@ The real insertion is on one line, the original comment stays in place, and an i
 
 - **Groups.** `checkGroup` checks files together if relative imports, re-exports or path aliases to source connect them.
 - **Packages.** The host gives every function in a package's `.d.ts` file a body made of its contract tags ([library-imports.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/library-imports.ts)), so the next step reads it like a function of the project. A function of `@types/node` gets the contract that the Node pack declares for it in a module such as `verifyscript:fs`, and keeps its type.
-- **Hidden errors.** A comment such as `@ts-ignore` can hide a wrong type. `untrustedStatements` in [untrusted.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/untrusted.ts) finds every top-level statement that depends on one.
+- **Hidden errors.** A comment such as `@ts-ignore` can hide a wrong type. `untrustedStatements` in [untrusted.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/untrusted.ts) finds every top-level statement that depends on one. In a TypeScript class without a base class or an invariant, `memberDependencies` follows the names of the members, so an error in the code of one member stops the class only if a checked member can depend on it.
 - **Trusted declarations.** `libraryImports` in the same file decides which declarations may be trusted, by symbol and by the package that holds the file.
 
 ## 3. Lower to the intermediate representation
