@@ -4,7 +4,7 @@ module.exports = {
       type: 'category',
       label: 'Start here',
       collapsed: false,
-      items: ['index', 'formal-verification', 'tutorial', 'faq'],
+      items: ['index', 'agent-setup', 'formal-verification', 'tutorial', 'faq'],
     },
     {
       type: 'category',

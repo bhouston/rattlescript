@@ -18,6 +18,9 @@ export function amountDue(price, coupon, credit) {
   return price - coupon - credit;
 }`;
 
+const agentPrompt =
+  'Set up VerifyScript in this project and start verifying it. Follow https://verifyscript.org/docs/agent-setup and report any bugs you find.';
+
 const fix = `const due = price - coupon - credit;
 return due > 0n ? due : 0n;`;
 
@@ -212,8 +215,16 @@ export default function Home() {
             <p className={styles.lead}>
               VerifyScript is a JSDoc-powered <Link to="/docs/formal-verification">formal verification</Link> tool for
               JavaScript and TypeScript inspired by{' '}
-              <a href="https://github.com/anthropics/rattle">Anthropic’s Rattle</a>.
+              <a href="https://github.com/anthropics/rattle">Anthropic’s Rattle</a>. It is designed to be adopted
+              incrementally: start with one function and grow coverage over time.
             </p>
+            <p className={styles.label}>
+              Give this prompt to your <Link to="/docs/agent-setup">coding agent</Link>:
+            </p>
+            <CodeBlock language="text" className={styles.agentPrompt}>
+              {agentPrompt}
+            </CodeBlock>
+            <p className={styles.label}>Or install it yourself:</p>
             <CodeBlock language="bash" className={styles.install}>
               npm install -g verifyscript
             </CodeBlock>

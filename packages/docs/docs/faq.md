@@ -18,6 +18,10 @@ Keep writing tests. They run your real code in a real engine and catch things a 
 
 On some functions. VerifyScript handles a subset of JavaScript and rejects the rest with an error. In a TypeScript project, `vsc check` without files checks only the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked). For JavaScript files, use `--isolated`, so that unrelated code does not stop the check. See [Will it work on my code?](supported.md), what is [left out on purpose](unsupported.md), and the [case studies](case-studies/index.md) for how much of Three.js and five other open-source projects verifies.
 
+## Do I have to verify the whole project?
+
+No. VerifyScript is designed to be adopted incrementally. Put a contract on one function, run the check, and grow coverage over time. Functions without contracts keep working as before, and there is no build step to add. An agent can [set it up for you](agent-setup.md).
+
 ## What does "verified" mean?
 
 The solver found no permitted input that breaks your `@ensures` clauses or the built-in checks, such as array bounds and safe integer overflow. "Permitted" means the input has the declared type and satisfies `@requires`. It does not mean the function is correct: if the contract leaves something out, the checker will not notice. The [tutorial](tutorial.md#5-fix-it-badly) shows a wrong function that verifies.

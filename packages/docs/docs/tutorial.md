@@ -156,6 +156,8 @@ While you edit, `vsc check --watch pages.js` checks again after each save, or [s
 
 ## 7. Check an existing file
 
+You can adopt VerifyScript incrementally: start with one function in a file that you already have and grow coverage over time.
+
 Real files contain code VerifyScript cannot check. Add this function to the end of `pages.js`:
 
 ```js

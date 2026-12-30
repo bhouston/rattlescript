@@ -14,6 +14,7 @@ Install with `npm install -g verifyscript`. Check an existing JavaScript file wi
 
 ## For coding agents
 
+- [Set up a project with an agent](https://verifyscript.org/docs/agent-setup): Steps to install VerifyScript in an existing project, verify the first functions and report bugs
 - [Use it with AI agents](https://verifyscript.org/docs/ai-agents): Workflow, JSON report and contract patterns
 - [Skill file](https://raw.githubusercontent.com/bhouston/verifyscript/main/skills/verifyscript/SKILL.md): Instructions to load into an agent
 

@@ -22,6 +22,12 @@ VerifyScript is a JSDoc-powered formal verification tool for JavaScript and Type
 
 [Playground](https://verifyscript.org/playground) · [Tutorial](https://verifyscript.org/docs/tutorial) · [Case studies](https://verifyscript.org/docs/case-studies) · [Documentation](https://verifyscript.org/) · [FAQ](https://verifyscript.org/docs/faq)
 
+It is designed to be adopted incrementally: start with one function and grow coverage over time. To let your coding agent set it up, open your project and give it this prompt:
+
+```text
+Set up VerifyScript in this project and start verifying it. Follow https://verifyscript.org/docs/agent-setup and report any bugs you find.
+```
+
 ## Check your first contract
 
 The `verifyscript` package installs the `vsc` command. It defaults to `check`, so `vsc checkout.js` and `vsc check checkout.js` do the same thing.

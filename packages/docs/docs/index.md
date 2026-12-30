@@ -7,6 +7,16 @@ slug: /
 
 VerifyScript is a [formal verification](formal-verification.md) tool for JavaScript and TypeScript, inspired by [Anthropic’s Rattle](https://github.com/anthropics/rattle): you write a contract in a JSDoc comment and the checker looks for an input that breaks it.
 
+It is designed to be adopted incrementally. Start with one function in an existing project and grow coverage over time. Functions without contracts stay as they are.
+
+## Let your agent set it up
+
+To skip the reading, open your project and give your coding agent this prompt. It follows [these instructions](agent-setup.md) to install VerifyScript, verify a few functions and report what it found.
+
+```text
+Set up VerifyScript in this project and start verifying it. Follow https://verifyscript.org/docs/agent-setup and report any bugs you find.
+```
+
 ## Check a function
 
 Install the `vsc` command, which you run on files much like `tsc`.
@@ -86,6 +96,8 @@ npm install --save-dev verifyscript
 npm pkg set scripts.verify="vsc check"
 npm run verify -- discount.js
 ```
+
+You do not need to cover the whole project. In a TypeScript project, `vsc check` without files checks only the functions with contracts and what their proofs use. In JavaScript, name the files and add `--isolated`. Add contracts as you write or fix functions, and the check covers more over time.
 
 ## Before you rely on a result
 
