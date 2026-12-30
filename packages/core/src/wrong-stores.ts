@@ -499,12 +499,17 @@ export function wrongStores(
         (word) => word !== 'float64' && knownNumericType(word),
       ),
     );
-  /** The object types that a declared type writes out, also as the elements of an array. */
-  const literals = (type: ts.Type): ts.Type[] => {
-    if (type.isUnion()) return type.types.flatMap(literals);
+  /** The object types that a declared type writes out, also as the elements of an array, without those that were seen. */
+  const literals = (type: ts.Type, seen: Set<ts.Type>): ts.Type[] => {
+    // ponytail: `type T<X> = { next?: T<X[]> }` has no last type, so this follows ten forms of each declaration.
+    if (seen.has(type) || seen.size > 1000) return [];
+    const literal = !!type.symbol && !!(type.symbol.flags & ts.SymbolFlags.TypeLiteral);
+    if (literal && [...seen].filter(({ symbol }) => symbol === type.symbol).length > 9) return [];
+    seen.add(type);
+    if (type.isUnion()) return type.types.flatMap((one) => literals(one, seen));
     if (checker.isArrayType(type) || checker.isTupleType(type))
-      return checker.getTypeArguments(type as ts.TypeReference).flatMap(literals);
-    return (type.symbol?.flags ?? 0) & ts.SymbolFlags.TypeLiteral ? [type] : [];
+      return checker.getTypeArguments(type as ts.TypeReference).flatMap((one) => literals(one, seen));
+    return literal ? [type] : [];
   };
   const judge = (
     given: Parameters<WrongStore>[0],
@@ -514,6 +519,8 @@ export function wrongStores(
     path?: readonly string[],
     /** A type that is written out in a field of the class, as in `size: { width: number }`. The key is then one of its members. */
     literal?: ts.Type,
+    /** The types that the walk through such members has seen. With a `path`, each step can need the same type again. */
+    seen = new Set<ts.Type>(),
   ): string | undefined => {
     const [from, name] = 'file' in given ? [given.file, given.name] : [given.getSourceFile(), given.name?.text];
     const source = program.getSourceFile(resolve(written(resolve(from.fileName))));
@@ -634,11 +641,12 @@ export function wrongStores(
         const place = placeOf(source, node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
-    for (const type of target ? literals(target) : [])
+    for (const type of target ? literals(target, seen) : [])
       for (const { name: member } of checker.getPropertiesOfType(type)) {
         if (path && member !== path[0]) continue;
-        const found = judge(given, member, false, path?.slice(1), type);
-        if (found) return found;
+        const found = judge(given, member, false, path?.slice(1), type, path ? undefined : seen);
+        // The name of the member alone does not tell whose field it is.
+        if (found) return found.replace(/^Field /, `Field ${key}.`);
       }
     // A number outside the range of its type is no value of another type.
     if (path) return;
