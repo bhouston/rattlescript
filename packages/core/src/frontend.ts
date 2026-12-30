@@ -2858,8 +2858,7 @@ export function lower(
           if (param.dotDotDotToken) {
             firstOrder(param, 'Rest parameters');
             const sort = external ? 'unknown' : parameterSort(param, checker, general, true);
-            if (!isArray(sort) || isGeneric(sortParts(elementSort(sort)).base))
-              fail(param, 'A rest parameter must be an array of scalars, as in ...xs: number[]');
+            if (!isArray(sort)) fail(param, 'A rest parameter must be an array of scalars, as in ...xs: number[]');
           }
           if (param.initializer) {
             firstOrder(param, 'Defaults');
