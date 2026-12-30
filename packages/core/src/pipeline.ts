@@ -7,6 +7,7 @@ import {
   type Review,
   type ContractSummary,
   dependencies,
+  elementSort,
   isArray,
   isCollection,
   isGeneric,
@@ -1182,17 +1183,21 @@ function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked
       signature.nativeQueuePush ||
       signature.uncallable ||
       [...needed.values()].some(({ objects }) => objects.size) ||
-      ![fn.sort, ...fn.params.map(({ sort }) => sort)].every(isScalar) ||
+      !isScalar(fn.sort) ||
+      fn.params.some(({ sort, set, when }) => !isScalar(isArray(sort) ? elementSort(sort) : sort) || set || when) ||
       fn.params.length !== parameters.length ||
       fn.params.some((param, i) => param.name !== parameters[i]!.name.getText() || parameters[i]!.dotDotDotToken)
     )
-      return `A method can call ${name} only if its parameters and its result are numbers, bigints, strings, booleans, null, undefined or unknown`;
+      return `A method can call ${name} only if its result is a number, bigint, string, boolean, null, undefined or unknown, and each parameter is one too or a readonly array of them`;
     for (const each of needed.values()) if (!each.trusted) each.fn.linked = true;
     return { target: signature, needed: [...needed.values()], parameters };
   };
 }
 
-/** What a function has that only takes and returns scalars. Such a function cannot reach the objects of its caller. */
+/**
+ * What a function has that takes only scalars and arrays of scalars, and returns a scalar. Such a function cannot reach the
+ * objects of its caller, and `checkArrayReads` makes sure that it only reads an array.
+ */
 const scalarParts = new Set<string>([
   'name',
   'loc',
