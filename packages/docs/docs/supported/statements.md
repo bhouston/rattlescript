@@ -47,6 +47,7 @@ export function limit(n: number): number {
 - The right operand and its checks count only where it runs. `n && 10n / n` never divides by zero.
 - The name of an array, `Map` or `Set` is true as a condition and equals neither `null` nor `undefined`, because its type says that it is there. So guards for callers without types are accepted, such as `xs == null ? 0 : xs.length` and `if (xs && xs.length)`. `xs && xs.length` has the value `xs.length`, also in a local without a declared type.
 - The name of a record, such as a parameter, works as a condition if no string, number or `false` fits its type. It is always true, unless the record [can be missing](../vts/records.md#pass-a-record-that-can-be-missing). So `p && p.x` has the value `p.x` for a record that is always there, and `p == null` is false.
+- A test whether a built-in method exists is true, as in `if (xs.indexOf)`, `!Array.isArray` and `typeof s.trim === 'function'`. The method has to belong to an array, a string, a number or a global object such as `Math`, and the [`lib`](../tsconfig.md) of the project has to declare it as part of ECMAScript. The proof assumes a runtime with every method of that version.
 
 **Limits.**
 

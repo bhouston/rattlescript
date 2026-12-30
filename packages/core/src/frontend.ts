@@ -2,7 +2,7 @@ import { rowBody, rowReads } from './row-results.js';
 import { bucketBody, bucketShape, bucketReads } from './bucket-results.js';
 import { checkJsxResult, jsxFactory, returnedJsx } from './lower-jsx.js';
 import { isAssignment, withAssignments, withUpdates } from './lower-updates.js';
-import { checkArrayReads, namesInput, returnsInput } from './array-reads.js';
+import { checkArrayReads, methodTest, namesInput, returnsInput } from './array-reads.js';
 import type {
   Wider,
   CallbackContract,
@@ -741,6 +741,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   // The variable can also hold null or undefined, and an assignment has the type of the value alone.
   if (updated) return isAssignment(node) ? narrowed(lowering, node, updated, mode) : updated;
   if (use.position) return recordCall(lowering, node as ts.CallExpression, scope, mode)!;
+  const methodThere = methodTest(node, checker);
+  if (methodThere !== undefined)
+    return { sort: 'boolean', expr: { kind: 'literal', value: methodThere, loc: location(node) } };
   const asked = optionalArray(lowering, node, scope, mode, use);
   if (asked) return asked;
   const own =
