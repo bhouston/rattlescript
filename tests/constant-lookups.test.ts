@@ -296,14 +296,26 @@ test.each<[string, string, RegExp]>([
     /supported reads are has\(value\)/,
   ],
   [
-    'more than 128 entries',
-    `const T = new Set([${Array.from({ length: 129 }, (_, i) => i).join()}]);\n${inSet}`,
-    /It has 129 entries, and the limit is 128/,
+    'more than 256 entries',
+    `const T = new Set([${Array.from({ length: 257 }, (_, i) => i).join()}]);\n${inSet}`,
+    /It has 257 entries, and the limit is 256/,
   ],
 ])('rejects %s', async (_, text, message) => {
   const report = await check(text);
   expect(report.verified).not.toContain('f');
   expect(report.messages.join('\n')).toMatch(message);
+});
+
+test('a set with 250 entries, such as a list of official codes', async () => {
+  const codes = Array.from({ length: 250 }, (_, i) => `'${String(i * 4).padStart(3, '0')}'`);
+  const report = await check(`const CODES = new Set([${codes.join()}]);
+/** @ensures !result || s.length === 3 */
+export function size(s: string): boolean { return CODES.has(s); }
+/** @ensures !result || s.length === 2 */
+export function wrong(s: string): boolean { return CODES.has(s); }
+/** @ensures !(s === '996') || result */
+export function last(s: string): boolean { return CODES.has(s); }`);
+  expect(report).toEqual({ verified: ['size', 'last'], messages: ['Postcondition failed'] });
 });
 
 const spreads = `const A = { x: 1, s: 'a', on: true };
