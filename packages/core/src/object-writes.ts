@@ -6,8 +6,9 @@
 // The same applies to a function that writes to a typed array, creates one or returns one.
 import ts from 'typescript';
 import type { Scope } from './loop-inference.js';
-import type { Expr, Fn, HeapField, Param, Shape, Sort, Stmt } from '@verifyscript/ir';
+import type { Expr, Fn, HeapField, Param, Scalar, Shape, Sort, Stmt } from '@verifyscript/ir';
 import {
+  arrayOf,
   declaredName,
   elementSort,
   isArray,
@@ -37,6 +38,7 @@ import {
   scalarSort,
   type Policy,
 } from './declared-sorts.js';
+import { iterate } from './lower-arrays.js';
 import { arrayChange, arrayFields, declareArray, moveElements, readArray, writeArray } from './object-array-writes.js';
 import { plainInstances } from './class-fields.js';
 import { converted, element, newView, viewLength, viewOf, type ViewName } from './lower-views.js';
@@ -932,7 +934,8 @@ export class ObjectWrites {
 
     const read = (lowering: Lowering, node: Access, scope: Scope, mode: Mode): Typed => {
       if (node.questionDotToken) fail(node, 'Optional access is unsupported for an object that can change');
-      if (mode.quantified || mode.inCallback)
+      const bound = mode.quantified || mode.inCallback;
+      if (bound && !viewOf(checker.getTypeAtLocation(node.expression)))
         fail(
           node,
           'A field of an object that can change is unsupported in a quantifier or a callback. Read it into a const first',
@@ -965,6 +968,35 @@ export class ObjectWrites {
           object: { shape: field.shape, dense: field.dense, path: value.object?.path + '.' + key } as Reference,
         }),
       };
+    };
+
+    /** `every` and `some` of a typed array, as a quantifier over its elements. */
+    const viewTest = (lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed | undefined => {
+      const callee = node.expression;
+      if (!ts.isPropertyAccessExpression(callee) || !/^(?:every|some)$/.test(callee.name.text)) return;
+      const kind = viewOf(checker.getTypeAtLocation(callee.expression));
+      if (!kind || !refers(lowering, callee.expression, scope)) return;
+      if (node.questionDotToken || callee.questionDotToken) fail(node, 'Optional chaining is unsupported');
+      const loc = location(node);
+      const { expr: owner } = object(lowering, callee.expression, scope, mode).value;
+      const { key, declared } = element(() => {}, kind);
+      const sort = arrayOf(declared.sort as Scalar);
+      const { expr } = iterate(lowering, node, scope, mode, '#view', sort, callee.name.text);
+      if (expr.kind !== 'iterate') return fail(node, 'Expected a callback');
+      const name = expr.position ?? lowering.freshCallbackBinding();
+      const field = (field: string, index?: Expr): Expr => ({
+        kind: 'field',
+        object: owner,
+        field,
+        ...(index && { index }),
+        entry: mode.entry,
+        loc,
+      });
+      const value = field(key, { kind: 'var', name, loc });
+      const body: Expr = { kind: 'binding', name: expr.element, value, body: expr.body, loc };
+      const op = callee.name.text === 'every' ? 'forall' : 'exists';
+      const lower: Expr = { kind: 'literal', value: 0, loc };
+      return { sort: 'boolean', expr: { kind: 'quantifier', op, name, lower, upper: field('length'), body, loc } };
     };
 
     const call = (
@@ -1365,7 +1397,8 @@ export class ObjectWrites {
           if (!isScalar(value.sort)) fail(node.arguments[0]!, scalarSnapshot);
           return value;
         }
-        if (ts.isCallExpression(node)) return call(lowering, node, scope, mode);
+        if (ts.isCallExpression(node))
+          return viewTest(lowering, node, scope, mode) ?? call(lowering, node, scope, mode);
         const made = newViewOf(node, checker);
         if (made) fail(node, `Give the new ${made} a name first, as in const bytes = new ${made}(length)`);
         const target = written(node);
