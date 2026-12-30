@@ -82,13 +82,13 @@ A parameter can have a new object as its default, as in `getPoint(t, target = ne
 
 ### Call a top-level function
 
-A class method can call a top-level function of the same module or of a named relative import, and use its result. Each call checks the body of the function with these arguments, so the function needs no `@ensures` of its own.
+A class method can call a top-level function of the same module or of a named relative import, and use its result or, in a statement such as `reset(this);`, only what it changes. Each call checks the body of the function with these arguments, so the function needs no `@ensures` of its own.
 
 A method can also read module constants, [lookup tables](../supported/arrays.md#lookup-tables), and an array of numbers, strings, booleans or bigints that it takes as `readonly number[]` or another of the [array types](../vts/collections.md#check-array-callbacks) for functions.
 
 **Limits.**
 
-- Recursion and a call as a statement of its own, such as `log(x);`, are unsupported.
+- Recursion is unsupported.
 - A module constant is initialized with numeric literals, `Math.PI` and arithmetic, or with a `bigint` literal. An isolated function that reads one has a single return.
 - A result that is an array needs a readonly type. An alias such as `type Row = readonly number[]` works. In JavaScript, declare it with `@typedef` in the file of the class.
 

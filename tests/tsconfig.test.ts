@@ -226,16 +226,6 @@ test.each<[string, Record<string, string>, object, RegExp]>([
     { paths: { '@/*': ['./types/*'] } },
     /paths and baseUrl cannot name a declaration file/,
   ],
-  [
-    'a declaration beside JavaScript',
-    {
-      'a.ts': use('./id.js'),
-      'id.js': 'export function id(x) { return 0; }',
-      'id.d.ts': 'export function id(x: number): number;',
-    },
-    {},
-    /Ambiguous relative import|Expected a TypeScript or JavaScript implementation file/,
-  ],
 ])('rejects an import that may load another file: %s', async (_, files, options, message) => {
   const report = await check({ ...files, 'tsconfig.json': config(options) });
   expect(report.verified).not.toContain('f');

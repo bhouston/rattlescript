@@ -169,6 +169,7 @@ import {
 } from './lower-records.js';
 import {
   arrayValue,
+  checkRows,
   count,
   join,
   isNewArray,
@@ -199,11 +200,13 @@ import {
   noElement,
   noObject,
   objectNamed,
+  givesNamedObject,
   literalProblem,
   objectResult,
   recordPush,
   recordResult,
   resultFields,
+  returnsLiterals,
   resultPath,
   returnedArms,
   returnedMissing,
@@ -254,6 +257,7 @@ import {
   loadsNothing,
   moduleValue,
   namedConstant,
+  mathBinding,
   resolveSymbol,
   typeImport,
   unstableArrow,
@@ -664,6 +668,63 @@ function optionalArray(lowering: Lowering, node: ts.Expression, scope: Scope, mo
   return other ? coalesce(node, value, other) : value;
 }
 
+// The host can omit Intl or individual constructors. Evaluate only a guarded
+// presence test, so the right side cannot throw when Intl is absent.
+function intlProbe(lowering: Lowering, node: ts.Expression, scope: Scope): Typed | undefined {
+  if (
+    !ts.isBinaryExpression(node) ||
+    node.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken ||
+    scope.has('Intl')
+  )
+    return;
+  const { left, right } = node;
+  if (
+    !ts.isBinaryExpression(left) ||
+    left.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+    !ts.isTypeOfExpression(left.left) ||
+    !ts.isStringLiteralLike(left.right) ||
+    left.right.text !== 'undefined' ||
+    !ts.isPrefixUnaryExpression(right) ||
+    right.operator !== ts.SyntaxKind.ExclamationToken ||
+    !ts.isPrefixUnaryExpression(right.operand) ||
+    right.operand.operator !== ts.SyntaxKind.ExclamationToken
+  )
+    return;
+  const member = right.operand.operand;
+  if (
+    !ts.isPropertyAccessExpression(member) ||
+    member.questionDotToken ||
+    ![left.left.expression, member.expression].every((id) => platformGlobal(id, lowering.checker) && id.text === 'Intl')
+  )
+    return;
+  if (
+    ![
+      'Collator',
+      'DateTimeFormat',
+      'DisplayNames',
+      'ListFormat',
+      'Locale',
+      'NumberFormat',
+      'PluralRules',
+      'RelativeTimeFormat',
+      'Segmenter',
+      'DurationFormat',
+    ].includes(member.name.text)
+  )
+    return;
+  return {
+    sort: 'boolean',
+    expr: {
+      kind: 'apply',
+      name: '#Intl.' + member.name.text,
+      sort: 'boolean',
+      args: [],
+      fresh: true,
+      loc: location(node),
+    },
+  };
+}
+
 function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed {
   const { checker, constants, functions, mixed, float64, ghosts, records, methods } = lowering;
   const updated = lowering.updates.get(node);
@@ -673,6 +734,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const asked = optionalArray(lowering, node, scope, mode, use);
   if (asked) return asked;
   const own =
+    intlProbe(lowering, node, scope) ??
     methods?.expression(lowering, node, scope, mode, use) ??
     awaited(lowering, node, scope, mode, use) ??
     localFunction(lowering, node, scope, mode, use) ??
@@ -682,6 +744,11 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const matched = matchRead(lowering, node, scope);
   if (matched) return matched;
   const loc = location(node);
+  const math = mathBinding(node, checker, constants);
+  if (math && float64 && Object.hasOwn(Math, math.method)) {
+    const value = Math[math.method as keyof Math];
+    if (typeof value === 'number') return { sort: 'float64', expr: { kind: 'literal', loc, floating: true, value } };
+  }
   const named = namedConstant(node, checker, constants);
   if (named) {
     wholeTable(lowering, node);
@@ -1778,7 +1845,12 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   for (const parameter of declaration.parameters)
     for (const id of isDestructured(parameter) ? boundNames(parameter.name) : [parameterName(parameter, true)]) {
-      if (methods && parameter.dotDotDotToken && !ts.isMethodDeclaration(declaration))
+      if (
+        methods &&
+        parameter.dotDotDotToken &&
+        !ts.isMethodDeclaration(declaration) &&
+        !ts.isConstructorDeclaration(declaration)
+      )
         fail(parameter, 'Only a method can take a rest parameter in code that accesses the heap');
       lowering.introduce(id, params);
     }
@@ -2787,10 +2859,16 @@ export function lower(
           node.parameters.some((p) => increasingCallback(p.type, checker, true))
         )
           fail(node, 'Expected a generic step with one opaque context');
+        const numericRows = (type: ts.TypeNode | undefined) => {
+          const outer = arrayType(type, checker);
+          return outer?.readonly && arrayType(outer.element, checker)?.element.kind === ts.SyntaxKind.NumberKeyword;
+        };
         const array = (written: ts.TypeNode | undefined, plain?: 'parameter') => {
           const type = presentType(written, checker);
           return (
-            !!arraySort(type, checker, float64Policy, plain) ||
+            // A fresh array result may be mutable too. Keep the shape test
+            // for arrays of objects specific to parameters.
+            !!arraySort(type, checker, float64Policy, 'parameter') ||
             (!!plain && !!elementsShape(type, checker, float64Policy)) ||
             (!!written && !!arrayUnion(written, checker.getTypeFromTypeNode(written), checker, float64Policy))
           );
@@ -2816,16 +2894,18 @@ export function lower(
                       // String lengths and positions are integer indices too.
                       (forceMixed === 'results' && type?.kind === ts.SyntaxKind.StringKeyword) ||
                       array(type, 'parameter') ||
+                      numericRows(type) ||
                       readsFieldArray(p, type, checker) ||
                       ((present !== type || checker.isOptionalParameter(p)) && collectionParameter(present, checker))
                     );
                   }) ||
                     array(resultType(node, checker)) ||
-                    (forceMixed === 'results' && givesArrays(node, checker))))
+                    (forceMixed === 'results' && (givesArrays(node, checker) || givesNamedObject(node, checker)))))
               : forceMixed,
         );
         const ranged = general.floating ? rangedParameters(node, checker) : [];
         const numericPolicy: Policy = ranged.length ? { ...general, mixed: true, defaultSort: 'number' } : general;
+        const rowInputs: string[] = [];
         const taken = new Set<string>();
         const firstOrder = (at: ts.Node, what: string) => {
           if (
@@ -2944,10 +3024,26 @@ export function lower(
             functions[id] = called;
             continue;
           }
+          if (
+            !trusted &&
+            !external &&
+            numericPolicy.mixed &&
+            numericPolicy.defaultSort === 'float64' &&
+            numericRows(type)
+          ) {
+            firstOrder(param, 'Nested numeric arrays');
+            if (isAsync(node)) fail(param, 'A matrix needs a synchronous function');
+            checkRows(param, checker);
+            rowInputs.push(id);
+            params.push({ name: id, sort: 'number[]' });
+            continue;
+          }
           const given = checker.getTypeAtLocation(param);
           const union = scalarUnion(given, undefined, true);
           if ((external || trusted) && union?.split('|').includes('Function'))
             fail(param, 'it takes a function, and nothing shows what a call of that function changes');
+          if (external && union?.split('|').includes('object'))
+            fail(param, 'it takes an object, and its declaration does not show that it leaves the object unchanged');
           const dated = hasDate(given);
           if (dated && external)
             fail(param, 'it takes a Date, and its declaration does not show that it leaves the Date unchanged');
@@ -3204,11 +3300,15 @@ export function lower(
           type.members.every(
             (m) => ts.isPropertySignature(m) && m.modifiers?.some((mod) => mod.kind === ts.SyntaxKind.ReadonlyKeyword),
           );
+        // Fields without an identity are enough for an object that no other name leads to. See `recordResult`.
+        const newFields = returnsLiterals(node);
+        const identified = plain && inline && ts.isTypeLiteralNode(inline) && !(newFields && readonlyResult(inline));
         const freshFields =
           node.flags & ts.NodeFlags.JavaScriptFile &&
           !trusted &&
           !callback &&
           !proofOnly(node) &&
+          (newFields || !plain) &&
           (projected || readonlyResult(ts.getJSDocReturnType(node)))
             ? jsdocFields(ts.getJSDocReturnType(node), numericPolicy.defaultSort)
             : undefined;
@@ -3219,7 +3319,14 @@ export function lower(
               ? resultFields(object)
               : missing
                 ? [{ name: presenceOf(''), sort: missing }]
-                : (freshFields ?? recordFields(inline && written, checker, numericPolicy.defaultSort, fail, trusts));
+                : (freshFields ??
+                  recordFields(
+                    identified ? undefined : inline && written,
+                    checker,
+                    numericPolicy.defaultSort,
+                    fail,
+                    trusts,
+                  ));
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
         // Only the check of the body can show that a result of type `T[]` is a new array.
         const arrayResult =
@@ -3285,6 +3392,7 @@ export function lower(
             ...(records.length && { records }),
             ...(Object.keys(functions).length && { functions }),
             ...(rows && { rows }),
+            ...(rowInputs.length && { rowInputs }),
             ...(arrayResult && { arrayResult }),
             ...(buckets && { buckets: true }),
             ...(collectionResult && { collectionResult }),

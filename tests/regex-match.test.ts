@@ -315,7 +315,6 @@ test('search and match agree with Node.js on random inputs', async () => {
   const exact: string[] = [];
   for (let k = 0; k < 60; k++) {
     const pattern = all[next(all.length)]!;
-    // The i flag takes only ASCII characters.
     const flags = pattern.includes('\\\\ud') ? '' : ['', '', 'g', 'i', 's', 'm', 'gim'][next(7)]!;
     const s = Array.from({ length: next(7) }, () => ['a', 'b', 'c', 'A', '\n', '\u{1f600}'][next(6)]).join('');
     const regex = `/${pattern}/${flags}`;

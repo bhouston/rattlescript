@@ -123,3 +123,36 @@ function lerp(a: number, b: number, t: number): number {
   );
   expect(await verify([file])).toMatchObject({ verified: ['lerp'], diagnostics: [] });
 });
+
+test('a weighted match preserves the unit interval and a zero running score', async () => {
+  const file = join(directory, 'score.ts');
+  writeFileSync(
+    file,
+    `/**
+ * @requires 0 <= total && total <= 1 && 0 <= score && score <= 1
+ * @requires (weight === null || (0 <= weight && weight <= 1)) && 0 <= norm && norm <= 1
+ * @ensures 0 <= result && result <= 1
+ * @ensures total !== 0 || result === 0
+ */
+export function combine(total: number, score: number, weight: number | null, norm: number) {
+  const base = score === 0 && weight ? Number.EPSILON : score;
+  const factor = Math.pow(base, (weight || 1) * norm);
+  /** @assert 0 <= factor && factor <= 1 */
+  return total * factor;
+}`,
+  );
+  expect(await verify([file])).toMatchObject({ verified: ['combine'], diagnostics: [] });
+});
+
+test('an upper bound on each factor alone allows two negatives to exceed one', async () => {
+  const file = join(directory, 'negative.ts');
+  writeFileSync(
+    file,
+    `/**
+ * @requires x === -2 && y === -2
+ * @ensures 1 >= result
+ */
+export function multiply(x: number, y: number) { return x * y; }`,
+  );
+  expect((await verify([file])).diagnostics[0]?.message).toBe('Postcondition failed');
+});
