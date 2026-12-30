@@ -24,13 +24,11 @@ interface Context {
   unset: UnsetField;
   /** The parameters and variables that the code gives such a field, each with the reason. */
   passed: ReturnType<typeof unsetNames>;
-  /**
-   * Why a field can hold a value of another type. If this is given, the search is for the copies of such values, and not
-   * for fields without a value.
-   */
+  /** If this is given, the search is for the copies of values of another type, and not for fields without a value. */
   wrong?: WrongField | undefined;
 }
-type WrongField = (field: ts.Symbol) => string | undefined;
+/** Why a field, or what a path of members reads from the object in it, can have a value of another type. */
+type WrongField = (field: ts.Symbol, path: readonly string[]) => string | undefined;
 
 /** Whether undefined fits a type, so that a field without a value does no harm. A value of another type can. */
 const allowsUnset = (type: ts.Type, { checker, wrong }: Pick<Context, 'checker' | 'wrong'>) =>
@@ -348,12 +346,24 @@ function unsetSource(value: ts.Expression, context: Context, seen = new Set<ts.N
     }
     const found =
       (name && passed.values.get(name)) ||
-      (field &&
-        (context.wrong
-          ? // `this.options.size` is wrong if the object in `options` is.
-            ((field.symbol && context.wrong(field.symbol)) ??
-            (field.object && ts.isExpression(field.object) && unsetSource(field.object, context, seen)))
-          : unsetField(field, read, context)));
+      (field && (context.wrong ? wrongRead(read, [], context.wrong, checker) : unsetField(field, read, context)));
+    if (found) return found;
+  }
+}
+
+/** Why a read can give a value of another type: `this.options.size` does if the code stores an object without `size`. */
+function wrongRead(
+  value: ts.Expression,
+  path: readonly string[],
+  wrong: WrongField,
+  checker: ts.TypeChecker,
+): string | undefined {
+  for (const read of sources(value, checker, new Set(), true)) {
+    const { symbol, object } = fieldRead(read, checker) ?? {};
+    const found =
+      symbol &&
+      (wrong(symbol, path) ??
+        (object && ts.isExpression(object) && wrongRead(object, [symbol.name, ...path], wrong, checker)));
     if (found) return found;
   }
 }

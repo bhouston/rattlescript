@@ -97,6 +97,30 @@ describe('a copy of a field with a value of another type', () => {
       source(wide, number + 'this.total = 0;\n    Object.assign(this, { total: this.options.size });'),
     ],
     ['an operator that gives a new number', true, source(wide, number + 'this.total = this.options.size * 2;')],
+    [
+      'a store of undefined in the copied field',
+      false,
+      source(
+        `${number}this.size = 1;\n    /** @type {{ size?: number }} */\n    const w = this;\n    w.size = undefined;`,
+        number + 'this.total = this.size;',
+      ),
+    ],
+    [
+      'another member of the object',
+      true,
+      source(
+        "/** @type {{ size: number, tag: string }} */\n    this.named = { size: 1, tag: '' };\n    /** @type {{ named: { size: number, tag?: string } }} */\n    const w = this;\n    w.named = { size: 2 };",
+        number + 'this.total = this.named.size;',
+      ),
+    ],
+    [
+      'a member of null, which throws',
+      true,
+      source(
+        '',
+        `${number}this.total = 1;\n    /** @type {{ options: { size: number } | null }} */\n    const w = this;\n    w.options = null;\n    try { this.total = this.options.size; } catch {}`,
+      ),
+    ],
     ['a copy of another field', true, source(wide, `${number}this.other = 1;\n    ${number}this.total = this.other;`)],
     ['a copy of itself', true, source(wide, `${number}this.total = 1;\n    this.total = this.total;`)],
   ];
