@@ -51,10 +51,15 @@ export const keyOf = (node: ts.PropertyAccessExpression | ts.ElementAccessExpres
       ? node.argumentExpression.text
       : undefined;
 
-/** Whether a change can be one of a field. The type of a calculated key can list its names. */
+/** Whether a change can be one of a field. */
 export function changes({ key, node }: FieldChange, name: string, checker: ts.TypeChecker) {
   if (key !== undefined || !ts.isElementAccessExpression(node)) return key === name;
-  const given = checker.getTypeAtLocation(node.argumentExpression);
+  return canName(node.argumentExpression, name, checker);
+}
+
+/** Whether the type of a calculated key says that it can be this name. The type string by itself does not. */
+export function canName(index: ts.Expression, name: string, checker: ts.TypeChecker) {
+  const given = checker.getTypeAtLocation(index);
   const type = checker.getBaseConstraintOfType(given) ?? given;
   const types = type.isUnion() ? type.types : [type];
   // The key of `K extends keyof T` can be any name.

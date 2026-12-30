@@ -612,6 +612,30 @@ export class Parts<T> {
     "(this.parts as any).f = 'a'",
   ])
     expect((await store(change)).verified, change).toEqual([]);
+  // The calls that store in the same way (#2345).
+  for (const change of [
+    "Object.defineProperty(l, name, { value: 'a' })",
+    "Object.defineProperty(l as any, name, { value: 'a' })",
+    "Object.defineProperty(m, name, { value: 'a' })",
+    "Object.defineProperty(l, name, { get: () => 'a' })",
+    "Reflect.defineProperty(l, name, { value: 'a' })",
+    "Object.defineProperties(l, { [name]: { value: 'a' } })",
+    "Reflect.set(l, name, 'a')",
+    "Reflect.set({}, name, 'a', l)",
+    "Reflect.set(this.parts as object, name, 'a')",
+    "const put = <K extends string>(key: K) => { Reflect.set(l, key, 'a'); }; put(name)",
+    "for (const key of ['g', name]) Reflect.set(l, key, 'a')",
+  ])
+    expect((await store(change)).verified, change).toEqual([]);
+  for (const change of [
+    'Object.defineProperty(l, name, { value: 2 })',
+    'Reflect.set(l, name, 2)',
+    'const d = Object.getOwnPropertyDescriptor(l, name); if (d) Object.defineProperty(l, name, d)',
+    "const other: { g?: string } = {}; Reflect.set(other, name, 'a')",
+    "const words: Record<string, string> = {}; Object.defineProperty(words, name, { value: 'a' })",
+    "for (const key of ['g']) Reflect.set(l, key, 'a')",
+  ])
+    expect((await store(change)).verified, change).toEqual(['L.read', 'Reader.size']);
   for (const own of ["(this as any)[name] = 'a'", "const a: any = this; a[name] = 'a'"])
     expect((await store('', `put(name: string): void { ${own}; }`)).verified, own).not.toContain('L.read');
 });

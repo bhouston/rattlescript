@@ -26,7 +26,7 @@ import {
   wrapper,
 } from './module-writes.js';
 import type { MethodSources, Misfit } from './method-source.js';
-import { anyArguments, changes, keyOf, outsideStores } from './outside-stores.js';
+import { anyArguments, canName, changes, keyOf, outsideStores } from './outside-stores.js';
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
 import { testedCast } from './tested-casts.js';
@@ -493,13 +493,18 @@ export function wrongStores(
   };
   /** The stores of a value that the code copies from a field with a wrong one, each with the reason. */
   const copies = new Map<ts.Node, string>();
+  /** Whether a store has a key of the type string that can be this field. A dictionary has a type for its values. */
+  const isCalculated = (index: ts.Expression, object: ts.Expression, key: string) =>
+    !!(checker.getTypeAtLocation(index).flags & ts.TypeFlags.String) &&
+    !checker.getTypeAtLocation(object).getStringIndexType() &&
+    !otherLoopKeys(index, key, checker);
   /** The stores of a value that does not fit by `Object.assign`, `Reflect.set` and the like, with the problem. */
   const reflectedStores = (source: ts.SourceFile, key: string, target: ts.Type, path: readonly string[] = []) => {
-    const found: { node: ts.Node; object: ts.Expression; message: string }[] = [];
-    const add = (node: ts.Node, object: ts.Expression, type: ts.Type, fits = target) => {
+    const found: { node: ts.Node; object: ts.Expression; message: string; dynamic?: boolean }[] = [];
+    const add = (node: ts.Node, object: ts.Expression, type: ts.Type, fits = target, dynamic = false) => {
       if (checker.isTypeAssignableTo(type, fits)) return;
       const misfit = path.length ? mismatchAt(type, target, path) : mismatch(type, target);
-      if (misfit) found.push({ node, object, message: misfit.message });
+      if (misfit) found.push({ node, object, message: misfit.message, dynamic });
     };
     const typeOf = (of: ts.Type, name: string, at: ts.Node) => {
       const property = checker.getPropertyOfType(of, name);
@@ -542,20 +547,25 @@ export function wrongStores(
             }
           }
         }
-      // The type of a key such as `const key = 'size'` lists its names.
+      // The type of a key such as `const key = 'size'` lists its names. A key of the type string can be any name.
       const type = checker.getTypeAtLocation(at);
-      const named = (type.isUnion() ? type.types : [type]).some((t) => t.isStringLiteral() && t.value === key);
-      if (named && name === 'set' && value) add(call, receiver ?? object, checker.getTypeAtLocation(value));
-      if (named && name === 'deleteProperty') add(call, object, checker.getUndefinedType());
+      const to = (name === 'set' && receiver) || object;
+      const listed = (type.isUnion() ? type.types : [type]).some((t) => t.isStringLiteral() && t.value === key);
+      const calculated = isCalculated(at, to, key) || canName(at, key, checker);
+      const dynamic = !listed && calculated && !unusedPrototype(to);
+      const named = listed || dynamic;
+      if (named && name === 'set' && value) add(call, to, checker.getTypeAtLocation(value), target, dynamic);
+      if (named && name === 'deleteProperty') add(call, object, checker.getUndefinedType(), target, dynamic);
+      const own = name === 'defineProperties' ? typeOf(type, key, at) : undefined;
+      const index =
+        name === 'defineProperties' && !own && !unusedPrototype(object) ? type.getStringIndexType() : undefined;
       const descriptor =
-        name === 'defineProperties'
-          ? typeOf(type, key, at)
-          : named && name === 'defineProperty' && value && checker.getTypeAtLocation(value);
+        own ?? index ?? (named && name === 'defineProperty' && value ? checker.getTypeAtLocation(value) : undefined);
       if (!descriptor) continue;
       const got = typeOf(descriptor, 'get', at)?.getCallSignatures()[0]?.getReturnType();
       // TypeScript widens 'on' in a descriptor to string.
       for (const given of [typeOf(descriptor, 'value', at), got])
-        if (given) add(call, object, given, checker.getBaseTypeOfLiteralType(target));
+        if (given) add(call, object, given, checker.getBaseTypeOfLiteralType(target), dynamic || !!index);
     }
     return found.filter(({ object }) => !writtenHere(object, checker));
   };
@@ -777,23 +787,23 @@ export function wrongStores(
       if (!cls) return shape!.fits(object) || (!ts.isClassLike(from) && from !== object && shape!.fits(from));
       return mayHold(object, cls, subclasses, checker) || (from !== object && mayHold(from, cls, subclasses, checker));
     };
+    /** `Object.create(null) as T` has no members, so it counts as an object with a required one only if code reads it so. */
+    const isUnread = (object: FieldChange['object']) => {
+      const required = !!cls || (!!property && !(property.flags & ts.SymbolFlags.Optional));
+      const fresh = required && (!!cls || isUnknown(object)) && freshDictionary(object);
+      return fresh && !readsAs(object as ts.Expression, fits);
+    };
     for (const found of all)
       for (const store of found.stores) {
         const { source } = found;
         const dynamic =
           store.key === undefined &&
           ts.isElementAccessExpression(store.node) &&
-          !!(checker.getTypeAtLocation(store.node.argumentExpression).flags & ts.TypeFlags.String) &&
-          !checker.getTypeAtLocation(store.object).getStringIndexType() &&
-          !otherLoopKeys(store.node.argumentExpression, key, checker);
+          isCalculated(store.node.argumentExpression, store.node.expression, key);
         if (!dynamic && !changes(store, key, checker)) continue;
         // Such a store can be to any field of any object, so it says too little about a copy.
         if (store.key === undefined && path) continue;
-        // `Object.create(null) as T` has no members, so it counts as an object with a required one only if code reads it
-        // as such an object.
-        const required = !!cls || (!!property && !(property.flags & ts.SymbolFlags.Optional));
-        const fresh = dynamic && required && (!!cls || isUnknown(store.object)) && freshDictionary(store.object);
-        if (fresh && !readsAs(store.object as ts.Expression, fits)) continue;
+        if (dynamic && isUnread(store.object)) continue;
         if (!mayBe(store.object, dynamic)) {
           // A caller can pass a wider interface on to another one that no longer fits the class.
           if (!target || !cls || !widerStore(store, key, target)) continue;
@@ -867,8 +877,9 @@ export function wrongStores(
           : `Field ${key} is given a value ${where} that can have another type. ${copy}`;
       }
     for (const { source } of target ? all : [])
-      for (const { node, object, message } of reflectedStores(source, key, target!, path)) {
-        if (!mayBe(object) || (isApart.has(source) && !elsewhere!.holds(object, cls))) continue;
+      for (const { node, object, message, dynamic } of reflectedStores(source, key, target!, path)) {
+        if (dynamic && (path || isUnread(object))) continue;
+        if (!mayBe(object, dynamic) || (isApart.has(source) && !elsewhere!.holds(object, cls))) continue;
         const place = placeOf(source, node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
