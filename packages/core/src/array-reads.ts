@@ -94,7 +94,7 @@ export function isArrayTest(node: ts.Node, checker: ts.TypeChecker): node is ts.
 
 /** Whether the ECMAScript part of TypeScript's library declares a symbol. An environment can lack parts of the DOM. */
 const ofLanguage = (symbol: ts.Symbol | undefined) =>
-  !!symbol?.declarations?.some((d) => builtIn(d) && /^lib\.es/.test(basename(d.getSourceFile().fileName)));
+  !!symbol?.declarations?.some((d) => builtIn(d) && basename(d.getSourceFile().fileName).startsWith('lib.es'));
 
 const primitives =
   ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.BooleanLike;
