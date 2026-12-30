@@ -504,7 +504,12 @@ export function f(id) { const p = make(id); return p.items.length; }`;
     expect(bad.verified).not.toContain('make');
     expect(bad.messages).toContain('Postcondition failed');
     const none = await functions(code('Object.is(result.id, id)'), 'js', { isolated });
-    expect(none.messages).toContain('unless the contract reads an array in it, such as result.rows.length');
+    expect(none.messages).toContain(
+      isolated
+        ? 'unless the contract reads an array in it, such as result.rows.length'
+        : 'Add a claim to it, such as @ensures result.items.length >= 0',
+    );
+    expect(none.verified).not.toContain('f');
   }
 }, 60_000);
 
