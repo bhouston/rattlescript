@@ -421,6 +421,9 @@ export class Lowering {
   readonly shifted = new Set<ts.Symbol>();
   /** The IR names of the mutated locals in scope. */
   readonly mutable = new Set<string>();
+  /** While filling an allocation, only the initialized prefix is represented by the IR array. */
+  readonly allocated = new Set<string>();
+  readonly filling = new Map<ts.ForStatement, { name: string; capacity: string }>();
   /** The IR names of the constants that hold an array which the function made. */
   readonly newArrays = new Set<string>();
   /** The call that each `await` of a local promise waits for. The promise has no value of its own in the IR. */
@@ -1145,6 +1148,19 @@ export class Lowering {
     const integer = sortParts(value.sort).base === 'number';
     refuseFalsy(node, this.checker, integer, proved, (left) => neverMissing(this, left, scope, true));
     // TypeScript accepts it for a type such as 0 | 1, but no sort does.
+    // The storage sort, independent of TypeScript's any[], checks both the
+    // initialized prefix and every value written back into it.
+    if (
+      isAny(type) &&
+      this.allocated.size &&
+      ts.isBinaryExpression(node.parent) &&
+      node.parent.right === node &&
+      node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isElementAccessExpression(node.parent.left) &&
+      ts.isIdentifier(node.parent.left.expression) &&
+      this.allocated.has(this.irName(node.parent.left.expression))
+    )
+      return value;
     if (isAny(type) && value.sort !== 'unknown' && reliedOn(node, this.checker, proved))
       return { sort: 'unknown', expr: convert(value, 'unknown', node) };
     return value;
