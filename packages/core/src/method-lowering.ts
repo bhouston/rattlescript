@@ -1552,6 +1552,7 @@ function lowerWith(
     const objects = new Map<string, ObjectType>();
     const bothMissing = new Set<string>();
     const accesses: Access[] = [];
+    let missingInput = false;
     const promises: NonNullable<Fn['functions']> = {};
     for (const [i, param] of method.parameters.entries()) {
       const promise = promiseType(declaration.parameters[i]!, checker, policy);
@@ -1613,6 +1614,7 @@ function lowerWith(
             records.push(record);
             params.push(...arrayInputs(record).map((field) => ({ ...field, when })));
           } else params.push({ name, sort: collection!, when, ...(set && { set: true as const }) });
+          missingInput = true;
           continue;
         }
       }
@@ -1653,6 +1655,7 @@ function lowerWith(
           param,
           `The default of ${name} must be its first use. Put it at the start of the body, and do not name ${name} in the contract`,
         );
+      missingInput ||= optional;
       const fields = ts.isMethodDeclaration(method) ? methods.stringFields(type) : undefined;
       const numericField =
         ts.isMethodDeclaration(method) &&
@@ -4060,7 +4063,7 @@ function lowerWith(
             const from = nullish(lowering, part, scope, {});
             if (!from) return convert(lowering.expression(part, scope, {}), result!.sort, part);
             if (from.domain && (from.domain.numeric !== missing.numeric || from.domain.text !== missing.text))
-              return fail(part, 'Expected a field with the type of the result');
+              return fail(part, 'Expected null, undefined or a field with the type of the result');
             held(from, missing, 'The result', part);
             return scalarValue(from, result!.sort);
           };
@@ -4309,6 +4312,7 @@ function lowerWith(
         ? { result: { missing } }
         : result?.sort === 'object' && { result: reference(result) }),
       nullable: true,
+      untyped: !missingInput && !scalarResult && !records.length,
       refers,
       expression,
       statement,

@@ -210,6 +210,8 @@ export interface ObjectForms {
   result?: ObjectType;
   /** Whether a parameter can be undefined. */
   nullable: boolean;
+  /** A parameter without a type counts as a number, as in a method that takes and returns no missing scalar. */
+  untyped?: boolean;
   /** Whether an expression is `this`, a reference, or read from or called on one. It lowers nothing. */
   refers(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): boolean;
   /** Both return undefined for the forms that a function has too. */
@@ -1273,7 +1275,7 @@ export class Lowering {
     )
       return value;
     // TypeScript accepts it for a type such as 0 | 1, but no sort does.
-    if (isAny(type) && value.sort !== 'unknown' && reliedOn(node, this.checker, proved))
+    if (isAny(type) && !this.methods?.untyped && value.sort !== 'unknown' && reliedOn(node, this.checker, proved))
       return { sort: 'unknown', expr: convert(value, 'unknown', node) };
     return value;
   }
