@@ -66,7 +66,7 @@ function refined(type: string | undefined, sort?: Sort) {
 /** A member of an object type or class. A utility type such as Partial<T> can change what its declaration says. */
 interface Member {
   /** `Record<K, T>` stands for its keys, like an index signature. */
-  node: ts.TypeElement | ts.ClassElement | ClassField | ts.TypeReferenceNode;
+  node: ts.TypeElement | ts.ClassElement | ClassField | ts.TypeReferenceNode | ts.JSDocPropertyTag;
   optional: boolean;
   readonly: boolean;
   /** The type that TypeScript finds. It can be another one than the declaration gives, as in a generic interface. */
@@ -81,17 +81,25 @@ interface Member {
   keys?: ts.Type;
 }
 
-type Data = ts.PropertySignature | ClassField;
-const isData = (node: ts.Node): node is Data => ts.isPropertySignature(node) || isClassField(node);
+type Data = ts.PropertySignature | ClassField | ts.JSDocPropertyTag;
+const isData = (node: ts.Node): node is Data =>
+  ts.isPropertySignature(node) || isClassField(node) || ts.isJSDocPropertyTag(node);
 
-const keyName = (node: Member['node']) => (ts.isTypeReferenceNode(node) ? undefined : memberName(node));
+const keyName = (node: Member['node']) => {
+  if (ts.isTypeReferenceNode(node)) return;
+  if (!ts.isJSDocPropertyTag(node)) return memberName(node);
+  // `@property {number} p.x` is in the type of the tag of `p`.
+  return ts.isIdentifier(node.name) ? node.name : node.name.right;
+};
 /** The type of the values in an index signature or a `Record<K, T>`. */
 const indexType = (node: Member['node']) =>
   ts.isTypeReferenceNode(node) ? node.typeArguments![1] : ts.isIndexSignatureDeclaration(node) ? node.type : undefined;
 
 const declaredMember = (node: Member['node']): Member => ({
   node,
-  optional: 'questionToken' in node && !!node.questionToken,
+  optional: ts.isJSDocPropertyTag(node)
+    ? node.isBracketed || (!!node.typeExpression && ts.isJSDocOptionalType(node.typeExpression.type))
+    : 'questionToken' in node && !!node.questionToken,
   readonly:
     isData(node) &&
     ts.canHaveModifiers(node) &&
@@ -99,8 +107,12 @@ const declaredMember = (node: Member['node']): Member => ({
 });
 
 /** The type that a field declares. A class can leave it out. */
-const typeOf = (prop: Data): ts.TypeNode | undefined =>
-  (ts.isBinaryExpression(prop) ? undefined : prop.type) ?? ts.getJSDocType(prop);
+const typeOf = (prop: Data): ts.TypeNode | undefined => {
+  if (!ts.isJSDocPropertyTag(prop))
+    return (ts.isBinaryExpression(prop) ? undefined : prop.type) ?? ts.getJSDocType(prop);
+  const type = prop.typeExpression?.type;
+  return type && ts.isJSDocOptionalType(type) ? type.type : type;
+};
 
 /** Whether TypeScript fills type arguments into the declared type of a member, or makes another type of it. */
 function filled({ node, type, changed }: Member, checker: ts.TypeChecker): boolean {
@@ -124,7 +136,8 @@ const hiddenNumeric =
 const changedNumeric =
   'A mapped type can change a numeric type such as uint8 or int. Only Pick, Omit, Partial, Required, Readonly and a mapped type with the value T[K] keep it';
 
-const isMember = (d: ts.Node): d is Member['node'] => ts.isTypeElement(d) || ts.isClassElement(d) || isClassField(d);
+const isMember = (d: ts.Node): d is Member['node'] =>
+  ts.isTypeElement(d) || ts.isClassElement(d) || isClassField(d) || ts.isJSDocPropertyTag(d);
 
 /**
  * The type of the value in a field, and the null and undefined that a read can give instead, which `names` names. An
@@ -518,11 +531,15 @@ function resultMembers(type: ts.TypeReferenceNode, checker: ts.TypeChecker): Mem
 // assumes own data properties, as checked exports enforce.
 export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | undefined {
   if (ts.isTypeLiteralNode(type)) return ownMembers(type);
-  if (ts.isJSDocTypeLiteral(type))
-    unsupported(
-      type,
-      'Nested @param and @property tags are unsupported. Write the fields in the type, as in {{ x: number }}',
-    );
+  if (ts.isJSDocTypeLiteral(type)) {
+    const tags = type.jsDocPropertyTags ?? [];
+    if (type.isArrayType || !tags.every(ts.isJSDocPropertyTag))
+      unsupported(
+        type,
+        'Nested @param tags and an array of nested @property tags are unsupported. Write the fields in the type, as in {{ x: number }}',
+      );
+    return { owner: type, list: tags.map(declaredMember) };
+  }
   if (!ts.isTypeReferenceNode(type)) return;
   let symbol = checker.getSymbolAtLocation(type.typeName);
   if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);

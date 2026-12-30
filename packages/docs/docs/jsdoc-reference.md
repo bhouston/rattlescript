@@ -169,6 +169,7 @@ These common [JSDoc type tags](https://www.typescriptlang.org/docs/handbook/jsdo
 | `@returns {boolean}`                        | Declare the return type. `@return` is also accepted.                       |
 | `@type {uint8}`                             | Annotate a local variable or field.                                        |
 | `@typedef {0 \| 1} Bit`                     | Name a type for reuse in other annotations.                                |
+| `@property {number} x`                       | Declare a field in the comment of a `@typedef {object} Point`.             |
 | `@import { int } from '@verifyscript/core'` | Import a type without a runtime dependency on the module.                  |
 
 Inside a clause, `result` names the return value and `old(this.x)` refers to a field on entry. A parameter with a `number`, `bigint`, `boolean` or `string` always means its value at the call, even if the body assigns it, so `x` and `old(x)` are the same in `@ensures`. Use [`implies`](jsdoc.md#state-a-conditional-guarantee) for conditional guarantees and [`forall` or `exists`](jsdoc.md#prove-an-array-access-is-in-bounds) for a range of indexes. These expressions go inside a tag.
