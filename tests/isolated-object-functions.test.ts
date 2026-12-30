@@ -372,6 +372,16 @@ test('an object in the array can be another parameter (#1842)', async () => {
 test.each([
   ['a getter', 'class Spot { get x() { return Math.random(); } }', 'x is a getter'],
   ['a getter of a subclass', `${spots} class Sub extends Spot { get x() { return Math.random(); } set x(v) {} }`, 'x'],
+  [
+    'a value of another type',
+    "class Spot { constructor() { this.x = 0; } name() { this.x = 'a'; } }",
+    'Field x is given a value of another type',
+  ],
+  [
+    'a field without a value',
+    'class Spot { constructor(set) { if (set) { /** @type {number} */ this.x = 0; } } }',
+    'x can be undefined in a new Spot',
+  ],
 ])('%s is no field of an object in an array (#1842)', async (_, classes, message) => {
   const source = overSpots('return spots[0].x;', 'Object.is(result, spots[0].x)').replace(spots, classes);
   const { verified, messages } = await check(source);
