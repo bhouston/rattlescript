@@ -4,7 +4,12 @@ import ts from 'typescript';
 import { bindingName } from './jsdoc-numeric.js';
 import { snapshotCall } from './entry-value.js';
 import { limitEdits } from './numeric-limits.js';
-import { addsToPrototype, oldClassUnsupported } from './unsupported-styles.js';
+import {
+  addsToPrototype,
+  assignedFunctionUnsupported,
+  assignsFunction,
+  oldClassUnsupported,
+} from './unsupported-styles.js';
 
 export { normalizeClause };
 
@@ -409,6 +414,7 @@ export function strayTag(source: ts.SourceFile, offset: number, message: string)
   if (name === 'lemma') return lemmaPlace;
   const statement = source.statements.find((s) => s.pos <= offset && offset < s.end);
   if (statement && addsToPrototype(statement)) return oldClassUnsupported;
+  if (statement && assignsFunction(statement)) return assignedFunctionUnsupported;
   if (!inBody(source, offset)) return message;
   if (name === 'invariant') return invariantPlace;
   return name === 'decreases'

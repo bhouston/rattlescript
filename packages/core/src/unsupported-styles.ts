@@ -18,6 +18,18 @@ export const addsToPrototype = (node: ts.Node) =>
   node.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
   /\.prototype(?:[.[]|$)/.test(node.expression.left.getText());
 
+export const assignedFunctionUnsupported =
+  'A function that is assigned to a field is not checked, because another assignment can replace it. Write a static method in the class, as in static f(x) { ... }, or a function declaration';
+
+/** Whether a statement assigns a function to a field, as in `Counter.twice = function () {}`, but not to an export. */
+export const assignsFunction = (node: ts.Node) =>
+  ts.isExpressionStatement(node) &&
+  ts.isBinaryExpression(node.expression) &&
+  node.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+  ts.isPropertyAccessExpression(node.expression.left) &&
+  !/^(?:module|exports)\b/.test(node.expression.left.getText()) &&
+  (ts.isFunctionExpression(node.expression.right) || ts.isArrowFunction(node.expression.right));
+
 /** Whether `this` is the object of a class or an object literal. An arrow function has that of the code around it. */
 function ownThis(node: ts.Node) {
   let owner = node.parent;

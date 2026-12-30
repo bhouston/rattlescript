@@ -235,7 +235,13 @@ import {
   takesNever,
 } from './tagged-unions.js';
 import { fail, findJsx, literalResult, location, replacesNames, Unsupported } from './unsupported.js';
-import { addsToPrototype, oldClassUnsupported, unsupportedStyle } from './unsupported-styles.js';
+import {
+  addsToPrototype,
+  assignedFunctionUnsupported,
+  assignsFunction,
+  oldClassUnsupported,
+  unsupportedStyle,
+} from './unsupported-styles.js';
 import { tableOf } from './constant-tables.js';
 import {
   arrowBinding,
@@ -374,6 +380,7 @@ function unsupportedStatement(node: ts.Node, native: boolean) {
   }
   if (addsToPrototype(node)) return oldClassUnsupported;
   if (commonJs(node)) return commonJsUnsupported;
+  if (assignsFunction(node)) return assignedFunctionUnsupported;
   const kind = (): string => {
     if (ts.isFunctionDeclaration(node)) {
       if (node.asteriskToken) return 'a generator function. Checked functions return one value';
