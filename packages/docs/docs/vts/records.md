@@ -13,6 +13,24 @@ A reducer can return `{ ...state, count }`. The new count replaces the old one. 
 
 The proof assumes the copied fields are enumerable own data properties. Extra enumerable properties must also be data properties because copying can run a getter. Checked exports reject these spreads because they cannot guarantee this for extra fields.
 
+## Merge options with defaults
+
+A `const` can copy objects over defaults, and code can read the scalar fields of the result:
+
+```ts
+/** @ensures implies(options.min === undefined, result === 0) */
+export function minimum(options: { min?: number; max?: number }): number {
+  const merged = { min: 0, max: 10, ...options };
+  return merged.min ?? 0;
+}
+```
+
+- **A field with `undefined` replaces the default.** VerifyScript cannot tell it from a field that is not there. So where `options.min` is `undefined`, `merged.min` is the default or `undefined`, although TypeScript gives it the type `number`. Test the field, as here with `??`, before you calculate with it.
+- **Missing objects.** `options` can be `null` or `undefined`, which copies nothing.
+- **Hidden fields.** An object can have more fields than its type declares. So a field before a spread is known only if the type of the spread object declares it too. A field after the spread keeps its value.
+
+**Limits.** Spread an object parameter or a `const` with an object by its name. Fields that hold objects or arrays cannot be read from the result, and class methods cannot make one. The assumption about [copied fields](#copy-a-record-in-a-return-statement) applies, and checked exports reject the function.
+
 ## Verify a record result
 
 A function can return a fresh object literal, and a caller can use each guarantee about its fields. This is [halves.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/halves.vts):
