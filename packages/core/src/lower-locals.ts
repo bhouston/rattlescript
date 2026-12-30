@@ -108,6 +108,35 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (kept) return kept;
     const parts = !ghost && splitPattern(lowering, d, scope);
     if (parts) return parts;
+    if (!ghost && !note && flags === ts.NodeFlags.Const && ts.isArrayBindingPattern(d.name) && d.initializer) {
+      const call = unwrap(d.initializer);
+      const result = ts.isCallExpression(call) && lowering.signatureOf(call.expression)?.fn;
+      if (result && result.arrayResult && !result.missing && !result.rows) {
+        const before: Stmt[] = [];
+        const array = arrayValue(
+          lowering,
+          call,
+          scope,
+          executable,
+          undefined,
+          false,
+          chained(lowering, scope, before),
+        )!;
+        const name = lowering.freshCallbackBinding();
+        before.push({ kind: 'const', name, expr: array.expr, loc: location(call) });
+        for (const [i, item] of d.name.elements.entries()) {
+          if (ts.isOmittedExpression(item)) continue;
+          if (item.initializer || item.dotDotDotToken || !ts.isIdentifier(item.name))
+            return fail(item, 'A pattern for an array result needs plain names without defaults or rest');
+          const local = lowering.introduce(item.name, scope, true);
+          scope.set(local, elementSort(array.sort));
+          const loc = location(item);
+          const index: Expr = { kind: 'literal', value: i, loc };
+          before.push({ kind: 'const', name: local, loc, calls: true, expr: { kind: 'index', name, index, loc } });
+        }
+        return before;
+      }
+    }
     const fields = !ghost && (genericPattern(lowering, d, scope) ?? defaultsPattern(lowering, d, scope));
     if (fields) return fields;
     const all = !ghost && d.initializer && promiseAll(lowering, d.initializer);
@@ -335,7 +364,12 @@ export function assign(
       pairs?.every(({ target }) => {
         const decl = localDeclaration(target, checker);
         return (
-          decl && ts.isVariableDeclaration(decl) && !decl.initializer && lowering.unset.has(lowering.nameOf(target))
+          decl &&
+          ts.isVariableDeclaration(decl) &&
+          ((ts.isArrayLiteralExpression(left) &&
+            ts.isVariableDeclarationList(decl.parent) &&
+            !!(decl.parent.flags & ts.NodeFlags.Let)) ||
+            (!decl.initializer && lowering.unset.has(lowering.nameOf(target))))
         );
       })
     ) {
