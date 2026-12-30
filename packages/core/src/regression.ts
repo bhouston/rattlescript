@@ -20,6 +20,8 @@ import {
 } from '@verifyscript/ir';
 import { dirname, relative, sep, isAbsolute } from 'node:path';
 import ts from 'typescript';
+import { modifies } from './field-types.js';
+import { literalKey, memberKey } from './module-writes.js';
 
 // Substitute concrete literals so parameter names cannot shadow the test harness.
 function render(expr: Expr, bindings: Map<string, string>, depth?: number): string | undefined {
@@ -188,6 +190,32 @@ function exportPath(source: ts.SourceFile, declaration: ts.FunctionDeclaration):
   }
 }
 
+/** Whether a CommonJS file assigns the export at a path from `exportPath` more than once, in any function. */
+function exportedAgain(source: ts.SourceFile, [root, key]: string[]) {
+  if (root !== 'default') return false;
+  let writes = 0;
+  const visit = (node: ts.Node) => {
+    if (modifies(node)) {
+      const { left, right } = node;
+      if (left.getText(source) === 'module.exports')
+        writes +=
+          key !== undefined && ts.isObjectLiteralExpression(right)
+            ? right.properties.filter((p) => p.name && memberKey(p.name) === key).length
+            : 1;
+      else if (
+        (ts.isPropertyAccessExpression(left) || ts.isElementAccessExpression(left)) &&
+        ['exports', 'module.exports'].includes(left.expression.getText(source))
+      ) {
+        const name = ts.isPropertyAccessExpression(left) ? left.name.text : literalKey(left.argumentExpression);
+        if (key !== undefined && name === key) writes++;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return writes > 1;
+}
+
 /** `original` is the file, if `source` is only its projection. */
 function subject(source: ts.SourceFile, functions: Fn[], d: Diagnostic, replay = false, original = source) {
   if (!d.counterexample) return { reason: 'missing-model' };
@@ -203,6 +231,14 @@ function subject(source: ts.SourceFile, functions: Fn[], d: Diagnostic, replay =
     const path = exportPath(original, declaration);
     // A generated test imports the function by its name.
     if (!path || (!replay && path[0] !== name)) return { reason: 'not-named-export' };
+    if (exportedAgain(original, path)) return { reason: 'reassigned-export' };
+    const own = original.statements.findLast(
+      (node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === name,
+    );
+    const code =
+      own && original !== source && /\.[cm]?js$/.test(d.file)
+        ? original.text.slice(own.modifiers?.end ?? own.getStart(original), own.end).trimStart()
+        : undefined;
     // The result is a promise, and the test reads the value at once.
     if (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async) return { reason: 'unsupported-declaration' };
     const witness = replay && replayWitnesses.get(d.counterexample);
@@ -212,7 +248,7 @@ function subject(source: ts.SourceFile, functions: Fn[], d: Diagnostic, replay =
       const inputs = witness.bindings;
       const check = render(post.expr, new Map(inputs).set(post.result, 'result'), 0);
       if (!check) return { reason: 'unsupported-predicate' };
-      return { fn, name, path, args: '...inputs', check, inputs, witness };
+      return { fn, name, path, code, args: '...inputs', check, inputs, witness };
     }
     if (fn.records || fn.params.length !== declaration.parameters.length) return { reason: 'unsupported-input' };
     const inputs = new Map<string, string>();
@@ -230,19 +266,23 @@ function subject(source: ts.SourceFile, functions: Fn[], d: Diagnostic, replay =
       .join(', ');
     const check = render(post.expr, new Map(inputs).set(post.result, 'result'));
     if (!check) return { reason: 'unsupported-predicate' };
-    return { fn, name, path, args, check, inputs };
+    return { fn, name, path, code, args, check, inputs };
   }
   return { reason: 'unsupported-declaration' };
 }
 
-type ReplayPlan =
+export type ReplayPlan =
   | { reason: string }
   | {
       reason?: undefined;
       name: string;
       /** The properties that lead from the namespace of the module to the function. */
       path: string[];
+      /** The text of the function in a JavaScript file, which Node keeps. Another export can have the same name. */
+      code?: string;
       args: string;
+      /** The statements that make the objects for a method. The first of `args` is then its receiver. */
+      setup?: string;
       check: string;
       guard: string;
       structured?: ReplayInput[];
@@ -258,7 +298,7 @@ export function replayPlan(
 ): ReplayPlan {
   const target = subject(source, functions, d, true, original);
   if (target.reason !== undefined) return { reason: target.reason };
-  const { fn, name, path, args, check, inputs } = target;
+  const { fn, name, path, code, args, check, inputs } = target;
   if (d.abstract && !fn.params.length) return { reason: 'abstract-model' };
   if (!target.witness)
     for (const p of fn.params) {
@@ -270,7 +310,7 @@ export function replayPlan(
   const requires = fn.requires.map((expr) => render(expr, inputs, target.witness ? 0 : undefined));
   if (requires.includes(undefined)) return { reason: 'unsupported-precondition' };
   const arrays = target.witness && { structured: target.witness.structured, shrinkable: target.witness.shrinkable };
-  return { name, path, args, check, guard: requires.join(' && ') || 'true', ...arrays };
+  return { name, path, code, args, check, guard: requires.join(' && ') || 'true', ...arrays };
 }
 
 export function regressionCase(file: string, source: ts.SourceFile, functions: Fn[], d: Diagnostic, index: number) {

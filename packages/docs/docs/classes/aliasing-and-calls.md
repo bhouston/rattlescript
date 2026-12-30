@@ -46,7 +46,7 @@ VerifyScript expands the body of `subtract`, even though it has no contract, and
 
 For a [trusted method](../contracts.md#trust-a-function-of-your-own), the caller uses the declared postconditions and field permissions. A trusted method without `@writes` promises to change nothing visible to the caller.
 
-A parameter can be the receiver, and two fields can hold the same object. VerifyScript checks these cases too and reports one as `alias.this.p` in a counterexample, as in the [swap example](../classes.md#check-class-methods-in-isolation). To replay such a failure, run `vsc check --isolated --gen-tests swap.test.mjs Point.js` on a named exported class.
+A parameter can be the receiver, and two fields can hold the same object. VerifyScript checks these cases too and reports one as `alias.this.p` in a counterexample, as in the [swap example](../classes.md#check-class-methods-in-isolation). To run such a failure in Node, use [`vsc replay --isolated Point.js`](../cli-guide.md#replay-a-counterexample) on a named exported class. `vsc check --isolated --gen-tests swap.test.mjs Point.js` writes a test for it.
 
 **Limits.**
 
