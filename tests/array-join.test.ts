@@ -151,7 +151,7 @@ test('the text of an array in a template or String', async () => {
   ]);
   const changed = `/** @requires xs.length > 0
  * @ensures result */
-export function f(xs: number[]): boolean { const text = \`\${xs}\`; xs[0] = 7; return text === \`\${xs}\`; }
+export function f(xs: number[]): boolean { const ys = [...xs]; const text = \`\${ys}\`; ys[0] = 7; return text === \`\${ys}\`; }
 /** @requires xs.length === ys.length
  * @ensures result */
 export function g(xs: readonly number[], ys: readonly number[]): boolean { return \`\${xs}\` === \`\${ys}\`; }`;
