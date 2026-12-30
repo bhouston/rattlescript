@@ -41,12 +41,12 @@ import {
 } from './untrusted.js';
 import { classStandIns, standInForClass, sourceProgram } from './class-types.js';
 import { earlyReads, type UnsetField } from './early-reads.js';
-import { usedClasses, type Overrider } from './patches.js';
+import { usedClasses, type Overrider, type StaticScope } from './patches.js';
 import { location } from './unsupported.js';
 import type { Diagnostic, Location } from '@verifyscript/ir';
 import type { Settings } from './settings.js';
 import type { indirectStores } from './outside-stores.js';
-import { wrongStores, type OtherMap, type SeenAs, type WrongStore } from './wrong-stores.js';
+import { wrongStores, type BrowserObject, type OtherMap, type SeenAs, type WrongStore } from './wrong-stores.js';
 
 /** The classes of an ordinary run, which the isolated method checker reads in a second pass. */
 export interface ClassInputs {
@@ -72,12 +72,16 @@ export interface ClassInputs {
     key: string,
     kind: 'foreign' | 'accessors' | 'redefined',
   ) => boolean;
+  /** What can change the static members of a class, with the types of that run. */
+  statics: (cls: ts.ClassDeclaration) => StaticScope;
   /** The classes in other files that override a member of a class. */
   overridden: (cls: ts.ClassDeclaration, key: string) => readonly Overrider[];
   /** Whether one class may derive from another one, as the names in the program say. */
   mayDerive: (cls: ts.ClassLikeDeclaration, from: ts.ClassLikeDeclaration) => boolean;
   /** The other classes whose type the code of that run gives to an object of a class. */
   seenAs: SeenAs;
+  /** Whether an object of a type that is no class can be one of the browser in that run. */
+  browserObject: BrowserObject;
   /** What the code of that run can store in place of a built-in collection. */
   otherMap: OtherMap;
   /** The fields that `new` can leave without a value in that run. */
@@ -386,6 +390,8 @@ function rewriteProgram(
     classes?.indirectStores,
     classes?.mayWrite,
     classes?.linked,
+    classes?.statics,
+    classes?.browserObject,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
@@ -412,6 +418,7 @@ function rewriteProgram(
     // virtual-source maps use node:path, so use one spelling at this boundary.
     path = resolve(path);
     if (libraryFiles.has(path)) return libraryFiles.get(path);
+    if (projected && path === globalsLib) return isolatedGlobals();
     let parsed = native.get(path);
     let proof: ReturnType<typeof checkedImport>;
     if (!parsed) {
@@ -506,33 +513,28 @@ function rewriteProgram(
     proof?.mark(source);
     return source;
   };
-  // An isolated projection has only ES declarations. Give it just the
-  // logging methods, without introducing the rest of the DOM globals.
-  const consoleLib = resolve(libraryFolder, 'lib.verifyscript.console.d.ts');
-  if (projected) {
+  // An isolated projection has only ES declarations. Give it just the logging methods and the objects of a page that it
+  // names, without introducing the rest of the DOM globals. The program reads this file last, so all names are known.
+  const globalsLib = resolve(libraryFolder, 'lib.verifyscript.globals.d.ts');
+  const hasPage = definitions.some((path) => bundled.includes(path) && basename(path) === 'window.d.ts');
+  const isolatedGlobals = () => {
     const methods = ['log', 'info', 'warn', 'error', 'debug'].map((method) => method + '(...args: unknown[]): void;');
-    libraryFiles.set(
-      consoleLib,
-      ts.createSourceFile(
-        consoleLib,
-        'declare var console: { ' + methods.join(' ') + ' };',
-        ts.ScriptTarget.ES2022,
-        true,
-      ),
-    );
-  }
+    const page = [...(hasPage ? methodSources.page : [])].map((name) => `declare var ${name}: Window['${name}'];`);
+    const text = ['declare var console: { ' + methods.join(' ') + ' };', ...page].join('\n');
+    return ts.createSourceFile(globalsLib, text, ts.ScriptTarget.ES2022, true);
+  };
   const load = (others: string[], known?: ts.Program, stale?: ReadonlySet<string>) =>
     ts.createProgram(
       // checkTypes reports a missing file.
-      [...inputs.files, ...definitions, ...(projected ? [consoleLib] : [...others, ...inputs.ambient])].filter(
-        (path) => path === consoleLib || host.fileExists(path),
+      [...inputs.files, ...definitions, ...(projected ? [globalsLib] : [...others, ...inputs.ambient])].filter(
+        (path) => path === globalsLib || host.fileExists(path),
       ),
       options,
       known
         ? {
             ...host,
             getSourceFile: (path, ...format) =>
-              (stale?.has(resolve(path)) ? undefined : known.getSourceFile(path)) ??
+              (stale?.has(resolve(path)) || resolve(path) === globalsLib ? undefined : known.getSourceFile(path)) ??
               host.getSourceFile(path, ...format),
           }
         : host,
@@ -549,7 +551,7 @@ function rewriteProgram(
   // only grow and a file is refused once, so this ends.
   const outdated = () => {
     const stale = new Set<string>();
-    for (const [path, names] of [...methodSources.wanted]) {
+    for (const [path, names] of methodSources.wanted) {
       if (!projections.has(path)) continue;
       if (projections.get(path) !== names.size) stale.add(path);
       else if (annotationErrors.has(path)) for (const importer of methodSources.refuse(path)) stale.add(importer);
@@ -593,6 +595,7 @@ function inspectProgram(
   taken: ts.Identifier[],
   projected: boolean,
   indexed: ts.TypeChecker | undefined,
+  own: () => ts.TypeChecker,
   acceptErrors: () => void,
 ) {
   const overloads = new Set<ts.Declaration>();
@@ -628,6 +631,7 @@ function inspectProgram(
     walked?.early ?? new Map(),
     schemaDeclarationException,
     indexed,
+    own,
   );
   const fields = new Set(walked?.early.values());
   // An augmentation changes the types of other files, so every proof may depend on it. A field without a value does not
@@ -756,19 +760,18 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
         .flatMap(globalValues),
     );
   const taken = globals.filter(({ text }) => limitName.test(text) || calls.has(text));
-  // The same files with the types that the project gives to a read by index. See `untrustedStatements`.
+  const { noUncheckedIndexedAccess, strictNullChecks, strict } = config.compilerOptions ?? {};
+  // The same files with an option of the project that the checks do not use.
+  const programWith = (option: ts.CompilerOptions) =>
+    ts.createProgram(
+      program.getRootFileNames(),
+      { ...options, ...option },
+      { ...rewritten.host, getSourceFile: (path) => program.getSourceFile(path) },
+    );
+  // The types that the project gives to a read by index. See `untrustedStatements`.
   const indexed =
-    !config.projected && config.compilerOptions?.noUncheckedIndexedAccess
-      ? ts
-          .createProgram(
-            program.getRootFileNames(),
-            { ...options, noUncheckedIndexedAccess: true },
-            {
-              ...rewritten.host,
-              getSourceFile: (path) => program.getSourceFile(path),
-            },
-          )
-          .getTypeChecker()
+    !config.projected && noUncheckedIndexedAccess
+      ? programWith({ noUncheckedIndexedAccess }).getTypeChecker()
       : undefined;
   const { problems, untrusted, errorsBehind, unsetField } = inspectProgram(
     program,
@@ -779,6 +782,10 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
     taken,
     config.projected,
     indexed,
+    // No proof covers null and undefined in place of another value if the project turns `strictNullChecks` off.
+    (strictNullChecks ?? strict) === false
+      ? () => programWith({ strictNullChecks: false }).getTypeChecker()
+      : () => checker,
     () => request.acceptErrors?.(program, files),
   );
   if (problems.length)

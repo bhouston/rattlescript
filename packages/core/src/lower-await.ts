@@ -500,7 +500,7 @@ function standsAlone(node: ts.AwaitExpression): boolean {
  * Whether an expression is the result of a parse or a part of it. Each schema that a check reads makes new arrays and
  * objects with only scalars in them, so no other code has one, except for a Date.
  */
-function fromParse(node: ts.Expression, checker: ts.TypeChecker): boolean {
+export function fromParse(node: ts.Expression, checker: ts.TypeChecker): boolean {
   const e = unwrap(node);
   if (ts.isPropertyAccessExpression(e)) return fromParse(e.expression, checker);
   const d = ts.isIdentifier(e) && localDeclaration(e, checker);
@@ -819,12 +819,16 @@ export function startedMap(lowering: Lowering, node: ts.Expression, all: ts.Expr
  * The trusted function whose promise a call of an async function can wait for, through any calls. The call runs it
  * before it gives its own promise, and nothing says which objects such a function changes.
  */
-export function reachesTrusted(lowering: Lowering, target: Signature): string | undefined {
+export function reachesTrusted(
+  lowering: Lowering,
+  target: Signature,
+  which: (signature: Signature) => boolean = () => true,
+): string | undefined {
   const seen = new Set<Signature>();
   const from = (signature: Signature): string | undefined => {
     if (seen.has(signature) || !givesPromise(signature.declaration)) return;
     seen.add(signature);
-    if (signature.fn.trusted) return signature.fn.name;
+    if (signature.fn.trusted) return which(signature) ? signature.fn.name : undefined;
     const visit = (node: ts.Node): string | undefined => {
       const callee = ts.isCallExpression(node) ? lowering.signatureOf(unwrap(node.expression)) : undefined;
       return (callee && from(callee)) ?? ts.forEachChild(node, visit);

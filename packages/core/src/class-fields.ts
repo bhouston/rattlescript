@@ -4,7 +4,18 @@ import { nilOf } from './declared-sorts.js';
 import { platformFile } from './library.js';
 import { memberKey } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
-import { derivedClasses, mayDerive, constructorOf, decorated, nameOf, replaced, returns } from './patches.js';
+import {
+  derivedClasses,
+  mayDerive,
+  constructorOf,
+  decorated,
+  nameOf,
+  replaced,
+  returns,
+  returnsGiven,
+  changesInstanceof,
+  instanceofChanged,
+} from './patches.js';
 import { baseClasses } from './untrusted.js';
 
 // A function that takes an instance of a class reads its fields, like those of an object of an interface. A field has
@@ -115,8 +126,10 @@ export function setsField(
 ): boolean {
   // A nested function can be called before the statements above it.
   if (read && ts.findAncestor(read, (at) => at === body || ts.isFunctionDeclaration(at)) !== body) return false;
+  // The new object of a constructor that returns another one is lost.
+  const lost = body && ts.isConstructorDeclaration(body.parent) && returnsGiven(body.parent.parent);
   for (const statement of body?.statements ?? []) {
-    if (read ? statement.end > read.pos : returns(statement, false)) return false;
+    if (read ? statement.end > read.pos : returns(statement, lost ? false : undefined)) return false;
     let value = ts.isExpressionStatement(statement) ? statement.expression : undefined;
     if (value && ts.isCallExpression(value) && callsStore?.(value)) return true;
     while (value && ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
@@ -178,8 +191,11 @@ export function classChain(cls: ts.ClassDeclaration, checker: ts.TypeChecker): t
 /** Why a function cannot read the instances of a class at all. */
 export function classProblem(cls: ts.ClassDeclaration, checker: ts.TypeChecker): string | undefined {
   for (const at of classChain(cls, checker)) {
-    const problem = replaced(at);
+    // `new Child(x)` can give an instance of a base class that is no `Child`.
+    const problem = replaced(at, at === cls);
     if (problem) return problem;
+    if (returnsGiven(at) && changesInstanceof(programs.get(checker)?.getSourceFiles() ?? [at.getSourceFile()]))
+      return instanceofChanged(nameOf(at));
     if (checker.getTypeAtLocation(at).symbol.declarations?.length !== 1)
       return `${nameOf(at)} has more than one declaration, so its fields cannot be told`;
     if (baseClass(at, checker) === undefined)

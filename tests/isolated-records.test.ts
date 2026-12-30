@@ -114,3 +114,39 @@ test.each([
   expect(result.verified).toEqual([]);
   expect(result.diagnostics).toHaveLength(1);
 });
+
+test('a @typedef in front of another statement (#1979)', async () => {
+  const read = (name: string, type: string, claim: string, body: string) => `/**
+   * @param {${type}} p
+   * @returns {number}
+   * @ensures ${claim}
+   */
+  export function ${name}(p) { ${body} }
+  `;
+  const { verified, diagnostics } = await check(`/** @typedef {{x: number, at: Q}} P */
+  /** @invariant this.x >= 0 */
+  export class Box {
+    constructor() { this.x = 0; }
+    /** @returns {boolean}
+     * @ensures result */
+    ok() { return this.x >= 0; }
+  }
+  /** @typedef {{y: number}} Q */
+  export const one = 1;
+  /** @typedef {{b: Box}} WithClass */
+  export const two = 2;
+  ${read('good', 'P', 'Object.is(result, p.at.y)', 'return p.at.y;')}
+  ${read('last', 'End', 'result === 1', "return p === 'a' ? 1 : p.length;")}
+  ${read('wrong', 'P', 'Object.is(result, p.x)', 'return p.at.y;')}
+  ${read('missing', 'P', 'result === 1', 'return p.z;')}
+  ${read('withClass', 'WithClass', 'result === 1', 'return 1;')}
+  /** @typedef {'a'|'b'} End */
+  `);
+  expect(verified).toEqual(expect.arrayContaining(['Box.ok', 'good', 'last']));
+  expect(verified).toHaveLength(3);
+  const messages = diagnostics.map(({ message }) => message);
+  expect(messages).toContain('Postcondition failed');
+  // Each type error stops only its own function.
+  expect(messages).toContainEqual(expect.stringContaining("Property 'z' does not exist"));
+  expect(messages).toContainEqual(expect.stringContaining("Cannot find name 'WithClass'"));
+});

@@ -7,6 +7,7 @@ import {
   type Review,
   type ContractSummary,
   dependencies,
+  elementSort,
   isArray,
   isCollection,
   isGeneric,
@@ -50,19 +51,20 @@ import { entryOnly, strayEntryValues } from './entry-value.js';
 import { guardExports, guardName } from './guards.js';
 import { Inexpressible } from './contract-docs.js';
 import { emit, emitSources } from './emit.js';
-import { methodReplay } from './method-replay.js';
+import { methodPlan, methodReplay } from './method-replay.js';
 import { regressionCase, replayPath, replayPlan } from './regression.js';
 import { classInvariants, contractClass } from './methods.js';
 import { schemaNames } from './schemas.js';
 import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
-import { importsHelper, leaveCallers } from './isolated.js';
+import { declaresType, importsHelper, leaveCallers, wordsOf } from './isolated.js';
 import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
 import { indirectStores, outsideStores } from './outside-stores.js';
 import { namedWrites } from './module-writes.js';
 import { mayDerive, memberPlace, unrelatedObjects, type Overrider } from './patches.js';
-import { otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
+import { browserArguments, browserObjects, otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
 import { boundArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
+import { shownName } from './object-methods.js';
 import { findJsx, location } from './unsupported.js';
 import type { CompileOptions, CompileReport, Evidence, Options, Output } from './verify.js';
 
@@ -281,14 +283,36 @@ function typeError(error: ts.Diagnostic, imported?: ReadonlySet<string>): Diagno
   return found;
 }
 
-// The function of a projection that a type error belongs to. Nothing but a caller can depend on it. A type that a
-// comment declares counts for the whole file.
-function functionOf(source: ts.SourceFile, position: number) {
+/**
+ * The statements of a projection that a type error belongs to, or undefined if it counts for the whole file. Nothing but
+ * a caller can depend on a function. A type that a comment declares belongs to each function that names it, also through
+ * another such type, and to the one that the same comment describes.
+ */
+function ownersOf(source: ts.SourceFile, position: number): ts.Statement[] | undefined {
+  const removable = (s: ts.Statement) => ts.isFunctionDeclaration(s) || importsHelper(s) || !!boundArrow(s);
+  const docsOf = (node: ts.Node) => node.getChildren(source).filter(ts.isJSDoc);
+  const typeNames = ({ tags }: ts.JSDoc) => tags?.filter(declaresType).map((tag) => tag.name?.getText()) ?? [];
   const found = source.statements.find((s) => s.pos <= position && position < s.end);
-  if (!found || !(ts.isFunctionDeclaration(found) || importsHelper(found) || boundArrow(found))) return;
-  const doc = (found as ts.Node & { jsDoc?: ts.JSDoc[] }).jsDoc?.at(-1);
-  const declares = doc?.tags?.some((tag) => ts.isJSDocTypedefTag(tag) || ts.isJSDocCallbackTag(tag));
-  return position >= (doc ?? found).getStart() && !declares ? found : undefined;
+  const docs = [...source.statements, source.endOfFileToken].flatMap(docsOf).filter((doc) => typeNames(doc).length);
+  const wrong = docs.find((doc) => doc.pos <= position && position < doc.end);
+  if (!wrong)
+    return found && removable(found) && position >= (docsOf(found).at(-1) ?? found).getStart() ? [found] : undefined;
+  // A type without a name takes that of the code after it.
+  if (docs.some((doc) => typeNames(doc).includes(undefined))) return;
+  const reached = new Set([wrong]);
+  // A set also visits what the loop adds.
+  for (const { tags } of reached)
+    for (const doc of docs)
+      if (tags!.some((tag) => declaresType(tag) && wordsOf(doc.getText()).has(tag.name!.getText()))) reached.add(doc);
+  const names = [...reached].flatMap(typeNames);
+  const owners = source.statements.filter((s) => {
+    const own = docsOf(s);
+    const described = own.at(-1);
+    const texts = own.filter((doc) => doc === described || !typeNames(doc).length).map((doc) => doc.getText());
+    const words = wordsOf([...texts, s.getText()].join(' '));
+    return (described && reached.has(described)) || names.some((name) => words.has(name!));
+  });
+  return owners.every(removable) ? owners : undefined;
 }
 
 // Errors that stop JavaScript from loading the file, such as `await` in an ordinary function or a second `let x`.
@@ -410,14 +434,18 @@ function checkTypes(
       continue;
     }
     const errors = typeErrors(program, source);
-    const owners = errors.map((error) => (projected ? functionOf(source, error.start!) : undefined));
+    const owners = errors.map((error) => (projected ? ownersOf(source, error.start!) : undefined));
     // The projection of the other file has no such function, and says why. Only the functions that call it need it.
-    const missing = (i: number) => !!owners[i] && importsHelper(owners[i]);
+    const missing = (i: number) => !!owners[i]?.some(importsHelper);
     const contained = diagnostics.length === before && !errors.some(stopsLoading) && owners.every((owner) => !!owner);
+    // The copy of an object method repeats the errors of the original.
+    const reported = new Set<string>();
     for (const [i, error] of errors.entries()) {
       const problem = typeError(error, parsedSource(file)?.imported);
-      if (!contained || !missing(i)) diagnostics.push(problem);
-      if (contained && !untrusted.has(owners[i]!)) untrusted.set(owners[i]!, () => problem);
+      const key = diagnosticKey(parsedSource(file)?.original(problem) ?? problem);
+      if ((!contained || !missing(i)) && !reported.has(key)) diagnostics.push(problem);
+      reported.add(key);
+      if (contained) for (const owner of owners[i]!) if (!untrusted.has(owner)) untrusted.set(owner, () => problem);
       // A pack can declare a type that the libraries of this program lack.
       if (undefinedName(error) || libraryName(error)) unmodeled.add(errorText(error));
     }
@@ -495,7 +523,7 @@ function stoppedFunctions(
         (d.file === file && first! <= d.line && d.line <= last!) || d.message.startsWith(`${name.getText(source)} `);
       if (diagnostics.some(own)) return [];
       const place = `${basename(cause.file)}:${cause.line}`;
-      const message = `${name.getText(source)} is not checked. A problem in ${place} stops the check of all files that imports connect to it. ${cause.message}`;
+      const message = `${shownName(name.getText(source))} is not checked. A problem in ${place} stops the check of all files that imports connect to it. ${cause.message}`;
       return [original({ ...at, message })];
     });
   });
@@ -576,6 +604,7 @@ async function checkGroup(
       config.contractsOnly && !config.projected,
       program.getCompilerOptions(),
       !config.projected && config.closedRegexImports,
+      browserArguments,
     );
   if (sources.length !== files.length) {
     // The other problems of the modules, so that one run lists them all.
@@ -689,7 +718,7 @@ async function checkGroup(
       // Each expanded method has its own heap, but shares the source contract and approval of its declaration.
       const contracts = all.map((each, i) => {
         if (!each.trusted) return;
-        const node = declarations[i] as ts.MethodDeclaration;
+        const node = declarations[i] as ts.MethodDeclaration | ts.FunctionDeclaration;
         const file = node.getSourceFile();
         const generated = loaded.generatedClasses?.get(resolve(file.fileName));
         const source = generated?.source ?? file;
@@ -699,7 +728,7 @@ async function checkGroup(
           file: source.fileName,
           line: pos.line + 1,
           column: pos.character + 1,
-          name: (node.parent as ts.ClassDeclaration).name!.text + '.' + node.name.getText(),
+          name: (ts.isClassDeclaration(node.parent) ? node.parent.name!.text + '.' : '') + node.name!.getText(),
           declaration: source.text.slice(original(node.pos), original(node.body!.getStart())).trim(),
         };
       });
@@ -1123,7 +1152,7 @@ async function checkProgram(
       const plan = loaded.native.has(resolve(d.file))
         ? { reason: 'native-module' }
         : sourceOfMethod(d.file)
-          ? { reason: 'unsupported-isolated-method' }
+          ? methodPlan(loaded.originals.get(sourceOfMethod(d.file)!)!, mapped)
           : replayPlan(
               program.getSourceFile(d.file)!,
               functions,
@@ -1182,17 +1211,21 @@ function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked
       signature.nativeQueuePush ||
       signature.uncallable ||
       [...needed.values()].some(({ objects }) => objects.size) ||
-      ![fn.sort, ...fn.params.map(({ sort }) => sort)].every(isScalar) ||
+      !isScalar(fn.sort) ||
+      fn.params.some(({ sort, set, when }) => !isScalar(isArray(sort) ? elementSort(sort) : sort) || set || when) ||
       fn.params.length !== parameters.length ||
       fn.params.some((param, i) => param.name !== parameters[i]!.name.getText() || parameters[i]!.dotDotDotToken)
     )
-      return `A method can call ${name} only if its parameters and its result are numbers, bigints, strings, booleans, null, undefined or unknown`;
+      return `A method can call ${name} only if its result is a number, bigint, string, boolean, null, undefined or unknown, and each parameter is one too or a readonly array of them`;
     for (const each of needed.values()) if (!each.trusted) each.fn.linked = true;
     return { target: signature, needed: [...needed.values()], parameters };
   };
 }
 
-/** What a function has that only takes and returns scalars. Such a function cannot reach the objects of its caller. */
+/**
+ * What a function has that takes only scalars and arrays of scalars, and returns a scalar. Such a function cannot reach the
+ * objects of its caller, and `checkArrayReads` makes sure that it only reads an array.
+ */
 const scalarParts = new Set<string>([
   'name',
   'loc',
@@ -1337,6 +1370,7 @@ function classInputs(
   const wrongStore = wrongStores(program, sources, written, original, generated, others, (...field) =>
     unsetField?.(...field),
   );
+  let staticStores: ReturnType<typeof outsideStores> | undefined;
   return {
     diagnostics,
     classes: {
@@ -1354,6 +1388,21 @@ function classInputs(
         const objects = source && namedWrites(source)[kind].get(key);
         return !named || !objects || objects.some((object) => mayBe(object, named));
       },
+      statics: (cls) => {
+        const named = inProgram(cls)!;
+        const files = program.getSourceFiles().filter(isImplementation(program));
+        const derives = (other: ts.ClassLikeDeclaration) => mayDerive(other, named, checker);
+        return {
+          cls: named,
+          files,
+          derives,
+          stored: (key) =>
+            (staticStores ??= outsideStores(files, checker, generated, undefined, undefined, true)).staticStore(
+              named,
+              key,
+            ),
+        };
+      },
       overridden: (cls, key) =>
         overriders.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)) ?? [],
       mayDerive: (...classes) => {
@@ -1361,6 +1410,9 @@ function classInputs(
         return !cls || !from || mayDerive(cls, from, checker);
       },
       seenAs: seenAs(sources, checker),
+      browserObject: browserObjects([...sources, ...others], checker, (file) =>
+        program.getSourceFile(written(resolve(file.fileName))),
+      ),
       otherMap: otherMaps(program, [...sources, ...others], original, builtinWrites),
       unsetField: (file, ...field) => unsetField?.(written(resolve(file)), ...field),
       linked: (file, name) => linked(written(resolve(file)), name),

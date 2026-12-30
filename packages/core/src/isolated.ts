@@ -10,29 +10,36 @@ import {
   lostSignature,
   lostStatementType,
   lostType,
+  typedef,
 } from './jsdoc-numeric.js';
 import { sequenceClause } from './lower-sequences.js';
 import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
-import { privateRows, tableOf, tableProblem } from './constant-tables.js';
+import { privateRows, tableOf, tableProblem, type Table } from './constant-tables.js';
 import { viewClause } from './lower-views.js';
 import {
   classInvariants,
+  elementType,
   Methods,
   reserved,
   reservedNames,
   stable,
   isStaticMember,
+  namedType,
+  isBuiltin,
   type Overridable,
 } from './methods.js';
 import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } from './module-writes.js';
 import { fieldChanges } from './field-types.js';
 import { written } from './object-writes.js';
+import { refuseChanges } from './local-functions.js';
 import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
 import { boundArrow, importsOne, mathPattern, unstableArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
-import { bindingOf, bindingsFrom, bindingsOf, namesOf } from './scopes.js';
+import { mathConstant } from './numeric-limits.js';
+import { bindingOf, bindingsFrom, bindingsOf, isGlobal, namesOf, scopeOf } from './scopes.js';
+import { pageObjects } from './library.js';
 import { varProblem } from './var-scope.js';
 import { topLevel } from './untrusted.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
@@ -51,7 +58,7 @@ type Piece = {
 type ErrorAt = (offset: number, message: string) => Diagnostic;
 
 function closedNumericExpression(node: ts.Expression): boolean {
-  if (ts.isNumericLiteral(node) || node.getText() === 'Math.PI') return true;
+  if (ts.isNumericLiteral(node) || mathConstant(node) !== undefined) return true;
   if (ts.isParenthesizedExpression(node)) return closedNumericExpression(node.expression);
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken)
     return closedNumericExpression(node.operand);
@@ -127,10 +134,17 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
 
 const copied = (d: ts.Node) => 'const ' + d.getText() + ';\n';
 
-/** Why the contents of a lookup table are unknown here. This reads the original file, since a projection leaves out code. */
-function tableUnknown(d: ts.VariableDeclaration): string | undefined {
-  const table = tableOf(d);
-  if (!table) return;
+/**
+ * The contents of a lookup table, or why they are unknown here. This reads the original file, since a projection leaves
+ * out code. A spread copies the fields of an earlier table of the file, whose contents have to be known too.
+ */
+function isolatedTable(d: ts.VariableDeclaration): Table | string | undefined {
+  const table = tableOf(d, undefined, (value) => {
+    const source = ts.isIdentifier(value) ? bindingOf(value)?.parent : undefined;
+    const top = source && ts.isVariableDeclaration(source) && source.end <= d.pos;
+    return top && ts.isSourceFile(source.parent.parent.parent) ? isolatedTable(source) : undefined;
+  });
+  if (typeof table !== 'object') return table;
   const literal = (node: ts.Expression) =>
     closedNumericExpression(node) ||
     ts.isStringLiteralLike(node) ||
@@ -139,21 +153,18 @@ function tableUnknown(d: ts.VariableDeclaration): string | undefined {
     node.kind === ts.SyntaxKind.FalseKeyword;
   // Native files keep their own declaration rules. Only a JavaScript
   // projection needs to establish row privacy before dropping other functions.
-  const problem =
-    typeof table === 'string'
-      ? table
-      : tableProblem(
-          d,
-          table,
-          (value) =>
-            literal(value) ||
-            (table.kind === 'object' &&
-              ts.isArrayLiteralExpression(value) &&
-              privateRows(d) &&
-              value.elements.every(literal)),
-        );
+  const problem = tableProblem(
+    d,
+    table,
+    (value) =>
+      literal(value) ||
+      (table.kind === 'object' &&
+        ts.isArrayLiteralExpression(value) &&
+        privateRows(d) &&
+        value.elements.every(literal)),
+  );
   // The names that a projection adds contain $.
-  return problem ?? (/[$\\]/.test(d.getText()) ? 'It has a $ or an escape, which isolated mode reserves' : undefined);
+  return problem ?? (/[$\\]/.test(d.getText()) ? 'It has a $ or an escape, which isolated mode reserves' : table);
 }
 
 /** A bigint literal with its sign. No numeric type describes one, so a constant with a declared type is not copied. */
@@ -227,14 +238,6 @@ function privateTest(d: ts.VariableDeclaration, stmt: ts.VariableStatement) {
   );
 }
 
-/** Why a `var` of the module is no constant. */
-function changedVar(d: ts.VariableDeclaration): string | undefined {
-  const name = d.name.getText();
-  if (moduleWrites(d.getSourceFile()).globals.has(name))
-    return `The file assigns to ${name} as a property of the global object, so the top-level var ${name} is no constant`;
-  return varProblem(d);
-}
-
 // Copy numeric initializers, including the numbers of imported consts. The copies stand
 // outside the functions, as the constants do in the file, so a parameter or a local with the same name hides one in the
 // same places. `host` has the comment of the function.
@@ -277,7 +280,7 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
     const { flags, declarations } = stmt.declarationList;
     if (flags & ts.NodeFlags.BlockScoped && !(flags & ts.NodeFlags.Const)) continue;
     for (const d of declarations) {
-      const changed = !(flags & ts.NodeFlags.BlockScoped) && changedVar(d);
+      const changed = !(flags & ts.NodeFlags.BlockScoped) && varProblem(d);
       if (changed) {
         if (names.has(d.name.getText()) && d.initializer && constantExpression(d.initializer, earlier))
           throw new Error(changed);
@@ -295,8 +298,8 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
         parts.push({ origin: d.getStart(), text: copied(d) + 'export {};\n' });
         continue;
       }
-      const problem = names.has(d.name.getText()) && tableUnknown(d);
-      if (problem)
+      const problem = names.has(d.name.getText()) && isolatedTable(d);
+      if (typeof problem === 'string')
         throw new Error(`${d.name.getText()} is a module constant whose contents are unknown here. ${problem}`);
       if (
         ts.isIdentifier(d.name) &&
@@ -357,8 +360,11 @@ export const importsHelper = (node: ts.Node): node is ts.ImportDeclaration =>
 const localImport = (node: ts.ImportDeclaration | ts.JSDocImportTag) =>
   ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text.startsWith('.');
 
-/** Functions that need the same object state and imported bodies as methods, including their callers. */
-function objectFunctions(source: ts.SourceFile) {
+/**
+ * Functions that need the same object state and imported bodies as methods, including their callers. A function with
+ * `@trusted` is one of them only for a real class, which its projection would not have.
+ */
+function objectFunctions(source: ts.SourceFile, known: Methods) {
   const selected = new Set<ts.FunctionDeclaration>();
   /** Those with an object of a class, for which there is no other path. */
   const stateful = new Set<ts.FunctionDeclaration>();
@@ -377,14 +383,25 @@ function objectFunctions(source: ts.SourceFile) {
       for (const tag of doc.tags ?? []) if (ts.isJSDocImportTag(tag)) remember(tag);
   }
   if (!classes.size) return { selected, stateful };
+  function isClass(node: ts.TypeReferenceNode) {
+    const type = namedType(node);
+    try {
+      return !!type && !!known.classDeclaration(type);
+    } catch {
+      return false;
+    }
+  }
   for (const fn of source.statements.filter(ts.isFunctionDeclaration)) {
-    if (!fn.body || !fn.name || trustedBody(fn)) continue;
+    if (!fn.body || !fn.name) continue;
+    const trusted = trustedBody(fn);
     function signature(node: ts.Node) {
-      if (ts.isTypeReferenceNode(node) && classes.has(node.typeName.getText())) stateful.add(fn);
+      if (ts.isTypeReferenceNode(node) && classes.has(node.typeName.getText()) && (!trusted || isClass(node)))
+        stateful.add(fn);
       ts.forEachChild(node, signature);
     }
     for (const type of [...fn.parameters.map((p) => ts.getJSDocType(p)), ts.getJSDocReturnType(fn)])
       if (type) signature(type);
+    if (trusted) continue;
     function visit(node: ts.Node) {
       if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && ts.isIdentifier(node.expression)) {
         const target = bindingOf(node.expression)?.parent;
@@ -539,11 +556,31 @@ function fromParameter(node: ts.Node, seen = new Set<ts.Node>()): boolean {
     : false;
 }
 
+/** The type of a parameter or of a field of one, as a comment gives it. */
+function objectType(node: ts.Expression, methods: Methods): ts.TypeNode | undefined {
+  if (wrapper(node)) return objectType(node.expression, methods);
+  if (isAccess(node)) {
+    const type = objectType(node.expression, methods);
+    const name = ts.isElementAccessExpression(node) ? node.argumentExpression : node.name;
+    const known = ts.isPropertyAccessExpression(node) || ts.isStringLiteralLike(name);
+    return type && known ? methods.memberType(type, (name as ts.Identifier).text)?.type : type && elementType(type);
+  }
+  const declaration = ts.isIdentifier(node) && bindingOf(node)?.parent;
+  if (!declaration) return;
+  if (ts.isParameter(declaration)) return ts.getJSDocType(declaration);
+  return ts.isVariableDeclaration(declaration) &&
+    declaration.parent.flags & ts.NodeFlags.Const &&
+    declaration.initializer &&
+    declaration.end <= node.pos
+    ? objectType(declaration.initializer, methods)
+    : undefined;
+}
+
 /**
- * Refuse a function that changes a field which the invariant of a class reads. The type of its parameter names no
- * class, so nothing else checks that an instance of the class keeps its invariant.
+ * Refuse a function that changes a field which the invariant of a class reads, or which can get a value that the class
+ * does not allow. The type of its parameter names no class, so nothing else checks an instance of the class.
  */
-function keepInvariants(fn: CheckedFunction, methods: Methods) {
+function keepClasses(fn: CheckedFunction, methods: Methods) {
   const changes: { node: ts.Node; key: string | undefined }[] = [];
   const visit = (node: ts.Node): void => {
     const target = written(node);
@@ -555,6 +592,8 @@ function keepInvariants(fn: CheckedFunction, methods: Methods) {
           ? (name as ts.Identifier).text
           : undefined;
       changes.push({ node: target, key });
+      const problem = key !== undefined && methods.narrowerField(target, key, objectType(target.expression, methods));
+      if (problem) fail(target, problem);
     }
     // Any array can be the one in a field.
     if (
@@ -610,6 +649,48 @@ function calledNames(fn: ts.Node) {
   visit(fn);
   return names;
 }
+
+export const declaresType = (tag: ts.JSDocTag) => ts.isJSDocTypedefTag(tag) || ts.isJSDocCallbackTag(tag);
+
+/**
+ * The comments with the types that some code names, if each is in front of a statement that is not in `kept`. A type
+ * that needs an import, a class or a name that may not exist is left out, because it is always an error here.
+ */
+function lostTypes(source: ts.SourceFile, kept: ReadonlySet<ts.Node>, code: string) {
+  const docs = [...source.statements, source.endOfFileToken]
+    .filter((node) => !kept.has(node))
+    .flatMap((node) => node.getChildren(source).filter(ts.isJSDoc))
+    .filter(({ tags }) => tags?.some(declaresType) && tags.every((t) => declaresType(t) || ts.isJSDocTemplateTag(t)));
+  const docOf = (tag: ts.Node) => ts.findAncestor(tag, ts.isJSDoc)!;
+  const known = (node: ts.Node, seen: readonly ts.JSDoc[]): boolean => {
+    if (ts.isImportTypeNode(node) || ts.isTypeQueryNode(node)) return false;
+    if (ts.isTypeReferenceNode(node)) {
+      const ref = namedType(node);
+      const tag = ref && !ref.hidden && typedef(ref);
+      if (tag ? !seen.includes(docOf(tag)) && !closed(docOf(tag), seen) : !ref?.hidden && !isBuiltin(node))
+        return false;
+    }
+    return !ts.forEachChild(node, (child) => !known(child, seen));
+  };
+  const closed = (doc: ts.JSDoc, seen: readonly ts.JSDoc[] = []) =>
+    (docs.includes(doc) || kept.has(doc.parent)) && known(doc, [...seen, doc]);
+  const found = new Set<ts.JSDoc>();
+  const add = (words: Set<string>) => {
+    for (const doc of docs)
+      if (
+        !found.has(doc) &&
+        doc.tags!.some((t) => declaresType(t) && words.has(t.name?.getText() ?? '')) &&
+        closed(doc)
+      ) {
+        found.add(doc);
+        add(wordsOf(doc.getText()));
+      }
+  };
+  add(wordsOf(code));
+  return [...found];
+}
+
+export const wordsOf = (text: string) => new Set(text.match(/[\w$]+/g));
 
 function project(
   source: ts.SourceFile,
@@ -689,16 +770,24 @@ function project(
       ? { ...location(e.node), message: e.message }
       : error(node.getStart(), (e as Error).message);
   }
+  /** Refuse a trusted function that changes an object of its caller. Its body gets no other check. */
+  function keepsArguments(statement: ts.Statement) {
+    const { source: read, checker } = methodSources.read(source);
+    const copy = read.statements[source.statements.indexOf(statement)]!;
+    const own = ts.isFunctionDeclaration(copy) ? copy : boundArrow(copy)!.fn;
+    refuseChanges(own, checker, `Cannot trust ${calleeName(ts.isFunctionDeclaration(own) ? own : own.parent)}: `);
+  }
   /** The text of a trusted function without the code in its body, which can use anything. */
   function trustedPieces(statement: ts.Statement, fn: CheckedFunction, body: ts.ConciseBody): Piece[] {
     if (ts.isFunctionDeclaration(statement)) stable(statement);
     const lost = lostSignature(fn);
     if (lost) fail(fn, lost);
+    keepsArguments(statement);
     const origin = statement.getFullStart();
     const text = source.text.slice(origin, body.getStart());
     const rest = '{ throw 0; }' + source.text.slice(body.end, statement.end) + '\n';
-    const [read] = ts.createSourceFile(source.fileName, text + rest, ts.ScriptTarget.ES2022, true).statements;
-    if (reserved(read!)) throw new Error(`${reservedNames} in an isolated function`);
+    const [kept] = ts.createSourceFile(source.fileName, text + rest, ts.ScriptTarget.ES2022, true).statements;
+    if (reserved(kept!)) throw new Error(`${reservedNames} in an isolated function`);
     checkNumericBindings(source.fileName, text, [source, ...methods.sources()], packTypes);
     return [
       { origin, text },
@@ -721,7 +810,7 @@ function project(
     if (!helper.name || !/^\w+$/.test(helper.name.text) || !methodSources.canImport(fileName, source.fileName)) return;
     // The function checker reads the types of a parameter from its declaration only.
     if (!helper.parameters.every((p) => p.initializer ?? p.dotDotDotToken ?? ts.getJSDocType(p))) return;
-    if (!trustedBody(helper) && objectFunctions(helper.getSourceFile()).stateful.has(helper)) return;
+    if (objectFunctions(helper.getSourceFile(), direct).stateful.has(helper)) return;
     const path = relative(dirname(source.fileName), fileName).replaceAll('\\', '/');
     const specifier = JSON.stringify(path.startsWith('../') ? path : './' + path);
     return { helper, text: `import { ${exportedAs(helper.name.text)} as ${name.text} } from ${specifier};\n` };
@@ -737,7 +826,7 @@ function project(
     standardCalls(statement, moduleWrites(source).properties);
     const lost = lostType(fn);
     if (lost) fail(lost.node, lost.message);
-    keepInvariants(fn, methods);
+    keepClasses(fn, methods);
     if (reserved(statement)) throw new Error(`${reservedNames} in an isolated function`);
     const origin = statement.getFullStart();
     const bindings = constants(statement, fn, methods);
@@ -778,7 +867,7 @@ function project(
     }
   }
   const functions: { statement: ts.Statement; pieces: Piece[] }[] = [];
-  const objects = classesOnly ? undefined : objectFunctions(source);
+  const objects = classesOnly ? undefined : objectFunctions(source, direct);
   // The functions that the projections of other files call.
   const wanted = classesOnly ? undefined : methodSources.wanted.get(resolve(source.fileName));
   // A file that only such a call leads to is checked for these functions alone.
@@ -808,8 +897,13 @@ function project(
         if (unstable) fail(name!, unstable);
         if (ts.isFunctionDeclaration(statement) && objects?.selected.has(statement)) {
           const asMethod = () => {
-            const jsx = findJsx(statement);
-            if (jsx) fail(jsx, jsxUnsupported);
+            if (trustedBody(statement)) {
+              stable(statement);
+              keepsArguments(statement);
+            } else {
+              const jsx = findJsx(statement);
+              if (jsx) fail(jsx, jsxUnsupported);
+            }
             checkNumericBindings(source.fileName, statement.getFullText(), [source], packTypes);
             const result = lowerMethod(source, statement.name!.text, methodSources, direct, undefined, !float64);
             checkNumericBindings(source.fileName, result.texts.join('\n'), [source, ...direct.sources()], packTypes);
@@ -1014,13 +1108,17 @@ function project(
     pieces.push({ origin: 0, text: "\nimport { assert as post$$assert } from '@verifyscript/core';\n" });
   // The functions share a lookup table, so it stays outside them.
   const words = new Set(pieces.flatMap(({ text }) => text.match(/\w+/g) ?? []));
-  for (const { declarationList } of source.statements.filter(ts.isVariableStatement))
-    for (const d of declarationList.declarations)
-      if (words.has(d.name.getText()) && tableOf(d) && !tableUnknown(d)) {
+  // A table needs the earlier ones that it spreads, so go backwards.
+  const tables: Piece[] = [];
+  for (const { declarationList } of source.statements.filter(ts.isVariableStatement).toReversed())
+    for (const d of declarationList.declarations.toReversed())
+      if (words.has(d.name.getText()) && typeof isolatedTable(d) === 'object') {
         const type = ts.getJSDocType(d);
         const text = (type ? `/** @type {${type.getText()}} */ ` : '') + copied(d);
-        pieces.push({ origin: d.getStart(), text });
+        tables.push({ origin: d.getStart(), text });
+        for (const word of text.match(/\w+/g)!) words.add(word);
       }
+  pieces.push(...tables.toReversed());
   // A proof-only import connects the two projected modules so that the
   // imported lemma is proved in the same group as each of its uses.
   if (!classesOnly && source.text.includes('@lemma')) {
@@ -1057,6 +1155,11 @@ function project(
         }
       }
   }
+  if (functions.length) {
+    const statements = new Set(functions.flatMap(({ statement }) => (isLeft(statement) ? [] : statement)));
+    for (const doc of lostTypes(source, statements, kept.map(({ text }) => text).join('')))
+      pieces.push({ origin: doc.pos, text: '\n' + doc.getText() });
+  }
   const input = pieces.map((p) => p.text).join('');
   const unchanged = { text: input, bind() {}, original: (d: ProofDiagnostic) => d };
   // A helper that another file wants needs no contract.
@@ -1086,6 +1189,23 @@ function project(
     return d;
   }
   if ('message' in parsed) return original(parsed);
+  // The projection leaves out a `const screen = ...` that it cannot copy, which must not become the screen of the page.
+  if (!classesOnly) {
+    const names = namesOf(ts.createSourceFile(source.fileName, parsed.text, ts.ScriptTarget.ES2022, true));
+    for (const name of pageObjects) {
+      const isUse = (id: ts.Identifier) => !(ts.isPropertyAccessExpression(id.parent) && id.parent.name === id);
+      if (!names.get(name)?.some((id) => isUse(id) && isGlobal(id))) continue;
+      const own = namesOf(source)
+        .get(name)
+        ?.find((id) => isUse(id) && bindingsOf(id).some((d) => ts.isSourceFile(scopeOf(d))));
+      if (own)
+        return error(
+          own.getStart(),
+          `Isolated mode leaves out the declaration of ${name}. Rename it, because a page has an object of this name`,
+        );
+      methodSources.page.add(name);
+    }
+  }
   checkNumericBindings(source.fileName, parsed.text, [source, ...methods.sources()], packTypes);
   const read = new Map([...methods.sources(), ...(checked.length ? direct.sources() : [])].map((f) => [f.fileName, f]));
   const dependencyCalls = [...read.values()].flatMap((file) => contractCalls(file, true).map(({ name }) => name));

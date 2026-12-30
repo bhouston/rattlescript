@@ -33,9 +33,11 @@ const fields = [...libraries].flatMap(([type, lib]) =>
     ...domain(info),
   })),
 );
-// The scalar and the object fields.
+// The scalar and the object fields that code cannot set.
 const members = [...libraries].flatMap(([type, lib]) =>
-  [...lib.fields.keys(), ...lib.objects.keys()].map((name) => type + '.' + name),
+  [...lib.fields.keys(), ...lib.objects.keys()]
+    .filter((name) => !lib.fields.get(name)?.state)
+    .map((name) => type + '.' + name),
 );
 
 interface Domain {
@@ -448,39 +450,33 @@ ${rest}`,
     ['0 <= result && result <= 1', 'ctx.globalAlpha *= 0.5; ctx.globalAlpha = 7; return ctx.globalAlpha;', 'number'],
     ['result', "ctx.font += ' serif'; const font = ctx.font; ctx.font = 'x'; return font === font;", 'boolean'],
     ['result === ctx.canvas.width', 'ctx.lineWidth = 3; return ctx.canvas.width;', 'number'],
+    ['result === 1', 'ctx.lineWidth = 1; return ctx.lineWidth;', 'number'],
+    ['result === false', 'ctx.imageSmoothingEnabled = false; return ctx.imageSmoothingEnabled;', 'boolean'],
+    ["result === 'butt'", "ctx.lineCap = 'butt'; return ctx.lineCap;", 'string'],
+    ['result', 'return ctx.lineWidth === ctx.lineWidth || Number.isNaN(ctx.lineWidth);', 'boolean'],
   ])('proves %s after %s', async (claim, body, type) => {
     expect(await run(claim, body, type)).toEqual({ verified: ['f'], messages: [] });
   });
   test.each([
-    ['a number that was set', 'result === 1', 'ctx.lineWidth = 1; return ctx.lineWidth;', 'number'],
-    [
-      'a flag that was set',
-      'result === false',
-      'ctx.imageSmoothingEnabled = false; return ctx.imageSmoothingEnabled;',
-      'boolean',
-    ],
-    ['a string that was set', "result === 'butt'", "ctx.lineCap = 'butt'; return ctx.lineCap;", 'string'],
+    ['a number that some browsers round', 'result === 0.3', 'ctx.lineWidth = 0.3; return ctx.lineWidth;', 'number'],
+    ['a number that is ignored', 'result === 0', 'ctx.lineWidth = 0; return ctx.lineWidth;', 'number'],
+    ['a color that was set', "result === 'red'", "ctx.shadowColor = 'red'; return ctx.shadowColor;", 'string'],
     [
       'an old value after a write to another name',
       'result',
       'const old = ctx.lineWidth; other.lineWidth = 2; return old === ctx.lineWidth;',
       'boolean',
     ],
-    ['a second read', 'result', 'return ctx.lineWidth === ctx.lineWidth;', 'boolean'],
+    ['a second read of a color', 'result', 'return ctx.shadowColor === ctx.shadowColor;', 'boolean'],
     ['code after a write', 'result === 4', 'ctx.lineWidth = 3; return n;', 'number'],
   ])('knows nothing about %s', async (_, claim, body, type) => {
     expect(await run(claim, body, type)).toEqual({ verified: [], messages: ['Postcondition failed'] });
   });
   test.each([
     [
-      'ctx.lineWidth === 1',
-      'ctx.lineWidth = 1;',
-      'The value of ctx.lineWidth is unknown in a contract, because the object can ignore or change what code writes',
-    ],
-    [
-      'true',
-      'ctx.canvas.width = 5;',
-      'A proof takes ctx.canvas.width as fixed during a call, so a checked function cannot set it',
+      "ctx.shadowColor === 'red'",
+      "ctx.shadowColor = 'red';",
+      'The value of ctx.shadowColor is unknown in a contract, because the object can ignore or change what code writes',
     ],
     ['true', 'ctx.lineWidth++;', 'Write ctx.lineWidth = ... with the new value'],
     ['true', "ctx.fillStyle += 'x';", 'The contract of ctx.fillStyle does not say what a read gives'],
@@ -495,7 +491,7 @@ ${rest}`,
  * @ensures true */
 export function thin(context) { context.lineWidth = 1; }
 /** @param {CanvasRenderingContext2D} context @returns {number}
- * @ensures result === 1 */
+ * @ensures result === 2 */
 export function wrong(context) { context.lineWidth = 1; return context.lineWidth; }`,
     );
     for (const isolated of [false, true]) {
@@ -517,13 +513,31 @@ export function wrong(context) { context.lineWidth = 1; return context.lineWidth
     );
   });
   test.each([
-    ['width', 'result >= 0', 'return ctx.canvas.width;'],
-    ['globalAlpha', 'result <= 1', 'return ctx.globalAlpha;'],
-  ])('an assignment to %s, which has facts, still counts', async (name, claim, body) => {
+    ['width', 'result >= 0', 'return ctx.canvas.width;', []],
+    ['globalAlpha', 'result <= 1', 'return ctx.globalAlpha;', ['f']],
+  ])('an assignment to %s in code that is not checked', async (name, claim, body, verified) => {
     expect((await run(claim, body, 'number')).verified).toEqual(['f']);
     const report = await run(claim, body, 'number', `export function g(o: any) { o.${name} = 5; o.x = 1; }`);
-    expect(report.verified).toEqual([]);
-    expect(report.messages).toContain(`${name} may be replaced: code that is not checked writes to this name`);
+    expect(report.verified).toEqual(verified);
+    expect(report.messages.includes(`${name} may be replaced: code that is not checked writes to this name`)).toBe(
+      !verified.length,
+    );
+  });
+  test('takes a gradient or a pattern as a style', async () => {
+    const paint = (type: string, field: string, claim = 'true') =>
+      run(
+        claim,
+        'ctx.lineWidth = 1;',
+        'void',
+        `/** @ensures ${claim} */
+export function paint(ctx: ${type.startsWith('Off') ? 'Offscreen' : ''}CanvasRenderingContext2D, style: ${type.replace('Off ', '')}): void { ctx.${field} = style; }`,
+      );
+    for (const type of ['CanvasGradient', 'CanvasPattern', 'Off CanvasGradient'])
+      for (const field of ['fillStyle', 'strokeStyle'])
+        expect(await paint(type, field)).toEqual({ verified: ['f', 'paint'], messages: [] });
+    expect((await paint('CanvasGradient', 'fillStyle', 'false')).verified).toEqual([]);
+    expect((await paint('CanvasGradient', 'shadowColor')).verified).not.toContain('paint');
+    expect((await paint('HTMLElement', 'fillStyle')).verified).not.toContain('paint');
   });
   test('uses the contracts of get and set in a local file', async () => {
     const pack = join(dir, 'heater.d.ts');
@@ -603,10 +617,7 @@ test('boolean fields have either value, and those that can change during a call 
     { const before = ctx.imageSmoothingEnabled; ctx.restore(); return before === ctx.imageSmoothingEnabled; }
   `);
   expect(report.verified).toEqual(['counts', 'kept']);
-  expect(report.diagnostics.map((d) => d.message).toSorted()).toEqual([
-    'Expected a declared library field',
-    ...Array(4).fill('Postcondition failed'),
-  ]);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(Array(5).fill('Postcondition failed'));
   // Neither the Web IDL type nor the specification makes these stable booleans.
   const omitted = [
     ['HTMLElement', 'hidden'],
@@ -648,9 +659,10 @@ test('string fields and methods', async () => {
     function session(doc: Document): string { return doc.cookie; }
   `);
 
-  expect(report.verified).toEqual(['heading', 'isPng', 'preview', 'rest', 'priority']);
+  // No contract describes the last two fields, so only their type is known, and the read can throw.
+  expect(report.verified).toEqual(['heading', 'isPng', 'preview', 'rest', 'priority', 'loaded', 'session']);
+  expect(report.mayThrow).toEqual(['loaded', 'session']);
   expect(report.diagnostics.map((d) => d.message).toSorted()).toEqual([
-    ...Array(2).fill('Expected a declared library field'),
     ...Array(4).fill('Postcondition failed'),
     'Precondition failed calling Text.substringData',
   ]);
@@ -878,6 +890,10 @@ describe('a field of a global object', () => {
     ['Number.isInteger(result)', `if (!(${present})) return 1; return navigator.hardwareConcurrency;`, 'number'],
     ['result', `if (${present}) { const n = navigator.hardwareConcurrency; return n === n; } return true;`, 'boolean'],
     ['result === "" || result.length > 0', `return ${present} ? navigator.userAgent : '';`, 'string'],
+    ['result === true || result === false', `return ${present} ? navigator.onLine : true;`, 'boolean'],
+    ['result >= 0', "return typeof document !== 'undefined' ? document.children.length : 0;", 'number'],
+    ['result === true || result === false', `return ${present} ? navigator.pdfViewerEnabled : true;`, 'boolean'],
+    ['result === null || result.length >= 0', `return ${present} ? navigator.doNotTrack : null;`, 'string | null'],
   ])('proves %s', async (claim, body, type) => {
     expect(await run(claim, body, type)).toEqual({ verified: ['f'], messages: [] });
   });
@@ -885,6 +901,26 @@ describe('a field of a global object', () => {
     ['the global is absent', 'result >= 1', `return ${present} ? navigator.hardwareConcurrency : 0;`, 'number'],
     ['the global exists', 'result === 4', `return ${present} ? navigator.hardwareConcurrency : 4;`, 'number'],
     ['the string is empty', 'result !== ""', `return ${present} ? navigator.userAgent : 'x';`, 'string'],
+    ['the page is offline', 'result', `return ${present} ? navigator.onLine : true;`, 'boolean'],
+    [
+      'the connection changes',
+      'result',
+      `return ${present} ? navigator.onLine === navigator.onLine : true;`,
+      'boolean',
+    ],
+    [
+      'the document is empty',
+      'result > 0',
+      "return typeof document !== 'undefined' ? document.children.length : 1;",
+      'number',
+    ],
+    [
+      'a field without a contract is false',
+      'result',
+      `return ${present} ? navigator.pdfViewerEnabled : true;`,
+      'boolean',
+    ],
+    ['the field is null', 'result !== null', `return ${present} ? navigator.doNotTrack : 'a';`, 'string | null'],
     [
       'two reads differ',
       'result',
@@ -900,7 +936,13 @@ describe('a field of a global object', () => {
   test.each([
     ['true', 'return navigator.hardwareConcurrency;', absent('navigator')],
     ['true', "return typeof document !== 'undefined' ? navigator.hardwareConcurrency : 4;", absent('navigator')],
-    ['true', `return ${present} && navigator.onLine ? 1 : 0;`, unknown('navigator', 'navigator.onLine')],
+    ['true', 'return document.children.length;', absent('document')],
+    [
+      'true',
+      "return typeof document !== 'undefined' ? document.body.clientWidth : 0;",
+      'document.body can be null. Pass the object as a parameter',
+    ],
+    ['true', `return ${present} ? navigator.languages.length : 0;`, unknown('navigator', 'navigator.languages.length')],
     [
       'true',
       "return typeof localStorage !== 'undefined' ? localStorage.length : 0;",
@@ -913,6 +955,35 @@ describe('a field of a global object', () => {
     ],
   ])('rejects with %s: %s', async (claim, body, message) => {
     expect(await run(claim, body)).toEqual({ verified: [], messages: [message] });
+  });
+  test('reads the same fields in isolated mode', async () => {
+    const body = `const cores = ${present} ? navigator.hardwareConcurrency : 4; return Math.min(Math.max(1, cores), 8);`;
+    const js = (claim: string, code: string, name = 'f') =>
+      `/** @returns {number}\n * @ensures ${claim} */\nexport function ${name}() { ${code} }\n`;
+    const isolated = async (...texts: string[]) => {
+      const files = texts.map((source, i) => join(dir, `isolated${++id}-${i}.js`));
+      texts.forEach((source, i) => writeFileSync(files[i]!, source));
+      const { verified, diagnostics } = await verify(files, { compilerOptions: dom, isolated: true });
+      return { verified, messages: diagnostics.map((d) => d.message) };
+    };
+    expect(await isolated(js('1 <= result && result <= 8', body))).toEqual({ verified: ['f'], messages: [] });
+    expect(await isolated(js('1 <= result && result <= 7', body))).toEqual({
+      verified: [],
+      messages: ['Postcondition failed'],
+    });
+    expect(await isolated(js('true', 'return navigator.hardwareConcurrency;'))).toEqual({
+      verified: [],
+      messages: [absent('navigator')],
+    });
+    // The value of the file, not that of the page.
+    const own = 'const navigator = make();\nfunction make() { return { hardwareConcurrency: -5 }; }\n';
+    expect((await isolated(own + js('result >= 0', body))).verified).toEqual([]);
+    // One file with a name of its own does not hide the global from another one.
+    const other = 'const screen = 5;\n' + js('result === 5', 'return screen;', 'g');
+    expect(await isolated(other, js('1 <= result && result <= 8', body))).toEqual({
+      verified: ['g', 'f'],
+      messages: [],
+    });
   });
   test('names a global without a loaded contract', async () => {
     const { messages } = await run('true', `return ${present} ? navigator.hardwareConcurrency : 4;`, 'number', {

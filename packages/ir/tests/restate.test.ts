@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, test } from 'vitest';
 import type { Arith, Bool, Context, Expr, FP } from 'z3-solver';
 import { operations } from '../src/binary64-range.js';
-import { getContext } from '../src/engine.js';
+import { contexts, getContext } from '../src/engine.js';
 import { nextState } from '../src/index.js';
 import * as fp from '../src/float64.js';
 import {
@@ -14,6 +14,7 @@ import {
   withoutCalls,
   withoutFloats,
 } from '../src/restate.js';
+import { approximate, fraction } from '../src/rounding-errors.js';
 import { roundingFacts, type Operation } from '../src/rounding-facts.js';
 import { safe } from '../src/terms.js';
 
@@ -84,6 +85,29 @@ test('a value that is `===` to a literal is that literal', async () => {
         await agree(rows.map((row) => [formula, row, changed, row]));
       }
     }
+}, 60_000);
+
+test('a literal divided by a value is infinite for the small values of one sign', async () => {
+  const over = (a: FP, b: FP) => a.div(ctx.FloatRM.RNE(), b);
+  // For 1, the largest such value is 2 ** -1024. Its neighbor is the first with a finite quotient.
+  const near = [2 ** -1024, 2 ** -1024 + Number.MIN_VALUE, 2 ** -1023, 2 ** -1024 - Number.MIN_VALUE];
+  const inputs = [...doubles, ...near.flatMap((n) => [n, -n])];
+  for (const k of [1, -1, 2, 0.1, Number.MIN_VALUE, Number.MAX_VALUE])
+    for (const infinity of [Infinity, -Infinity])
+      for (const formula of [
+        fp.compare('===', over(float(k), x), float(infinity))!,
+        fp.compare('===', over(float(k), x), over(float(1), float(infinity < 0 ? -0 : 0)))!,
+        fp.compare('===', over(float(1), float(0)).neg(), over(float(k), x))!,
+        over(float(k), x).eq(float(infinity)),
+      ]) {
+        const changed = restate(ctx, [formula])!.formulas[0]!;
+        expect(changed.sexpr()).not.toMatch(/fp\.div/);
+        const rows = inputs.map((a): Values => [[x, float(a)]]);
+        await agree(rows.map((row) => [formula, row, changed, row]));
+      }
+  // 0 / 0 is NaN, and an infinity divided by any number is infinite.
+  for (const k of [0, Infinity, NaN])
+    expect(restate(ctx, [over(float(k), x).eq(float(Infinity))]), String(k)).toBeUndefined();
 }, 60_000);
 
 test('another rounding mode keeps its difference', () => {
@@ -335,6 +359,71 @@ describe('the order of float64 values', () => {
     }
   }, 60_000);
 
+  test('an attempt in a context of its own makes no terms in the other one', async () => {
+    // Nothing is freed in a new context, so the next term gets the next id.
+    const own = await contexts.create();
+    const z = own.Float.const('z', own.Float.sort64());
+    const goal = z.mul(own.FloatRM.RNE(), z).ge(0).or(z.isNaN()).not();
+    const next = () => own.FreshConst(own.Int.sort()).id();
+    const [first, second] = [next(), next()];
+    const answer = await contexts.aside([goal], async (copies, other) => {
+      expect(other).not.toBe(own);
+      expect(copies.map((copy) => copy.sexpr())).toEqual([goal.sexpr()]);
+      const solver = new other.Solver();
+      solver.add(...ordered(other, copies, true)!.formulas);
+      return solver.check();
+    });
+    expect(answer).toBe('unsat');
+    expect(next() - second).toBe(second - first);
+  });
+  test('the actual results stay possible with real numbers and rounding errors', async () => {
+    let state = 11;
+    const random = (below: number) => (state = nextState(state)) % below;
+    const rm = ctx.FloatRM.RNE();
+    const real = (value: number) => ctx.Real.val(fraction(value)) as unknown as Arith;
+    // Numbers of any size, and some with the same exponent.
+    const any = () => {
+      const size = (1 + random(2 ** 30) / 2 ** 30) * 2 ** (random(3) ? random(8) - 4 : random(2098) - 1074);
+      return random(2) ? size : -size;
+    };
+    type Made = [FP, number];
+    const make = (depth: number, inputs: Made[]): Made => {
+      const kind = depth ? random(8) : 0;
+      if (kind < 2) return inputs[random(inputs.length)]!;
+      const [a, m] = make(depth - 1, inputs);
+      const [b, n] = make(depth - 1, inputs);
+      if (kind === 2) return [ctx.If(a.lt(b), a.abs(), b.neg()) as FP, m < n ? Math.abs(m) : -n];
+      if (kind === 3) return [a.add(rm, b), m + n];
+      if (kind === 4) return [a.sub(rm, b), m - n];
+      return kind < 7 ? [a.mul(rm, b), m * n] : [a.div(rm, inputs[2]![0]), m / inputs[2]![1]];
+    };
+    let stated = 0;
+    for (let round = 0; round < 300; round++) {
+      const [a, b, k] = [any(), any(), any()];
+      const [term, value] = make(3, [
+        [x, a],
+        [y, b],
+        [float(k), k],
+      ]);
+      const around = (z: FP, v: number) => [z.ge(v - Math.abs(v) * random(4)), z.le(v + Math.abs(v) * random(4))];
+      const bounds = [...around(x, a), ...around(y, b)];
+      // The value of each input is given as a real number, so the ranges do not have it.
+      const given = [x.toReal().eq(real(a)), y.toReal().eq(real(b))];
+      const claim = Number.isFinite(value) ? term.toReal().eq(real(value)) : term.isInf().or(term.isNaN());
+      const found = approximate(ctx, [...bounds, ...given, claim]);
+      if (!found) continue;
+      stated++;
+      const solver = new ctx.Solver();
+      try {
+        solver.add(...found);
+        expect(await solver.check(), `${term.sexpr()} for ${[a, b, k].join()}`).toBe('sat');
+      } finally {
+        solver.release();
+      }
+    }
+    expect(stated).toBeGreaterThan(100);
+  }, 60_000);
+
   test('abstract arithmetic keeps what does not depend on a quantifier, and leaves out what it cannot say', async () => {
     const rm = ctx.FloatRM.RNE();
     const xs = ctx.Array.const('xs', ctx.Int.sort(), ctx.Float.sort64());
@@ -353,6 +442,36 @@ describe('the order of float64 values', () => {
       solver.release();
     }
   });
+  test('abstract arithmetic keeps the elements of a changed array', async () => {
+    const rm = ctx.FloatRM.RNE();
+    const xs = ctx.Array.const('xs', ctx.Int.sort(), ctx.Float.sort64());
+    const changed = (value: FP) => ctx.If(c, xs.store(i, value), xs) as typeof xs;
+    const at = (array: typeof xs, index: Arith) => array.select(index) as FP;
+    const sum = x.add(rm, y);
+    const [first, last] = [at(changed(sum), j), at(changed(x), i)];
+    const answers: [Bool[], string][] = [
+      [[i.gt(j), first.eq(at(xs, j)).not()], 'unsat'],
+      [[first.eq(at(xs, j)).not()], 'sat'],
+      [[c, last.eq(x).not()], 'unsat'],
+      [[last.eq(x).not()], 'sat'],
+      // The actual result is one that the abstract form allows.
+      ...pairsOf(x.eq(y)).map(([a, b]): [Bool[], string] => [
+        [c, i.eq(j), x.eq(float(a)), y.eq(float(b)), first.eq(float(a + b))],
+        'sat',
+      ]),
+    ];
+    for (const [formulas, answer] of answers) {
+      const solver = new ctx.Solver();
+      try {
+        solver.add(...ordered(ctx, formulas, true)!.formulas);
+        expect(await solver.check(), formulas.map((each) => each.sexpr()).join()).toBe(answer);
+      } finally {
+        solver.release();
+      }
+    }
+    // Without `abstract`, a changed array has no such form.
+    expect(ordered(ctx, [last.eq(x).not()])).toBeUndefined();
+  }, 60_000);
   test('is not enough for a calculation, a function, another format or a bound float64', () => {
     const single = ctx.Float.const('single', ctx.Float.sort32());
     const sort = ctx.Float.sort64();
@@ -468,6 +587,10 @@ test('simple values cover floats, their arrays and text', () => {
     `x = ${one}`,
     `xs = ((as const (Array Int (_ FloatingPoint 11 53))) ${one})`,
   ]);
+  // A discriminant can select a nonempty tag while all numeric fields are one.
+  const tagged = simpleValues(ctx, [s.eq(ctx.String.val('rect')), x.gt(0)]);
+  tagged.next();
+  expect(tagged.next().value?.map(([t, v]: [Expr, Expr]) => [t.sexpr(), v.sexpr()])).toEqual([['x', one]]);
   expect(first(s.length().gt(0))).toEqual(['s = ""']);
   expect(first(i.lt(1))).toBeUndefined();
   // An integer counts if it becomes a float64, and then it only gets integers.

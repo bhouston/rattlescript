@@ -46,11 +46,11 @@ VerifyScript expands the body of `subtract`, even though it has no contract, and
 
 For a [trusted method](../contracts.md#trust-a-function-of-your-own), the caller uses the declared postconditions and field permissions. A trusted method without `@writes` promises to change nothing visible to the caller.
 
-A parameter can be the receiver, and two fields can hold the same object. VerifyScript checks these cases too and reports one as `alias.this.p` in a counterexample, as in the [swap example](../classes.md#check-class-methods-in-isolation). To replay such a failure, run `vsc check --isolated --gen-tests swap.test.mjs Point.js` on a named exported class.
+A parameter can be the receiver, and two fields can hold the same object. VerifyScript checks these cases too and reports one as `alias.this.p` in a counterexample, as in the [swap example](../classes.md#check-class-methods-in-isolation). To run such a failure in Node, use [`vsc replay --isolated Point.js`](../cli-guide.md#replay-a-counterexample) on a named exported class. `vsc check --isolated --gen-tests swap.test.mjs Point.js` writes a test for it.
 
 **Limits.**
 
-- Classes are found in the file, in imports from relative `.js` files, also with `@import`, and through re-exports such as `export * from './point.js'`, unless a file exports something else under that name or takes `export *` from a package. An import can leave out the extension if [no tool could load another file](../tsconfig.md#relative-imports). A JSDoc type can also name a class in a sibling module of that name.
+- Classes are found in the file, in imports from relative `.js` files, also with `@import`, and through re-exports such as `export * from './point.js'`, unless a file exports something else under that name or takes `export *` from a package. An import can leave out the extension if [no tool could load another file](../tsconfig.md#relative-imports). A JSDoc type can also name a class in a sibling module of exactly that name, so `Zone` is found in `Zone.js` but not in `zone.js`.
 - An object member such as `this.start` needs `@type {Point}` on the class field or its constructor assignment.
 - Each input file must have a contract. Module initialization and unrelated code are skipped.
 - Recursion, arbitrary control flow inside expanded methods and calls to user methods in contracts are unsupported.
@@ -106,14 +106,16 @@ export class Counter {
 
 In TypeScript, the function is checked on its own, as for a call from another function. The method proves its `@requires` and learns only its `@ensures`. If the function is not verified, neither is the method. In a JavaScript class, each call checks the body of the function with these arguments, so the function needs no `@ensures` of its own and can change an object that it gets, as in `reset(this);`.
 
+In TypeScript, an argument is a number, bigint, string, boolean, `null`, `undefined`, or the name of an array of such values. The array is a parameter of the method or a `const` in it, as in `this.total = count(xs)`. An array in a field, a new array such as `[1, 2]` and an object cannot be arguments. Neither can an array for a function that writes to it.
+
 A method can also read module constants, [lookup tables](../supported/arrays.md#lookup-tables), and an array of numbers, strings, booleans or bigints that it takes as `readonly number[]` or another of the [array types](../vts/collections.md#check-array-callbacks) for functions.
 
 **Limits.**
 
 - In a TypeScript class, the parameters and the result of the function are numbers, bigints, strings, booleans, `null`, `undefined`, `unknown` or a type parameter. An object or an array cannot be an argument. Pass a value for a parameter with a default.
 - In a JavaScript class, recursion is unsupported.
-- An `async` function is unsupported here, and so is a call through `import * as name`.
-- A module constant is initialized with numeric literals, `Math.PI` and arithmetic, or with a `bigint` literal. An isolated function that reads one has a single return.
+- An `async` function is unsupported here, and so is a call through `import * as name` without `--isolated`.
+- A module constant is initialized with numeric literals, `Math.PI`, arithmetic and calls such as `Math.sqrt(2)`, or with a `bigint` literal. A call whose result ECMAScript does not fix, such as `Math.exp(1)`, is rejected.
 - A result that is an array needs a readonly type. An alias such as `type Row = readonly number[]` works. In JavaScript, declare it with `@typedef` in the file of the class.
 
 ### Read and write fixed cells of an array field

@@ -255,11 +255,18 @@ test.each([
   expect(report.messages.join('\n')).toContain(`${text} is unsupported. A power works only`);
 });
 
-test.each(['x ** 3', '2 ** -1', 'Number(2n ** 3n)', 'imported ** x'])('%s is rejected in a function', async (text) => {
+test.each(['x ** 3', 'Number(2n ** 3n)', 'imported ** x'])('%s is rejected in a function', async (text) => {
   const main = `import { imported } from './b.js';\nexport function f(x: number): number { return ${text}; }`;
   const report = await check({ 'a.ts': main, 'b.ts': 'export const imported = 3;' });
   expect(report.verified).toEqual([]);
   expect(report.messages.join('\n')).toContain('A power works only on integer constants');
+});
+
+test('a negative power of 2 is exact in a function', async () => {
+  const main = (value: number) =>
+    `/** @ensures result === ${value} */\nexport function f(): number { return 2 ** -1; }`;
+  expect(await check({ 'a.ts': main(0.5) })).toMatchObject({ verified: ['f'], messages: [] });
+  expect(await check({ 'a.ts': main(0.25) })).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
 });
 
 test('a parameter hides a constant in a power, and Math can be another name', async () => {

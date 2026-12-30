@@ -14,7 +14,15 @@ import {
 } from '@verifyscript/ir';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
-import { aliasing, arrayValue, mutableLocal, noteArrays } from './lower-arrays.js';
+import {
+  aliasing,
+  arrayValue,
+  countElements,
+  makesNewArray,
+  mutableLocal,
+  noteArrays,
+  noteElements,
+} from './lower-arrays.js';
 import {
   checkLocal,
   fulfilled,
@@ -165,6 +173,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       const path = object ?? (field && presence(lowering, d.initializer) && field.join('.'));
       if (path) {
         lowering.introduce(d.name, scope, false, path);
+        if (path.includes('.')) lowering.pageNames.set(d.name, path);
         // The path itself can be null, but not the objects before it.
         const guard = guardOf(lowering, path.slice(0, path.lastIndexOf('.')));
         const checked = guard.length && input(lowering, location(d), guard.at(-1)!, guard);
@@ -206,7 +215,9 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       ts.isArrayLiteralExpression(unwrap(d.initializer)) &&
       symbol &&
       lowering.assigned(symbol).length > 0;
-    const target = wide || replaceable ? plain : arraySort(note, checker, policy);
+    const target =
+      (wide || replaceable ? plain : arraySort(note, checker, policy)) ??
+      (lowering.numbers.floats.has(d) ? 'float64[]' : undefined);
     const before: Stmt[] = [];
     const array =
       !ghost && arrayValue(lowering, d.initializer, scope, executable, target, false, chained(lowering, scope, before));
@@ -214,9 +225,24 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       scalarOnly(false);
       if (!replaceable) checkArrayBinding(d);
       else lowering.newArrays.add(name);
+      const { expr } = array;
+      const counts =
+        expr.kind === 'elements' || ('name' in expr && [...lowering.numbers.names.values()].includes(expr.name));
+      if (!note && counts) countElements(lowering, d, name, array.sort);
       if (lowering.nullable) refuseAny(d, checker, array.sort);
       scope.set(name, array.sort);
-      return [...before, { loc: location(d), kind: replaceable ? 'let' : 'const', name, expr: array.expr } as Stmt];
+      const changes = !!symbol && lowering.sorted.has(symbol);
+      if (changes) {
+        if (replaceable)
+          fail(d, 'sort changes this array, so the local cannot also be assigned another one. Use a const');
+        if (!makesNewArray(lowering, array.expr))
+          fail(d, 'sort changes this array, which other code may hold. Start with a copy, as in const ys = xs.slice()');
+        lowering.mutable.add(name);
+      }
+      return [
+        ...before,
+        { loc: location(d), kind: changes || replaceable ? 'let' : 'const', name, expr: array.expr } as Stmt,
+      ];
     }
     const initial = lowering.expression(d.initializer, scope, ghost ? contract : executable, {
       bind: !ghost && !d.type && flags === ts.NodeFlags.Const ? name : undefined,
@@ -436,20 +462,20 @@ export function assign(
   if (stored) return stored;
   if (ofRecord(lowering, left)) changedRecord(left, checker);
   const compound = compoundOperator(assignment ? assignment.operatorToken.kind : step!.operator);
-  const set = setField(lowering, left, scope, (sort, read) => {
-    if (saved) return convert(saved, sort, left);
-    if (assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken)
-      return lowering.expected(assignment.right, scope, executable, sort);
-    if (!assignment || !compound) return fail(update, `Write ${left.getText()} = ... with the new value`);
+  const plain = assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken ? assignment.right : undefined;
+  const newValue = (sort: Sort | undefined, read: () => Typed) => {
+    if (saved) return sort ? convert(saved, sort, left) : saved.expr;
+    if (plain)
+      return sort
+        ? lowering.expected(plain, scope, executable, sort)
+        : lowering.expression(plain, scope, executable).expr;
+    if (!assignment || !compound || !sort) return fail(update, `Write ${left.getText()} = ... with the new value`);
     const { right } = assignment;
     const value = lowering.expression(right, scope, executable);
-    return convert(
-      scalarBinary(update!, loc, compound, left, read(), right, value, float64, mixed, fail),
-      sort,
-      update,
-    );
-  });
-  if (set) return [set];
+    return convert(scalarBinary(update, loc, compound, left, read(), right, value, float64, mixed, fail), sort, update);
+  };
+  const set = setField(lowering, left, newValue, scope, saved ? undefined : plain);
+  if (set) return set;
   if (ts.isElementAccessExpression(left)) {
     const receiver = left.expression;
     const name = ts.isIdentifier(receiver) ? lowering.irName(receiver) : '';
@@ -459,6 +485,7 @@ export function assign(
     const sort = scope.get(name) as ArraySort;
     const index = lowering.expected(left.argumentExpression, scope, executable, 'number');
     const value = lowering.expected(assignment.right, scope, executable, elementSort(sort));
+    noteElements(lowering, name, [value]);
     return [
       {
         loc,
@@ -505,6 +532,7 @@ export function assign(
     ts.isArrayLiteralExpression(unwrap(assignment.right))
   ) {
     const value = arrayValue(lowering, assignment.right, scope, executable, sort)!;
+    if (value.expr.kind === 'elements') noteElements(lowering, name, value.expr.values);
     return [{ kind: 'assign', name, expr: value.expr, loc }];
   }
   if (sort === 'object') fail(left, 'Expected a let local');

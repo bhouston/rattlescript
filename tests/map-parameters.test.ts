@@ -171,14 +171,14 @@ test.each([
   [map, 'const m = map; return m.size;', 'It cannot be changed or aliased'],
   [map, 'map.forEach((v) => v); return 0;', 'supports only size, has, get'],
   [map, 'for (const e of map) if (e[1] === 1) return 1; return 0;', '[key, value]'],
-  [map, 'return [...map].filter(([, v]) => v > 5).map(([, v]) => v).length;', 'filter is unsupported'],
+  [map, 'return [...map].filter(([, v]) => v > 5).map(([, v]) => v).length;', 'An entry of a Map has no name'],
   [
     map,
     'const a = [...map].slice(); const b = [...map].slice(); return Number(a[0] === b[0]);',
-    'slice is unsupported',
+    'An entry of a Map has no name',
   ],
   ['map: ReadonlyMap<{ a: number }, string>', 'return 0;', 'Object keys are unsupported'],
-  ['map: ReadonlyMap<string, { a: number }>', 'return 0;', 'must be bigint, number, boolean or string'],
+  ['map: ReadonlyMap<string, number[]>', 'return 0;', 'must be bigint, number, boolean or string'],
   ['map?: ReadonlyMap<string, number>', "return map?.get('a')!;", 'Expected map.get(key)'],
 ])('refuses %s with %s', async (parameter, body, message) => {
   const report = await check(`/** @ensures result >= 0 */\nexport function f(${parameter}): number { ${body} }`);
@@ -401,4 +401,45 @@ export function missing(m: ReadonlyMap<string, bigint>, k: string): bigint {
   expect(goals.size).toBe(1);
   expect(report.diagnostics.map((d) => d.message)).toEqual(['Map key may be missing']);
   expect(report.verified).toEqual(['key', 'present', 'absent', 'local']);
+});
+
+test.each<[string, string, string]>([
+  ['type Counts = ReadonlyMap<string, number>;', 'Counts', 'counts.get(name) ?? 0'],
+  ['type Own = (ReadonlyMap<string, number>);\ntype Counts = Own;', 'Counts', 'counts.get(name) ?? 0'],
+  ['type Counts = Map<string, number>;', 'Counts', 'counts.get(name) ?? 0'],
+  ['type Counts = ReadonlyMap<string, number>;', '{ readonly by: Counts }', 'counts.by.get(name) ?? 0'],
+  ['type Counts = ReadonlyMap<string, number>;', 'Counts | undefined', 'counts?.get(name) ?? 0'],
+  ['type Names = ReadonlySet<string>;', 'Names', 'counts.has(name) ? 1 : 0'],
+])('an alias names a Map or a Set: %s %s', async (alias, type, value) => {
+  const has = type.startsWith('{')
+    ? 'counts.by.has(name)'
+    : type.includes('|')
+      ? '(counts !== undefined && counts.has(name))'
+      : 'counts.has(name)';
+  const source = (claim: string) =>
+    `${alias}\n/** @ensures ${claim} */\nexport function countOf(counts: ${type}, name: string): number { return ${value}; }`;
+  const good = await check(source(`${has} || result === 0`));
+  expect(good.diagnostics).toEqual([]);
+  expect(good.verified).toEqual(['countOf']);
+  const wrong = await check(source(`!${has} || result === 0`));
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+});
+
+test('an alias of a Map hides neither a change nor the range of the values', async () => {
+  const report = await check(`import type { int, uint8 } from '@verifyscript/core';
+type Counts = Map<string, number>;
+type Bytes = ReadonlyMap<string, uint8>;
+/** @trusted
+ * @ensures true */
+export function fill(counts: Counts): void { counts.set('a', 1); }
+/** @ensures result <= 255 */
+export function byte(bytes: Bytes, name: string): number { return bytes.get(name) ?? 0; }
+/** @ensures true */
+export function wide(counts: ReadonlyMap<string, int>): number { return byte(counts, 'a'); }`);
+  expect(report.verified).toEqual(['byte']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    expect.stringContaining('it can change the Map counts'),
+    expect.stringContaining('Precondition failed calling byte'),
+  ]);
 });

@@ -230,7 +230,34 @@ export class Loader {
 }
 ```
 
-This holds for a TypeScript class without a base class, type parameters, decorators and tags on the class such as `@invariant`. VerifyScript follows the names of the members. The class is rejected if code that uses the hidden error, or a checked method, can reach members without their names, as in `this[key]`, `Object.assign(this, options)` and `register(this)`. It is also rejected if the comment is in the class itself.
+This holds for a TypeScript class without a base class, type parameters, decorators and tags on the class such as `@invariant`. VerifyScript follows the names of the members and the objects that code can reach. It rejects the whole class in these cases:
+
+- Code that uses the hidden error stores something outside its own variables, or passes an argument to a call, and can reach an object of the class. It can reach one if it names the class, or a function, type or constant that leads to the class. It can also reach one if both use the same variable or static field. The code can be in a method of the class, in another class or in a function.
+- That code, or a checked method, can reach members without their names, as in `this[key]`, `Object.assign(this, options)` and `register(this)`.
+- The comment is in the class itself.
+
+A store in a field of `this` with a number, a string or a boolean, as in `start`, does not reject the class. An argument of `console`, `Math`, `Number`, `String` or `Boolean` does not either. A function that takes a `Loader` and stores the result of `build` in its `name` does.
+
+If the error itself is in a store such as `loader.name = 1;`, VerifyScript rejects the proofs that read `name`. It rejects the whole class only if code can copy the value of `name` to another place.
+
+A class also keeps its proofs if its checked members use only scalar parameters and private fields that no other code can give a value, such as `private n = 0` that the class only counts with `this.n++`, or the size of a `private cache = new Map<K, V>()`. A field with `#` counts as private. VerifyScript rejects such a class if other code can still get to the fields or the methods:
+
+- It casts an object of the class to `any` or `unknown`, or passes it to a function of `Object`, such as `Object.create`.
+- It uses a checked method without a call, as in `const { stop } = loader` or `loader.stop.call(other)`.
+- It stores a value under the name of the field in an object whose type is not a class, such as `{ n: number }`.
+
+To keep the proofs of a class, give `build` a correct result type, for example with a check of the value, and remove the comment.
+
+`vsc check` without file names checks only the functions with a contract, so it can accept a visible type error in other code. Such an error counts like a hidden one. In both cases, some errors do not reject the classes that the code can reach:
+
+- Errors that give no value a wrong type: a read through `null` or `undefined` (TS2531 to TS2533 and TS18047 to TS18049), an implicit `any` (TS7xxx) and a field without a value (TS2564).
+- In a project that turns `strictNullChecks` off, errors that TypeScript reports only with `strictNullChecks`. VerifyScript still rejects a class if it finds a store of `null` in one of its fields.
+
+[A check of a project](#which-files-are-checked) follows hidden errors through all of its files, also those without a contract. These ways to a field are not found, so a contract of the class can be reported as verified although it is false:
+
+- One function puts the value in an object that a constant holds, such as a `Map`, and another function reads it from there and stores it in the class.
+- A function gets the object as `unknown`, casts it to a record and stores the value in a private field under a calculated name.
+- With `--isolated`, code outside the class calls a method that stores the value, as in `loader.setName(build())`.
 
 **What else a comment stops**
 
@@ -314,7 +341,7 @@ All other options have no effect:
 
 **Details**
 
-- **`strictNullChecks`.** In a project without it, `tsc` accepts `null` for a parameter `x: number`, and no proof covers such a call. The report ends with a warning if the project sets `strictNullChecks` or `strict` to `false`. Turn the option on, or use [`--checked-exports`](jsdoc.md#check-calls-at-run-time), which tests the arguments.
+- **`strictNullChecks`.** In a project without it, `tsc` accepts `null` for a parameter or a field `x: number`, and no proof covers such a call or store. The report ends with a warning if the project sets `strictNullChecks` or `strict` to `false`. Turn the option on, or use [`--checked-exports`](jsdoc.md#check-calls-at-run-time), which tests the arguments.
 - **`noUncheckedIndexedAccess`.** With it, the type that TypeScript infers from a read such as `list[0]` includes `undefined`. VerifyScript rejects a function that uses such an inferred type without the option on, as in `x: typeof first` after `const first = list[0]`, or a class with the field `first = list[0]`. Declare the type there. A difference in the order of literal union members alone, such as `"lx" | "fc"` versus `"fc" | "lx"`, is not an error. In code and contracts, `list[0]` has the type of an element, and VerifyScript proves that the element exists.
 - **`target`.** As in `tsc`, `bigint` literals such as `1n` in code or contracts need ES2020 or later.
 - **`--isolated` and class checks** look at one function or method at a time. They use the contracts that `lib` and `types` select, with ES2022 types, `exactOptionalPropertyTypes` and no other project option. With `--isolated`, import a class of the checked files by its relative path. A name from `paths` counts as a package there, and so does a package that is not installed, so an override in a subclass that uses such a name is not found.

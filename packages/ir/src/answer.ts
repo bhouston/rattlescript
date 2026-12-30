@@ -11,6 +11,7 @@ import {
   type FP,
   type IntNum,
   type Model,
+  type Seq,
   type Solver,
 } from 'z3-solver';
 import type { ArrayValue } from './arrays.js';
@@ -47,6 +48,7 @@ import type {
   Stmt,
   When,
 } from './ir.js';
+import { hasKnownLength, satisfies, writtenOut, type Shape } from './known-lengths.js';
 import { forms, valuesOf, type Limit } from './loop-limits.js';
 import { support, type Assumption, type Support } from './premises.js';
 import { suggestWhole } from './number-types.js';
@@ -54,16 +56,18 @@ import {
   onlyFloats,
   ordered,
   restate,
+  rootInCall,
   simpleValues,
   useFloats,
   valueAt,
   withoutCalls,
   withoutFloats,
 } from './restate.js';
+import { approximate } from './rounding-errors.js';
 import { simplestModel, type Special } from './simplest-model.js';
 import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTimeoutMs } from './solver-limits.js';
 import { resourceDelta } from './verified-resources.js';
-import { quote, showString } from './strings.js';
+import { constant as textOf, quote, showString } from './strings.js';
 import { listed } from './numeric-refinement.js';
 import {
   bool,
@@ -75,6 +79,7 @@ import {
   type ObjectTerm,
   type Term,
   type UnknownTerm,
+  stringLiteral,
 } from './terms.js';
 import { queryDuration, sampleClock } from './verified-clock.js';
 import type { ClauseGoal, EngineSettings, QueryTiming } from './settings.js';
@@ -197,6 +202,34 @@ function unknownFloats(...rest: Z3Expr[]): FP[] {
   return found;
 }
 
+/** A call of a built-in with an unknown result, and what this engine gives for a value of the input. */
+export interface HostCall {
+  input: Seq | FP;
+  result: Seq | FP;
+  value: (input: string | number) => string | number | undefined;
+  /** An input that has this result. */
+  inverse?: (result: number) => string;
+}
+
+/** The right results of the calls that a model has wrong. Each holds only for the input that the model has. */
+function hostFacts(ctx: Context, calls: HostCall[], model: Model): { is: Bool; right: Bool; other?: Bool }[] {
+  const read = (z: Seq | FP) => (ctx.isFP(z) ? fp.modelFloat(ctx, model, z) : textOf(model.eval(z, true) as Seq));
+  const is = (z: Seq | FP, value: string | number): Bool =>
+    ctx.isFP(z)
+      ? (z.eq(ctx.Float.val(value as number, ctx.Float.sort64())) as Bool)
+      : z.eq(stringLiteral(ctx, value as string));
+  return calls.flatMap(({ input, result, value, inverse }) => {
+    const given = read(input);
+    const right = given === undefined ? undefined : value(given);
+    const found = read(result);
+    if (given === undefined || right === undefined || Object.is(found, right)) return [];
+    const text = typeof found === 'number' ? inverse?.(found) : undefined;
+    const other =
+      text !== undefined && Object.is(value(text), found) ? is(input, text).and(is(result, found!)) : undefined;
+    return [{ is: is(input, given), right: is(result, right), other }];
+  });
+}
+
 /** The calls of abstract functions such as Math.tan that give a float64. */
 function applications(formula: Z3Expr): Z3Expr[] {
   const found: Z3Expr[] = [];
@@ -304,8 +337,10 @@ export interface Problem {
   /** Accumulator symbols of reduce calls without an invariant. */
   folds: Map<string, { name: string; known?: Bool }>;
   /** Terms that are hard for the solver and that few proofs need, each with a free constant to replace it. */
-  relaxed: ([Bool, Bool] | [FP, FP] | [Arith, Arith])[];
+  relaxed: ([Bool, Bool] | [FP, FP] | [Arith, Arith] | [Seq, Seq])[];
   relaxFacts: Bool[];
+  /** Where the facts about some value admit states that no execution reaches, so that a model shows no failure. */
+  vague: Bool[];
   /** Quotients of integers, each with its exact value where that needs no rounding and a free constant elsewhere. */
   ratios: [FP, FP][];
   /** What the bits of a float64 say where its integer is not known, each with a free constant to replace it. */
@@ -329,6 +364,8 @@ export interface Problem {
   touched: Set<string>;
   /** Some binary64 value was tested to be a safe integer. */
   hasGuardedIntegers: boolean;
+  /** The calls of built-ins with an unknown result, and what this engine gives for an input. */
+  hosted: HostCall[];
   /** Some symbol is not an input, so a model can describe an unreachable state. */
   hasFreshSymbols: boolean;
   /** Calls that can enter a catch or finally block for lack of stack. */
@@ -364,6 +401,9 @@ function withHeap(problem: Problem, { inputs, objects }: Heap): Problem {
   };
 }
 
+/** Run an attempt on copies of the facts in a new context. */
+export type Aside = <T>(facts: Bool[], attempt: (copies: Bool[], ctx: Context) => Promise<T>) => Promise<T>;
+
 /** Sends the queries of one function to Z3 and turns the first failure into a diagnostic. */
 export class Answering {
   /** The goal being checked, for the report when the solver fails. */
@@ -375,6 +415,7 @@ export class Answering {
     private ctx: Context,
     private problem: Problem,
     private options: Partial<EngineSettings>,
+    private aside: Aside,
     private houdini = false,
   ) {
     if (problem.heap) this.problem = withHeap(problem, problem.heap);
@@ -472,6 +513,7 @@ export class Answering {
     const solver = new this.ctx.Solver();
     let retry: typeof solver | undefined;
     let witness: Model | undefined;
+    const shapes = new Map<number, Shape>();
     try {
       const { queryResourceLimit: budget = resourceLimits.query, queryTimeoutMs: timeoutMs = defaultTimeoutMs } =
         this.options;
@@ -591,8 +633,8 @@ export class Answering {
         };
         // A weaker formula can add models. Never retain its solver or use its model as a witness.
         const weaker = async (rest: Bool[] | undefined, strategy: 'boolean' | 'restated'): Promise<Answer> => {
-          if (!rest) return 'unknown';
-          const other = new this.ctx.Solver();
+          if (!rest?.length) return 'unknown';
+          const other = new rest[0]!.ctx.Solver();
           try {
             const most = Math.min(budget, resourceLimits.fresh);
             limitSolver(other, most, timeoutMs);
@@ -801,6 +843,8 @@ export class Answering {
             for (const chosen of simpleValues(ctx, facts)) {
               if (left <= 0) break;
               const given = ctx.substitute(whole, ...chosen) as Bool;
+              // Z3 sees at once that a precondition excludes these values, and the walk over all terms is slow.
+              if (ctx.isFalse(await ctx.simplify(given))) continue;
               const known = restate(ctx, [given]) ?? { formulas: [given], safe: [] };
               const formula = (await ctx.simplify(ctx.And(...known.formulas, ...known.safe))) as Bool;
               if (ctx.isFalse(formula)) continue;
@@ -971,13 +1015,44 @@ export class Answering {
         let status: Answer = first === 'sat' || short === 'sat' ? 'sat' : 'unknown';
         let translated = false;
         const facts = [...earlier, q.formula, ...(problem.sets ? [problem.sets] : [])];
-        if (
-          status === 'unknown' &&
-          allowed > resourceLimits.quick &&
-          !tape &&
-          !requireCertificates &&
-          useFloats(facts)
-        ) {
+        // Sums and remainders of the elements of an array of a known length can take all the steps, and few with the rules
+        // for these elements written out.
+        const elements = (): Promise<Answer> =>
+          this.aside(facts, async (copies, ctx) => {
+            const written = writtenOut(ctx, copies);
+            if (!written) return 'unknown';
+            const originalLimit = limit;
+            const other = new ctx.Solver();
+            try {
+              const steps = Math.min(allowed, q.expectSat ? resourceLimits.sample : resourceLimits.fresh);
+              limitSolver(other, steps, timeoutMs);
+              other.add(...written.formulas);
+              const outcome = await attempt('restated', steps, () => other.check(), other);
+              if (outcome !== 'sat') return outcome;
+              const model = q.expectSat && modelOf(other);
+              return model && (await satisfies(ctx, copies, written, model)) ? outcome : 'unknown';
+            } finally {
+              other.release();
+              limit = originalLimit;
+            }
+          });
+        let confirmed = false;
+        const easier = allowed > resourceLimits.quick && !tape && !requireCertificates && useFloats(facts);
+        const rounded = async (): Promise<Answer> =>
+          q.expectSat
+            ? 'unknown'
+            : this.aside(facts, async (copies, ctx) => {
+                const order = await weaker(ordered(ctx, copies, true)?.formulas, 'restated');
+                return order === 'unknown' ? weaker(approximate(ctx, copies), 'restated') : order;
+              });
+        // The circuit of a square root in a call can use all the memory, even in the first steps. So the easier forms come first.
+        const early = easier && rootInCall(facts);
+        if (status === 'unknown' && early) status = await rounded();
+        if (status === 'unknown' && early) {
+          status = await restated(facts);
+          if (status === 'sat') first = 'sat';
+        }
+        if (status === 'unknown' && easier) {
           // What Z3 tries here must not lead a longer search astray, so this is not the solver of that search.
           const quick = new this.ctx.Solver();
           const originalLimit = limit;
@@ -990,10 +1065,11 @@ export class Answering {
           if (status === 'sat') retry = quick;
           else quick.release();
           if (status === 'unknown') {
-            status = await restated(facts);
-            // A square root circuit can exhaust the solver before a later retry, and most proofs about rounding end here.
-            if (status === 'unknown' && !q.expectSat)
-              status = await weaker(ordered(this.ctx, facts, true)?.formulas, 'restated');
+            if (!early) {
+              status = await restated(facts);
+              // Most proofs about rounding end here.
+              if (status === 'unknown') status = await rounded();
+            }
             // The model satisfies the rules for sets too.
             if (status === 'sat') first = 'sat';
             // After push() Z3 solves incrementally, which is far slower for bits alone than one translation of the query.
@@ -1014,6 +1090,13 @@ export class Answering {
           }
         }
         if (status === 'unknown') status = await attempt('solver', allowed, () => solver.check());
+        // What the main solver learns from one goal helps it with the next. So it tries each goal first.
+        const writable = !guessed && !q.library && !q.optional && !tape && !requireCertificates;
+        if (status === 'unknown' && writable && hasKnownLength(facts, shapes)) {
+          status = await elements();
+          confirmed = status === 'sat';
+          if (confirmed) first = 'sat';
+        }
         // Most goals need nothing of this, and the solver takes two or three times as many steps with it.
         if (status !== 'unsat' && first !== 'sat' && problem.sets && !guessed && !requireCertificates) {
           solver.add(problem.sets);
@@ -1042,7 +1125,7 @@ export class Answering {
           skipped = (await attempt('solver', budget, () => solver.check())) === 'unsat';
         }
         if (skipped) status = 'sat';
-        else if (status === 'sat' && q.expectSat) {
+        else if (status === 'sat' && q.expectSat && !confirmed) {
           witness?.release();
           witness = modelOf(retry ?? solver);
           // The answer alone rules out a contradiction in a library contract.
@@ -1148,20 +1231,70 @@ export class Answering {
           const empty = args.flatMap((arg) => stringIn(arg)?.z.eq(this.ctx.String.val('')) ?? []);
           if (status === 'unknown' && empty.length && (await search([...all, ...empty], fresh)) === 'sat')
             status = 'sat';
+          // The same goes for elements that are not all equal: 1, 2 and 1 again.
+          const elements = problem.free.flatMap(([i, sort]): [Z3Expr, Z3Expr][] => {
+            if (elementSort(sort) !== 'float64' || !problem.arrays.has(fn.params[Number(i)]?.name ?? '')) return [];
+            const double = this.ctx.Float.sort64();
+            const [position, one, two] = [
+              this.ctx.Int.sort(),
+              this.ctx.Float.val(1, double),
+              this.ctx.Float.val(2, double),
+            ];
+            return [
+              [this.ctx.Array.const('cells' + i, position, double), this.ctx.Array.K(position, one).store(1, two)],
+            ];
+          });
+          if (status === 'unknown' && elements.length)
+            if ((await search([...withValues(elements), ...few], fresh)) === 'sat') status = 'sat';
         }
         const sampled = status === 'unknown' && (await sample(true));
         if (sampled) status = 'sat';
-        const found = status === 'sat' && !q.expectSat ? modelOf(retry ?? solver) : undefined;
+        let found = status === 'sat' && !q.expectSat ? modelOf(retry ?? solver) : undefined;
+        const vague = problem.vague.length ? this.ctx.Or(...problem.vague) : undefined;
+        const impossible = !!found && !!vague && !this.ctx.isFalse(found.eval(vague, true));
+        if (impossible) {
+          found!.release();
+          retry?.release();
+          retry = undefined;
+          // Another model can still show a failure that happens. Short arrays are easier to find.
+          const real = [...solver.assertions(), vague!.not()];
+          const steps = Math.min(budget, resourceLimits.restricted);
+          status = few.length ? await search([...real, ...few], steps) : 'unknown';
+          if (status !== 'sat') status = await search(real, steps);
+          if (status === 'unsat') status = 'unknown';
+          found = status === 'sat' ? modelOf(retry ?? solver) : undefined;
+        }
+        // The model can give a built-in a result that this engine does not. Ask for another one, with the right results.
+        const known: Bool[] = [];
+        for (let round = 0; found; round++) {
+          const right = hostFacts(this.ctx, problem.hosted, found);
+          if (!right.length) break;
+          found.release();
+          found = undefined;
+          retry?.release();
+          retry = undefined;
+          known.push(...right.map((call) => call.is.implies(call.right)));
+          const real = [...solver.assertions(), ...known, ...(vague ? [vague.not()] : [])];
+          // The same inputs often show a failure with the right results too, and so do inputs that have the same results.
+          // The solver finds that in few steps.
+          const same = right.flatMap((call) => [call.is, call.right]);
+          const other = right.map((call) => call.other ?? call.is.and(call.right));
+          const steps = Math.min(budget, resourceLimits.fresh);
+          for (const facts of round < 8 ? [same, other, []] : [])
+            if (!found && (await search([...facts, ...real], steps)) === 'sat') found = modelOf(retry!);
+        }
         if (status === 'unknown' || (status === 'sat' && !q.expectSat && !found)) {
           // A rerun does not help code that needs an integer.
           const advice =
             q.kind === 'needed-integer'
               ? ''
-              : limit === 'resources'
-                ? '. The solver reached its resource limit, so the same run gives the same answer. Tighter bounds may help'
-                : limit === 'time'
-                  ? '. The solver used its processor time before its resource limit. Tighter bounds may help'
-                  : '. The solver gave up. Tighter bounds may help';
+              : impossible
+                ? '. The solver only found a state that may be impossible, because it knows little about rows with this stride. If the stride is a whole number, declare it as int'
+                : limit === 'resources'
+                  ? '. The solver reached its resource limit, so the same run gives the same answer. Tighter bounds may help'
+                  : limit === 'time'
+                    ? '. The solver used its processor time before its resource limit. Tighter bounds may help'
+                    : '. The solver gave up. Tighter bounds may help';
           const hint = q.hint ?? (limit === 'resources' ? suggestWhole(fn) : undefined);
           return { ...failure(q, inconclusive(q) + advice), ...(hint && { hint }) };
         }
@@ -1393,6 +1526,8 @@ export class Answering {
               .slice(0, problem.queries.indexOf(q))
               .flatMap((earlier) => ('assume' in earlier ? [earlier.assume] : []));
             if (problem.sets) facts.push(problem.sets);
+            if (vague) facts.push(vague.not());
+            facts.push(...known);
             const violation = this.ctx.And(q.formula, ...facts);
             const simplified = (await this.ctx.simplify(violation)) as Bool;
             // Extra facts only choose which violation to show.
@@ -1422,7 +1557,8 @@ export class Answering {
                   left -= resourceDelta(before, resourceCount(simpler));
                   const candidate = outcome === 'sat' ? modelOf(simpler) : undefined;
                   // An array too long to print would make a concrete violation abstract.
-                  if (!candidate || !short || !long(candidate)) return { outcome, model: candidate };
+                  const right = !candidate || !hostFacts(this.ctx, problem.hosted, candidate).length;
+                  if (!candidate || (right && (!short || !long(candidate)))) return { outcome, model: candidate };
                   candidate.release();
                   return { outcome: 'unknown' };
                 } finally {

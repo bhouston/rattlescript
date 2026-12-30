@@ -1,9 +1,10 @@
 import ts from 'typescript';
 import { assignmentUnsupported, commaUnsupported } from './unsupported-styles.js';
 import type { Expr, Kind, Location, Scalar, Sort } from '@verifyscript/ir';
-import { isGeneric, isNullable, nullable, sortParts, declareInt, wholeType, testFirst } from '@verifyscript/ir';
+import { isGeneric, isNullable, nullable, sortParts, wholeType, testFirst } from '@verifyscript/ir';
 import type { ClassRef } from './methods.js';
 import type { MapType } from './lower-maps.js';
+import type { ViewName } from './lower-views.js';
 import type { NullableDomain } from './null-guard.js';
 
 const binaryOperators = {
@@ -54,12 +55,13 @@ export interface ObjectType {
   items?: string;
   /** An array of records that a contract declares. See lower-sequences.ts. */
   sequence?: true;
-  /** A Float64Array. See lower-views.ts. */
-  view?: true;
+  /** A typed array. See lower-views.ts. */
+  view?: ViewName;
   /** A Map, a Set, a WeakMap or a WeakSet in a field. See lower-maps.ts. */
   map?: MapType;
   /** The field of an object without a declared class, which a contract uses as the owner of a view. */
-  field?: { owner?: ClassRef; key: string };
+  /** `browser` says that a field of a browser object holds the owner. */
+  field?: { owner?: ClassRef; key: string; browser?: true };
   /** Set for a result that is null, undefined or an unknown value. Its value is the kind of a `Nullish`. */
   missing?: NullableDomain;
   /** The null object stands for this value of a parameter. Any use but a test has to prove that there is an object. */
@@ -203,6 +205,9 @@ export function scalar(
       if (!numeric(sort)) fail(node, wordOperands);
       return word({ loc, kind: 'unary', op, operand }, float64 && !mixed);
     }
+    // `+text` is `Number(text)`.
+    if (op === '+' && sort === 'string')
+      return { sort: 'float64', expr: { kind: 'coerce', loc, to: 'float64', operand, text: true } };
     // It converts to a number, and this is one.
     if (op === '+' && numeric(sort)) return { sort, expr: operand };
     if (sort === 'string' || sort === 'boolean' || op !== '-') fail(node, 'Unsupported unary operation');
@@ -530,17 +535,6 @@ export function binary(
       sort: 'float64',
       expr: { kind: 'convert', target: 'float64', operand: { kind: 'binary', op, left, right, loc }, loc },
     };
-  }
-  const divisor = b.expr.kind === 'literal' ? Number(b.expr.value) : NaN;
-  if (op === '%' && numeric(sort) && sort !== 'number' && !(divisor > 0 && divisor < Infinity)) {
-    const type = a.sort === 'float64' || b.sort === 'float64' ? 'float64' : 'float32';
-    const floats = [[a, leftNode] as const, [b, rightNode] as const].filter(([value]) => value.sort === type);
-    const names = floats.every(([, at]) => ts.isIdentifier(at)) ? floats.map(([, at]) => at.getText()) : [];
-    fail(
-      node,
-      `Unsupported ${type} remainder. Use a positive finite literal as the divisor` +
-        (names.length ? '. ' + declareInt([...new Set(names)]) : ''),
-    );
   }
   if (
     op === '/' &&

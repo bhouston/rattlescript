@@ -160,6 +160,7 @@ function predicate(e: Expr): string | undefined {
       if (e.method === 'radixText') return `(${receiver}).toString(${args[0]})`;
       if (e.method === 'fromCharCode') return `globalThis.String.fromCharCode(${receiver})`;
       if (e.method === 'String') return `globalThis.String(${receiver})`;
+      if (e.method === 'quote') return `globalThis.JSON.stringify(${receiver})`;
       if (e.method === 'length') return `${receiver}.length`;
       if (e.method === 'index') return `${receiver}[${args[0]}]`;
       if (e.method === 'split') return `${receiver}.split(${args[0]})${args[1] === '-1' ? '.pop()' : `[${args[1]}]`}`;

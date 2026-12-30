@@ -66,7 +66,7 @@ Like any other local, a loop forgets the array, so it needs invariants for the l
 
 **Limits.**
 
-- Initialize the local with an array literal. Annotate an empty literal, as in `const r: int[] = []`, unless the function returns it.
+- Initialize the local with an array literal. Annotate an empty literal, as in `const r: int[] = []`, unless the function returns it. The elements of a literal such as `[1]` can be any `number`, so you can push `0.5` later.
 - Only `push` and `r[i] = e` change the array. The array of a split has [`shift`](../strings.md#take-parts-off-with-shift) instead. `r[i] = e` must write within the current length. `push` must not grow the array past 2^32 - 1 elements, so a loop without a bound on its iterations is reported.
 - The array cannot escape while it can still change. You can read it, return it, or pass it to a checked function that does not return an array. Assigning it to another binding, passing it to a function that returns an array, reassigning it and using the result of `push` are rejected.
 - Pushing to the array that a `for...of` loop is visiting makes the measure fail.
@@ -120,11 +120,36 @@ Write `xs.slice(i)` and the checker reports that the result is one element too l
 - `includes` and `indexOf` treat `0` and `-0` as equal, `includes` finds `NaN` and `indexOf` never does, as in JavaScript. A second argument is rejected.
 - `xs.slice(start, end)` takes zero to two positions. A `number` parameter, also with an integer added as in `end + 1`, can have any value, and JavaScript cuts off its fraction. Any other position needs a proof that it is a safe integer.
 - `xs.join(separator)` works on an array of strings without `null` and `undefined`. It is exact for an array literal, for an array whose length is known to be at most 3, and for [the parts of a split with their own separator](../strings.md#join-the-parts-of-a-split). For a longer array the checker knows only that the result contains each element and how it starts and ends. Convert the elements of a `bigint[]` or `int[]` first, as in `xs.map((x) => String(x)).join(', ')`.
-- A spread can be a named array, a `map`, `filter` or `slice` of one, an array-returning call or a local array that still changes. Every part needs the same element type, so an `int` array does not spread into a `number` array. Strings and a local `Map` or `Set` cannot be spread, and [`[...map]`](#read-a-map-parameter) works only on its own.
+- A spread can be a named array, a `map`, `filter` or `slice` of one, an array-returning call or a local array that still changes. Every part needs the same element type. An array of `int` and one of `number` together make an array of `number`. Strings and a local `Map` or `Set` cannot be spread, and [`[...map]`](#read-a-map-parameter) works only on its own.
 - Bind the result of `slice` or a spread directly to a `const`, or return it. `filter`, `slice` and `map` can follow each other there, as in `return xs.filter((x) => x > 0).slice(0, 3)`.
 - The result of `filter`, `slice`, `map` or a checked function needs no name where a statement always reads it by index, with `length` or with a method such as `some`: in a `return`, an `if` condition, an assignment, the value of a local or `for (const x of xs.filter(...))`. It needs a `const` where the read may not run, as after `&&` or in `?:`, in the condition of a loop, and where something to the left of a call in the chain has a call or a check of its own. A contract or a callback can read only the length, as in `xs.filter(...).length`.
 - A `const` can choose between two arrays with elements of the same type, as in `const shown = all ? xs : xs.filter((x) => x > 0)`. Either can be `[]`.
 - JavaScript throws a `RangeError` for an array of more than 2<sup>32</sup> - 1 elements, so a proof can use that the code after a spread runs only if the array is not longer. An assertion [cannot call a function with such a proof](../strings.md#the-longest-string).
+
+## Sort numbers
+
+`sort` changes its array, so sort a copy. The checker knows that the result has the same elements in rising order.
+
+```js
+/**
+ * @param {readonly number[]} xs
+ * @returns {number}
+ * @requires xs.length > 0 && xs.every((v) => Number.isFinite(v))
+ * @ensures xs.every((v) => result <= v)
+ */
+export function smallest(xs) {
+  const sorted = xs.slice().sort((a, b) => a - b);
+  return sorted[0];
+}
+```
+
+**Limits.**
+
+- The comparator is `a - b`, `b - a` for falling order, or a three-way comparison such as `a < b ? -1 : a > b ? 1 : 0`. `sort()` without a comparator compares numbers as strings and is rejected.
+- With a `NaN` in the array nothing is known about the order, only that the elements are the same. A precondition such as `xs.every((v) => !Number.isNaN(v))` excludes it. `Infinity` is allowed.
+- `sort` needs an array that the function made and that has no other name, such as `xs.slice()`, `[...xs]` or a local built with `push`. The array of a parameter is rejected.
+- `sort` returns the same array, so for a local call it as a statement, as in `ys.sort((a, b) => a - b);`, or return it. `xs.toSorted((a, b) => a - b)` gives a new array.
+- The elements are numbers without `null` and `undefined`. [Arrays of objects](#read-an-array-of-records) have `toSorted` only.
 
 ## Read an array of records
 
@@ -251,7 +276,7 @@ The checker models a collection as the set of keys present, a value for each key
 
 **Limits.**
 
-- Keys and values are `bigint`, `number`, `int`, `boolean` or `string`, and in a function they can include `null` and `undefined`. A readonly parameter of a checked top-level function can also use a range such as `uint8`. For maps from objects to objects, see [object keys](#object-keys).
+- Keys and values are `bigint`, `number`, `int`, `boolean` or `string`, and in a function they can include `null` and `undefined`. A readonly parameter of a checked top-level function can also use a range such as `uint8`. A `Map` parameter can also have [objects as its values](#read-a-map-with-objects). For maps from objects to objects, see [object keys](#object-keys).
 - `get` returns `undefined` for a missing key. [Compare it](../supported/values.md#values-that-can-be-null-or-undefined), write `m.get(k) ?? fallback`, or write `m.get(k)!`, which obliges the key to be present (`Map key may be missing`). JavaScript code has no `!`, but a contract in a comment can use it.
 - The size is zero exactly when no key is present. Other counting facts, such as two different present keys implying a size of at least two, are not known. Engine limits on the number of entries are outside the model.
 - A local cannot be aliased, reassigned, or created from an iterable. It can be passed to a function with a readonly parameter, which reads its current state. `set`, `add`, `delete` and `clear` must be statements.
@@ -358,6 +383,32 @@ Leave out the test in the loop and the checker reports a map with an entry that 
 - Name the key and the value where an entry is visited, or read `[...map][i][0]` and `[...map][i][1]`. An entry itself has no name, and two entries cannot be compared, because each visit makes a new array.
 - To name the visited entries in an invariant, loop over `for (const [i, [key, value]] of [...map].entries())`.
 - `map.keys()`, `map.values()` and `map.entries()` work in a loop and in a spread, as in `[...map.values()]`.
+
+### Read a Map with objects
+
+The values of a `Map` or `ReadonlyMap` parameter, or of a `Map` in a field of an object parameter, can be objects of one plain type. `get` gives the object, or `undefined` for a missing key.
+
+```ts
+interface Term {
+  readonly id: number;
+  readonly count: number;
+}
+
+/** @ensures terms.byName.has(name) || result === 0 */
+export function countOf(terms: { readonly byName: ReadonlyMap<string, Term> }, name: string): number {
+  const term = terms.byName.get(name);
+  return term === undefined ? 0 : term.count;
+}
+```
+
+- Read a field with `m.get(k)?.count`, or with `m.get(k)!.count` where the key is present. `for (const [key, value] of map)` names each object.
+- A checked function can take the object, as in `total(term)`, or the whole parameter `m`, if it has the same types of keys and fields.
+
+**Limits.**
+
+- Two keys can have the same object. Two objects cannot be compared with `===`.
+- The function can only read the map and its objects. A function that changes one of its parameters cannot take such a map.
+- `map.values()`, returning the object of an entry, values that can be `null`, that are arrays or of a union type, `@trusted` functions, class methods and a local `new Map()` with objects are rejected.
 
 ### Return a collection or read one in a record
 

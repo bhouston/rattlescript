@@ -38,18 +38,26 @@ function refine(node: ts.TypeNode | undefined, key: string, targets: Expr[], opt
   targets.push(optional ? { kind: 'binary', op: '||', left: omitted, right: expr, loc } : expr);
 }
 
+/** The types of a union, or the type itself. */
+export const unionTypes = (type: ts.TypeNode | undefined): ts.TypeNode[] =>
+  !type ? [] : ts.isUnionTypeNode(type) ? [...type.types] : [type];
+
 export function externalMethod(
   name: string,
   member: ts.MethodSignature | ts.AccessorDeclaration,
   lib: Library,
   reject: Reject,
+  /** For a setter, the type that a read of the field gives. */
+  read?: ts.TypeNode,
 ): ExternalMethod {
   if (member.typeParameters || member.modifiers) reject(member, 'Expected a simple method signature');
   const tags = ts.getJSDocTags(member);
   const modes = tags.filter((tag) => tag.tagName.text === 'float64');
   if (modes.length && (!lib.intrinsics || modes.length > 1 || modes[0].comment))
     reject(member, 'Expected a single @float64 marker on a static method');
-  const types = [member.type, ...member.parameters.map((p) => p.type)].map((t) => primitive(t, modes.length === 1));
+  // A setter can take library objects too. They come after the scalar type.
+  const typeOf = (p: ts.ParameterDeclaration) => (ts.isSetAccessor(member) ? unionTypes(p.type)[0] : p.type);
+  const types = [member.type, ...member.parameters.map(typeOf)].map((t) => primitive(t, modes.length === 1));
   const float64 = modes.length === 1 || types.some((t) => t === 'float64' || t === 'float32');
   const mixed = types.includes('number') && float64;
   const sort =
@@ -59,7 +67,7 @@ export function externalMethod(
   if (!sort) return reject(member, 'Expected a scalar or void return type');
   const scope = new Map<string, Sort>();
   const params = member.parameters.map((p) => {
-    const type = primitive(p.type, modes.length === 1);
+    const type = primitive(typeOf(p), modes.length === 1);
     if (!type || !ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken || p.modifiers)
       return reject(p, 'Expected a simple scalar parameter');
     const key = p.name.text;
@@ -68,13 +76,15 @@ export function externalMethod(
     return { name: key, sort: type, ...(p.questionToken && { optional: true }) };
   });
   const spec: ExternalMethod = { name, params, sort, float64, fields: new Set(), requires: [], ensures: [] };
-  member.parameters.forEach((p, i) => refine(p.type, params[i].name, spec.requires, params[i].optional));
+  member.parameters.forEach((p, i) => refine(typeOf(p), params[i].name, spec.requires, params[i].optional));
   refine(member.type, 'result', spec.ensures);
   for (const tag of tags) {
     if (tag.tagName.text === 'float64') continue;
     const kind = tag.tagName.text;
     if (kind !== 'requires' && kind !== 'ensures') return reject(tag, 'Expected @requires or @ensures');
-    if (kind === 'ensures' && sort === 'void') reject(tag, 'Void methods only support @requires');
+    const after = kind === 'ensures' && ts.isSetAccessor(member) ? primitive(read, false) : undefined;
+    if (kind === 'ensures' && sort === 'void' && !after)
+      reject(tag, ts.isSetAccessor(member) ? 'Expected get for the same field' : 'Void methods only support @requires');
     const text = typeof tag.comment === 'string' ? tag.comment.trim().replace(/;$/, '') : '';
     if (!text || /[;\r\n\u2028\u2029]|\/[/*]/u.test(text)) reject(tag, 'Expected one expression after @' + kind);
     const ast = ts.createSourceFile('predicate.ts', expandLimits(text), ts.ScriptTarget.ES2022, true);
@@ -111,6 +121,9 @@ export function externalMethod(
         if (type && type !== 'void')
           return { sort: type, expr: { kind: 'var', name: key, loc, ...(guard && { guard }) } };
       }
+      // The field itself, after the write.
+      if (after && node.getText() === 'this.' + member.name.getText())
+        return { sort: after, expr: { kind: 'var', name: 'result', loc } };
       if (
         ts.isPropertyAccessExpression(node) &&
         !node.questionDotToken &&
@@ -128,6 +141,12 @@ export function externalMethod(
         const text = expression(node.expression);
         if (text.sort === 'string')
           return { sort: 'number', expr: { kind: 'string', method: 'length', args: [text.expr], loc } };
+      }
+      // Some browsers keep only a float32.
+      if (ts.isCallExpression(node) && node.expression.getText() === 'Math.fround' && node.arguments.length === 1) {
+        const x = expression(node.arguments[0]!);
+        if (x.sort === 'float64')
+          return { sort: 'float64', expr: { kind: 'math', method: 'fround', args: [x.expr], loc } };
       }
       return reject(tag, 'Unsupported expression in @' + kind + ': ' + node.getText());
     }

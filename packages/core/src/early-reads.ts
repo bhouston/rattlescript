@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import ts from 'typescript';
 import { ambient, arms, canBeUnset, hidesNil, isClassField } from './class-fields.js';
-import { nameOf } from './patches.js';
+import { nameOf, returnsGiven } from './patches.js';
 import { unwrap } from './constant-tables.js';
 import { hasContractTag } from './contract-expression.js';
 import { nilOf } from './declared-sorts.js';
@@ -30,6 +30,8 @@ interface Run {
   weak?: boolean;
   /** Leading arguments supplied by bind. */
   bound?: (Known | undefined)[];
+  /** The expression that gets the result. */
+  call?: ts.CallExpression;
 }
 /**
  * What a value can be: the new object, one that is possibly another object in some call, a function, or a value such as
@@ -868,11 +870,17 @@ function walk(
     }
     // The declaration of an interface with the name of the class can come first.
     const d = written ?? property.valueDeclaration;
-    if (!d || !isClassField(d) || property.flags & ts.SymbolFlags.Optional) continue;
+    // In JavaScript, a statement `this.x;` with a type declares the field, and gives it no value.
+    if (!d || !(isClassField(d) || isAccess(d)) || property.flags & ts.SymbolFlags.Optional) continue;
     // A base class that is not in the chain is trusted to set its fields, and so is one without a source.
     const owner = ts.findAncestor(d, ts.isClassLike)!;
-    if (!chain.includes(owner) || ambient(owner)) continue;
-    const given = ts.isBinaryExpression(d) ? ts.getJSDocType(d) : (d.type ?? ts.getJSDocType(d));
+    // A statement `C.prototype.x;` is outside the class, and gives no value either.
+    const onPrototype = property.declarations!.every(
+      (one) =>
+        isAccess(one) && ts.isExpressionStatement(one.parent) && one.expression.kind !== ts.SyntaxKind.ThisKeyword,
+    );
+    if (!onPrototype && (!chain.includes(owner) || ambient(owner))) continue;
+    const given = (ts.isBinaryExpression(d) || isAccess(d) ? undefined : d.type) ?? ts.getJSDocType(d);
     const declared = given && checker.getTypeFromTypeNode(given);
     if (declared && (declared.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) || nilOf(declared).undefined)) continue;
     const key = fieldName(property);
@@ -998,8 +1006,87 @@ function walk(
   let breaks: { label?: string; states: Fields[] }[] = [];
 
   const missing = (key: Place) => !!set && !set.has(key) && (typeof key !== 'string' || fields.has(key));
+  /** Functions that give an object without the fields of a field that is not set. */
+  const spreading = new Map<Code, string>();
+  /**
+   * Whether an object literal spreads a value that can be undefined by its type, as in `{ size: 1, ...o.options }`, which
+   * adds no fields then. The literal has to fit without them. TypeScript errors can be suppressed, and an isolated check
+   * leaves out those of code without a contract, so this compares the types itself. A proof takes the field as set, so
+   * no code with a contract can do this.
+   */
+  function spreads(node: ts.Node, key: string): boolean {
+    const spread = node.parent;
+    if (checked || invariant || !ts.isSpreadAssignment(spread)) return false;
+    const type = checker.getTypeAtLocation(node);
+    if (!type.isUnion() || !type.types.some(({ flags }) => flags & ts.TypeFlags.Undefined)) return false;
+    const to = resultType(spread.parent, key);
+    // Of a union, or of a type parameter, the required fields are not known.
+    const parts = to?.isIntersection() ? to.types : [to];
+    if (!to || !parts.every((part) => part && part.flags & ts.TypeFlags.Object)) return false;
+    /** The fields that have a value. Another spread can replace each one before it, also with undefined. */
+    let given = new Set<string>();
+    for (const p of spread.parent.properties) {
+      if (p === spread) continue;
+      if (ts.isSpreadAssignment(p)) {
+        const value = checker.getTypeAtLocation(p.expression);
+        const kept = nilOf(value).undefined ? [] : checker.getPropertiesOfType(value);
+        given = new Set(kept.filter((f) => !nilOf(checker.getTypeOfSymbol(f)).undefined).map((f) => f.name));
+      } else if (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) {
+        const value = checker.getTypeAtLocation(ts.isPropertyAssignment(p) ? p.initializer : p.name);
+        const name = memberKey(p.name);
+        // A calculated key can replace any property.
+        if (name === undefined) return false;
+        if (!nilOf(value).undefined) given.add(name);
+      } else return false;
+    }
+    // The field can have a value on another path. TypeScript accepts one such as `{ size: undefined }` for `{ size?: number }`.
+    const canClear = (value: ts.Type, name: string) => {
+      const field = checker.getPropertyOfType(value, name);
+      return !!field && nilOf(checker.getTypeOfSymbol(field)).undefined;
+    };
+    const values = type.types.filter(({ flags }) => !(flags & ts.TypeFlags.Undefined));
+    if (!values.every((value) => value.flags & ts.TypeFlags.Object && !checker.getIndexInfosOfType(value).length))
+      return false;
+    return checker
+      .getPropertiesOfType(to)
+      .every(
+        ({ flags, name }) =>
+          flags & ts.SymbolFlags.Optional || (given.has(name) && !values.some((value) => canClear(value, name))),
+      );
+  }
+  /** The type of the field, or of the declared result of a function, that directly gets a value which fits it. */
+  function resultType(node: ts.Expression, key: string): ts.Type | undefined {
+    const { parent } = node;
+    if (ts.isParenthesizedExpression(parent) && !ts.getJSDocTags(parent).length) return resultType(parent, key);
+    const field = ts.isPropertyDeclaration(parent)
+      ? parent.name
+      : ts.isBinaryExpression(parent) &&
+        parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        isAccess(parent.left) &&
+        ts.isExpressionStatement(parent.parent) &&
+        parent.left;
+    const code = ts.isReturnStatement(parent) ? ts.findAncestor(parent, ts.isFunctionLike) : parent;
+    let to: ts.Type | undefined;
+    if (field) to = checker.getTypeAtLocation(field);
+    else if (
+      hasBody(code) &&
+      (ts.isFunctionDeclaration(code) || isFunctionValue(code)) &&
+      (code.body === node || ts.isReturnStatement(parent)) &&
+      (code.type ?? ts.getJSDocReturnType(code)) &&
+      !isGenerator(code) &&
+      !(ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async)
+    ) {
+      const signature = checker.getSignatureFromDeclaration(code);
+      to = signature && checker.getReturnTypeOfSignature(signature);
+      // Each call of the function has to store the result where it fits too.
+      spreading.set(code, key);
+    }
+    const from = checker.getTypeAtLocation(node);
+    if (to && !((to.flags | from.flags) & ts.TypeFlags.Any) && checker.isTypeAssignableTo(from, to)) return to;
+  }
   const read = (node: ts.Node, place: Place) => {
     if (!missing(place) || node === emptyReturn) return;
+    if (spreads(node, typeof place === 'string' ? place : held.get(place)!)) return;
     if (throws(node)) {
       set!.add(place);
       return;
@@ -1411,14 +1498,14 @@ function walk(
 
   /** Run code with its arguments. */
   function run(
-    { code, self, guess, also, weak, bound }: Run,
+    { code, self, guess, also, weak, bound, call }: Run,
     given: (Known | undefined)[],
     sure = false,
     present?: ts.Symbol,
   ): void {
     if (!set || found) return;
     const args = bound ? [...bound, ...given] : given;
-    if (weak) return maybe(() => run({ code, self, guess: true, ...(also && { also }) }, args));
+    if (weak) return maybe(() => run({ code, self, guess: true, ...(also && { also }), ...(call && { call }) }, args));
     if (also) {
       const before = set;
       const states = [{ code, self, guess: true }, ...also].map((one): Fields => {
@@ -1453,8 +1540,16 @@ function walk(
     const active = running.has(code);
     if (active && !wide) return;
     const before = done.get(code)?.get(id);
+    const settle = () => {
+      const key = spreading.get(code);
+      if (key === undefined) return;
+      // An overload or a function type can declare another result.
+      if (!call || checker.getResolvedSignature(call)?.declaration !== code || !resultType(call, key))
+        found ??= { node: call ?? code, key };
+    };
     if (before) {
       set = active ? both(set, before.fields) : copy(before.fields);
+      settle();
       return;
     }
     // A recursive call can keep adding arguments or building closures. Only follow a
@@ -1504,6 +1599,7 @@ function walk(
       set = both(start, set);
     }
     done.set(code, (done.get(code) ?? new Map()).set(id, { fields: copy(set) }));
+    settle();
   }
 
   /** Run code that is possibly skipped. */
@@ -1621,7 +1717,7 @@ function walk(
       const field = !hasContractTag(m) && returned(m);
       if (field) read(node, field);
       else run({ code: m, self: true }, []);
-    } else read(node, key);
+    } else if (!ts.isExpressionStatement(node.parent)) read(node, key); // Nothing uses the value of a statement `this.x;`.
   }
 
   /** The field that a getter only returns. */
@@ -1969,7 +2065,8 @@ function walk(
         method &&
         (method.expression.kind === ts.SyntaxKind.SuperKeyword ||
           (isThis(method.expression) && !replaced.has(method.name.text)));
-      const code = () => run(target, values, exact && !ts.isOptionalChain(node) && surely(node));
+      const direct = ts.isCallExpression(node) ? { ...target, call: node } : target;
+      const code = () => run(direct, values, exact && !ts.isOptionalChain(node) && surely(node));
       if (isAccess(callee) && known(callee.expression, self) === 'object') through(callee.expression, self, code);
       else code();
       return;
@@ -2305,7 +2402,10 @@ function walk(
       }
     } else if (ts.isReturnStatement(node)) {
       next(node.expression);
-      exits.push(set);
+      const code = node.expression && self && thisOf(node);
+      // The new object of a constructor that returns another one is lost.
+      const lost = code && ts.isConstructorDeclaration(code) && code.parent === cls && returnsGiven(cls);
+      if (!lost) exits.push(set);
       set = undefined;
     } else if (ts.isThrowStatement(node)) {
       next(node.expression);

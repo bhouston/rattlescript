@@ -52,14 +52,21 @@ test('unrolls a fixed scan over typed object references and checks every element
   expect((await check(contract, scan(3))).diagnostics[0]?.message).toMatch(/constant index below a length/);
 });
 
-test.each(['', '@requires this.points.length === 1', '@requires this.points.length === 2 && true'])(
-  'requires an explicit sufficient array length %s',
+test.each(['', '@requires this.points.length === 1', '@requires this.points.length >= 1 && true'])(
+  'requires a sufficient array length %s',
   async (req) => {
     const report = await check(req + '\n * @ensures true', 'return this.points[1].negative();');
     expect(report.verified).toEqual(['Point.valid']);
     expect(report.diagnostics.length).toBeGreaterThan(0);
   },
 );
+
+test('proves an index from any precondition about the length', async () => {
+  const method = (ensures: string) =>
+    check(`@requires this.points.length === 2 && true\n * @ensures ${ensures}`, 'return this.points[1].negative();');
+  expect((await method('result === (this.points[1].x < 0)')).verified).toEqual(['Point.valid', 'Bounds.test']);
+  expect((await method('result === (this.points[0].x < 0)')).verified).toEqual(['Point.valid']);
+});
 
 test('checks chained writes with a shared right operand and aliased receivers', async () => {
   const post = `@ensures this.min.x === Infinity && this.min.y === Infinity

@@ -9,7 +9,11 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 let count = 0;
 /** Verified names, and `file:line name` for each hidden error. Any other message is kept as it is. */
-async function check(files: Record<string, string>, options: Options = {}, names = Object.keys(files)) {
+async function check(
+  files: Record<string, string>,
+  options: Options | ((dir: string) => Options) = {},
+  names = Object.keys(files),
+) {
   const dir = join(root, String(count++));
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, name)), { recursive: true });
@@ -17,7 +21,7 @@ async function check(files: Record<string, string>, options: Options = {}, names
   }
   const report = await verify(
     names.map((name) => join(dir, name)),
-    options,
+    typeof options === 'function' ? options(dir) : options,
   );
   const hidden =
     /^TypeScript diagnostic suppressions are unsupported in (?:code that )?(\S+?)(?: uses)?\. Fix the error and remove this comment$/;
@@ -509,4 +513,341 @@ test('a function that uses a value of a class with such a member is not checked'
   expect(read.verified).toEqual(['Loader.stop']);
   expect(read.problems).toContain('a.ts:3 f');
   expect((await check({ 'a.ts': loader(start) + f('return 1;') })).verified).toEqual(['Loader.stop', 'f']);
+});
+
+// `L.bad` makes a claim about a value that `start` can replace with the result of `build`.
+const bad = (claim: string) => `/** @ensures result === true */\nbad(): boolean { return ${claim}; }`;
+const badField = bad("typeof this.n !== 'string'");
+const badBox = bad("typeof this.b.v !== 'string'");
+const badItems = bad("this.b.every((x) => typeof x === 'number')");
+const box = 'export class Box { v: number = 0; }\n';
+const twoBoxes = `${box}export class L {
+a: Box; b: Box;
+constructor() { const s = new Box(); this.a = s; this.b = s; }
+`;
+const twoArrays = `export class L {
+a: number[]; b: number[];
+constructor() { const s: number[] = []; this.a = s; this.b = s; }
+`;
+const poison = 'function poison(l: { n: number }): void { l.n = build(); }\n';
+const start2 = (code: string, params = 'l: L') => `export function start(${params}): void { ${code} }`;
+const loaderClass = `export class Loader { n = 0; start(): void { this.n = build(); }
+/** @ensures true */
+stop(): void {} }
+`;
+test.each([
+  ['an object in two fields', `${twoBoxes}start(): void { this.a.v = build(); }\n${badBox}\n}`],
+  [
+    'one parameter in two fields',
+    `export interface Box { v: number }\nexport class L { a: Box; b: Box;
+constructor(s: Box) { this.a = s; this.b = s; }\nstart(): void { this.a.v = build(); }\n${badBox}\n}`,
+  ],
+  ['an array in two fields', `${twoArrays}start(): void { this.a.push(build()); }\n${badItems}\n}`],
+  [
+    'an array parameter',
+    `export class L { b: number[] = [];\nstart(xs: number[]): void { xs.push(build()); }\n${badItems}\n}`,
+  ],
+  [
+    'an array in a constant',
+    `const shared: number[] = [];\nexport class L { b: number[] = shared;
+start(): void { shared.push(build()); }\n${badItems}\n}`,
+  ],
+  [
+    'an object parameter',
+    `${box}export class L { b = new Box();\nstart(b: Box): void { b.v = build(); }\n${badBox}\n}`,
+  ],
+  [
+    'an object that it passes on',
+    `${poison}export class L { n: number = 0;\nstart(o: L): void { poison(o); }\n${badField}\n}`,
+  ],
+  ['a parameter of a function', `export class L { n: number = 0;\n${badField}\n}\n${start2('l.n = build();')}`],
+  ['a pattern in a function', `export class L { n: number = 0;\n${badField}\n}\n${start2('[l.n] = [build()];')}`],
+  ['a function and an object in two fields', `${twoBoxes}${badBox}\n}\n${start2('l.a.v = build();')}`],
+  ['a function and an array in two fields', `${twoArrays}${badItems}\n}\n${start2('l.a.push(build());')}`],
+  [
+    'a function that gets the array of a field',
+    `export class L { b: number[] = [];\n${badItems}\n}\n${start2('xs.push(build());', 'xs: number[]')}
+export function go(l: L): void { start(l.b); }`,
+  ],
+  [
+    'a function and an array in a constant',
+    `const shared: number[] = [];\nexport class L { b: number[] = shared;\n${badItems}\n}\n${start2('shared.push(build());', '')}`,
+  ],
+  [
+    'a function and an array in a static field',
+    `class All { static items: number[] = []; }\nexport class L { b: number[] = All.items;\n${badItems}\n}
+${start2('All.items.push(build());', '')}`,
+  ],
+  [
+    'a function that a callback reaches',
+    `export class L { n: number = 0;\n${badField}\n}\nconst only = new L();
+function run(f: (o: { n: number }) => void): void { f(only); }\n${start2('run((o) => { o.n = build(); });', '')}`,
+  ],
+  [
+    'another class',
+    `export class L { n: number = 0;\n${badField}\n}\nclass M { start(l: L): void { l.n = build(); } }`,
+  ],
+  [
+    'a derived class',
+    `export class L { n: number = 0;\n${badField}\n}\nclass D extends L { start(): void { this.n = build(); } }`,
+  ],
+  [
+    'an object of another class with a wrong field',
+    `${loaderClass}export class L { n: number = 0;\n${badField}\n}
+function copy(from: { n: number }, to: L): void { to.n = from.n; }\n${start2('copy(from, l);', 'from: Loader, l: L')}`,
+  ],
+  [
+    'a name that is not ASCII',
+    `export class L { größe: number = 0; ready = false;\nstart(): void { this.größe = build(); }
+/** @ensures typeof this.größe === 'number' */\nstop(): void { this.ready = false; }\n}`,
+  ],
+  [
+    'a name with an escape',
+    `export class L { \\u0061: number = 0; ready = false;\nstart(): void { this.a = build(); }
+/** @ensures typeof this.\\u0061 === 'number' */\nstop(): void { this.ready = false; }\n}`,
+  ],
+])('no method of a class is checked if a hidden error can reach its fields through %s', async (_, code) => {
+  const { verified, problems } = await check({
+    'a.ts': `function build(): number {\n  // @ts-ignore\n  return BUILD_NUMBER;\n}\n${code}\n`,
+  });
+  expect(verified.filter((name) => name.startsWith('L.'))).toEqual([]);
+  expect(problems).toContain('a.ts:2 L');
+  // A direct store is an error itself, and the search for stores of a wrong type refuses the proofs that read the field.
+  const direct = await check({ 'a.ts': `${code.replaceAll('build()', "'x'")}\n` }, { contractsOnly: true });
+  expect(direct.verified.filter((name) => name.startsWith('L.'))).toEqual([]);
+});
+
+test('a class is checked beside code that cannot give its objects a wrong value', async () => {
+  const vec = 'export class Vec { x = 1;\n/** @ensures this.x === 0 */\nclear(): void { this.x = 0; } }\n';
+  const read = 'export function log(v: Vec): string { return build() + v.x; }\n';
+  const other = 'export function unrelated(xs: string[]): void { xs.push(build()); }\n';
+  const use = 'export function main(l: Loader, v: Vec): void { l.start(); l.stop(); v.clear(); }\n';
+  const { verified } = await check({ 'a.ts': loader(start) + vec + read + other + use });
+  expect(verified).toEqual(['Loader.stop', 'Vec.clear']);
+});
+
+test.each<[string, string, boolean, Options['compilerOptions']?]>([
+  ['a string in the field', "(l: L): void { l.n = 'x'; }", false],
+  ['a string in the field, without null checks', "(l: L): void { l.n = 'x'; }", false, { strictNullChecks: false }],
+  ['undefined in the field', '(l: L, x?: number): void { l.n = x; }', false],
+  ['undefined in a variable', '(l: L, x?: string): void { const s: string = x; l.n = 1; }', false],
+  // The option says that null can stand anywhere, and no proof covers that.
+  [
+    'undefined in a variable, without null checks',
+    '(l: L, x?: string): void { const s: string = x; l.n = 1; }',
+    true,
+    { strict: false },
+  ],
+  ['undefined in the field, without null checks', '(l: L, x?: number): void { l.n = x; }', false, { strict: false }],
+  ['a read through undefined', '(l: L, x?: L): void { l.n = x.n; }', true],
+  [
+    'a string in an array, without null checks',
+    "(l: L, o: { n: number }[]): void { o.push({ n: 'x' }); l.n = o[0].n; }",
+    false,
+    { strictNullChecks: false },
+  ],
+  ['an implicit any', '(l: L, x): void { l.n = x; }', true],
+])(
+  'a run for contracts treats an error beside a class by what it can do: %s',
+  async (_, code, holds, compilerOptions) => {
+    const cls = `export class L { n: number = 0;\n${badField}\n}\n`;
+    const options = { contractsOnly: true, compilerOptions };
+    const { verified } = await check({ 'a.ts': `${cls}export function put${code}\n` }, options);
+    expect(verified).toEqual(holds ? ['L.bad'] : []);
+  },
+);
+
+// `L.bad` reads another field than the one with the string.
+test.each([
+  ['nothing', '', '', true],
+  ['a function that only reads it', '', 'export function show(l: L): string { return `${l.n}`; }', true],
+  ['a method', 'copy(): void { this.m = this.n; }', '', false],
+  [
+    'a method that gets it from another one',
+    'get(): number { return this.n; }\ncopy(): void { this.m = this.get(); }',
+    '',
+    false,
+  ],
+  [
+    'a method that gets it from a function',
+    'copy(): void { this.m = get(this); }',
+    'function get(l: L): number { return l.n; }',
+    false,
+  ],
+  ['the start value of a field', 'k = [this.n];\ncopy(): void { this.m = this.k[0]!; }', '', false],
+  ['a function', '', 'export function copy(l: L): void { l.m = l.n; }', false],
+  ['a function with a pattern', '', 'export function copy({ n }: L, l: L): void { l.m = n; }', false],
+  ['the values of the object', '', 'export function copy(l: L): void { l.m = Object.values(l)[0] as number; }', false],
+  ['a calculated name', '', "export function copy(l: L, k: 'n' | 'm'): void { l.m = l[k]; }", false],
+  ['a method with #', '#get(): number { return this.n; }\ncopy(): void { this.m = this.#get(); }', '', false],
+  ['a getter with #', 'get #g(): number { return this.n; }\ncopy(): void { this.m = this.#g; }', '', false],
+  [
+    'a method with a quoted name',
+    "'get'(): number { return this.n; }\ncopy(): void { this.m = this.get(); }",
+    '',
+    false,
+  ],
+  [
+    'a method of another class with a calculated name',
+    '',
+    `const K = 'zz';\nclass M { l = new L(); [K](): number { return this.l.n; } }
+export function copy(q: M, l: L): void { l.m = q.zz(); }`,
+    false,
+  ],
+  [
+    'an iterator',
+    '*[Symbol.iterator](): Generator<number> { yield this.n; }',
+    'export function copy(l: L): void { for (const v of l) l.m = v; }',
+    false,
+  ],
+  [
+    'an alias of Object.values',
+    '',
+    'const { values } = Object;\nexport function copy(l: L): void { l.m = values(l)[0] as number; }',
+    false,
+  ],
+  ['an object', '', 'export function copy(l: L, o: object): void { l.m = Object.values(o)[0] as number; }', false],
+  [
+    'an object of another class',
+    '',
+    'class M { z: number; constructor(l: L) { this.z = l.n; } }\nexport function copy(m: M, l: L): void { l.m = m.z; }',
+    false,
+  ],
+])('a string in a field reaches another field through %s', async (_, members, code, holds) => {
+  const cls = `export class L { n: number = 0; m: number = 0;\n${members}\n${bad("typeof this.m === 'number'")}\n}\n`;
+  const store = "export function store(l: L): void {\n  // @ts-ignore\n  l.n = 'x';\n}\n";
+  expect((await check({ 'a.ts': cls + store + code })).verified).toEqual(holds ? ['L.bad'] : []);
+});
+
+test('a visible wrong store in a class that keeps its own proofs reaches another class', async () => {
+  const code = (copy: string) => `export class K { n: number = 0; o: number = 1;
+put(x: string): void { this.n = x; }
+/** @ensures Object.is(result, this.o) */
+one(): number { return this.o; } }
+export class L { m: number = 0;\n${bad("typeof this.m === 'number'")}\n}
+export function copy(k: { n: number }, l: L): void { ${copy} }
+export function go(l: L): void { const k = new K(); k.put('x'); copy(k, l); }\n`;
+  const run = (copy: string) => check({ 'a.ts': code(copy) }, { contractsOnly: true });
+  expect((await run('l.m = k.n;')).verified).toEqual([]);
+  expect((await run('l.m = 1;')).verified).toEqual(['K.one', 'L.bad']);
+});
+
+// Each field is private and starts as a literal or a new Map, except in the last class.
+const closed = (field: string, code: string, claim = "typeof this.n === 'number'", param = '') =>
+  `export class L { ${field}\n${code}\n/** @ensures result === true */\nbad(${param}): boolean { return ${claim}; }\n}\n`;
+const counter = 'private n: number = 0;';
+test.each<[string, string, string, boolean]>([
+  ['a number that it only counts', closed(counter, 'set(x: number): void { if (x > 0) this.n++; }'), 'l.set(x);', true],
+  [
+    'a text that it only adds to',
+    closed("private s = '';", 'set(x: number): void { this.s += `${x}`; }', "typeof this.s === 'string'"),
+    'l.set(x);',
+    true,
+  ],
+  ['a store of a parameter', closed(counter, 'set(x: number): void { this.n = x; }'), 'l.set(x);', false],
+  ['a sum with a parameter', closed(counter, 'set(x: number): void { this.n += x; }'), 'l.set(x);', false],
+  ['a pattern', closed(counter, 'set(x: number): void { [this.n] = [x]; }'), 'l.set(x);', false],
+  ['a name in a string', closed(counter, "set(x: number): void { this['n'] = x; }"), 'l.set(x);', false],
+  ['Object.assign', closed(counter, 'set(n: number): void { Object.assign(this, { n }); }'), 'l.set(x);', false],
+  ['Object.assign elsewhere', closed(counter, ''), 'Object.assign(l, o);', false],
+  ['a store in an object of the type of the class', closed(counter, ''), '// @ts-ignore\n l.n = x;', false],
+  ['a public field', closed('n: number = 0;', ''), 'l.n = x;', false],
+  [
+    'an object parameter',
+    closed(counter, '', "typeof b.n === 'number'", 'b: { n: number }'),
+    'l.bad({ n: x });',
+    false,
+  ],
+])('a class with a field that no other code can give a value: %s', async (_, code, use, holds) => {
+  const start = `export function start(l: L, o: object): void { const x = build(); ${use} }\n`;
+  const { verified } = await check({
+    'a.ts': `function build(): number {\n  // @ts-ignore\n  return BUILD_NUMBER;\n}\n${code}${start}`,
+  });
+  expect(verified).toEqual(holds ? ['L.bad'] : []);
+});
+
+test('a private Map with keys and values of any type keeps its size', async () => {
+  const cache = (types: string) => `export class L${types} { private cache = new Map<K, V>();
+set(k: K, v: V): void { this.cache.set(k, v); }
+/** @ensures Object.is(result, this.cache.size) */
+size(): number { return this.cache.size; }\n}\n`;
+  const run = (code: string) =>
+    check({
+      'a.ts': `type N = number;\n${code}export function start(l: L<string, number>, u: unknown): void {
+  // @ts-ignore
+  const x: number = u;
+  l.set('a', x);\n}\n`,
+    });
+  expect((await run(cache('<K, V>'))).verified).toEqual(['L.size']);
+  expect((await run(cache('<K, V extends N>'))).verified).toEqual([]);
+});
+
+// `a.ts` has the class, and no other file has a contract. A project check lists only `a.ts` as its input.
+const im = "import { L } from './a.js';\n";
+const wrong = "function build(): number {\n  // @ts-ignore\n  return 'x';\n}\n";
+const open = closed('n: number = 0;', 'set(x: number): void { this.n = x; }');
+const only = 'const only = new L();\nfunction run(f: (o: { n: number }) => void): void { f(only); }\n';
+const counted = closed(counter, 'up(): void { this.n++; }');
+const lend = (code: string) => start2(`const o = { n: build(), f: (): boolean => true }; ${code}`);
+test.each<[string, string, string, boolean]>([
+  ['a function', open, `function put(l: L, x: number): void { l['n'] = x; }\n${start2('put(l, build());')}`, false],
+  ['a method', open, start2('l.set(build());'), false],
+  ['a callback', open, `${only}${start2('run((o) => { o.n = build(); });', '')}`, false],
+  [
+    'an array',
+    `export class L { b: number[] = [];\n${bad("this.b.every((x) => typeof x === 'number')")}\n}\n`,
+    start2('l.b.push(build());'),
+    false,
+  ],
+  ['no code', open, '', true],
+  ['no code, for a private field', counted, start2('l.up(); if (build() > 0) l.bad();'), true],
+  ['a cast', counted, start2('const o = l as unknown as { n: number }; o.n = build();'), false],
+  [
+    'a cast of a variable',
+    counted,
+    start2('const u: unknown = l; const o = u as { n: number }; o.n = build();'),
+    false,
+  ],
+  ['a cast to a record', counted, start2("const o = l as unknown as Record<string, number>; o['n'] = build();"), false],
+  ['another this', counted, lend('l.bad.call(o as unknown as L);'), false],
+  ['a method of another object', counted, lend('o.f = l.bad; o.f();'), false],
+  ['a method from a pattern', counted, lend('const { bad } = l; o.f = bad; o.f();'), false],
+  ['a prototype', counted, start2('(Object.create(l, { n: { value: build() } }) as L).bad();'), false],
+  [
+    'a private field of a generic class',
+    'export class L<T = string> { private n: number = 0; t?: T;\n/** @ensures result === true */\n' +
+      "bad(): boolean { return typeof this.n === 'number'; }\n}\n",
+    start2("// @ts-ignore\n l['n'] = build();"),
+    false,
+  ],
+  [
+    'no code beside a size of another object',
+    counted,
+    start2('const o = { bad: build() }; const { bad } = o; l.up();'),
+    true,
+  ],
+  [
+    'no code beside a record',
+    counted,
+    start2('o[k] = build(); l.up();', 'l: L, o: Record<string, number>, k: string'),
+    true,
+  ],
+  [
+    'no code, for a field with #',
+    closed('#n = 0;', 'up(): void { this.#n++; }', "typeof this.#n === 'number'"),
+    start2('l.up(); if (build() > 0) l.bad();'),
+    true,
+  ],
+  [
+    'no code, for a text',
+    closed("private n: string = '';", 'up(x: string): void { this.n += x; }', "typeof this.n === 'string'"),
+    start2('l.up(String(build()));'),
+    true,
+  ],
+])('a hidden error in a file without contracts reaches a class through %s', async (_, cls, code, holds) => {
+  const files = { 'a.ts': cls, 'b.ts': im + wrong + code };
+  const verified = holds ? ['L.bad'] : [];
+  expect((await check(files)).verified).toEqual(verified);
+  const project = (dir: string) => ({ otherFiles: [join(dir, 'b.ts')], contractsOnly: true });
+  expect((await check(files, project, ['a.ts'])).verified).toEqual(verified);
 });

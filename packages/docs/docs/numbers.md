@@ -173,18 +173,18 @@ Use `int` for an index and `float64` for data that can include fractions, NaN or
 
 ## Integer division
 
-`Math.floor(a / b)`, `Math.ceil(a / b)` and `Math.trunc(a / b)` on two safe integers are exact integer division in every numeric mode. The repository has a [binary search](https://github.com/bhouston/verifyscript/blob/main/examples/search.js) that uses `Math.floor((lo + hi) / 2)` over `readonly number[]`, with `@numeric int` making plain numbers safe integers. Download it and run `vsc check search.js`. The midpoint `(lo + hi) >>> 1` fails without `@requires values.length < 2147483648`, since the sum can exceed 32 bits.
+`Math.floor(a / b)`, `Math.ceil(a / b)`, `Math.trunc(a / b)` and `Math.round(a / b)` on two safe integers are integer division in every numeric mode. The repository has a [binary search](https://github.com/bhouston/verifyscript/blob/main/examples/search.js) that uses `Math.floor((lo + hi) / 2)` over `readonly number[]`, with `@numeric int` making plain numbers safe integers. Download it and run `vsc check search.js`. The midpoint `(lo + hi) >>> 1` fails without `@requires values.length < 2147483648`, since the sum can exceed 32 bits.
 
 - The divisor must be nonzero. The result is a safe integer with JavaScript's sign of zero, so `Math.trunc(-1 / 2)` is `-0`.
 - In mixed functions, the quotient can also be held in a constant, as in `const q = a / b` followed by `Math.trunc(q)`.
-- `Math.round(a / b)` qualifies only for a positive power-of-two literal divisor, because another divisor can move a quotient across a half integer once |a| ≥ 2⁵². Other rounding falls back to binary64 in mixed functions and is rejected otherwise.
+- `Math.floor`, `Math.ceil` and `Math.trunc` are exact. `Math.round` is exact for a literal divisor and for |a| ≤ 2⁵². For another divisor and a larger |a|, the binary64 quotient can reach the next half integer, so the checker only knows the result to within 1, and a counterexample can be abstract.
 
 ### Remainder
 
 For two safe integers, `a % b` follows JavaScript's truncated remainder: the result has the sign of `a`, including `-0` for a negative dividend with zero remainder. The checker requires proof that `b !== 0`, including in mixed mode. It does not model the NaN produced by a zero divisor.
 
 - For a floating-point `x`, `x % 1` is the exact fraction of `x` with its sign, so `-1.5 % 1` is `-0.5` and `-2 % 1` is `-0`. NaN and the infinities give NaN. `x % 1 === 0` is therefore the same test as `Number.isInteger(x)`, and either can prove the other.
-- Another floating-point remainder needs a positive finite literal, or a constant equal to one, as the divisor. The result has the sign of `x`, also if it is zero, and its size is below the divisor. So `((x % 180) + 180) % 180` lies in [0, 180) for every finite `x`. The result is exact for a power of two from 1 to 2⁶⁴, as in `x % 2`, and for any other divisor where `|x|` is less than twice the divisor. Beyond that the checker knows only the sign and the range, so it does not prove that `x % 3` is whole for a whole `x`, and a counterexample can be abstract.
+- The divisor of another floating-point remainder can be any number. The result has the sign of `x`, also if it is zero, and its size is below the size of the divisor. So `((x % 180) + 180) % 180` lies in [0, 180) for every finite `x`, and `x % size` lies in [0, `size`) for a finite `x` from 0 and a positive `size`. A zero divisor gives NaN, and an infinite one gives a finite `x` itself. The result is exact for a literal power of two from 1 to 2⁶⁴, as in `x % 2`, and for any other divisor where `|x|` is less than twice its size. Beyond that the checker knows only the sign and the range, so it does not prove that `x % 3` is whole for a whole `x`, and a counterexample can be abstract.
 - For an expression such as `Math.round(seconds) % 60`, the checker first proves that the rounded value is a safe integer, and then uses integer remainder. This works with a positive safe integer literal divisor and a direct call to `Math.round`, `Math.trunc`, `Math.floor` or `Math.ceil`. For example, `Math.round(-61.4) % 60` is `-1` and `Math.round(-120) % 60` is `-0`.
 - A parameter can stay typed as `number`. In [normalizing an angle](https://github.com/bhouston/verifyscript/blob/main/examples/normalize-angle.ts), `Number.isSafeInteger(angle)` and bounds of −360 through 360 prove that `((angle % 180) + 180) % 180` lies in [0, 180) and differs from the input by a multiple of 180. With those bounds the checker treats the angle as an integer. The bounds on the result hold for a fractional angle too, but the last property does not, because the sum can round to 180.
 
@@ -214,6 +214,7 @@ export function clear(flags, mask) {
 - A shift uses the low five bits of its count, so `x << 33` equals `x << 1`.
 - The result is an `int` from −2³¹ to 2³¹ − 1, or from 0 to 2³² − 1 for `>>>`. It is never `-0`. In `--float64` mode it is a `float64` with the same value.
 - `Math.imul(a, b)` converts its operands in the same way, also in a hash such as `Math.imul(id + 0x9E3779B9, 0x85EBCA6B)` of any number `id`. The result is the low 32 bits of the product as a signed integer, so `Math.imul(0x7fffffff, 2)` is `-2`.
+- Sums, differences and products of the results can be used in further masks and shifts, as in a bit count that starts with `v - ((v >>> 1) & 0x55555555)`. The checker follows the 32 bits if each value is whole, as in `@requires (v | 0) === v`, and below 2⁵³.
 - The sign matters in a comparison. `(1 << 31) === ((1 << 31) >>> 0)` is false, because the left side is −2147483648 and the right side is 2147483648. For the same reason, a function that returns `uint32` needs a final `>>> 0`.
 
 On a `bigint`, use `x & 0xffn` to keep the low eight bits. A literal mask of the form 2ᵏ − 1 gives a result from zero through the mask even for a negative input. Other masks, `|`, `^` and `~` are unsupported on a `bigint`, which has [shifts of its own](#bigint-shifts-and-conversions).
@@ -279,11 +280,12 @@ The selected default applies to imported functions too. With `--isolated`, `--mi
 
 - `+`, `-`, `*`, `/`, comparisons, numeric `Object.is`, `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger`, `Math.abs`, `Math.sign`, and nonempty `Math.min` and `Math.max`.
 - `Math.sqrt(x)`, modeled as correctly rounded IEEE 754 square root. Executable code requires `x >= 0` except for a direct sum of squares `Math.sqrt(a ** 2 + b ** 2)`. In that form either square can be NaN, which propagates to the result. Contracts can also use square root on negative inputs, which yields NaN.
-- `Math.PI`, `Math.floor`, `Math.ceil`, `Math.trunc`, and `Math.round`, in binary64. `Math.round` breaks ties toward positive infinity and preserves negative zero for `-0.5`.
+- `Math.PI`, `Math.E`, `Math.LN2`, `Math.LN10`, `Math.LOG2E`, `Math.LOG10E`, `Math.SQRT2` and `Math.SQRT1_2`, each as its exact binary64 value.
+- `Math.floor`, `Math.ceil`, `Math.trunc`, and `Math.round`, in binary64. `Math.round` breaks ties toward positive infinity and preserves negative zero for `-0.5`.
 - The global `isNaN(x)` and `isFinite(x)`, which are the same as `Number.isNaN(x)` and `Number.isFinite(x)` for a number. For a value of another type they convert it first, which is unsupported. Test `typeof x === 'number'` before the call.
 - Numeric `x || y`, which evaluates the fallback for either signed zero or NaN.
 - `x ** 2`. JavaScript lets an engine approximate a power, so the result is not known to equal `x * x`. It is NaN for NaN, `0` for either zero, `Infinity` for either infinity, and otherwise an unknown number from `0` to `Infinity`. The same base gives the same square. Write `x * x` if the exact value matters.
-- `2 ** x` and `Math.pow(2, x)`. For a whole `x` from 0 to 1,023 the result is exact, because the power is a binary64 value and engines return it. It is NaN for NaN, `Infinity` for `Infinity` and `0` for `-Infinity`. Any other power is an unknown number: from `0` to `1` for a negative `x`, and above `0.5` for a positive one. The same exponent gives the same power.
+- `2 ** x` and `Math.pow(2, x)`. For a whole `x` from -1,074 to 1,023 the result is exact, because the power is a binary64 value and engines return it. It is NaN for NaN, `Infinity` for `Infinity` and `0` for `-Infinity`. Any other power is an unknown number: from `0` to `1` for a negative `x`, and above `0.5` for a positive one. The same exponent gives the same power.
 - `Math.sin`, `Math.cos`, `Math.acos`, `Math.atan`, `Math.tan`, and `Math.atan2`, as deterministic abstract functions. Contracts can compare a result with the same call on identical arguments. Executable calls use the ES pack, which is always loaded, for domain checks and range guarantees.
 
 A test for zero follows the operands of `+`, `-`, `*`, `x ** 2`, `Math.abs` and `Math.sqrt`. So a contract can say that the distance of a point to itself is zero. It has to require finite coordinates, because `Infinity - Infinity` is NaN:
@@ -313,9 +315,9 @@ Bounds for a value in `[0, 1)` times a constant come from the rounded endpoints:
 
 ### Select a default for each function
 
-Plain `number` means `float64` by default. Use a leading JSDoc comment `/** @numeric int */` or `/** @numeric float64 */` to choose the meaning of `number` for one function. Explicit types override the default. A local without a type can hold any number, also if it starts at an integer, as in `let total = 0`.
+Plain `number` means `float64` by default. Use a leading JSDoc comment `/** @numeric int */` or `/** @numeric float64 */` to choose the meaning of `number` for one function. Explicit types override the default. A local without a type can hold any number, also if it starts at an integer, as in `let total = 0`. The same is true for the elements of an array that starts with integers, as in `const sizes = [1]`, and for the fields of the objects in one.
 
-The checker still treats such a local as an integer if it only gets integers, as in `i++`, or if the code needs one, for example as an index. It then reports a value that may not be a safe integer. Where arithmetic on such a local can leave the safe range, the checker treats it as a `float64` as well, unless the code needs an integer or you pass `--require-certificates`. Where `number` means an integer, as with `@numeric int`, it reports the arithmetic instead. The accumulator of a `reduce` can start at an integer and hold any number too. Declare a local as `int` if it must always be an integer.
+The checker still treats such a value as an integer if it only gets integers, as in `i++`, or if the code needs one, for example as an index. It then reports a value that may not be a safe integer. Where arithmetic on such a local can leave the safe range, the checker treats it as a `float64` as well, unless the code needs an integer or you pass `--require-certificates`. Where `number` means an integer, as with `@numeric int`, it reports the arithmetic instead. The accumulator of a `reduce` can start at an integer and hold any number too. Declare a local as `int` if it must always be an integer.
 
 ### Migrate integer proofs
 
@@ -331,7 +333,7 @@ Two tools state how far a floating-point result can be from the exact one. [Adva
 ## Limits
 
 - By default the model supplies no trigonometric identities or accuracy bounds, and counterexamples that involve the trigonometric functions can be abstract.
-- For unannotated functions, `--float64` rejects remainder outside the [supported cases](#remainder), unsupported Math methods, arrays, library object parameters and quantified expressions. Termination measures must use `bigint`.
+- For unannotated functions, `--float64` rejects unsupported Math methods, arrays, library object parameters and quantified expressions. Termination measures must use `bigint`.
 - If the solver gives no answer on a possible violation, the checker retries in a fresh solver, and then with floating-point arguments fixed to values that satisfy the preconditions, which can only find a counterexample. Otherwise the diagnostic remains inconclusive.
 - Proofs about bits have no linear certificates, so `--require-certificates` rejects them.
 - Relating `x | 0` to a fractional `x`, as in `(x | 0) === Math.floor(x)`, can take several seconds or reach the solver limit. Masks and shifts of the same inputs do not.

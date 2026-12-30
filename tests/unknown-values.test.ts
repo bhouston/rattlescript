@@ -342,7 +342,7 @@ export function f(x: any, y: any): ${result} { ${body} }`);
 });
 
 test.each([
-  ['x: { readonly a: unknown }', 'x.a === 1', 'A field of type unknown is unsupported. Declare a scalar type'],
+  ['x: readonly { readonly a: unknown }[]', 'x[0].a === 1', 'of the type unknown or any, or with only null'],
   ['x: readonly unknown[][]', 'x.length > 0', 'Array parameters need elements that are scalars'],
   ['x: ReadonlyMap<string, unknown>', 'x.size > 0', 'Map and Set keys and values of type unknown are unsupported'],
   ['x: unknown = 1', 'x === 1', 'A parameter of type unknown or any cannot have a default. Write x ?? value'],
@@ -1023,6 +1023,79 @@ test.each([
   expect(verified).toEqual(['id']);
   expect(messages).toEqual([message]);
 });
+// A new object, an array or an object with declared fields for one of these parameters (#1874).
+const takers = `interface P { a: number }
+/** @ensures result === (typeof x === 'object') */
+export function plain(x: object): boolean { return typeof x === 'object'; }
+/** @ensures result === (x === y) */
+export function eq(x: object, y: object): boolean { return x === y; }
+/** @ensures result === x */
+export function id(x: object): object { return x; }
+/** @ensures result === (x === null) */
+export function nil(x: unknown): boolean { return x === null; }
+/** @requires n > 0
+ * @ensures result > 0 */
+export function positive(n: number): number { return n; }
+`;
+const callers = ['plain', 'eq', 'id', 'nil', 'positive'];
+test.each([true, false])('passes an object for a value of the type object with isolated %s', async (isolated) => {
+  await verifies(
+    `${same('result')}
+/**
+ * @returns {boolean}
+ * @ensures result
+ */
+export function f() { return same({ x: 1 }); }`,
+    '.js',
+    { isolated },
+  );
+});
+test('passes new and declared objects for any value', () =>
+  verifies(`${takers}
+/** @ensures result */
+export function made(n: number): boolean { return plain({ x: n, 'y-z': [n, 'a'], z: { b: true } }) && plain([]); }
+export function names(p: P, xs: readonly number[], ps: readonly P[]): boolean { return eq(p, xs) || eq(ps, p); }
+export function there(p?: P): object | undefined { return p ? id(p) : undefined; }
+export function list(xs: readonly number[] | null): object | null { return xs !== null ? id(xs) : null; }
+export function element(ps: readonly P[]): object | undefined { return ps.length > 0 ? id(ps[0]!) : undefined; }
+/** @ensures !result */
+export function notNull(xs: readonly string[]): boolean { return nil({ x: 1 }) || nil(xs); }
+`));
+test.each([
+  ['/** @ensures !result */\nexport function f(): boolean { return plain({ x: 1 }); }', 'Postcondition failed'],
+  // The proof knows neither that two names are one object nor that a new object is another one.
+  ['/** @ensures result */\nexport function f(p: P): boolean { return eq(p, p); }', 'Postcondition failed'],
+  ['/** @ensures !result */\nexport function f(p: P): boolean { return eq(p, p); }', 'Postcondition failed'],
+  [
+    '/** @ensures false */\nexport function f(p: P): boolean { return plain({ x: [p.a, { p }] }); }',
+    'Postcondition failed',
+  ],
+  // A function can have the fields of P.
+  ['/** @ensures result */\nexport function f(p: P): boolean { return plain(p); }', 'Postcondition failed'],
+  ['export function f(p?: P): object { return id(p!); }', 'Precondition failed calling id'],
+  ['export function f(xs?: readonly number[]): object { return id(xs!); }', 'Precondition failed calling id'],
+  ['export function f(ps: readonly P[]): object { return id(ps[0]!); }', 'Precondition failed calling id'],
+  [
+    'export function f(n: number): boolean { return plain({ x: [positive(n)] }); }',
+    'Precondition failed calling positive',
+  ],
+  ['export function f(xs: readonly number[]): boolean { return plain({ x: xs[3] }); }', 'Array index out of bounds'],
+  ['export function f(): boolean { return plain({ valueOf() { return 1; } }); }', 'needs members such as x: 1'],
+  ['export function f(): boolean { return plain({ get x() { return 1; } }); }', 'needs members such as x: 1'],
+  [
+    'export function f(): boolean { return plain({ valueOf: () => 1 }); }',
+    'cannot have a spread, a hole or a function',
+  ],
+  [
+    'export function f(xs: readonly number[]): boolean { return plain([...xs]); }',
+    'cannot have a spread, a hole or a function',
+  ],
+])('proves what an object gives and refuses the rest: %s', async (source, message) => {
+  const { verified, messages } = await check(`${takers}${source}`);
+  expect(verified.filter((name) => name === 'f')).toEqual([]);
+  expect(verified).toEqual(expect.arrayContaining(callers));
+  expect(messages).toEqual([expect.stringContaining(message)]);
+});
 test('keeps reads of an undeclared field an error', async () => {
   const { messages } = await check(
     '/** @param {object} o\n * @returns {number} */\nexport function f(o) { return o.a; }',
@@ -1034,4 +1107,71 @@ test('keeps reads of an undeclared field an error', async () => {
 export function f(o: object, p: { a: number }): number { p.a = 1; Object.assign(o, { a: 2 }); return p.a; }`);
   expect(verified).toEqual([]);
   expect(changed).toHaveLength(1);
+});
+
+// Fields of the type unknown and any (#1655).
+const limitOf = (claim: string, type: string) => `/**
+ * @param {{ limit?: ${type} }} options
+ * @returns {number}
+ * @ensures ${claim}
+ */
+export function limitOf(options) { return typeof options.limit === 'number' ? options.limit : 10; }`;
+test.each([
+  ['unknown', true],
+  ['unknown', false],
+  ['any', true],
+  ['any', false],
+])('narrows a field of the type %s with isolated %s', async (type, isolated) => {
+  await verifies(limitOf("typeof options.limit === 'number' || result === 10", type), '.js', { isolated });
+  const { verified, messages } = await check(limitOf('result === 10', type), '.js', { isolated });
+  expect({ verified, messages }).toEqual({ verified: [], messages: ['Postcondition failed'] });
+});
+test('reads a field of any type in every form of a parameter', () =>
+  verifies(`
+class Settings { limit: any = 1; }
+/** @ensures typeof c.limit === 'number' || result === 0 */
+export function instance(c: Settings): number { return typeof c.limit === 'number' ? c.limit : 0; }
+/** @ensures typeof a === 'number' || result === 0 */
+export function pattern({ a }: { a: unknown }): number { return typeof a === 'number' ? a : 0; }
+/** @ensures typeof o.p.q === 'string' ? result === o.p.q : result === '' */
+export function nested(o: { p: { q: unknown } }): string { return typeof o.p.q === 'string' ? o.p.q : ''; }
+/** @ensures implies(!o, result === 0) */
+export function missing(o?: { q: unknown }): number { return o && typeof o.q === 'number' ? o.q : 0; }
+/** @ensures o.a === undefined ? result === 3 : Object.is(result, o.a) || o.a === null */
+export function fallback(o: { a?: unknown }): unknown { return o.a ?? 3; }
+/** @ensures typeof o.a === 'number' ? Object.is(result, o.a) : result === 1 */
+export function given(o: { a?: unknown }): number { return typeof o.a === 'number' ? o.a : 1; }
+/** @ensures result === 6 */
+export function calls(): number { return given({ a: 5 }) + given({ a: 'x' }) * given({}); }
+/** @ensures implies(p.a === 3, result === 3) */
+export function passes(p: { a: number | string }): number { return given(p); }
+`));
+const takes = `interface Any { a: any }
+/** @ensures result === n */
+export function takes(n: 0 | 1): number { return n; }
+/** @ensures Object.is(result, o.a) */
+export function field(o: { a: number }): number { return o.a; }`;
+test.each([
+  ['return o.a;', expected('float64')],
+  ['return takes(o.a);', expected('float64')],
+  ['const n: 0 | 1 = o.a; return n;', expected('float64')],
+  ['return field(o);', 'The type of a is any, which TypeScript accepts for every other type'],
+  ['const p: { a: 0 | 1 } = o; return p.a;', 'The type of a is any, which TypeScript accepts for every other type'],
+  ['return o.a as number;', 'o.a can be something other than number'],
+  // The write can also change the field that the test has read.
+  ["if (typeof o.a !== 'number') return 0; o.a = 'x'; return o.a;", 'A field of type any is unsupported'],
+  ["if (typeof o.a !== 'number') return 0; q.a = 'x'; return o.a;", 'A field of type any is unsupported'],
+])('proves the type of a field of the type any: %s', async (body, message) => {
+  const { verified, messages } = await check(`${takes}
+export function f(o: Any, q: Any): number { ${body} }`);
+  expect(verified).not.toContain('f');
+  expect(messages.join()).toContain(message);
+});
+test('keeps a field of any type out of a trusted function, which could change an object in it', async () => {
+  const { verified, messages } = await check(`
+/** @trusted
+ * @ensures result >= 0 */
+export function f(o: { readonly a: unknown }): number { return 1; }`);
+  expect(verified).toEqual([]);
+  expect(messages.join()).toContain('A field of type unknown is unsupported');
 });

@@ -250,5 +250,19 @@ interface Heater {
 ```
 
 Each read has a value of its own, so `heater.power` can differ from the last value that code set. The `@ensures` of `get`
-must hold for every read. A contract of a function cannot read such a field. Leave out `get` or `set` to allow only one of the
-two. The verifier assumes that a write changes no `readonly` field of any object.
+must hold for every read. A contract of a function cannot read such a field.
+
+To relate the two, state what a read gives after the write with `@ensures` on `set`, where `this.power` is the field:
+
+```ts
+interface Lamp {
+  get level(): float64;
+  /** @ensures !(0 <= value && value <= 1) || this.level === value */
+  set level(value: float64);
+}
+```
+
+Reads then give the same value until code sets the field of any object or calls a method without a result, and contracts of functions can read it. Such a `get` has no tags of its own and gives a `float64`, a floating alias such as `NormalizedFloat`, a boolean or a string.
+
+Leave out `get` or `set` to allow only one of the
+two. `set` can also take library objects, listed after the scalar type, as in `value: string | CanvasGradient`. The verifier assumes that a write changes no `readonly` field of any object.

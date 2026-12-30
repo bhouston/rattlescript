@@ -176,6 +176,18 @@ test('checks class methods and rejects JSX in them', async () => {
   });
 });
 
+test('a hidden error in the project gives no message about a tag', async () => {
+  const hidden =
+    "function build(): number {\n  // @ts-ignore\n  return 'x';\n}\nexport const made: number[] = [build()];\n";
+  for (const jsx of ['<p />', '<p title="a">b</p>', '<Foo />', '<Foo title="a" />', '<this.tag />', '<></>']) {
+    const cls = counter(`const x = ${jsx}; return this.count + 1;`, '');
+    const code = `${hidden}function Foo(_: { title?: string }) { return null; }\n${cls}`;
+    const { problems } = await check({ 'a.tsx': code });
+    expect(problems.join('\n')).toContain(jsxError);
+    expect(problems.join('\n')).not.toContain('Cannot find name');
+  }
+});
+
 test('module code is still checked beside a component', async () => {
   const code = typed('total', '1n') + 'function View() { return <p />; }\n';
   for (const statement of ['export default <p />;', 'export default View();', 'View();']) {
@@ -574,12 +586,10 @@ test.each([
 // the spread diagnostic changes, so a single unsupported helper cannot hide the other dependencies.
 const withoutHelpers = (source: string) => source.replace(/\{\.\.\.[a-zA-Z]+\(props\)\}/g, '');
 const noRef = withoutHelpers(shapeCurve).replace('ref={pathRef}', '');
-const noPathRef = noRef.replace(', pathRef', '').replace('pathRef: unknown;', '');
 test.each([
   ['CurveImpl ref', withoutHelpers(shapeCurve), 'key, ref and __proto__'],
-  ['CurveImpl unknown path ref', noRef, 'A field of type unknown'],
-  ['CurveImpl layout hook', noPathRef, 'useChartLayout has no checked signature'],
-  ['CurveImpl class helper', noPathRef.replace('useChartLayout()', "'horizontal'"), 'clsx has no checked signature'],
+  ['CurveImpl layout hook', noRef, 'useChartLayout has no checked signature'],
+  ['CurveImpl class helper', noRef.replace('useChartLayout()', "'horizontal'"), 'clsx has no checked signature'],
   ['DotImpl class helper', withoutHelpers(shapeDot), 'clsx has no checked signature'],
   [
     'DotImpl numeric guard',

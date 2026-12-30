@@ -3,22 +3,30 @@ import ts from 'typescript';
 import {
   type Expr,
   type ExternalCall,
+  type ExternalMethod,
   type Location,
   type Param,
   type Sort,
+  type Stmt,
+  nullable,
   numericRefinement,
 } from '@verifyscript/ir';
+import { nilOf } from './declared-sorts.js';
 import { type Library, packFile, platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { executable, type Lowering, type Mode } from './lowering.js';
+import { webAttribute, webDeclaration } from './patches.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 
 // Every field with a scalar type is an input of the function.
 export function libraryInputs(name: string, library: Library, mixed: boolean, at: ts.Node): Param[] {
-  return [...library.fields].flatMap(([field, { nullable, ...info }]) => {
-    if (info.sort.startsWith('float') && !mixed) fail(at, 'Floating library fields require mixed mode');
+  return [...library.fields].flatMap(([field, { nullable, state, ...info }]) => {
+    if (info.sort.startsWith('float') && !mixed) {
+      if (state) return [];
+      fail(at, 'Floating library fields require mixed mode');
+    }
     const path = name + '.' + field;
     return [{ name: path, ...info }, ...(nullable ? [{ name: path + ' !== null', sort: 'boolean' as const }] : [])];
   });
@@ -27,7 +35,7 @@ export function libraryInputs(name: string, library: Library, mixed: boolean, at
 // A library object is never a value. A path such as `event.target` names its fields, which become
 // inputs when the path is first used, because types such as Node contain themselves.
 export function objectPath(lowering: Lowering, node: ts.Expression): string | undefined {
-  const { libs, fn, objects, mixed, guards } = lowering;
+  const { objects } = lowering;
   // Every read through the path checks that it is not null.
   if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node)) return objectPath(lowering, node.expression);
   if (ts.isIdentifier(node)) {
@@ -37,22 +45,30 @@ export function objectPath(lowering: Lowering, node: ts.Expression): string | un
   if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
   const owner = objectPath(lowering, node.expression);
   if (!owner) return;
+  const key = node.name.text;
   const { fields, objects: nested, accessors } = objects.get(owner)!;
-  const field = nested.get(node.name.text);
-  if (!field)
-    return fields.has(node.name.text) || accessors.has(node.name.text)
-      ? undefined
-      : fail(node, 'Expected a declared library field');
-  const name = owner + '.' + node.name.text;
-  if (!objects.has(name)) {
-    const library = libs.get(field.type)!;
-    objects.set(name, library);
-    const inputs = libraryInputs(name, library, mixed, node);
-    fn.params.push(...inputs);
-    if (field.nullable) fn.params.push({ name: name + ' !== null', sort: 'boolean' });
-    guards.set(name, [...guardOf(lowering, owner), ...(field.nullable ? [name + ' !== null'] : [])]);
-    lowering.refine(inputs);
-  }
+  if (nested.has(key)) return nestedPath(lowering, owner, key, node);
+  return fields.has(key) ||
+    accessors.has(key) ||
+    webField(node, lowering.checker) ||
+    isPageWrite(node, lowering.checker)
+    ? undefined
+    : fail(node, 'Expected a declared library field');
+}
+
+/** The path of the object in a field of another one. Its fields become inputs. */
+export function nestedPath(lowering: Lowering, owner: string, key: string, node: ts.Node): string {
+  const { libs, fn, objects, mixed, guards } = lowering;
+  const name = owner + '.' + key;
+  if (objects.has(name)) return name;
+  const field = objects.get(owner)!.objects.get(key)!;
+  const library = libs.get(field.type)!;
+  objects.set(name, library);
+  const inputs = libraryInputs(name, library, mixed, node);
+  fn.params.push(...inputs);
+  if (field.nullable) fn.params.push({ name: name + ' !== null', sort: 'boolean' });
+  guards.set(name, [...guardOf(lowering, owner), ...(field.nullable ? [name + ' !== null'] : [])]);
+  lowering.refine(inputs);
   return name;
 }
 
@@ -172,8 +188,10 @@ export function accessorCall(
 ): ExternalCall | undefined {
   const { objects, mixed, float64, fieldsRead } = lowering;
   const path = objectPath(lowering, node.expression);
-  const accessors = path && objects.get(path)!.accessors.get(node.name.text);
-  if (!accessors) return;
+  const library = path ? objects.get(path)! : undefined;
+  const accessors = library?.accessors.get(node.name.text);
+  // A field whose setter has a contract is an input.
+  if (!path || !accessors || (kind === 'get' && library?.fields.has(node.name.text))) return;
   const text = node.getText();
   if (kind === 'get' && (lowering.proofContext(mode) || mode.quantified))
     fail(
@@ -192,17 +210,77 @@ export function accessorCall(
   return { kind: 'external', loc: location(node), receiver: path, spec, args, guard: guardOf(lowering, path) };
 }
 
-/** `context.lineWidth = 2` or `context.globalAlpha *= 0.5` for a field that the pack declares with `set`. */
+/** The external call that a write to a field of the page becomes. It can throw, and nothing is known afterwards. */
+const pageWrite = (name: string): ExternalMethod => ({
+  name,
+  params: [],
+  fields: new Set(),
+  float64: false,
+  sort: 'void',
+  requires: [],
+  ensures: [],
+  throws: true,
+});
+
+/** Whether code sets a field here that TypeScript's own library declares for the DOM. */
+const isPageWrite = (node: ts.PropertyAccessExpression, checker: ts.TypeChecker) => {
+  const { parent } = node;
+  const written = ts.isBinaryExpression(parent)
+    ? parent.left === node &&
+      parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+    : ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent);
+  return written && !!checker.getSymbolAtLocation(node.name)?.declarations?.every(webAttribute);
+};
+
+/**
+ * `context.lineWidth = 2`, `context.globalAlpha *= 0.5` or `element.hidden = true`: a write to a field of a library object.
+ * `value` gives the new value, with the given sort if there is one. `given` is the expression on the right of a plain `=`.
+ */
 export function setField(
   lowering: Lowering,
   left: ts.Expression,
+  value: (sort: Sort | undefined, read: () => Typed) => Expr,
   scope: Scope,
-  value: (sort: Sort, read: () => Typed) => Expr,
-): ExternalCall | undefined {
+  given?: ts.Expression,
+): Stmt[] | undefined {
   if (!ts.isPropertyAccessExpression(left) || left.questionDotToken) return;
+  const { checker, objects, libs, fieldsRead } = lowering;
+  const key = left.name.text;
+  const loc = location(left);
+  const read = () => lowering.expression(left, scope, executable);
   const call = accessorCall(lowering, left, 'set', executable, []);
-  if (call)
-    return { ...call, args: [value(call.spec.params[0]!.sort, () => lowering.expression(left, scope, executable))] };
+  const path = call ? undefined : objectPath(lowering, left.expression);
+  const writes = !!path && isPageWrite(left, checker);
+  const object = (call || writes) && given ? objectPath(lowering, given) : undefined;
+  if (call) {
+    if (object) {
+      const types = objects.get(call.receiver)!.accessors.get(key)!.objects ?? [];
+      if (!types.some((type) => libs.get(type) === objects.get(object))) whole(lowering, given!);
+      // The clauses describe a scalar.
+      const spec = { ...call.spec, params: [], requires: [] };
+      return [{ ...call, spec, guard: [...call.guard!, ...guardOf(lowering, object)] }];
+    }
+    const set = { ...call, args: [value(call.spec.params[0]!.sort, read)] };
+    const field = objects.get(call.receiver)!.fields.get(key);
+    if (!field) return [set];
+    const name = call.receiver + '.' + key;
+    fieldsRead.add(name);
+    const type = field.refinement && numericRefinement(field.refinement, 'result', loc, false);
+    const spec = { ...call.spec, sort: field.sort, ensures: [...call.spec.ensures, ...(type ? [type] : [])] };
+    return [{ kind: 'assign', name, expr: { ...set, spec }, loc }];
+  }
+  if (path && writes) {
+    const name = path + '.' + key;
+    const spec = pageWrite(name);
+    lowering.pageWrites.add(spec);
+    const declared = webField(left, checker)?.sort;
+    const stored: Stmt[] = object
+      ? []
+      : [{ kind: 'const', name: lowering.freshCallbackBinding(), expr: value(declared, read), loc }];
+    const guard = [...guardOf(lowering, path), ...(object ? guardOf(lowering, object) : [])];
+    return [...stored, { kind: 'external', receiver: path, spec, args: [], guard, loc }];
+  }
   if (fieldPath(lowering, left))
     fail(left, `A proof takes ${left.getText()} as fixed during a call, so a checked function cannot set it`);
 }
@@ -215,7 +293,7 @@ export function objectRead(
   scope: Scope,
   mode: Mode,
 ): Typed {
-  const { objects } = lowering;
+  const { objects, mixed } = lowering;
   const loc = location(node);
   const object = objects.get(accessed)!;
   if (ts.isElementAccessExpression(node) && object.elements) {
@@ -237,33 +315,68 @@ export function objectRead(
   if (object.objects.has(key)) whole(lowering, node);
   const read = ts.isPropertyAccessExpression(node) && accessorCall(lowering, node, 'get', mode, []);
   if (read) return { sort: read.spec.sort as Sort, expr: read };
-  if (!object.fields.has(key)) return fail(node, 'Expected a declared library field');
+  if (!object.fields.has(key)) {
+    const type = [...lowering.libs].find(([, library]) => library === object)![0];
+    const call = { receiver: accessed, guard: guardOf(lowering, accessed) };
+    const fresh = ts.isPropertyAccessExpression(node) && freshRead(lowering, node, mode, type, call);
+    return fresh || fail(node, 'Expected a declared library field');
+  }
+  if (!mixed && object.fields.get(key)!.state && object.fields.get(key)!.sort === 'float64')
+    fail(node, `${node.getText()} requires float64 mode`);
   return fieldValue(lowering, loc, [accessed, key]);
 }
 
+/** A field that TypeScript's own library declares for the DOM, whose value no contract describes. */
+function webField(node: ts.PropertyAccessExpression, checker: ts.TypeChecker): { sort: Sort; at: ts.Node } | undefined {
+  const symbol = checker.getSymbolAtLocation(node.name);
+  const at = symbol?.declarations?.[0];
+  if (!symbol || !at || !symbol.declarations!.every(webDeclaration)) return;
+  // The declared type, not the one that TypeScript narrows after an assignment.
+  const declared = checker.getTypeOfSymbol(symbol);
+  const nil = nilOf(declared);
+  const { flags } = checker.getBaseTypeOfLiteralType(checker.getNonNullableType(declared));
+  const sort =
+    flags & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral)
+      ? 'boolean'
+      : flags & ts.TypeFlags.String
+        ? 'string'
+        : flags & ts.TypeFlags.Number
+          ? 'float64'
+          : undefined;
+  return sort && !nil.undefined ? { sort: nullable(sort, nil), at } : undefined;
+}
+
 /**
- * A field of a global object that the pack declares as a field of `Window`, as `navigator.hardwareConcurrency`. The pack
- * leaves out those that can throw, such as `localStorage`. Other code can run between two calls, so unlike a field of a
- * parameter, each read gives a value of its own.
+ * A read that gives a value of its own, because other code can change the field between two reads. The value has the type
+ * and the range that the pack or TypeScript's library declares.
  */
-export function globalRead(lowering: Lowering, node: ts.Expression, mode: Mode): Typed | undefined {
+function freshRead(
+  lowering: Lowering,
+  node: ts.PropertyAccessExpression,
+  mode: Mode,
+  type: string,
+  call: Pick<ExternalCall, 'receiver' | 'guard'>,
+  exists?: { requires: Expr[]; asks: string[] },
+): Typed | undefined {
   const { checker, libs, mixed } = lowering;
-  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken || !platformGlobal(node.expression, checker))
-    return;
-  const name = node.expression.text;
-  const object = libs.get('Window')?.objects.get(name);
-  const field = object && !object.nullable && libs.get(object.type)!.fields.get(node.name.text);
-  if (!field)
-    return fail(
-      node,
-      `${name} is a global object, and no contract describes ${node.getText()}. Pass the value as a parameter`,
-    );
-  const { sort, range, refinement, nullable } = field;
-  if (nullable) fail(node, `${node.getText()} can be null. Pass the value as a parameter`);
+  const library = libs.get(type)!;
+  const key = node.name.text;
+  const field = library.fields.get(key);
+  const read = library.accessors.get(key)?.get;
+  const web = field || read ? undefined : webField(node, checker);
+  const sort = read
+    ? (read.sort as Sort)
+    : field
+      ? nullable(field.sort, { null: !!field.nullable, undefined: false })
+      : web?.sort;
+  if (!sort) return;
   if (lowering.proofContext(mode) || mode.quantified)
     fail(node, `The value of ${node.getText()} can change, so only executable code can read it. Read it into a const`);
   if (sort.startsWith('float') && !mixed) fail(node, 'Floating library fields require mixed mode');
   const loc = location(node);
+  const { range, refinement } = field ?? {};
+  if (field?.nullable && (range || refinement))
+    fail(node, `${node.getText()} can be null. Pass the value as a parameter`);
   const result: Expr = { kind: 'var', name: 'result', loc };
   const bound = (op: '<=' | '>=', value: number): Expr => ({
     kind: 'binary',
@@ -273,25 +386,58 @@ export function globalRead(lowering: Lowering, node: ts.Expression, mode: Mode):
     loc,
   });
   const domain = refinement && numericRefinement(refinement, 'result', loc, false);
-  return {
+  const name = type + '.' + key;
+  const spec: ExternalMethod = read ?? {
+    name,
+    params: [],
+    fields: new Set(),
+    float64: sort.startsWith('float'),
     sort,
-    expr: {
-      kind: 'external',
-      loc,
-      receiver: name,
-      args: [],
-      spec: {
-        name: `${object.type}.${node.name.text}`,
-        params: [],
-        fields: new Set(),
-        float64: sort.startsWith('float'),
-        sort,
-        requires: [{ kind: 'test', test: 'defined', of: name, loc }],
-        asks: [`${name} does not exist everywhere. Test typeof ${name} !== 'undefined' first`],
-        ensures: [...(range ? [bound('>=', range.min), bound('<=', range.max)] : []), ...(domain ? [domain] : [])],
-      },
-    },
+    requires: [],
+    ensures: [...(range ? [bound('>=', range.min), bound('<=', range.max)] : []), ...(domain ? [domain] : [])],
+    // Only the type is known, and some getters throw, such as that of `document.cookie`.
+    ...(web && { throws: true, declaration: { name, declaration: web.at.getText(), ...location(web.at) } }),
   };
+  return { sort, expr: { kind: 'external', loc, ...call, args: [], spec: { ...spec, ...exists } } };
+}
+
+/**
+ * A field of a global object that the pack declares as a field of `Window`, as `navigator.hardwareConcurrency` or
+ * `document.children.length`. The pack leaves out the objects that can be missing, such as `localStorage`, which can
+ * throw. Other code can run between two calls, so unlike a field of a parameter, each read gives a value of its own.
+ */
+export function globalRead(lowering: Lowering, node: ts.Expression, mode: Mode): Typed | undefined {
+  const { checker, libs } = lowering;
+  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
+  const path: ts.PropertyAccessExpression[] = [];
+  let root = node.expression;
+  for (; ts.isPropertyAccessExpression(root) && !root.questionDotToken; root = root.expression) path.unshift(root);
+  if (!platformGlobal(root, checker)) return;
+  const name = root.text;
+  let object = libs.get('Window')?.objects.get(name);
+  if (path.length && !object) return;
+  for (const { name: key } of path)
+    object = object && !object.nullable ? libs.get(object.type)!.objects.get(key.text) : undefined;
+  const read =
+    object &&
+    !object.nullable &&
+    freshRead(
+      lowering,
+      node,
+      mode,
+      object.type,
+      { receiver: node.expression.getText() },
+      {
+        requires: [{ kind: 'test', test: 'defined', of: name, loc: location(node) }],
+        asks: [`${name} does not exist everywhere. Test typeof ${name} !== 'undefined' first`],
+      },
+    );
+  if (read) return read;
+  if (object?.nullable) fail(node, `${node.expression.getText()} can be null. Pass the object as a parameter`);
+  return fail(
+    node,
+    `${name} is a global object, and no contract describes ${node.getText()}. Pass the value as a parameter`,
+  );
 }
 
 // A call of a library method: one with a contract, or a modeled read such as `view.getInt8(i)`.

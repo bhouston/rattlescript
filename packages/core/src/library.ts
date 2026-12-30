@@ -12,7 +12,7 @@ import { knownNumericType, packType } from './jsdoc-numeric.js';
 import { matchesEncodingRange } from './verified-arithmetic.js';
 import { rangePair } from './numeric-limits.js';
 import { builtIn, declarationFile, implementationFile } from './extensions.js';
-import { externalMethod } from './external.js';
+import { externalMethod, unionTypes } from './external.js';
 import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -22,13 +22,27 @@ export interface Library {
   file: string;
   elements?: Range;
   intrinsics?: Set<string>;
-  fields: Map<string, { sort: Exclude<Sort, 'bigint'>; range?: Range; refinement?: string; nullable?: true }>;
+  fields: Map<string, LibraryField>;
   /** Fields that hold another library object, with the name of its interface. */
   objects: Map<string, { type: string; nullable?: true }>;
   methods: Map<string, ReadMethod>;
   external: Map<string, ExternalMethod>;
   /** Fields with a value that code or the platform can change, declared by `get` and `set`. No proof keeps one. */
-  accessors: Map<string, { get?: ExternalMethod; set?: ExternalMethod }>;
+  accessors: Map<string, Accessors>;
+}
+interface LibraryField {
+  sort: Exclude<Sort, 'bigint'>;
+  range?: Range;
+  refinement?: string;
+  nullable?: true;
+  /** Code can set the field, and the contract of its setter says what a read gives then. */
+  state?: true;
+}
+interface Accessors {
+  get?: ExternalMethod;
+  set?: ExternalMethod;
+  /** The library objects that code can also store, such as a `CanvasGradient` in `fillStyle`. */
+  objects?: string[];
 }
 export type Libraries = Map<string, Library>;
 
@@ -72,6 +86,10 @@ export const platformFile = (source: ts.SourceFile) =>
 const packs = resolve(dirname(contractPath('es')), '..') + sep;
 /** Whether a file is one of the packs of this package. */
 export const packFile = (source: Pick<ts.SourceFile, 'fileName'>) => resolve(source.fileName).startsWith(packs);
+
+/** The bundled pack that a file belongs to, such as `dom`. */
+export const packOf = (fileName: string) =>
+  packFile({ fileName }) ? resolve(fileName).slice(packs.length).split(sep)[0] : undefined;
 
 /** The library types that an expression, a declaration or a type uses, for one that has no model. */
 export function libraryTypes(node: ts.Node, checker: ts.TypeChecker): string[] {
@@ -321,7 +339,8 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
         node.typeParameters ||
         node.heritageClauses ||
         node.modifiers ||
-        !node.members.length
+        // A pack can name an object that has nothing to state, such as a gradient.
+        (!node.members.length && !packFile(source))
       )
         reject(node, 'Expected an ambient interface with members');
       const name = node.name.text;
@@ -520,10 +539,35 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
       for (const member of accessors) {
         const key = (member.name as ts.Identifier).text;
         const get = ts.isGetAccessor(member);
-        const spec = externalMethod(name + '.' + key, member, lib, reject);
+        const own = accessors.find((a) => ts.isGetAccessor(a) && a.name.getText(source) === key);
+        const spec = externalMethod(name + '.' + key, member, lib, reject, own?.type);
         if (spec.params.length !== (get ? 0 : 1) || spec.params[0]?.optional || (spec.sort === 'void') === get)
           reject(member, get ? 'Expected a type for the value that a read gives' : 'Expected one required parameter');
-        lib.accessors.set(key, { ...lib.accessors.get(key), [get ? 'get' : 'set']: spec });
+        const types = get ? [] : unionTypes(member.parameters[0]!.type).slice(1);
+        const objects = types.map((type) => type.getText(source));
+        for (const [i, type] of types.entries())
+          if (!interfaces.has(objects[i]!)) reject(type, 'Expected a library object after the scalar type');
+        lib.accessors.set(key, {
+          ...lib.accessors.get(key),
+          [get ? 'get' : 'set']: spec,
+          ...(objects.length && { objects }),
+        });
+      }
+      // The contract of a setter makes the field an input, which a write changes.
+      for (const [key, { get, set }] of lib.accessors) {
+        if (!get || !set?.ensures.length) continue;
+        const member = accessors.find((a) => ts.isGetAccessor(a) && a.name.getText(source) === key)!;
+        if (
+          ts.getJSDocTags(member).length ||
+          (get.sort !== 'string' && get.sort !== 'boolean' && get.sort !== 'float64')
+        )
+          reject(
+            member,
+            'With @ensures on set, get can only have the type float64, boolean, string or a floating alias',
+          );
+        const refinement = packType(member.type);
+        lib.fields.set(key, { sort: get.sort, ...(refinement && { refinement }), state: true });
+        lib.accessors.get(key)!.get = undefined;
       }
       if (lib.elements && (lib.fields.get('length')?.range?.min ?? -1) < 0)
         reject(node, 'Indexed reads require a nonnegative length field');
@@ -541,6 +585,9 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
   }
   return libs;
 }
+
+/** The global objects that the DOM pack declares as fields of `Window`, and that are never null. */
+export const pageObjects = ['document', 'history', 'location', 'navigator', 'performance', 'screen'];
 
 /** A variable that the platform declares and no code of the project does. */
 export function platformGlobal(node: ts.Node, checker: ts.TypeChecker): node is ts.Identifier {

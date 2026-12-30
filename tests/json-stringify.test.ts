@@ -46,10 +46,10 @@ test('JSON.stringify gives null for a number that is not finite, and the text of
 });
 
 test('JSON.stringify refuses values that throw, give undefined or run toJSON', async () => {
-  for (const type of ['string', 'bigint', 'unknown', 'number | undefined'])
+  for (const type of ['bigint', 'unknown', 'number | undefined', 'string | undefined', '{ readonly n: number }'])
     expect(await text(type, 'result.length > 0')).toEqual({
       verified: [],
-      messages: [expect.stringContaining('JSON.stringify is supported only for a number, a boolean or null')],
+      messages: [expect.stringContaining('JSON.stringify is supported only for a string, a number')],
     });
   expect((await text('number', 'result.length > 0', 'x, null, 2')).messages).toEqual([
     'Expected JSON.stringify(value) with one argument',
@@ -61,4 +61,92 @@ export class Names {
   toJSON(): string { return JSON.stringify(this.count); }
 }`);
   expect(replaced.verified).toEqual([]);
+});
+
+test('JSON.stringify of a text has its quotes and escapes', async () => {
+  const good = { verified: ['f'], messages: [] };
+  const bad = { verified: [], messages: ['Postcondition failed'] };
+  for (const claim of [
+    'result.length >= x.length + 2 && result.length <= 6 * x.length + 2',
+    `result.startsWith('"') && result.endsWith('"')`,
+    String.raw`implies(/^[a-z ]*$/.test(x), result === '"' + x + '"')`,
+    String.raw`!/[\0-\x1f]/.test(result)`,
+  ])
+    expect(await text('string', claim), claim).toEqual(good);
+  expect(await text('string', `result === '"' + x + '"'`)).toEqual(bad);
+  expect(await text('string', 'result.length <= 5 * x.length + 2')).toEqual(bad);
+  // The compiler knows the text of a literal, also with a surrogate that has no pair.
+  for (const value of ['a"b', '\\', '\n\0', '\ud800', '\u{1f600}', '\u2028']) {
+    // A line separator would end the line of the tag.
+    const quote = (given: string) => JSON.stringify(given).replaceAll('\u2028', String.raw`\u2028`);
+    const [code, json] = [quote(value), quote(JSON.stringify(value))];
+    expect(await text('string', `result === ${json}`, code), code).toEqual(good);
+    expect(await text('string', `result === ${json} + '.'`, code), code).toEqual(bad);
+  }
+  expect(
+    await check(`/** @ensures result === (x === y) */
+export function f(x: string, y: string): boolean { return JSON.stringify(x) === JSON.stringify(y); }`),
+  ).toEqual(good);
+});
+
+// The facts that the solver has about the text, for each code unit alone and beside others.
+test('JSON.stringify quotes each code unit as the solver assumes', () => {
+  // oxlint-disable-next-line no-control-regex -- JSON escapes them.
+  const result = /^"(?:[^"\\\0-\x1f]|\\(?:["\\bfnrt]|u[0-9a-f]{4}))*"$/;
+  // oxlint-disable-next-line no-control-regex -- JSON escapes them.
+  const plain = /^[^"\\\0-\x1f\ud800-\udfff]*$/;
+  for (let code = 0; code <= 0xffff; code++)
+    for (const [before, after] of [
+      ['', ''],
+      ['a', '"'],
+      ['\ud83d', ''],
+      ['', '\ude00'],
+    ]) {
+      const source = before + String.fromCharCode(code) + after;
+      const json = JSON.stringify(source);
+      const holds =
+        result.test(json) &&
+        json.length >= source.length + 2 &&
+        json.length <= 6 * source.length + 2 &&
+        (!plain.test(source) || json === '"' + source + '"') &&
+        JSON.parse(json) === source;
+      if (!holds) expect.fail(code.toString(16));
+    }
+});
+
+test('JSON.stringify of an object literal has its fields in order', async () => {
+  const save = (object: string, claim: string) =>
+    check(`/** @ensures ${claim} */
+export function save(p: { readonly x: number; readonly name: string }, on: boolean): string {
+  const { x } = p;
+  return JSON.stringify(${object});
+}`);
+  const good = { verified: ['save'], messages: [] };
+  const bad = { verified: [], messages: ['Postcondition failed'] };
+  expect(await save('{ x: p.x, y: p.x }', 'result.length > 0')).toEqual(good);
+  expect(await save('{ on, x }', `implies(on && Number.isNaN(p.x), result === '{"on":true,"x":null}')`)).toEqual(good);
+  expect(await save('{ on, x }', `implies(on && Number.isNaN(p.x), result === '{"x":null,"on":true}')`)).toEqual(bad);
+  expect(
+    await save(`{ 'a"b': { z: -0 }, n: null, e: {} }`, String.raw`result === '{"a\\"b":{"z":0},"n":null,"e":{}}'`),
+  ).toEqual(good);
+  expect(await save('{ name: p.name }', 'result.length >= p.name.length + 11')).toEqual(good);
+  expect(await save('{ name: p.name }', 'result.length >= p.name.length + 12')).toEqual(bad);
+  expect(JSON.stringify({ 'a"b': { z: -0 }, n: null, e: {} })).toBe('{"a\\"b":{"z":0},"n":null,"e":{}}');
+  for (const [object, message] of [
+    ['{ 2: x, 1: x }', 'only fields of the form name: value'],
+    ["{ '2': x, '1': x }", 'The field 2 of an object in JSON.stringify is unsupported'],
+    ['{ __proto__: null }', 'The field __proto__ of an object in JSON.stringify is unsupported'],
+    ['{ ...p }', 'only fields of the form name: value'],
+    ['{ toJSON() { return 1; } }', 'only fields of the form name: value'],
+    ['{ get x() { return 1; } }', 'only fields of the form name: value'],
+    ['{ [p.name]: x }', 'only fields of the form name: value'],
+    ['{ x: undefined }', ''],
+    ['{ toJSON: () => 1 }', ''],
+    ['p', 'JSON.stringify is supported only for'],
+  ]) {
+    const { verified, messages } = await save(object!, 'result.length > 0');
+    expect(verified, object).toEqual([]);
+    expect(messages.join(), object).toContain(message);
+    expect(messages.join(), object).not.toContain('Postcondition failed');
+  }
 });

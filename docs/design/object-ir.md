@@ -114,7 +114,7 @@ The engine enforces this, whatever a frontend produces:
 - A call of an `expanded` function always runs its body, even if it has postconditions. They are then obligations at the call, never assumptions.
 - A call of a function that has a heap and is not expanded is rejected.
 - An expanded function has no proof of its own and is not reported as verified. The other members of its call group are still checked. An expanded callback still owes its growth obligation.
-- Recursion through an expanded function is rejected. Without `decreases` it is rejected before anything runs. With `decreases` the second call is rejected, because only a summary could stand for it.
+- Recursion through an expanded function is rejected. Without `decreases` it is rejected before anything runs. With `decreases` the second call is rejected, because only a summary could stand for it. A function that changes an object without a method has such a summary: its contract, and a new value for each field that it writes.
 - In a postcondition, each return has its own fields and locals, and a local never replaces a parameter or the result.
 
 A function with a single `return`, such as `clamp`, is called in the same way. It has no receiver, and it can come from the same file or a relative import. It cannot call another function.

@@ -326,12 +326,17 @@ test.each([
     'A union of scalar types with undefined cannot have a default',
   ],
   ['xs: readonly (string | number)[]', 'number', 'return xs.length;', 'found an array'],
-  ['m: ReadonlyMap<string, string | number>', 'number', 'return m.size;', 'Map and Set keys and values'],
+  [
+    'm: ReadonlyMap<string, string | number>',
+    'number',
+    'return m.size;',
+    'Map values must be bigint, number, boolean or string',
+  ],
   [
     'ps: readonly Props[]',
     'boolean',
     'return ps.length > 0 && ps[0].gap === 1;',
-    'A field with different scalar types, such as string | number, or with only null or undefined is unsupported in an array of objects',
+    'A field with different scalar types, such as string | number, of the type unknown or any, or with only null or undefined is unsupported in an array of objects and in a new object',
   ],
   ['', '{ readonly a: string | number }', 'return { a: 1 };', 'Expected a scalar field type'],
   [
@@ -745,7 +750,7 @@ test.each([
 });
 
 const element =
-  'A field with different scalar types, such as string | number, or with only null or undefined is unsupported in an array of objects';
+  'A field with different scalar types, such as string | number, of the type unknown or any, or with only null or undefined is unsupported in an array of objects and in a new object';
 test('a returned or compared element has no value for a field with different types', async () => {
   const functions = `${classes}
 /** @ensures result === undefined || result.size > 1 */
@@ -859,7 +864,11 @@ test.each([
     'm.v can be something other than string',
   ],
   ['m: Record<string, any>', 'return long({ v: m.v }) > 0;', 'Expected string, got a value that can have another type'],
-  ['m: { [key: string]: any; v: any }', 'return long(m) > 0;', 'The type of the argument needs a field v'],
+  [
+    'm: { [key: string]: any; v: any }',
+    'return long(m) > 0;',
+    'The type of v is any, which TypeScript accepts for every other type',
+  ],
   [
     'p: { x: null; d: Date }',
     'return +p.d > 0;',

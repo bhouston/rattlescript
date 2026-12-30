@@ -3,44 +3,63 @@ interface OffscreenCanvas {
   readonly height: NonNegativeInteger;
 }
 
+// Opaque. Code can only pass them on to a context.
+interface CanvasGradient {}
+interface CanvasPattern {}
+
 interface CanvasRenderingContext2D {
   readonly canvas: HTMLCanvasElement;
 
   // The drawing state. A read of fillStyle or strokeStyle can give a gradient or a pattern, and some browsers lack a
-  // field that has no `get`. Browsers can round a number to float32.
-  set fillStyle(value: string);
-  set strokeStyle(value: string);
+  // field that has no `get`. A value that the context does not take leaves the field as it is, and some browsers round a
+  // number to float32. A color and a font are given back as another text, so nothing is known about them.
+  set fillStyle(value: string | CanvasGradient | CanvasPattern);
+  set strokeStyle(value: string | CanvasGradient | CanvasPattern);
   get globalAlpha(): NormalizedFloat;
+  /** @ensures !(0 <= value && value <= 1 && Math.fround(value) === value) || this.globalAlpha === value */
   set globalAlpha(value: float64);
   get lineWidth(): float64;
+  /** @ensures !(0 < value && value <= 1e38 && Math.fround(value) === value) || this.lineWidth === value */
   set lineWidth(value: float64);
   get miterLimit(): float64;
+  /** @ensures !(0 < value && value <= 1e38 && Math.fround(value) === value) || this.miterLimit === value */
   set miterLimit(value: float64);
   get lineDashOffset(): float64;
+  /** @ensures !(-1e38 <= value && value <= 1e38 && Math.fround(value) === value) || this.lineDashOffset === value */
   set lineDashOffset(value: float64);
   get shadowBlur(): float64;
+  /** @ensures !(0 <= value && value <= 1e38 && Math.fround(value) === value) || this.shadowBlur === value */
   set shadowBlur(value: float64);
   get shadowOffsetX(): float64;
+  /** @ensures !(-1e38 <= value && value <= 1e38 && Math.fround(value) === value) || this.shadowOffsetX === value */
   set shadowOffsetX(value: float64);
   get shadowOffsetY(): float64;
+  /** @ensures !(-1e38 <= value && value <= 1e38 && Math.fround(value) === value) || this.shadowOffsetY === value */
   set shadowOffsetY(value: float64);
   get shadowColor(): string;
   set shadowColor(value: string);
   get lineCap(): string;
+  /** @ensures !(value === 'butt' || value === 'round' || value === 'square') || this.lineCap === value */
   set lineCap(value: string);
   get lineJoin(): string;
+  /** @ensures !(value === 'round' || value === 'bevel' || value === 'miter') || this.lineJoin === value */
   set lineJoin(value: string);
   get font(): string;
   set font(value: string);
   get textAlign(): string;
+  /** @ensures !(value === 'start' || value === 'end' || value === 'left' || value === 'right' || value === 'center') || this.textAlign === value */
   set textAlign(value: string);
   get textBaseline(): string;
+  /** @ensures !(value === 'top' || value === 'hanging' || value === 'middle' || value === 'alphabetic' || value === 'ideographic' || value === 'bottom') || this.textBaseline === value */
   set textBaseline(value: string);
   get globalCompositeOperation(): string;
+  /** @ensures !(value === 'source-over' || value === 'source-in' || value === 'source-out' || value === 'source-atop' || value === 'destination-over' || value === 'destination-in' || value === 'destination-out' || value === 'destination-atop' || value === 'lighter' || value === 'copy' || value === 'xor' || value === 'multiply' || value === 'screen' || value === 'overlay' || value === 'darken' || value === 'lighten' || value === 'color-dodge' || value === 'color-burn' || value === 'hard-light' || value === 'soft-light' || value === 'difference' || value === 'exclusion' || value === 'hue' || value === 'saturation' || value === 'color' || value === 'luminosity') || this.globalCompositeOperation === value */
   set globalCompositeOperation(value: string);
   get imageSmoothingEnabled(): boolean;
+  /** @ensures this.imageSmoothingEnabled === value */
   set imageSmoothingEnabled(value: boolean);
   get direction(): string;
+  /** @ensures !(value === 'ltr' || value === 'rtl') || this.direction === value */
   set direction(value: string);
   set filter(value: string);
   set fontKerning(value: string);
@@ -108,39 +127,53 @@ interface CanvasRenderingContext2D {
 interface OffscreenCanvasRenderingContext2D {
   readonly canvas: OffscreenCanvas;
 
-  set fillStyle(value: string);
-  set strokeStyle(value: string);
+  set fillStyle(value: string | CanvasGradient | CanvasPattern);
+  set strokeStyle(value: string | CanvasGradient | CanvasPattern);
   get globalAlpha(): NormalizedFloat;
+  /** @ensures !(0 <= value && value <= 1 && Math.fround(value) === value) || this.globalAlpha === value */
   set globalAlpha(value: float64);
   get lineWidth(): float64;
+  /** @ensures !(0 < value && value <= 1e38 && Math.fround(value) === value) || this.lineWidth === value */
   set lineWidth(value: float64);
   get miterLimit(): float64;
+  /** @ensures !(0 < value && value <= 1e38 && Math.fround(value) === value) || this.miterLimit === value */
   set miterLimit(value: float64);
   get lineDashOffset(): float64;
+  /** @ensures !(-1e38 <= value && value <= 1e38 && Math.fround(value) === value) || this.lineDashOffset === value */
   set lineDashOffset(value: float64);
   get shadowBlur(): float64;
+  /** @ensures !(0 <= value && value <= 1e38 && Math.fround(value) === value) || this.shadowBlur === value */
   set shadowBlur(value: float64);
   get shadowOffsetX(): float64;
+  /** @ensures !(-1e38 <= value && value <= 1e38 && Math.fround(value) === value) || this.shadowOffsetX === value */
   set shadowOffsetX(value: float64);
   get shadowOffsetY(): float64;
+  /** @ensures !(-1e38 <= value && value <= 1e38 && Math.fround(value) === value) || this.shadowOffsetY === value */
   set shadowOffsetY(value: float64);
   get shadowColor(): string;
   set shadowColor(value: string);
   get lineCap(): string;
+  /** @ensures !(value === 'butt' || value === 'round' || value === 'square') || this.lineCap === value */
   set lineCap(value: string);
   get lineJoin(): string;
+  /** @ensures !(value === 'round' || value === 'bevel' || value === 'miter') || this.lineJoin === value */
   set lineJoin(value: string);
   get font(): string;
   set font(value: string);
   get textAlign(): string;
+  /** @ensures !(value === 'start' || value === 'end' || value === 'left' || value === 'right' || value === 'center') || this.textAlign === value */
   set textAlign(value: string);
   get textBaseline(): string;
+  /** @ensures !(value === 'top' || value === 'hanging' || value === 'middle' || value === 'alphabetic' || value === 'ideographic' || value === 'bottom') || this.textBaseline === value */
   set textBaseline(value: string);
   get globalCompositeOperation(): string;
+  /** @ensures !(value === 'source-over' || value === 'source-in' || value === 'source-out' || value === 'source-atop' || value === 'destination-over' || value === 'destination-in' || value === 'destination-out' || value === 'destination-atop' || value === 'lighter' || value === 'copy' || value === 'xor' || value === 'multiply' || value === 'screen' || value === 'overlay' || value === 'darken' || value === 'lighten' || value === 'color-dodge' || value === 'color-burn' || value === 'hard-light' || value === 'soft-light' || value === 'difference' || value === 'exclusion' || value === 'hue' || value === 'saturation' || value === 'color' || value === 'luminosity') || this.globalCompositeOperation === value */
   set globalCompositeOperation(value: string);
   get imageSmoothingEnabled(): boolean;
+  /** @ensures this.imageSmoothingEnabled === value */
   set imageSmoothingEnabled(value: boolean);
   get direction(): string;
+  /** @ensures !(value === 'ltr' || value === 'rtl') || this.direction === value */
   set direction(value: string);
   set filter(value: string);
   set fontKerning(value: string);

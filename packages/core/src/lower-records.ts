@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { allKinds, canBeFalse, isAny, nilOf, onlyNil, scalarUnion } from './declared-sorts.js';
+import { allKinds, anything, canBeFalse, isAny, nilOf, onlyNil, scalarUnion } from './declared-sorts.js';
 import {
   arrayOf,
   collectionParts,
@@ -18,6 +18,7 @@ import {
   type Fn,
   type Location,
   type Nullable,
+  type Scalar,
   type Shape,
   type Sort,
   type Stmt,
@@ -30,6 +31,7 @@ import {
   objectLeaves,
   whenThere,
   numericRefinement,
+  predicate,
 } from '@verifyscript/ir';
 import { bindDefault, isObject, scalarDefault } from './generic-fields.js';
 import type { Scope } from './loop-inference.js';
@@ -45,6 +47,8 @@ import {
   type RecordPath,
   once,
 } from './lowering.js';
+import { isFunctionValue, strip } from './inner-functions.js';
+import { search } from './value-search.js';
 import { missingField, mixedElement, maybeOf, padding, propertyKey, refuseKey } from './records.js';
 import { canBe, checked, onlyIf, present, tagValues } from './tagged-unions.js';
 import { platformFile, platformGlobal } from './library.js';
@@ -192,8 +196,8 @@ export function optionalPath(
   }
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
     const { expression: object, name } = node.expression;
-    // No method of a Map gives an object. See `mapRead`.
-    if (lowering.mapOf(object)) return;
+    const map = lowering.mapOf(object);
+    if (map) return mapValue(lowering, node, map, scope, mode);
     const records = lowering.isName(object) && recordPath(lowering, object, scope, mode);
     if (
       !records ||
@@ -259,7 +263,7 @@ export function optionalPath(
   refuseKey(node, parent.sort, key);
   const symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression);
   const type = symbol && checker.getTypeOfSymbol(symbol);
-  if (parent.index && type && (scalarUnion(type) || onlyNil(type))) return fail(node, mixedElement);
+  if (parent.index && type && (scalarUnion(type) || onlyNil(type) || anything(type))) return fail(node, mixedElement);
   const unread = type && resultArray(parent, key, type, checker);
   if (unread) return fail(node, unread);
   const tagged = parent.sort.some((f) => f.tag);
@@ -270,6 +274,35 @@ export function optionalPath(
       ? 'An object in a field of a tagged union needs the same type in each member that has the field. Give the function the object as a parameter of its own'
       : 'In a union, give this field the same scalar type in each member that has it, or another name in each';
   return missing(node, symbol, checker, tagged ? other : undefined);
+}
+
+/** `m.get(k)` where the values are objects. Without the key there is no entry, and so no value. */
+function mapValue(
+  lowering: Lowering,
+  node: ts.CallExpression,
+  map: RecordPath,
+  scope: Scope,
+  mode: Mode,
+): RecordPath | undefined {
+  const [key, value] = map.sort as Shape;
+  const callee = node.expression as ts.PropertyAccessExpression;
+  if (callee.name.text !== 'get' || typeof value!.sort === 'string') return;
+  if (lowering.chains(node)) return fail(node, `Expected ${map.name}.get(key)`);
+  const keys = arrayOf(key!.sort as Scalar);
+  const { expr } = search(lowering, node, scope, mode, `${map.name}[].key`, keys, 'position', true);
+  let { parent } = node as ts.Node;
+  while (ts.isParenthesizedExpression(parent)) parent = parent.parent;
+  if (!ts.isNonNullExpression(parent)) {
+    const entry = elementPath(map, expr);
+    return { ...fieldOf(entry, value!), optional: entry };
+  }
+  // `m.get(k)!` has to find the key, also where nothing reads a field.
+  const loc = location(node);
+  const name = lowering.freshCallbackBinding();
+  const at: Expr = { kind: 'var', name, loc };
+  const found: Expr = { kind: 'binary', op: '>=', left: at, right: { kind: 'literal', value: 0, loc }, loc };
+  const check = { expr: found, message: 'Map key may be missing' };
+  return fieldOf(elementPath(map, { kind: 'binding', name, value: expr, check, body: at, loc }), value!);
 }
 
 /** A claim that reads the first array in a value of this type, for which `read` stands. */
@@ -791,7 +824,7 @@ export function boundField(path: RecordPath, shape: Shape, element: ts.BindingEl
   refuseKey(element, shape, key);
   const symbol = checker.getTypeAtLocation(element.parent).getProperty(key);
   const type = symbol && checker.getTypeOfSymbol(symbol);
-  if (path.index && type && scalarUnion(type)) return fail(element, mixedElement);
+  if (path.index && type && (scalarUnion(type) || anything(type))) return fail(element, mixedElement);
   const unread = type && resultArray(path, key, type, checker);
   if (unread) return fail(element, unread);
   return missing(element, symbol, checker);
@@ -1011,7 +1044,7 @@ const namedField = (p: ts.ObjectLiteralElementLike): [name: string, value: ts.Ex
 export const dataFields = (literal: ts.ObjectLiteralExpression) => literal.properties.map(namedField);
 
 /** The values in a new array with a fixed length, by index. */
-const pairValues = (literal: ts.ArrayLiteralExpression) =>
+export const pairValues = (literal: ts.ArrayLiteralExpression) =>
   literal.elements.map((value, i): [name: string, value: ts.Expression] =>
     ts.isSpreadElement(value) || ts.isOmittedExpression(value)
       ? fail(value, 'Write each element of an array with a fixed length, as in [a, b]')
@@ -1409,6 +1442,11 @@ export function recordArgument(
       return convert({ sort: elementSort(elements), expr }, sort as Sort, arg);
     });
   }
+  const scalars = shape.every((f) => typeof f.sort === 'string' && !f.array && !f.optional && !f.when && !f.nil);
+  const names = shape.map(({ name }) => name);
+  const held =
+    scalars && !mode.inContract ? lowering.methods?.returnedFields?.(lowering, arg, names, scope) : undefined;
+  if (held) return held.map((value, i) => convert(value, shape[i]!.sort as Sort, arg));
   const pair = isPair(all) && ts.isArrayLiteralExpression(arg);
   if (!pair && !ts.isObjectLiteralExpression(arg))
     return fail(
@@ -1627,7 +1665,7 @@ function pathInputs(
 export function mapSorts(lowering: Lowering, arg: ts.Expression, scope: Scope): Sort[] {
   const local = ts.isIdentifier(arg) ? scope.get(lowering.nameOf(arg)) : undefined;
   const map = lowering.mapNamed(arg);
-  if (map) return (map.sort as Shape).map(({ sort }) => sort as Sort);
+  if (map) return (map.sort as Shape).map(({ sort }) => (typeof sort === 'string' ? sort : 'object'));
   if (!isCollection(local)) return fail(arg, 'Expected the name of a Map');
   const { key, value } = collectionParts(local);
   return [key, value!];
@@ -1641,6 +1679,18 @@ export function mapArgument(
   sortOf: (sort: Sort) => Sort,
   scope: Scope,
 ): Expr[] {
+  if (shape.some(({ sort }) => typeof sort !== 'string')) {
+    const map = lowering.mapOf(arg);
+    const other = () =>
+      fail(
+        arg,
+        'Expected a parameter that is a Map with the same types of keys and values. For numbers, use int or number in both places',
+      );
+    if (!map) return other();
+    return arraysFor(lowering, arg, map, shape, other).map((array) =>
+      array.kind === 'array' ? { ...array, kind: 'var' } : array,
+    );
+  }
   const given = mapSorts(lowering, arg, scope);
   if (shape.some(({ sort }, i) => sortOf(sort as Sort) !== given[i]))
     fail(arg, 'Expected a Map with the same types of keys and values. For numbers, use int or number in both places');
@@ -1653,16 +1703,33 @@ export function mapArgument(
   }));
 }
 
+/** The elements of an array under a name, each as a value of another sort. */
+export function convertedArray(
+  lowering: Lowering,
+  node: ts.Expression,
+  name: string,
+  given: ArraySort,
+  wanted: ArraySort,
+): Expr {
+  const loc = location(node);
+  const element = lowering.freshCallbackBinding();
+  const value: Typed = { sort: elementSort(given), expr: { kind: 'var', name: element, loc } };
+  const body = convert(value, elementSort(wanted), node);
+  return { kind: 'iterate', method: 'map', name, element, body, sort: wanted, loc };
+}
+
 /**
  * The arrays of an array of records, in the order of the shape that a place wants. Elements that are always there also
- * fit where they can be null or undefined. `missing` reports a field that no element has with that type.
+ * fit where they can be null or undefined, and integers fit where any number does. `missing` reports a field that no
+ * element has with that type.
  */
 export function arraysFor(
   lowering: Lowering,
   node: ts.Expression,
   { name, sort }: RecordPath,
   wanted: Shape,
-  missing: (field: string, sort: ArraySort) => never,
+  /** Gives the array for a field that has none of this sort, or fails. */
+  missing: (field: string, sort: ArraySort) => Expr,
 ): Expr[] {
   const loc = location(node);
   const given = fieldArrays(name, sort as Shape);
@@ -1679,10 +1746,79 @@ export function arraysFor(
       return { kind: 'iterate', method: 'map', name: given[0]!.name, element, body, sort: want.sort, loc };
     }
     const field = given.find((f) => f.name === name + want.name);
+    if (field?.sort === 'number[]' && want.sort === 'float64[]' && !lowering.mapOf(node))
+      return convertedArray(lowering, node, field.name, field.sort, want.sort);
     return field?.sort === want.sort
       ? { kind: 'array', name: field.name, loc }
       : missing(want.name.slice(3), want.sort);
   });
+}
+
+/**
+ * What a call passes for a parameter that can be any value if the argument is a new object or array, or the name of one.
+ * The value is only known to be an object. It gets no fact that another object could contradict, so nothing says that a
+ * new object differs from the others, or that a name stands for the same object in two calls.
+ */
+export function objectValue(lowering: Lowering, arg: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  const { checker, fn } = lowering;
+  if (mode.inContract || mode.inCallback || mode.quantified || mode.inAssertion || fn.spec || fn.lemma) return;
+  let node = strip(arg);
+  // None of these changes the value.
+  while (ts.isNonNullExpression(node) || ts.isAssertionExpression(node) || ts.isSatisfiesExpression(node))
+    node = strip(node.expression);
+  const loc = location(node);
+  const result: Expr = { kind: 'var', name: 'result', loc };
+  const object = (ensures: Expr[]): Expr => ({
+    kind: 'external',
+    receiver: '',
+    spec: { name: '', params: [], fields: new Set(), float64: true, sort: 'unknown', requires: [], ensures },
+    args: [],
+    loc,
+  });
+  const some = predicate('object', result, 'unknown')!;
+  if (ts.isObjectLiteralExpression(node) || ts.isArrayLiteralExpression(node)) {
+    const members = ts.isArrayLiteralExpression(node)
+      ? [...node.elements]
+      : node.properties.map((p) =>
+          ts.isPropertyAssignment(p) && !ts.isComputedPropertyName(p.name) && p.name.text !== '__proto__'
+            ? p.initializer
+            : ts.isShorthandPropertyAssignment(p)
+              ? p.name
+              : fail(p, 'A new object for a parameter that can be any value needs members such as x: 1'),
+        );
+    const parts = members.map((part): Expr => {
+      if (ts.isSpreadElement(part) || ts.isOmittedExpression(part) || isFunctionValue(strip(part)))
+        return fail(
+          part,
+          'A new object or array for a parameter that can be any value cannot have a spread, a hole or a function in it',
+        );
+      return (objectValue(lowering, part, scope, mode) ?? lowering.expression(part, scope, mode)).expr;
+    });
+    const plain: Expr = { kind: 'test', test: 'typeof', of: 'object', operand: result, loc };
+    // Nothing reads the parts, but evaluating them can need a proof.
+    const expr = parts.reduceRight<Expr>(
+      (body, value) => ({ kind: 'binding', name: lowering.freshCallbackBinding(), value, body, loc: value.loc }),
+      object([some, plain]),
+    );
+    return { sort: 'unknown', expr };
+  }
+  if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
+  const symbol = ts.isIdentifier(node) && checker.getSymbolAtLocation(node);
+  const made = !!symbol && lowering.records.has(symbol);
+  const list = ts.isIdentifier(node) && isArray(scope.get(lowering.nameOf(node)));
+  const path = made || list ? undefined : recordPath(lowering, node, scope, mode);
+  // Any other value, such as a function or one that is already unknown, has an expression.
+  const nil = nilOf(checker.getTypeAtLocation(node));
+  if (!path && !list && (!made || nil.null || nil.undefined)) return;
+  const from = list || path?.array ? lowering.missing(node) : undefined;
+  const there = from
+    ? lowering.isThere(from, loc)
+    : path && !path.array
+      ? hasObject(lowering, node, scope, mode)
+      : undefined;
+  const yes = object([some]);
+  // Nothing is known of the value if there is no object, so the call proves that there is one or takes any value.
+  return { sort: 'unknown', expr: there ? { kind: 'conditional', test: there, yes, else: object([]), loc } : yes };
 }
 
 /** The arrays of fields that a call passes for an array of records. */

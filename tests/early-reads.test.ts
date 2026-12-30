@@ -2079,3 +2079,515 @@ export class Group extends Emitter {
   ])
     expect((await check(bad, { isolated: true })).diagnostics.map((d) => d.message).join()).toMatch(early);
 });
+
+describe('a helper that gets the unfinished object', () => {
+  const doc = (param: string, result: string) => `/** @param {${param}} o @returns {${result}} */`;
+  const part = doc('{ options?: { size: number } }', '{ size: number }');
+  /** A class whose first statement needs a helper. Of each two claims the second one is false. */
+  const base = (
+    helper: string,
+    { before = '', after = '', store = 'this.options = pick(this);', members = '' } = {},
+  ) => `
+${helper}
+export class Base {
+  constructor() {
+    ${before}
+    /** @type {{ size: number }} */
+    ${store}
+    /** @type {number} */
+    this.count = 0;
+    ${after}
+  }
+  ${members}
+  /** @returns {boolean} @ensures result === (this.count === 0) */
+  isEmpty() { return this.count === 0; }
+  /** @returns {boolean} @ensures result === (this.count !== 0) */
+  isFull() { return this.count === 0; }
+  /** @returns {number} @ensures typeof result === 'number' */
+  size() { return this.options.size; }
+}`;
+  const typed = (helper: string) => `interface Options { size: number }
+interface Part { options?: Options }
+${helper}
+export class Base {
+  readonly kind = 'a';
+  options: Options;
+  spare: Options;
+  count: number;
+  constructor() {
+    this.options = pick(this);
+    this.spare = { size: 2 };
+    this.count = 0;
+  }
+  /** @ensures result === (this.count === 0) */
+  isEmpty(): boolean { return this.count === 0; }
+  /** @ensures result === (this.count !== 0) */
+  isFull(): boolean { return this.count === 0; }
+}`;
+  const methods = async (source: string, options = {}) =>
+    (await check(source, options)).verified.filter((name) => name.startsWith('Base.')).toSorted();
+  const load = (source: string) => import('data:text/javascript,' + encodeURIComponent(source));
+
+  test.each([
+    ['a spread', 'function pick(o) { return { size: 1, ...o.options }; }'],
+    ['a spread of a constant', 'function pick(o) { const all = o.options; return { size: 1, ...all }; }'],
+    [
+      'a spread after other defaults',
+      'function pick(o) { return { ...defaults, ...o.options }; }\nconst defaults = { size: 1 };',
+    ],
+    ['an arrow function', 'const pick = (o) => ({ size: 1, ...o.options });'],
+    ['a default', 'function pick(o) { return o.options ?? { size: 1 }; }'],
+    ['a test', 'function pick(o) { if (o.options) return o.options; return { size: 1 }; }'],
+    ['a test of a constant', 'function pick(o) { const all = o.options; if (!all) return { size: 1 }; return all; }'],
+    ['an optional access', 'function pick(o) { return { size: o.options?.size ?? 1 }; }'],
+  ])('can read a field that its parameter type makes optional: %s', async (_, helper) => {
+    const source = base(part + '\n' + helper);
+    const { Base } = await load(source);
+    expect([new Base().isEmpty(), new Base().count, new Base().size()]).toEqual([true, 0, 1]);
+    for (const isolated of [false, true]) {
+      const { verified, diagnostics } = await check(source, { isolated });
+      expect(verified, JSON.stringify(diagnostics)).toContain('Base.isEmpty');
+      expect(verified).not.toContain('Base.isFull');
+      expect(diagnostics.map((d) => d.message).join()).not.toMatch(early);
+    }
+  });
+
+  test.each([
+    'function pick(o: Part): Options { return { size: 1, ...o.options }; }',
+    'const pick = (o: Part): Options => o.options ?? { size: 1 };',
+    'function pick<O extends Options>(o: { options?: O }): Options { return o.options ?? { size: 1 }; }',
+  ])('can do that in TypeScript: %s', async (helper) =>
+    expect(await methods(typed(helper), { ext: 'ts' })).toEqual(['Base.isEmpty']),
+  );
+
+  test('can do that in the initial value of a class field', async () => {
+    const source = (helper: string) =>
+      typed(helper)
+        .replace('options: Options;\n', 'options: Options = pick(this);\n')
+        .replace('this.options = pick(this);', '');
+    const helper = 'function pick(o: Part): Options { return { size: 1, ...o.options }; }';
+    expect(await methods(source(helper), { ext: 'ts' })).toEqual(['Base.isEmpty']);
+    const wrong = 'function pick(o: Part): Part["options"] { return { ...o.options! }; }';
+    expect(await methods(source(wrong), { ext: 'ts' })).toEqual([]);
+  });
+
+  // Each of these gives a new object without a size, although the types say that there is one.
+  const plain = 'function pick(o) { return { ...o.options }; }';
+  test.each([
+    ['a required field', doc('{ options: { size: number } }', '{ size: number }') + plain],
+    ['the class', doc('Base', '{ size: number }') + plain],
+    ['any', doc('any', '{ size: number }') + plain],
+    ['object', doc('object', '{ size: number }') + plain],
+    ['an index signature', doc('Record<string, { size: number }>', '{ size: number }') + plain],
+    ['any field', doc('{ options?: any }', '{ size: number }') + plain],
+    ['a generic field', '/** @template T @param {{ options: T }} o @returns {T} */' + plain],
+    ['a generic object', '/** @template {{ options?: { size: number } }} T @param {T} o @returns {any} */' + plain],
+    ['a generic result', '/** @template {object} T @param {{ options?: T }} o @returns {T} */' + plain],
+    ['a wrong result', part + plain],
+    ['a wrong result of an arrow function', part + 'const pick = (o) => ({ ...o.options });'],
+    ['no declared result', '/** @param {{ options?: { size: number } }} o */' + plain],
+    ['a result with an optional field', doc('{ options?: { size: number } }', '{ size?: number }') + plain],
+    ['a result of any', doc('{ options?: { size: number } }', 'any') + plain],
+    ['@ts-ignore', part + 'function pick(o) {\n// @ts-ignore\nreturn { ...o.options }; }'],
+    ['@ts-expect-error', part + 'function pick(o) {\n// @ts-expect-error\nreturn { ...o.options }; }'],
+    ['@ts-nocheck', '// @ts-nocheck\n' + part + plain],
+    ['an assertion', part + 'function pick(o) { return { .../** @type {{ size: number }} */ (o.options) }; }'],
+    ['a typed constant', part + 'function pick(o) { /** @type {any} */ const all = o.options; return { ...all }; }'],
+    ['a constant that hides it', part + 'function pick(o) { const all = { ...o.options }; return all; }'],
+    ['a variable', part + 'function pick(o) { let all = o.options; all = o.options; return { ...all }; }'],
+    [
+      'a call',
+      part +
+        'function pick(o) { return copy(o.options); }\n/** @param {any} o */ function copy(o) { return { ...o }; }',
+    ],
+    ['a wrong store', part + 'function pick(o) { return { size: 1 }; }', 'this.options = { ...take(this) };'],
+    ['a wrong store of a result', part + 'function pick(o) { return { size: 1 }; }', 'this.options = take(this);'],
+    [
+      'a wrong store behind any',
+      part + 'function pick(o) { return { size: 1 }; }',
+      '/** @type {any} */ (this).options = take(this);\nif (Date.now() < 0) this.options = { size: 1 };',
+    ],
+    [
+      'the type of a function',
+      `/** @type {(o: { options?: { size: number } }) => { size: number }} */
+const pick = (o) => ({ ...o.options });`,
+    ],
+    [
+      'an equal field of the value',
+      `${doc('{ options?: { size: number }, count: number }', '{ size: number }')}
+function pick(o) { const all = o.options; return all?.size === o.count ? { ...all } : { size: 1 }; }`,
+    ],
+    ['a call through a list', part + 'function pick(o) { return { size: 1 }; }', 'this.options = [this].map(take)[0];'],
+    [
+      'a call with a receiver',
+      part + 'function pick(o) { return { size: 1 }; }',
+      'this.options = take.call(null, this);',
+    ],
+  ])('stops the class if a type hides that a value is missing: %s', async (_, helper, store?: string) => {
+    const take = `${doc('{ options?: { size: number } }', '{ size?: number }')}
+function take(o) { return { ...o.options }; }`;
+    const source = base(helper + (store ? '\n' + take : ''), store ? { store } : {});
+    const { Base } = await load(source);
+    expect(new Base().size()).toBeUndefined();
+    for (const isolated of [false, true]) expect(await methods(source, { isolated })).toEqual([]);
+  });
+
+  test.each([
+    'function pick(o: Part): Options { return o.options!; }',
+    'function pick(o: Part): Options { const all = o.options; return all!; }',
+    'function pick(o: Part): Options { return o.options as Options; }',
+    'function pick(o: Part): Options { return <Options>o.options; }',
+    'function pick(o: Part): Options {\n// @ts-ignore\nreturn o.options; }',
+    'function pick(o: Part): Options {\n// @ts-expect-error\nconst all: Options = o.options; return all; }',
+    'function pick(o: Part): Options { return pick2(o.options); }\nfunction pick2(o: any): Options { return o; }',
+    'function pick(o: Part & { count: number }): Options { return { size: o.count, ...o.options }; }',
+    `function pick({ kind, options }: { kind: 'a'; options: Options } | { kind: 'b'; options?: Options }): Options {
+  return kind === 'a' ? { ...options } : { size: 1 };
+}`,
+    'function pick(o: Part & { count: number }): Options { const a = o.options; return a?.size === o.count ? a : { size: 1 }; }',
+    'function pick(o: Part & { spare: Options }): Options { const a = o.options; return a === o.spare ? a : { size: 1 }; }',
+    'function pick(o: Part & { spare: Options }): Options { return o.options === o.spare ? { ...o.options } : { size: 1 }; }',
+    'function pick(o: Part): Options;\nfunction pick(o: Part): Part;\nfunction pick(o: Part): any { return { ...o.options }; }',
+  ])('stops a class of TypeScript too: %s', async (helper) =>
+    expect(await methods(typed(helper), { ext: 'ts' })).toEqual([]),
+  );
+
+  // Node gives undefined for the value that each of these says is a number.
+  test.each([
+    [
+      'an own field without a value',
+      "if (!Object.hasOwn(o, 'x')) o.x = 1; return /** @type {number} */ (o.x);",
+      { before: 'Object.assign(this, { x: undefined });' },
+    ],
+    [
+      'an assertion function that does nothing',
+      'const x = o.x; assert(x !== undefined); return x;',
+      { helper: '/** @param {unknown} test @returns {asserts test} */ function assert(test) {}' },
+    ],
+    [
+      'a function that returns although its type is never',
+      'const x = o.x; if (x === undefined) fail(); return x;',
+      { helper: '/** @returns {never} */ function fail() { return /** @type {any} */ (undefined); }' },
+    ],
+    ['a default of any', 'return x;', { param: '{ x = /** @type {any} */ (undefined) }' }],
+  ] as [string, string, { before?: string; helper?: string; param?: string }][])(
+    'stops the class for %s',
+    async (_, body, { before = '', helper = '', param = 'o' }) => {
+      const source = `${helper}
+/** @param {{ x?: number }} o @returns {number} */
+function pick(${param}) { ${body} }
+export class Base {
+  constructor() {
+    ${before}
+    /** @type {number} */
+    this.y = pick(this);
+    /** @type {number} */
+    this.x = 1;
+  }
+  /** @returns {boolean} @ensures result === true */
+  bad() { return typeof this.y === 'number'; }
+}`;
+      expect(new (await load(source)).Base().bad()).toBe(false);
+      for (const isolated of [false, true]) expect(await methods(source, { isolated })).toEqual([]);
+    },
+  );
+
+  test('stops the class if another spread can replace a property', async () => {
+    const source = (object: string) => `/**
+ * @param {{ options?: { size: number } }} o
+ * @param {{ size?: number }} defaults
+ * @returns {{ size: number }}
+ */
+function pick(o, defaults) { return ${object}; }
+export class Base {
+  constructor() {
+    /** @type {{ size: number }} */
+    this.options = pick(this, { size: undefined });
+  }
+  /** @returns {boolean} @ensures result === true */
+  bad() { return typeof this.options.size === 'number'; }
+  /** @returns {number} @ensures result === 1 */
+  one() { return 1; }
+}`;
+    const wrong = source('{ size: 1, ...defaults, ...o.options }');
+    expect(new (await load(wrong)).Base().bad()).toBe(false);
+    const right = source('{ ...defaults, size: 1, ...o.options }');
+    expect(new (await load(right)).Base().bad()).toBe(true);
+    for (const isolated of [false, true]) {
+      expect(await methods(wrong, { isolated })).toEqual([]);
+      expect(await methods(right, { isolated })).toContain('Base.one');
+    }
+  });
+
+  test.each([
+    [
+      'a calculated key',
+      `const k = String('size');
+/** @param {{ options?: { size: number } }} o @returns {{ size: number }} */
+function pick(o) { return { size: 1, ...o.options, [k]: undefined }; }`,
+      '{ size: number }',
+      '',
+    ],
+    [
+      'an optional field of the value',
+      `/** @param {{ options?: { size?: number } }} o @returns {{ size: number }} */
+function pick(o) { return { size: 1, ...o.options }; }`,
+      '{ size?: number }',
+      'if (y) this.options = { size: undefined };',
+    ],
+    [
+      'an index signature of the value',
+      `/** @param {{ options?: Record<string, number | undefined> }} o @returns {{ size: number }} */
+function pick(o) { return { size: 1, ...o.options }; }`,
+      'Record<string, number | undefined>',
+      'if (y) this.options = { size: undefined };',
+    ],
+  ])('stops the class if %s can replace a property', async (_, helper, type, before) => {
+    const source = `${helper}
+export class Base {
+  constructor(/** @type {boolean} */ y) {
+    ${before}
+    /** @type {{ size: number }} */
+    this.all = pick(this);
+    /** @type {${type}} */
+    this.options = { size: 2 };
+  }
+  /** @returns {boolean} @ensures result === true */
+  bad() { return typeof this.all.size === 'number'; }
+}`;
+    expect(new (await load(source)).Base(true).bad()).toBe(false);
+    for (const isolated of [false, true]) expect(await methods(source, { isolated })).toEqual([]);
+  });
+
+  test('reads the types strictly in a project without strict null checks', async () => {
+    const folder = join(directory, String(++count));
+    mkdirSync(folder);
+    writeFileSync(
+      join(folder, 'tsconfig.json'),
+      JSON.stringify({ compilerOptions: { strict: false, allowJs: true }, include: ['*'] }),
+    );
+    const sources = (value: string) =>
+      [
+        ['m.js', base(`${part}\nfunction pick(o) { return ${value}; }`), true],
+        ['m.ts', typed(`function pick(o: Part): Options { return ${value}; }`), false],
+      ] as const;
+    for (const [value, names] of [
+      ['{ size: 1, ...o.options }', ['Base.isEmpty']],
+      ['{ ...o.options }', []],
+      ['o.options', []],
+    ] as const)
+      for (const [name, source, isolated] of sources(value)) {
+        writeFileSync(join(folder, name), source);
+        const { verified } = await verify([join(folder, name)], { isolated });
+        expect(
+          verified.filter((of) => of === 'Base.isEmpty'),
+          name + value,
+        ).toEqual(names);
+      }
+  });
+
+  const good = part + '\nfunction pick(o) { return { size: 1, ...o.options }; }\n';
+  test.each([
+    ['another field', { before: 'this.total = this.count;' }],
+    [
+      'a method',
+      { before: 'this.total = this.first();', members: '/** @returns {number} */ first() { return this.count; }' },
+    ],
+    [
+      'a getter',
+      { before: 'this.total = this.first;', members: '/** @returns {number} */ get first() { return this.count; }' },
+    ],
+    [
+      'the invariant of the class',
+      { members: '' },
+      (s: string) => s.replace('export class', '/** @invariant this.count === 0 */\nexport class'),
+    ],
+    [
+      'a contract of the constructor',
+      {},
+      (s: string) => s.replace('constructor()', '/** @ensures this.count === 0 */\n  constructor()'),
+    ],
+    [
+      'a contract of the helper',
+      {},
+      (s: string) =>
+        s.replace('{ size: number }} */\nfunction', '{ size: number }} @requires o.options !== undefined */\nfunction'),
+    ],
+  ] as [string, Parameters<typeof base>[1], ((s: string) => string)?][])(
+    'does not spare %s',
+    async (_, parts, change = (s: string) => s) => {
+      const source = change(base(good, parts));
+      if (!Object.keys(parts!).length || 'members' in parts!) expect(source).not.toBe(base(good));
+      for (const isolated of [false, true]) expect(await methods(source, { isolated })).toEqual([]);
+    },
+  );
+
+  // These read the fields of the object behind its back, or keep it. The field is set when they run, or they are refused.
+  test.each([
+    ['calls a method', 'function pick(o) { o.first(); return { size: 1, ...o.options }; }'],
+    ['passes it on', 'function pick(o) { other(o); return { size: 1, ...o.options }; }'],
+    ['reads another field', 'function pick(o) { return { size: o.count, ...o.options }; }'],
+    ['reads all fields', 'function pick(o) { return { size: Object.values(o).length, ...o.options }; }'],
+    ['copies it', 'function pick(o) { return { size: 1, ...o, ...o.options }; }'],
+    ['keeps it and calls', 'function pick(o) { kept = o; later(); return { size: 1, ...o.options }; }'],
+    ['returns it', 'function pick(o) { return { ...o.options, ...o }; }'],
+  ])('is refused if it %s', async (_, helper) => {
+    const type = '{ options?: { size: number }, count: number, first(): number }';
+    const others = `/** @type {any} */ let kept;
+function later() { return kept.count; }
+/** @param {Base} o */
+function other(o) { return o.count; }`;
+    const source = base(`${doc(type, '{ size: number }')}\n${helper}\n${others}`, {
+      members: '/** @returns {number} */ first() { return this.count; }',
+    });
+    for (const isolated of [false, true]) expect(await methods(source, { isolated })).toEqual([]);
+  });
+
+  test('looks at the constructor of a subclass too', async () => {
+    const child = (body: string, member = '') => `${base(good)}
+export class Child extends Base {
+  constructor() { super(); ${body} }
+  ${member}
+  /** @returns {boolean} @ensures result === (this.more === 1) */
+  one() { return this.more === 1; }
+  /** @returns {boolean} @ensures result === (this.more !== 1) */
+  other() { return this.more === 1; }
+}`;
+    const field = '/** @type {number} */ this.more = 1;';
+    for (const isolated of [false, true]) {
+      const names = async (source: string) =>
+        (await check(source, { isolated })).verified.filter((name) => name.startsWith('Child.'));
+      expect(await names(child(field))).toEqual(['Child.one']);
+      expect(await names(child('/** @type {number} */ this.copy = this.more; ' + field))).toEqual([]);
+      // The base class runs the getter before the subclass sets its field.
+      const getter =
+        '/** @returns {{ size: number }} */ get options() { return { size: this.more }; } set options(v) {}';
+      expect(await names(child(field, getter))).toEqual([]);
+    }
+  });
+
+  test('gives no proof about the values that it takes from the missing field', async () => {
+    const source = `/** @param {{ x?: number }} o @returns {number} */
+function width(o) { return o.x ?? 7; }
+export class Box {
+  constructor() {
+    /** @type {number} */
+    this.w = width(this);
+    /** @type {number} */
+    this.x = 1;
+  }
+  /** @returns {boolean} @ensures result */
+  same() { return this.w === this.x; }
+}
+/** @returns {boolean} @ensures result */
+export function isOne() { return new Box().w === 1; }`;
+    const { Box, isOne } = await load(source);
+    expect([new Box().same(), isOne()]).toEqual([false, false]);
+    for (const isolated of [false, true]) {
+      const { verified } = await check(source, { isolated });
+      expect(verified).not.toContain('Box.same');
+      expect(verified).not.toContain('isOne');
+    }
+  });
+});
+
+describe('a statement that only declares a field', () => {
+  const x = '/** @type {number} */\n    this.x;';
+  const source = (body: string, members = '', before = '', heading = 'A') => `${before}
+export class ${heading} {
+  constructor(/** @type {boolean} */ y = false) {
+    ${body}
+  }
+  ${members}
+  /** @ensures result === true */
+  claim() { return typeof this.x === 'number'; }
+}`;
+  const onPrototype = (cls: string) => `\n/** @type {number} */\n${cls}.prototype.x;\n`;
+  const base = `export class B {\n  constructor() {\n    ${x}\n  }\n}`;
+  // Whether each object has a number in the field, as `run` finds with Node.
+  const cases: [name: string, holds: boolean, source: string][] = [
+    ['never set', false, source(x)],
+    ['set after it', true, source(`${x} this.x = 1;`)],
+    ['set before it', true, source(`this.x = 1;\n    ${x}`)],
+    ['set on one path', false, source(`${x} if (y) this.x = 1;`)],
+    ['set on one path before it', false, source(`if (y) this.x = 1;\n    ${x}`)],
+    ['set on both paths', true, source(`${x} if (y) this.x = 1; else this.x = 2;`)],
+    ['left before the store', false, source(`${x} if (!y) return; this.x = 1;`)],
+    ['set by a method that the constructor calls', true, source(`${x} this.init();`, 'init() { this.x = 1; }')],
+    ['set by a method that nothing calls', false, source(x, 'init() { this.x = 1; }')],
+    ['given by Object.assign', false, source(`${x} Object.assign(this, {});`)],
+    ['in a method', false, source('', `init() {\n    ${x}\n  }`)],
+    ['in a base class', false, source('super();', '', base, 'A extends B')],
+    ['in a base class, set in the subclass', true, source('super(); this.x = 1;', '', base, 'A extends B')],
+    ['with a string as key', false, source(x.replace('.x', "['x']"))],
+    ['with a string as key, set after it', true, source(`${x.replace('.x', "['x']")} this.x = 1;`)],
+    ['on the prototype', false, source('') + onPrototype('A')],
+    ['on the prototype, with a string as key', false, source('') + onPrototype('A').replace('.x', "['x']")],
+    ['on the prototype, set by the constructor', true, source('this.x = 1;') + onPrototype('A')],
+    ['on the prototype, set on one path', false, source('if (y) this.x = 1;') + onPrototype('A')],
+    ['on the prototype of a base class', false, source('super();', '', 'class B {}' + onPrototype('B'), 'A extends B')],
+    [
+      'on the prototype of a base class that sets it',
+      true,
+      source('super();', '', 'class B { constructor() { this.x = 1; } }' + onPrototype('B'), 'A extends B'),
+    ],
+    [
+      'of a private field',
+      false,
+      source('this.#x;', '/** @type {number} */\n  #x;').replace('typeof this.x', 'typeof this.#x'),
+    ],
+    [
+      'of a private field that is set',
+      true,
+      source('this.#x = 1; this.#x;', '/** @type {number} */\n  #x;').replace('typeof this.x', 'typeof this.#x'),
+    ],
+  ];
+  const run = async (text: string) => {
+    const { A } = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(text));
+    return new A().claim();
+  };
+  describe.each([false, true])('isolated: %s', (isolated) => {
+    test.each(cases)('%s', async (_, holds, text) => {
+      expect(await run(text)).toBe(holds);
+      const { verified, diagnostics } = await check(text, { isolated });
+      const messages = diagnostics.map((d) => d.message).join();
+      // The default mode also reports every other statement at the top level.
+      if (holds) expect(messages).not.toMatch(/can be undefined|is read before/);
+      else expect(messages).toMatch(/x can be undefined in a new A/);
+      expect(verified).toEqual(holds ? ['A.claim'] : []);
+    });
+
+    test('a read before the store', async () => {
+      const text = source(`${x} this.y = this.claim(); this.x = 1;`);
+      const { verified, diagnostics } = await check(text, { isolated });
+      expect(verified).toEqual([]);
+      expect(diagnostics.map((d) => d.message).join()).toMatch(early);
+    });
+
+    test('a type with undefined on a class field', async () => {
+      const text = (claim: string) =>
+        source('this.x;', '/** @type {number | undefined} */\n  x;')
+          .replace("typeof this.x === 'number'", 'this.x === undefined')
+          .replace('result === true', claim);
+      expect((await check(text('result === (this.x === undefined)'), { isolated })).verified).toEqual(['A.claim']);
+      expect((await check(text('result === false'), { isolated })).verified).toEqual([]);
+    });
+  });
+
+  test('an instance that a function takes', async () => {
+    const text = (body: string) => `export class A {
+  constructor() {
+    ${body}
+  }
+}
+/**
+ * @param {A} a
+ * @ensures result === true
+ */
+export function claim(a) { return typeof a.x === 'number'; }`;
+    expect((await check(text(`${x} this.x = 1;`), { isolated: true })).verified).toEqual(['claim']);
+    const { verified, diagnostics } = await check(text(x), { isolated: true });
+    expect(verified).toEqual([]);
+    expect(diagnostics.map((d) => d.message).join()).toMatch(/x can be undefined in a new A/);
+  });
+});

@@ -66,7 +66,7 @@ function refined(type: string | undefined, sort?: Sort) {
 /** A member of an object type or class. A utility type such as Partial<T> can change what its declaration says. */
 interface Member {
   /** `Record<K, T>` stands for its keys, like an index signature. */
-  node: ts.TypeElement | ts.ClassElement | ClassField | ts.TypeReferenceNode;
+  node: ts.TypeElement | ts.ClassElement | ClassField | ts.TypeReferenceNode | ts.JSDocPropertyTag;
   optional: boolean;
   readonly: boolean;
   /** The type that TypeScript finds. It can be another one than the declaration gives, as in a generic interface. */
@@ -81,17 +81,25 @@ interface Member {
   keys?: ts.Type;
 }
 
-type Data = ts.PropertySignature | ClassField;
-const isData = (node: ts.Node): node is Data => ts.isPropertySignature(node) || isClassField(node);
+type Data = ts.PropertySignature | ClassField | ts.JSDocPropertyTag;
+const isData = (node: ts.Node): node is Data =>
+  ts.isPropertySignature(node) || isClassField(node) || ts.isJSDocPropertyTag(node);
 
-const keyName = (node: Member['node']) => (ts.isTypeReferenceNode(node) ? undefined : memberName(node));
+const keyName = (node: Member['node']) => {
+  if (ts.isTypeReferenceNode(node)) return;
+  if (!ts.isJSDocPropertyTag(node)) return memberName(node);
+  // `@property {number} p.x` is in the type of the tag of `p`.
+  return ts.isIdentifier(node.name) ? node.name : node.name.right;
+};
 /** The type of the values in an index signature or a `Record<K, T>`. */
 const indexType = (node: Member['node']) =>
   ts.isTypeReferenceNode(node) ? node.typeArguments![1] : ts.isIndexSignatureDeclaration(node) ? node.type : undefined;
 
 const declaredMember = (node: Member['node']): Member => ({
   node,
-  optional: 'questionToken' in node && !!node.questionToken,
+  optional: ts.isJSDocPropertyTag(node)
+    ? node.isBracketed || (!!node.typeExpression && ts.isJSDocOptionalType(node.typeExpression.type))
+    : 'questionToken' in node && !!node.questionToken,
   readonly:
     isData(node) &&
     ts.canHaveModifiers(node) &&
@@ -99,8 +107,12 @@ const declaredMember = (node: Member['node']): Member => ({
 });
 
 /** The type that a field declares. A class can leave it out. */
-const typeOf = (prop: Data): ts.TypeNode | undefined =>
-  (ts.isBinaryExpression(prop) ? undefined : prop.type) ?? ts.getJSDocType(prop);
+const typeOf = (prop: Data): ts.TypeNode | undefined => {
+  if (!ts.isJSDocPropertyTag(prop))
+    return (ts.isBinaryExpression(prop) ? undefined : prop.type) ?? ts.getJSDocType(prop);
+  const type = prop.typeExpression?.type;
+  return type && ts.isJSDocOptionalType(type) ? type.type : type;
+};
 
 /** Whether TypeScript fills type arguments into the declared type of a member, or makes another type of it. */
 function filled({ node, type, changed }: Member, checker: ts.TypeChecker): boolean {
@@ -124,7 +136,8 @@ const hiddenNumeric =
 const changedNumeric =
   'A mapped type can change a numeric type such as uint8 or int. Only Pick, Omit, Partial, Required, Readonly and a mapped type with the value T[K] keep it';
 
-const isMember = (d: ts.Node): d is Member['node'] => ts.isTypeElement(d) || ts.isClassElement(d) || isClassField(d);
+const isMember = (d: ts.Node): d is Member['node'] =>
+  ts.isTypeElement(d) || ts.isClassElement(d) || isClassField(d) || ts.isJSDocPropertyTag(d);
 
 /**
  * The type of the value in a field, and the null and undefined that a read can give instead, which `names` names. An
@@ -518,11 +531,15 @@ function resultMembers(type: ts.TypeReferenceNode, checker: ts.TypeChecker): Mem
 // assumes own data properties, as checked exports enforce.
 export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | undefined {
   if (ts.isTypeLiteralNode(type)) return ownMembers(type);
-  if (ts.isJSDocTypeLiteral(type))
-    unsupported(
-      type,
-      'Nested @param and @property tags are unsupported. Write the fields in the type, as in {{ x: number }}',
-    );
+  if (ts.isJSDocTypeLiteral(type)) {
+    const tags = type.jsDocPropertyTags ?? [];
+    if (type.isArrayType || !tags.every(ts.isJSDocPropertyTag))
+      unsupported(
+        type,
+        'Nested @param tags and an array of nested @property tags are unsupported. Write the fields in the type, as in {{ x: number }}',
+      );
+    return { owner: type, list: tags.map(declaredMember) };
+  }
   if (!ts.isTypeReferenceNode(type)) return;
   let symbol = checker.getSymbolAtLocation(type.typeName);
   if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
@@ -690,9 +707,9 @@ function shapeOf(
 }
 
 /** The type of a field of a class. An error if the field is not plain data in every instance. */
-function plainField(field: ClassField, id: ts.Node, checker: ts.TypeChecker): ts.Type {
+function plainField(field: ClassField, id: ts.Node, checker: ts.TypeChecker, policy: Policy): ts.Type {
   const type = checker.getTypeOfSymbol(checker.getSymbolAtLocation(id)!);
-  const problem = fieldProblem(field, type, checker);
+  const problem = policy.instances ? undefined : fieldProblem(field, type, checker);
   if (problem) unsupported(field, problem);
   return type;
 }
@@ -798,7 +815,7 @@ function recordField(
   if (missing) unsupported(prop, `The object can be one of a class that leaves ${name} without a value. ${missing}`);
   const propType = indexed?.type ?? typeOf(prop as Data);
   if (isClassField(prop)) {
-    const own = plainField(prop, id!, checker);
+    const own = plainField(prop, id!, checker, policy);
     if (!propType) return inferredField(id as ts.Identifier, member.type ?? own, member, checker, policy, defaulted);
   }
   if (!propType) return unsupported(prop, 'Expected a field with a type');
@@ -815,9 +832,14 @@ function recordField(
   const sort = numericSort(numericType);
   if (sort) return { name, sort: admit(sort), ...refined(numericType), ...mark };
   const whole = member.type ?? checker.getTypeFromTypeNode(propType);
+  // A package function could change an object in the field, or call a function there. A field that the function does not
+  // read has no input, so that a caller can pass a value of any type there. In an object that can change, a field has one
+  // type in all functions, and a write could end what a test has found.
+  if (anything(whole) && !policy.changes && !reading?.all && (!reading?.keys || reading.keys()))
+    return { name, sort: 'unknown', ...mark };
   const list = names ? presentType(propType, checker) : propType;
   if (written && reading?.arrays && reading.keys && !isClassField(prop) && !indexed) {
-    const map = mapShape(list, checker, policy);
+    const map = mapShape(list, checker, policy, false, (value) => valueShape(value, checker, policy));
     const set = setSort(list, checker, policy);
     if (map || set)
       return {
@@ -1182,7 +1204,7 @@ export function patternShape(
     if (ts.isObjectBindingPattern(name)) {
       if (initializer) unsupported(initializer, 'A nested pattern cannot have a default. Give its fields defaults');
       if (!prop || !isData(prop) || member.optional) return missingField(element, prop, checker, member);
-      if (isClassField(prop)) plainField(prop, memberName(prop)!, checker);
+      if (isClassField(prop)) plainField(prop, memberName(prop)!, checker, policy);
       if (member.problem) unsupported(element, member.problem);
       return [{ name: key, sort: patternShape(name, typeOf(prop), checker, policy, member) }];
     }
@@ -1271,7 +1293,7 @@ export function patternInputs(
 }
 
 export const mixedElement =
-  'A field with different scalar types, such as string | number, or with only null or undefined is unsupported in an array of objects';
+  'A field with different scalar types, such as string | number, of the type unknown or any, or with only null or undefined is unsupported in an array of objects and in a new object';
 /** The fields of an element. An array has no input for a field with different scalar types. See `recordPath`. */
 export function elementFields(shape: Shape, element: ts.Node): Shape {
   const known = (fields: Shape): Shape => {
@@ -1335,6 +1357,14 @@ export function elementShape(
       `${element.getText()} is unsupported for the elements of an array. Declare an interface or object type with its fields`,
     );
   return;
+}
+
+/** The fields of the values of a Map that are objects of one plain type. Two keys can have the same object. */
+export function valueShape(type: ts.TypeNode, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
+  const given = checker.getTypeFromTypeNode(type);
+  if (anything(given) || !isObject(given, checker)) return;
+  const shape = objectShape(type, checker, policy);
+  return shape && elementFields(shape, type);
 }
 
 /** The members of a union type, also through aliases. A type that is no union is its own only member. */

@@ -12,7 +12,7 @@ import {
 } from 'z3-solver';
 import { maxTime } from './dates.js';
 import { corners, hull, operations, type Binary64Range } from './binary64-range.js';
-import type { Word } from './int32.js';
+import type { Word, WordParts } from './int32.js';
 
 export { trigArity } from './verified-math.js';
 
@@ -25,6 +25,34 @@ export type IntegerTerm = { sort: 'number' | 'bigint'; z: Arith; negativeZero?: 
 export interface Sum {
   z: Arith;
   nonnegative: boolean;
+}
+
+export interface Rounded {
+  z: Arith;
+  limit: number;
+}
+
+/** The binary64 sum or difference of two whole numbers as an integer: round to nearest, and to even in a tie. */
+export function roundSum(op: '+' | '-', a?: Rounded, b?: Rounded): Rounded | undefined {
+  if (!a || !b) return;
+  const exact = op === '+' ? a.z.add(b.z) : a.z.sub(b.z);
+  const { ctx } = exact;
+  const limit = a.limit + b.limit;
+  // From 2^53 to 2^54, the binary64 values are the multiples of 2, then of 4 up to 2^55, and so on.
+  const round = (size: number, unit: number): Arith => {
+    const quotient = exact.div(unit);
+    const rest = exact.sub(quotient.mul(unit));
+    const up = rest
+      .mul(2)
+      .gt(unit)
+      .or(rest.mul(2).eq(unit).and(quotient.mod(2).eq(1)));
+    const z = unit === 1 ? exact : ctx.If(up, quotient.add(1), quotient).mul(unit);
+    return size >= limit
+      ? z
+      : (ctx.If(exact.ge(-BigInt(size)).and(exact.le(BigInt(size))), z, round(size * 2, unit * 2)) as Arith);
+  };
+  // ponytail: four sizes are enough for the sum of eight safe integers. A longer one uses the bits of the value.
+  return limit > 2 ** 56 ? undefined : { z: round(2 ** 53, 1), limit };
 }
 
 export interface FloatTerm {
@@ -50,16 +78,24 @@ export interface FloatTerm {
   integer?: IntegerTerm;
   /** The operands of a division of two safe integers. */
   quotient?: { dividend: IntegerTerm; divisor: IntegerTerm };
+  /** An integer divided by a nonzero finite literal. Its zero gives a zero quotient. */
+  zeroDividend?: Arith;
+  /** An integer plus such a quotient, compared by strict equality. */
+  shiftedInteger?: { base: Arith; dividend: Arith };
   /** The exact value base * 2^exponent of a scaled safe integer. */
   scaled?: { base: IntegerTerm; exponent: number };
   /** The exact sum or difference of safe integers, of which the value is the rounded one. */
   sum?: Sum;
+  /** The value of sums and differences of safe integers, with each step rounded. Its size is at most `limit`. */
+  rounded?: Rounded | undefined;
   /** Exact integer sum or difference when both the operand and result are safe integers, or a power of two. */
   guardedSum?: { guard: Bool; z: Arith };
   /** The value is a known integer on some paths, as a call returns it. See `sameInteger` in the engine. */
   partly?: boolean;
   /** The value is a finite whole number of at most 2^bits, possibly rounded and possibly -0. */
   bits?: number | undefined;
+  /** The low 32 bits, for arithmetic with the result of a 32-bit operator. Builds no Z3 term before the first call. */
+  word?: (() => WordParts | undefined) | undefined;
   /** The value is a binary32 value, so Math.fround returns it unchanged. */
   binary32?: boolean;
   /** The exact condition under which rounding this value to binary32 changes it. */
@@ -74,16 +110,16 @@ export interface FloatTerm {
   whole?: Whole;
   /** The floor of a whole number divided by a positive safe integer. */
   floor?: Whole;
-  /** The value is `dividend % divisor`. `rest` is the size of the remainder where the dividend is not smaller. */
-  remainder?: { dividend: FP; divisor: number; rest: FP };
+  /** The value is a remainder of a division by `±divisor`. `rest` is its size where the dividend is not smaller. */
+  remainder?: { divisor: FP; applies: Bool; rest: FP };
   /** The value is `Number(s)` of a string, so its text can be any number. */
   parsed?: boolean;
   /** The value is this one % 1. */
   fractionOf?: FP;
   /** The value is a time value. The engine finds its integer when it needs it. */
   time?: boolean;
-  /** An enclosure of the value that holds whenever 0 <= unit && unit < 1. */
-  scaledUnit?: { unit: FP; range: Binary64Range };
+  /** An enclosure of the value that holds whenever 0 <= unit && unit < 1, and also for unit === 1 if it is `closed`. */
+  scaledUnit?: { unit: FP; range: Binary64Range; closed?: boolean };
 }
 
 /**
@@ -415,7 +451,7 @@ export function scaleUnit(op: string, left: FloatTerm, right: FloatTerm): FloatT
     (op === '*' && !term.integer ? { unit: term.z, range: hull([-0, 1 - Number.EPSILON / 2]) } : undefined);
   if (!input) return;
   const results = corners(input.range).map((x) => (a === undefined ? apply(x, b!) : apply(a, x)));
-  return { unit: input.unit, range: hull(results) };
+  return { ...input, range: hull(results) };
 }
 
 // These functions are monotone, including the order of the two zeros.
@@ -424,26 +460,13 @@ export function roundUnit(method: 'floor' | 'ceil' | 'trunc' | 'round' | 'sign',
   return scaledUnit && { ...scaledUnit, range: hull(corners(scaledUnit.range).map((x) => Math[method](x))) };
 }
 
-// Sufficient conditions for bounds on a product or quotient. Overflow can give positive infinity and
-// underflow can give a signed zero. Neither changes the comparison. Exclude the operations that produce NaN.
-export function productOrQuotientImplies(op: string, a: FP, b: FP): Bool | undefined {
-  if (op !== '>=' && op !== '<=') return;
-  const [value, lower] = op === '>=' ? [a, b] : [b, a];
-  // Multiplication is monotone on [0, 1], and both endpoints are exactly representable.
-  if (roundedProduct(lower) && constant(value) === 1) {
-    const x = lower.arg(1) as FP;
-    const y = lower.arg(2) as FP;
-    if (value.ctx.isConst(x) && value.ctx.isConst(y)) return x.ge(0).and(x.le(1)).and(y.ge(0)).and(y.le(1));
-  }
-  if (!value.ctx.isApp(value)) return;
-  const kind = value.decl().kind();
-  if ((kind !== Op.Z3_OP_FPA_MUL && kind !== Op.Z3_OP_FPA_DIV) || constant(lower) !== 0) return;
-  const x = value.arg(1) as FP;
-  const y = value.arg(2) as FP;
-  // Compound operands can reintroduce the very arithmetic the relaxed query aims to avoid.
-  if (!value.ctx.isConst(x) || !value.ctx.isConst(y)) return;
-  if (kind === Op.Z3_OP_FPA_DIV) return x.ge(0).and(y.gt(0)).and(y.isInf().not());
-  return x.ge(0).and(y.ge(0)).and(x.isZero().and(y.isInf()).not()).and(y.isZero().and(x.isInf()).not());
+// Adding either signed zero preserves strict equality with an integer. A
+// nonzero offset can round away too, so this only suffices for equality.
+export function unchangedInteger(op: string, a: FloatTerm, b: FloatTerm): Bool | undefined {
+  if (op !== '===') return;
+  const [sum, other] = a.shiftedInteger ? [a.shiftedInteger, b.integer] : [b.shiftedInteger, a.integer];
+  if (!sum || !other) return;
+  return sum.dividend.eq(0).and(sum.base.eq(other.z));
 }
 
 // A sufficient condition for the comparison. The caller must keep the original
@@ -452,7 +475,7 @@ export function unitImplies(op: string, a: FloatTerm, b: FloatTerm): Bool | unde
   const [term, other] = a.scaledUnit ? [a, b] : [b, a];
   const bound = constant(other.z);
   if (!term.scaledUnit || bound === undefined) return;
-  const { unit, range } = term.scaledUnit;
+  const { unit, range, closed } = term.scaledUnit;
   const holds = (value: number) => {
     const [x, y] = term === a ? [value, bound] : [bound, value];
     return op === '<' ? x < y : op === '<=' ? x <= y : op === '>' ? x > y : op === '>=' && x >= y;
@@ -476,7 +499,9 @@ export function unitImplies(op: string, a: FloatTerm, b: FloatTerm): Bool | unde
     }
   }
   const sort = unit.ctx.Float.sort64();
-  return unit.ctx.Float.val(0, sort).le(unit).and(unit.lt(1));
+  return unit.ctx.Float.val(0, sort)
+    .le(unit)
+    .and(closed ? unit.le(1) : unit.lt(1));
 }
 
 // Multiplying or dividing by 1 returns every binary64 value unchanged,
@@ -646,9 +671,7 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
       };
     }
     case '%': {
-      const divisor = constant(b);
-      if (divisor === undefined || !(divisor > 0 && divisor < Infinity)) return;
-      if (divisor !== 1) return remainder(left, divisor);
+      if (divisorSize(b) !== 1) return remainder(left, right);
       // Subtracting the integral part is exact, and an infinity minus itself is NaN. A zero has the sign of a.
       const whole = classify('isInteger', left);
       const finite = classify('isFinite', left);
@@ -668,51 +691,64 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
   }
 }
 
+/** The size of a literal divisor. Its sign does not change a remainder. */
+export const divisorSize = (divisor: FP) => {
+  const value = constant(divisor);
+  return value === undefined ? undefined : Math.abs(value);
+};
+
 /** Whether `x % divisor` has an exact model for every x: a power of two from 1 to 2^64. */
-export const isExactDivisor = (divisor: number) =>
-  divisor >= 1 && divisor <= 2 ** 64 && 2 ** Math.round(Math.log2(divisor)) === divisor;
+export const isExactDivisor = (divisor: number | undefined): divisor is number =>
+  divisor !== undefined && divisor >= 1 && divisor <= 2 ** 64 && 2 ** Math.round(Math.log2(divisor)) === divisor;
 
 /**
- * The remainder of a division by a finite positive number other than 1. JavaScript truncates the quotient, where
- * fp.rem rounds it to nearest. The exact remainder is always a binary64 value. This is exact for a power of two from 2
- * to 2^64, and otherwise for a dividend below twice the divisor. Elsewhere the same operands give the same unknown number
- * in the right range, so a model proves nothing.
+ * The remainder of a division by anything but 1. JavaScript truncates the quotient, where fp.rem rounds it to nearest.
+ * The exact remainder is always a binary64 value, and the sign of the divisor does not matter. This is exact for a power
+ * of two from 2 to 2^64, and otherwise for a dividend below twice the divisor. Elsewhere the same operands give the same
+ * unknown number in the right range, so a model proves nothing.
  */
-function remainder(left: FloatTerm, divisor: number): FloatTerm {
+function remainder(left: FloatTerm, right: FloatTerm): FloatTerm {
   const x = left.z;
   const { ctx } = x;
   const sort = ctx.Float.sort64();
   const rounding = ctx.FloatRM.RNE();
   const val = (n: number) => ctx.Float.val(n, sort);
+  const literal = divisorSize(right.z);
+  const divisor = literal === undefined ? right.z.abs() : val(literal);
   const size = x.abs();
+  const positive = literal !== undefined && literal > 0;
   const finite = classify('isFinite', left);
+  const defined = positive ? finite : finite.and(classify('isNaN', right).or(right.z.isZero()).not());
+  const reached = size.ge(divisor).and(x.isInf().not());
   let rest: FP;
   let zeroCondition: Bool | undefined;
-  if (isExactDivisor(divisor)) {
-    zeroCondition = integer(x, Math.log2(divisor));
+  if (isExactDivisor(literal)) {
+    zeroCondition = integer(x, Math.log2(literal));
     // Scaling by a power of two is exact here. The quotient is at least 1, so it does not underflow.
-    const quotient = math(ctx, 'trunc', [size.mul(rounding, val(1 / divisor))])!;
-    rest = size.sub(rounding, quotient.mul(rounding, val(divisor)));
+    const quotient = math(ctx, 'trunc', [size.mul(rounding, val(1 / literal))])!;
+    rest = size.sub(rounding, quotient.mul(rounding, divisor));
   } else {
-    const any = ctx.Function.declare('#remainder', sort, sort, sort).call(size, val(divisor)) as FP;
+    const any = ctx.Function.declare('#remainder', sort, sort, sort).call(size, divisor) as FP;
     const known = ctx.If(any.ge(0).and(any.lt(divisor)), any, val(0)) as FP;
-    // For divisor <= size <= 2 * divisor the difference is exact, by Sterbenz's lemma.
-    rest = ctx.If(size.lt(2 * divisor), size.sub(rounding, val(divisor)), known) as FP;
+    // For divisor <= size <= 2 * divisor the difference is exact, by Sterbenz's lemma. A variable divisor needs no double:
+    // rounding is monotone, so the difference is below the divisor for just those sizes.
+    const difference = size.sub(rounding, divisor);
+    const below = literal === undefined ? difference.ge(0).and(difference.lt(divisor)) : size.lt(val(2 * literal));
+    rest = ctx.If(below, difference, known) as FP;
   }
   // A zero has the sign of the dividend.
   const signed = ctx.If(x.isNegative(), rest.neg(), rest);
   return {
-    ...floating(ctx.If(size.lt(divisor), x, ctx.If(finite, signed, val(NaN))) as FP),
-    nanCondition: finite.not(),
-    finiteCondition: finite,
+    ...floating(ctx.If(size.lt(divisor), x, ctx.If(defined, signed, val(NaN))) as FP),
+    nanCondition: defined.not(),
+    finiteCondition: defined,
     ...(zeroCondition && { zeroCondition }),
-    remainder: { dividend: x, divisor, rest },
+    remainder: { divisor, applies: positive ? reached : reached.and(right.z.isZero().not()), rest },
   };
 }
 
 /** Bounds of a remainder, which spare the solver the subtraction. */
-export function remainderFacts({ dividend, divisor, rest }: NonNullable<FloatTerm['remainder']>): Bool {
-  const applies = dividend.abs().ge(divisor).and(dividend.isInf().not());
+export function remainderFacts({ divisor, applies, rest }: NonNullable<FloatTerm['remainder']>): Bool {
   return applies.implies(rest.ge(0).and(rest.lt(divisor)));
 }
 
@@ -721,10 +757,11 @@ export function shiftedRemainder(op: string, a: FloatTerm, b: FloatTerm, z: FP):
   const apply = op === '+' || op === '-' ? operations.get(op)! : undefined;
   const [term, other] = a.remainder ? [a, b] : [b, a];
   const step = constant(other.z);
-  if (!apply || !term.remainder || step === undefined || !Number.isFinite(step)) return;
+  const divisor = term.remainder && constant(term.remainder.divisor);
+  if (!apply || step === undefined || !Number.isFinite(step) || divisor === undefined || !(divisor > 0)) return;
   // The largest remainder is the number just below the divisor.
   const view = new DataView(new ArrayBuffer(8));
-  view.setFloat64(0, term.remainder.divisor);
+  view.setFloat64(0, divisor);
   view.setBigUint64(0, view.getBigUint64(0) - 1n);
   const largest = view.getFloat64(0);
   const bounds = (from: number, to: number) => {
@@ -757,15 +794,15 @@ export function square(base: FloatTerm): FloatTerm {
   };
 }
 
-/** The binary64 value of 2 ** n for a biased exponent n + 1023 from 1 to 2046. */
-const fromExponent = (biased: BitVec<11>): FP => {
-  const { ctx } = biased;
-  return ctx.substitute(conversions(ctx).exponent, [ctx.BitVec.const('value', 11), biased]) as FP;
+/** The binary64 value of 2 ** n for an n from -1074 to 1023. */
+const fromExponent = (n: BitVec<12>): FP => {
+  const { ctx } = n;
+  return ctx.substitute(conversions(ctx).exponent, [ctx.BitVec.const('value', 12), n]) as FP;
 };
 
 /**
  * `2 ** x`. The specification fixes 1 for both zeros, NaN for NaN, and `Infinity` and 0 for the infinities. For a whole
- * x from 0 to 1023 the power is a binary64 value, which engines give exactly, as they do for a power of constants. Any
+ * x from -1074 to 1023 the power is a binary64 value, which engines give exactly, as they do for a power of constants. Any
  * other one is an unknown number that is not negative, and within the ranges that the ES pack gives for `Math.pow`.
  */
 export function powerOfTwo(exponent: FloatTerm): FloatTerm {
@@ -774,14 +811,14 @@ export function powerOfTwo(exponent: FloatTerm): FloatTerm {
   const sort = ctx.Float.sort64();
   const val = (n: number) => ctx.Float.val(n, sort);
   const literal = constant(x);
-  if (literal !== undefined && Number.isInteger(literal) && literal >= 0 && literal <= 1023)
+  if (literal !== undefined && Number.isInteger(literal) && literal >= -1074 && literal <= 1023)
     return floating(val(2 ** literal));
   const whole = known
-    ? known.z.ge(0).and(known.z.le(1023))
-    : classify('isInteger', exponent).and(x.ge(0)).and(x.le(1023));
+    ? known.z.ge(-1074).and(known.z.le(1023))
+    : classify('isInteger', exponent).and(x.ge(-1074)).and(x.le(1023));
   const bits = known
-    ? ctx.Int2BV(known.z, 11)
-    : (ctx.substitute(conversions(ctx).unsigned, [ctx.Float.const('value', sort), x]) as BitVec<11>);
+    ? ctx.Int2BV(known.z, 12)
+    : (ctx.substitute(conversions(ctx).signed, [ctx.Float.const('value', sort), x]) as BitVec<12>);
   const any = ctx.Function.declare('#powerOfTwo', sort, sort).call(x) as FP;
   const above = any.gt(0.5).and(x.gt(300).or(any.lt(1e301)));
   const inRange = ctx.If(x.gt(0), above, any.ge(0).and(any.le(1)));
@@ -793,16 +830,28 @@ export function powerOfTwo(exponent: FloatTerm): FloatTerm {
       (rest, n) => ctx.If(known.z.eq(n), ctx.Int.val(2 ** n), rest) as Arith,
       ctx.Int.val(0),
     );
+  const power = ctx.If(whole, fromExponent(bits as BitVec<12>), ctx.If(x.isNaN(), x, other)) as FP;
   return {
     ...(integerPower && {
       partly: true,
       guardedSum: { guard: known.z.ge(0).and(known.z.le(52)), z: integerPower },
     }),
-    ...floating(ctx.If(whole, fromExponent(bits.add(1023) as BitVec<11>), ctx.If(x.isNaN(), x, other)) as FP),
+    ...floating(power),
+    // An exponent that is not positive gives such a power.
+    scaledUnit: { unit: power, range: hull([-0, 1]), closed: true },
     nonnegativeOrNaN: true,
     nanCondition: classify('isNaN', exponent),
   };
 }
+
+/** What holds for every `power` that {@link powerOfTwo} gives for the exponent x. */
+export const powerBounds = (x: FP, power: FP): Bool[] => [
+  power.isNaN().eq(x.isNaN()),
+  x.isZero().implies(power.eq(x.ctx.Float.val(1, x.sort))),
+  x.le(0).implies(power.ge(0).and(power.le(1))),
+  x.gt(0).implies(power.gt(0.5)),
+  x.gt(0).and(x.le(300)).implies(power.lt(1e301)),
+];
 
 // For unbiased exponent e in [0,51] the low 52-e fraction bits
 // must be zero. Both zeros are integers, nonzero subnormals never are.
@@ -915,7 +964,7 @@ export function displayFloat(ctx: Context, model: Model, x: FP): string {
 // A signed 54-bit vector represents the entire safe integer interval.
 const templates = new WeakMap<
   Context,
-  Record<'promote' | 'widen' | 'fround' | 'round' | 'ceil' | 'floor' | 'trunc' | 'exponent', FP> & { unsigned: Expr }
+  Record<'promote' | 'widen' | 'fround' | 'round' | 'ceil' | 'floor' | 'trunc' | 'exponent', FP> & { signed: Expr }
 >();
 function conversions(ctx: Context) {
   let result = templates.get(ctx);
@@ -927,13 +976,19 @@ function conversions(ctx: Context) {
       if (!ctx.isFP(term)) throw new Error('Invalid conversion result');
       return term;
     };
-    // The exponent bits of a whole number from 0 to 1023.
+    // The bits of a whole number from -1074 to 1023.
     const cut = ctx.ast_from_string(
-      '(declare-const value (_ FloatingPoint 11 53))(assert (= ((_ fp.to_ubv 11) RTZ value) (_ bv0 11)))',
+      '(declare-const value (_ FloatingPoint 11 53))(assert (= ((_ fp.to_sbv 12) RTZ value) (_ bv0 12)))',
     ) as Bool;
     result = {
-      unsigned: cut.arg(0),
-      exponent: parse('(_ BitVec 11)', '(fp #b0 value (_ bv0 52))'),
+      signed: cut.arg(0),
+      // Below 2^-1022, a power is subnormal: one bit of the significand is set.
+      exponent: parse(
+        '(_ BitVec 12)',
+        `(ite (bvslt value (bvneg (_ bv1022 12)))
+          (fp #b0 (_ bv0 11) (bvshl (_ bv1 52) ((_ sign_extend 40) (bvadd value (_ bv1074 12)))))
+          (fp #b0 ((_ extract 10 0) (bvadd value (_ bv1023 12))) (_ bv0 52)))`,
+      ),
       promote: parse('Int', '((_ to_fp 11 53) RNE ((_ int_to_bv 54) value))'),
       floor: parse('(_ FloatingPoint 11 53)', '(fp.roundToIntegral RTN value)'),
       ceil: parse('(_ FloatingPoint 11 53)', '(fp.roundToIntegral RTP value)'),
@@ -1095,46 +1150,6 @@ export function upperInteger(path: Bool, x: FP) {
     const n = promoted(choice ? choice[2] : upper);
     if (n) return { bound, n, limit: choice ? x.ctx.If(choice[0], x.ctx.Int.val(0), n) : n };
   }
-}
-
-// Bound a calculated argument over the closed unit interval. Each operation
-// rounds separately. Include both zero signs and all discontinuities.
-export function finiteOnUnit(x: FP): Bool | undefined {
-  const { ctx } = x;
-  const inputs = new Map<number, FP>();
-  const operators = new Map([
-    [Op.Z3_OP_FPA_ADD, '+'],
-    [Op.Z3_OP_FPA_SUB, '-'],
-    [Op.Z3_OP_FPA_MUL, '*'],
-    [Op.Z3_OP_FPA_DIV, '/'],
-  ]);
-  let remaining = 24;
-  function range(z: FP): Binary64Range | undefined {
-    if (--remaining < 0 || !ctx.isApp(z)) return;
-    const literal = constant(z);
-    if (literal !== undefined) return hull([literal]);
-    const op = operators.get(z.decl().kind());
-    if (!op || !z.arg(0).eqIdentity(ctx.FloatRM.RNE())) {
-      inputs.set(z.id(), z);
-      return hull([-0, 1]);
-    }
-    const left = range(z.arg(1) as FP);
-    const right = range(z.arg(2) as FP);
-    if (!left || !right) return;
-    const apply = operations.get(op)!;
-    return hull(corners(left).flatMap((a) => corners(right).map((b) => apply(a, b))));
-  }
-  const result = range(x);
-  if (
-    !result ||
-    inputs.has(x.id()) ||
-    !inputs.size ||
-    result.mayNaN ||
-    !Number.isFinite(result.min) ||
-    !Number.isFinite(result.max)
-  )
-    return;
-  return ctx.And(...[...inputs.values()].map((z) => z.ge(0).and(z.le(1)))).implies(x.isInf().or(x.isNaN()).not());
 }
 
 // Preserve identical arguments across calls without assuming that a given

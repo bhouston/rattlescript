@@ -32,6 +32,7 @@ import {
   dropsMissing,
   isChoice,
   isNewArray,
+  makesNewArray,
   iterate,
   noteArrays,
   refuseSharedArray,
@@ -89,14 +90,19 @@ import {
   recordShape,
 } from './records.js';
 import {
+  anyNumbers,
+  arraysOf as fieldsOf,
   checkRanges,
   declaredObjects,
   elementsLike,
   growing,
   holdsObjects,
+  listsRows,
   listed,
   mapped,
   moveTo,
+  needsAnyNumber,
+  objectFields,
   pushObjects,
   sortedPositions,
   type Declared,
@@ -105,6 +111,8 @@ import { arrayKeys, givesElement, givesArrays } from './read-keys.js';
 import { numeric, type Typed } from './scalar.js';
 import { parameterType, resultType } from './signature-types.js';
 import { canBe, elementsShape, taggedShape, withUnions } from './tagged-unions.js';
+import { primitive } from './class-types.js';
+import { unwrap } from './constant-tables.js';
 import { fail, literalResult, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 import { parsed } from './schema-parses.js';
@@ -149,6 +157,30 @@ export function returnsLiterals(node: ts.SignatureDeclaration): boolean {
   const other = (part: ts.Node): boolean =>
     ts.isReturnStatement(part) ? !literal(part.expression) : !ts.isFunctionLike(part) && !!ts.forEachChild(part, other);
   return !!body && (ts.isBlock(body) ? !other(body) : literal(body));
+}
+
+/** Whether every return gives an object literal with literals for the objects in it, so that no other code has them. */
+export function returnsNewObjects(node: ts.FunctionLikeDeclaration, type: ts.Type, checker: ts.TypeChecker): boolean {
+  const plain = (of: ts.Type): boolean => (of.isUnion() ? of.types.every(plain) : !!(of.flags & primitive));
+  const isNew = (given: ts.Expression, wanted: ts.Type): boolean => {
+    const value = unwrap(given);
+    if (plain(wanted) || plain(checker.getTypeAtLocation(value))) return true;
+    return (
+      ts.isObjectLiteralExpression(value) &&
+      value.properties.every((p) => {
+        if (!(ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) || ts.isComputedPropertyName(p.name))
+          return false;
+        const field = checker.getPropertyOfType(checker.getNonNullableType(wanted), p.name.text);
+        return !!field && isNew(ts.isPropertyAssignment(p) ? p.initializer : p.name, checker.getTypeOfSymbol(field));
+      })
+    );
+  };
+  const returns = (part: ts.Node): boolean =>
+    ts.isReturnStatement(part)
+      ? !!part.expression && isNew(part.expression, type)
+      : ts.isFunctionLike(part) || ts.forEachChild(part, (child) => !returns(child)) !== true;
+  const { body } = node;
+  return !!body && (ts.isBlock(body) ? returns(body) : isNew(body, type));
 }
 
 /**
@@ -866,8 +898,17 @@ function created(
       fail(call, 'A local object in a method needs scalar fields');
     return { path: { ...path, name: name + '[]', index: { kind: 'literal', value: 0, loc: location(call) } }, made };
   }
-  if (ts.isArrayLiteralExpression(call) && (declared ?? holdsObjects(lowering, call)))
+  if (
+    ts.isArrayLiteralExpression(call) &&
+    (declared ?? (holdsObjects(lowering, call) || (!lowering.methods && listsRows(call))))
+  )
     return { path: listed(lowering, call.elements, call, name, scope, naming, made, declared), made, checked: true };
+  if (
+    ts.isArrayLiteralExpression(call) &&
+    ts.isVariableDeclaration(call.parent) &&
+    call.elements.some((e) => ts.isArrayLiteralExpression(strip(e)))
+  )
+    fail(call, 'An array of arrays needs new rows of one length without spreads, as in [[a, b], [c, d]]');
   const parse = parsed(lowering, call, name, scope);
   if (parse) return parse;
   if (!ts.isCallExpression(call)) return;
@@ -1035,6 +1076,7 @@ export function chained(lowering: Lowering, scope: Scope, before: Stmt[]): Namin
     const array = arrayValue(lowering, node, scope, executable, target, false, naming);
     if (!array) return;
     scope.set(name, array.sort);
+    if (makesNewArray(lowering, array.expr)) lowering.newArrays.add(name);
     before.push({ kind: 'const', name, expr: array.expr, loc: location(node) });
     return { name };
   };
@@ -1066,7 +1108,7 @@ export function makesArray(lowering: Lowering, given: ts.Expression): boolean {
   const { expression } = node;
   if (!ts.isPropertyAccessExpression(expression) || expression.questionDotToken) return false;
   return (
-    ['filter', 'slice', 'map', 'flatMap', 'toSorted'].includes(expression.name.text) &&
+    ['filter', 'slice', 'map', 'flatMap', 'sort', 'toSorted'].includes(expression.name.text) &&
     checker.isArrayType(checker.getTypeAtLocation(expression.expression))
   );
 }
@@ -1184,12 +1226,18 @@ export function createdLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
   const maps =
     ts.isCallExpression(init) && ts.isPropertyAccessExpression(init.expression) && init.expression.name.text === 'map';
   const declared = maps || ts.isObjectLiteralExpression(init) || ts.isArrayLiteralExpression(init);
+  // A later object has another number where this one has an integer. See `moveLocal`.
+  const widened = lowering.numbers.floats.has(d) && ts.isObjectLiteralExpression(init);
   const value = created(
     lowering,
     init,
     changes ? name + 'first' : name,
     scope,
-    declared ? declaredObjects(lowering, d) : undefined,
+    widened
+      ? { sort: anyNumbers(objectFields(lowering, init, scope, executable)) }
+      : declared
+        ? declaredObjects(lowering, d)
+        : undefined,
   );
   const fixed = (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
   if (!fixed && symbol && !value?.path.array) {
@@ -1329,6 +1377,14 @@ export function moveLocal(lowering: Lowering, node: ts.BinaryExpression, scope: 
     const arms = returnedArms(lowering, value, inner, move);
     if (arms) return arms;
     if (isUndefined(lowering, value, inner)) return moveTo(lowering, to.path, undefined, node, inner);
+    // Lower the function again, with a local that holds any number.
+    if (!to.declared.type && needsAnyNumber(lowering, value, to.declared.sort, inner)) {
+      const d = symbol!.valueDeclaration as ts.VariableDeclaration;
+      if (lowering.float64 && !lowering.numbers.floats.has(d)) {
+        lowering.numbers.widened.add(d);
+        return [];
+      }
+    }
     const own = hidden(lowering, 'part');
     const made = created(lowering, value, own, inner, to.declared);
     const path = made?.path ?? optionalPath(lowering, value, inner, executable);
@@ -1617,12 +1673,7 @@ export function returnedRecords(
     path = { ...source, name: only };
   }
   if (!value?.checked) checkFields(checker, node, type, array);
-  const fields = arraysFor(lowering, node, path, result.sort, (field, sort) =>
-    fail(
-      node,
-      `The returned objects need a field ${field} of type ${elementSort(sort)}. Declare it with the same type in both places`,
-    ),
-  );
+  const fields = fieldsOf(lowering, node, path, result.sort, 'The returned objects');
   return [...made, { kind: 'return', loc, expr: { kind: 'length', name: firstField(path).name, loc }, fields }];
 }
 

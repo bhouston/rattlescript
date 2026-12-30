@@ -508,3 +508,101 @@ test('two postconditions of an imported helper cannot share a name', async () =>
   expect(verified).toEqual([]);
   expect(diagnostics[0]?.message).toContain('Duplicate postcondition name: twice');
 });
+
+const plus = `/** @param {number} x
+ * @returns {number}
+ * @requires !Number.isNaN(x)
+ * @ensures result === x + x */
+export function double(x) { return x + x; }
+export const limit = 8;
+export let count = 1;
+export default function half(x) { return x / 2; }
+/** @param {readonly number[]} xs
+ * @returns {number}
+ * @requires xs.length > 0
+ * @ensures Object.is(result, xs[0]) */
+export function first(xs) { return xs[0]; }`;
+const space = (
+  body: string,
+  ensures: string,
+  params = '@param {number} x',
+  before = '',
+) => `import * as m from './plus.js';
+${before}/** ${params}
+ * @returns {number}
+ * @requires ${params.includes('xs') ? 'xs.length > 0' : 'x === 2'}
+ * @ensures ${ensures} */
+export function f(${params.split(' ').at(-1)}) { ${body} }`;
+
+test.each([
+  ['a function', 'return m.double(x);', 'result === 4'],
+  ['two members', 'return m.double(m.double(x));', 'result === 8'],
+  ['the default export', 'return m.default(x);', 'result === 1'],
+  ['a constant', 'return m.limit + x;', 'result === 10'],
+  ['a contract', 'return m.first(xs);', 'Object.is(result, xs[0])', '@param {readonly number[]} xs'],
+])('a namespace import leads to %s', async (_name, body, ensures, params?: string) => {
+  const run = (claim: string) => check({ 'plus.js': plus, 'main.js': space(body, claim, params) });
+  expect(await run(ensures)).toMatchObject({ verified: expect.arrayContaining(['f']), diagnostics: [] });
+  const wrong = await run('result === 5');
+  expect(wrong.verified).not.toContain('f');
+  expect(wrong.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});
+
+test('a namespace import leads through another module', async () => {
+  const files = {
+    'plus.js': `export * from './more.js';\nimport * as more from './more.js';
+export function twice(x) { return more.double(x); }`,
+    'more.js': plus,
+    'main.js': space('return m.double(x) + m.twice(x);', 'result === 8'),
+  };
+  expect(await check(files)).toMatchObject({ verified: ['f'], diagnostics: [] });
+});
+
+test('a member of a namespace import is read only if it is known', async () => {
+  const run = async (main: string) => {
+    const { verified, diagnostics } = await check({ 'plus.js': plus, 'main.js': main });
+    expect(verified).not.toContain('f');
+    return diagnostics.map((d) => d.message).join('\n');
+  };
+  // A missing member is undefined, and a variable of the other module can change.
+  expect(await run(space('return m.missing(x);', 'result === 4'))).toContain('m.missing');
+  expect(await run(space('return m.count + x;', 'result === 3'))).not.toBe('');
+  // The parameter hides the import.
+  expect(await run(space('const m = { double: 1 }; return m.double + x;', 'result === 4'))).toBe(
+    'Postcondition failed',
+  );
+  // The file already uses the name that stands for the member.
+  await run(space('return m.double(m_double(x));', 'result === 4', undefined, 'function m_double(x) { return 0; }\n'));
+  await run(space("return m['double'](x);", 'result === 4'));
+});
+
+test('an error in a @typedef stops only the functions that use the type (#1989)', async () => {
+  const f = (name: string, type: string, body: string, result = '1') => `/**
+ * @param {${type}} p
+ * @returns {number}
+ * @ensures result === ${result}
+ */
+export function ${name}(p) { ${body} }
+`;
+  const files = (types: string) => ({
+    'point.js': '/** @typedef {{x: number}} Point */\nexport const one = 1;\n',
+    'main.js': `${types}
+${f('direct', 'P', 'return p.y;')}
+${f('through', 'Box', 'return p.at.y;')}
+${f('caller', 'number', 'return through({ at: { x: p } });')}
+${f('cast', 'number', 'const q = /** @type {P} */ (p); return q.y;')}
+${f('other', 'number', 'return 1;')}
+${f('wrong', 'number', 'return 1;', '2')}`,
+  });
+  const report = await check(files("/** @typedef {import('./point.js').Point} P */\n/** @typedef {{at: P}} Box */"));
+  expect(report.verified).toEqual(['other']);
+  const messages = report.diagnostics.map(({ message }) => message);
+  expect(messages).toHaveLength(3);
+  expect(messages).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining("has no exported member 'Point'"),
+      'Unverified callee through',
+      'Postcondition failed',
+    ]),
+  );
+});

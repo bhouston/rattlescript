@@ -1,7 +1,16 @@
 import { integerInRange } from './verified-es.js';
 import { integerDomain } from '@verifyscript/ir';
 import type { MethodSources, Misfit } from './method-source.js';
-import { derivedClasses } from './patches.js';
+import type { ViewName } from './lower-views.js';
+import {
+  changesInstanceof,
+  derivedClasses,
+  instanceofChanged,
+  returnedBefore,
+  returnsGiven,
+  strayThis,
+  type StaticScope,
+} from './patches.js';
 import { hasBase, superCall } from './subclasses.js';
 import {
   bindingName,
@@ -31,7 +40,7 @@ import {
   type Stored,
   wrapper,
 } from './module-writes.js';
-import { moduleSpecifier } from './module-scope.js';
+import { moduleSpecifier, namedNamespaces } from './module-scope.js';
 import { clauseNames, hasContractTag, trustedBody } from './contract-expression.js';
 import { constructorFieldType, declaredType, stringFields } from './string-tokens.js';
 import {
@@ -53,6 +62,7 @@ import {
   type TypedPlace,
 } from './field-types.js';
 import { contains, varProblem } from './var-scope.js';
+import { mathConstant } from './numeric-limits.js';
 import { bindingOf, bindingsOf, isGlobal, isVoidZero, namesOf } from './scopes.js';
 import {
   extensionOf,
@@ -150,7 +160,7 @@ export const supportedClass =
   'static blocks, parameter properties and optional fields';
 
 /** The name of a type if it is a global one, such as that of a built-in object, and none that its file declares. */
-const globalName = ({ file, name, hidden }: ClassRef) =>
+export const globalName = ({ file, name, hidden }: ClassRef) =>
   hidden ||
   typedef({ file, name }) ||
   file.statements.some((s) => declares(s, name) || (ts.isImportDeclaration(s) && importsName(s.importClause, name))) ||
@@ -158,8 +168,16 @@ const globalName = ({ file, name, hidden }: ClassRef) =>
     ? undefined
     : name;
 
+/** Whether the name of a type is that of a built-in object or of a numeric type. */
+export function isBuiltin(type: ts.TypeReferenceNode) {
+  if (jsdocNumericName(type)) return true;
+  const ref = namedType(type);
+  const name = ref && globalName(ref);
+  return !!name && (name === 'Readonly' || intrinsics.has(name));
+}
+
 /** The type of the elements, if the type is an array. */
-function elementType(type: ts.TypeNode) {
+export function elementType(type: ts.TypeNode) {
   if (ts.isArrayTypeNode(type)) return type.elementType;
   if (!ts.isTypeReferenceNode(type) || type.typeName.getText() !== 'Array' || type.typeArguments?.length !== 1) return;
   const ref = { file: type.getSourceFile(), name: 'Array' };
@@ -533,6 +551,34 @@ function literalKind(node: ts.Expression) {
   return literalKinds.get(node.kind);
 }
 
+// The kind of a constant that is written out, as `kindOf` names it.
+function constantKind(node: ts.Expression) {
+  const shown = ts.isIdentifier(node)
+    ? isGlobal(node)
+    : ts.isLiteralExpression(node) ||
+      [syntax.NullKeyword, syntax.TrueKeyword, syntax.FalseKeyword].includes(node.kind) ||
+      (ts.isPrefixUnaryExpression(node) && node.operator === syntax.MinusToken && ts.isNumericLiteral(node.operand));
+  return shown ? literalKind(node) : undefined;
+}
+
+// The kind of value of a type that has only primitive values of one kind.
+function primitiveKind(type: Member) {
+  if (typeof type === 'string') return ['null', 'undefined'].includes(type) ? type : undefined;
+  if (jsdocNumericName(type)) return 'number';
+  return literalKinds.get(ts.isLiteralTypeNode(type) ? type.literal.kind : type.kind);
+}
+
+// Whether a type holds a constant of a kind.
+function admitsConstant(type: Member, value: ts.Expression, kind: string) {
+  if (typeof type === 'string') return type === kind;
+  if (anyType(type)) return true;
+  const name = jsdocNumericName(type);
+  if (name) return kind === 'number' && (name === 'float64' || (!!integerDomain(name) && !excludes(type, value)));
+  if (!ts.isLiteralTypeNode(type)) return literalKinds.get(type.kind) === kind;
+  const text = (node: ts.Node) => (ts.isStringLiteralLike(node) ? node.text : node.getText());
+  return primitiveKind(type) === kind && text(type.literal) === text(value);
+}
+
 const isNumeric = (literal: ts.Expression) => literalKind(literal) === 'number';
 const primitive = new Set(['number', 'string', 'boolean', 'bigint', 'null', 'undefined']);
 
@@ -608,7 +654,7 @@ function importedName(file: ts.SourceFile, name: string) {
     const binding =
       bindings && ts.isNamedImports(bindings) ? bindings.elements.find((item) => item.name.text === name) : undefined;
     const isDefault = node.importClause?.name?.text === name;
-    const path = (binding || isDefault) && importedScript(file.fileName, node.moduleSpecifier.text);
+    const path = (binding ?? isDefault) && importedScript(file.fileName, node.moduleSpecifier.text);
     if (path) return { path, name: binding ? (binding.propertyName ?? binding.name).text : 'default' };
   }
 }
@@ -707,6 +753,30 @@ const declaresData = (type: ClassRef, key: string) => {
   return ['Object', key === 'length' && 'TypedArray'].includes(name) || !!builtin(name) || browserProperty(name, key);
 };
 
+/** Whether a field belongs to an object of the browser, which can ignore or change what code writes to it. */
+export const browserField = (type: ClassRef, key: string) => {
+  const name = globalName(type);
+  return !!name && browserProperty(name, key);
+};
+
+let attributes: Set<string> | undefined;
+/** Whether some interface of the browser has a property of this name that code can write. */
+export function browserAttribute(key: string) {
+  browserInterfaces('');
+  attributes ??= new Set(
+    [...browser!.values()]
+      .flatMap((nodes) => nodes.flatMap(({ members }) => [...members]))
+      .flatMap((m) =>
+        (ts.isPropertySignature(m) && !m.modifiers) || ts.isAccessor(m) ? (memberKey(m.name) ?? []) : [],
+      ),
+  );
+  return attributes.has(key);
+}
+
+/** Whether an object without a declared class is in a field of a browser object, so it is one too. */
+export const heldByBrowser = (field?: { owner?: ClassRef; key: string; browser?: true }) =>
+  !!field && (!!field.browser || (!!field.owner && browserField(field.owner, field.key)));
+
 /**
  * Where a class is written. A module can be read twice, and a TypeScript file also has a generated JavaScript form, so
  * neither a node nor its position identifies a class.
@@ -770,6 +840,8 @@ export class Methods {
     const named = clauseNames(source);
     if (named?.problem) throw new Error(`${named.problem.message} in ${path}`);
     if (named) source = parse(named.text);
+    const namespaces = this.checked && !this.checked.generated ? namedNamespaces(source) : undefined;
+    if (namespaces) source = parse(namespaces.text);
     if ((source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length)
       throw new Error('Invalid JavaScript in ' + path);
     this.parsed.set(path, source);
@@ -993,7 +1065,8 @@ export class Methods {
       const { fileName } = type.file;
       const path = [extensionOf(fileName), '.js', '.mjs', '.cjs', '.jsx']
         .map((extension) => resolve(dirname(fileName), type.name + extension))
-        .find((candidate) => ts.sys.fileExists(candidate));
+        // Some file systems also find `zone.js` for `Zone.js`. The result must be the same on all of them.
+        .find((file) => ts.sys.fileExists(file) && basename(ts.sys.realpath?.(file) ?? file) === basename(file));
       if (path && (!this.imported(type) || typedefFile(type) === path))
         cls = this.declaration({ file: this.load(path), name: type.name }, ts.isClassDeclaration);
     }
@@ -1129,6 +1202,24 @@ export class Methods {
     return m;
   }
 
+  /** Unary plus first consults Symbol.toPrimitive, even when valueOf is declared. */
+  numericConversion(type: ClassRef) {
+    const cls = this.resolve(type);
+    const target = this.method(type, 'valueOf', true);
+    if (
+      this.overriding(cls, target).length ||
+      cls.heritageClauses?.length ||
+      [...this.subclasses(cls, () => true)].length ||
+      this.program().some(
+        (file) =>
+          foreignWrites(file).computed.length ||
+          contains(file, (n) => ts.isComputedPropertyName(n) || (ts.isIdentifier(n) && n.text === 'Symbol')),
+      )
+    )
+      throw new Error('Cannot rule out a different primitive conversion');
+    return target;
+  }
+
   /** The constructor whose body runs for a direct `new C(...)` or `super(...)`.
    * An implicit derived constructor forwards all the arguments. It can also
    * install fields, so skip it only when it has no instance fields of its own.
@@ -1160,6 +1251,10 @@ export class Methods {
         hasBase(cls) && !found
           ? `Expected a constructor in ${type.name}, which has a base class. Write it out, as in \`constructor() { super(); }\``
           : 'Expected a class with one constructor and no base class: ' + type.name,
+      );
+    if (returnsGiven(cls))
+      throw new Error(
+        `The constructor of ${type.name} can return an object that exists already, so new ${type.name}(...) is unsupported in checked code`,
       );
     if (hasBase(cls)) superCall(found);
     const key = 'constructor';
@@ -1273,8 +1368,16 @@ export class Methods {
       const name = cls.name?.text ?? 'class';
       if (ts.getDecorators(cls)) throw new Error('Decorated class ' + name + ' is unsupported in isolated mode');
       const constructor = cls.members.find(ts.isConstructorDeclaration);
-      if (constructor?.body && !returnsInstance(cls, constructor))
-        throw new Error('The constructor of ' + name + ' returns a value, so its instances are unknown');
+      if (constructor?.body && !returnsInstance(cls, constructor)) {
+        if (!returnsGiven(cls))
+          throw new Error('The constructor of ' + name + ' returns a value, so its instances are unknown');
+        if (changesInstanceof(this.program())) throw new Error(instanceofChanged(name));
+        // `new Child(x)` gives `x`, which is no `Child`.
+        if (cls !== givenCls)
+          throw new Error(
+            `The constructor of ${name} can return another object, so an instance of ${givenCls.name?.text ?? 'a class'} may not be one`,
+          );
+      }
       yield cls;
       seen.add(cls);
       const base = cls.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
@@ -1360,15 +1463,159 @@ export class Methods {
       );
   }
 
-  /** The classes with an invariant in the files of the run. */
-  withInvariants() {
+  /** The classes in the files of the run. */
+  private classes() {
     return (
       this.program()
         // A TypeScript file has a JavaScript form only if the run checks it or needs its classes.
         .filter((file) => !this.checked?.generated?.has(resolve(file.fileName) + '.js'))
         .flatMap((file) => file.statements.filter(ts.isClassDeclaration))
-        .filter((cls) => cls.name && classInvariants(cls).length)
+        .filter((cls) => cls.name)
     );
+  }
+
+  /** The classes with an invariant in the files of the run. */
+  withInvariants() {
+    return this.classes().filter((cls) => classInvariants(cls).length);
+  }
+
+  /** The type that a type without a class gives a field, also through a `@typedef`. */
+  memberType(type: ts.TypeNode | ClassRef, key: string): { type: ts.TypeNode; optional: boolean } | undefined {
+    if (!('kind' in type)) {
+      const known = type.record?.get(key);
+      if (known) return { type: known, optional: false };
+      const shape = typedef(type)?.typeExpression;
+      if (shape && ts.isJSDocTypeExpression(shape)) return this.memberType(shape.type, key);
+      const tag =
+        shape && ts.isJSDocTypeLiteral(shape) && !shape.isArrayType
+          ? shape.jsDocPropertyTags?.find(({ name }) => name.getText() === key)
+          : undefined;
+      return tag?.typeExpression && { type: tag.typeExpression.type, optional: tag.isBracketed };
+    }
+    const [only, ...more] = unionMembers(type).filter((member) => typeof member !== 'string');
+    if (!only || more.length) return;
+    if (ts.isTypeLiteralNode(only)) {
+      const member = only.members.find((m) => m.name && memberKey(m.name) === key);
+      return member && ts.isPropertySignature(member) && member.type
+        ? { type: member.type, optional: !!member.questionToken }
+        : undefined;
+    }
+    if (ts.isImportTypeNode(only)) {
+      const { argument, qualifier } = only;
+      const path =
+        ts.isLiteralTypeNode(argument) && ts.isStringLiteral(argument.literal)
+          ? importedScript(only.getSourceFile().fileName, argument.literal.text)
+          : undefined;
+      return path && qualifier ? this.memberType({ file: this.load(path), name: qualifier.getText() }, key) : undefined;
+    }
+    const ref = namedType(only);
+    return ref && this.memberType(ref, key);
+  }
+
+  private readonly declared = new Map<ts.ClassDeclaration, Map<string, ts.TypeNode[]>>();
+
+  // The types that a class, and the records in its fields, declare for each key.
+  private declaredTypes(cls: ts.ClassDeclaration) {
+    const known = this.declared.get(cls);
+    if (known) return known;
+    const found = new Map<string, ts.TypeNode[]>();
+    this.declared.set(cls, found);
+    const add = (key: string | undefined, type: ts.TypeNode | undefined) => {
+      if (key !== undefined && type) found.set(key, [...(found.get(key) ?? []), type]);
+    };
+    const seen = new Set<ts.Node>();
+    const visit = (node: ts.Node | undefined): void => {
+      if (!node || seen.has(node)) return;
+      seen.add(node);
+      if (ts.isPropertySignature(node)) add(memberKey(node.name), node.type);
+      if (ts.isJSDocPropertyTag(node)) add(node.name.getText(), node.typeExpression?.type);
+      const ref = ts.isTypeReferenceNode(node) && namedType(node);
+      if (ref) visit(typedef(ref)?.typeExpression);
+      ts.forEachChild(node, visit);
+    };
+    const keys = new Set<string | undefined>();
+    visitAll(cls, (node) => {
+      if (ts.isPropertyDeclaration(node)) keys.add(memberKey(node.name));
+      if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword)
+        keys.add(node.name.text);
+    });
+    for (const key of keys) {
+      const type = key === undefined ? undefined : this.known(() => this.ownTypeNode(cls, key));
+      add(key, type);
+      visit(type);
+    }
+    return found;
+  }
+
+  /**
+   * How a write to `key` of an object can break the type of a field, or undefined if it cannot. `type` is the type of
+   * the object. An object of any class with such a field can have it, unless it names a class itself.
+   */
+  narrowerField(node: ts.AccessExpression, key: string, type: ts.TypeNode | ClassRef | undefined) {
+    if (type && ('kind' in type ? this.namesClass(unionMembers(type)) : typeof this.kindOfName(type) === 'object'))
+      return;
+    const member = type && this.memberType(type, key);
+    const given = member && [...unionMembers(member.type), ...(member.optional ? (['undefined'] as const) : [])];
+    const { parent } = node;
+    const value =
+      ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+        ? unwrapped(parent.right)
+        : undefined;
+    const kind = value && constantKind(value);
+    const kinds = given?.map(primitiveKind);
+    // An object of the class cannot have the type of the parameter.
+    const some = kinds?.filter((k) => k !== 'null' && k !== 'undefined');
+    const apart = (types: (string | undefined)[]) =>
+      !!some?.length && some.every((k) => k && types.every((t) => t && t !== k));
+    const fits = (declared: ts.TypeNode) => {
+      const members = unionMembers(declared);
+      return (
+        apart(members.map(primitiveKind)) ||
+        (!!kind && members.some((m) => admitsConstant(m, value, kind))) ||
+        !!given?.every((g) => members.some((m) => this.admits(m, g)))
+      );
+    };
+    for (const cls of this.classes()) {
+      const types = this.declaredTypes(cls).get(key) ?? [];
+      const narrow = types.find((declared) => !fits(declared));
+      const broken = narrow
+        ? `the type ${narrow.getText()} that ${cls.name!.text} gives ${key}`
+        : !types.length && !this.keepsKind(cls, key, kind, kinds)
+          ? `the type of the field ${key} of ${cls.name!.text}`
+          : undefined;
+      if (broken)
+        return `${node.getText()} is changed here, which can break ${broken}. Declare the same type for ${key} in the parameter, move the change to a method of the class, or declare the parameter with the class`;
+    }
+  }
+
+  // Whether a write keeps the kind of value in a field that a class sets without a type.
+  private keepsKind(
+    cls: ts.ClassDeclaration,
+    key: string,
+    kind: string | undefined,
+    kinds: (string | undefined)[] | undefined,
+  ) {
+    const stored = new Set(storedValues(cls, key).map((value) => constantKind(unwrapped(value))));
+    const [only] = kinds ?? [];
+    return (
+      !stored.size ||
+      (!!kind && stored.has(kind)) ||
+      (!!only && only !== 'null' && only !== 'undefined' && kinds!.every((k) => k === only)) ||
+      !!kinds?.every((k) => k && stored.has(k))
+    );
+  }
+
+  // Whether a field with one type can hold every value of the other.
+  private admits(declared: Member, type: Member) {
+    if (declared === type || (typeof declared !== 'string' && anyType(declared))) return true;
+    if (typeof declared === 'string' || typeof type === 'string') return false;
+    const [to, from] = [jsdocNumericName(declared), jsdocNumericName(type)];
+    if (to && to === from) return true;
+    const [outer, inner] = [integerDomain(to), integerDomain(from)];
+    if (outer) return !!inner && outer.min <= inner.min && inner.max <= outer.max;
+    if ((to === 'float64' || literalKinds.has(declared.kind)) && primitiveKind(declared) === primitiveKind(type))
+      return true;
+    return this.covers(declared, type);
   }
 
   /** Whether an object of one type may be one of the other. An interface or an unknown class may stand for any. */
@@ -1649,7 +1896,9 @@ export class Methods {
    * `member` count, also if `receiver` only inherits it: TypeScript accepts an object of another subclass there, because
    * the shape is the same.
    */
-  overriding<T extends Overridable>(receiver: ts.ClassDeclaration, member: T): T[] {
+  // For a read of a constant getter, the receiver identity determines the value.
+  // The caller validates every implementation before using this exception.
+  overriding<T extends Overridable>(receiver: ts.ClassDeclaration, member: T, literals = false): T[] {
     if (ts.isPrivateIdentifier(member.name)) return [];
     const cls = member.parent as ts.ClassDeclaration;
     const key = memberKey(member.name)!;
@@ -1664,7 +1913,8 @@ export class Methods {
           `${label} is overridden in ${name}${reason && ', ' + reason}${this.sibling(cls, receiver, other)}`,
         );
       };
-      if (!hasContractTag(member) || !ts.isClassDeclaration(other) || !ts.isSourceFile(other.parent)) return reject();
+      if ((!literals && !hasContractTag(member)) || !ts.isClassDeclaration(other) || !ts.isSourceFile(other.parent))
+        return reject();
       const own = other.members.filter(declares);
       const getter = ts.isGetAccessorDeclaration(member);
       if (getter && own.every(ts.isSetAccessorDeclaration))
@@ -1672,7 +1922,8 @@ export class Methods {
       const [found, ...more] = own.filter((m) => m.kind === member.kind);
       const others = own.filter((m) => m !== found && !(getter && ts.isSetAccessorDeclaration(m)));
       if (more.length || others.length || !found || own.some((m) => memberKey(m.name!) !== key)) return reject();
-      if (!hasContractTag(found)) return reject(`where it has no contract. Give it one to check it against ${label}`);
+      if (!literals && !hasContractTag(found))
+        return reject(`where it has no contract. Give it one to check it against ${label}`);
       const chain = [...this.chain(other)];
       const at = chain.findIndex((c) => includesClass([cls], c));
       if (at < 0) return reject();
@@ -1753,13 +2004,19 @@ export class Methods {
       ts.getJSDocTags(member).some((t) => t.tagName.text === 'numeric')
     )
       throw new Error('Expected a unique synchronous static method ' + label);
-    if (contains(member, (node) => node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword))
-      throw new Error('A static method using this or super is unsupported');
+    const wrong = strayThis(member);
+    if (wrong) throw new Error(wrong);
     this.checkMember(cls, member, cls, true);
     for (const { computed } of this.writers([cls]))
       if (computed.some((target) => !freshObject(target)))
         throw new Error(label + ' may be replaced by a computed write');
     return member;
+  }
+
+  /** What can change the static members of a class. */
+  statics(type: ClassRef): StaticScope {
+    const cls = stable(this.resolve(type));
+    return this.checked?.statics ? this.checked.statics(cls) : { cls, files: this.program() };
   }
 
   /** Only a direct assignment on a known class can call a setter. */
@@ -1918,6 +2175,27 @@ export class Methods {
       throw new Error(
         `Cannot tell whether ${key} is a data field of ${field}, which only holds null or undefined. ${declareClass}`,
       );
+  }
+
+  /** Whether an object can be one of the browser with this property, although its type is no class or is not known. */
+  hidesBrowser(type: ClassRef | undefined, key: string) {
+    const find = this.checked?.browserObject;
+    if (!find || !browserAttribute(key)) return false;
+    const cls = type && this.classDeclaration(type);
+    return (
+      (!cls || ts.getJSDocTags(cls).some((t) => t.tagName.text === 'structural')) && find(type?.file, type?.name, key)
+    );
+  }
+
+  /** Whether some code stores a browser object with the property `name` in a field, whose own type can hide that. */
+  storesBrowser({ owner, key }: { owner?: ClassRef; key: string }, name: string) {
+    const values = this.stored(owner, key).filter((value) => value !== 'unseen');
+    return values
+      .flatMap((value) => this.origins(value).flatMap(({ types }) => types ?? []))
+      .some((type) => {
+        const ref = typeof type !== 'string' && namedType(type);
+        return !!ref && browserField(ref, name);
+      });
   }
 
   // Every value that a class and its base classes give the field `key`, and
@@ -2133,7 +2411,9 @@ export class Methods {
 
   private newClass({ expression }: ts.NewExpression) {
     const type = ts.isIdentifier(expression) && { file: expression.getSourceFile(), name: expression.text };
-    return type && this.classDeclaration(type) ? type : undefined;
+    const cls = type && this.classDeclaration(type);
+    // Another object can hold the one that the constructor returns.
+    return cls && !returnsGiven(cls) ? type : undefined;
   }
 
   /** Refuse a field of a generic class if some code gives it a value of another type. */
@@ -2208,7 +2488,7 @@ export class Methods {
 
   // A layout contract states the container of a field. The class must not say
   // that the field holds another one: a store into it could round the value.
-  checkContainer(type: ClassRef | undefined, key: string, expected: 'Array' | 'Float64Array', guarded = false) {
+  checkContainer(type: ClassRef | undefined, key: string, expected: 'Array' | ViewName, guarded = false) {
     if (!type || type.record || type.element) return;
     const cls = this.classDeclaration(type);
     if (!cls) return;
@@ -2799,7 +3079,12 @@ export class Methods {
     const type = ts.getJSDocType(parent) ?? parent.type;
     if (type) {
       // A default takes the place of undefined.
-      const types = unionMembers(type).filter((member) => member !== 'undefined' || !parent.initializer);
+      const past = returnedBefore(node)?.name?.text;
+      const types = unionMembers(type).filter(
+        (member) =>
+          (member !== 'undefined' || !parent.initializer) &&
+          !(past && typeof member !== 'string' && ts.isTypeReferenceNode(member) && member.getText() === past),
+      );
       return [ts.isVariableDeclaration(parent) ? typed(type) : { types }];
     }
     rejectLostValueType(name);
@@ -3249,7 +3534,8 @@ function around(node: ts.Node) {
 function numericExpression(node: ts.Expression | undefined): string {
   if (!node) throw new Error('Expected a closed numeric import');
   if (ts.isNumericLiteral(node)) return node.getText();
-  if (ts.isPropertyAccessExpression(node) && node.getText() === 'Math.PI') return String(Math.PI);
+  const constant = mathConstant(node);
+  if (constant !== undefined) return String(constant);
   if (ts.isParenthesizedExpression(node)) return numericExpression(node.expression);
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken)
     return '(-' + numericExpression(node.operand) + ')';

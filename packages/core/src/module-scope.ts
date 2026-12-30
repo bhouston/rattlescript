@@ -26,6 +26,7 @@ import { assigned } from './untrusted.js';
 import { isNative, proofOnly } from './syntax.js';
 import { contractTag, marker } from './contract-expression.js';
 import { enumUnsupported, fail, namespaceUnsupported } from './unsupported.js';
+import { shownName } from './object-methods.js';
 import { contains, isModule, letProblem, varProblem } from './var-scope.js';
 
 // Top-level constants and parameter defaults. Every operand is a literal,
@@ -594,7 +595,7 @@ export function exponentOfTwo(node: ts.Expression, checker: ts.TypeChecker, cons
   const [base, exponent] = powerOperands(node, checker) ?? [];
   if (!base || !exponent || integer(base, checker, constants) !== 2) return;
   const known = integer(exponent, checker, constants);
-  return known === undefined || (known >= 0 && known <= 1023) ? exponent : undefined;
+  return known === undefined || (known >= -1074 && known <= 1023) ? exponent : undefined;
 }
 
 /** Say which power in an initializer has no known value. */
@@ -826,7 +827,7 @@ export function functionNames(
     };
     for (const node of declarations(source)) {
       const name = ts.isFunctionDeclaration(node) ? node.name : inertArrowBinding(node) ? node.name : undefined;
-      if (name) add(name.text, node as ts.Declaration);
+      if (name) add(shownName(name.text), node as ts.Declaration);
     }
     for (const { declaration, functions } of methods(source))
       if (!functions[0]!.overrides) add(functions[0]!.name, declaration);
@@ -948,6 +949,44 @@ export function moduleSpecifier(node: ts.Node) {
 /** Whether a declaration is a named or default import, whose name means one export of a module. */
 export const importsOne = (node: ts.Node): node is ts.ImportSpecifier | ts.ImportClause =>
   ts.isImportSpecifier(node) || ts.isImportClause(node);
+
+/**
+ * The text of a file with a named import for each member of a namespace import that the code uses: `m.f` becomes `m_f`,
+ * which has the same length, and `import { f as m_f }` goes to the end. `names` leads from these names to the written
+ * ones. A name that the file has already is left alone. Undefined without such a use.
+ */
+export function namedNamespaces(source: ts.SourceFile): { text: string; names: Map<string, string> } | undefined {
+  const names = new Map<string, string>();
+  let { text } = source;
+  let imports = '';
+  function visit(node: ts.Node) {
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.getText() === node.expression.text + '.' + node.name.text
+    ) {
+      const from = bindingOf(node.expression)?.parent;
+      const alias = node.getText().replace('.', '_');
+      const module = from && ts.isNamespaceImport(from) && moduleSpecifier(from.parent.parent);
+      // `a.b_c` and `a_b.c` would have the same name.
+      const free = !source.text.includes(alias) && (names.get(alias) ?? node.getText()) === node.getText();
+      if (module && relativePath(module.text) && free) {
+        if (!names.has(alias))
+          imports += `\nimport { ${node.name.text} as ${alias} } from ${JSON.stringify(module.text)};`;
+        names.set(alias, node.getText());
+        text = text.slice(0, node.getStart()) + alias + text.slice(node.end);
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  if (
+    source.statements.some(
+      (s) => ts.isImportDeclaration(s) && s.importClause?.namedBindings?.kind === ts.SyntaxKind.NamespaceImport,
+    )
+  )
+    visit(source);
+  return names.size ? { text: text + imports + '\n', names } : undefined;
+}
 
 /** Whether an import or re-export names only types, so that it loads nothing. `verbatim` is `verbatimModuleSyntax`. */
 export function loadsNothing(node: ts.Node, verbatim: boolean) {

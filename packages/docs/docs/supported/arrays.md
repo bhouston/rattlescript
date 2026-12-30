@@ -25,12 +25,34 @@ To append with `target.push(value)` or `target[target.length] = value`, prove `t
 | Filling a preallocated array                                                       | Partial     | Follow `const out = Array(n)` immediately with a `for` loop. Write each position in order, read only initialized positions, and prove the loop fills all `n` positions. |
 | Building a local array with `push`                                                 | Partial     | Usually needs [loop invariants](../vts/collections.md#build-an-array-with-push).                                                                                        |
 | Arrays of objects                                                                  | Partial     | [Reads, searches and copies](#arrays-of-objects). Changes to an element are rejected.                                                                                   |
-| Arrays with a fixed length                                                         | Partial     | [Parameters, results, fields and elements](#arrays-with-a-fixed-length) such as `readonly [number, number]`, with scalar elements.                                          |
+| Arrays with a fixed length                                                         | Partial     | [Parameters, results, fields and elements](#arrays-with-a-fixed-length) such as `readonly [number, number]`, with scalar elements.                                      |
 | Changing an array parameter                                                        | Partial     | TypeScript and JSDoc functions can update scalar elements and append with a capacity proof.                                                                             |
-| `sort`, `concat` and others                                                        | Unsupported | Use spread instead of `concat`. `toSorted` and `at` work on [arrays of objects](../vts/collections.md#read-an-array-of-records) only.                                   |
+| `sort`, `toSorted`                                                                 | Partial     | On a new array, with [`(a, b) => a - b` or `(a, b) => b - a`](../vts/collections.md#sort-numbers).                                                                      |
+| `concat` and others                                                                | Unsupported | Use spread instead of `concat`. `at` works on [arrays of objects](../vts/collections.md#read-an-array-of-records) only.                                                 |
 | Lookup tables in constants                                                         | Partial     | [`Set`, `Map`, objects and arrays of literals](#lookup-tables) in a top-level `const`.                                                                                  |
 | `Map` and `Set`                                                                    | Partial     | [Reads, updates and loops](#map-and-set). `forEach` is rejected.                                                                                                        |
-| Typed arrays                                                                       | Partial     | Some [buffer patterns](#typed-arrays).                                                                                                                                  |
+| Typed arrays                                                                       | Partial     | [Elements of a field of a class](../classes/fields.md#use-a-typed-array-in-a-field) and some [buffer patterns](#typed-arrays).                                          |
+
+## Swap two elements
+
+Check this JavaScript file with `vsc check --isolated`. Both indices must be in bounds. They may be equal, in which case the element stays the same. Each `old` expression reads the array before either assignment.
+
+```js
+/**
+ * @param {number[]} xs
+ * @param {int} i
+ * @param {int} j
+ * @requires 0 <= i && i < xs.length && 0 <= j && j < xs.length
+ * @ensures Object.is(xs[i], old(xs[j])) && Object.is(xs[j], old(xs[i]))
+ */
+export function swap(xs, i, j) {
+  const saved = xs[i];
+  xs[i] = xs[j];
+  xs[j] = saved;
+}
+```
+
+`Object.is` handles `NaN` and distinguishes negative zero from positive zero. Replacing the final `saved` with `xs[i]` copies the same value into both positions and fails the check.
 
 ## Spread into Math.max
 
@@ -85,6 +107,22 @@ export function suffix(n: number): string {
 - In a class method, the index must always be in bounds.
 - The check assumes a dense array with no custom numeric properties outside its range or on its prototype.
 
+## Arrays of one type or another
+
+A parameter can be a union of arrays, such as `number[] | number[][]` or `string[] | number[]`. The proof knows that all elements are of one kind, and it proves a type predicate about the array.
+
+```ts
+export function isFlat(rows: number[] | number[][]): rows is number[] {
+  return rows.length === 0 || !Array.isArray(rows[0]);
+}
+```
+
+**Limits.**
+
+- The elements of each array are numbers, strings, booleans, bigints or arrays, and each member of the union has another kind of element.
+- An element is an [array of any values](values.md#arrays-of-any-values) element, so test it before you use it. The contents of an inner array are unknown.
+- Such a parameter cannot be optional or `null`, and the function can only read it.
+
 ## Array results
 
 A synchronous function can return a new array of numbers, strings, booleans or bigints without a result annotation when TypeScript infers that array type, as in `return xs.slice(1)`.
@@ -111,7 +149,7 @@ export function chunk<T>(xs: T[], size: number): T[][] {
 }
 ```
 
-The slice loop must start at zero and advance by a parameter between 1 and 4,294,967,295. Each iteration consumes at least one position, even for fractional strides. The proof bounds the count and row lengths without predicting the exact partition. Calls returning nested arrays and checked exports of these functions are unsupported.
+The slice loop must start at zero and advance by a parameter or local of at least 1. Other statements, such as a check of the parameters or an early `return []`, can stand before the declaration of the array, but not between it and the final `return`. For a stride declared as an integer, such as `int`, the checker knows the number of rows and the length of each row. For any other `number` it knows that no row is empty, that a stride of at least `xs.length` gives one row, and what a stride below 4 gives if it is whole. A claim that needs more is inconclusive. Calls returning nested arrays and checked exports of these functions are unsupported.
 
 ## Optional array methods
 
@@ -159,6 +197,8 @@ A function can use `has`, `size`, `get(k) ?? fallback` and [updates to a local](
 
 - `for...of` and spreads work over a [local](../vts/collections.md#visit-a-local-map-or-set), in an unknown order.
 - They also work over a [`Set` parameter](../vts/collections.md#read-a-set-parameter) or a [`Map` parameter](../vts/collections.md#read-a-map-parameter).
+- The type can have a name without type parameters, as in `type Counts = ReadonlyMap<string, number>`.
+- The values of a `Map` parameter, or of one in a field, can be [objects](../vts/collections.md#read-a-map-with-objects).
 
 **Limits.**
 
@@ -233,7 +273,7 @@ export function separatorOf(options?: { separator?: string; digits?: number }): 
 - Code that can change the table or pass it on, such as `T.add(3)`, `T.a = 5`, `const alias = T` or `use(T)`, makes the contents unknown, and the error names that line. So does an `export`.
 - `Object.freeze({ small: 1 })` and `Object.freeze([2, 3])` allow all of this. They do not protect a `Set` or a `Map`, so do not export those.
 - Writing to a value, as in `T[k][m] = v`, is always rejected, because `T['__proto__']` is the prototype of every object.
-- With `--isolated`, tables work in functions and class methods if every entry is a literal and there is no spread. A function cannot read a table with `$` or an escape such as `\n` in its text. Methods of a class in a TypeScript file cannot read a table.
+- With `--isolated`, tables work in functions and class methods if every entry is a literal, also in the tables that a spread copies. A function cannot read a table with `$` or an escape such as `\n` in its text. Methods of a class in a TypeScript file cannot read a table.
 - Another package cannot use a contract that reads a table.
 
 ## Arrays with a fixed length
@@ -258,18 +298,20 @@ export function flip(range: Range): Range {
 - Each element has its own type: a number, a bigint, a boolean, a string, a [literal union](values.md#literal-types) or a [union of them](values.md#unions-of-scalar-types), also with `null` and `undefined`.
 - Supported are a read by a literal index, `const [min, max] = range`, `range.length`, `range?.length`, `const other = range`, a call that takes the same type, and `return` of a parameter, of a call or of a new array such as `[a, b]`.
 - Such an array can also be a field of an object, as in `match.range[1]`, or an element of another array, as in `ranges[0][1]`, `ranges.some(([min, max]) => min > max)` and `for (const [min, max] of ranges)`.
+- A call can take a new array of them, as in `countRanges([[x, 1], range])`. The same goes for objects, as in `total([{ price: 1 }])`. Give an array with a spread a name first. If the array has several elements, also give the result of each call in it a name.
+- The rows of a local such as `const edges = [[a, b], [b, a]]` are arrays with a fixed length too, without a declared type. Write each row as a new array of the same length. Rows can be read but not changed.
 - `const pair: [number, number] = [a, b]` is an [array of numbers](../vts/collections.md#check-array-callbacks). It can be passed and returned as an array with a fixed length if the function does not change it.
 
 **Limits.**
 
 - Read the elements by a literal index. Other uses of such a parameter or result are rejected, such as `range[i]`, `[...range]`, `range.map(f)`, `for...of`, `===`, and a call that takes a `readonly number[]`.
 - Rejected types: optional elements or a rest element, and elements that are objects, arrays or dates.
-- A function that changes its object or array parameter cannot use an array with a fixed length in it.
+- [A function that assigns to an element](../vts/records.md#change-a-record), as in `range[0] = 0`, writes only by a literal index. It cannot be async, and it cannot also take another array or an object with one, because both could be the same array. A function that changes an object has the same rules for such a parameter, and cannot read such an array in a field.
 - Not supported: a pattern as a parameter, class methods, such an array as the whole result of a function checked with `--isolated`, functions with `@trusted` or of a package, and [runtime checks](../jsdoc.md#check-calls-at-run-time).
 
 ## Typed arrays
 
-Some [specific buffer patterns](../api.md#strided-writes-in-isolated-javascript) are supported.
+Methods can [read and write the elements of a typed array in a field](../classes/fields.md#use-a-typed-array-in-a-field). Some [specific buffer patterns](../api.md#strided-writes-in-isolated-javascript) are supported.
 
 **Limits.**
 

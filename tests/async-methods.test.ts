@@ -785,6 +785,12 @@ test.each([
   ['an inline parameter', 'Object.is(result, item.id)', '(item: { id: number }): Promise<number> { return item.id; }'],
   ['no objects', 'result.length === 0', '(): Promise<Item[]> { return []; }'],
   ['a new object', 'result[0].id === 1', "(): Promise<Item[]> { return [{ id: 1, name: 'a' }]; }"],
+  ['an array with a parameter', 'result.length === 1', '(item: Item): Promise<Item[]> { return [item]; }'],
+  [
+    'an array in one branch',
+    'result.length === 1',
+    '(b: boolean, item: Item): Promise<Item[]> { return b ? [item] : [item]; }',
+  ],
 ])('an async method without await can state %s', async (_, claim, code) => {
   const text = (ensures: string) => `/** @requires this.count < 5 && Number.isInteger(this.count)
    * @ensures ${ensures} */
@@ -805,6 +811,24 @@ test.each([
     'old(...)',
   ],
   ['an object parameter', 'true', '(item: Item): Promise<void> { await null; item.id = 1; }', 'item is unsupported'],
+  [
+    'the field of a parameter in the result',
+    'Object.is(result[0].id, old(item.id))',
+    '(item: Item): Promise<Item[]> { return [item]; }',
+    'the contract can only use the length of the result',
+  ],
+  [
+    'a parameter that can be null in the result',
+    'result.length === 1',
+    '(item: Item | null): Promise<Item[]> { return [item!]; }',
+    'item can be null',
+  ],
+  [
+    'a call beside the parameter in the result',
+    'result.length === 2',
+    "(item: Item): Promise<Item[]> { return [item, { id: Number(this.count.toFixed()), name: 'a' }]; }",
+    'without a call beside it',
+  ],
   [
     'objects of a parameter in the result',
     'result.length === 1',
@@ -857,4 +881,17 @@ test('an async method without await cannot break the invariant before it throws'
   async f(b: boolean): Promise<void> { this.count = -1; if (b) throw new Error('no'); this.count = 0; }`);
   expect(verified).toEqual(['Store.constructor']);
   expect(messages).toEqual(['The class invariant of Store can be broken where this throws']);
+});
+
+test('a method returns an array with an object parameter', async () => {
+  const text = (id: string) => `import type { uint8, int } from '@verifyscript/core';
+interface Item { id: ${id} }
+interface Small { id: uint8 }
+export class Store {
+  count = 0;
+  /** @ensures result.length === 1 && Object.is(result[0].id, item.id) */
+  one(item: Item): Small[] { return [item]; }
+}`;
+  expect(await check(text('uint8'))).toMatchObject({ verified: ['Store.one'], messages: [] });
+  expect(await check(text('int'))).toMatchObject({ verified: [], messages: ['Type invariant failed: uint8'] });
 });

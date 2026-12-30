@@ -130,7 +130,8 @@ export function collectAssumptions(
     }
     const calls = dependencies(fn, (expr) => {
       if (expr.kind === 'literal' && expr.intrinsic) trusted.add(expr.intrinsic);
-      if (expr.kind === 'external') trusted.add(expr.spec.name);
+      // `objectValue` has no name, because its new value assumes nothing.
+      if (expr.kind === 'external' && expr.spec.name) trusted.add(expr.spec.name);
       if (expr.kind === 'external' && expr.spec.declaration) others.set(expr.spec.name, expr.spec.declaration);
       if (expr.kind === 'read') {
         const lib = objects.get(expr.name)!;

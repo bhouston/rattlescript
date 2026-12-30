@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import type {
   ArraySort,
+  ExternalMethod,
   TrustedDeclaration,
   Expr,
   Location,
@@ -30,6 +31,8 @@ import {
   whenThere,
 } from '@verifyscript/ir';
 import {
+  allOfOneKind,
+  arrayKinds,
   arrayType,
   declared,
   generic,
@@ -212,6 +215,8 @@ export interface ObjectForms {
   /** Both return undefined for the forms that a function has too. */
   expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed | undefined;
   statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined;
+  /** The fields that an object has where the method returns it, or undefined for anything else. */
+  returnedFields?(lowering: Lowering, node: ts.Expression, keys: string[], scope: Scope): Typed[] | undefined;
   /** The first assignment to `let x;`, which the block declares. */
   declare?(lowering: Lowering, node: ts.BinaryExpression, scope: Scope, block: ts.Node): Stmt[] | undefined;
   /** The field initializers that run before the body of a constructor. */
@@ -223,6 +228,9 @@ export interface ObjectForms {
 }
 
 // Signatures are keyed by the name that functionNames gives each function.
+/** What a function can change: only the drawing state of a canvas, or every field of the page. See `forgetPage`. */
+export type PageChange = 'state' | 'page';
+
 export interface Signature {
   /** The global queue to which a strict function only appends its native arguments object. */
   nativeQueuePush?: string;
@@ -244,6 +252,8 @@ export interface Signature {
   // Library parameters retain their original names here, even though the
   // solver sees only the individual scalar fields.
   objects: Libraries;
+  /** What a call changes of the page and of the drawing state of a canvas. Known once the function is lowered. */
+  changes?: PageChange;
   /** For a function inside another one: gives what it reads of the function around it a name among its parameters. */
   captured?: (lowering: Lowering, params: Scope) => void;
 }
@@ -301,6 +311,8 @@ export interface RecordPath {
 
 export { marker } from './contract-expression.js';
 
+/** The values of a Map have no name of their own if they are objects. */
+const objectValues = 'Write for (const [key, value] of map) to visit the values of a Map that are objects';
 export const pairsOfSet = 'The entries() of a Set give each value twice. Write for (const x of set) or set.values()';
 
 /** The receiver and the method of `x.keys()`, `x.values()` and `x.entries()`, or the expression itself. */
@@ -352,21 +364,29 @@ export interface Environment {
   functions: Map<ts.Declaration, string>;
   predicates: Map<ts.Declaration, string>;
   projected: boolean;
+  /** Lower another function now, because a call needs its inputs. Returns the reason if that is not possible. */
+  lower?: (signature: Signature) => string | undefined;
 }
 
 /**
- * The locals of type `number` that start at an integer. The checker keeps one as an integer where it can, because that
- * makes proofs about counters possible. See `inferNumbers`.
+ * A local that starts at an integer, or as an array of integers. For a field of the objects in an array, it is the value
+ * of the field in the first object.
+ */
+export type Counted = ts.VariableDeclaration | ts.Expression;
+
+/**
+ * The locals of type `number` that start at an integer, and the arrays that start with integers. The checker keeps one as
+ * an integer where it can, because that makes proofs about counters possible. See `inferNumbers`.
  */
 export interface Numbers {
   /** Those that hold any number. */
-  floats: Set<ts.VariableDeclaration>;
+  floats: Set<Counted>;
   /** Those that code needs as an integer, with the place that does. */
-  whole: Map<ts.VariableDeclaration, { loc: Location; loop?: boolean }>;
+  whole: Map<Counted, { loc: Location; loop?: boolean }>;
   /** All that are declared so far, with their IR names. */
-  names: Map<ts.VariableDeclaration, string>;
+  names: Map<Counted, string>;
   /** The integers that get a value of another numeric type. */
-  widened: Set<ts.VariableDeclaration>;
+  widened: Set<Counted>;
   /** Whether the accumulator of a `reduce` that starts at an integer holds any number. */
   folds: boolean;
 }
@@ -394,6 +414,7 @@ export class Lowering {
   readonly methods?: ObjectForms;
   readonly fn: Fn;
   readonly objects: Libraries;
+  readonly lower: Environment['lower'];
   readonly returnsVoid: boolean;
   readonly policy: Policy;
   readonly mixed: boolean;
@@ -417,8 +438,8 @@ export class Lowering {
   readonly parts = new Map<ts.Expression, { name: string; records?: RecordPath }>();
   /** The arm of an object argument such as `c ? a : b` that the call now being lowered passes. */
   readonly arms = new Map<ts.Expression, ts.Expression>();
-  /** Constants whose initializer divides two safe integers, with the divisor. */
-  readonly quotients = new Map<ts.Symbol, Expr>();
+  /** Constants whose initializer divides two safe integers. */
+  readonly quotients = new Set<ts.Symbol>();
   readonly ghosts = new Set<ts.Symbol>();
   /**
    * Locals written by `x.push(...)` or `x[i] = e`. Such a local must be a
@@ -427,6 +448,8 @@ export class Lowering {
   readonly mutated = new Set<ts.Symbol>();
   /** Locals written by `x.shift()`. Only the array of a split can be one. See `splitLocal`. */
   readonly shifted = new Set<ts.Symbol>();
+  /** The variables whose array `sort` changes. */
+  readonly sorted = new Set<ts.Symbol>();
   /** The IR names of the mutated locals in scope. */
   readonly mutable = new Set<string>();
   /** While filling an allocation, only the initialized prefix is represented by the IR array. */
@@ -451,6 +474,8 @@ export class Lowering {
   /** The calls of `next` and the constants with their results, by the local that has the text of the match. */
   readonly captures = new Map<ts.Symbol, { name: string; prefix: number; suffix: number }>();
   readonly matches = new Map<ts.Node | ts.Symbol, string>();
+  /** The constants with the result of `s.match(pattern)`, by the local that has the text of the match. */
+  readonly firstMatches = new Map<ts.Symbol, string>();
   /** A let can receive another array, so its presence must be checked on every read. */
   readonly reboundArrays = new Set<string>();
   /** The arrays that can be null or undefined, with the sort of the input that says so. See `presenceOf`. */
@@ -467,6 +492,10 @@ export class Lowering {
   private readonly decided = new Set<ts.Node>();
   /** The library fields that the function or a method contract mentions. */
   readonly fieldsRead = new Set<string>();
+  /** The writes that can change every field of the page. See `forgetPage`. */
+  readonly pageWrites = new Set<ExternalMethod>();
+  /** The constants that name an object in a field of a library object, with its path. */
+  readonly pageNames = new Map<ts.Identifier, string>();
   /**
    * Record values cannot escape. Only a direct field read on a known binding
    * can use one, including in the result parameter of a postcondition.
@@ -517,6 +546,7 @@ export class Lowering {
       functions: this.functions,
       predicates: this.predicates,
       projected: this.projected,
+      lower: this.lower,
     } = environment);
     ({
       jsxFactory: this.jsxFactory,
@@ -524,10 +554,11 @@ export class Lowering {
       declaration: this.declaration,
       methods: this.methods,
       fn: this.fn,
-      objects: this.objects,
       returnsVoid: this.returnsVoid,
       policy: this.policy,
     } = signature);
+    // The body adds the objects in fields, and each attempt to lower it starts without them.
+    this.objects = new Map([...signature.objects].filter(([path]) => !path.includes('.')));
     this.mixed = this.policy.mixed;
     this.float64 = this.policy.floating;
     this.nullable = this.methods?.nullable ?? true;
@@ -567,6 +598,9 @@ export class Lowering {
           ? node.left.expression
           : undefined;
     const binding = target && ts.isIdentifier(target) && this.checker.getSymbolAtLocation(target);
+    const inPlace = method?.name.text === 'sort' && ts.isIdentifier(method.expression) && method.expression;
+    const sorted = inPlace && this.checker.getSymbolAtLocation(inPlace);
+    if (sorted) this.sorted.add(sorted);
     if (binding) (shifts ? this.shifted : this.mutated).add(binding);
     ts.forEachChild(node, (child) => this.scan(child));
   }
@@ -647,7 +681,7 @@ export class Lowering {
     if (expr.kind !== 'binary' || expr.op !== '/') return;
     const { left, right } = expr;
     const symbol = this.checker.getSymbolAtLocation(name);
-    if (symbol && left.kind === 'convert' && right.kind === 'convert') this.quotients.set(symbol, right.operand);
+    if (symbol && left.kind === 'convert' && right.kind === 'convert') this.quotients.add(symbol);
   }
 
   freshCallbackBinding() {
@@ -785,8 +819,7 @@ export class Lowering {
 
   /** Whether a path leads to the entries of a Map, or into one of them. */
   isMap({ name, map }: RecordPath) {
-    const root = name.split('[]')[0];
-    return !!map || !!this.fn.records?.some((r) => r.map && r.name === root);
+    return !!map || !!this.fn.records?.some((r) => r.map && (name === r.name || name === r.name + '[]'));
   }
 
   /** The entries that `map`, `map.entries()` or `[...map]` gives. */
@@ -801,6 +834,7 @@ export class Lowering {
     if (!part) return;
     if (this.isSet(of)) return part === 'entries' ? fail(node, pairsOfSet) : this.irName(of);
     const map = this.mapOf(of);
+    if (part === 'values' && map && typeof (map.sort as Shape)[1]!.sort !== 'string') fail(node, objectValues);
     return map && part !== 'entries' ? `${map.name}[].${part === 'keys' ? 'key' : 'value'}` : undefined;
   }
 
@@ -1142,6 +1176,15 @@ export class Lowering {
         loc,
       };
       return { ...check, expr };
+    }
+    const kinds = isArray(sort) ? arrayKinds(written, this.checker) : undefined;
+    if (kinds) {
+      const nil = this.optionalArrays.get(name);
+      const there = nil && whenThere(presenceOf(name), nil);
+      return {
+        expr: wherePresent(there, allOfOneKind(kinds, name, location(at))),
+        refinement: kinds.join('[] | ') + '[]',
+      };
     }
     const array = arrayType(type, this.checker);
     const numericType =

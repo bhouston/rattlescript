@@ -31,7 +31,7 @@ export class Cart {
 }
 ```
 
-With `@ensures Object.is(result, old(this.total))` the check fails, because the total changes with the quantity. The same rule applies to inherited getters and to reads through another object, such as `this.cart.total` or `other.total`. If a subclass overrides the getter, only [its contract](inheritance.md#override-a-method) says what a read gives.
+With `@ensures Object.is(result, old(this.total))` the check fails, because the total changes with the quantity. The same rule applies to inherited getters and to reads through another object, such as `this.cart.total` or `other.total`. See [overridden getters](inheritance.md#override-a-method) for the separate rules when a subclass overrides the getter.
 
 A getter may also calculate local constants from plain fields before its `return`. Give it a postcondition as in this getter for a cart with a field `discount`:
 
@@ -47,6 +47,42 @@ get total() {
 ```
 
 In executable code outside callbacks, a read then uses only the checked postcondition, with the fields as they are at the read. If you save the result and then change the quantity, the saved total still describes the old quantity. Write the field expression directly in contracts. Each initializer and the returned expression can use direct field reads, earlier constants of the getter, numeric literals, parentheses, arithmetic and negation. They cannot call a function, read another getter or write a field.
+
+## Read a getter with an early return
+
+A getter can compare fields and return a string literal on each path. The proof of `label` below uses the postcondition of `name`. Changing the first return to `"GMT"` breaks the getter contract and prevents the proof of `label`.
+
+```js
+export class Offset {
+  /** @param {number} minutes */
+  constructor(minutes) {
+    /** @type {number} */
+    this.minutes = minutes;
+  }
+
+  /**
+   * @pure
+   * @returns {string}
+   * @ensures implies(this.minutes === 0, result === "UTC")
+   */
+  get name() {
+    if (this.minutes === 0) return 'UTC';
+    return 'other';
+  }
+
+  /**
+   * @returns {string}
+   * @ensures implies(this.minutes === 0, result === "UTC")
+   */
+  label() {
+    return this.name;
+  }
+}
+```
+
+Keep each early return in an `if` without an `else`, followed by a final return. Each test and return expression can use plain fields, earlier local constants, comparisons, arithmetic and literals. A getter that updates a field or calls a function cannot justify a read this way.
+
+A JavaScript class can have a method named by a registered symbol such as `[Symbol.for("nodejs.util.inspect.custom")]`. That symbol cannot replace a method with a string name. Supply a string literal to the global `Symbol.for`.
 
 **Limits.** VerifyScript rejects a file when a name may not mean what its declaration says:
 
@@ -71,7 +107,7 @@ What these checks see:
 
 ## Check numeric and boolean getters and setters
 
-Annotate the accessor itself. A getter can use `@ensures Object.is(result, this.intensity * Math.PI)`. A setter takes a numeric parameter and specifies the updated field, as in `@ensures Object.is(this.intensity, power / Math.PI)`. VerifyScript reports separate names such as `SpotLight.get.power` and `SpotLight.set.power`.
+Annotate the accessor itself. A static getter or setter can have a contract too, provided its body uses neither `this` nor `super`. A getter can use `@ensures Object.is(result, this.intensity * Math.PI)`. A setter takes a numeric parameter and specifies the updated field, as in `@ensures Object.is(this.intensity, power / Math.PI)`. VerifyScript reports separate names such as `SpotLight.get.power` and `SpotLight.set.power`.
 
 A body can use the statements of a chainable method, such as constants, branches and field assignments, and it can write a field more than once. A later statement reads what an earlier one stored, and `old(this._alphaTest)` is the entry value.
 
@@ -132,4 +168,45 @@ VerifyScript checks the preconditions of the setter and follows its stores. The 
 - A setter call is a direct assignment on `this` in an instance method.
 - A setter that takes a number can omit the parameter type when called this way. Give other setters a `@param` type.
 - Declare the result of a static method with `@returns` if it cannot be inferred.
-- A static method is rejected if it uses `this` or `super`, if a name shadows the class binding, or if a write may replace the method.
+- A static method is rejected if it uses `super`, if a name shadows the class binding, or if a write may replace the method. It can use `this` only as in the next section. A computed write such as `counts[key] = 1` on a fresh `const counts = {}` cannot replace a static method.
+
+## Read a static field
+
+A method and its contract can read a static field through the name of the class. In a static method, `this` stands for the class too:
+
+```js
+export class Grid {
+  /** @readonly */
+  static size = 10;
+
+  /**
+   * @param {number} x
+   * @returns {number}
+   * @requires 0 <= x && x <= 1000
+   * @ensures result >= x
+   */
+  static scale(x) {
+    return x * this.size;
+  }
+
+  /**
+   * @param {number} x
+   * @returns {number}
+   * @requires 0 <= x && x <= 1000
+   * @ensures result >= x
+   */
+  static twice(x) {
+    return this.scale(2 * x > 1000 ? x : 2 * x);
+  }
+}
+```
+
+**Limits.**
+
+- The field needs a number, a string or a boolean as its initial value, and so does each static field before it.
+- Declare the field `static readonly` or `private static` in TypeScript, or with a `@readonly` tag. Otherwise code in another file can change it.
+- VerifyScript rejects a method that reads the field if any code of the program can write to it, also through a cast or in a generic function such as `put(o, key, value)` with `o[key] = value`. A static method that a checked method calls has the same rule.
+- `Child.scale(1)` runs `scale` with a subclass as `this`. If a subclass has its own `size`, VerifyScript rejects `this.size`, and the same holds for a call such as `this.scale(x)`. `Grid.size` and `Grid.scale(x)` always mean this class.
+- A static method can use `this` only in `this.name` and `this.name(...)`. It cannot store in a field through `this`, pass `this` on or use `this[key]`.
+- VerifyScript assumes that the class, or a subclass, is the `this` of a static method. `Grid.scale.call({ size: 5 }, 1)` and `{ size: 5, scale: Grid.scale }.scale(1)` run it with another object, and its contract can be false there. The same holds for instance methods. A method without a contract that writes through its own `this` can change `Grid` if code calls it with `Grid` as `this`, and VerifyScript does not find that.
+- The limits for [hidden writes to a field](../verification.md#hidden-writes-to-a-field) hold for static fields too. VerifyScript does not see a write under a calculated key on a value of type `any`, as in `const o: any = Grid; o[key] = 5` and `for (const key in Grid) (Grid as any)[key] = 5`.

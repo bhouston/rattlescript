@@ -74,6 +74,7 @@ const texts = new Set<string>([
   'fromCharCode',
   'decodeURIComponent',
   'encodeURIComponent',
+  'quote',
 ]);
 
 class Validator {
@@ -110,7 +111,8 @@ class Validator {
     for (const { contract } of fn.callbackObligations ?? []) this.contract(contract);
     // Nothing runs the body of a trusted function, unless it says which fields a call can change.
     const end = fn.trusted && !fn.expanded ? scope : this.block(fn.body, scope);
-    for (const { result, expr } of fn.ensures) {
+    for (const { result, expr, exit = [] } of fn.ensures) {
+      for (const name of exit) this.named(scope, name, expr.loc);
       // The guarantees of a method can read the snapshots at the start of its body.
       const after = new Map(fn.heap ? end : scope);
       this.results(after, result, fn);
@@ -268,7 +270,7 @@ class Validator {
         return;
       case 'wait':
         for (const name of [...s.names, ...s.kept]) this.named(scope, name, s.loc);
-        for (const e of s.facts) this.test(e, scope);
+        for (const e of [...s.facts, ...(s.after ?? [])]) this.test(e, scope);
         return;
       case 'break':
       case 'continue':
@@ -504,10 +506,16 @@ class Validator {
         this.expr(e.array, scope);
         this.expect(e.separator, 'string', scope, 'a separator');
         return 'string';
-      case 'chunks':
-      case 'sorted':
+      case 'chunks': {
+        const stride = this.expr(e.stride, scope);
+        if (stride !== 'number' && stride !== 'float64') this.expect(e.stride, 'number', scope, 'a stride');
         this.array(scope, e.name, loc);
         return 'number[]';
+      }
+      case 'sorted': {
+        const sort = this.array(scope, e.name, loc);
+        return e.values ? sort : 'number[]';
+      }
       case 'pick':
         this.array(scope, e.at, loc);
         return this.array(scope, e.name, loc);

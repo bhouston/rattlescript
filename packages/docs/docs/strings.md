@@ -95,6 +95,24 @@ Test for the missing part with a condition, `!`, `===` or `??`, or prove that it
 - A local without a type annotation can hold the missing part if later code tests the local.
 - A class method has no `undefined` values, so there the part must always exist.
 
+## Split a constant into a lookup table
+
+A module can split a string literal once and read the resulting table by index. Here the precondition rules out a missing entry. The checker also knows which string occupies the first position.
+
+```js
+const months = 'Jan_Feb_Mar'.split('_');
+
+/**
+ * @param {int} index
+ * @returns {string}
+ * @requires 0 <= index && index < 3
+ * @ensures implies(index === 0, result === 'Jan')
+ */
+export function monthName(index) {
+  return months[index];
+}
+```
+
 ## Parts of a split
 
 A split has an exact result for these reads, directly or through a `const`:
@@ -274,6 +292,24 @@ export function path(url: string): string {
 - `s.match(/pattern/)` is supported only where code asks whether there is a match: compared with `null`, or as a condition, as in `if (s.match(/a/))` and `!s.match(/a/)`. The array that it returns is unsupported.
 - Both ignore the `g` flag, and need a regular expression as the argument, not a string.
 
+### Match a pattern from a caller
+
+A parameter, result or local of a top-level function can have the type `RegExp`, also beside `undefined`, `null` or scalars. Its text and flags are unknown, so a match is only known to be some part of the string:
+
+```ts
+/** @ensures result === null || text.includes(result) */
+export function firstMatch(text: string, pattern: RegExp): string | null {
+  const match = text.match(pattern);
+  return match ? match[0] : null;
+}
+```
+
+- Store the result in a `const`. Use it as a condition, compare it with `null`, or read `match[0]` or `match?.[0]`. The groups, `index` and `length` depend on the pattern and its flags, so a read of them is an error.
+- Two calls with the same pattern can have different answers, because a call with the `g` or `y` flag changes `lastIndex`. For the same reason, `test` and `exec` are unsupported on such a pattern. So are its properties, and `replace`, `split`, `search` and `matchAll` with it.
+- A frozen pattern with the `g` or `y` flag makes `match` throw, so `match` counts as a call that can throw.
+- The proof assumes that the pattern comes from a literal or `new RegExp`. An object of a class that extends `RegExp` can have an `exec` of its own.
+- A checked function can pass on its own pattern or a literal, as in `firstMatch(text, /a+/)`. It cannot pass a [top-level constant](#name-a-regular-expression).
+
 ### Read each match
 
 `const it = s.matchAll(/pattern/g)` gives an iterator. You can [collect match lengths](supported/arrays.md#collect-match-lengths) directly with `Array.from`. Each `it.next()` reads the next match, from left to right and without overlaps.
@@ -409,10 +445,11 @@ export function label(n: int): string {
 - The result is the decimal digits with a leading `-` for negatives. `-0` prints as `"0"`, and a bigint has no `n` suffix.
 - `String(s)` of a string is `s`. A boolean converts to `"true"` or `"false"`.
 - A plain `number` may hold `0.5`, `1e21` or `NaN`, which print with fractions, exponents or letters. `String(n)` of such a number gives nonempty text that agrees across calls on the same value. Implicit conversion and `n.toString()` report `Number to string conversion requires a safe integer` unless the checker proves `Number.isSafeInteger(n)`, for example from a precondition, or the number comes directly from `Number(s)`.
-- On a safe integer, `n.toString(radix)` prints exact digits in the given base. The radix must be a literal from 2 to 36. Letters are lowercase. For example, `(-31).toString(16)` is `"-1f"`. Different integers have different texts in the same base. A fraction is rejected.
+- On an `int`, or a number that the program tests with `Number.isSafeInteger(n)`, `n.toString(radix)` prints exact digits in the given base. The radix must be a literal from 2 to 36. Letters are lowercase. For example, `(-31).toString(16)` is `"-1f"`. Different integers have different texts in the same base. NaN, the infinities and the minus sign are exact too. JavaScript leaves the digits of a fraction and of a number beyond the safe integers to the engine. So for any other number, the checker knows only that they are not empty, and the text of each safe integer that the program compares the number with. So a contract can say that `Math.random().toString(36)` is not empty.
 - `toString()` on an object or on a value that can be `null` or `undefined` is unsupported. Check for null and undefined first.
 - `n.toFixed()` and `n.toFixed(digits)` produce a nonempty string, even for NaN or infinity. For constant inputs and precision the checker uses the host’s binary64 formatting, so it can prove `(1.25).toFixed(1) === "1.3"`. The text is also exact where the number and the precision each equal a constant. The constants come from the choices that a value has, as in `x.toFixed(short ? 0 : 1)`, and from comparisons with `===`, `!==`, `Object.is` or `switch` in the code and the contracts, as in `@requires x === 1.25`. The checker uses at most 8 constants for each. For other values, and inside quantifiers and array callbacks, the digits remain unspecified. The checker verifies that the precision is from 0 to 100 after truncating toward zero. An omitted precision or NaN means zero.
 - `n.toExponential(digits)` and `n.toPrecision(digits)` work in the same way. The digits must be from 0 to 100 for `toExponential` and from 1 to 100 for `toPrecision`, so NaN is out of range for `toPrecision`. You can omit them. For NaN and the infinities the text is exact, and JavaScript does not look at the digits.
+- `Number(s)`, also written `+s`, is 0 if `s` is empty or has only white space. For a string that the function or its contract names, with at most 20 digits, it is the number that JavaScript reads. Any other string gives an unknown number, which can be NaN.
 - `Number(s).toString()` and `String(Number(s))` print a number that JavaScript read from a string `s`. The text is exact for NaN, the infinities, zero and a constant `s` with at most 20 digits, and nonempty for every other number. So a contract can say that `Number(n.toPrecision(4)).toString()` is not empty.
 
 ## Decode a URI component
@@ -438,7 +475,7 @@ For any other input the percent escapes are not computed. An unpaired surrogate 
 
 ## Turn a value into JSON
 
-`JSON.stringify(x)` takes a number, a boolean or `null`, in a function and in a method. Its result is never empty. `NaN`, `Infinity` and `-Infinity` give `'null'`, and any other number gives the text of `String(x)`:
+`JSON.stringify(x)` takes a string, a number, a boolean, `null` or an object literal of such values, in a function and in a method. Its result is never empty. `NaN`, `Infinity` and `-Infinity` give `'null'`, and any other number gives the text of `String(x)`:
 
 ```ts
 export class Tally {
@@ -451,7 +488,10 @@ export class Tally {
 }
 ```
 
-Strings, objects, arrays, bigints and values that can be `null` or `undefined` are unsupported, and so are a replacer and an indent. An object can have a `toJSON` method, a bigint throws, and `undefined` gives `undefined` instead of a string.
+- **Strings:** the result has a quote at each end, and its length is from `x.length + 2` to `6 * x.length + 2`. A text without quotes, backslashes, control characters and surrogates stays as it is. Different texts give different results.
+- **Object literals:** write the object in the call, as in `JSON.stringify({ x: point.x, name })`. The result has each field in the order of the code. An object literal can contain another one.
+
+Other objects, arrays, bigints and values that can be `null` or `undefined` are unsupported, and so are a replacer and an indent. An object can have a `toJSON` method or more fields than its type, a bigint throws, and a field that is `undefined` is left out. Spreads, computed names, names that are whole numbers and `__proto__` are unsupported in the object literal.
 
 ## The longest string
 

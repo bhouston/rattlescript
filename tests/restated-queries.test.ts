@@ -92,6 +92,37 @@ test.each(cases)(
   60_000,
 );
 
+// The limit is 8 million steps, and with a quotient in bits the numbering of the terms decided whether that was enough.
+test('a test for -0 by its reciprocal takes few steps', async () => {
+  const source = `const INFINITY = 1 / 0;
+/** @ensures implies(Number.isSafeInteger(value) && !Object.is(value, -0), result === String(value))
+ * @ensures implies(Object.is(value, -0), result === '-0') */
+export function toKey(value: any): any {
+  if (typeof value === 'string' || typeof value === 'symbol') return value;
+  const result = value + '';
+  return result == '0' && 1 / +value == -INFINITY ? '-0' : result;
+}`;
+  const file = join(directory, 'key.ts');
+  for (const [text, verified] of [
+    [source, ['toKey']],
+    [source.replace("result === '-0'", "result === '0'"), []],
+    [source.replace('== -INFINITY', '== INFINITY'), []],
+  ] as const) {
+    writeFileSync(file, text);
+    let steps = 0;
+    const report = await verify([file], {
+      onQuery(query) {
+        if (query.strategy !== 'simplify') steps += query.resources;
+      },
+    });
+    expect(report.verified).toEqual(verified);
+    expect(report.diagnostics.map((d) => d.message)).toEqual(
+      verified.length ? [] : [expect.stringContaining('Postcondition failed')],
+    );
+    expect(steps).toBeLessThan(1_500_000);
+  }
+}, 60_000);
+
 test('Recharts unit conversion preserves NaN for each nonzero finite rate', async () => {
   const file = join(directory, 'units.ts');
   const source = `import type {float64} from '@verifyscript/core';
@@ -156,3 +187,25 @@ export function multiply(x: number, y: number) { return x * y; }`,
   );
   expect((await verify([file])).diagnostics[0]?.message).toBe('Postcondition failed');
 });
+
+// The circuits of the square roots took all the memory of Z3, because the arguments of an unknown function need them.
+test('an angle between two square roots needs little memory', async () => {
+  const file = join(directory, 'angle.js');
+  const source = `/**
+ * @param {number} a
+ * @returns {number}
+ * @requires 0 <= a && a <= 1
+ * @ensures !Number.isNaN(result)
+ */
+export function centralAngle(a) {
+  const halfAngle = Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  /** @assert -4 < halfAngle && halfAngle < 4 */
+  return 2 * halfAngle;
+}`;
+  writeFileSync(file, source);
+  expect(await verify([file], { isolated: true })).toMatchObject({ verified: ['centralAngle'], diagnostics: [] });
+  writeFileSync(file, source.replace('-4 < halfAngle', '4 < halfAngle'));
+  const { verified, diagnostics } = await verify([file], { isolated: true });
+  expect(verified).toEqual([]);
+  expect(diagnostics).toMatchObject([{ message: 'Assertion failed', counterexample: { a: '1' } }]);
+}, 60_000);

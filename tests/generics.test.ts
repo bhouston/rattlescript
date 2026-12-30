@@ -278,12 +278,56 @@ test.each([
   ],
   ['(): boolean { return id(null) === null; }', 'The arguments do not say what the type parameter T of id is'],
   ['(s: string | null): string | null { return plain(s); }', 'Arrays of a type parameter are unsupported in a call'],
-  ['(xs: readonly int[], n: number): number { const ys = append(xs, n); return ys.length; }', 'Expected the name of'],
+  [
+    '(xs: readonly int[], n: number): readonly int[] { return append(xs, n); }',
+    'Expected readonly number[], got float64[]',
+  ],
   ['(xs: readonly int[]): readonly int[] { return id(xs); }', 'Expected an array binding'],
 ])('rejects the call in %s', async (code, message) => {
   const { verified, messages } = await check(`${library}/** @ensures true */ export function f${code}`);
   expect(verified).not.toContain('f');
   expect(messages[0]).toContain(message);
+});
+
+test('an array of int and a number give a type parameter the type number', async () => {
+  const call = (name: string, claim: string, result: string, n = 'n') => `
+    /** @requires xs.length > 1
+     * @ensures ${claim} */
+    export function ${name}(xs: readonly int[], n: number): number { const ys = append(xs, ${n}); return ${result}; }`;
+  const elements = `
+    /** @ensures result.length === xs.length + 1 && Object.is(result[xs.length], x)
+     * @ensures xs.every((v, i) => Object.is(result[i], v)) */
+    export function append<T>(xs: readonly T[], x: T): readonly T[] { return [...xs, x]; }`;
+  const right = await check(
+    elements +
+      call('last', 'Object.is(result, n)', 'ys[xs.length]!') +
+      call('fraction', 'result === 0.5', 'ys[xs.length]!', '0.5') +
+      call('none', 'Number.isNaN(result)', 'ys[xs.length]!', 'NaN') +
+      call('earlier', 'result === xs[1]', 'ys[1]!') +
+      call('size', 'result === xs.length + 1', 'ys.length'),
+  );
+  expect(right.messages).toEqual([]);
+  expect(right.verified).toHaveLength(6);
+  const wrong = await check(
+    elements +
+      call('whole', 'Number.isInteger(result)', 'ys[xs.length]!') +
+      call('equal', 'result === result', 'ys[xs.length]!') +
+      call('earlier', 'Object.is(result, n)', 'ys[1]!') +
+      call('size', 'result === xs.length', 'ys.length'),
+  );
+  expect(wrong.verified).toEqual(['append']);
+  expect(wrong.messages).toEqual(Array(4).fill('Postcondition failed'));
+});
+
+test('a converted array is not claimed to be the same array or another one', async () => {
+  const { verified, messages } = await check(`
+    /** @ensures result === xs */
+    export function same(xs: readonly int[]): readonly number[] { return xs; }
+    /** @ensures result !== xs */
+    export function other(xs: readonly int[]): readonly number[] { return xs; }
+  `);
+  expect(verified).toEqual([]);
+  expect(messages).toEqual(['Postcondition failed', 'Postcondition failed']);
 });
 
 const opaque = 'is unsupported on a value of the type parameter T';
@@ -307,7 +351,11 @@ test.each([
   ['<T extends uint8>(x: T): T', 'return x;', 'Use a numeric annotation directly'],
   ['<T extends string | uint8>(x: T): T', 'return x;', 'Use a numeric annotation directly'],
   ['<T>(x: { readonly a: T }): boolean', 'return x.a === x.a;', 'Record fields must be'],
-  ['<T>(x: T): number', 'const m = new Map<string, T>(); return m.size;', 'Map and Set keys and values'],
+  [
+    '<T>(x: T): number',
+    'const m = new Map<string, T>(); return m.size;',
+    'Map values must be bigint, number, boolean or string',
+  ],
   ['<T>(xs: readonly T[], z: T): T', 'return xs.reduce((a, x) => x, z);', 'The accumulator of reduce'],
   ['<T>(f: (x: T) => T, x: T): T', 'return f(x);', 'add @pure f to the contract'],
   ['<T>(x: T | undefined): T', 'return x!;', 'x can be undefined'],

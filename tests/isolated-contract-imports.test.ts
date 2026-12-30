@@ -91,6 +91,29 @@ test('both sides of an import use function lowering', async () => {
   ).toMatchObject({ verified: expect.arrayContaining(['present', 'read']), diagnostics: [] });
 });
 
+test('a helper that needs the method checker also takes its callers with it', async () => {
+  const files = {
+    'inner.js': `/** @param {int} x
+     * @returns {int} */
+     export function step(x){return x;}`,
+    'middle.js': `import {step} from './inner.js';
+     /** @param {int} x
+      * @returns {int}
+      * @ensures result === x */
+     export function same(x){return step(x);}`,
+    'main.js': `import {same} from './middle.js';
+     /** @param {int} x
+      * @returns {int}
+      * @ensures result === x */
+     export function top(x){return same(x);}`,
+  };
+  const result = await check(files);
+  expect(result.diagnostics).toEqual([]);
+  expect(result.verified).toContain('top');
+  files['inner.js'] = files['inner.js'].replace('return x;', 'return 0;');
+  expect((await check(files)).verified).not.toContain('top');
+});
+
 const head = `import { first } from './first.js';
 /** @param {readonly number[]} xs
  * @returns {number}
@@ -240,7 +263,7 @@ export function b(xs) { return a(xs); }`;
   expect(verified).toEqual([]);
 });
 
-test('a helper that changes its array is refused with both messages', async () => {
+test('an imported array write checks the index and invalidates the old value', async () => {
   const files = {
     'put.js': `/** @param {number[]} xs
       * @returns {number} */
@@ -255,8 +278,8 @@ test('a helper that changes its array is refused with both messages', async () =
   const { verified, diagnostics } = await check(files);
   expect(verified).toEqual([]);
   expect(diagnostics.map((d) => d.message)).toEqual([
-    expect.stringContaining('Array parameter xs is changed here'),
-    'Unverified callee put',
+    'Postcondition failed',
+    'Type invariant failed: array index in bounds',
   ]);
 });
 

@@ -29,7 +29,7 @@ interface Whole {
   when?: Bool;
 }
 type Comparison = '<' | '<=' | '>' | '>=';
-const comparisons = new Map<Op, Comparison>([
+export const comparisons = new Map<Op, Comparison>([
   [Op.Z3_OP_FPA_LT, '<'],
   [Op.Z3_OP_FPA_LE, '<='],
   [Op.Z3_OP_FPA_GT, '>'],
@@ -44,9 +44,9 @@ const integerComparisons = new Map<Op, Comparison | '==='>([
 ]);
 const mirrored: Record<Comparison, Comparison> = { '<': '>', '<=': '>=', '>': '<', '>=': '<=' };
 
-const kindOf = (t: Z3Expr): Op | undefined => (t.ctx.isApp(t) ? t.decl().kind() : undefined);
-const isDouble = (t: Z3Expr): t is FP => t.ctx.isFP(t) && t.sort.ebits() === 11;
-const nearest = (t: Z3Expr) => t.arg(0).eqIdentity(t.ctx.FloatRM.RNE());
+export const kindOf = (t: Z3Expr): Op | undefined => (t.ctx.isApp(t) ? t.decl().kind() : undefined);
+export const isDouble = (t: Z3Expr): t is FP => t.ctx.isFP(t) && t.sort.ebits() === 11;
+export const nearest = (t: Z3Expr) => t.arg(0).eqIdentity(t.ctx.FloatRM.RNE());
 const compareInts = (op: Comparison, a: Arith, b: Arith): Bool =>
   op === '<' ? a.lt(b) : op === '<=' ? a.le(b) : op === '>' ? a.gt(b) : a.ge(b);
 
@@ -209,7 +209,24 @@ export function restate(ctx: Context, formulas: Bool[]): Restated | undefined {
     }
   }
 
+  /**
+   * `k / x` as an infinity, for a literal k. `1 / x === -Infinity` is the usual test for -0. It says only that x has
+   * that sign and is small enough, so it needs no bits of a quotient.
+   */
+  function overflow(quotient: FP, value: number | undefined): Bool | undefined {
+    if (value === undefined || Number.isFinite(value) || Number.isNaN(value)) return;
+    if (kindOf(quotient) !== Op.Z3_OP_FPA_DIV || !nearest(quotient)) return;
+    const [k, x] = [fp.constant(quotient.arg(1) as FP), quotient.arg(2) as FP];
+    if (!k || !Number.isFinite(k)) return;
+    const negative = k > 0 !== value > 0;
+    const most = mostToOverflow(Math.abs(k));
+    const small = fp.compare(negative ? '>=' : '<=', x, ctx.Float.val(negative ? -most : most, ctx.Float.sort64()))!;
+    return (visit(negative ? x.isNegative() : x.isPositive()) as Bool).and(visit(small) as Bool);
+  }
+
   function equal(a: FP, b: FP): Bool | undefined {
+    const infinite = overflow(a, literalOf(b)) ?? overflow(b, literalOf(a));
+    if (infinite) return infinite;
     const [left, right] = [wholeOf(a), wholeOf(b)];
     if (left && right) return where(left.z.eq(right.z).and(left.minus.eq(right.minus)), left, right);
     const [whole, other] = left ? [left, b] : [right, a];
@@ -226,7 +243,7 @@ export function restate(ctx: Context, formulas: Bool[]): Restated | undefined {
     if (!isDouble(a) || !a.eqIdentity(second.arg(0)) || !b.eqIdentity(second.arg(1)) || a.eqIdentity(b)) return;
     const [left, right] = [wholeOf(a), wholeOf(b)];
     if (left && right) return where(left.z.eq(right.z), left, right);
-    const [x, value] = [fp.constant(a), fp.constant(b)];
+    const [x, value] = [literalOf(a), literalOf(b)];
     // Z3 replaces a term that is equal to a literal. Only 0 is `===` to another value, and NaN to none.
     if (x !== undefined || value !== undefined) return x || value ? (visit(a.eq(b)) as Bool) : undefined;
     if (!finite(a) && !finite(b)) return;
@@ -299,6 +316,31 @@ export function restate(ctx: Context, formulas: Bool[]): Restated | undefined {
   }
 }
 
+/** A literal, or a quotient of two such as `-(1 / 0)`. */
+function literalOf(t: FP): number | undefined {
+  const value = fp.constant(t);
+  if (value !== undefined) return value;
+  const kind = kindOf(t);
+  if (kind === Op.Z3_OP_FPA_NEG) {
+    const inner = literalOf(t.arg(0) as FP);
+    return inner === undefined ? undefined : -inner;
+  }
+  if (kind !== Op.Z3_OP_FPA_DIV || !isDouble(t) || !nearest(t)) return;
+  const [a, b] = [fp.constant(t.arg(1) as FP), fp.constant(t.arg(2) as FP)];
+  return a === undefined || b === undefined ? undefined : a / b;
+}
+
+/** The largest x for which `k / x` is Infinity, for a positive k. That of a very small k is 0. */
+function mostToOverflow(k: number): number {
+  let [most, above] = [0n, top];
+  while (above - most > 1n) {
+    const middle = (most + above) / 2n;
+    if (k / valueAt(middle) === Infinity) most = middle;
+    else above = middle;
+  }
+  return valueAt(most);
+}
+
 /** The bits of Infinity, which are also its place in the order of the float64 values from 0 on. */
 const top = 0x7ff0000000000000n;
 const view = new DataView(new ArrayBuffer(8));
@@ -322,7 +364,7 @@ export interface Ordered {
   places: [value: FP, place: Arith][];
 }
 
-const arithmetic = new Map<Op, Operation>([
+export const arithmetic = new Map<Op, Operation>([
   [Op.Z3_OP_FPA_ADD, '+'],
   [Op.Z3_OP_FPA_SUB, '-'],
   [Op.Z3_OP_FPA_MUL, '*'],
@@ -332,7 +374,7 @@ const arithmetic = new Map<Op, Operation>([
 
 type Part = [part: Bool, holds: boolean];
 /** The parts of a formula that all have to hold, and those that must not. */
-function parts(t: Bool, holds = true): Part[] {
+export function parts(t: Bool, holds = true): Part[] {
   const kind = kindOf(t);
   if (kind === Op.Z3_OP_NOT) return parts(t.arg(0) as Bool, !holds);
   if (kind === (holds ? Op.Z3_OP_AND : Op.Z3_OP_OR)) return t.children().flatMap((each) => parts(each as Bool, holds));
@@ -349,13 +391,6 @@ function overlap(a: Binary64Range, b: Binary64Range): Binary64Range {
   return { ...(placeOf(min) <= placeOf(max) ? { min, max } : a), mayNaN: a.mayNaN && b.mayNaN };
 }
 
-const integerOrders = new Map<Op, Comparison>([
-  [Op.Z3_OP_LT, '<'],
-  [Op.Z3_OP_LE, '<='],
-  [Op.Z3_OP_GT, '>'],
-  [Op.Z3_OP_GE, '>='],
-]);
-
 /** The value of a float64 literal or of a safe integer. */
 function literal(t: Z3Expr): number | undefined {
   if (isDouble(t)) return fp.constant(t);
@@ -366,29 +401,46 @@ function literal(t: Z3Expr): number | undefined {
 /** What a converted integer can be: an unsafe one gives the value of its last 54 bits. */
 const converted: Binary64Range = { min: -(2 ** 53), max: 2 ** 53, mayNaN: false };
 
+/** How many comparisons in a row a limit goes through. */
+const maxPasses = 3;
+
 /** The range of a float64 term, from the comparisons with literals that hold, also those of integers, and the ranges of its operands. */
-function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
+export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
   const given = new Map<number, Binary64Range>();
-  for (const [part, holds] of facts) {
-    const op = comparisons.get(kindOf(part)!) ?? integerOrders.get(kindOf(part)!);
-    if (!op) continue;
+  function add(t: Z3Expr, range: Binary64Range) {
+    given.set(t.id(), overlap(given.get(t.id()) ?? anything, range));
+    if (kindOf(t) === Op.Z3_OP_FPA_ABS) add(t.arg(0), { min: -range.max, max: range.max, mayNaN: range.mayNaN });
+  }
+  function compared([part, holds]: Part) {
+    if (kindOf(part) === Op.Z3_OP_FPA_IS_ZERO && holds) add(part.arg(0), hull([-0, 0]));
+    const op = comparisons.get(kindOf(part)!) ?? integerComparisons.get(kindOf(part)!);
+    if (!op || (op === '===' && !holds)) return;
     for (const [t, other, order] of [
       [part.arg(0), part.arg(1), op],
-      [part.arg(1), part.arg(0), mirrored[op]],
+      [part.arg(1), part.arg(0), op === '===' ? op : mirrored[op]],
     ] as const) {
-      const limit = literal(other);
-      if (limit === undefined || Number.isNaN(limit)) continue;
+      const value = literal(other);
+      // This is the equality of the values, which tells 0 from -0.
+      if (order === '===') {
+        if (value !== undefined && !Number.isNaN(value)) add(t, hull([value]));
+        continue;
+      }
       const below = (order === '<' || order === '<=') === holds;
       const strict = (order === '<' || order === '>') === holds;
+      // The other side can be NaN if the comparison does not hold, and then that says nothing.
+      const range = value === undefined && holds && isDouble(other) ? (given.get(other.id()) ?? anything) : undefined;
+      const limit = range ? (below ? range.max : range.min) : value;
+      if (limit === undefined || Number.isNaN(limit)) continue;
       // Comparisons take -0 for 0, so a limit of 0 includes both zeros, or none if it is strict.
       const end = limit === 0 ? (below === strict ? -0 : 0) : limit;
       const bound = strict ? valueAt(placeOf(end) + (below ? -1n : 1n)) : end;
       if (Number.isNaN(bound)) continue;
       // A comparison that does not hold can have NaN.
-      const range = { min: below ? -Infinity : bound, max: below ? bound : Infinity, mayNaN: !holds };
-      given.set(t.id(), overlap(given.get(t.id()) ?? anything, range));
+      add(t, { min: below ? -Infinity : bound, max: below ? bound : Infinity, mayNaN: !holds });
     }
   }
+  // A limit goes from one term to the next, as in a <= b && b <= c && c <= 1.
+  for (let pass = 0; pass < maxPasses; pass++) facts.forEach(compared);
   const found = new Map<number, Binary64Range>();
   function calculated(t: Z3Expr): Binary64Range {
     if (!isDouble(t)) return anything;
@@ -428,8 +480,8 @@ const maxCompared = 12;
  * place outside the range is NaN too. That only adds models with several NaN, so `unsat` is a proof.
  *
  * With `abstract`, for an attempt that can only prove, each other operation becomes a fresh function of its operands. The
- * actual operation is one of these functions, and the facts about rounding are true for it. A part of the formulas
- * without such a form is left out.
+ * actual operation is one of these functions, and the facts about rounding are true for it. An array with changed
+ * elements becomes the array of their places with the same changes. A part of the formulas without such a form is left out.
  */
 export function ordered(ctx: Context, formulas: Bool[], abstract = false): Ordered | undefined {
   class Calculates extends Error {}
@@ -447,8 +499,22 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
     ctx.And(isNumber(a), isNumber(b), compareInts(op, plain(a), plain(b)));
   const mirror = (a: Arith) => ctx.Int.val(-1).sub(a);
 
+  const arrays = new Map<number, Z3Expr>();
+  let changed = false;
+  /** The places of the elements. */
   function array(t: Z3Expr): Z3Expr {
-    if (kindOf(t) !== Op.Z3_OP_UNINTERPRETED || t.numArgs()) throw new Calculates();
+    let result = arrays.get(t.id());
+    if (!result) arrays.set(t.id(), (result = changedArray(t)));
+    return result;
+  }
+  function changedArray(t: Z3Expr): Z3Expr {
+    const kind = kindOf(t);
+    if (abstract && (kind === Op.Z3_OP_STORE || kind === Op.Z3_OP_ITE)) {
+      changed = true;
+      if (kind === Op.Z3_OP_ITE) return ctx.If(visit(t.arg(0)) as Bool, array(t.arg(1)), array(t.arg(2)));
+      return (array(t.arg(0)) as SMTArray).store(visit(t.arg(1)) as Arith, visit(t.arg(2)) as Arith);
+    }
+    if (kind !== Op.Z3_OP_UNINTERPRETED || t.numArgs()) throw new Calculates();
     return ctx.Const('#places ' + String(t.decl().name()), ctx.Array.sort(int, int));
   }
   /** Whether an array has float64 elements at integer positions. */
@@ -613,7 +679,7 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
         throw error;
       }
     });
-    return functions.size ? { formulas: [...translated, ...facts(split)], places } : undefined;
+    return functions.size || changed ? { formulas: [...translated, ...facts(split)], places } : undefined;
   } catch (error) {
     if (error instanceof Calculates || error instanceof TooLarge) return;
     throw error;
@@ -655,6 +721,13 @@ export function onlyFloats(formulas: Bool[]): boolean {
   return useFloats(formulas) && !!termsOf(formulas)?.every(allowed);
 }
 
+/** Whether an unknown function gets an argument that is calculated from a square root. */
+export const rootInCall = (formulas: Bool[]): boolean =>
+  formulas.some((formula) => formula.sexpr().includes('(fp.sqrt ')) &&
+  !!termsOf(formulas)?.some(
+    (t) => kindOf(t) === Op.Z3_OP_UNINTERPRETED && t.numArgs() > 0 && t.sexpr().includes('(fp.sqrt '),
+  );
+
 /**
  * Formulas that are only about float64 values and bits, with an unknown value for each call of an unknown function. Z3
  * translates them at once. That only adds models, so `unsat` is a proof.
@@ -671,16 +744,22 @@ export function withoutCalls(ctx: Context, formulas: Bool[]): Bool[] | undefined
 
 /**
  * The formulas with an unknown value for each term that is calculated from a float. That only adds models, so `unsat`
- * is a proof. A quantifier about floats is one such term, because what it says can differ for each variable.
+ * is a proof. A quantifier about floats is one such term, because what it says can differ for each variable. For a term
+ * outside quantifiers, `known` can give more than an unknown value.
  */
-export function withoutFloats(ctx: Context, formulas: Bool[]): Bool[] | undefined {
+export function withoutFloats(
+  ctx: Context,
+  formulas: Bool[],
+  known?: (t: Z3Expr, visit: (t: Z3Expr) => Z3Expr) => Z3Expr | undefined,
+): Bool[] | undefined {
   if (!useFloats(formulas) || !termsOf(formulas)) return;
   const terms = new Map<number, Z3Expr>();
   function visit(t: Z3Expr): Z3Expr {
     let result = terms.get(t.id());
     if (!result) {
       const unknown = ctx.isApp(t) ? t.children().some(floats) : useFloats([t]);
-      result = unknown ? ctx.FreshConst(t.sort, '#float') : ctx.isApp(t) ? withChildren(t, visit) : t;
+      result = known?.(t, visit);
+      result ??= unknown ? ctx.FreshConst(t.sort, '#float') : ctx.isApp(t) ? withChildren(t, visit) : t;
       terms.set(t.id(), result);
     }
     return result;
@@ -726,7 +805,13 @@ export function* simpleValues(ctx: Context, formulas: Bool[]): Generator<[Z3Expr
     return;
   }
   const values = inputs.length ? numbers : integers;
-  for (const x of values) yield row(chosen.map(() => x));
+  for (const x of values) {
+    const sample = row(chosen.map(() => x));
+    yield sample;
+    // Leave a string tag free when trying unit numeric fields. Its permitted
+    // values may exclude the empty string.
+    if (x === 1 && texts.length) yield sample.slice(0, chosen.length);
+  }
   // Equal inputs hide what depends on a difference.
   if (chosen.length === 2) {
     const few = values.slice(0, 7);

@@ -423,6 +423,130 @@ export function same(x: bigint): bigint
   expect(await verify([save(own, 'vts')])).toEqual({ verified: ['old', 'same'], diagnostics: [] });
 });
 
+// A Map or a Set of scalars is no object that such a function can change (#1864).
+// A Map can have the value NaN, which is not equal to itself.
+const store = `/** @ensures Object.is(out.total, counts.get(name) ?? 0) */
+export function store(out: { total: number }, counts: ReadonlyMap<string, number>, name: string): void {
+  out.total = counts.get(name) ?? 0;
+}
+`;
+test('reads a Map and a Set beside an object that changes', async () => {
+  const source = `${store}/** @ensures Object.is(out.total, counts.get('a') ?? 0) */
+export function outer(out: { total: number }, counts: ReadonlyMap<string, number>): void { store(out, counts, 'a'); }
+/** @ensures out.found === names.has(name) */
+export function find(out: { found: boolean }, names: ReadonlySet<string>, name: string): void {
+  out.found = names.has(name);
+}`;
+  expect(await verify([save(source)])).toEqual({ verified: ['store', 'outer', 'find'], diagnostics: [] });
+  const out = { total: 0, found: false };
+  const { outer, find } = await load(source);
+  outer(out, new Map([['a', 4]]));
+  find(out, new Set(['b']), 'b');
+  expect(out).toEqual({ total: 4, found: true });
+  const js = `/** @param {{ total: number }} out
+ * @param {ReadonlyMap<string, bigint>} counts
+ * @returns {void}
+ * @ensures out.total === (counts.has('a') ? 1 : 2) */
+export function pick(out, counts) { out.total = counts.has('a') ? 1 : 2; }`;
+  expect(await verify([save(js, 'js')], { isolated: true })).toEqual({ verified: ['pick'], diagnostics: [] });
+});
+test.each([
+  [
+    '/** @ensures out.total === (counts.get("a") ?? 0) */',
+    'out: { total: number }, counts: ReadonlyMap<string, number>',
+    "out.total = counts.get('a') ?? 0;",
+    'Postcondition failed',
+  ],
+  [
+    '/** @ensures Object.is(out.total, 0) */',
+    'out: { total: number }, counts: ReadonlyMap<string, number>',
+    "out.total = counts.get('a') ?? 0;",
+    'Postcondition failed',
+  ],
+  [
+    "/** @ensures Object.is(out.total, counts.get('a') ?? 0) */",
+    'out: { total: number }, counts: ReadonlyMap<string, number>, more: ReadonlyMap<string, number>',
+    "store(out, more, 'a');",
+    'Postcondition failed',
+  ],
+  // The object in the Map can be the one that changes.
+  [
+    '/** @ensures true */',
+    'out: { total: number }, m: ReadonlyMap<string, { total: number }>',
+    'out.total = 1;',
+    'a ReadonlyMap or',
+  ],
+  ['/** @ensures true */', 'out: { total: number }, m: Map<string, number>', 'out.total = 1;', 'a ReadonlyMap or'],
+])('proves no more with a Map beside an object that changes: %s (%s)', async (contract, params, body, message) => {
+  const report = await verify([save(`${store}${contract}\nexport function f(${params}): void { ${body} }`)]);
+  expect(report.verified).toEqual(['store']);
+  expect(messages(report)).toEqual([expect.stringContaining(message)]);
+});
+test('an async function that changes an object takes no Map', async () => {
+  const report = await verify([
+    save(`/** @ensures true */
+export async function f(out: { total: number }, m: ReadonlyMap<string, number>, p: Promise<number>): Promise<void> {
+  const n = await p; out.total = n;
+}`),
+  ]);
+  expect(report.verified).toEqual([]);
+  expect(messages(report)).toEqual([expect.stringContaining('a ReadonlyMap or')]);
+});
+
+// A tuple is an object with the fields 0, 1 and so on (#1867).
+test('a function assigns to an element of a tuple', async () => {
+  const source = `/** @ensures range[0] === 0
+ * @ensures Object.is(range[1], old(range[1])) */
+export function reset(range: [number, number]): void { range[0] = 0; }
+/** @requires a !== b
+ * @ensures a[0] === 0 && b[0] === 1 */
+export function apart(a: [number, number], b: [number, number]): void { a[0] = 0; b[0] = 1; }
+/** @ensures r[0] === 1 */
+export function outer(r: [number, number]): void { reset(r); r[0] += 1; }`;
+  expect(await verify([save(source)])).toEqual({
+    verified: ['reset', 'apart', 'outer'],
+    diagnostics: [],
+  });
+  const [a, b] = [
+    [5, 6],
+    [7, 8],
+  ];
+  const { apart, outer } = await load(source);
+  apart(a, b);
+  outer(b);
+  expect([a, b]).toEqual([
+    [0, 6],
+    [1, 8],
+  ]);
+  const mixed = `/** @ensures range[0] === 1n && range[1] === 'x' && result === 2 */
+export function mixed(range: [bigint, string]): number { range[0] = 1n; range[1] = 'x'; return range.length; }`;
+  expect(await verify([save(mixed)])).toEqual({ verified: ['mixed'], diagnostics: [] });
+  const js = `/** @param {[number, number]} range
+ * @returns {void}
+ * @ensures range[0] === 0 */
+export function clear(range) { range[0] = 0; }`;
+  expect(await verify([save(js, 'js')], { isolated: true })).toEqual({ verified: ['clear'], diagnostics: [] });
+});
+test.each([
+  ['a: [number, number]', 'a[0] = 0;', 'a[1] === 0', 'Postcondition failed'],
+  // Two parameters can be the same array.
+  ['a: [number, number], b: [number, number]', 'a[0] = 0; b[0] = 1;', 'a[0] === 0', 'Postcondition failed'],
+  ['a: [string, string], b: readonly [string, string]', "a[0] = 'q';", 'b[0] === old(b[0])', 'Postcondition failed'],
+  ['a: [number, number], xs: readonly number[]', 'a[0] = 1;', 'true', 'can be the same array as another parameter'],
+  ['a: [number, number], o: { xs: number[] }', 'a[0] = 1;', 'true', 'can be the same array as another parameter'],
+  ['a: [number, number], o: { length: number }', 'a[0] = 1; o.length = 0;', 'true', 'length'],
+  ['a: [number, number]', 'a[0] = 1; a.push(3);', 'true', ''],
+  ['a: [number, number]', 'a[0] = 1; a.length = 2;', 'true', ''],
+  ['a: [number, number], i: number', 'a[i] = 1;', 'true', 'is changed here'],
+  ['a: [number, number]', '[a[0], a[1]] = [a[1], a[0]];', 'true', 'separately'],
+  ['o: { r: [number, number] }', 'o.r[0] = 1;', 'true', ''],
+])('a write to a tuple proves no more: (%s) { %s } %s', async (params, body, claim, message) => {
+  const report = await verify([save(`/** @ensures ${claim} */\nexport function f(${params}): void { ${body} }`)]);
+  expect(report.verified).toEqual([]);
+  expect(messages(report).join('\n')).toContain(message);
+  expect(report.diagnostics.length).toBeGreaterThan(0);
+});
+
 const rejected: [name: string, body: string, message: string][] = [
   ['a readonly field', 'export function f(a: { readonly value: bigint }): void { a.value = 1n; }', 'TS2540'],
   ['a Readonly object', 'export function f(a: Readonly<Account>): void { a.value = 1n; }', 'TS2540'],
@@ -487,7 +611,11 @@ const rejected: [name: string, body: string, message: string][] = [
     'export function f(a: Account, xs: bigint[]): void { xs.forEach((x) => { a.value += x; }); }',
     '',
   ],
-  ['recursion', 'export function f(a: Account, n: int): void { a.value = 1n; if (n > 0) f(a, n - 1); }', 'Recursion'],
+  [
+    'recursion without a measure',
+    'export function f(a: Account, n: int): void { a.value = 1n; if (n > 0) f(a, n - 1); }',
+    'Recursive call to f requires decreases',
+  ],
   [
     'a call in a contract',
     '/** @ensures inc(a) === undefined */\nexport function f(a: Account): void { a.value = 1n; }',
@@ -950,4 +1078,90 @@ export function handle(a:A,b:B):void { if(!Object.is(a,b)) a.x++; }`;
     const report = await verify([save(replacement + '\n' + source)]);
     expect(report.verified, messages(report).join()).not.toContain('handle');
   }
+});
+
+const failed = 'Postcondition failed';
+const countdown = (name: string, body: string, ensures = 'p.x === 0n', more = '') => `/**
+ * @requires n >= 0n
+ * @ensures ${ensures}
+ * @decreases n
+ */
+export function ${name}(p: { x: bigint; y: bigint }${more}, n: bigint): void { ${body} }
+`;
+const recursion = async (source: string) => {
+  const file = join(dir, 'recursion.ts');
+  writeFileSync(file, source);
+  const { verified, diagnostics } = await verify([file]);
+  return { verified, messages: diagnostics.map((d) => d.message) };
+};
+
+test('a recursive function changes an object, and each call relies on its contract (#1877)', async () => {
+  const reset = countdown('reset', 'if (n > 0n) reset(p, n - 1n); p.x = 0n;');
+  const add = countdown(
+    'add',
+    'if (n > 0n) { p.x += 1n; add(p, n - 1n); }',
+    'p.x === old(p.x) + n && p.y === old(p.y)',
+  );
+  const even = countdown('even', 'if (n > 0n) odd(p, n - 1n); p.x = 0n;');
+  const odd = countdown('odd', 'if (n > 0n) even(p, n - 1n); p.x = 0n;');
+  const caller = `/** @ensures result === old(p.x) + 5n && p.y === old(p.y) */
+export function twice(p: { x: bigint; y: bigint }): bigint { add(p, 2n); add(p, 3n); return p.x; }
+`;
+  expect(await recursion(reset + add + even + odd + caller)).toEqual({
+    verified: expect.arrayContaining(['reset', 'add', 'even', 'odd', 'twice']),
+    messages: [],
+  });
+});
+
+test('a recursive call forgets the fields that it writes, in every object (#1877)', async () => {
+  const weak = countdown('weak', 'if (n > 0n) weak(p, n - 1n); p.x = 0n;', 'true');
+  const caller = (body: string, ensures: string) => `/** @ensures ${ensures} */
+export function use(p: { x: bigint; y: bigint }, q: { x: bigint; y: bigint }): void { ${body} }
+`;
+  const use = (ensures: string) => recursion(weak + caller('weak(p, 1n);', ensures));
+  expect(await use('p.y === old(p.y) && q.y === old(q.y)')).toEqual({ verified: ['weak', 'use'], messages: [] });
+  for (const ensures of ['p.x === old(p.x)', 'q.x === old(q.x)', 'p.x === 0n'])
+    expect(await use(ensures), ensures).toEqual({ verified: ['weak'], messages: [failed] });
+  const loop =
+    '\n/** @invariant p.x === 5n && 0n <= i && i <= 2n\n @decreases 2n - i */\nwhile (i < 2n) { weak(p, 0n); i += 1n; }';
+  const { verified, messages } = await recursion(weak + caller(`let i = 0n; p.x = 5n; ${loop}`, 'p.x === 5n'));
+  expect(verified).toEqual(['weak']);
+  expect(messages).toEqual(['Loop invariant not preserved']);
+});
+
+test.each([
+  ['a false claim', countdown('f', 'if (n > 0n) f(p, n - 1n); p.x = 0n;', 'p.x === 1n'), failed],
+  ['a claim that only the recursion makes', countdown('f', 'if (n > 0n) f(p, n - 1n);'), failed],
+  ['false', countdown('f', 'if (n > 0n) f(p, n - 1n);', 'false'), failed],
+  ['the same measure', countdown('f', 'f(p, n);'), 'Recursive call did not strictly decrease'],
+  [
+    'the same measure in a cycle',
+    countdown('f', 'if (n > 0n) g(p, n); p.x = 0n;') + countdown('g', 'if (n > 0n) f(p, n); p.x = 0n;'),
+    'Recursive call did not strictly decrease',
+  ],
+  [
+    'no measure',
+    countdown('f', 'if (n > 0n) f(p, n - 1n); p.x = 0n;').replace(' * @decreases n\n', ''),
+    'Recursive call to f requires decreases',
+  ],
+  [
+    'an alias',
+    countdown('f', 'if (n > 0n) f(p, q, n - 1n); p.x = 0n;', 'q.x === old(q.x)', ', q: { x: bigint; y: bigint }'),
+    failed,
+  ],
+  [
+    'a throw',
+    countdown('f', 'if (p.y === 9n) throw new Error("no"); if (n > 0n) f(p, n - 1n); p.x = 0n;'),
+    'f calls itself and can throw, which is unsupported if it changes an object',
+  ],
+  [
+    'a measure that the function changes',
+    `/** @requires p.x >= 0n\n * @ensures p.x === 0n\n * @decreases p.x */
+export function f(p: { x: bigint }): void { if (p.x > 0n) { p.x += 1n; f(p); } }`,
+    'Recursive call did not strictly decrease',
+  ],
+])('refuses a recursive function with %s (#1877)', async (_, source, message) => {
+  const { verified, messages } = await recursion(source);
+  expect(verified).toEqual([]);
+  expect(messages).toContain(message);
 });

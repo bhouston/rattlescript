@@ -1,4 +1,4 @@
-import { Z3_decl_kind as Op, type BitVec, type Bool, type Context, type FP } from 'z3-solver';
+import { Z3_decl_kind as Op, type BitVec, type Bool, type Context, type Expr as Z3Expr, type FP } from 'z3-solver';
 import { classify, constant, floating, type FloatTerm, type IntegerTerm } from './float64.js';
 
 /** The low 32 bits of a number, which are all that the 32-bit operators read. */
@@ -26,7 +26,8 @@ export function fromBits(z: BitVec<32>, as: 'int32' | 'uint32'): IntegerTerm {
 /** ToInt32 and ToUint32, which give the same bits. */
 export function toWord(value: IntegerTerm | FloatTerm): BitVec<32> {
   const { ctx } = value.z;
-  if (value.sort === 'float64') return value.integer ? toWord(value.integer) : truncate(value.z);
+  if (value.sort === 'float64')
+    return value.integer ? toWord(value.integer) : (value.word?.()?.bits ?? truncate(value.z));
   if (value.word) return value.word.bits();
   if (value.original) return truncate(value.original);
   return ctx.isIntVal(value.z) ? ctx.BitVec.val(BigInt.asUintN(32, value.z.value()), 32) : ctx.Int2BV(value.z, 32);
@@ -61,6 +62,75 @@ function truncate(x: FP): BitVec<32> {
   return result;
 }
 
+/** The low 32 bits of a value that is a whole number of at most `size` in magnitude if the `tests` hold. */
+export interface WordParts {
+  bits: BitVec<32>;
+  size: number;
+  tests: Bool[];
+}
+
+/** Terms that an attempt which can only prove a goal replaces by unknown ones. */
+type Relaxed = [Z3Expr, Z3Expr][];
+const freed = (bits: BitVec<32>): [Z3Expr, Z3Expr] => [bits, bits.ctx.BitVec.const('#bits' + bits.id(), 32)];
+
+function wordParts(x: FloatTerm, relaxed: Relaxed | undefined): WordParts | undefined {
+  if (x.word) return x.word();
+  const { ctx } = x.z;
+  if (x.integer) {
+    const bits = toWord(x.integer);
+    if (x.integer.word?.as) {
+      // A mask that is not negative is the largest value that it gives.
+      const args = ctx.isApp(bits) && bits.decl().kind() === Op.Z3_OP_BAND ? bits.children() : [];
+      const masks = args.flatMap((arg) => (ctx.isBitVecVal(arg) ? [Number(arg.value())] : []));
+      return { bits, size: Math.min(2 ** 32, ...masks.filter((mask) => mask < 2 ** 31)), tests: [] };
+    }
+    const { z } = x.integer;
+    return { bits, size: 2 ** 51, tests: [z.ge(-(2 ** 51)).and(z.le(2 ** 51))] };
+  }
+  const literal = constant(x.z);
+  if (literal !== undefined) {
+    if (!Number.isSafeInteger(literal)) return;
+    return { bits: pattern(ctx, literal), size: Math.abs(literal), tests: [] };
+  }
+  if (!ctx.isConst(x.z)) return;
+  // The same tests as in `equalsSource`, so the solver need not read the bits.
+  const [int32, uint32] = [ranges.int32, ranges.uint32].map(([min, max]) => x.z.ge(min).and(x.z.le(max)));
+  const bits = truncate(x.z);
+  relaxed?.push(freed(bits));
+  return {
+    bits,
+    size: 2 ** 32,
+    tests: [classify('isInteger', floating(x.z)).and(int32!.or(uint32!))],
+  };
+}
+
+/**
+ * The low 32 bits of the float64 `z`, a sum, a difference or a product with the result of a 32-bit operator. The exact
+ * result of whole numbers is a float64 while it is below 2^53, so its low bits come from those of the operands.
+ */
+export function arithmeticWord(op: string, a: FloatTerm, b: FloatTerm, z: FP, relaxed?: Relaxed): FloatTerm['word'] {
+  if (op !== '+' && op !== '-' && op !== '*') return;
+  if (![a, b].some((x) => x.word ?? x.integer?.word?.native)) return;
+  let made: { parts: WordParts | undefined } | undefined;
+  const make = (): WordParts | undefined => {
+    const [x, y] = [wordParts(a, relaxed), wordParts(b, relaxed)];
+    if (!x || !y) return;
+    const size = op === '*' ? x.size * y.size : x.size + y.size;
+    if (size >= 2 ** 53) return;
+    const { ctx } = z;
+    const tests = [...x.tests, ...y.tests];
+    const exact = op === '*' ? x.bits.mul(y.bits) : op === '+' ? x.bits.add(y.bits) : x.bits.sub(y.bits);
+    const rounded = tests.length ? truncate(z) : exact;
+    const bits = tests.length ? (ctx.If(ctx.And(...tests), exact, rounded) as BitVec<32>) : exact;
+    if (tests.length) relaxed?.push(freed(rounded));
+    sources.set(ctx, (sources.get(ctx) ?? new Map()).set(bits.id(), { result: bits, x: z }));
+    return { bits, size, tests };
+  };
+  return () => (made ??= { parts: make() }).parts;
+}
+
+const ranges = { int32: [-(2 ** 31), 2 ** 31 - 1], uint32: [0, 2 ** 32 - 1] } as const;
+
 /**
  * Compare `x | 0` or `x >>> 0` with the same x. They are equal if x is an integer in the range, which is
  * far easier to solve than a conversion there and back.
@@ -74,7 +144,10 @@ export function equalsSource(op: string, a: FloatTerm, b: FloatTerm): Bool | und
   const source = sources.get(x.z.ctx)?.get(bits.id());
   if (!source?.result.eqIdentity(bits) || !source.x.eqIdentity(x.z)) return;
   const [min, max] = made.as === 'int32' ? [-(2 ** 31), 2 ** 31 - 1] : [0, 2 ** 32 - 1];
-  const equal = classify('isInteger', floating(x.z)).and(x.z.ge(min)).and(x.z.le(max));
+  // A rounded sum of integers is whole, and compares with a safe integer as the exact sum does.
+  const equal = x.sum
+    ? x.sum.z.ge(min).and(x.sum.z.le(max))
+    : classify('isInteger', floating(x.z)).and(x.z.ge(min)).and(x.z.le(max));
   // The result is never -0.
   if (op === 'is') return equal.and(x.z.isZero().and(x.z.isNegative()).not());
   return op === '===' ? equal : equal.not();

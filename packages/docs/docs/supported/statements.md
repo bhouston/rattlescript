@@ -266,7 +266,7 @@ export function latest(): number {
 
 - In the initializer of a constant, the operands must come from its own file.
 - JavaScript lets an engine approximate other powers. `10 ** -2`, `x ** 3` and `10 ** x` with a variable, and `2n ** 3n` are rejected, and so is a function that uses a constant such as `const cent = Math.pow(10, -2)`. Write `0.01` or `x * x` instead.
-- In a function, `2 ** x` is exact for a whole `x` from 0 to 1,023, and has [bounds for any other `x`](../numbers.md#supported-operations). `--safe-integer` rejects it.
+- In a function, `2 ** x` is exact for a whole `x` from -1,074 to 1,023, and has [bounds for any other `x`](../numbers.md#supported-operations). `--safe-integer` rejects it.
 - In a function, `x ** 2` is a number from 0 to `Infinity`, or NaN for NaN. [Its exact value is unknown](../numbers.md#supported-operations).
 - In a function, `Math.pow` with other operands has a contract, which does not give the exact value.
 
@@ -301,4 +301,6 @@ Every other `var` is an error that says which rule it breaks. Use `let` or `cons
 - A JavaScript file with a top-level `var` needs an `import` or `export`. A TypeScript file needs an exported variable, function or class with a value, an import without names, or the extension `.mts`.
 - A top-level `var` needs its value before any function runs. The code above it cannot use the `var` or a function declaration of the file, and no file that this one imports can import it back.
 - The file and the files it imports can import only `@verifyscript/core`, `node:` modules and relative paths to source files. For a method, the file can import only `@verifyscript/core` and `node:` modules.
-- A function checked with `--isolated` can use a top-level `var` with a number, a `bigint` or arithmetic with constants. The file can import only `@verifyscript/core` and `node:` modules, and needs no `import` or `export`: [no other script is assumed to change the `var`](../verification.md#what-you-still-have-to-trust).
+- A function checked with `--isolated` can use a top-level `var` with a number, a `bigint`, arithmetic with constants, or calls of `Math` such as `Math.sqrt(2)`. The file can import only `@verifyscript/core` and `node:` modules, and needs no `import` or `export`: [no other script is assumed to change the `var`](../verification.md#what-you-still-have-to-trust).
+- Without `import` and `export`, the `var` can be a property of the global object. The file then cannot assign to a property with its name on any object, assign to a calculated property of `this`, `self`, `window` or `globalThis`, or declare a function with its name in a block outside a function.
+- With `--isolated`, a file can use `require` and JSX if it exports a declaration, has no `import` or `export { ... }`, and only function declarations stand before the `var`.

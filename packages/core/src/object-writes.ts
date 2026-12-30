@@ -12,6 +12,7 @@ import {
   isArray,
   isCollection,
   isNullable,
+  isPair,
   sortParts,
   numericRefinement,
 } from '@verifyscript/ir';
@@ -25,12 +26,21 @@ import {
   type ObjectForms,
   type Signature,
 } from './lowering.js';
-import { arraySort, arrayType, literalValues, parameterSort, scalarSort, type Policy } from './declared-sorts.js';
+import {
+  annotatedCollection,
+  arraySort,
+  arrayType,
+  literalValues,
+  parameterSort,
+  readonlyCollection,
+  scalarSort,
+  type Policy,
+} from './declared-sorts.js';
 import { arrayFields, declareArray, readArray, writeArray } from './object-array-writes.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { parameterType } from './signature-types.js';
-import { reading, recordShape, refuseKey } from './records.js';
+import { pairShape, reading, recordShape, refuseKey } from './records.js';
 import { binary, compoundOperator, numeric, type ObjectType, type Typed } from './scalar.js';
 import { arrowBinding, declarations, functionBinding, inertArrowBinding, resolveSymbol } from './module-scope.js';
 import {
@@ -56,7 +66,8 @@ type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
 function keyOf(node: Access): string {
   if (ts.isPropertyAccessExpression(node)) return node.name.text;
-  if (ts.isStringLiteral(node.argumentExpression)) return node.argumentExpression.text;
+  if (ts.isStringLiteral(node.argumentExpression) || ts.isNumericLiteral(node.argumentExpression))
+    return node.argumentExpression.text;
   return fail(node, 'Use a literal field name for an object that can change, as in a.x or a["x"]');
 }
 
@@ -198,8 +209,9 @@ function calleeOf(node: ts.Node, checker: ts.TypeChecker): Callable | undefined 
   return found?.length === 1 ? found[0] : undefined;
 }
 
-/** Whether a value of the type is an object that a function could change through a field. */
+/** Whether a value of the type is an object that a function could change through a field, or a tuple with such elements. */
 function isObject(type: ts.Type, checker: ts.TypeChecker): boolean {
+  if (checker.isTupleType(type)) return true;
   return (
     !!(type.flags & ts.TypeFlags.Object) &&
     !checker.isArrayLikeType(type) &&
@@ -221,7 +233,7 @@ function scalarArray(node: ts.Expression, checker: ts.TypeChecker) {
 
 // Direct indexed stores on dictionaries and dense arrays use the same heap as arrays
 // reached through object fields. Include callers so aliases stay visible.
-function indexedStore(fn: Callable, node: ts.Node, checker: ts.TypeChecker, indexedOnly = false) {
+function indexedStore(fn: Callable, node: ts.Node, checker: ts.TypeChecker, projected = false) {
   if (!ts.isExpressionStatement(node.parent)) return false;
   const target = written(node);
   const receiver =
@@ -248,8 +260,8 @@ function indexedStore(fn: Callable, node: ts.Node, checker: ts.TypeChecker, inde
   )
     return false;
   // An isolated callback is checked as part of its caller, with readonly parameters.
-  if (indexedOnly && (!target || ts.findAncestor(node, ts.isFunctionLike) !== fn)) return false;
-  if (target && dictionary(param, checker)) return !indexedOnly;
+  if (projected && ts.findAncestor(node, ts.isFunctionLike) !== fn) return false;
+  if (target && dictionary(param, checker)) return true;
   const type = checker.getTypeAtLocation(param);
   const annotation = arrayType(parameterType(param, checker), checker);
   if (!annotation || annotation.readonly || numericAnnotationName(annotation.element, checker)) return false;
@@ -269,9 +281,9 @@ const changers = new WeakMap<ts.TypeChecker, Map<string, Set<ts.Node>>>();
 export function objectChangers(
   files: readonly ts.SourceFile[],
   checker: ts.TypeChecker,
-  indexedOnly = false,
+  projected = false,
 ): Set<ts.Node> {
-  const key = (indexedOnly ? 'indexed:' : '') + files.map((file) => file.fileName).join('\n');
+  const key = (projected ? 'projected:' : '') + files.map((file) => file.fileName).join('\n');
   const known = changers.get(checker) ?? new Map<string, Set<ts.Node>>();
   changers.set(checker, known);
   const before = known.get(key);
@@ -282,7 +294,6 @@ export function objectChangers(
   const found = new Set<ts.Node>(
     all.filter((fn) =>
       some(fn.body, (node) => {
-        if (indexedOnly) return indexedStore(fn, node, checker, true);
         if (
           ts.isCallExpression(node) &&
           ts.isPropertyAccessExpression(node.expression) &&
@@ -299,7 +310,7 @@ export function objectChangers(
           fromParameter(node.arguments[0], fn, checker)
         )
           return true;
-        if (indexedStore(fn, node, checker)) return true;
+        if (indexedStore(fn, node, checker, projected)) return true;
         const target = written(node);
         if (target && (ts.isArrayLiteralExpression(target) || ts.isObjectLiteralExpression(target)))
           return some(
@@ -312,7 +323,10 @@ export function objectChangers(
           !!target &&
           (ts.isPropertyAccessExpression(target) ||
             (ts.isElementAccessExpression(target) &&
-              (ts.isStringLiteral(target.argumentExpression) || scalarArray(target.expression, checker)))) &&
+              (ts.isStringLiteral(target.argumentExpression) ||
+                (ts.isNumericLiteral(target.argumentExpression) &&
+                  checker.isTupleType(checker.getTypeAtLocation(target.expression))) ||
+                scalarArray(target.expression, checker)))) &&
           fromParameter(target.expression, fn, checker)
         );
       }),
@@ -350,6 +364,8 @@ export class ObjectWrites {
   private readonly changing: Set<ts.Node>;
   /** The functions that a function of `changing` or of this set passes an object to, or that are in `changing`. */
   private readonly called = new Set<ts.Node>();
+  /** Those of `called` that change an object and can lead back to themselves. */
+  private readonly recursive = new Set<ts.Node>();
   /** The fields in use. */
   private readonly heap: HeapField[] = [];
   /** The type of each field name that a parameter of these functions declares. */
@@ -366,9 +382,9 @@ export class ObjectWrites {
     files: readonly ts.SourceFile[],
     private readonly checker: ts.TypeChecker,
     private readonly names: Map<ts.Declaration, string>,
-    indexedOnly = false,
+    projected = false,
   ) {
-    this.changing = objectChangers(files, checker, indexedOnly);
+    this.changing = objectChangers(files, checker, projected);
     const open = [...this.changing];
     for (let fn = open.pop(); fn; fn = open.pop())
       some((fn as Callable).body, (node) => {
@@ -380,6 +396,17 @@ export class ObjectWrites {
         open.push(callee);
         return false;
       });
+    for (const fn of this.changing) if (!isAsync(fn as Callable) && this.reaches(fn, fn)) this.recursive.add(fn);
+  }
+
+  /** Whether the calls in a function can lead to another one. */
+  private reaches(from: ts.Node, to: ts.Node, seen = new Set<ts.Node>()): boolean {
+    return some((from as Callable).body, (node) => {
+      const callee = calleeOf(node, this.checker);
+      if (!callee || !this.called.has(callee) || seen.has(callee)) return false;
+      seen.add(callee);
+      return callee === to || this.reaches(callee, to, seen);
+    });
   }
 
   /**
@@ -391,7 +418,10 @@ export class ObjectWrites {
     if (!node || node !== at) return;
     if (this.called.has(node)) {
       try {
-        this.bodies.push(this.declare(node, copyName(name), policy, true));
+        const body = this.declare(node, copyName(name), policy, true);
+        // Running the body would never end, so each call relies on the contract, which the function itself proves.
+        if (this.recursive.has(node)) Object.assign(body.fn, { recursive: true, relies: [name] });
+        this.bodies.push(body);
       } catch (error) {
         if (!(error instanceof Unsupported)) throw error;
         this.copyErrors.set(name, error.message);
@@ -464,15 +494,21 @@ export class ObjectWrites {
         continue;
       }
       let sort: Param['sort'];
+      const annotation = parameterType(param, checker);
+      // Scalars and their Map or Set are apart from every object that the function changes. Other code can change them
+      // during an await.
+      const collection = !async && readonlyCollection(annotation, checker);
       try {
-        sort = parameterSort(param, checker, policy, true);
+        sort =
+          (collection && annotatedCollection(annotation, checker, policy)?.sort) ||
+          parameterSort(param, checker, policy, true);
       } catch {
         sort = 'unknown';
       }
-      if (isCollection(sort) || !scalars.has(isArray(sort) ? elementSort(sort) : sortParts(sort).base!))
+      if (isCollection(sort) ? !collection : !scalars.has(isArray(sort) ? elementSort(sort) : sortParts(sort).base!))
         fail(
           param,
-          `In a function that takes an object which can change, a parameter is a number, bigint, boolean or string, an array of those, or an object. Pass the values of ${id} that the function needs`,
+          `In a function that takes an object which can change, a parameter is a number, bigint, boolean or string, an array of those, a ReadonlyMap or ReadonlySet of those, or an object. Pass the values of ${id} that the function needs`,
         );
       if (isArray(sort)) arrayParams.set(id, param);
       params.push({ name: id, sort });
@@ -501,6 +537,15 @@ export class ObjectWrites {
         known.set(input.name, { shape: [], path: input.name, dense } as Reference);
         input.sort = 'object';
       }
+    // Another name for the same array could change its elements or its length. No function can write a field `length`.
+    const shapes = [...known.values()].map((x) => (x as Reference).shape);
+    if (shapes.some(isPair) && (async || arrayParams.size || shapes.some(hasArrays)))
+      fail(
+        node,
+        async
+          ? 'Other code can change the length of an array during an await. Pass the elements of the tuple'
+          : 'A tuple can be the same array as another parameter or a field. Pass its elements, or change them in a function without other arrays',
+      );
     const signature = checker.getSignatureFromDeclaration(node);
     if (!signature) return fail(node, 'Missing function signature');
     const declared = checker.getReturnTypeOfSignature(signature);
@@ -579,6 +624,11 @@ export class ObjectWrites {
   /** The fields of an object parameter. */
   private shape(at: ts.Node, type: ts.Type, annotation: ts.TypeNode | undefined, policy: Policy): Shape {
     this.refuseClass(at, type);
+    const pair = pairShape(annotation, this.checker, { ...policy, changes: true });
+    if (pair) {
+      this.oneType(at, pair);
+      return pair;
+    }
     const shape = recordShape(
       annotation,
       this.checker,
@@ -733,6 +783,8 @@ export class ObjectWrites {
       const dense = (value.object as Reference).dense;
       if (dense) return readArray(lowering, node, scope, mode, value.expr, dense);
       const key = keyOf(node);
+      if (isPair(shape) && key === 'length')
+        return { sort: 'number', expr: { kind: 'literal', value: shape.length, loc: location(node) } };
       const field = this.field(shape, key, node);
       if (field.shape && !field.dense) this.refuseClass(node, checker.getTypeAtLocation(node));
       return {
@@ -840,9 +892,9 @@ export class ObjectWrites {
           return supplied.value.expr;
         }
         if (passed.includes(arg)) fail(arg, cannotPass(arg));
-        if (isArray(sort)) {
+        if (isArray(sort) || isCollection(sort)) {
           if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort)
-            fail(arg, `Expected the name of a ${sort} array`);
+            fail(arg, `Expected the name of a ${sort}${isArray(sort) ? ' array' : ''}`);
           if (lowering.mutable.has(lowering.irName(arg)))
             fail(arg, 'A mutable local array cannot be passed to a function that takes an object which can change');
           return { loc: location(arg), kind: 'var', name: lowering.irName(arg) };

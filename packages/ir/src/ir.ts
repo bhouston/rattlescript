@@ -88,7 +88,9 @@ export type StringMethod =
   | 'radixText'
   | 'fromCharCode'
   | 'decodeURIComponent'
-  | 'encodeURIComponent';
+  | 'encodeURIComponent'
+  /** The text of `JSON.stringify` for a string. */
+  | 'quote';
 /** Whether a `math` method is `Number(x)` of a bigint or `BigInt(x)` of a number. */
 export const isConversion = (method: string) => method === 'Number' || method === 'BigInt';
 export type ArraySort = `${Scalar | Generic | 'unknown'}[]` | `(${Nullable})[]`;
@@ -374,12 +376,13 @@ export type Expr = { loc: Location } & (
   // `array.join(separator)` for an array of strings.
   | { kind: 'joined'; array: Expr; separator: Expr }
   // The row lengths of consecutive slices with a stride of at least one.
-  | { kind: 'chunks'; name: string }
+  | { kind: 'chunks'; name: string; stride: Expr }
   // The elements of `name` at the positions in the array `at`, which are all inside.
   | { kind: 'pick'; name: string; at: string }
   // The positions of the elements of `name`, which are numbers, in the order of their values. Equal ones keep theirs.
   // If one is NaN, nothing is known about the order.
-  | { kind: 'sorted'; name: string; descending: boolean }
+  // With `values`, the elements themselves.
+  | { kind: 'sorted'; name: string; descending: boolean; values?: true }
   // Array.from consumes a fresh matchAll iterator and maps each whole match to its length.
   | { kind: 'matchLengths'; operand: Expr; regex: string; floating: boolean }
   // The parts of a string between the matches of a separator, which is the literal of a RegExp if `regex` is given.
@@ -423,7 +426,6 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'var':
     case 'length':
     case 'array':
-    case 'chunks':
     case 'pick':
     case 'sorted':
     case 'size':
@@ -459,6 +461,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
       return { ...e, arrays: e.arrays.map((x) => f(x)) };
     case 'keys':
       return { ...e, checks: e.checks.map((x) => f(x)) };
+    case 'chunks':
+      return { ...e, stride: f(e.stride) };
     case 'count':
       return { ...e, array: f(e.array) };
     case 'joined':
@@ -592,8 +596,9 @@ export type Stmt = {
   | { kind: 'switch'; body: Stmt[] }
   // Other code ran, so these inputs can have any value of their type, of which only the facts are known. Those in
   // `kept` are parameters of the type unknown: each is the same value, but an object can have changed. With `heap`, every
-  // field of every object can have another value too, and only the class invariants are known.
-  | { kind: 'wait'; names: string[]; kept: string[]; facts: Expr[]; heap?: true }
+  // field of every object can have another value too, and only the class invariants are known. The facts hold for all
+  // values of the inputs. What is known only right after this statement is in `after`.
+  | { kind: 'wait'; names: string[]; kept: string[]; facts: Expr[]; after?: Expr[]; heap?: true }
   // `Promise.all` starts these calls, whose results come later. So what they need holds without the guarantees of others.
   | { kind: 'start'; values: Expr[] }
   // An async generator gives its consumer a value, for which the postconditions have to hold at once: no `finally` runs
@@ -629,7 +634,7 @@ export function expressions(s: Stmt): Expr[] {
     case 'start':
       return s.values;
     case 'wait':
-      return s.facts;
+      return [...s.facts, ...(s.after ?? [])];
     case 'external':
       return [s];
     case 'yield':
@@ -681,6 +686,8 @@ export interface HeapField {
   keys?: Sort;
 }
 /** Whether the lowering made up the name of a field, such as `#map size`. The name of a private field has no space. */
+/** The elements of one kind of typed array. A write to them can change those of every other kind. */
+export const isViewCells = (field: string) => /^#(?:view|\w+Array) cells$/.test(field);
 export const isHidden = (field: string) => field.startsWith('#') && field.includes(' ');
 // A readonly record parameter. Each leaf field is a separate scalar parameter
 // named by its path, such as `p.x` or `p.min.y`.
@@ -843,6 +850,11 @@ export interface Fn {
    * method, and one for each override.
    */
   relies?: string[];
+  /**
+   * An `expanded` function that can call itself, also through others. A call relies on its contract, which the function
+   * in `relies` proves, and forgets each field that the body or its callees write.
+   */
+  recursive?: true;
   /** The result of such a call can be any object. `class` is its class if that has invariants. */
   someObject?: { class?: string };
   /** A proof that this method keeps the contract of one that it overrides. The report has only the method. */
@@ -872,8 +884,11 @@ export interface Fn {
   sort: Sort;
   requires: Expr[];
   decreases?: Expr;
-  /** A guarantee that another clause implies has its own `message`. */
-  ensures: { result: string; expr: Expr; refinement?: string; message?: string }[];
+  /**
+   * A guarantee that another clause implies has its own `message`. The names in `exit` are inputs that the body changes,
+   * and the clause reads what each return leaves. Callers do not get such a guarantee from the engine.
+   */
+  ensures: { result: string; expr: Expr; refinement?: string; message?: string; exit?: string[] }[];
   body: Stmt[];
 }
 /** Common result of a verification run. An empty diagnostics array means the check passed. */
