@@ -567,7 +567,7 @@ const declares = (s: ts.Statement, name: string) =>
 
 // The declaration a name denotes only if the module never binds it again.
 export function stable<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(node: T): T {
-  if (node.name && foreignWrites(node.getSourceFile()).bindings.has(node.name.text))
+  if (node.name && foreignWrites(node.getSourceFile()).moduleBindings.has(node.name.text))
     throw new Error(node.name.text + ' is assigned or declared again in this file, so its declaration may not run');
   return node;
 }
