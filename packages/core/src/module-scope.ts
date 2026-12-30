@@ -175,19 +175,22 @@ function keyNames(key: ts.Expression, checker: ts.TypeChecker, seen: readonly ts
     return yes && no && [...yes, ...no];
   }
   const symbol = ts.isIdentifier(key) ? checker.getSymbolAtLocation(key) : undefined;
-  const d = symbol?.valueDeclaration;
-  if (!d || !(ts.isVariableDeclaration(d) || ts.isParameter(d)) || !ts.isIdentifier(d.name) || seen.includes(d)) return;
+  // A `var` can have several declarations, each with a value.
+  const [d, ...others] = symbol?.declarations ?? [];
+  if (!symbol || !d || others.length || seen.includes(d)) return;
+  if (!(ts.isVariableDeclaration(d) || ts.isParameter(d)) || !ts.isIdentifier(d.name)) return;
   const { name, initializer } = d;
   const type = checker.getTypeOfSymbol(symbol);
   const members = type.isUnion() ? type.types : [type];
   if (!members.every((member) => member.isStringLiteral())) return;
   const known = (value: ts.Expression) => !!keyNames(value, checker, [...seen, d]);
-  const given = ts.isParameter(d) && !!(d.type ?? ts.getJSDocType(d)) && hasContract(d.parent, checker);
+  const given = ts.isParameter(d) ? !!(d.type ?? ts.getJSDocType(d)) && hasContract(d.parent, checker) : !!initializer;
   const writes = namesOf(d.getSourceFile())
     .get(name.text)!
     .filter((use) => use !== name && assigned(use) && bindingsOf(use).includes(name));
   if (
-    (initializer ? known(initializer) : given) &&
+    given &&
+    (!initializer || known(initializer)) &&
     writes.every(
       ({ parent }) =>
         ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && known(parent.right),
