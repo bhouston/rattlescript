@@ -27,8 +27,8 @@ export function ${name}(${params.map(([, key]) => key).join(', ')}) { ${body} }
 `;
 
 let id = 0;
-async function run(source: string, isolated = false) {
-  const file = join(dir, `page${++id}.js`);
+async function run(source: string, isolated = false, type = 'js') {
+  const file = join(dir, `page${++id}.${type}`);
   writeFileSync(file, source);
   const { verified, diagnostics } = await verify([file], { compilerOptions: dom, isolated });
   return { verified, messages: diagnostics.map((d) => d.message) };
@@ -319,5 +319,70 @@ describe('a call that passes a library object', () => {
     const { verified, messages } = await run(source);
     expect(verified).not.toContain('draw');
     expect(messages).toEqual([message]);
+  });
+});
+
+// The fields of a library object are inputs of their own, in any place between the others.
+describe('the arguments of a call that passes a library object', () => {
+  const [ctx, rect] = ['c: CanvasRenderingContext2D', 'r: DOMRectReadOnly'];
+  const one = `/** @ensures c.lineWidth === 1 && result === 1 */
+    function one(${ctx}): number { c.lineWidth = 1; return 1; }\n`;
+  const left = (body: string) => `/** @requires r.x > 0
+    * @ensures result === r.x */
+    function left(${rect}, unused: (() => void) | number): number ${body}\n`;
+  const both = `function both(k: number, ${rect}, { a }: { a: number }, s: DOMRectReadOnly, text: string,
+    xs: readonly number[], ...ys: number[]): number { return k * r.x + a - s.y + xs.length + ys.length; }\n`;
+  test.each([
+    [
+      'an arrow function that writes',
+      `${one}const via = (${ctx}): number => one(c);\n`,
+      `/** @requires c.lineWidth === 5\n * @ensures CLAIM */ export function f(${ctx}): number { const r = via(c); return r; }`,
+      ['result === 1', 'c.lineWidth === 5'],
+    ],
+    [
+      'a function inside one that writes',
+      one,
+      `/** @requires c.lineWidth === 5\n * @ensures CLAIM */
+      export function f(${ctx}): number { const width = () => c.lineWidth; const r = one(c); return width(); }`,
+      ['result === 1', 'result === 5'],
+    ],
+    [
+      'an arrow function with another input',
+      `const via = (${rect}, n: number): number => r.x + n;\n`,
+      `/** @requires r.x === 5\n * @ensures CLAIM */ export function f(${rect}): number { return via(r, 7); }`,
+      ['result === 12', 'result === 14'],
+    ],
+    [
+      'an argument that nothing reads',
+      left('{ return r.x; }'),
+      `/** @requires r.x === 5 && n === 7\n * @ensures CLAIM */
+      export function f(${rect}, n: number): number { return left(r, n + 0); }`,
+      ['result === 5', 'result === 7'],
+    ],
+    [
+      'inputs of every form',
+      both,
+      `/** @requires r.x === 5 && s.y === 2 && xs.length === 1\n * @ensures CLAIM */
+      export function f(${rect}, s: DOMRectReadOnly, xs: readonly number[]): number {
+        return both(3, r, { a: 4 }, s, 'b', xs, 8, 9); }`,
+      ['result === 20', 'result === 8'],
+    ],
+  ])('%s', async (_, called, caller, [right, wrong]) => {
+    const check = (claim: string) => run(called + caller.replace('CLAIM', claim), false, 'ts');
+    expect(await check(right!)).toMatchObject({ messages: [] });
+    const { verified, messages } = await check(wrong!);
+    expect(verified).not.toContain('f');
+    expect(messages).toEqual(['Postcondition failed']);
+  });
+  test.each([
+    ['a checked function', left('{ return r.x; }')],
+    ['a function with @trusted', left('{ return r.x; }').replace('/**', '/** @trusted\n *')],
+  ])('an argument that nothing reads hides no requirement of %s', async (_, called) => {
+    const caller = (x: number) => `/** @requires r.x === ${x} && n === 7 */
+      export function f(${rect}, n: number): number { const width = left(r, n + 0); return width; }`;
+    expect(await run(called + caller(5), false, 'ts')).toMatchObject({ messages: [] });
+    expect(await run(called + caller(-5), false, 'ts')).toMatchObject({
+      messages: ['Precondition failed calling left'],
+    });
   });
 });

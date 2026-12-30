@@ -2050,6 +2050,19 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
       fn.body.push(...checks);
     }
   if (methods?.initializers) fn.body.push(...methods.initializers(lowering));
+  /** What each body needs at its end, also one that is only an expression. */
+  const finish = () => {
+    methods?.finished?.(lowering);
+    // Leave out the strings and booleans that nothing mentions. Every string input brings its length
+    // limit into each query, which no linear certificate covers.
+    fn.params = fn.params.filter(
+      ({ name, sort }) =>
+        (sort !== 'string' && sort !== 'boolean') || fieldsRead.has(name) || !objects.has(name.split('.')[0]!),
+    );
+    forgetPage(lowering, signature);
+    // The report of what a proof trusts also lists the objects in fields.
+    for (const [path, library] of objects) signature.objects.set(path, library);
+  };
   const locals = new Map(params);
   if (!ts.isBlock(implementation)) {
     const value = implementation;
@@ -2058,6 +2071,10 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
         ? returnedNothing(lowering, value, locals, location(value))
         : unnamed(lowering, value, locals, () => returned(lowering, value, locals, location(value)))),
     );
+    lowering.checkReads();
+    checkNarrow(lowering);
+    if (!lowering.outer && !fn.trusted) unreadComments(lowering);
+    finish();
     return;
   }
   let inPrologue = true;
@@ -2280,21 +2297,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   if (returnsVoid || fn.generator) fn.body.push(complete(fn.loc));
   // The end of a function returns undefined.
   if (omits(lowering) && !fn.trusted) fn.body.push(returnsNothing(lowering, fn.loc));
-  methods?.finished?.(lowering);
-  // Leave out the strings and booleans that nothing mentions. Every string input brings its length
-  // limit into each query, which no linear certificate covers.
-  fn.params = fn.params.filter(
-    ({ name, sort }) =>
-      (sort !== 'string' && sort !== 'boolean') || fieldsRead.has(name) || !objects.has(name.split('.')[0]!),
-  );
-  // A call passes the fields of library objects by name, after its other arguments.
-  if (objects.size) {
-    const isField = ({ name }: Param) => objects.has(name.split('.')[0]!);
-    fn.params = [...fn.params.filter((p) => !isField(p)), ...fn.params.filter(isField)];
-  }
-  forgetPage(lowering, signature);
-  // The report of what a proof trusts also lists the objects in fields.
-  for (const [path, library] of objects) signature.objects.set(path, library);
+  finish();
 }
 
 /** The value of `@snapshot name = e` in the contract of a function whose calls do not run its body. */

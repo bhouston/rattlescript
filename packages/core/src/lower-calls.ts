@@ -581,30 +581,33 @@ function checkObjectCall(lowering: Lowering, node: ts.CallExpression, target: Si
   if (problem) fail(node, problem);
 }
 
-/** The fields of a library object that the called function reads, as those of the object that the caller passes. */
-function libraryArgument(lowering: Lowering, arg: ts.Expression, input: string, { fn }: Signature): Expr[] {
-  const { objects, fieldsRead, guards } = lowering;
-  const path = objectPath(lowering, arg);
-  if (!path) return fail(arg, `Expected a library object, such as a parameter, for ${input}`);
-  if (guards.get(path)?.length)
+/** The path of a library object that a call passes for `input`. */
+function libraryArgument(lowering: Lowering, node: ts.CallExpression, arg: ts.Expression | undefined, input: string) {
+  const path = arg && objectPath(lowering, arg);
+  if (!path) return fail(arg ?? node, `Expected a library object, such as a parameter, for ${input}`);
+  if (lowering.guards.get(path)?.length)
     fail(arg, `${path} can be null, so it cannot be passed. Use a parameter for the object`);
-  return fn.params.flatMap(({ name, sort }): Expr[] => {
-    if (!name.startsWith(input + '.')) return [];
-    const flag = name.endsWith(' !== null') ? ' !== null' : '';
-    const keys = name.slice(input.length + 1, flag ? -flag.length : undefined).split('.');
-    let owner = path;
-    for (const key of keys)
-      if (objects.get(owner)?.objects.has(key)) owner = nestedPath(lowering, owner, key, arg);
-      else owner += '.' + key;
-    const own = lowering.fn.params.find((p) => p.name === owner + flag);
-    if (own?.sort !== sort)
-      return fail(
-        arg,
-        `${declaredName(fn.name)} reads ${keys.join('.')}, which the contract of ${arg.getText()} does not have`,
-      );
-    fieldsRead.add(owner + flag);
-    return [{ kind: 'var', name: owner + flag, loc: location(arg) }];
-  });
+  return { arg, input, path };
+}
+
+/** The input `name` of the called function as that of the library object that the caller passes. */
+function libraryField(
+  lowering: Lowering,
+  { arg, input, path }: ReturnType<typeof libraryArgument>,
+  { name, sort }: Param,
+  callee: string,
+): Expr {
+  const flag = name.endsWith(' !== null') ? ' !== null' : '';
+  const keys = name.slice(input.length + 1, flag ? -flag.length : undefined).split('.');
+  let owner = path;
+  for (const key of keys)
+    if (lowering.objects.get(owner)?.objects.has(key)) owner = nestedPath(lowering, owner, key, arg);
+    else owner += '.' + key;
+  const own = lowering.fn.params.find((p) => p.name === owner + flag);
+  if (own?.sort !== sort)
+    return fail(arg, `${callee} reads ${keys.join('.')}, which the contract of ${arg.getText()} does not have`);
+  lowering.fieldsRead.add(owner + flag);
+  return { kind: 'var', name: owner + flag, loc: location(arg) };
 }
 
 /**
@@ -1189,10 +1192,21 @@ export function functionCall(
     const value = lowered.get(arg) ?? lowering.expression(arg, scope, mode);
     return [supplied(i, arg, value, sort)];
   });
-  const fields = [...target.objects.keys()].flatMap((input) =>
-    libraryArgument(lowering, node.arguments[offset + inputs.indexOf(input)]!, input, target),
-  );
-  const passed = [...args, ...unread, ...fields];
+  // The fields of a library object can stand anywhere between the other inputs, so each one is found by its name.
+  if (target.objects.size) {
+    const given = inputs.flatMap((input, i) =>
+      target.objects.has(input) ? [libraryArgument(lowering, node, node.arguments[i + offset], input)] : [],
+    );
+    const others = args.splice(0);
+    for (const param of target.fn.params) {
+      const object = given.find(({ input }) => param.name.startsWith(input + '.'));
+      const value = object ? libraryField(lowering, object, param, declaredName(target.fn.name)) : others.shift();
+      args.push(value ?? fail(node, 'Unsupported parameters'));
+    }
+    if (others.length) fail(node, 'Unsupported parameters');
+  }
+  // What no input takes comes last.
+  const passed = [...args, ...unread];
   const bindings = [...indices].map(([index, { name, value }]) => {
     lowering.updates.delete(index);
     const at = passed.reduce(
