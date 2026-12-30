@@ -216,6 +216,22 @@ export function halfDifference(a, b) {
     ['result >= 0', 'result > 0'],
   ],
   [
+    'a random whole number stays in its range',
+    `/**
+ * @param {number} random
+ * @param {number} min
+ * @param {number} max
+ * @returns {number}
+ * @requires random >= 0 && random <= 0.9999999998
+ * @requires Number.isInteger(min) && Number.isInteger(max) && min >= 0 && min <= max && max <= 59
+ * @ensures min <= result && result <= max
+ */
+export function pick(random, min, max) {
+  return Math.floor(random * (max - min + 1)) + min;
+}`,
+    ['random <= 0.9999999998', 'random <= 1'],
+  ],
+  [
     'a sum of rounded values is whole and finite',
     `/**
  * @param {number} a

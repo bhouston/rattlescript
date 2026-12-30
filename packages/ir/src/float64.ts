@@ -955,6 +955,14 @@ function integer(x: FP, power = 0): Bool {
   return x.isZero().or(x.isNormal().and(whole));
 }
 
+/** The x of `Number.isInteger(x)`, as `integer` writes this test. */
+export function integerInput(test: Bool): FP | undefined {
+  const isA = (t: Bool | FP, kind: Op) => t.ctx.isApp(t) && t.decl().kind() === kind;
+  if (!isA(test, Op.Z3_OP_OR) || !isA(test.arg(0) as Bool, Op.Z3_OP_FPA_IS_ZERO)) return;
+  const x = test.arg(0).arg(0) as FP;
+  return integer(x).eqIdentity(test) ? x : undefined;
+}
+
 export function classify(method: string, term: FloatTerm): Bool {
   const x = term.z;
   if (term.digits) {
