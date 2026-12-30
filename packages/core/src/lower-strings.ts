@@ -13,6 +13,7 @@ import {
   type Stmt,
   type StringMethod,
   capturePattern,
+  replacementPattern,
   countDelimiter,
   coversSet,
   exactMatch,
@@ -43,6 +44,7 @@ const stringMethods: Partial<Record<StringMethod, { args: Sort[]; required: numb
   startsWith: { args: ['string', 'number'], required: 1, result: 'boolean' },
   endsWith: { args: ['string', 'number'], required: 1, result: 'boolean' },
   slice: { args: ['number', 'number'], required: 1, result: 'string' },
+  substr: { args: ['number', 'number'], required: 1, result: 'string' },
   substring: { args: ['number', 'number'], required: 1, result: 'string' },
   replace: { args: ['string', 'string'], required: 2, result: 'string' },
   replaceAll: { args: ['string', 'string'], required: 2, result: 'string' },
@@ -84,14 +86,20 @@ type Pattern = { text: string; regex?: string; match?: Match };
 const withoutGlobal = ({ text: literal }: ts.RegularExpressionLiteral) => literal.replace(/g(?=[a-z]*$)/, '');
 
 /** The pattern of a split or a replacement. One that matches a single text is that text. */
-function patternOf(lowering: Lowering, node: ts.Expression | undefined, global: boolean): Pattern | undefined {
+function patternOf(
+  lowering: Lowering,
+  node: ts.Expression | undefined,
+  global: boolean,
+  ignoreCaptures = false,
+): Pattern | undefined {
   const literal = node && regexOf(node, lowering.checker, lowering.constants);
   if (!node || !literal) {
     const value = written(lowering, node);
     return value === undefined ? undefined : { text: value };
   }
-  const regex = global ? withoutGlobal(literal) : literal.text;
+  const original = global ? withoutGlobal(literal) : literal.text;
   try {
+    const regex = ignoreCaptures ? replacementPattern(original) : original;
     const match = parseMatch(regex);
     const value = fixedText(match);
     return value === undefined ? { text: regex, regex, match } : { text: value };
@@ -721,7 +729,9 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
       const args = [lowering.expected(access.expression, scope, mode, 'string'), ...around];
       return { sort: 'string', expr: { loc, kind: 'string', method: 'replaceCapture', args, regex } };
     }
-    const pattern = literal && patternOf(lowering, first, global);
+    const pattern =
+      literal &&
+      patternOf(lowering, first, global, ts.isStringLiteralLike(replacement) && !replacement.text.includes('$'));
     if (literal && name === 'replaceAll' && !global) fail(first, 'replaceAll throws a TypeError without the g flag');
     const around = ts.isFunctionLike(replacement) && aroundMatch(lowering, replacement, scope, mode);
     if (pattern || around) {
