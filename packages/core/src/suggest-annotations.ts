@@ -6,6 +6,7 @@ import { byPlace, type Diagnostic, type Location } from '@verifyscript/ir';
 import { analyze } from './pipeline.js';
 import { inspectProperties, type PropertySuggester, type PropertySuggestion } from './properties.js';
 import type { Options } from './verify.js';
+import { commentType } from './syntax.js';
 
 /** Checked clauses to insert together at the given source position. */
 export interface AnnotationSuggestion extends Location {
@@ -71,7 +72,7 @@ const comparison: PropertySuggester = ({ node, owner, params }) => {
     ![left, right].includes(no)
   )
     return [];
-  const types = [left, right].map((p) => (p.type ?? ts.getJSDocType(p))?.kind);
+  const types = [left, right].map((p) => (p.type ?? commentType(p))?.kind);
   if (types[0] !== types[1] || (types[0] !== ts.SyntaxKind.BigIntKeyword && types[0] !== ts.SyntaxKind.NumberKeyword))
     return [];
   const lower = op.startsWith('<') === (yes === right);

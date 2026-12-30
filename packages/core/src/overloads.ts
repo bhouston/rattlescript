@@ -20,6 +20,7 @@ import { functionBinding, resolveSymbol, type CheckedFunction } from './module-s
 import { numeric, type Typed } from './scalar.js';
 import { constantType, parameterType, resultType, returnType, type Given } from './signature-types.js';
 import { fail } from './unsupported.js';
+import { commentReturnType, commentType } from './syntax.js';
 
 /** The overload signatures of a function, also those of `@overload` tags. */
 function overloads(node: CheckedFunction, checker: ts.TypeChecker) {
@@ -67,8 +68,8 @@ function reachableNames(node: ts.Node | undefined, checker: ts.TypeChecker, exce
       found.set(name, child);
       return;
     }
-    if (ts.isParameter(child) || ts.isVariableDeclaration(child)) visit(ts.getJSDocType(child));
-    if (ts.isFunctionLike(child)) visit(ts.getJSDocReturnType(child));
+    if (ts.isParameter(child) || ts.isVariableDeclaration(child)) visit(commentType(child));
+    if (ts.isFunctionLike(child)) visit(commentReturnType(child));
     named(child, checker).forEach(visit);
     ts.forEachChild(child, visit);
   };
@@ -132,7 +133,7 @@ function checkGiven(node: CheckedFunction, given: Given, signature: ts.Signature
     if (written && written === own) continue;
     const checked = reachableNames(own, checker);
     // A type that the code does not write out can come from any part of the type of the constant.
-    const result = part === signature ? (signature.type ?? ts.getJSDocReturnType(signature)) : part;
+    const result = part === signature ? (signature.type ?? commentReturnType(signature)) : part;
     const sources = written
       ? [reachableNames(written, checker)]
       : [reachableNames(result, checker), reachableNames(given.type, checker, signature)];

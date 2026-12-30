@@ -118,3 +118,49 @@ export function check(text: string, note: string): boolean {
   expect(wrong.verified).not.toContain('check');
   expect(wrong.diagnostics).toHaveLength(1);
 }, 120_000);
+
+const checksum = (requires = '/^[0-9]{4}$/.test(str)', weight = '4 - i') => `/**
+ * @requires ${requires}
+ * @ensures result === (4 * (str.charCodeAt(0) - 48) + 3 * (str.charCodeAt(1) - 48) + 2 * (str.charCodeAt(2) - 48) + (str.charCodeAt(3) - 48)) % 11
+ */
+export function checksum(str: string): number {
+  let sum = 0;
+  /**
+   * @invariant 0 <= i && i <= 4 && 0 <= sum && sum <= 36 * i
+   * @invariant sum === (i > 0 ? 4 * (str.charCodeAt(0) - 48) : 0) + (i > 1 ? 3 * (str.charCodeAt(1) - 48) : 0) + (i > 2 ? 2 * (str.charCodeAt(2) - 48) : 0) + (i > 3 ? str.charCodeAt(3) - 48 : 0)
+   */
+  for (let i = 0; i < 4; i++) sum += (${weight}) * (str.charCodeAt(i) - 48);
+  return sum % 11;
+}`;
+const scaled = (requires: string, most: number) => `/** @numeric int
+ * @requires ${requires} && 0 <= i && i < str.length && i <= 9
+ * @ensures result <= ${most} * i */
+export function scaled(str: string, other: string, i: number): number { return i * str.charCodeAt(i); }`;
+
+test('a weighted sum of the digits of a text', async () => {
+  const file = join(directory, 'checksum.ts');
+  const run = async (source: string) => {
+    writeFileSync(file, source);
+    return (await verify([file])).verified;
+  };
+  expect(await run(checksum())).toEqual(['checksum']);
+  // Another weight, and a text with other characters than digits.
+  expect(await run(checksum(undefined, '3 - i'))).toEqual([]);
+  expect(await run(checksum('/^[0-9A-F]{4}$/.test(str)'))).toEqual([]);
+});
+
+// The largest code unit holds only for a text that passes a test of all of it.
+test.each([
+  ['/^[0-9A-F]+$/.test(str)', 70, 69],
+  ['/^[a-f]+$/i.test(str)', 102, 101],
+  ['/^[0-9]+$/.test(str)', 57, 56],
+  ['!/^[0-9]+$/.test(str)', 65535, 57],
+  ['/[0-9]$/.test(str)', 65535, 57],
+  ['/^[0-9]+$/.test(other)', 65535, 57],
+])('the code units of a text with %s', async (requires, most, fewer) => {
+  const file = join(directory, 'units.ts');
+  writeFileSync(file, scaled(requires, most));
+  expect((await verify([file])).verified).toEqual(['scaled']);
+  writeFileSync(file, scaled(requires, fewer));
+  expect((await verify([file])).verified).toEqual([]);
+});

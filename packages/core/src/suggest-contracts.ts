@@ -7,6 +7,7 @@ import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
 import { analyze } from './pipeline.js';
 import type { Options } from './verify.js';
 import { isVoidZero } from './scopes.js';
+import { commentType } from './syntax.js';
 
 /** One finding of {@link suggestContracts} about a function that has no contract. */
 export interface ContractSuggestion extends Diagnostic {
@@ -154,7 +155,7 @@ function big(e: ts.Expression, fn: ts.FunctionLikeDeclaration): boolean {
   if (ts.isBigIntLiteral(e)) return true;
   if (ts.isIdentifier(e))
     return fn.parameters.some(
-      (p) => p.name.getText() === e.text && (p.type ?? ts.getJSDocType(p))?.kind === ts.SyntaxKind.BigIntKeyword,
+      (p) => p.name.getText() === e.text && (p.type ?? commentType(p))?.kind === ts.SyntaxKind.BigIntKeyword,
     );
   return ts.forEachChild(e, (child) => ts.isExpression(child) && big(child, fn)) ?? false;
 }
