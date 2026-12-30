@@ -91,6 +91,8 @@ function dictionary(param: ts.ParameterDeclaration, checker: ts.TypeChecker): So
       return 'boolean';
     case ts.SyntaxKind.BigIntKeyword:
       return 'bigint';
+    default:
+      return;
   }
 }
 

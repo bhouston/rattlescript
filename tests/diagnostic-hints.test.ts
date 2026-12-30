@@ -151,7 +151,7 @@ test('reviews a reduce whose alternatives differ only in the abstract accumulato
 
 test('points at an object result in JSDoc and says TypeScript supports it', async () => {
   const message =
-    'JSDoc functions cannot return a new object yet. TypeScript functions can: in a .ts file, declare the return type with readonly fields';
+    'Declare the new object with required readonly scalar fields in the return type, as in { readonly x: number }';
   const inline = fixture(
     fn('number', '{ start: number, end: number }', 'result.start <= result.end', 'return { start: 1, end: 2 };'),
   );
