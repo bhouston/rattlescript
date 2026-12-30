@@ -112,7 +112,19 @@ async function hash(text: string) {
 }
 
 /** Verify one exported bigint function and generate a standalone proof script for Lean to check. */
-export async function generateLeanProof(file: string, witness?: readonly bigint[]) {
+export async function generateLeanProof(
+  file: string,
+  witness?: readonly bigint[],
+): Promise<{
+  /** Name of the exported JavaScript or TypeScript function. */
+  name: string;
+  /** Standalone Lean source containing the definition, entry witness and theorem. */
+  lean: string;
+  /** Hexadecimal SHA-256 digest of the input source, including its contract. */
+  sourceHash: string;
+  /** Hexadecimal SHA-256 digest of the Lean theorem statement before its proof. */
+  contractHash: string;
+}> {
   const source = readFileSync(file, 'utf8');
   const { statements } = ts.createSourceFile(file, source, ts.ScriptTarget.ES2022, true);
   const [decl] = statements;

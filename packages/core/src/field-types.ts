@@ -143,7 +143,9 @@ export function placeType(node: ts.Node): ts.TypeNode | undefined {
   const { parent } = node;
   // The comment before these is attached to the parent.
   const inner = ts.isExpressionStatement(parent) || (modifies(parent) && parent.left === node);
-  const type = inner ? ts.getJSDocType(node) : declaredType(node);
+  // Also in TypeScript, which ignores such a comment: this type is only compared with the declared one, to find a conflict.
+  const stated = inner || ts.isExpressionStatement(node) ? ts.getJSDocType(node) : undefined;
+  const type = stated ?? (inner ? undefined : declaredType(node));
   if (type) return type;
   if (inner || modifies(parent) || ts.isParenthesizedExpression(parent)) return placeType(parent);
 }

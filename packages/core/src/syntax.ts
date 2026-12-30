@@ -52,6 +52,8 @@ export interface Parsed {
   imported?: ReadonlySet<string>;
   /** Functions that the contracts of files read outside the program call by name. */
   dependencyCalls?: string[];
+  /** Whether the source writes to a method that the text of an array calls, in code that the rewritten text leaves out. */
+  replacesText?: boolean;
   /** Methods lowered from the source itself, which the rewritten text leaves out. */
   methods?: LoweredMethod[];
   /** Declarations that could not be checked, and those that call them. They reject nothing else. */
@@ -403,3 +405,11 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   const { line, character } = generated.getLineAndCharacterOfPosition(limit.getStart());
   return parsed.original({ file, line: line + 1, column: character + 1, message: confusedLimit(limit.text) });
 }
+
+/** The type in the comment of a declaration. TypeScript reads one only in JavaScript, so it can be wrong elsewhere. */
+export const commentType = (node: ts.Node) =>
+  node.flags & ts.NodeFlags.JavaScriptFile ? ts.getJSDocType(node) : undefined;
+
+/** The same for the result of a function. */
+export const commentReturnType = (node: ts.Node) =>
+  node.flags & ts.NodeFlags.JavaScriptFile ? ts.getJSDocReturnType(node) : undefined;

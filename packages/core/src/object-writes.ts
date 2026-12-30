@@ -36,7 +36,7 @@ import {
   scalarSort,
   type Policy,
 } from './declared-sorts.js';
-import { arrayFields, declareArray, readArray, writeArray } from './object-array-writes.js';
+import { arrayChange, arrayFields, declareArray, moveElements, readArray, writeArray } from './object-array-writes.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { parameterType } from './signature-types.js';
@@ -58,7 +58,7 @@ import { trustedBody } from './contract-expression.js';
 import { isScalar } from './local-functions.js';
 import { isEntryCall, scalarSnapshot } from './entry-value.js';
 import { handedOver } from './read-keys.js';
-import { isLemma, proofOnly } from './syntax.js';
+import { isLemma, proofOnly, commentReturnType, commentType } from './syntax.js';
 import { fail, location, Unsupported } from './unsupported.js';
 
 type Callable = (ts.FunctionDeclaration | ts.ArrowFunction) & { body: ts.Block };
@@ -242,10 +242,8 @@ function indexedStore(fn: Callable, node: ts.Node, checker: ts.TypeChecker, proj
     target &&
     ts.isElementAccessExpression(target)
       ? target.expression
-      : ts.isCallExpression(node) &&
-          ts.isPropertyAccessExpression(node.expression) &&
-          node.expression.name.text === 'push'
-        ? node.expression.expression
+      : arrayChange(node)
+        ? ((node as ts.CallExpression).expression as ts.PropertyAccessExpression).expression
         : undefined;
   if (!receiver || !ts.isIdentifier(receiver)) return false;
   const param = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
@@ -297,7 +295,7 @@ export function objectChangers(
         if (
           ts.isCallExpression(node) &&
           ts.isPropertyAccessExpression(node.expression) &&
-          node.expression.name.text === 'push' &&
+          arrayChange(node) &&
           scalarArray(node.expression.expression, checker) &&
           fromParameter(node.expression.expression, fn, checker)
         )
@@ -480,7 +478,7 @@ export class ObjectWrites {
         continue;
       }
       if (isObject(type, checker)) {
-        const annotation = param.type ?? ts.getJSDocType(param);
+        const annotation = param.type ?? commentType(param);
         if (schemaPart(annotation, checker, policy))
           fail(
             param,
@@ -551,11 +549,17 @@ export class ObjectWrites {
     const declared = checker.getReturnTypeOfSignature(signature);
     const result = async ? (fulfilled(declared, checker) ?? fail(node, 'Write the result as Promise<T>')) : declared;
     const returnsVoid = (result.flags & ts.TypeFlags.Void) !== 0;
-    const annotation = async ? resultAnnotation(node, checker) : (node.type ?? ts.getJSDocReturnType(node));
+    const annotation = async ? resultAnnotation(node, checker) : (node.type ?? commentReturnType(node));
     let sort: Sort = 'boolean';
     const output = !async && sharedArrays && arraySort(annotation, checker, policy, 'parameter');
+    // No object here holds an array, so none of them can refer to the result.
+    const newArray = !async && !sharedArrays && arraySort(annotation, checker, policy, 'parameter');
+    if (newArray && expanded)
+      fail(node, 'It changes an object and returns an array, so another function cannot call it');
+    const arrayResult = newArray || undefined;
     let reference: Reference | undefined;
-    if (output) {
+    if (arrayResult) sort = 'number';
+    else if (output) {
       const dense = elementSort(output);
       const element = arrayType(annotation, checker)!.element;
       if (
@@ -575,7 +579,7 @@ export class ObjectWrites {
       if (!scalars.has(sortParts(sort).base!))
         fail(
           annotation ?? node,
-          'A function that takes an object which can change returns a number, bigint, boolean, string or nothing',
+          'A function that takes an object which can change returns a number, bigint, boolean, string or nothing, or an array of those if it is synchronous and takes no array that can change',
         );
     }
     const fn: Fn = {
@@ -584,6 +588,8 @@ export class ObjectWrites {
       ...(Object.keys(promises).length && { functions: promises }),
       ...(expanded && { expanded }),
       ...(returnsVoid && { void: true }),
+      ...(arrayResult && { arrayResult }),
+      ...(arrayResult && !arrayType(annotation, checker)?.readonly && { newArray: true as const }),
       lemma: false,
       spec: false,
       loc: location(node),
@@ -1115,13 +1121,16 @@ export class ObjectWrites {
         if (
           ts.isCallExpression(effect) &&
           ts.isPropertyAccessExpression(effect.expression) &&
-          effect.expression.name.text === 'push' &&
+          arrayChange(effect) &&
           refers(lowering, effect.expression.expression, scope) &&
           checker.isArrayType(checker.getTypeAtLocation(effect.expression.expression))
         ) {
           const { value } = object(lowering, effect.expression.expression, scope, {});
           const dense = (value.object as Reference).dense;
-          if (!dense || effect.questionDotToken || effect.expression.questionDotToken || effect.arguments.length !== 1)
+          const optional = effect.questionDotToken ?? effect.expression.questionDotToken;
+          if (dense && !optional && arrayChange(effect) !== 'push')
+            return moveElements(lowering, scope, value.expr, dense, effect);
+          if (!dense || optional || effect.arguments.length !== 1)
             fail(effect, 'Append one element at a time, as in xs.push(value)');
           return writeArray(lowering, scope, value.expr, dense, effect.arguments[0]!);
         }

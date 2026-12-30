@@ -43,7 +43,7 @@ About half a second to a second for a small file with simple arithmetic. In a [l
 
 ## Does my code leave my machine?
 
-No. Verification runs locally. `vsc check` does not execute your code or contact a server. If VerifyScript itself crashes, it sends a report only if you [turned crash reports on](cli-guide.md#crash-reports).
+No. Verification runs locally. `vsc check` reads the source under verification without running it. A [CLI config](config.md) and its imports run with your permissions and can access the network. Use `--no-config` to skip them. If VerifyScript itself crashes, it sends a report only if you [turned crash reports on](cli-guide.md#crash-reports).
 
 ## Is it useful with AI-written code?
 

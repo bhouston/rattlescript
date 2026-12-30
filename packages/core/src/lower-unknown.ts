@@ -10,6 +10,7 @@ import { assignments } from './patches.js';
 import { opaque, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
+import { commentType } from './syntax.js';
 
 const inner = (node: ts.Expression): ts.Expression =>
   ts.isParenthesizedExpression(node) ? inner(node.expression) : node;
@@ -77,24 +78,37 @@ function equalSort(lowering: Lowering, node: ts.Expression) {
   }
 }
 
-/** `x.length` where x can be any value. */
-export function unknownLength(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
-  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'length' || node.questionDotToken) return;
+/** `x.length` where x can be any value, and `x[i]` after `Array.isArray(x)`. */
+export function unknownRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  const length = ts.isPropertyAccessExpression(node) && node.name.text === 'length';
+  const element = ts.isElementAccessExpression(node) && node;
+  if (!(length || element) || node.questionDotToken) return;
   let object = inner(node.expression);
   while (ts.isAsExpression(object)) object = inner(object.expression);
   if (!ts.isIdentifier(object) || scope.get(lowering.nameOf(object)) !== 'unknown') return;
   if (lowering.unionArray(object)) return;
   const { expr: operand, sort } = lowering.expression(node.expression, scope, mode);
   if (sort !== 'unknown') return;
+  const array = lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(node.expression));
+  if (element) {
+    if (!array) return;
+    // A method can change an array that another value holds too.
+    if (lowering.methods) fail(node, 'An element of a value of any type can be read only in a top-level function');
+    const index = lowering.expected(element.argumentExpression, scope, mode, 'number');
+    return known(lowering, node, { sort, expr: { kind: 'elementOf', operand, index, loc: location(node) } });
+  }
   if (!plain(lowering.checker.getTypeAtLocation(node), true))
     fail(node, 'The checker cannot prove that the length has this type. Declare it as number');
-  return known(lowering, node, { sort, expr: { kind: 'lengthOf', operand, loc: location(node) } });
+  return known(lowering, node, {
+    sort,
+    expr: { kind: 'lengthOf', operand, ...(array && { array }), loc: location(node) },
+  });
 }
 
 /** The declaration `const type = typeof x` of a name, and the variable that keeps the value which `x` has there. */
 export function storedTypeof(node: ts.Expression, checker: ts.TypeChecker) {
   const d = ts.isIdentifier(node) ? localDeclaration(node, checker) : undefined;
-  if (!d || !ts.isVariableDeclaration(d) || !d.initializer || d.type || ts.getJSDocType(d)) return;
+  if (!d || !ts.isVariableDeclaration(d) || !d.initializer || d.type || commentType(d)) return;
   const value = inner(d.initializer);
   return ts.isTypeOfExpression(value) ? { operand: value.expression, name: '#typeof:' + d.pos } : undefined;
 }
@@ -160,13 +174,13 @@ function tested(lowering: Lowering, op: string, value: ts.Expression, scope: Sco
 }
 
 /** The value of `switch (typeof x)`, or of a local that keeps a typeof, and the test of a case. */
-export function typeofSwitch(lowering: Lowering, node: ts.Expression, scope: Scope) {
+export function typeofSwitch(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode = executable) {
   const at = inner(node);
   const stored = storedTypeof(at, lowering.checker);
   if (!ts.isTypeOfExpression(at) && !(stored && scope.has(stored.name))) return;
   return {
     expr: ts.isTypeOfExpression(at)
-      ? tested(lowering, 'typeof', at.expression, scope, executable)
+      ? tested(lowering, 'typeof', at.expression, scope, mode)
       : ({ kind: 'var', name: stored!.name, loc: location(at) } as Expr),
     is(operand: Expr, label: ts.Expression): Expr {
       const answer = inner(label);
