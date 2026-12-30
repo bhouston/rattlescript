@@ -104,7 +104,7 @@ function wordParts(x: FloatTerm): WordParts | undefined {
  */
 export function arithmeticWord(op: string, a: FloatTerm, b: FloatTerm, z: FP): FloatTerm['word'] {
   if (op !== '+' && op !== '-' && op !== '*') return;
-  if (![a, b].some((x) => x.word || x.integer?.word?.native)) return;
+  if (![a, b].some((x) => x.word ?? x.integer?.word?.native)) return;
   let made: { parts: WordParts | undefined } | undefined;
   const make = (): WordParts | undefined => {
     const [x, y] = [wordParts(a), wordParts(b)];
