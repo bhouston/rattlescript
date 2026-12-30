@@ -3238,6 +3238,18 @@ class Execution {
               fp.promote(source.z, source.negativeZero));
         if (e.target === 'number') {
           if (source.sort === 'float64' && source.integer) return source.integer;
+          if (source.sort === 'float64' && source.quotient) {
+            const { dividend, divisor } = source.quotient;
+            // By integerQuotient, a non-integral ratio of safe integers cannot round to an integer.
+            this.queries.push({
+              loc,
+              kind: e.message ? 'needed-integer' : undefined,
+              message: e.message ?? 'Conversion to int requires a safe integer',
+              hint: e.hint,
+              formula: path.and(divisor.z.eq(0).or(dividend.z.mod(divisor.z).neq(0))),
+            });
+            return integerQuotient(this.ctx, 'trunc', dividend, divisor);
+          }
           const whole = source.sort === 'float64' && this.whole(source);
           if (whole) {
             const { valid, z, minusZero: negativeZero } = whole;
@@ -3401,6 +3413,21 @@ class Execution {
       }
       case 'unary': {
         if (e.op === '!!') return bool(this.truth(this.anyExpr(e.operand, env, path), loc, env, path));
+        if (e.op === '~' && e.operand.kind === 'unary' && e.operand.op === '~') {
+          const input = evaluate(e.operand.operand);
+          if (input.sort === 'float64' && input.quotient) {
+            const { dividend, divisor } = input.quotient;
+            const truncated = integerQuotient(this.ctx, 'trunc', dividend, divisor).z;
+            // ToInt32 maps NaN and infinities to zero, and wraps finite integers modulo 2^32.
+            const signed = truncated
+              .add(2 ** 31)
+              .mod(2 ** 32)
+              .sub(2 ** 31);
+            return { sort: 'number', z: this.ctx.If(divisor.z.eq(0), this.ctx.Int.val(0), signed) };
+          }
+          if (input.sort !== 'number' && input.sort !== 'float64') throw new Unsupported(loc, 'Expected a number');
+          return complement(toWord(complement(toWord(input))));
+        }
         const v = evaluate(e.operand);
         if (e.op === '!') {
           const { yes, no, exact } = apart(v);

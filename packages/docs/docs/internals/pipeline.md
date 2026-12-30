@@ -227,6 +227,8 @@ A test of a calculated float64 for zero is first tried on its operands (`zeroTes
 
 A comparison in the body of a loop can use the same integer approximation of a floating limit as the loop condition. The engine tries this form early for a counter that can trigger a return inside the loop.
 
+A quotient of safe integers with a nonzero divisor rounds to an integer exactly when the remainder is zero. Otherwise the distance to any integer is at least the reciprocal of the divisor’s magnitude, greater than the binary64 rounding error. The engine uses this test when converting the quotient to an integer and keeps the sign of zero. For `~~` it truncates the quotient toward zero and wraps to a signed 32-bit integer. A zero divisor gives a nonfinite quotient, which `~~` maps to zero.
+
 The test of an integer remainder by a positive literal against zero does not go through the sign of the remainder. Z3 then sees that a multiple of 400 is a multiple of 4 without the bits of a converted float64.
 
 A goal of a function with a costly operation, such as a square root, is first tried with each predicate as an independent Boolean (`booleanContradiction` in [float64.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/float64.ts)). This does not expand the operations, so it can only establish a proof. It keeps comparisons of integers with literals and, in a goal with a quotient of two integers, whether integers are equal. Such a quotient is 0 there if the dividend is, 1 if the two are equal and not 0, and unknown otherwise. If this attempt fails, the engine looks for a counterexample with each integer argument set to 1, where such a quotient needs no rounding.
