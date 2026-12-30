@@ -212,13 +212,12 @@ export function plainInstances(cls: ts.Declaration | undefined, checker: ts.Type
   if (!cls || !ts.isClassDeclaration(cls) || ambient(cls) || cls.heritageClauses || cls.typeParameters) return false;
   if (classProblem(cls, checker) || hasContractTag(cls) || subclasses(cls, checker)?.length !== 0) return false;
   const hidden = ts.ModifierFlags.Private | ts.ModifierFlags.Protected | ts.ModifierFlags.Accessor;
-  const open = checker.getPropertiesOfType(checker.getTypeAtLocation(cls)).every(
-    ({ valueDeclaration: d }) =>
-      !!d &&
-      !ts.isFunctionLike(d) &&
-      !decorated(d) &&
-      !(ts.getCombinedModifierFlags(d) & hidden),
-  );
+  const open = checker
+    .getPropertiesOfType(checker.getTypeAtLocation(cls))
+    .every(
+      ({ valueDeclaration: d }) =>
+        !!d && !ts.isFunctionLike(d) && !decorated(d) && !(ts.getCombinedModifierFlags(d) & hidden),
+    );
   return open && !cls.members.some((m) => !!m.name && ts.isPrivateIdentifier(m.name));
 }
 

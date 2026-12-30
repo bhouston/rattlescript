@@ -69,4 +69,4 @@ export function cleanNode(node: GridNode): void {
 }
 ```
 
-Such a class has public fields and maybe a constructor. It has no method, accessor, private field, type parameter or `@invariant`, extends no class, and no other class of the program extends it. An instance of any other class is changed only by its methods, because a write from outside could break what they rely on.
+Such a class has public fields and maybe a constructor. It has no method, accessor, private field, type parameter or `@invariant`, extends no class, and no other class of the program extends it. An instance of any other class is changed only by its methods, because a write from outside could break what they rely on. A function cannot change a field with a narrower numeric type, such as `uint8`, in an instance of any class.
