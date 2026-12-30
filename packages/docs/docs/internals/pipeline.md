@@ -301,6 +301,8 @@ For what this means to a user, see [what you still have to trust](../verificatio
 
 For a lemma used only in comments, the isolated projection keeps a named import from a relative JavaScript file if `MethodSources.lemmaExports` finds its declaration. The import connects the projected files for checking. The imported proof must succeed, and each use must meet the lemma's preconditions.
 
+For a direct throw of an imported error, `Methods.importedError` checks the original module for a stable, empty subclass of the global `Error`. The projection keeps that class under its imported name. The ordinary throw checker still checks the message and constructor.
+
 For an isolated function with a string parameter, the default numeric policy uses integer lengths and positions alongside floating-point numbers. An explicit numeric mode still takes precedence. A required record field read with `?.` follows the same path as a direct read. Nullable records keep their conditional access. Inline readonly scalar results declared with JSDoc use the same fresh object checks as other scalar records.
 
 When projecting TypeScript classes, `classesAsJavaScript` substitutes a numeric default helper's single closed return expression. It checks the original binding and excludes reassigned, trusted, asynchronous and effectful helpers. Calls that omit the argument evaluate this expression, and the method's contract sees the resulting parameter value.
