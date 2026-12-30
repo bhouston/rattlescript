@@ -1261,8 +1261,13 @@ function lowerWith(
     const placeholder = ts.isMethodDeclaration(method) && !code ? notification(method, new Set(), 'this') : undefined;
     const { declaration, checker, file } = code ?? withContract(sources, method);
     const waits = isAsync(method) && !runsAtOnce(declaration, checker);
-    const trusted = ts.isMethodDeclaration(method) && !!trustedBody(method);
-    if (trusted) {
+    const trusted = !!trustedBody(method);
+    if (trusted && ts.isFunctionDeclaration(method)) {
+      // No call can use its contract, because the arguments of such a call are scalars.
+      if (isAsync(method) || method.parameters.some((p) => p.initializer ?? p.dotDotDotToken))
+        fail(method, 'Expected a synchronous @trusted function without default values or a rest parameter');
+      if (!ts.getJSDocReturnType(method)) fail(method, 'A @trusted function needs a declared result type');
+    } else if (trusted) {
       if (
         !isMethod ||
         isAsync(method) ||
@@ -1657,6 +1662,7 @@ function lowerWith(
     };
     if (
       trusted &&
+      isMethod &&
       (hasArrays ||
         fields ||
         elements ||

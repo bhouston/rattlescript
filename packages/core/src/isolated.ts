@@ -19,6 +19,7 @@ import { viewClause } from './lower-views.js';
 import {
   classInvariants,
   Methods,
+  namedType,
   reserved,
   reservedNames,
   stable,
@@ -350,8 +351,11 @@ export const importsHelper = (node: ts.Node): node is ts.ImportDeclaration =>
 const localImport = (node: ts.ImportDeclaration | ts.JSDocImportTag) =>
   ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text.startsWith('.');
 
-/** Functions that need the same object state and imported bodies as methods, including their callers. */
-function objectFunctions(source: ts.SourceFile) {
+/**
+ * Functions that need the same object state and imported bodies as methods, including their callers. A function with
+ * `@trusted` is one of them only for a real class, which its projection would not have.
+ */
+function objectFunctions(source: ts.SourceFile, known: Methods) {
   const selected = new Set<ts.FunctionDeclaration>();
   /** Those with an object of a class, for which there is no other path. */
   const stateful = new Set<ts.FunctionDeclaration>();
@@ -370,14 +374,25 @@ function objectFunctions(source: ts.SourceFile) {
       for (const tag of doc.tags ?? []) if (ts.isJSDocImportTag(tag)) remember(tag);
   }
   if (!classes.size) return { selected, stateful };
+  function isClass(node: ts.TypeReferenceNode) {
+    const type = namedType(node);
+    try {
+      return !!type && !!known.classDeclaration(type);
+    } catch {
+      return false;
+    }
+  }
   for (const fn of source.statements.filter(ts.isFunctionDeclaration)) {
-    if (!fn.body || !fn.name || trustedBody(fn)) continue;
+    if (!fn.body || !fn.name) continue;
+    const trusted = trustedBody(fn);
     function signature(node: ts.Node) {
-      if (ts.isTypeReferenceNode(node) && classes.has(node.typeName.getText())) stateful.add(fn);
+      if (ts.isTypeReferenceNode(node) && classes.has(node.typeName.getText()) && (!trusted || isClass(node)))
+        stateful.add(fn);
       ts.forEachChild(node, signature);
     }
     for (const type of [...fn.parameters.map((p) => ts.getJSDocType(p)), ts.getJSDocReturnType(fn)])
       if (type) signature(type);
+    if (trusted) continue;
     function visit(node: ts.Node) {
       if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && ts.isIdentifier(node.expression)) {
         const target = bindingOf(node.expression)?.parent;
@@ -682,16 +697,19 @@ function project(
       ? { ...location(e.node), message: e.message }
       : error(node.getStart(), (e as Error).message);
   }
+  /** Refuse a trusted function that changes an object of its caller. Its body gets no other check. */
+  function keepsArguments(statement: ts.Statement) {
+    const { source: read, checker } = methodSources.read(source);
+    const copy = read.statements[source.statements.indexOf(statement)]!;
+    const own = ts.isFunctionDeclaration(copy) ? copy : boundArrow(copy)!.fn;
+    refuseChanges(own, checker, `Cannot trust ${calleeName(ts.isFunctionDeclaration(own) ? own : own.parent)}: `);
+  }
   /** The text of a trusted function without the code in its body, which can use anything. */
   function trustedPieces(statement: ts.Statement, fn: CheckedFunction, body: ts.ConciseBody): Piece[] {
     if (ts.isFunctionDeclaration(statement)) stable(statement);
     const lost = lostSignature(fn);
     if (lost) fail(fn, lost);
-    // The projection has no body, so look for changes here.
-    const { source: read, checker } = methodSources.read(source);
-    const copy = read.statements[source.statements.indexOf(statement)]!;
-    const own = ts.isFunctionDeclaration(copy) ? copy : boundArrow(copy)!.fn;
-    refuseChanges(own, checker, `Cannot trust ${calleeName(ts.isFunctionDeclaration(own) ? own : own.parent)}: `);
+    keepsArguments(statement);
     const origin = statement.getFullStart();
     const text = source.text.slice(origin, body.getStart());
     const rest = '{ throw 0; }' + source.text.slice(body.end, statement.end) + '\n';
@@ -719,7 +737,7 @@ function project(
     if (!helper.name || !/^\w+$/.test(helper.name.text) || !methodSources.canImport(fileName, source.fileName)) return;
     // The function checker reads the types of a parameter from its declaration only.
     if (!helper.parameters.every((p) => p.initializer ?? p.dotDotDotToken ?? ts.getJSDocType(p))) return;
-    if (!trustedBody(helper) && objectFunctions(helper.getSourceFile()).stateful.has(helper)) return;
+    if (objectFunctions(helper.getSourceFile(), direct).stateful.has(helper)) return;
     const path = relative(dirname(source.fileName), fileName).replaceAll('\\', '/');
     const specifier = JSON.stringify(path.startsWith('../') ? path : './' + path);
     return { helper, text: `import { ${exportedAs(helper.name.text)} as ${name.text} } from ${specifier};\n` };
@@ -776,7 +794,7 @@ function project(
     }
   }
   const functions: { statement: ts.Statement; pieces: Piece[] }[] = [];
-  const objects = classesOnly ? undefined : objectFunctions(source);
+  const objects = classesOnly ? undefined : objectFunctions(source, direct);
   // The functions that the projections of other files call.
   const wanted = classesOnly ? undefined : methodSources.wanted.get(resolve(source.fileName));
   // A file that only such a call leads to is checked for these functions alone.
@@ -806,8 +824,13 @@ function project(
         if (unstable) fail(name!, unstable);
         if (ts.isFunctionDeclaration(statement) && objects?.selected.has(statement)) {
           const asMethod = () => {
-            const jsx = findJsx(statement);
-            if (jsx) fail(jsx, jsxUnsupported);
+            if (trustedBody(statement)) {
+              stable(statement);
+              keepsArguments(statement);
+            } else {
+              const jsx = findJsx(statement);
+              if (jsx) fail(jsx, jsxUnsupported);
+            }
             checkNumericBindings(source.fileName, statement.getFullText(), [source], packTypes);
             const result = lowerMethod(source, statement.name!.text, methodSources, direct, undefined, !float64);
             checkNumericBindings(source.fileName, result.texts.join('\n'), [source, ...direct.sources()], packTypes);

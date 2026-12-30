@@ -61,6 +61,7 @@ The call to `clampX` runs the body of the helper, including its preconditions. T
 **Limits.**
 
 - The helper must be a synchronous function declaration with an available body and a named or default import from a relative JavaScript file. Recursive, generic, async and trusted helpers are unsupported.
+- A function with [`@trusted`](../contracts.md#trust-a-function-of-your-own) can take an object of a class. It is listed as trusted, and a check that calls it is an error.
 - A helper without a contract can leave a required numeric parameter unannotated. Each call must then supply a number.
 - State the length before indexing a fixed-width array, as in `@requires m.elements.length === 16`. A postcondition such as `Object.is(m.elements[0], old(m.elements[0]))` checks that the entry is unchanged.
 
