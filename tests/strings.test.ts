@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, expect, test } from 'vitest';
+import { afterAll, describe, expect, test } from 'vitest';
 import { compile, reviewContracts, verify, verifyWithTests } from '../packages/core/src/verify.js';
 
 // JS strings are Z3 strings over the BMP alphabet: one SMT character per
@@ -395,8 +395,58 @@ export function wrap(s) {
     'js',
   );
   expect((await verify([tag])).diagnostics.map((d) => d.message)).toEqual([
-    'Expected one expression on one line after @ensures. Put notes above the tags, and split a long condition into several @ensures tags',
+    'Expected one expression on one line after @ensures. Put notes above the tags, and split a long condition into several @ensures tags. In a string, write an at sign after a space or in {@link as \\x40',
   ]);
+});
+
+describe.each([false, true])('an at sign in a string of a contract, isolated: %s', (isolated) => {
+  const check = async (post: string, body: string, method = false) => {
+    const doc = `/**\n * @param {string} name\n * @returns {string}\n * @ensures ${post}\n */\n`;
+    const fn = `tag(name) { ${body} }`;
+    const code = method ? `export class A {\n${doc}${fn}\n}` : `${doc}export function ${fn}`;
+    const { verified, diagnostics } = await verify([fixture(code, 'js')], { isolated });
+    return { verified, problems: diagnostics.map((d) => `${d.line}:${d.column} ${d.message}`) };
+  };
+
+  test.each([
+    ["result.includes('@')", "return name + '@';"],
+    ["result === '@user' + name", "return '@user' + name;"],
+    ["result === '@' + name + ' @ '", "return '@' + name + ' @ ';"],
+    ['result === `@${name}@b`', "return '@' + name + '@b';"],
+    ['/^@[a-z]@$/.test(result)', "return '@a@';"],
+    ["result === ' \\x40b'", "return ' @b';"],
+    ["at: result === '@b: c'", "return '@b: c';"],
+  ])('proves %s and rejects another result', async (post, body) => {
+    expect(await check(post, body)).toEqual({ verified: ['tag'], problems: [] });
+    const { verified, problems } = await check(post, "return name + '#';");
+    expect(verified).toEqual([]);
+    expect(problems).toEqual([expect.stringMatching(/^4:\d+ Postcondition failed/)]);
+  });
+
+  test('checks a method', async () => {
+    expect((await check("result.includes('@')", "return name + '@';", true)).verified).toEqual(['A.tag']);
+    expect((await check("result.includes('@')", 'return name;', true)).problems).toEqual([
+      expect.stringContaining('Postcondition failed'),
+    ]);
+  });
+
+  test('still reads a second tag on the line', async () => {
+    // The precondition that the tag states makes the postcondition true.
+    const post = "result === '@' @requires name === '@'";
+    expect(await check(post, 'return name;')).toEqual({ verified: ['tag'], problems: [] });
+    const { verified, problems } = await check("result === '@' @ensures result === 'b'", "return '@';");
+    expect(verified).toEqual([]);
+    expect(problems).toEqual([expect.stringContaining('Postcondition failed')]);
+  });
+
+  test.each(["result !== 'a @b'", "result !== 'a @ensures true'", "result !== '{@link b}'", '!/ @b/.test(result)'])(
+    'rejects %s, which TypeScript splits',
+    async (post) => {
+      const { verified, problems } = await check(post, 'return name;');
+      expect(verified).toEqual([]);
+      expect(problems.join()).toMatch(/^4:4 Expected one expression on one line after @ensures.* as \\x40/);
+    },
+  );
 });
 
 test('native modules emit string code unchanged and guard exported string arguments', async () => {

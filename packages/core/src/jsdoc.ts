@@ -538,7 +538,7 @@ export function methodContracts(source: ts.SourceFile) {
   });
   const inserted = insertClauses(source.fileName, source.text, functions);
   // Only a function has a malformed clause.
-  if (inserted.malformed) fail(inserted.malformed, expressionExpected(inserted.malformed.tagName.text));
+  if (inserted.malformed) fail(inserted.malformed, expressionExpected(inserted.malformed));
   const bound = (name: string) => source.statements.some((s) => declaredNames(s).has(name));
   // Only the verifier knows the state at entry, so these are no exports.
   const relations = [...sequenceRelations, ...viewRelations].filter((name) => !bound(name)).map((name) => name + ', ');
@@ -845,7 +845,7 @@ export function annotate(
       reject(tag.getStart(), 'Declare the result type of the implementation. The overloads do not say what it returns');
   }
   const inserted = insertClauses(file, input, functions, projected);
-  if (inserted.malformed) reject(inserted.malformed.getStart(), expressionExpected(inserted.malformed.tagName.text));
+  if (inserted.malformed) reject(inserted.malformed.getStart(), expressionExpected(inserted.malformed));
   for (const { node } of functions) {
     const stated = lemmaTag(node);
     const spec = lemmaTag(node, 'spec');

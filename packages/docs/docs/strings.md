@@ -228,7 +228,6 @@ Everything else reports `Unsupported regular expression`:
 - The `g` and `y` flags on `test`, which make it depend on `lastIndex`, and the `u`, `v` and `d` flags.
 - Backreferences, lookahead and lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, anchors inside groups, and Annex B forms such as a literal `{` or `]`.
 - A regular expression stored in a local variable, `exec` and the properties of a regular expression other than [`source`](#name-a-regular-expression).
-- In a JSDoc contract, a pattern with a backslash, a brace, a quote, `@` or an unbalanced bracket. TypeScript and `.vts` contracts accept any supported pattern.
 
 ### Name a regular expression
 
