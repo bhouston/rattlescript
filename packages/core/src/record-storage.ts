@@ -19,6 +19,7 @@ import {
   leaves,
 } from '@verifyscript/ir';
 import { comparison } from './comparators.js';
+import { informs } from './evaluation-order.js';
 import { strip } from './inner-functions.js';
 import type { Scope } from './loop-inference.js';
 import {
@@ -219,6 +220,31 @@ function stored(
   const id = read(identities(path.name.slice(0, -2)), path.index, loc);
   // An element that is missing has no identity.
   return [...values, maybe ? { kind: 'conditional', test: there(lowering, path, loc), yes: id, else: fresh, loc } : id];
+}
+
+/** What a call passes for an array of objects if the argument is a new array with only new objects and names of others. */
+export function literalRows(
+  lowering: Lowering,
+  node: ts.ArrayLiteralExpression,
+  sort: Shape,
+  scope: Scope,
+  mode: Mode,
+  unread: Expr[],
+): Expr[] {
+  const before = unread.length;
+  const rows = node.elements.map((element) => {
+    if (ts.isOmittedExpression(element)) return fail(element, holesUnsupported);
+    if (ts.isSpreadElement(element))
+      return fail(element, 'Give an array with a spread a name before the call, as in const kept = [...xs, x]');
+    return stored(lowering, strip(element), { sort }, scope, mode, unread);
+  });
+  // Each field is an argument, so the values of a second object would run after only some of those of the first.
+  if (rows.length > 1 && [...rows.flat(), ...unread.slice(before)].some(informs))
+    fail(node, 'Store the result of each call, and each new string, in a const before it goes into this array');
+  return fieldArrays('', sort).map((field, i): Expr => {
+    const values = rows.map((row) => row[i]!);
+    return { kind: 'elements', values, sort: field.sort, loc: values[0]?.loc ?? location(node) };
+  });
 }
 
 /** The arrays of a path in the order of `fieldArrays` for another shape. An integer of one object fits a field with any number. */

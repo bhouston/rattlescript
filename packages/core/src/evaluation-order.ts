@@ -7,7 +7,7 @@ import { location } from './unsupported.js';
  * the longest length of a string or an array, because a longer one throws. A sum of two strings leaves nothing, because
  * the lengths of two strings that exist are far below the limit that the engine assumes.
  */
-const informs = (e: Expr): boolean =>
+export const informs = (e: Expr): boolean =>
   ['call', 'external', 'increase', 'string', 'parts', 'matchLengths', 'join', 'joined'].includes(e.kind) ||
   children(e).some(informs);
 

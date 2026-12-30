@@ -162,7 +162,7 @@ describe('a value that the check does not know', () => {
   test.each([
     ['enum E { A, B }', 'E', 'Numeric enums are unsupported'],
     ['enum E { A, B }\ntype T = E;', 'T', 'Numeric enums are unsupported'],
-    ['type T = Set<number>;', 'T', 'Expected'],
+    ['type T<K> = Set<K>;', 'T<number>', 'Set is a built-in object'],
     ['interface T { [key: string]: number }', 'T[]', 'Index signatures are unsupported here'],
   ])('a signature cannot use %s', async (declaration, type, message) => {
     const { verified, messages } = await check(
@@ -170,6 +170,28 @@ describe('a value that the check does not know', () => {
     );
     expect(verified).toEqual(['same']);
     expect(messages).toEqual([expect.stringContaining(message)]);
+  });
+
+  // An alias of a Set is the same type as the Set. Nothing is known about its elements.
+  test.each([
+    ['T', 'return x.size;', 'result === x.size && result >= 0', true],
+    ['T', 'return x.has(1) ? 1 : 0;', 'result === 1 ? x.has(1) : !x.has(1)', true],
+    ['T', 'return x.has(1) ? 1 : 0;', '!x.has(1) || x.size > 0', true],
+    ...['T', 'Set<number>'].flatMap((type): [string, string, string, boolean][] => [
+      [type, 'return x.size;', 'result > 0', false],
+      [type, 'return x.size;', 'result === 0', false],
+      [type, 'return x.has(1) ? 1 : 0;', 'result === 1', false],
+      [type, 'return x.has(1) ? 1 : 0;', 'result === 0', false],
+      [type, 'return x.has(NaN) ? 1 : 0;', 'result === 0', false],
+      [type, 'return 1;', 'x.size === 0 || x.has(1)', false],
+    ]),
+  ])('a Set parameter of type %s: %s with %s', async (type, body, post, ok) => {
+    const { verified, messages } = await check(
+      `type T = Set<number>;\n${good}/** @ensures ${post} */\nexport function f(x: ${type}): number { ${body} }`,
+    );
+    expect({ verified, messages }).toEqual(
+      ok ? { verified: ['same', 'f'], messages: [] } : { verified: ['same'], messages: ['Postcondition failed'] },
+    );
   });
 });
 

@@ -147,7 +147,7 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
-import { matchRead, matchReads } from './lower-matches.js';
+import { matchRead, matchReads, patternArgument } from './lower-matches.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
 import { mathConstant } from './numeric-limits.js';
@@ -294,6 +294,7 @@ import {
   literalPredicate,
   hasDate,
   isDate,
+  isRegExp,
   isAny,
   knownSort,
   nilOf,
@@ -762,7 +763,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     (lowering.nullable ? stringChain(lowering, node, scope, mode) : undefined);
   // A call or an alias can invalidate TypeScript's narrowing of a mutable field.
   if (own) return own.expr.kind === 'field' && isMixed(own.sort) ? narrowed(lowering, node, own, mode) : own;
-  const matched = matchRead(lowering, node, scope);
+  const matched = matchRead(lowering, node, scope, use.condition) ?? patternArgument(lowering, node, mode);
   if (matched) return matched;
   const loc = location(node);
   const math = mathBinding(node, checker, constants);
@@ -3127,7 +3128,7 @@ export function lower(
           const union = scalarUnion(given, undefined, true);
           if ((external || trusted) && union?.split('|').includes('Function'))
             fail(param, 'it takes a function, and nothing shows what a call of that function changes');
-          if (external && union?.split('|').includes('object'))
+          if (external && union?.split('|').some((kind) => kind === 'object' || kind === 'RegExp'))
             fail(param, 'it takes an object, and its declaration does not show that it leaves the object unchanged');
           const dated = hasDate(given);
           if (dated && external)
@@ -3142,7 +3143,7 @@ export function lower(
           const part = library || dated || trusted ? undefined : schemaPart(type, checker, numericPolicy);
           const ofSchema = typeof part?.sort === 'string' ? undefined : part?.sort;
           const shape =
-            library || dated || part?.array
+            library || dated || isRegExp(given) || part?.array
               ? undefined
               : trusted
                 ? packageRecord(param, type, checker, numericPolicy)
