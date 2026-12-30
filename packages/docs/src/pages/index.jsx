@@ -21,6 +21,9 @@ export function amountDue(price, coupon, credit) {
 const agentPrompt =
   'Set up VerifyScript in this project and start verifying it. Follow https://verifyscript.org/docs/agent-setup and report any bugs you find.';
 
+const install = `npm install --save-dev verifyscript
+npm pkg set scripts.verify="vsc check"`;
+
 const fix = `const due = price - coupon - credit;
 return due > 0n ? due : 0n;`;
 
@@ -224,9 +227,9 @@ export default function Home() {
             <CodeBlock language="text" className={styles.agentPrompt}>
               {agentPrompt}
             </CodeBlock>
-            <p className={styles.label}>Or install it yourself:</p>
+            <p className={styles.label}>Or add it to your project yourself:</p>
             <CodeBlock language="bash" className={styles.install}>
-              npm install -g verifyscript
+              {install}
             </CodeBlock>
             <div className={styles.actions}>
               <Link className="button button--primary button--lg" to="/playground">
@@ -244,7 +247,7 @@ export default function Home() {
             <CodeBlock language="js" title="checkout.js" metastring="{8}">
               {contract}
             </CodeBlock>
-            <Terminal label="Failing check" command="vsc checkout.js">
+            <Terminal label="Failing check" command="npm run verify -- checkout.js">
               <span className={styles.fail}>checkout.js:8:13{'  '}Postcondition failed</span>
               {'\n  8 |  * @ensures result >= 0n\n    |             '}
               <span className={styles.fail}>^</span>
@@ -279,7 +282,7 @@ export default function Home() {
               <p>
                 On this example,{' '}
                 <Link to="/docs/cli-guide#replay-a-counterexample">
-                  <code>vsc replay checkout.js</code>
+                  <code>npx vsc replay checkout.js</code>
                 </Link>{' '}
                 calls the exported function in Node and reports <code>confirmed result = -1n</code>. Only replay code
                 you trust.
@@ -289,8 +292,8 @@ export default function Home() {
                 {fix}
               </CodeBlock>
               <p>
-                <code>vsc checkout.js</code> then ends with <code>1 verified, 0 diagnostics</code>: no permitted price,
-                coupon and credit gives a negative total.
+                <code>npm run verify -- checkout.js</code> then ends with <code>1 verified, 0 diagnostics</code>: no
+                permitted price, coupon and credit gives a negative total.
               </p>
               <Link to="/docs/tutorial">Follow the tutorial</Link>
             </div>

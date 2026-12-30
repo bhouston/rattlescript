@@ -24,7 +24,7 @@ mkdir -p .claude/skills/verifyscript
 curl -fsSL -o .claude/skills/verifyscript/SKILL.md https://raw.githubusercontent.com/bhouston/verifyscript/main/skills/verifyscript/SKILL.md
 ```
 
-For other agents, put its text in the instructions file they read, such as `AGENTS.md`. The agent needs `vsc` [installed](tutorial.md#1-install).
+For other agents, put its text in the instructions file they read, such as `AGENTS.md`. The project needs VerifyScript as a [development dependency](tutorial.md#1-install).
 
 ## Read the JSON report
 

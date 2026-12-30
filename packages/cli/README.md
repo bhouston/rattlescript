@@ -22,7 +22,12 @@ Use `vsc` to check contracts in JavaScript and TypeScript from your terminal or 
 
 ## Check your first contract
 
-The `verifyscript` package installs the `vsc` command. It defaults to `check`, so `vsc checkout.js` and `vsc check checkout.js` do the same thing.
+In your project, install `verifyscript` as a development dependency and add a script that runs its `vsc` command to `package.json`:
+
+```sh
+npm install --save-dev verifyscript
+npm pkg set scripts.verify="vsc check"
+```
 
 Save this as `checkout.js`. The `@ensures` comment says that the amount due must never be negative.
 
@@ -42,8 +47,7 @@ export function amountDue(price, coupon, credit) {
 ```
 
 ```console
-$ npm install -g verifyscript
-$ vsc checkout.js
+$ npm run verify -- checkout.js
 checkout.js:8:13  Postcondition failed
   8 |  * @ensures result >= 0n
     |             ^
@@ -61,7 +65,7 @@ export function amountDue(price, coupon, credit) {
 ```
 
 ```console
-$ vsc checkout.js
+$ npm run verify -- checkout.js
 ✓ amountDue
   2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
 1 verified, 0 diagnostics
@@ -70,6 +74,8 @@ $ vsc checkout.js
 VerifyScript runs locally on Node.js 22.12 or later. It checks a [subset of JavaScript and TypeScript](https://verifyscript.org/docs/supported). JSDoc contracts add no runtime cost.
 
 ## Commands
+
+Use these in `package.json` scripts. To run one directly in a terminal, put `npx` in front.
 
 ```sh
 vsc check                          # check the functions with contracts in the project of the nearest tsconfig.json

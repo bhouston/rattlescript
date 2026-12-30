@@ -20,7 +20,7 @@ Do not change what existing code does, unless the user asked you to fix bugs. Re
 
 ## 1. Install
 
-You need Node.js 22.12 or later. Use the package manager of the project:
+You need Node.js 22.12 or later. Install VerifyScript as a development dependency, not globally, with the package manager of the project:
 
 ```sh
 npm install --save-dev verifyscript

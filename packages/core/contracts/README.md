@@ -10,7 +10,8 @@ library declares the same field, your code keeps that type. The pack only says
 what a checked function can rely on. Code that assigns `element.textContent` has
 no type error, but a checked function cannot contain such an assignment.
 
-Install the CLI with `npm install -g verifyscript`. The `node` pack also needs
+Install the CLI with `npm install --save-dev verifyscript` and run it from a
+`package.json` script or with `npx vsc`. The `node` pack also needs
 `npm install --save-dev @types/node` in your project.
 
 ```sh
