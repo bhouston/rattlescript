@@ -247,7 +247,8 @@ function indexedStore(fn: Callable, node: ts.Node, checker: ts.TypeChecker, inde
     proofOnly(fn)
   )
     return false;
-  if (indexedOnly && !target) return false;
+  // An isolated callback is checked as part of its caller, with readonly parameters.
+  if (indexedOnly && (!target || ts.findAncestor(node, ts.isFunctionLike) !== fn)) return false;
   if (target && dictionary(param, checker)) return !indexedOnly;
   const type = checker.getTypeAtLocation(param);
   const annotation = arrayType(parameterType(param, checker), checker);
