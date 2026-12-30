@@ -145,7 +145,7 @@ export function hexByte(i) {
 });
 
 test('digits and signs agree with Node for integers in each supported radix', async () => {
-  const source = [2, 10, 16]
+  const source = [2, 3, 7, 10, 16, 35, 36]
     .flatMap((radix) =>
       [0, -31, 255, Number.MAX_SAFE_INTEGER].map(
         (n, i) => `/**
@@ -159,6 +159,58 @@ export function print${radix}_${i}(x) {return x.toString(${radix});}`,
     )
     .join('\n');
   expect((await check(source)).diagnostics).toEqual([]);
+});
+
+test('the text in a radix is not empty, and different integers have different texts', async () => {
+  const source = `/**
+ * @param {int} n
+ * @returns {string}
+ * @requires 0 <= n && n <= 1000
+ * @ensures result.length > 0
+ */
+export function id(n) { return n.toString(36); }
+/**
+ * @param {int} a
+ * @param {int} b
+ * @returns {boolean}
+ * @ensures result === (a === b)
+ */
+export function same(a, b) { return a.toString(36) === b.toString(36); }
+/**
+ * @param {number} n
+ * @returns {string}
+ * @requires Number.isSafeInteger(n) && 0 <= n && n < 1296
+ * @ensures result.length <= 2
+ */
+export function short(n) { return n.toString(36); }`;
+  expect(await check(source)).toMatchObject({ verified: ['id', 'same', 'short'], diagnostics: [] });
+  const wrong = await check(
+    source
+      .replace('length > 0', 'length > 1')
+      .replace('result === (a === b)', 'result === Object.is(a, b)')
+      .replace('n < 1296', 'n <= 1296'),
+  );
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.diagnostics.map((d) => d.message)).toEqual(Array(3).fill('Postcondition failed'));
+  // Two radixes can give one text for different integers.
+  const mixed = `/**
+ * @param {int} a
+ * @param {int} b
+ * @returns {boolean}
+ * @requires a === 36 && b === 35
+ * @ensures !result
+ */
+export function mixed(a, b) { return a.toString(36) === b.toString(35); }`;
+  expect((await check(mixed)).diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});
+
+test.each(['1', '37', '0', '2.5', '-2', 'n'])('rejects toString with the radix %s', async (radix) => {
+  const report = await check(
+    `/** @param {int} n\n * @returns {string} */\nexport function f(n) { return n.toString(${radix}); }`,
+  );
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    'Expected a number and a literal radix from 2 to 36 for toString',
+  ]);
 });
 
 test('a global callback surrounds a single captured run, never the full match', async () => {

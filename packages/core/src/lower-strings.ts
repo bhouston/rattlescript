@@ -695,9 +695,9 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     const value = lowering.expression(receiver, scope, mode);
     if (value.sort === 'unknown') fail(node, untested('toString()'));
     if (call.arguments.length) {
-      const radix = call.arguments.length === 1 && literalIndex(unwrap(call.arguments[0]!), 16);
-      if (!numeric(value.sort) || (radix !== 2 && radix !== 10 && radix !== 16))
-        fail(node, 'Expected a number and a literal radix of 2, 10 or 16 for toString');
+      const radix = call.arguments.length === 1 && literalIndex(unwrap(call.arguments[0]!), 36);
+      if (!numeric(value.sort) || !radix || radix < 2)
+        fail(node, 'Expected a number and a literal radix from 2 to 36 for toString');
       const args: Expr[] = [convert(value, 'number', receiver), { kind: 'literal', value: radix, loc }];
       return { sort: 'string', expr: { loc, kind: 'string', method: 'radixText', args } };
     }
