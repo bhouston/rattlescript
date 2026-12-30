@@ -6,17 +6,24 @@ import { stringLiteral } from './terms.js';
 // Without u or v patterns consume UTF-16 code units, the alphabet of our Z3 strings.
 export type Regex =
   | { kind: 'units'; units: CharSet }
-  | { kind: 'seq' | 'alt'; items: Regex[] }
+  /** `both` is the intersection of the items, `not` the complement of its one item. */
+  | { kind: 'seq' | 'alt' | 'both' | 'not'; items: Regex[] }
   | { kind: 'repeat'; body: Regex; min: number; max: number };
 
 const MAX_COUNT = 1000;
-const lineTerminators: Regex = { kind: 'units', units: CharSet.fromCharacters(0xffff, [10, 13, 0x2028, 0x2029]) };
+/** The most texts of a group with a backreference: what follows the group is copied for each of them. */
+const MAX_TEXTS = 64;
+/** The most elements that lowering visits, with those copies. */
+const MAX_VISITS = 4096;
+const lineTerminators = { kind: 'units', units: CharSet.fromCharacters(0xffff, [10, 13, 0x2028, 0x2029]) } as const;
 export const anyUnit: Regex = { kind: 'units', units: CharSet.all(0xffff) };
-export const anything: Regex = { kind: 'repeat', body: anyUnit, min: 0, max: Infinity };
+export const anything = { kind: 'repeat', body: anyUnit, min: 0, max: Infinity } as const;
 const nothing: Regex = { kind: 'seq', items: [] };
 const lineStart: Regex = { kind: 'alt', items: [nothing, { kind: 'seq', items: [anything, lineTerminators] }] };
 const lineEnd: Regex = { kind: 'alt', items: [nothing, { kind: 'seq', items: [lineTerminators, anything] }] };
 
+/** No string at all. */
+const never: Regex = { kind: 'units', units: CharSet.empty(0xffff) };
 const alternatives = (items: Regex[]): Regex => (items.length === 1 ? items[0]! : { kind: 'alt', items });
 type Branch = { start: boolean; end: boolean; items: Regex[] };
 interface Pattern {
@@ -24,6 +31,8 @@ interface Pattern {
   multiline: boolean;
   delimitedCapture: boolean;
   lazy: boolean;
+  /** Why only `membership` is known, and not the match. `branches` is then empty. */
+  membershipOnly?: string;
   membership?: Regex;
   match?: Match;
 }
@@ -42,6 +51,7 @@ function lower(literal: string): Pattern {
   for (const flag of flags)
     if (!'ims'.includes(flag)) refuse('the ' + flag + ' flag' + ('gy'.includes(flag) ? ' makes test() stateful' : ''));
   if (new Set(flags).size !== flags.length) refuse('duplicate flags');
+  const multiline = flags.includes('m');
   const dotAll = flags.includes('s');
   const ignoreCase = flags.includes('i');
   let lazy = false;
@@ -59,21 +69,36 @@ function lower(literal: string): Pattern {
     refuse('the escape ' + source.slice(start, start + (c === 'u' ? 6 : c === 'x' ? 4 : 2)));
   }
 
-  function atom(node: AST.Element): Regex {
+  /** The code units that each group with a backreference has consumed. */
+  type Texts = ReadonlyMap<AST.CapturingGroup, number[]>;
+  const plainGroup = (node: AST.Group | AST.CapturingGroup) =>
+    void ((node.type === 'Group' ? node.modifiers : node.name) && refuse('named groups and modifiers'));
+
+  /** An element without an assertion. Only the texts of earlier groups can change what it matches. */
+  function atom(node: AST.Element, texts: Texts = new Map()): Regex {
     switch (node.type) {
       case 'Assertion':
-        if (node.kind === 'word') return refuse('word boundaries');
-        if (node.kind === 'start' || node.kind === 'end')
-          return refuse('anchors are only supported at the start or end of a top-level alternative');
-        return refuse('lookaround, named groups and modifiers');
-      case 'Backreference':
-        return refuse('backreferences');
+        return refuse('an assertion here');
+      case 'Backreference': {
+        const codes = node.ambiguous ? undefined : texts.get(node.resolved);
+        if (!codes) return refuse('a backreference to a group that is not always matched before it');
+        return {
+          kind: 'seq',
+          items: codes.map((code) => ({ kind: 'units', units: JS.createCharSet([code], { ignoreCase }) })),
+        };
+      }
       case 'CapturingGroup':
       case 'Group':
-        if (node.type === 'Group' ? node.modifiers : node.name) return refuse('lookaround, named groups and modifiers');
-        return alternatives(node.alternatives.map(({ elements }) => ({ kind: 'seq', items: elements.map(atom) })));
+        plainGroup(node);
+        return alternatives(
+          node.alternatives.map(({ elements }) =>
+            elements.some(refersBack)
+              ? sequence(elements, nothing, texts)
+              : { kind: 'seq', items: elements.map((element) => atom(element, texts)) },
+          ),
+        );
       case 'Quantifier': {
-        const body = atom(node.element);
+        const body = atom(node.element, texts);
         const { min, max } = node;
         if (min > MAX_COUNT || (max !== Infinity && max > MAX_COUNT)) refuse('repetition counts above ' + MAX_COUNT);
         if (!node.greedy) lazy = true;
@@ -109,6 +134,54 @@ function lower(literal: string): Pattern {
     }
     return { kind: 'units', units: JS.parseCharSet(node, { dotAll, ignoreCase }) };
   }
+
+  let visits = 0;
+  /**
+   * The strings that `elements` and then `rest` match up to the end of the input, so that an assertion can restrict all
+   * that follows it. `start` tells whether they are at the start of the input (or of a line, with the m flag). It is
+   * undefined after an element that can consume something.
+   */
+  function sequence(elements: AST.Element[], rest: Regex, texts: Texts, start?: boolean, from = 0): Regex {
+    if (++visits > MAX_VISITS) refuse('too many combinations of its parts');
+    const node = elements[from];
+    if (!node) return rest;
+    const next = (known = texts, first?: boolean) => sequence(elements, rest, known, first, from + 1);
+    if (node.type === 'Assertion') {
+      if (node.kind === 'lookahead') {
+        const ahead = alternatives(
+          node.alternatives.map((branch) => sequence(branch.elements, anything, texts, start)),
+        );
+        return both(node.negate ? { kind: 'not', items: [ahead] } : ahead, next(texts, start));
+      }
+      if (node.kind === 'word') return refuse('word boundaries');
+      if (node.kind === 'lookbehind') return refuse('lookbehind');
+      if (node.kind === 'end') return both(multiline ? lineEnd : nothing, next(texts, start));
+      if (start === undefined) return refuse('the anchor ^ after another part');
+      return start ? next(texts, start) : never;
+    }
+    if (!asserts(node)) {
+      const item = atom(node, texts);
+      if (node.type !== 'CapturingGroup' || !node.references.length) return { kind: 'seq', items: [item, next()] };
+      const found = textsOf(item) ?? refuse(`a backreference to a group that can match more than ${MAX_TEXTS} texts`);
+      return alternatives(
+        found.map((codes) => ({
+          kind: 'seq',
+          items: [
+            ...codes.map((code): Regex => ({ kind: 'units', units: CharSet.fromCharacters(0xffff, [code]) })),
+            next(new Map(texts).set(node, codes)),
+          ],
+        })),
+      );
+    }
+    if (node.type === 'Quantifier') {
+      if (node.max !== 1) return refuse('an assertion in a repeated group');
+      const taken = sequence([node.element], next(), texts, start);
+      return node.min ? taken : { kind: 'alt', items: [taken, next()] };
+    }
+    if (node.type !== 'CapturingGroup' && node.type !== 'Group') return refuse('an assertion here');
+    plainGroup(node);
+    return alternatives(node.alternatives.map((branch) => sequence(branch.elements, next(), texts, start)));
+  }
   let pattern: AST.Pattern;
   try {
     pattern = new RegExpParser().parsePattern(source);
@@ -120,14 +193,80 @@ function lower(literal: string): Pattern {
     if (why.endsWith('numbers out of order in {} quantifier')) return refuse('an out-of-order repetition count');
     return refuse(why);
   }
-  const branches = pattern.alternatives.map(({ elements }) => {
+  const edges = pattern.alternatives.map(({ elements }) => {
     const start = elements[0]?.raw === '^';
     const end = elements.at(-1)?.raw === '$';
-    return { start, end, items: elements.slice(start ? 1 : 0, end ? -1 : undefined).map(atom) };
+    return { start, end, elements: elements.slice(start ? 1 : 0, end ? -1 : undefined) };
   });
+  if (edges.some(({ elements }) => elements.some((element) => asserts(element) || refersBack(element)))) {
+    const search = ({ elements, raw }: AST.Alternative): Regex[] => {
+      const at = (prefix: Regex, start: boolean): Regex[] => {
+        const rest = sequence(elements, anything, new Map(), start);
+        return rest === never ? [] : [{ kind: 'seq', items: [prefix, rest] }];
+      };
+      if (!raw.includes('^')) return at(anything, false);
+      const later: Regex = multiline
+        ? { kind: 'seq', items: [anything, { kind: 'units', units: lineTerminators.units.negate() }] }
+        : { ...anything, min: 1 };
+      return [...at(multiline ? lineStart : nothing, true), ...at(later, false)];
+    };
+    return {
+      branches: [],
+      multiline,
+      lazy,
+      delimitedCapture: false,
+      membershipOnly: 'backreferences, lookahead and anchors inside the pattern',
+      membership: alternatives(pattern.alternatives.flatMap(search)),
+    };
+  }
+  const branches = edges.map(({ start, end, elements }) => ({ start, end, items: elements.map((e) => atom(e)) }));
   const parts = pattern.alternatives[0]!.elements;
   const delimitedCapture = parts.length === 3 && parts[1]?.type === 'CapturingGroup';
-  return { branches, multiline: flags.includes('m'), lazy, delimitedCapture };
+  return { branches, multiline, lazy, delimitedCapture };
+}
+
+const contains = (test: (node: AST.Element) => boolean) =>
+  function inside(node: AST.Element): boolean {
+    if (node.type === 'Quantifier') return inside(node.element);
+    if (node.type === 'CapturingGroup' || node.type === 'Group')
+      return node.alternatives.some(({ elements }) => elements.some(inside));
+    return test(node);
+  };
+const asserts = contains((node) => node.type === 'Assertion');
+const refersBack = contains((node) => node.type === 'Backreference');
+
+/** The strings in both languages. */
+const both = (a: Regex, b: Regex): Regex => (a === b || b === anything ? a : { kind: 'both', items: [a, b] });
+
+/** All texts of a pattern as code units, or undefined if there are more than `MAX_TEXTS`. */
+function textsOf(regex: Regex): number[][] | undefined {
+  if (regex.kind === 'units') {
+    if (regex.units.size > MAX_TEXTS) return;
+    return regex.units.ranges.flatMap(({ min, max }) => Array.from({ length: max - min + 1 }, (_, i) => [min + i]));
+  }
+  if (regex.kind === 'both' || regex.kind === 'not') return;
+  const join = (left: number[][], right: number[][] | undefined) =>
+    right && left.length * right.length <= MAX_TEXTS ? left.flatMap((a) => right.map((b) => [...a, ...b])) : undefined;
+  const all: number[][] = [];
+  if (regex.kind === 'repeat') {
+    const { min, max } = regex;
+    if (max > MAX_TEXTS) return;
+    const body = textsOf(regex.body);
+    let texts: number[][] | undefined = [[]];
+    for (let count = 0; texts; count++) {
+      if (count >= min && all.push(...texts) > MAX_TEXTS) return;
+      if (count === max) return all;
+      texts = join(texts, body);
+    }
+    return;
+  }
+  if (regex.kind === 'seq')
+    return regex.items.reduce<number[][] | undefined>((texts, item) => texts && join(texts, textsOf(item)), [[]]);
+  for (const item of regex.items) {
+    const texts = textsOf(item);
+    if (!texts || all.push(...texts) > MAX_TEXTS) return;
+  }
+  return all;
 }
 
 // Lowering and execution share only context-free data. Bound retained source length even in a long-lived editor.
@@ -171,7 +310,7 @@ export function parseRegex(literal: string): Regex {
 export function replacementPattern(literal: string): string {
   if (!literal.includes('(')) return literal;
   // Validate the original escapes, flags and group forms first.
-  parsed(literal);
+  if (parsed(literal).membershipOnly) return literal;
   const source = literal.slice(1, literal.lastIndexOf('/'));
   const pattern = new RegExpParser().parsePattern(source);
   let result = literal;
@@ -254,8 +393,9 @@ export function parseMatch(literal: string): Match {
   return (pattern.match ??= extract(literal, pattern));
 }
 
-function extract(literal: string, { branches, lazy, multiline }: Pattern): Match {
+function extract(literal: string, { branches, lazy, multiline, membershipOnly }: Pattern): Match {
   const refuse = (what: string) => unsupported(literal, what);
+  if (membershipOnly) refuse(membershipOnly);
   if (multiline) refuse('the m flag');
   if (lazy) refuse('a lazy quantifier');
   if (branches.length !== 1) refuse('alternatives');
@@ -382,6 +522,10 @@ export function regexTerm(ctx: Context, regex: Regex): Re {
     }
     case 'alt':
       return ctx.Union(...regex.items.map((item) => regexTerm(ctx, item)));
+    case 'both':
+      return ctx.Intersect(...regex.items.map((item) => regexTerm(ctx, item)));
+    case 'not':
+      return ctx.Complement(regexTerm(ctx, regex.items[0]!));
     case 'repeat': {
       const body = regexTerm(ctx, regex.body);
       const { min, max } = regex;

@@ -233,7 +233,9 @@ As in JavaScript, the pattern matches UTF-16 code units, and without anchors it 
 - Character classes with ranges and negation. A negated class such as `[^a]` matches any other code unit, including a lone surrogate.
 - Groups `(...)` and `(?:...)`, and alternation.
 - The greedy or lazy quantifiers `*`, `+`, `?`, `{m}`, `{m,}` and `{m,n}` with counts up to 1000.
-- `^` only at the start and `$` only at the end of a top-level alternative, as in `/^a|b$/`.
+- `^` and `$`, also inside groups, as in `/(^|,)a(,|$)/`. `^` cannot come after another part, as in `/a?^b/`.
+- Lookahead `(?=...)` and `(?!...)`. For example, `/^(?!00)[0-9]{2}$/` accepts two digits other than `00`.
+- A backreference such as `\1` to a group that can match at most 64 texts, as in `/^\d+([-:])\d+\1\d+$/`. The group must always be matched before the backreference, so `/(a)?\1/` is refused.
 
 **Supported flags**
 
@@ -246,7 +248,8 @@ As in JavaScript, the pattern matches UTF-16 code units, and without anchors it 
 Everything else reports `Unsupported regular expression`:
 
 - The `g` and `y` flags on `test`, which make it depend on `lastIndex`, and the `u`, `v` and `d` flags.
-- Backreferences, lookahead and lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, anchors inside groups, and Annex B forms such as a literal `{` or `]`.
+- Lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, and Annex B forms such as a literal `{` or `]`.
+- An anchor or a lookahead in a group that can repeat, as in `/(?:(?!--).)*/`.
 - A regular expression stored in a local variable, `exec` and the properties of a regular expression other than [`source`](#name-a-regular-expression).
 
 ### Name a regular expression
