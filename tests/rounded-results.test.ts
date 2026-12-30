@@ -229,6 +229,32 @@ export function total(a, b) {
 }`,
     ['Math.trunc(b / 7)', 'b / 7'],
   ],
+  [
+    'a cosine has its limits for a finite angle',
+    `/**
+ * @param {number} t
+ * @returns {number}
+ * @requires 0 <= t && t <= 1
+ * @ensures 0 <= result && result <= 2
+ */
+export function easeInSine(t) {
+  return 1 - Math.cos(t * (Math.PI / 2));
+}`,
+    ['result <= 2', 'result <= 0.5'],
+  ],
+  [
+    'a power of 2 has a lower limit',
+    `/**
+ * @param {number} t
+ * @returns {number}
+ * @requires 0 <= t && t <= 1
+ * @ensures result >= -0.001
+ */
+export function easeInExpo(t) {
+  return (Math.pow(2, 10 * t) - 1) / 1023;
+}`,
+    ['result >= -0.001', 'result <= 0.5'],
+  ],
 ];
 test.each(bounded)('%s, with and without --isolated', async (_, source, [from, to]) => {
   const file = join(directory, 'bounded.js');
