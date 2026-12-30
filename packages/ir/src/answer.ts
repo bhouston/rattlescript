@@ -50,7 +50,16 @@ import type {
 import { forms, valuesOf, type Limit } from './loop-limits.js';
 import { support, type Assumption, type Support } from './premises.js';
 import { suggestWhole } from './number-types.js';
-import { onlyFloats, ordered, restate, simpleValues, useFloats, valueAt, withoutFloats } from './restate.js';
+import {
+  onlyFloats,
+  ordered,
+  restate,
+  simpleValues,
+  useFloats,
+  valueAt,
+  withoutCalls,
+  withoutFloats,
+} from './restate.js';
 import { simplestModel, type Special } from './simplest-model.js';
 import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTimeoutMs } from './solver-limits.js';
 import { resourceDelta } from './verified-resources.js';
@@ -991,6 +1000,16 @@ export class Answering {
             else if (status === 'unknown' && !problem.sets && onlyFloats(facts)) {
               translated = true;
               status = await search([...solver.assertions()], allowed);
+            } else if (status === 'unknown' && !problem.sets && !q.expectSat) {
+              const plain = withoutCalls(this.ctx, restate(this.ctx, facts)?.formulas ?? facts);
+              const originalLimit = limit;
+              const outcome = plain && (await search(plain, resourceLimits.restricted, 0, 'restated'));
+              limit = originalLimit;
+              if (outcome === 'unsat') status = outcome;
+              else if (outcome === 'sat') {
+                retry!.release();
+                retry = undefined;
+              }
             }
           }
         }

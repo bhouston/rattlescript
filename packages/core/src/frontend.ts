@@ -254,6 +254,7 @@ import {
   checkModule,
   closed,
   constantPower,
+  exponentOfTwo,
   constant,
   declarations,
   functionBinding,
@@ -773,6 +774,12 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       sort: float64 && !mixed ? 'float64' : 'number',
       expr: { kind: 'literal', value: power, floating: float64 && !mixed, loc },
     };
+  const exponentOf2 = float64 && exponentOfTwo(node, checker, constants);
+  if (exponentOf2) {
+    const left: Expr = { kind: 'literal', value: 2, floating: true, loc };
+    const right = lowering.expected(exponentOf2, scope, mode, 'float64');
+    return { sort: 'float64', expr: { kind: 'binary', op: '**', left, right, loc } };
+  }
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AsteriskAsteriskToken) {
     const base = float64 && lowering.expression(node.left, scope, mode);
     const exponent = float64 && lowering.expression(node.right, scope, mode).expr;
