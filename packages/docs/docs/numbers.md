@@ -129,7 +129,7 @@ The checker tests each type at verified call sites, annotated local writes and r
 - A module constant with such a type needs a value of that type. Only `--isolated` checks and class methods that import the constant accept the type. Elsewhere, leave it out.
 - Use `readonly uint8[]` for a dense, stable array of bytes. The verifier checks the element constraint across the whole array at calls. These annotations do not describe a mutable typed array or its storage conversions.
 - When the checker cannot enforce a range on a local array or object, it rejects the annotation, as in `const xs: uint8[] = []` and an alias such as `const color: { readonly r: uint8 } = input`. Use `int[]` or `{ r: int }` and check the range where you need it. A range declared on a parameter or result is still checked.
-- A checked top-level function can accept a `ReadonlyMap<string, uint8>` or a `ReadonlySet<uint32>`. Its caller must prove the range for every entry, and checked exports also test the entries at run time. For mutable collections, declare `int` or `number` and test the value where the range matters.
+- A checked top-level function can accept a `ReadonlyMap<string, uint8>` or a `ReadonlySet<uint32>`. Its caller must prove the range for every entry, and checked exports also test the entries at run time. A local made with `new Map<string, uint8>()` or `new Set<uint32>()` proves the range of each key and value written with `set` or `add`, including replacements. A lookup or deletion can use a key outside that range. Use a readonly collection parameter to promise a range to a caller.
 
 ### Class methods and editors
 
