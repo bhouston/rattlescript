@@ -542,6 +542,7 @@ test.each([
     'return this.rows;',
   ],
   ['null for a number', '?number', 'result === null', 'result !== null', 'return null;'],
+  ['a number', '?number', 'result === 1', 'result === null', 'return 1;'],
 ])('a result that can be %s', async (_, type, right, wrong, body) => {
   const method = (claim: string) => results(`${contract(type, claim)}\nrun(f) { ${body} }`);
   expect(await check(method(right))).toEqual({ verified: ['Holder.run'], diagnostics: [] });
@@ -579,7 +580,6 @@ test.each([
     'return this.columns;',
     'A nullable field is not a number',
   ],
-  ['a number', '?number', 'true', 'return 1;', 'Expected null, undefined or a field'],
   [
     'a contract that uses the number',
     'number | undefined',

@@ -186,9 +186,11 @@ class Layers {
 }
 ```
 
-A method can read `size` and `has(k)`, call `set`, `add`, `delete` and `clear` as statements, and replace the map with `new Map()` without arguments. A contract can also read an entry with `get`:
+A method can read `size` and `has(k)`, call `set`, `add`, `delete` and `clear` as statements, and replace the map with `new Map()` without arguments. Code and contracts can also read an entry with `get`:
 
-- `this.names.get(k) === v` says that the key is there and that its value equals `v`. So `this.names.get(k) !== v` is true for a missing key. Use `has` to say whether a key is there. `v` cannot be `undefined` or another `get`.
+- `this.names.get(k)` is `undefined` for a missing key, so `this.names.get(k) === v` says that the key is there and that its value equals `v`. Use the result like any [value that can be `undefined`](../supported/values.md#values-that-can-be-null-or-undefined), as in `this.names.get(k) ?? 0`. A method can return it if its result type lists `undefined`, as in `number | undefined`.
+- If the values are objects, only a contract can use `get`, in a comparison with an object. `v` cannot be `undefined` or another `get` then.
+- `delete` gives whether the key was there, as in `if (this.names.delete(k))` or `return this.names.delete(k)`. Everything that JavaScript evaluates before it in the statement has to be a name or a constant, and the call cannot stand in an arm of `?:`, after `&&` or `||`, or in the condition of a loop.
 - Keys compare as in JavaScript: `NaN` is one key, `0` and `-0` are one key, and objects compare by identity. The value `NaN` equals nothing, including itself.
 - `old(this.names.get(k) === v)` and `old(this.names.has(k))` read the map at entry. `old(this.names).has(k)` reads the map that the field held at entry as it is now.
 
@@ -199,7 +201,7 @@ A method can read `size` and `has(k)`, call `set`, `add`, `delete` and `clear` a
 - Two fields can hold the same collection, also in two objects. After `this.names.set(k, v)`, a claim about `other.names` needs `@requires this.names !== other.names`.
 - Code that is not checked can change the map between two calls. So a method knows about its content only what its `@requires` says, and a class `@invariant` can only compare a map, as in `this.names === null`.
 - After a loop that changes a map, only the loop `@invariant` says what any map contains. Repeat there what the method needs afterwards, such as `this.names.has(id)`.
-- Unsupported: `get` in code, the result of `delete`, chained calls such as `this.names.set('a', 1).set('b', 2)`, iteration, `forEach`, `keys`, `values` and `entries`.
+- Unsupported: the result of `set` and `add`, chained calls such as `this.names.set('a', 1).set('b', 2)`, iteration, `forEach`, `keys`, `values` and `entries`.
 - A map stays in its field. It cannot be an argument, a local, a result or a condition, and it cannot come from elsewhere, as in `this.names = names` or `new Map(entries)`. It can be compared with another map or with `null`.
 - A method that changes a map in a field cannot have a `ReadonlyMap` or `ReadonlySet` parameter, and cannot read the `size` of an object without a known class, because the object can be that map.
 - A `Map` field is rejected if a checked file has a value that TypeScript accepts as a `Map` but whose methods could do something else, such as an object of `class Quiet extends Map` or of a class with an unknown base class, or if code replaces a method, as in `m.set = f`. The same holds for the other collections. With `--isolated`, only the checked file is searched.
