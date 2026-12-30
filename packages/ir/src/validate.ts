@@ -67,6 +67,8 @@ const texts = new Set<string>([
   'match',
   'afterMatch',
   'String',
+  'fromCharCode',
+  'decodeURIComponent',
   'encodeURIComponent',
 ]);
 

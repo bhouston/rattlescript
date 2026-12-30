@@ -121,18 +121,19 @@ test('counterexamples replay in Node', async () => {
   expect(JSON.parse(result.counterexamples[0]!.$result!)).toBe('n' + n);
 });
 
-test('binary64 numbers must be proved safe integers', async () => {
-  const unproved = await check(`export function f(x: number): string { return String(x); }`);
-  expect(unproved.messages).toEqual(['Number to string conversion requires a safe integer']);
-  const x = Number(unproved.counterexamples[0]!.x);
-  expect(Number.isSafeInteger(x)).toBe(false);
+test('String accepts all binary64 numbers and stays exact for safe integers', async () => {
+  const unrestricted = await check(`export function f(x: number): string {
+    ensures((r: string) => r !== '' && r === String(x)); return String(x);
+  }`);
+  expect(unrestricted.messages).toEqual([]);
+  expect(
+    (await check(`export function fraction(): string { ensures((r: string) => r === '0'); return String(0.5); }`))
+      .messages,
+  ).toEqual(['Postcondition failed']);
   for (const body of ['`${x}`', "'a' + x", "x + 'a'"])
     expect((await check(`export function f(x: number): string { return ${body}; }`)).messages).toEqual([
       'Number to string conversion requires a safe integer',
     ]);
-  expect((await check(`export function f(): string { return String(0.5); }`)).messages).toEqual([
-    'Number to string conversion requires a safe integer',
-  ]);
   const guarded = await check(`export function f(x: number): string {
     requires(Number.isSafeInteger(x) && x >= 0 && x < 10);
     ensures((r: string) => r.length === 1);

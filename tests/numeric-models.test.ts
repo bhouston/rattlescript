@@ -357,12 +357,17 @@ export function unknownText(s: string): string { return Number(s).toString(); }
 export function manyDigits(): string { return Number('0.1234567890123456789012').toString(); }
 export function plain(x: number): string { return x.toString(); }
 export function fraction(): string { return String(0.5); }`);
-  expect(result.verified).toEqual(['formatGraphValue', 'any', 'named', ...cases.map((_, i) => `graph${i}`)]);
+  expect(result.verified).toEqual([
+    'formatGraphValue',
+    'any',
+    'named',
+    ...cases.map((_, i) => `graph${i}`),
+    'fraction',
+  ]);
   expect(result.diagnostics.map((d) => d.message)).toEqual([
     'Postcondition failed',
     'Postcondition failed',
     'Postcondition failed',
-    'Number to string conversion requires a safe integer',
     'Number to string conversion requires a safe integer',
   ]);
 });

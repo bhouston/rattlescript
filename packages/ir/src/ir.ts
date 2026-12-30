@@ -76,8 +76,10 @@ export type StringMethod =
   // after it, which is '' without a match. Only `it.next()` of a `matchAll` has them.
   | 'match'
   | 'afterMatch'
-  // String(x) of a safe integer or bigint; args[0] is the number.
+  // String(x) of a number or bigint; args[0] is the number.
   | 'String'
+  | 'fromCharCode'
+  | 'decodeURIComponent'
   | 'encodeURIComponent';
 /** Whether a `math` method is `Number(x)` of a bigint or `BigInt(x)` of a number. */
 export const isConversion = (method: string) => method === 'Number' || method === 'BigInt';
