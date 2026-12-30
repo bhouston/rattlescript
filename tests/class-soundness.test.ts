@@ -1113,7 +1113,7 @@ export class Q {
   return performance.now();
 }`,
     extra: { 'o.js': `export const g = { now: () => -1 };` },
-    message: 'Expected a closed numeric import',
+    message: 'Expected a closed numeric import, or one that is a string or boolean literal',
   },
   {
     name: 'implies user',

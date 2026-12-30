@@ -1180,7 +1180,7 @@ let changing = 5;
 
   test.each([
     ['this.x = M;', 'Mutable numeric import M'],
-    ['this.x = S;', 'Expected a closed numeric import'],
+    ['this.x = S;', 'Expected float64, got string'],
     ['this.x = changing;', "Unknown or unsupported variable 'changing'"],
     ['this.x = list[1];', 'Expected float64, got undefined'],
     ['this.x = list.at(0);', 'The code list.at in line'],
