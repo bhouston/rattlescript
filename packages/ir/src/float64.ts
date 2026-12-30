@@ -1,6 +1,15 @@
 import { limitSolver, resourceCount, resourceLimits } from './solver-limits.js';
 import { resourceDelta } from './verified-resources.js';
-import { Z3_decl_kind as Op, type Expr, type Arith, type Bool, type Context, type FP, type Model } from 'z3-solver';
+import {
+  Z3_decl_kind as Op,
+  type Expr,
+  type Arith,
+  type BitVec,
+  type Bool,
+  type Context,
+  type FP,
+  type Model,
+} from 'z3-solver';
 import { maxTime } from './dates.js';
 import { corners, hull, operations, type Binary64Range } from './binary64-range.js';
 import type { Word } from './int32.js';
@@ -45,7 +54,7 @@ export interface FloatTerm {
   scaled?: { base: IntegerTerm; exponent: number };
   /** The exact sum or difference of safe integers, of which the value is the rounded one. */
   sum?: Sum;
-  /** Exact integer sum or difference when both the operand and result are safe integers. */
+  /** Exact integer sum or difference when both the operand and result are safe integers, or a power of two. */
   guardedSum?: { guard: Bool; z: Arith };
   /** The value is a known integer on some paths, as a call returns it. See `sameInteger` in the engine. */
   partly?: boolean;
@@ -748,6 +757,53 @@ export function square(base: FloatTerm): FloatTerm {
   };
 }
 
+/** The binary64 value of 2 ** n for a biased exponent n + 1023 from 1 to 2046. */
+const fromExponent = (biased: BitVec<11>): FP => {
+  const { ctx } = biased;
+  return ctx.substitute(conversions(ctx).exponent, [ctx.BitVec.const('value', 11), biased]) as FP;
+};
+
+/**
+ * `2 ** x`. The specification fixes 1 for both zeros, NaN for NaN, and `Infinity` and 0 for the infinities. For a whole
+ * x from 0 to 1023 the power is a binary64 value, which engines give exactly, as they do for a power of constants. Any
+ * other one is an unknown number that is not negative, and within the ranges that the ES pack gives for `Math.pow`.
+ */
+export function powerOfTwo(exponent: FloatTerm): FloatTerm {
+  const { z: x, integer: known } = exponent;
+  const { ctx } = x;
+  const sort = ctx.Float.sort64();
+  const val = (n: number) => ctx.Float.val(n, sort);
+  const literal = constant(x);
+  if (literal !== undefined && Number.isInteger(literal) && literal >= 0 && literal <= 1023)
+    return floating(val(2 ** literal));
+  const whole = known
+    ? known.z.ge(0).and(known.z.le(1023))
+    : classify('isInteger', exponent).and(x.ge(0)).and(x.le(1023));
+  const bits = known
+    ? ctx.Int2BV(known.z, 11)
+    : (ctx.substitute(conversions(ctx).unsigned, [ctx.Float.const('value', sort), x]) as BitVec<11>);
+  const any = ctx.Function.declare('#powerOfTwo', sort, sort).call(x) as FP;
+  const above = any.gt(0.5).and(x.gt(300).or(any.lt(1e301)));
+  const inRange = ctx.If(x.gt(0), above, any.ge(0).and(any.le(1)));
+  const other = ctx.If(x.isInf(), ctx.If(x.isNegative(), val(0), val(Infinity)), ctx.If(inRange, any, val(1)));
+  // The integer of a small power, for an exponent that is one.
+  const integerPower =
+    known &&
+    Array.from({ length: 53 }, (_, n) => n).reduceRight<Arith>(
+      (rest, n) => ctx.If(known.z.eq(n), ctx.Int.val(2 ** n), rest) as Arith,
+      ctx.Int.val(0),
+    );
+  return {
+    ...(integerPower && {
+      partly: true,
+      guardedSum: { guard: known.z.ge(0).and(known.z.le(52)), z: integerPower },
+    }),
+    ...floating(ctx.If(whole, fromExponent(bits.add(1023) as BitVec<11>), ctx.If(x.isNaN(), x, other)) as FP),
+    nonnegativeOrNaN: true,
+    nanCondition: classify('isNaN', exponent),
+  };
+}
+
 // For unbiased exponent e in [0,51] the low 52-e fraction bits
 // must be zero. Both zeros are integers, nonzero subnormals never are.
 // For a multiple of 2^power, the exponents are higher by the power.
@@ -859,7 +915,7 @@ export function displayFloat(ctx: Context, model: Model, x: FP): string {
 // A signed 54-bit vector represents the entire safe integer interval.
 const templates = new WeakMap<
   Context,
-  Record<'promote' | 'widen' | 'fround' | 'round' | 'ceil' | 'floor' | 'trunc', FP>
+  Record<'promote' | 'widen' | 'fround' | 'round' | 'ceil' | 'floor' | 'trunc' | 'exponent', FP> & { unsigned: Expr }
 >();
 function conversions(ctx: Context) {
   let result = templates.get(ctx);
@@ -871,7 +927,13 @@ function conversions(ctx: Context) {
       if (!ctx.isFP(term)) throw new Error('Invalid conversion result');
       return term;
     };
+    // The exponent bits of a whole number from 0 to 1023.
+    const cut = ctx.ast_from_string(
+      '(declare-const value (_ FloatingPoint 11 53))(assert (= ((_ fp.to_ubv 11) RTZ value) (_ bv0 11)))',
+    ) as Bool;
     result = {
+      unsigned: cut.arg(0),
+      exponent: parse('(_ BitVec 11)', '(fp #b0 value (_ bv0 52))'),
       promote: parse('Int', '((_ to_fp 11 53) RNE ((_ int_to_bv 54) value))'),
       floor: parse('(_ FloatingPoint 11 53)', '(fp.roundToIntegral RTN value)'),
       ceil: parse('(_ FloatingPoint 11 53)', '(fp.roundToIntegral RTP value)'),

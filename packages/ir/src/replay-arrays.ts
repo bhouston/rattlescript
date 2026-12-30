@@ -2,6 +2,7 @@ import type { Context, Model } from 'z3-solver';
 import type { Problem } from './answer.js';
 import { modelFloat } from './float64.js';
 import { arrayName, identities, isArray, isCollection, isGeneric, sortParts } from './ir.js';
+import { holdsPair } from './shapes.js';
 import { modelStringUnits } from './strings.js';
 import type { AnyTerm } from './terms.js';
 
@@ -65,6 +66,7 @@ export function captureInputs(ctx: Context, model: Model, problem: Problem, limi
   if (
     fields &&
     (!Array.isArray(fields) ||
+      holdsPair(fields) ||
       fields.some(
         (f) => typeof f.sort !== 'string' || f.collection || f.array || f.optional || f.when || f.indexed || f.nil,
       ))

@@ -40,6 +40,7 @@ const one = async (param: string, result: string, body: string, post = 'true') =
 };
 const numbers = [0, -0, 1, -2.5, NaN, Infinity];
 const pairs = numbers.flatMap((a) => numbers.map((b) => [a, b]));
+const lists = [[], ...pairs.map((r) => [r]), pairs.slice(0, 3), [pairs[7], pairs[7]]];
 /** Values for a parameter with this type. */
 const samples: Record<string, unknown[]> = {
   'r: R': pairs,
@@ -55,6 +56,13 @@ const samples: Record<string, unknown[]> = {
   'd: D': [null, 3].flatMap((a) => ['a', 7].map((b) => [a, 'auto', b])),
   'o: O': [{}, { tags: [] }, { tags: ['a', 'b'] }],
   'os: readonly O[]': [[], [{}], [{ tags: ['a'] }, {}], [{ tags: [] }]],
+  'p: { readonly r: R }': pairs.map((r) => ({ r })),
+  'o: { r?: R }': [{}, ...pairs.map((r) => ({ r }))],
+  'p: { readonly q: { readonly r: R } }': pairs.map((r) => ({ q: { r } })),
+  'o: { rs: readonly R[] }': lists.map((rs) => ({ rs })),
+  'os: readonly { r?: R }[]': [[], [{}], ...pairs.map((r) => [{ r }, {}])],
+  'rs: readonly R[]': lists,
+  'os: readonly { r: R }[]': lists.map((rs) => rs.map((r) => ({ r }))),
   '': [undefined],
 };
 
@@ -121,6 +129,32 @@ test.each([
     'return o.tags?.length ? [r[1], r[0]] : r;',
     'o.tags !== undefined || Object.is(result[0], r[0])',
   ],
+  // In a field of an object and in an array.
+  ['p: { readonly r: R }', 'number', 'return p.r[0];', 'Object.is(result, p.r[0])'],
+  ['p: { readonly r: R }', 'number', 'const [, b] = p.r; return b;', 'Object.is(result, p.r[1])'],
+  ['p: { readonly r: R }', 'number', 'return p.r.length;', 'result === 2'],
+  ['p: { readonly r: R }', 'number', 'const s = swap(p.r); return s[0];', 'Object.is(result, p.r[1])'],
+  ['o: { r?: R }', 'number', 'return o.r?.length ?? 0;', 'result === (o.r === undefined ? 0 : 2)'],
+  ['p: { readonly q: { readonly r: R } }', 'number', 'return p.q.r[1];', 'Object.is(result, p.q.r[1])'],
+  [
+    'o: { rs: readonly R[] }',
+    'number',
+    'return o.rs.length > 0 ? o.rs[0]![1] : 0;',
+    'o.rs.length > 0 ? Object.is(result, o.rs[0][1]) : result === 0',
+  ],
+  [
+    'os: readonly { r?: R }[]',
+    'number',
+    'return os[0]?.r?.length ?? 0;',
+    'result === (os.length > 0 && os[0].r !== undefined ? 2 : 0)',
+  ],
+  [
+    'os: readonly { r: R }[]',
+    'boolean',
+    'return os.some((o) => o.r[0] > 1);',
+    'os.length > 0 && os[0].r[0] > 1 ? result : os.length > 0 || !result',
+  ],
+  ['rs: readonly R[]', 'boolean', 'return rs.some(([a, b]) => a > b);', 'rs.length > 0 || !result'],
   ['d: D', 'boolean', 'return d[0] === null;', 'result === (d[0] === null)'],
   ['d: D', 'number', "return typeof d[2] === 'number' ? 1 : 2;", "result === (typeof d[2] === 'number' ? 1 : 2)"],
 ])('f(%s): %s { %s }', async (param, result, body, post) => {
@@ -190,13 +224,6 @@ test.each([
   ['r: readonly []', 'number', 'return r.length;', 'always empty'],
   ['r: readonly [R, R]', 'number', 'return r[0][0];', 'must be a number'],
   ['r: readonly [Date, Date]', 'number', 'return r[0].getTime();', 'Date'],
-  ['o: { r: R }', 'number', 'return o.r.length;', 'Record fields must be'],
-  ['o: { r?: R }', 'number', 'return o.r?.length ?? 0;', 'Record fields must be'],
-  ['o: { rs: readonly R[] }', 'number', 'return o.rs.length;', 'needs'],
-  ['o: { rs: readonly R[] }', 'number', 'return o.rs[0]!.length;', 'needs'],
-  ['os: readonly { r: R }[]', 'number', 'return os[0]!.r.length;', 'Record fields must be'],
-  ['os: readonly { r: R }[]', 'number', 'return os[0]!.r[0];', 'Record fields must be'],
-  ['os: readonly { r?: R }[]', 'number', 'return os[0]?.r?.length ?? 0;', 'Record fields must be'],
   ['o: Box<R>', 'number', 'return o.rows.length;', 'needs'],
   ['o: Box<number>, r: R', 'number', 'return o.rows[0]! + r.length;', 'out of bounds'],
   ['r: readonly [readonly number[], number]', 'number', 'return r[0].length;', 'must be a number'],
@@ -241,16 +268,9 @@ export function f(r) { return [r[1], r[0]]; }`,
   expect((await run("result[0] === 'a'")).diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
 });
 
-// In a field of an object, in an array and in a Zod schema, an array with a fixed length has no inputs.
+// Calls with a value of another kind, and Zod schemas.
 test.each([
-  ['p: { readonly r: R }', 'return p.r[0];', 'Record fields must be'],
-  ['p: { readonly r: R }', 'const [a] = p.r; return a;', 'Record fields must be'],
-  ['p: { readonly r: R }', 'return p.r.length;', 'Record fields must be'],
-  ['p: { readonly r: R }', 'return ordered(p.r);', 'Record fields must be'],
-  ['p: { readonly r: R; readonly xs: readonly number[] }', 'return p.xs.length + p.r[0];', 'Record fields must be'],
-  ['{ r }: { readonly r: R }', 'return r[0];', 'Record fields must be'],
-  ['p: { readonly q: { readonly r: R } }', 'return p.q.r[0];', 'Record fields must be'],
-  ['rs: readonly R[]', 'return rs.length;', 'Expected bigint, number, boolean or string'],
+  ['p: { readonly r: R }', 'return ordered(p.r);', 'Precondition failed calling ordered'],
   [
     'p: { readonly xs: readonly number[] }',
     'return ordered(p.xs as unknown as R);',
