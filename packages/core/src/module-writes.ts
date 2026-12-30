@@ -357,6 +357,17 @@ function isOwnMember({ expression }: Access) {
     );
 }
 
+/** `Error.stackTraceLimit` and `Error.prepareStackTrace` only decide the text of `stack`, which no contract can read. */
+const isStackOption = (node: ts.Expression) => {
+  if (!ts.isPropertyAccessExpression(node)) return false;
+  const object = unwrap(node.expression);
+  return (
+    ts.isIdentifier(object) &&
+    object.text === 'Error' &&
+    ['prepareStackTrace', 'stackTraceLimit'].includes(node.name.text)
+  );
+};
+
 // A data descriptor written out in full cannot run code on a read.
 function dataDescriptor(node: ts.Expression | undefined) {
   return (
@@ -763,7 +774,7 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
   function target(givenNode: ts.Expression, value?: Stored): void {
     const node = unwrap(givenNode);
     // A member of a local value still counts, as in `const Math = globalThis.Math; Math.max = f`.
-    if (!ts.isIdentifier(node) || !isOwnVariable(node)) refuse(builtin(node));
+    if (!isStackOption(node) && (!ts.isIdentifier(node) || !isOwnVariable(node))) refuse(builtin(node));
     if (ts.isIdentifier(node)) {
       // A local variable can have the same spelling as a top-level function.
       // Keep ambiguous writes and writes to the module binding itself.

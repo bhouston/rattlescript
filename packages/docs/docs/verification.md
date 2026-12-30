@@ -145,7 +145,7 @@ A proof relies on what `Math.abs`, `xs.every` or a method of a class does. Chang
 - **A definition of a getter,** as in `Object.defineProperty(counter, 'total', { value: 3 })`, if the class has a getter or a field `total`. For a field only an accessor counts.
 - **A declaration with the name of a built-in,** such as `const Math = {}`, and [`eval`, `Function`](supported/older-javascript.md#eval-and-function) and [`with`](supported/older-javascript.md#with).
 
-A new name on a prototype changes no method, so `Vector.prototype.isVector = true` is accepted.
+A new name on a prototype changes no method, so `Vector.prototype.isVector = true` is accepted. So is a write to `Error.stackTraceLimit` or `Error.prepareStackTrace`, which only decide the text of `stack`.
 
 **Assumed not to happen.** VerifyScript may report nothing, and a contract could be reported as verified although it is false:
 

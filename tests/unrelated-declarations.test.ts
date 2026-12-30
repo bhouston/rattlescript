@@ -226,6 +226,37 @@ describe('code that is not checked but changes what a proof relies on', () => {
     expect(messages).toContain('Unverified callee abs');
   });
 
+  // Both only decide the text of `stack`.
+  test('the options of Error for a stack', async () => {
+    const vendor = `export function trace() {
+  const error = Error as any, saved = error.prepareStackTrace;
+  (Error as any).prepareStackTrace = void 0;
+  (Error as any).stackTraceLimit = 5;
+  try { return String(new Error().stack); } finally { (Error as any).prepareStackTrace = saved; }
+}`;
+    const main = (claim: string) => `import './vendor.js';\n${abs.replace('result >= 0', claim)}`;
+    const right = await check({ 'a.ts': main('result >= 0'), 'vendor.ts': vendor });
+    expect(right.verified).toEqual(['abs']);
+    expect(right.messages.join()).not.toContain('may be replaced');
+    const wrong = await check({ 'a.ts': main('result > 0'), 'vendor.ts': vendor });
+    expect(wrong.verified).toEqual([]);
+    expect(wrong.messages).toContain('Postcondition failed');
+  });
+  test.each([
+    'Error.prototype.name = "x";',
+    '(Error as any).captureStackTrace = 1;',
+    '(Error as any)["is" + "Error"] = 1;',
+  ])('another member of Error: %s', async (code) => {
+    const { verified, messages } = await check(`${code}\n${good}${abs}`);
+    expect(verified).toEqual(['same']);
+    expect(messages.join()).toContain('may be replaced by code that is not checked');
+  });
+  test('a checked function that sets an option of Error', async () => {
+    const set =
+      '/** @ensures result === 1 */\nexport function set(): number { (Error as any).stackTraceLimit = 5; return 1; }\n';
+    expect((await check(set)).verified).toEqual([]);
+  });
+
   test('a method of an array', async () => {
     const every =
       '/** @ensures result === true */\nexport function every(xs: readonly number[]): boolean { return xs.every((x) => true || x === 1); }\n';
