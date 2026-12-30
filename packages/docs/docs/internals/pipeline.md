@@ -133,6 +133,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **Evaluation order.** For arithmetic returns, `lower-updates.ts` emits a leading prefix or compound update before the expression that reads the new value. For a conditional update it saves the comparison in a temporary and branches on it. The lowering also recognizes a function parameter by its declaration for a `typeof` guard, and preserves the time value of a copied Date through unary plus.
 
+**Square roots of sums of squares.** After validating a global ES pack call, `methodCall` in `lower-objects.ts` lowers `Math.sqrt(a ** 2 + b ** 2)` to the IEEE square root intrinsic. The operand can be NaN. The intrinsic preserves it and evaluates the original sum once. Other executable square roots keep their pack precondition.
+
 **A bounded spread.** For `Math.max(0, ...xs)`, `mathCall` in `lower-math.ts` stores the array separately from the fixed arguments on the `math` expression. `Execution` evaluates the fixed arguments and then the array once. It asks whether the total can exceed nine and folds up to that limit with the ordinary maximum operation. Each slot beyond the array length repeats the first argument, preserving NaN and the sign of zero.
 
 **Exceptions.** A `throw` ends the path without a result.
