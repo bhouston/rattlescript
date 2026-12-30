@@ -305,6 +305,7 @@ export function recordValues(
   while (ts.isParenthesizedExpression(node)) node = node.expression;
   if (!ts.isObjectLiteralExpression(node)) return fail(node, 'Return a fresh object literal');
   const props = new Map<string, ts.Expression>();
+  let lastRead = -1;
   for (const p of node.properties) {
     if (
       (!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) ||
@@ -315,9 +316,14 @@ export function recordValues(
       return fail(p, 'Expected unique declared record fields');
     // The engine evaluates fields in signature order. A later initializer
     // can change an earlier field through a method call.
-    if (ordered && fields[props.size]?.name !== p.name.text)
-      return fail(p, 'Return the fields in the order of the JSDoc declaration');
-    props.set(p.name.text, ts.isPropertyAssignment(p) ? p.initializer : p.name);
+    // Moving a numeric literal past another initializer has no effect.
+    const value = ts.isPropertyAssignment(p) ? p.initializer : p.name;
+    if (ordered && !ts.isNumericLiteral(value)) {
+      const index = fields.findIndex((f) => f.name === p.name.text);
+      if (index <= lastRead) return fail(p, 'Return the fields in the order of the JSDoc declaration');
+      lastRead = index;
+    }
+    props.set(p.name.text, value);
   }
   const tag = props.get('ok');
   const ok = tag?.kind === ts.SyntaxKind.TrueKeyword;
