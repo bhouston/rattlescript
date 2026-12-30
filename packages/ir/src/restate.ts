@@ -480,8 +480,8 @@ const maxCompared = 12;
  * place outside the range is NaN too. That only adds models with several NaN, so `unsat` is a proof.
  *
  * With `abstract`, for an attempt that can only prove, each other operation becomes a fresh function of its operands. The
- * actual operation is one of these functions, and the facts about rounding are true for it. A part of the formulas
- * without such a form is left out.
+ * actual operation is one of these functions, and the facts about rounding are true for it. An array with changed
+ * elements becomes the array of their places with the same changes. A part of the formulas without such a form is left out.
  */
 export function ordered(ctx: Context, formulas: Bool[], abstract = false): Ordered | undefined {
   class Calculates extends Error {}
@@ -499,8 +499,22 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
     ctx.And(isNumber(a), isNumber(b), compareInts(op, plain(a), plain(b)));
   const mirror = (a: Arith) => ctx.Int.val(-1).sub(a);
 
+  const arrays = new Map<number, Z3Expr>();
+  let changed = false;
+  /** The places of the elements. */
   function array(t: Z3Expr): Z3Expr {
-    if (kindOf(t) !== Op.Z3_OP_UNINTERPRETED || t.numArgs()) throw new Calculates();
+    let result = arrays.get(t.id());
+    if (!result) arrays.set(t.id(), (result = changedArray(t)));
+    return result;
+  }
+  function changedArray(t: Z3Expr): Z3Expr {
+    const kind = kindOf(t);
+    if (abstract && (kind === Op.Z3_OP_STORE || kind === Op.Z3_OP_ITE)) {
+      changed = true;
+      if (kind === Op.Z3_OP_ITE) return ctx.If(visit(t.arg(0)) as Bool, array(t.arg(1)), array(t.arg(2)));
+      return (array(t.arg(0)) as SMTArray).store(visit(t.arg(1)) as Arith, visit(t.arg(2)) as Arith);
+    }
+    if (kind !== Op.Z3_OP_UNINTERPRETED || t.numArgs()) throw new Calculates();
     return ctx.Const('#places ' + String(t.decl().name()), ctx.Array.sort(int, int));
   }
   /** Whether an array has float64 elements at integer positions. */
@@ -665,7 +679,7 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
         throw error;
       }
     });
-    return functions.size ? { formulas: [...translated, ...facts(split)], places } : undefined;
+    return functions.size || changed ? { formulas: [...translated, ...facts(split)], places } : undefined;
   } catch (error) {
     if (error instanceof Calculates || error instanceof TooLarge) return;
     throw error;
