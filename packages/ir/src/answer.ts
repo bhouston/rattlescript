@@ -202,11 +202,11 @@ function unknownFloats(...rest: Z3Expr[]): FP[] {
   return found;
 }
 
-/** A call of a built-in with an unknown result, and what this engine gives for the values of the inputs. */
+/** A call of a built-in with an unknown result, and what this engine gives for a value of the input. */
 export interface HostCall {
-  inputs: (Seq | FP)[];
+  input: Seq | FP;
   result: Seq | FP;
-  value: (...inputs: (string | number)[]) => string | number | undefined;
+  value: (input: string | number) => string | number | undefined;
   /** An input that has this result. */
   inverse?: (result: number) => string;
 }
@@ -218,18 +218,15 @@ function hostFacts(ctx: Context, calls: HostCall[], model: Model): { is: Bool; r
     ctx.isFP(z)
       ? (z.eq(ctx.Float.val(value as number, ctx.Float.sort64())) as Bool)
       : z.eq(stringLiteral(ctx, value as string));
-  const all = (inputs: (Seq | FP)[], values: (string | number)[]) =>
-    ctx.And(...inputs.map((input, i) => is(input, values[i]!)));
-  return calls.flatMap(({ inputs, result, value, inverse }) => {
-    const given = inputs.map(read);
-    if (!given.every((input) => input !== undefined)) return [];
-    const right = value(...given);
+  return calls.flatMap(({ input, result, value, inverse }) => {
+    const given = read(input);
+    const right = given === undefined ? undefined : value(given);
     const found = read(result);
-    if (right === undefined || Object.is(found, right)) return [];
+    if (given === undefined || right === undefined || Object.is(found, right)) return [];
     const text = typeof found === 'number' ? inverse?.(found) : undefined;
     const other =
-      text !== undefined && Object.is(value(text), found) ? all(inputs, [text]).and(is(result, found!)) : undefined;
-    return [{ is: all(inputs, given), right: is(result, right), other }];
+      text !== undefined && Object.is(value(text), found) ? is(input, text).and(is(result, found!)) : undefined;
+    return [{ is: is(input, given), right: is(result, right), other }];
   });
 }
 
@@ -1272,10 +1269,6 @@ export class Answering {
         for (let round = 0; found; round++) {
           const right = hostFacts(this.ctx, problem.hosted, found);
           if (!right.length) break;
-          const results = problem.hosted.map(({ result }) => result);
-          const numbers = unknownFloats(...solver.assertions())
-            .filter((z) => !results.some((result) => result.eqIdentity(z)))
-            .map((z): [FP, FP] => [z, found!.eval(z, true) as FP]);
           found.release();
           found = undefined;
           retry?.release();
@@ -1287,13 +1280,6 @@ export class Answering {
           const same = right.flatMap((call) => [call.is, call.right]);
           const other = right.map((call) => call.other ?? call.is.and(call.right));
           const steps = Math.min(budget, resourceLimits.fresh);
-          // The inputs of a call can themselves be calculated, as in Math.atan2(Math.sqrt(a), b). Then a value of `a` is
-          // easy to check and hard to find from them.
-          if (round < 8 && numbers.length) {
-            const facts = real.map((fact) => this.ctx.substitute(fact, ...numbers) as Bool);
-            const pinned = numbers.map(([z, value]) => z.eq(value) as Bool);
-            if ((await search([...facts, ...pinned], steps)) === 'sat') found = modelOf(retry!);
-          }
           for (const facts of round < 8 ? [same, other, []] : [])
             if (!found && (await search([...facts, ...real], steps)) === 'sat') found = modelOf(retry!);
         }
