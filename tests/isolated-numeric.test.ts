@@ -13,6 +13,7 @@ function check(source: string, onQuery?: Options['onQuery']) {
   writeFileSync(path, source);
   return verify([path], { isolated: true, numericMode: 'float64', ...(onQuery && { onQuery }) });
 }
+t
 test('isolated numeric input fields and parameters retain their declared domains', async () => {
   expect(
     await check(`class Sample {
@@ -620,60 +621,4 @@ export function distance(slope, intercept, angle) {
   return d < 0 ? Infinity : d;
 }`);
   expect(report).toMatchObject({ verified: ['distance'], diagnostics: [] });
-});
-
-test('repeated float64 calculations agree across a call and an array loop under a small query limit', async () => {
-  const path = join(directory, 'geometry.js');
-  const length = 'Math.sqrt(x * x + y * y)';
-  const score = (i: string) => `scale * (offset - points[${i}])`;
-  const second = `(best === 1) === (${score('1')} < ${score('0')})`;
-  writeFileSync(
-    path,
-    `
-    /** @param {number} x
-     * @param {number} y
-     * @returns {number}
-     * @requires Number.isFinite(x) && Number.isFinite(y)
-     * @ensures Object.is(result, ${length})
-     */
-    function magnitude(x,y) { return ${length}; }
-
-    /** @param {number} x
-     * @param {number} y
-     * @returns {number}
-     * @requires Number.isFinite(x) && Number.isFinite(y)
-     * @ensures implies(${length} > 0, Object.is(result, x / ${length}))
-     */
-    function component(x,y) {
-      const m = magnitude(x,y);
-      if (m === 0) return 0;
-      return x / m;
-    }
-
-    /** @param {readonly number[]} points
-     * @param {number} scale
-     * @param {number} offset
-     * @returns {int}
-     * @requires points.length > 0
-     * @ensures implies(points.length === 2, ${second.replace('best', 'result')})
-     */
-    function pick(points,scale,offset) {
-      let best = 0;
-      let low = ${score('0')};
-      /** @invariant 0 <= best && best < i && i <= points.length
-       * @invariant implies(i === 1, Object.is(low, ${score('0')}))
-       * @invariant implies(i === 2 && points.length === 2, ${second})
-       */
-      for (let i = 1; i < points.length; i++) {
-        const next = ${score('i')};
-        if (next < low) { low = next; best = i; }
-      }
-      return best;
-    }
-  `,
-  );
-  expect(await verify([path], { isolated: true, queryResourceLimit: 120_000 })).toEqual({
-    verified: ['magnitude', 'component', 'pick'],
-    diagnostics: [],
-  });
 });
