@@ -303,6 +303,23 @@ export function wrongStores(
   };
   const isRight = (value: ts.Expression, target: ts.Type) =>
     testedCast(value, checker) && checker.isTypeAssignableTo(checker.getTypeAtLocation(value), target);
+  const isPrimitive = (type: ts.Type) =>
+    !!(
+      type.flags &
+      (ts.TypeFlags.StringLike |
+        ts.TypeFlags.NumberLike |
+        ts.TypeFlags.BigIntLike |
+        ts.TypeFlags.BooleanLike |
+        ts.TypeFlags.ESSymbolLike)
+    );
+  /** Whether a value fits apart from a brand, as in `string & { brand: 'id' }`, which no value has when the code runs. */
+  const fitsBrand = (type: ts.Type, target: ts.Type) =>
+    partsOf(type).every((given) =>
+      partsOf(target).some((part) => {
+        const plain = part.isIntersection() ? part.types.filter(isPrimitive) : [];
+        return (plain.length ? plain : [part]).every((one) => checker.isTypeAssignableTo(given, one));
+      }),
+    );
   const inElement = (path: readonly string[]) => (path[0] === element ? path.slice(1) : path);
   /**
    * The problem of a cast that picks some types of a union, in a value that the code stores: in an element, a member, a
@@ -325,7 +342,8 @@ export function wrongStores(
       const parts = partsOf(given!);
       const picks = parts.length > 1 && partsOf(chosen!).every((part) => parts.includes(part));
       if (!picks) {
-        const found = hides ? mismatchAt(checker.getTypeAtLocation(from), target, path) : undefined;
+        const type = checker.getTypeAtLocation(from);
+        const found = hides && !fitsBrand(type, target) ? mismatchAt(type, target, path) : undefined;
         if (!found) return among(value.expression);
         return { message: `${found.message}. The cast to ${checker.typeToString(chosen!)} hides it` };
       }
