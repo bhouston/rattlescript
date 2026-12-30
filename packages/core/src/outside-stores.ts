@@ -189,6 +189,7 @@ const functionOf = (node: ts.Node) => ts.findAncestor(node.parent, (n) => ts.isF
  * static member. So a store that can break what a checked method assumes about an object has to stop that method.
  *
  * With `apart` it looks only in those files, which no import connects with the others and no check reads.
+ * With `everywhere` it looks in the checked methods too, because their check does not cover the static members of a class.
  */
 export function outsideStores(
   files: ts.SourceFile[],
@@ -197,6 +198,7 @@ export function outsideStores(
   apart?: ts.SourceFile[],
   /** The search in the files apart, which can break the range of a field too. */
   elsewhere?: { rangeStore(read: Read, cls: ts.ClassLikeDeclaration, type: string): ts.Node | undefined },
+  everywhere = false,
 ) {
   const searched = apart ?? files;
   // Only the texts matter: the base classes are found by name, and no type, library or other finding is read.
@@ -240,7 +242,7 @@ export function outsideStores(
   /** Whether code is in a method that is checked: one with a contract, or any of a class that keeps an invariant. */
   const checkedMember = (node: ts.Node) => {
     const cls = topLevel(node);
-    const member = !apart && contractClass(cls) && ts.findAncestor(node, (n) => n.parent === cls);
+    const member = !apart && !everywhere && contractClass(cls) && ts.findAncestor(node, (n) => n.parent === cls);
     if (!member || !ts.isClassElement(member) || isStaticMember(member)) return false;
     const all = keepsInvariant(cls);
     // The check of the constructor covers the first value of a field, but no function in it.
@@ -697,6 +699,9 @@ export function outsideStores(
     list.flatMap((node) => (ts.isSpreadElement(node) ? spread(node.expression) : [argument(node)]));
   /** The function of `Object` or `Reflect` that a call uses, also under another name, and what it gets. */
   function reflection(call: ts.CallExpression): Reflection | undefined {
+    const { expression: callee } = call;
+    if (isAccess(callee) && /^__define[GS]etter__$/.test(keyOf(callee) ?? ''))
+      return { node: call, name: 'defineProperty', given: argumentsOf([callee.expression, ...call.arguments]) };
     const direct = reflected(call);
     if (direct) return { node: call, name: direct, given: argumentsOf(call.arguments) };
     const target = reflectedTarget(call, typeOf);
@@ -995,6 +1000,31 @@ export function outsideStores(
       return !!value && valueFits(value, type);
     });
 
+  const isInstance = (type: ts.Type, cls: ts.ClassLikeDeclaration) => {
+    const of = classOf(type);
+    return !!of && related(of, cls) && !type.getConstructSignatures().length;
+  };
+  const asInstance = new Map<ts.ClassLikeDeclaration, boolean>();
+  /** Whether code gives the class itself, not an instance, the type of an instance or none, as in `const o: any = Grid`. */
+  function usedAsInstance(cls: ts.ClassLikeDeclaration): boolean {
+    const hides = (type: ts.Type | undefined) => !!type && (!known(type) || isInstance(type, cls));
+    const visit = (node: ts.Node): boolean => {
+      if ((ts.isIdentifier(node) && ts.isExpression(node)) || node.kind === ts.SyntaxKind.ThisKeyword) {
+        let use = node as ts.Expression;
+        const type = typeOf(use);
+        const of = type.getConstructSignatures().length ? classOf(type) : undefined;
+        if (of && related(of, cls))
+          for (; ; use = use.parent as ts.Expression) {
+            if (hides(typeOf(use)) || hides(checker.getContextualType(use))) return true;
+            if (!wrapper(use.parent)) break;
+          }
+      }
+      return !!ts.forEachChild(node, (child) => visit(child) || undefined);
+    };
+    if (!asInstance.has(cls)) asInstance.set(cls, searched.some(visit));
+    return asInstance.get(cls)!;
+  }
+
   type Broken = { node: ts.Node; key?: string } | undefined;
   const broken = new Map<ts.ClassDeclaration, Broken>();
   return {
@@ -1006,6 +1036,16 @@ export function outsideStores(
       !(!ts.isClassLike(object) && literal(object)) &&
       (!cls || holds(object, checker.getTypeAtLocation(cls), cls, true, undefined, true)),
     rangeStore,
+    /** A store that can give a static member of a class another value. */
+    staticStore(cls: ts.ClassDeclaration, key: string) {
+      const owner = checker.getTypeOfSymbolAtLocation(checker.getTypeAtLocation(cls).symbol, cls);
+      return storeOf({ owner, key }, cls, ({ node, object }) => {
+        // `staticChange` finds the static members that a subclass declares.
+        if (ts.isPropertyDeclaration(node) || ts.isParameter(node)) return true;
+        // An instance can have a field of the same name.
+        return isInstance(typeOf(object), cls) && !usedAsInstance(cls);
+      });
+    },
     replacementOf: (read: Read, cls: ts.ClassDeclaration, ignored: (change: FieldChange) => boolean) =>
       storeOf(read, cls, ignored, true),
     maySame,

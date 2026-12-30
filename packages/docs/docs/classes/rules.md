@@ -17,7 +17,7 @@ Top-level functions in the same module keep the ordinary checker and its feature
 
 - **`implements`** is accepted, but a method does not know a contract that stands in the interface.
 - **Decorators, static blocks and computed member names** are reported as unsupported.
-- **A static field** can have any initial value, such as `static readonly max = 60`, but a method cannot read it. Code in it that may replace a method or a built-in is reported.
+- **A static field** can have any initial value, but a method can [read it](accessors.md#read-a-static-field) only if it starts as a number, a string or a boolean and never changes, as in `static readonly max = 60`. Code in it that may replace a method or a built-in is reported.
 - **A constructor that returns a value** rejects the class, except for `return this` and for a parameter that is already an instance: `if (x instanceof Point) return x;` as a statement of its own, before any use of `this`, in a project whose code does not mention `Symbol.hasInstance`. The parameter keeps its value in the whole constructor. Checked code can use the objects of such a class, but not `new Point(...)`, because the result can be an object that other code holds. The methods of a subclass are rejected, because `new Child(point)` gives a `Point`.
 - **[Parameter properties](../unsupported.md#parameter-properties)** work only as numeric ones in the empty constructor of a class with only fields and getters, such as `constructor(public width = 300) {}`.
 - **Optional fields, other parameter properties, `as` casts and type parameters** inside a class are rejected. Unrelated classes in the file are still checked. A method cannot use the rejected class, nor one to which an interface of the same name adds members.

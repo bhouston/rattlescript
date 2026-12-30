@@ -2,7 +2,15 @@ import { integerInRange } from './verified-es.js';
 import { integerDomain } from '@verifyscript/ir';
 import type { MethodSources, Misfit } from './method-source.js';
 import type { ViewName } from './lower-views.js';
-import { changesInstanceof, derivedClasses, instanceofChanged, returnedBefore, returnsGiven } from './patches.js';
+import {
+  changesInstanceof,
+  derivedClasses,
+  instanceofChanged,
+  returnedBefore,
+  returnsGiven,
+  strayThis,
+  type StaticScope,
+} from './patches.js';
 import { hasBase, superCall } from './subclasses.js';
 import {
   bindingName,
@@ -1996,13 +2004,19 @@ export class Methods {
       ts.getJSDocTags(member).some((t) => t.tagName.text === 'numeric')
     )
       throw new Error('Expected a unique synchronous static method ' + label);
-    if (contains(member, (node) => node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword))
-      throw new Error('A static method using this or super is unsupported');
+    const wrong = strayThis(member);
+    if (wrong) throw new Error(wrong);
     this.checkMember(cls, member, cls, true);
     for (const { computed } of this.writers([cls]))
       if (computed.some((target) => !freshObject(target)))
         throw new Error(label + ' may be replaced by a computed write');
     return member;
+  }
+
+  /** What can change the static members of a class. */
+  statics(type: ClassRef): StaticScope {
+    const cls = stable(this.resolve(type));
+    return this.checked?.statics ? this.checked.statics(cls) : { cls, files: this.program() };
   }
 
   /** Only a direct assignment on a known class can call a setter. */

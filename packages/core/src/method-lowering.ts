@@ -127,6 +127,7 @@ import {
 import { setsField, structural } from './class-fields.js';
 import { constant, importsOne, type Constants } from './module-scope.js';
 import { memberKey, moduleWrites, wrapper } from './module-writes.js';
+import { staticChange, staticValue } from './patches.js';
 import { arrayArgument, instantiation } from './lower-calls.js';
 import { recordResult } from './record-results.js';
 import { jsdocFields, maybeOf, members } from './records.js';
@@ -2161,9 +2162,15 @@ function lowerWith(
         return node.arguments[0]!;
     }
 
-    /** Require the actual class binding. A parameter or a local can have the same name. */
+    /** Require the actual class binding. A parameter or a local can have the same name. In a static method, `this` is it. */
     function staticOwner(callee: ts.PropertyAccessExpression) {
       const { expression } = callee;
+      const own =
+        expression.kind === ts.SyntaxKind.ThisKeyword &&
+        ts.isMethodDeclaration(declaration) &&
+        isStaticMember(declaration);
+      if (own && ts.isClassDeclaration(declaration.parent) && declaration.parent.name)
+        return { file, name: declaration.parent.name.text };
       if (
         !ts.isIdentifier(expression) ||
         !ts.isClassDeclaration(declaration.parent) ||
@@ -2173,8 +2180,17 @@ function lowerWith(
       return { file, name: expression.text };
     }
 
+    /** The static method that a call through the class runs, or one through `this`, which can be a subclass. */
+    function ownStatic(owner: ClassRef, callee: ts.PropertyAccessExpression) {
+      const key = callee.name.text;
+      const inherited = callee.expression.kind === ts.SyntaxKind.ThisKeyword;
+      const change = staticChange(methods.statics(owner), key, inherited);
+      if (change) fail(callee, `${callee.getText()} may run another method, because ${change}`);
+      return methods.staticMethod(owner, key);
+    }
+
     function refers(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): boolean {
-      if (lowering.parts.has(node)) return false;
+      if (lowering.parts.has(node) || (ts.isPropertyAccessExpression(node) && staticOwner(node))) return false;
       const inner = (child: ts.Expression) => refers(lowering, child, scope, mode);
       if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) || isAccess(node))
         return inner(node.expression);
@@ -2184,7 +2200,8 @@ function lowerWith(
       }
       if (ts.isNewExpression(node)) return !!made(node);
       if (isFallback(node)) return !!optional(lowering, node.left, scope);
-      if (!ts.isCallExpression(node)) return node.kind === ts.SyntaxKind.ThisKeyword;
+      // In a static method, `this` is the class.
+      if (!ts.isCallExpression(node)) return node.kind === ts.SyntaxKind.ThisKeyword && (isMethod || getters.size > 0);
       const entry = entryValue(node, mode);
       if (entry) return inner(entry);
       if (!ts.isPropertyAccessExpression(node.expression)) return false;
@@ -3189,7 +3206,7 @@ function lowerWith(
       const target =
         setter ??
         (owner && ts.isPropertyAccessExpression(callee)
-          ? (methods.staticMethod(owner, callee.name.text) ?? fail(node, 'Expected a static method ' + name))
+          ? (ownStatic(owner, callee) ?? fail(node, 'Expected a static method ' + name))
           : above
             ? methods.creator(cls, false)
             : created
@@ -3490,7 +3507,14 @@ function lowerWith(
       const count = counterValue(node);
       if (count !== undefined) return integer(count, loc);
       const imported = ts.isIdentifier(node) && checker.getSymbolAtLocation(node)?.declarations?.some(importsOne);
-      const text = imported ? methods.numericImport(node) : undefined;
+      const owner = ts.isPropertyAccessExpression(node) && staticOwner(node);
+      const inherited = !!owner && node.expression.kind === ts.SyntaxKind.ThisKeyword;
+      const text = imported
+        ? methods.numericImport(node)
+        : owner
+          ? staticValue(methods.statics(owner), node.name.text, inherited)
+          : undefined;
+      if (inherited && !text) fail(node, `${node.getText()} is no static field of ${owner.name} with a known value`);
       if (text) {
         // The initializer is lowered as it is, so that it has the terms of a contract that repeats it.
         const [initializer] = ts.createSourceFile(file.fileName, text, ts.ScriptTarget.ES2022, true).statements;

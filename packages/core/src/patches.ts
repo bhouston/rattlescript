@@ -1,12 +1,12 @@
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
-import { builtIn } from './extensions.js';
+import { builtIn, javascriptFile } from './extensions.js';
 import { hasContractTag } from './contract-expression.js';
-import { foreignWrites, isAccess, memberKey, wrapper, unwrap } from './module-writes.js';
+import { foreignWrites, isAccess, isNewObject, memberKey, wrapper, unwrap } from './module-writes.js';
 import { constantTable, resolveSymbol, valueSymbol, type Constants } from './module-scope.js';
 import { bindingOf } from './scopes.js';
 import { location, Unsupported } from './unsupported.js';
-import { assigned } from './untrusted.js';
+import { assigned, literalValue } from './untrusted.js';
 
 // Code that no check reads can replace a built-in object or method, or a method of a checked class. `moduleWrites` finds
 // what it changes. This finds the checked code that depends on it.
@@ -715,3 +715,95 @@ export const overrides = (cls: ts.ClassLikeDeclaration, { key, data, above }: Me
       !(data && ts.isPropertyDeclaration(m)) &&
       (memberKey(m.name) ?? key) === key,
   );
+
+/** Whether each `this` in a static member reads a member or calls a method of the class that runs it, and why not. */
+export function strayThis(member: ts.ClassElement): string | undefined {
+  const stray = (node: ts.Node): boolean => {
+    if (node.kind === ts.SyntaxKind.SuperKeyword) return true;
+    if (node.kind === ts.SyntaxKind.ThisKeyword)
+      return (
+        !ts.isPropertyAccessExpression(node.parent) ||
+        assigned(node.parent) ||
+        ts.isDeleteExpression(node.parent.parent)
+      );
+    // Another function has its own `this`.
+    if (node !== member && ts.isFunctionLike(node) && !ts.isArrowFunction(node))
+      return !!ts.forEachChild(node, function find(n): boolean {
+        return n.kind === ts.SyntaxKind.ThisKeyword || !!ts.forEachChild(n, find);
+      });
+    return !!ts.forEachChild(node, stray);
+  };
+  return ts.forEachChild(member, stray)
+    ? 'A static method can use this only to read a static field or to call a static method, as in this.size'
+    : undefined;
+}
+
+/** What a search for the changes of static members looks at. An isolated check knows no types, so any object can be the class. */
+export interface StaticScope {
+  /** The class as the user wrote it. The JavaScript form of a TypeScript class has no values of static fields. */
+  cls: ts.ClassDeclaration;
+  files: readonly ts.SourceFile[];
+  /** A store that can change a static member of the class or of a subclass. */
+  stored?: (key: string) => ts.Node | undefined;
+  /** Whether a class can be a subclass. */
+  derives?: (other: ts.ClassLikeDeclaration) => boolean;
+}
+
+/**
+ * Why a static member may not be the one that its class declares: code can write to it, or, if code reads it from `this`,
+ * a subclass has its own.
+ */
+export function staticChange(
+  { cls, files, stored, derives = () => true }: StaticScope,
+  key: string,
+  inherited: boolean,
+): string | undefined {
+  const byName = () =>
+    files
+      .map(foreignWrites)
+      .flatMap(({ foreign, unnamed }) => [...(foreign.get(key) ?? []), ...unnamed])
+      .find((object) => !isNewObject(object));
+  const at = stored ? stored(key) : byName();
+  if (at) return `code in ${basename(at.getSourceFile().fileName)}:${location(at).line} can change it`;
+  for (const file of files) {
+    const name = basename(file.fileName);
+    const own = (m: ts.ClassElement) =>
+      ts.isClassStaticBlockDeclaration(m) || (isStaticMember(m) && !!m.name && (memberKey(m.name) ?? key) === key);
+    const other = inherited && derivedClasses(file).find((c) => c !== cls && c.members.some(own) && derives(c));
+    if (other) return `${nameOf(other)} in ${name} can have its own. Use ${nameOf(cls)}.${key} in place of this.${key}`;
+  }
+}
+
+/** The text of the literal that a static field always has as its value. Undefined if the class has no such field. */
+export function staticValue(scope: StaticScope, key: string, inherited: boolean): string | undefined {
+  const { cls } = scope;
+  const statics = cls.members.filter(isStaticMember);
+  const at = statics.findIndex((m) => m.name && ts.isIdentifier(m.name) && m.name.text === key);
+  const field = statics[at];
+  if (!field || !ts.isPropertyDeclaration(field)) return;
+  const label = `${nameOf(cls)}.${key}`;
+  // An earlier initializer can call a method before this field has its value.
+  const simple = (m: ts.ClassElement) =>
+    ts.isMethodDeclaration(m) || (ts.isPropertyDeclaration(m) && !!m.initializer && literalValue(m.initializer));
+  if (
+    !field.initializer ||
+    ts.isRegularExpressionLiteral(field.initializer) ||
+    !statics.slice(0, at + 1).every(simple) ||
+    statics.some((m) => m !== field && (memberKey(m.name!) ?? key) === key) ||
+    [cls, field].some(decorated)
+  )
+    throw new Error(
+      `The value of ${label} is unknown here. It needs a number, a string or a boolean as its value, and so does each static field before it`,
+    );
+  // Code outside the check can use the class.
+  if (
+    !(ts.getCombinedModifierFlags(field) & (ts.ModifierFlags.Readonly | ts.ModifierFlags.Private)) &&
+    !ts.getJSDocReadonlyTag(field)
+  )
+    throw new Error(
+      `The value of ${label} is unknown here, because code in another file can change it. Declare it as ${javascriptFile.test(cls.getSourceFile().fileName) ? '`@readonly`' : '`static readonly`'}`,
+    );
+  const change = staticChange(scope, key, inherited);
+  if (change) throw new Error(`The value of ${label} is unknown here, because ${change}`);
+  return field.initializer.getText();
+}

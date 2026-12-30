@@ -194,6 +194,7 @@ export class MethodSources {
     /** Whether a write in another file can change an object of a class, if an ordinary run knows the types there. */
     readonly mayWrite?: ClassInputs['mayWrite'],
     readonly linked?: ClassInputs['linked'],
+    readonly statics?: ClassInputs['statics'],
     readonly browserObject?: ClassInputs['browserObject'],
   ) {}
 

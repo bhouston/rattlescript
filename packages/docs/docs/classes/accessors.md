@@ -168,4 +168,45 @@ VerifyScript checks the preconditions of the setter and follows its stores. The 
 - A setter call is a direct assignment on `this` in an instance method.
 - A setter that takes a number can omit the parameter type when called this way. Give other setters a `@param` type.
 - Declare the result of a static method with `@returns` if it cannot be inferred.
-- A static method is rejected if it uses `this` or `super`, if a name shadows the class binding, or if a write may replace the method. A computed write such as `counts[key] = 1` on a fresh `const counts = {}` cannot replace a static method.
+- A static method is rejected if it uses `super`, if a name shadows the class binding, or if a write may replace the method. It can use `this` only as in the next section. A computed write such as `counts[key] = 1` on a fresh `const counts = {}` cannot replace a static method.
+
+## Read a static field
+
+A method and its contract can read a static field through the name of the class. In a static method, `this` stands for the class too:
+
+```js
+export class Grid {
+  /** @readonly */
+  static size = 10;
+
+  /**
+   * @param {number} x
+   * @returns {number}
+   * @requires 0 <= x && x <= 1000
+   * @ensures result >= x
+   */
+  static scale(x) {
+    return x * this.size;
+  }
+
+  /**
+   * @param {number} x
+   * @returns {number}
+   * @requires 0 <= x && x <= 1000
+   * @ensures result >= x
+   */
+  static twice(x) {
+    return this.scale(2 * x > 1000 ? x : 2 * x);
+  }
+}
+```
+
+**Limits.**
+
+- The field needs a number, a string or a boolean as its initial value, and so does each static field before it.
+- Declare the field `static readonly` or `private static` in TypeScript, or with a `@readonly` tag. Otherwise code in another file can change it.
+- VerifyScript rejects a method that reads the field if any code of the program can write to it, also through a cast or in a generic function such as `put(o, key, value)` with `o[key] = value`. A static method that a checked method calls has the same rule.
+- `Child.scale(1)` runs `scale` with a subclass as `this`. If a subclass has its own `size`, VerifyScript rejects `this.size`, and the same holds for a call such as `this.scale(x)`. `Grid.size` and `Grid.scale(x)` always mean this class.
+- A static method can use `this` only in `this.name` and `this.name(...)`. It cannot store in a field through `this`, pass `this` on or use `this[key]`.
+- VerifyScript assumes that the class, or a subclass, is the `this` of a static method. `Grid.scale.call({ size: 5 }, 1)` and `{ size: 5, scale: Grid.scale }.scale(1)` run it with another object, and its contract can be false there. The same holds for instance methods. A method without a contract that writes through its own `this` can change `Grid` if code calls it with `Grid` as `this`, and VerifyScript does not find that.
+- The limits for [hidden writes to a field](../verification.md#hidden-writes-to-a-field) hold for static fields too. VerifyScript does not see a write under a calculated key on a value of type `any`, as in `const o: any = Grid; o[key] = 5` and `for (const key in Grid) (Grid as any)[key] = 5`.

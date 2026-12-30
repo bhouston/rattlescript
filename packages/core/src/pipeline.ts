@@ -1370,6 +1370,7 @@ function classInputs(
   const wrongStore = wrongStores(program, sources, written, original, generated, others, (...field) =>
     unsetField?.(...field),
   );
+  let staticStores: ReturnType<typeof outsideStores> | undefined;
   return {
     diagnostics,
     classes: {
@@ -1386,6 +1387,21 @@ function classInputs(
         const [source, named] = [program.getSourceFile(written(resolve(file.fileName))), inProgram(cls)];
         const objects = source && namedWrites(source)[kind].get(key);
         return !named || !objects || objects.some((object) => mayBe(object, named));
+      },
+      statics: (cls) => {
+        const named = inProgram(cls)!;
+        const files = program.getSourceFiles().filter(isImplementation(program));
+        const derives = (other: ts.ClassLikeDeclaration) => mayDerive(other, named, checker);
+        return {
+          cls: named,
+          files,
+          derives,
+          stored: (key) =>
+            (staticStores ??= outsideStores(files, checker, generated, undefined, undefined, true)).staticStore(
+              named,
+              key,
+            ),
+        };
       },
       overridden: (cls, key) =>
         overriders.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)) ?? [],
