@@ -319,7 +319,8 @@ export function recordValues(
     // Moving a numeric literal past another initializer has no effect.
     const value = ts.isPropertyAssignment(p) ? p.initializer : p.name;
     if (ordered && !ts.isNumericLiteral(value)) {
-      const index = fields.findIndex((f) => f.name === p.name.text);
+      const name = p.name.text;
+      const index = fields.findIndex((f) => f.name === name);
       if (index <= lastRead) return fail(p, 'Return the fields in the order of the JSDoc declaration');
       lastRead = index;
     }
