@@ -593,8 +593,11 @@ export function seenAs(files: ts.SourceFile[], checker: ts.TypeChecker): SeenAs 
  */
 export type BrowserObject = (file: ts.SourceFile | undefined, name: string | undefined, key: string) => boolean;
 
-/** A value that can be an object of the browser, where the code gives it a type of the project. */
-type BrowserUse = { node: ts.Expression; own: ts.Type[]; as: ts.Type[] };
+/**
+ * A value that can be an object of the browser, where the code gives it a type of the project. The types can be those of
+ * an object in its fields, as the canvas of a context, and `path` leads to that object.
+ */
+type BrowserUse = { node: ts.Expression; own: ts.Type[]; as: ts.Type[]; path: string };
 
 const partsOf = (given: ts.Type, checker: ts.TypeChecker): ts.Type[] => {
   const type = checker.getBaseConstraintOfType(given) ?? given;
@@ -607,17 +610,44 @@ const ofBrowser = (type: ts.Type, checker: ts.TypeChecker): boolean =>
 const isOpaque = ({ flags }: ts.Type) =>
   !!(flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive));
 
+/** The function that a call or a `new` runs, and the parameter that gets this argument. */
+function argumentOf(node: ts.Node, checker: ts.TypeChecker) {
+  const call = node.parent;
+  if (!(ts.isCallExpression(call) || ts.isNewExpression(call)) || call.arguments?.some(ts.isSpreadElement)) return;
+  const code = checker.getResolvedSignature(call)?.declaration;
+  const param = code?.parameters[call.arguments?.indexOf(node as ts.Expression) ?? -1];
+  return code && param && ts.isParameter(param) && !param.dotDotDotToken ? { code, param } : undefined;
+}
+
 /**
  * Finds where TypeScript accepts an object of the browser as one of a type of the project, because the shape is the
- * same or a cast says so. A value of an unknown type that a cast or a field gives another type can be such an object too.
+ * same or a cast says so. A value of an unknown type that a cast, a field or a call gives another type can be such an object
+ * too.
  */
 function browserUses(files: readonly ts.SourceFile[], checker: ts.TypeChecker): BrowserUse[] {
   const found: BrowserUse[] = [];
-  const add = (node: ts.Expression, own: ts.Type[], type: ts.Type | undefined) => {
-    const as = type ? partsOf(type, checker).filter((part) => !ofBrowser(part, checker)) : [];
-    if (as.length) found.push({ node, own, as });
-  };
   const isBrowser = (type: ts.Type) => ofBrowser(type, checker);
+  const add = (
+    node: ts.Expression,
+    own: ts.Type[],
+    type: ts.Type | undefined,
+    path = '',
+    seen: readonly unknown[] = [],
+  ) => {
+    const as = type ? partsOf(type, checker).filter((part) => !isBrowser(part)) : [];
+    if (!as.length) return;
+    found.push({ node, own, as, path });
+    // The canvas of a context has a type of the project too if the context has one.
+    for (const field of as.flatMap((part) => part.getProperties())) {
+      const id = field.declarations?.[0] ?? field.name;
+      const inner = own.flatMap((part) => {
+        const from = isBrowser(part) && part.getProperty(field.name);
+        return from ? partsOf(checker.getTypeOfSymbol(from), checker) : [];
+      });
+      if (!seen.includes(id) && inner.some(isBrowser))
+        add(node, inner, checker.getTypeOfSymbol(field), `${path}${field.name}.`, [...seen, id]);
+    }
+  };
   const visit = (node: ts.Node): void => {
     // Types and imports hold no values.
     if (ts.isTypeNode(node) || ts.isImportDeclaration(node)) return;
@@ -636,10 +666,14 @@ function browserUses(files: readonly ts.SourceFile[], checker: ts.TypeChecker): 
       const stored =
         ts.isAssertionExpression(parent) ||
         (ts.isPropertyDeclaration(parent) && parent.initializer === outer) ||
-        (ts.isBinaryExpression(parent) && parent.right === outer && isAccess(parent.left));
+        (ts.isBinaryExpression(parent) && parent.right === outer && isAccess(parent.left)) ||
+        !!argumentOf(outer, checker);
       if (!stored) return;
     }
     add(node, own, checker.getContextualType(node));
+    // For `<T extends Line>(l: T)` the type above is the one of the argument. The function sees a `Line`.
+    const param = argumentOf(node, checker)?.param;
+    if (param) add(node, own, typeAt(param, checker));
   };
   files.forEach(visit);
   // `Object.assign(this, { line: context })` gives the value no type from the field.
@@ -655,14 +689,8 @@ function browserUses(files: readonly ts.SourceFile[], checker: ts.TypeChecker): 
 }
 
 /** Whether a value can be a browser object with the attribute `key` that other code has as `shape`. */
-const reaches = (
-  { own, as }: BrowserUse,
-  key: string,
-  shape: ts.Type | undefined,
-  checker: ts.TypeChecker,
-  any: boolean,
-) =>
-  own.some((type) => (any && isOpaque(type)) || type.getProperty(key)?.declarations?.every(webAttribute)) &&
+const reaches = ({ own, as }: BrowserUse, key: string, shape: ts.Type | undefined, checker: ts.TypeChecker) =>
+  own.some((type) => isOpaque(type) || type.getProperty(key)?.declarations?.every(webAttribute)) &&
   as.some(
     (type) =>
       type.getProperty(key) &&
@@ -686,7 +714,7 @@ export function browserObjects(
       types.set(id, symbol && checker.getDeclaredTypeOfSymbol(checker.getExportSymbolOfSymbol(symbol)));
     }
     all ??= browserUses(files, checker);
-    return all.some((use) => reaches(use, key, types.get(id), checker, true));
+    return all.some((use) => reaches(use, key, types.get(id), checker));
   };
 }
 
@@ -694,13 +722,10 @@ export function browserObjects(
 function onlyRead(node: ts.Expression, checker: ts.TypeChecker, seen = new Set<ts.Node>()): boolean {
   let outer: ts.Node = node;
   while (wrapper(outer.parent)) outer = outer.parent;
-  const call = outer.parent;
-  if (!ts.isCallExpression(call) || call.arguments.some(ts.isSpreadElement)) return false;
-  const code = checker.getResolvedSignature(call)?.declaration;
-  const param = code?.parameters[call.arguments.indexOf(outer as ts.Expression)];
-  if (!param || !ts.isParameter(param) || !ts.isIdentifier(param.name) || param.dotDotDotToken) return false;
+  const { code, param } = argumentOf(outer, checker) ?? {};
   // Only the name of a function leads to one body.
-  if (!code || !ts.isFunctionDeclaration(code) || !code.body || seen.has(param)) return seen.has(param);
+  if (!param || !ts.isIdentifier(param.name) || !ts.isFunctionDeclaration(code!) || !code.body) return false;
+  if (seen.has(param)) return true;
   seen.add(param);
   const symbol = checker.getSymbolAtLocation(param.name);
   const reads = (at: ts.Node): boolean => {
@@ -712,15 +737,20 @@ function onlyRead(node: ts.Expression, checker: ts.TypeChecker, seen = new Set<t
         !ts.forEachChild(at, (child) => !reads(child))
       );
     if (!ts.isPropertyAccessExpression(at.parent) || at.parent.expression !== at) return onlyRead(at, checker, seen);
-    const type = checker.getTypeAtLocation(at.parent);
+    let field: ts.Node = at.parent;
+    while (ts.isPropertyAccessExpression(field.parent) && field.parent.expression === field) field = field.parent;
+    const type = checker.getTypeAtLocation(field);
     const plain = ts.TypeFlags.NumberLike | ts.TypeFlags.StringLike | ts.TypeFlags.BooleanLike;
     // An object in a field, or a method, could lead further.
     return (
       partsOf(type, checker).every(({ flags }) => flags & plain) &&
-      !fieldChanges(at.getSourceFile()).some(({ node: to }) => to === at.parent)
+      !fieldChanges(at.getSourceFile()).some(({ node: to }) => to === field)
     );
   };
-  return reads(code.body);
+  return (
+    reads(code.body) &&
+    code.parameters.every((p) => (p === param || reads(p.name)) && (!p.initializer || reads(p.initializer)))
+  );
 }
 
 /**
@@ -731,7 +761,7 @@ export function browserArguments(
   files: readonly ts.SourceFile[],
   checker: ts.TypeChecker,
   changers: ReadonlyMap<ts.Node, string>,
-): { node: ts.Expression; key: string; changer: string }[] {
+): { node: ts.Expression; key: string; changer: string; known: boolean }[] {
   const stores = [...new Set([...changers.keys()].map((node) => node.getSourceFile()))].flatMap((file) =>
     fieldChanges(file).flatMap(({ node, object, key }) => {
       if (key === undefined || ts.isClassLike(object) || !browserAttribute(key)) return [];
@@ -744,8 +774,13 @@ export function browserArguments(
   const found = new Map<ts.Node, ReturnType<typeof browserArguments>[number]>();
   for (const { key, shape, changer } of stores)
     for (const use of partsOf(shape, checker).some((part) => ofBrowser(part, checker)) ? [] : uses)
-      if (!found.has(use.node) && reaches(use, key, shape, checker, false) && !onlyRead(use.node, checker))
-        found.set(use.node, { node: use.node, key, changer });
+      if (!found.has(use.node) && reaches(use, key, shape, checker) && !onlyRead(use.node, checker))
+        found.set(use.node, {
+          node: use.node,
+          key: use.path + key,
+          changer,
+          known: use.own.some((type) => ofBrowser(type, checker)),
+        });
   return [...found.values()];
 }
 

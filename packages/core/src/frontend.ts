@@ -3983,13 +3983,13 @@ export function lower(
     for (const { fn, declaration, methods, uncallable } of signatures.values())
       if (methods && !uncallable && !fn.trusted && !unsupported.has(fn.name))
         changers.set(declaration, declaredName(fn.name));
-  for (const { node, key, changer } of changers.size ? argumentsOfBrowser([...all], checker, changers) : [])
+  for (const { node, key, changer, known } of changers.size ? argumentsOfBrowser([...all], checker, changers) : [])
     attempt(() => {
       const within = ts.findAncestor(node, (at) => names.has(at as ts.Declaration));
       owner = within ? names.get(within as ts.Declaration)! : '';
       fail(
         node,
-        `${changer} changes ${key} of its parameter, and ${node.getText()} is an object of the browser, which can ignore or change the value. Set ${key} of the browser object here`,
+        `${changer} changes ${key} of its parameter, and ${node.getText()} ${known ? `is an object of the browser, which can ignore or change the value. Set ${key} of the browser object here` : 'can be an object of the browser, because TypeScript does not know its type. Store it in a const with a type first'}`,
       );
     });
   const rest = contractsOnly ? leftOut() : { withoutContract: 0, uncheckedCalls: [] };
