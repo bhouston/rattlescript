@@ -10,7 +10,7 @@ const [name, directory] = process.argv.slice(2);
 const here = import.meta.dirname;
 const projects = JSON.parse(readFileSync(join(here, 'projects.json'), 'utf8'));
 if (!Object.hasOwn(projects, name) || !directory) throw new Error('Expected a study name and a disposable checkout');
-const { manager, args, added, strip } = projects[name];
+const { manager, setup, args, added, strip } = projects[name];
 const cli = resolve(here, '../../packages/cli/dist/cli.js');
 const cwd = realpathSync(directory);
 
@@ -20,11 +20,16 @@ function run(command, params, from = cwd) {
 }
 
 if (manager === 'npm') run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']);
+else if (manager?.startsWith('yarn@1.'))
+  run('npx', ['--yes', manager, 'install', '--frozen-lockfile', '--ignore-scripts']);
 else if (manager?.startsWith('yarn@'))
   run('node', ['.yarn/releases/yarn-' + manager.slice(5) + '.cjs', 'install', '--immutable', '--mode=skip-build']);
 // npx does not start in a project whose devEngines names another package manager.
 else if (manager)
   run('npx', ['--yes', manager, '--dir', cwd, 'install', '--frozen-lockfile', '--ignore-scripts'], here);
+
+// Scripts of the project that create files its imports need.
+for (const script of setup ?? []) run('npx', ['--yes', manager, 'run', script]);
 
 for (const { source: input, output } of strip ?? []) {
   const source = readFileSync(join(cwd, input), 'utf8');

@@ -57,6 +57,7 @@ module.exports = {
             'case-studies/pixijs',
             'case-studies/qs',
             'case-studies/ramda',
+            'case-studies/react-three-fiber',
             'case-studies/recharts',
             'case-studies/simple-statistics',
             'case-studies/tanstack-router-ga4',
