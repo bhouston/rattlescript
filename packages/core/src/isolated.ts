@@ -625,7 +625,7 @@ function project(
     if (!helper.parameters.every((p) => p.initializer ?? p.dotDotDotToken ?? ts.getJSDocType(p))) return;
     if (!trustedBody(helper) && objectFunctions(helper.getSourceFile()).stateful.has(helper)) return;
     const path = relative(dirname(source.fileName), fileName).replaceAll('\\', '/');
-    const specifier = JSON.stringify(path.startsWith('.') ? path : './' + path);
+    const specifier = JSON.stringify(path.startsWith('../') ? path : './' + path);
     return { helper, text: `import { ${exportedAs(helper.name.text)} as ${name.text} } from ${specifier};\n` };
   }
   /** The text of a function, with the constants and the imported helpers that it uses. */
@@ -672,9 +672,8 @@ function project(
     if (objects?.stateful.has(statement) || trustedBody(statement)) return;
     try {
       const pieces = functionPieces(statement);
-      const kept = new Set(pieces.map(({ helper }) => helper));
       const imported = [...calledNames(statement).keys()].filter((name) => importsOne(name.parent));
-      return imported.every((name) => kept.has(contractImport(name)?.helper)) ? pieces : undefined;
+      return imported.every(contractImport) ? pieces : undefined;
     } catch {
       return;
     }
