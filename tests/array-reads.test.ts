@@ -285,7 +285,7 @@ test('names an unsupported method and an array of another element type', async (
   const report = await check(
     `/** @param {number[]} xs\n * @returns {number} */\nexport function a(xs) { return xs.lastIndexOf(1); }
 /** @param {number[]} xs\n * @returns {number} */\nexport function b(xs) { return xs.length; }
-/** @returns {number} */\nexport function c() { const r = [1]; r.push(2); return b(r); }
+/** @param {any[]} xs\n * @returns {number} */\nexport function c(xs) { return b(xs); }
 export class Reader {
   /** @param {number[]} xs\n   * @returns {number}\n   * @ensures true */
   size(xs) { return xs.length; }

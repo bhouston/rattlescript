@@ -44,6 +44,7 @@ import {
   narrowTo,
   parameterName,
   plainName,
+  type Counted,
   type Lowering,
   type Mode,
   localLists,
@@ -51,6 +52,7 @@ import {
 } from './lowering.js';
 import {
   bindPath,
+  convertedArray,
   counted,
   elementPath,
   firstField,
@@ -80,6 +82,31 @@ function newArrayOf(sort: Sort, node: ts.Node): ArraySort {
   if (base === 'boolean' || sort === 'object') return fail(node, 'Array elements must be strings, bigint or numeric');
   if (isGeneric(base) && isNullable(sort)) fail(node, nullableElements);
   return arrayOf(sort);
+}
+
+/** The sort of a new array with these elements. Numbers of several types are all float64. */
+const newArrayWith = ([first, ...more]: Typed[], node: ts.Node): ArraySort =>
+  newArrayOf(
+    numeric(first!.sort) && more.some(({ sort }) => numeric(sort) && sort !== first!.sort) ? 'float64' : first!.sort,
+    node,
+  );
+
+/** Whether a value becomes an integer that has another numeric type before. */
+const narrowed = (e: Expr): boolean =>
+  e.kind === 'convert'
+    ? e.target === 'number'
+    : e.kind === 'conditional'
+      ? narrowed(e.yes) || narrowed(e.else)
+      : e.kind === 'binding' && narrowed(e.body);
+
+/** Note a new array whose elements are integers unless it gets another number. See `inferNumbers`. */
+export function countElements({ numbers }: Lowering, d: Counted, name: string, sort: ArraySort | undefined) {
+  if (sort === 'number[]' || numbers.floats.has(d)) numbers.names.set(d, name);
+}
+
+/** Note that an array gets these values. If one is no integer by its type, the elements hold any number. See `inferNumbers`. */
+export function noteElements({ numbers }: Lowering, name: string, values: readonly Expr[]) {
+  if (values.some(narrowed)) for (const [d, id] of numbers.names) if (id === name) numbers.widened.add(d);
 }
 
 // Lower a pure callback block to a conditional expression. Sequencing the
@@ -726,6 +753,7 @@ export function joined(
   lowered?: ReadonlyMap<ts.Expression, Typed>,
 ): { sort: ArraySort; expr: Expr } {
   let sort = target;
+  let floats = false;
   const spreadArgs = ts.isCallExpression(node);
   const elements = spreadArgs ? node.arguments.slice(start) : node.elements;
   const parts = elements.map((e) => {
@@ -754,32 +782,29 @@ export function joined(
       scope.get(lowering.irName(e.expression)) === 'number[]' &&
       !lowering.isSet(e.expression)
     ) {
-      const loc = location(e);
-      const element = lowering.freshCallbackBinding();
-      const body = convert({ sort: 'number', expr: { kind: 'var', name: element, loc } }, 'float64', e);
-      const array: Expr = {
-        kind: 'iterate',
-        method: 'map',
-        name: lowering.irName(e.expression),
-        element,
-        body,
-        sort: target,
-        loc,
+      return {
+        node: e,
+        array: convertedArray(lowering, e.expression, lowering.irName(e.expression), 'number[]', target),
       };
-      return { node: e, array };
     }
     const array = local
       ? { sort: arrayOf(local[0]!.sort as Scalar), expr: local[0]!.expr }
       : visited
         ? { sort: scope.get(visited) as ArraySort, expr: { kind: 'array', name: visited, loc: location(e) } as const }
-        : arrayValue(lowering, e.expression, scope, mode, sort, true);
+        : arrayValue(lowering, e.expression, scope, mode, target ?? (sort === 'number[]' ? undefined : sort), true);
     if (!array) refuseUnclaimed(lowering, e.expression, scope, mode);
     if (!array)
       return fail(e, 'Expected to spread an array binding, literal, map, filter, slice or array-returning call');
     if (spreadArgs && target && array.sort !== target) fail(e, `Expected readonly ${target}, got ${array.sort}`);
+    if (sort === 'number[]' && array.sort === 'float64[]') floats = true;
+    else if (sort && array.sort !== sort) fail(e.expression, `Expected readonly ${sort}, got ${array.sort}`);
     ({ sort } = array);
     return { node: e, array: array.expr };
   });
+  // The first array does not decide that the others hold integers too.
+  if (!target && sort === 'number[]')
+    floats ||= parts.some(({ value }) => value && numeric(value.sort) && value.sort !== 'number');
+  if (floats) return joined(lowering, node, scope, mode, 'float64[]', start, lowered);
   const arrays: Expr[] = [];
   for (const part of parts) {
     if (part.array) {
@@ -988,7 +1013,7 @@ export function arrayValue(
       if (ts.isOmittedExpression(e)) fail(e, holesUnsupported);
       return lowering.expression(e, scope, mode);
     });
-    const sort = target ?? (values[0] ? newArrayOf(values[0].sort, node) : undefined);
+    const sort = target ?? (values[0] ? newArrayWith(values, node) : undefined);
     if (!sort) return fail(node, 'Annotate the element type of an empty array literal');
     const converted = values.map((v, i) => convert(v, elementSort(sort), node.elements[i]!));
     result = { sort, expr: { kind: 'elements', loc, sort, values: converted } };
@@ -1085,7 +1110,7 @@ export function arrayValue(
   return { sort: target, expr: wide };
 }
 
-/** The elements of an array under a name for a place where they can also be null or undefined, or no value. */
+/** The elements of an array under a name for a place where they can also be null or undefined, no value or no integer. */
 export function widened(
   lowering: Lowering,
   node: ts.Expression,
@@ -1095,13 +1120,14 @@ export function widened(
 ): Expr | undefined {
   const [own, other] = [sortParts(elementSort(given)), sortParts(elementSort(wanted))];
   if (wanted !== 'unknown[]')
-    if (own.base !== other.base || (own.null && !other.null) || (own.undefined && !other.undefined)) return;
+    if (
+      (own.base !== other.base && !(own.base === 'number' && other.base === 'float64')) ||
+      (own.null && !other.null) ||
+      (own.undefined && !other.undefined)
+    )
+      return;
   if (lowering.isSet(node)) return;
-  const loc = location(node);
-  const element = lowering.freshCallbackBinding();
-  const value: Typed = { sort: elementSort(given), expr: { kind: 'var', name: element, loc } };
-  const body = convert(value, elementSort(wanted), node);
-  return { kind: 'iterate', method: 'map', name, element, body, sort: wanted, loc };
+  return convertedArray(lowering, node, name, given, wanted);
 }
 
 /** Whether the function made the array that an expression gives, so that nothing else holds it. */
@@ -1197,7 +1223,14 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
   const annotation = d.type ?? ts.getJSDocType(d);
   const sort =
     (annotation && arraySort(annotation, checker, policy, 'local')) ??
-    (values[0] ? newArrayOf(values[0].sort, init) : annotation ? undefined : fn.arrayResult);
+    (!annotation && lowering.numbers.floats.has(d)
+      ? 'float64[]'
+      : values[0]
+        ? newArrayWith(values, init)
+        : annotation
+          ? undefined
+          : fn.arrayResult);
+  if (!annotation) countElements(lowering, d, name, sort);
   if (annotation) refuseAny(d, checker, sort);
   if (!sort)
     return fail(
@@ -1244,6 +1277,7 @@ export function push(lowering: Lowering, call: ts.CallExpression, scope: Scope):
     if (ts.isSpreadElement(arg)) fail(arg, 'Spread arguments to push are unsupported');
     return lowering.expected(arg, scope, executable, elementSort(sort));
   });
+  noteElements(lowering, name, values);
   const loc = location(call);
   return [{ loc, kind: 'assign', name, expr: { kind: 'push', loc, name, values } }];
 }

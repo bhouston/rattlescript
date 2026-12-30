@@ -237,7 +237,6 @@ test.each([
   ['xs.concat(xs)', 'readonly number[]', 'Expected an array binding'],
   ['[...s]', 'readonly string[]', 'Expected to spread an array'],
   ['[...xs, , 1]', 'readonly number[]', 'TS2322'],
-  ['[...xs, ...is]', 'readonly number[]', 'Expected readonly float64[]'],
   ['Math.max(...xs)', 'number', ''],
   ['xs.find((x) => x > 1, 0) ?? 0', 'number', 'Expected find((x) => e) or find((x, i) => e)'],
   ['xs.find(Number.isNaN) ?? 0', 'number', 'Expected find((x) => e) or find((x, i) => e)'],
@@ -260,9 +259,7 @@ test('rejects a hole and arrays of two types in a local', async () => {
     ).messages;
   expect(await local('[...xs, , 1]')).toEqual(['Arrays with holes are unsupported. Write a value for every element']);
   expect(await local('[1, ...is, 2]')).toEqual([]);
-  expect(await local('[...is, ...xs]')).toEqual(['Expected readonly number[], got float64[]']);
-  // 0.5 is no integer, and the first spread fixes the type of the elements.
-  expect(await local('[...is, 0.5]')).toEqual(['Conversion to int requires a safe integer']);
+  expect(await local('[...is, ...[1n]]')).toEqual(['Expected readonly number[], got bigint[]']);
 });
 
 test('names a value to use for an array result in an expression', async () => {
