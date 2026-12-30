@@ -3912,7 +3912,7 @@ class Execution {
           switch (e.op) {
             case '===':
             case '!==': {
-              const test = a.z.eq(b.z);
+              const test = this.sameText(a.z, b.z);
               this.testCased(a.z, test, e.right, '^', '$');
               this.testCased(b.z, test, e.left, '^', '$');
               return bool(e.op === '===' ? test : test.not());
@@ -4221,10 +4221,6 @@ class Execution {
           if (e.op === '===') return bool(a.z.eq(b.z), { no: pairs, exact: true });
           if (e.op === '!==') return bool(a.z.neq(b.z), { yes: pairs, exact: true });
           if (e.op === 'disjoint') return bool(this.heap.disjoint(a, b), { yes: [this.heap.storage(a, b)] });
-        }
-        if (a.sort === 'string' && b.sort === 'string' && (e.op === '===' || e.op === '!==')) {
-          const same = this.sameText(a.z, b.z);
-          return bool(e.op === '===' ? same : same.not());
         }
         if (a.sort !== 'number' || b.sort !== 'number') {
           if (e.op === '===') return bool(a.z.eq(b.z));
