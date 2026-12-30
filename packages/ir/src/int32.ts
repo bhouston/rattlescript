@@ -9,6 +9,10 @@ export interface Word {
   as?: 'int32' | 'uint32';
   /** The integer term was made from these bits, so the solver compares the bits more easily. It is never -0. */
   native?: boolean;
+  /** Whether a mask or a shift made the number, or a sum or a product of such numbers. */
+  origin?: 'masked' | 'mixed' | undefined;
+  /** At least this many of the lowest bits are 0. */
+  zeros?: number;
 }
 
 const pattern = (ctx: Context, value: number) => ctx.BitVec.val(value >>> 0, 32);

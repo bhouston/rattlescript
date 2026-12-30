@@ -129,7 +129,11 @@ test('literal masks and counts match JavaScript', async () => {
     const results = Object.entries(operators).flatMap(([op, run]) =>
       [0, 1, 6, 31, 32, 37, 0x7fffffff, 0x80000000, 0xffffffff].map((b) => `(a ${op} ${b}) === ${run(a, b)}`),
     );
-    results.push(...[-1, -8, -33].map((b) => `(a & ${b}) === ${a & b} && (a >> ${b}) === ${a >> b}`));
+    results.push(
+      ...[-1, -8, -33, -32768, -(2 ** 31), -(2 ** 32)].map(
+        (b) => `(a & ${b}) === ${a & b} && (a >> ${b}) === ${a >> b}`,
+      ),
+    );
     results.push(...Object.entries(operators).map(([op, run]) => `(5 ${op} a) === ${run(5, a)}`));
     return fn(
       'f' + i,
@@ -203,6 +207,39 @@ test('keeps bytes apart when packing, and checks the declared type of the result
     'Return type invariant failed: uint32',
   ]);
 }, 60_000);
+
+// Each row: the parameters with their largest value, the result, a claim that holds and one that does not.
+test.each<[Record<string, number>, string, string, string]>([
+  [{ a: 255, b: 255 }, 'a | (b << 8)', 'result === a + b * 256', 'result === a + b * 255'],
+  [{ a: 255, b: 255 }, 'a ^ (b << 8)', 'result === a + b * 256', 'result === a - b * 256'],
+  [{ a: 256, b: 255 }, 'a | (b << 8)', 'result <= 65535', 'result === a + b * 256'],
+  [{ a: 255, b: 2 ** 23 }, 'a | (b << 8)', 'true', 'result === a + b * 256'],
+  [{ a: 255, b: 255 }, '(a | (b << 24)) >>> 0', 'result === a + b * 16777216', 'result < 4278190080'],
+  [{ a: 255, b: 255 }, 'a | (b << 24)', 'true', 'result === a + b * 16777216'],
+  [{ size: 2 ** 31 - 1 }, 'size & -32768', 'size - 32768 < result && result <= size', 'result % 65536 === 0'],
+  [{ size: 2 ** 32 }, 'size & -32768', 'result <= size', 'result >= 0'],
+  [{ size: 2 ** 20 }, 'size & -32767', 'result <= size', 'result % 2 === 0'],
+])('%o: %s as an integer', async (largest, body, right, wrong) => {
+  const ranges = Object.entries(largest).map(([name, most]) => `0 <= ${name} && ${name} <= ${most}`);
+  const types = Object.fromEntries(Object.keys(largest).map((name) => [name, 'int']));
+  const source = (claim: string) =>
+    fn('f', types, `@requires ${ranges.join(' && ')}\n * @ensures ${claim}`, `return ${body};`);
+  expect((await check(source(right))).verified).toEqual(['f']);
+  const { verified, diagnostics } = await check(source(wrong));
+  expect(verified).toEqual([]);
+  expect(diagnostics.map(({ message }) => message)).toEqual(['Postcondition failed']);
+  const inputs = Object.keys(largest).map((name) => Number(diagnostics[0]!.counterexample![name]));
+  // oxlint-disable-next-line no-new-func
+  const run = new Function(...Object.keys(largest), `const result = ${body}; return ${wrong};`);
+  expect(run(...inputs)).toBe(false);
+});
+
+test('adds the bytes of a checksum', async () => {
+  const bytes = { a: 'uint8', b: 'uint8', c: 'uint8', d: 'uint8' };
+  const total = (claim: string) => fn('f', bytes, `@ensures ${claim}`, 'return (a | (b << 8)) + (c | (d << 8));');
+  expect(await messages(total('result === a + b * 256 + c + d * 256'))).toEqual([]);
+  expect(await messages(total('result === a + b * 256 + c + d * 255'))).toEqual(['Postcondition failed']);
+});
 
 test('relates a word to the number that it came from', async () => {
   const source =

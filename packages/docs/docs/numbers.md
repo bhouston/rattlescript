@@ -215,6 +215,7 @@ export function clear(flags, mask) {
 - The result is an `int` from −2³¹ to 2³¹ − 1, or from 0 to 2³² − 1 for `>>>`. It is never `-0`. In `--float64` mode it is a `float64` with the same value.
 - `Math.imul(a, b)` converts its operands in the same way, also in a hash such as `Math.imul(id + 0x9E3779B9, 0x85EBCA6B)` of any number `id`. The result is the low 32 bits of the product as a signed integer, so `Math.imul(0x7fffffff, 2)` is `-2`.
 - Sums, differences and products of the results can be used in further masks and shifts, as in a bit count that starts with `v - ((v >>> 1) & 0x55555555)`. The checker follows the 32 bits if each value is whole, as in `@requires (v | 0) === v`, and below 2⁵³.
+- Bytes can be put together with shifts. For bytes `a` and `b`, `(a | (b << 8)) === a + b * 256` is known, because the operands of `|` have no bit in common. With `-(2 ** k)` as a literal mask, as in `size & -32768`, the result is the multiple of the power just below.
 - The sign matters in a comparison. `(1 << 31) === ((1 << 31) >>> 0)` is false, because the left side is −2147483648 and the right side is 2147483648. For the same reason, a function that returns `uint32` needs a final `>>> 0`.
 
 On a `bigint`, use `x & 0xffn` to keep the low eight bits. A literal mask of the form 2ᵏ − 1 gives a result from zero through the mask even for a negative input. Other masks, `|`, `^` and `~` are unsupported on a `bigint`, which has [shifts of its own](#bigint-shifts-and-conversions).
