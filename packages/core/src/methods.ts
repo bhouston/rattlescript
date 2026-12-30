@@ -608,7 +608,7 @@ function importedName(file: ts.SourceFile, name: string) {
     const binding =
       bindings && ts.isNamedImports(bindings) ? bindings.elements.find((item) => item.name.text === name) : undefined;
     const isDefault = node.importClause?.name?.text === name;
-    const path = (binding || isDefault) && importedScript(file.fileName, node.moduleSpecifier.text);
+    const path = (binding ?? isDefault) && importedScript(file.fileName, node.moduleSpecifier.text);
     if (path) return { path, name: binding ? (binding.propertyName ?? binding.name).text : 'default' };
   }
 }

@@ -549,7 +549,7 @@ function rewriteProgram(
   // only grow and a file is refused once, so this ends.
   const outdated = () => {
     const stale = new Set<string>();
-    for (const [path, names] of [...methodSources.wanted]) {
+    for (const [path, names] of methodSources.wanted) {
       if (!projections.has(path)) continue;
       if (projections.get(path) !== names.size) stale.add(path);
       else if (annotationErrors.has(path)) for (const importer of methodSources.refuse(path)) stale.add(importer);
