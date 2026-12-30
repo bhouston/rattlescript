@@ -797,6 +797,11 @@ type Whole = { sort: 'number'; z: Arith };
 /** `Number(text)`, or undefined where an engine can round a number with more than 20 significant digits in two ways. */
 const numberOf = (text: string) => (text.replace(/\D/g, '').length <= 20 ? Number(text) : undefined);
 
+/** `Number(text)` and `parseInt(text, 10)` of 1 to 15 digits are the safe integer that the digits write. */
+function digitsOf(text: Seq): NonNullable<fp.FloatTerm['digits']> {
+  return { when: text.ctx.InRe(text, regexTerm(text.ctx, parseRegex('/^[0-9]{1,15}$/'))), z: text.toInt() };
+}
+
 // Analyze one function at a time. A path formula records exactly when a
 // subexpression is evaluated, including short-circuiting in contracts.
 class Execution {
@@ -1542,6 +1547,30 @@ class Execution {
   }
   /** The date that a setter asked for, by the time that it made. */
   private readonly made = new Map<number, { when: Bool; from: Civil }>();
+
+  /** Compare the number of a text of digits with a whole number in integer arithmetic. */
+  private compareDigits(op: string, a: fp.FloatTerm, b: fp.FloatTerm): Bool | undefined {
+    if (!a.digits && !b.digits) return;
+    const { ctx } = this;
+    const yes = ctx.Bool.val(true);
+    const [x, y] = [a, b].map((t) => (t.digits ? { ...t.digits, valid: yes, minusZero: undefined } : this.whole(t)));
+    const rest = fp.compare(op, a.z, b.z);
+    if (!x || !y || !rest) return;
+    const valid = x.valid.and(y.valid);
+    const zero = ctx.Or(...[x, y].flatMap((t) => t.minusZero ?? []));
+    const equal = valid.and(x.z.eq(y.z));
+    const tests: Record<string, Bool> = {
+      '===': equal,
+      '!==': equal.not(),
+      is: equal.and(zero.not()),
+      '<': valid.and(x.z.lt(y.z)),
+      '<=': valid.and(x.z.le(y.z)),
+      '>': valid.and(x.z.gt(y.z)),
+      '>=': valid.and(x.z.ge(y.z)),
+    };
+    const when = ctx.And(...[a, b].flatMap((t) => t.digits?.when ?? []));
+    return tests[op] && ctx.If(when, tests[op], rest);
+  }
 
   /** Compare or calculate with a time value in integer arithmetic. The other side can be a safe integer. */
   private wholes(op: string, a: fp.FloatTerm, b: fp.FloatTerm): Bool | fp.Whole | undefined {
@@ -2317,6 +2346,39 @@ class Execution {
     return { sort: 'string', z: text };
   }
 
+  /** `BigInt(text)`, ECMA-262 §7.1.14. Decimal digits have a known value, also after a minus sign. */
+  private parsedBigint(text: Seq, path: Bool, loc: Location): Term {
+    const { ctx } = this;
+    const matches = (z: Seq, regex: string) => ctx.InRe(z, regexTerm(ctx, parseRegex(regex)));
+    const number = '[+-]?[0-9]+|0[xX][0-9a-fA-F]+|0[oO][0-7]+|0[bB][01]+';
+    this.queries.push({
+      loc,
+      message: 'BigInt(x) throws a SyntaxError unless the text x is an integer',
+      formula: path.and(matches(text, `/^\\s*(?:${number})?\\s*$/`).not()),
+    });
+    const valueOf = (known: string) => {
+      try {
+        return ctx.Int.val(BigInt(known));
+      } catch {
+        return undefined; // The query above fails for this text.
+      }
+    };
+    const known = constantText(text);
+    const value = known === undefined ? undefined : valueOf(known);
+    if (value) return { sort: 'bigint', z: value };
+    // oxlint-disable-next-line unicorn/no-array-sort
+    const other = ctx.Function.declare('#BigInt', ctx.String.sort(), ctx.Int.sort()).call(text) as Arith;
+    this.fresh++;
+    if (!this.quantifierDepth)
+      for (const literal of this.texts) {
+        const right = valueOf(literal);
+        if (right) this.queries.push({ assume: text.eq(stringLiteral(ctx, literal)).implies(other.eq(right)) });
+      }
+    const digits = matches(text, '/^-[0-9]+$/');
+    const negative = ctx.If(digits, text.extract(1, text.length().sub(1)).toInt().neg(), other);
+    return { sort: 'bigint', z: ctx.If(matches(text, '/^[0-9]+$/'), text.toInt(), negative) };
+  }
+
   /** `Number(x)` or `String(x)` where the kind of the value does not say the result. */
   private coerce(e: Extract<Expr, { kind: 'coerce' }>, env: Env, path: Bool): Term {
     const operand = this.anyExpr(e.operand, env, path);
@@ -2346,6 +2408,9 @@ class Execution {
       const same = result.z.eq(ctx.Float.val(numberOf(known)!, ctx.Float.sort64())) as Bool;
       this.queries.push({ assume: z.eq(stringLiteral(ctx, known)).implies(same) });
     }
+    // Only a text with a minus sign, after white space, gives a value that is negative or -0.
+    const minus = ctx.InRe(z, regexTerm(ctx, parseRegex('/^\\s*-/')));
+    this.queries.push({ assume: result.z.isNegative().implies(minus) });
     // Text without anything but white space is 0.
     const blank = ctx.InRe(z, regexTerm(ctx, parseRegex('/^\\s*$/')));
     const number = ctx.If(blank, ctx.Float.zero(ctx.Float.sort64()), result.z) as FP;
@@ -2355,7 +2420,7 @@ class Execution {
       value: (input) => numberOf(String(input)),
       inverse: (x) => (Object.is(x, -0) ? '-0' : String(x)),
     });
-    return { ...fp.floating(number), parsed: true };
+    return { ...fp.floating(number), parsed: true, digits: digitsOf(z) };
   }
 
   private unexecuted<R>(run: () => R): R {
@@ -3876,6 +3941,8 @@ class Execution {
             }
             return power;
           }
+          const written = !this.testing && !this.loops && this.compareDigits(e.op, a, b);
+          if (written) return bool(written);
           const wholes = this.wholes(e.op, a, b);
           if (wholes && !('limit' in wholes)) return bool(wholes);
           const integerPart = (t: fp.FloatTerm, x: Expr): fp.Sum | undefined => {
@@ -4342,6 +4409,7 @@ class Execution {
             });
             return { sort: 'number', z: value.z };
           }
+          if (e.method === 'BigInt' && value.sort === 'string') return this.parsedBigint(value.z, path, loc);
           const whole = value.sort === 'float64' ? value.integer : value;
           if (e.method === 'BigInt' && whole?.sort === 'number') return { sort: 'bigint', z: whole.z };
           if (e.method !== 'BigInt' || value.sort !== 'float64') throw new Unsupported(loc, 'Unexpected conversion');
@@ -5533,6 +5601,15 @@ class Execution {
           source: { kind: 'external', name: spec.name },
           assume: path.and(decimalBase).and(prefix).implies(fp.classify('isNaN', result).not()),
         });
+        if (fp.constant(radix.z) === 10) {
+          result.digits = digitsOf(text.z);
+          this.hosted.push({
+            input: text.z,
+            result: result.z,
+            value: (input) => (numberOf(String(input)) === undefined ? undefined : Number.parseInt(String(input), 10)),
+            inverse: (x) => (Object.is(x, -0) ? '-0' : String(x)),
+          });
+        }
         // ECMA-262 ParseInt allows approximation after 20 significant digits. Keep only safe integers in either radix.
         for (const [base, literals] of [
           [10, this.decimalLiterals],

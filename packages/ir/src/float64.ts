@@ -112,6 +112,8 @@ export interface FloatTerm {
   floor?: Whole;
   /** The value is a remainder of a division by `±divisor`. `rest` is its size where the dividend is not smaller. */
   remainder?: { divisor: FP; applies: Bool; rest: FP };
+  /** The value is this safe integer, and not -0, if the text that it comes from has only digits. */
+  digits?: { when: Bool; z: Arith };
   /** The value is `Number(s)` of a string, so its text can be any number. */
   parsed?: boolean;
   /** The value is this one % 1. */
@@ -870,6 +872,10 @@ function integer(x: FP, power = 0): Bool {
 
 export function classify(method: string, term: FloatTerm): Bool {
   const x = term.z;
+  if (term.digits) {
+    const { digits, ...rest } = term;
+    return x.ctx.If(digits.when, x.ctx.Bool.val(method !== 'isNaN'), classify(method, rest));
+  }
   if (term.integer) return x.ctx.Bool.val(method !== 'isNaN');
   if (term.whole && term.whole.limit <= Number.MAX_SAFE_INTEGER)
     return method === 'isNaN' ? term.whole.valid.not() : term.whole.valid;
