@@ -179,6 +179,7 @@ import {
   checkRows,
   count,
   join,
+  listText,
   isNewArray,
   iterate,
   noteArrays,
@@ -941,7 +942,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (simple?.sort === 'unknown' && ts.isBinaryExpression(node) && node.operatorToken.getText() === '||')
     return narrowed(lowering, node, simple, mode);
   if (simple) return simple;
-  const string = text(lowering, node, scope, mode);
+  const string = text(lowering, node, scope, mode, (part) => listText(lowering, part, scope, mode));
   if (string) return string;
   const converted = conversion(lowering, node, scope, mode);
   if (converted) return converted;

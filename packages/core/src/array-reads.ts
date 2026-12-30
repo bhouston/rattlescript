@@ -243,6 +243,7 @@ export function checkArrayReads(
       }
       if (written(node)) changed(node);
       if (ts.isForOfStatement(use) && use.expression === node) return;
+      if (ts.isTemplateSpan(use)) return;
       if (arrayResult && !missing && !promise && !heap && isReturned(node, declaration)) return;
       if (tested(node) || isArrayTest(use, checker)) return;
       if (ts.isSpreadElement(use) && ts.isArrayLiteralExpression(use.parent)) return;

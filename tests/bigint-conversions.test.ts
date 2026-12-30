@@ -178,7 +178,7 @@ test.each([
   ['number', 'x >> 1n', 'TS2365'],
   ['bigint', 'x & 5n', 'A bigint supports & with a low-bit mask, and << and >> with a literal count'],
   ['string | null', 'Number(x)', 'Number(string|null) is unsupported. Compare the value with null or undefined first'],
-  ['string', 'BigInt(x)', 'BigInt(string) is unsupported'],
+  ['string | null', 'BigInt(x)', 'BigInt(string|null) is unsupported. Compare the value with null or undefined first'],
   ['boolean', 'Number(x)', 'Number(boolean) is unsupported. Write x ? 1 : 0'],
   ['boolean', 'BigInt(x)', 'BigInt(boolean) is unsupported. Write x ? 1n : 0n'],
   ['bigint | null', 'Number(x)', 'Number(bigint|null) is unsupported. Compare the value with null or undefined first'],
@@ -268,4 +268,72 @@ test('low bigint masks give a Euclidean residue', async () => {
   expect(await messages('bigint', ['requires x === -2n', 'ensures result === 254n'], 'return x & 0xffn;')).toEqual([]);
   expect(await messages('bigint', ['ensures result === 0n'], 'return x & 0n;')).toEqual([]);
   expect(await messages('bigint', ['ensures result < 255n'], 'return x & 0xffn;')).toEqual(['Postcondition failed']);
+});
+
+const notInteger = 'BigInt(x) throws a SyntaxError unless the text x is an integer';
+test.each([
+  [["requires x === '12'", 'ensures result === 12n'], []],
+  [["requires x === '12'", 'ensures result === 13n'], ['Postcondition failed']],
+  [
+    [
+      "requires x === ' 0x1F ' || x === '' || x === '-7'",
+      "ensures result === (x === '' ? 0n : x === '-7' ? -7n : 31n)",
+    ],
+    [],
+  ],
+  [['requires /^[0-9]+$/.test(x)', 'ensures result >= 0n'], []],
+  [['requires /^-[0-9]{1,3}$/.test(x)', 'ensures -999n <= result && result <= 0n'], []],
+  [['requires /^-[0-9]{1,3}$/.test(x)', 'ensures result < 0n'], ['Postcondition failed']],
+  [['ensures true'], [notInteger]],
+  [["requires x === '1.0' || x === '+0x1' || x === '-0b1'", 'ensures true'], [notInteger]],
+  [["requires x === '12n'", 'ensures true'], [notInteger]],
+  [["requires x === '1_0'", 'ensures true'], [notInteger]],
+])('BigInt of a string with %j: %j', async (clauses, expected) => {
+  for (const isolated of [false, true])
+    expect(await messages('string', clauses, 'return BigInt(x);', { isolated })).toEqual(expected);
+});
+
+test('BigInt accepts the same texts as Node', async () => {
+  const texts = [
+    '0',
+    '-0',
+    '+5',
+    ' 7\n',
+    '\u00a0',
+    '',
+    '0X1f',
+    '0b101',
+    '0O17',
+    '-0x1',
+    '0x',
+    '1e3',
+    '--1',
+    '1 2',
+    '०',
+  ];
+  const valueOf = (text: string) => {
+    try {
+      return BigInt(text);
+    } catch {
+      return undefined;
+    }
+  };
+  const source = texts.map((text, i) => {
+    const value = valueOf(text) ?? 0n;
+    return `/** @ensures result === ${value}n */
+export function right${i}(): bigint { return BigInt(${JSON.stringify(text)}); }
+/** @requires x === ${JSON.stringify(text)}
+ * @ensures result === ${value + 1n}n */
+export function wrong${i}(x: string): bigint { return BigInt(x); }`;
+  });
+  const { verified } = await check(source.join('\n'), {}, 'ts');
+  expect(verified).toEqual(texts.flatMap((text, i) => (valueOf(text) === undefined ? [] : [`right${i}`])));
+});
+
+test('a value beyond the safe integers keeps its digits', async () => {
+  const digits = '123456789012345678901234567890';
+  const claim = (value: string) =>
+    messages('string', [`requires x === '${digits}'`, `ensures result === ${value}n`], 'return BigInt(x);');
+  expect(await claim(digits)).toEqual([]);
+  expect(await claim(digits.replace(/0$/, '1'))).toEqual(['Postcondition failed']);
 });

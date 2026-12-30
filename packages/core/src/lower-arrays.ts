@@ -883,14 +883,7 @@ export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   if (ts.isOptionalChain(node) || node.typeArguments || extra || (separator && ts.isSpreadElement(separator)))
     fail(node, 'Expected join(separator) with at most one argument');
   const loc = location(node);
-  const source = receiver(lowering, object, scope, mode);
-  const own = source && scope.get(source.name);
-  const array =
-    source && !source.records && isArray(own)
-      ? { sort: own, expr: { kind: 'array', name: source.name, loc } as const }
-      : source
-        ? fail(node, joinForm)
-        : arrayValue(lowering, object, scope, mode, undefined, true);
+  const array = joinable(lowering, object, node, scope, mode, joinForm);
   if (!array) return withoutName(object, mode);
   if (elementSort(array.sort) !== 'string') fail(node, joinForm);
   const between: Expr = separator
@@ -898,6 +891,35 @@ export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     : { kind: 'literal', value: ',', loc };
   return { sort: 'string', expr: { kind: 'joined', array: array.expr, separator: between, loc } };
 }
+
+/** The text of an array of numbers, strings, booleans or bigints in a template or `String(x)`: its elements with commas between them. */
+export function listText(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Expr | undefined {
+  if (!lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(node))) return;
+  const array = joinable(lowering, node, node, scope, mode, listForm);
+  if (!array) return;
+  if (!['number', 'float64', 'string', 'boolean', 'bigint'].includes(elementSort(array.sort) as string))
+    fail(node, listForm);
+  const loc = location(node);
+  return { kind: 'joined', array: array.expr, separator: { kind: 'literal', value: ',', loc }, loc };
+}
+
+function joinable(
+  lowering: Lowering,
+  node: ts.Expression,
+  whole: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+  message: string,
+) {
+  const source = receiver(lowering, node, scope, mode);
+  const own = source && scope.get(source.name);
+  if (source && !source.records && isArray(own))
+    return { sort: own, expr: { kind: 'array', name: source.name, loc: location(whole) } as const };
+  return source ? fail(whole, message) : arrayValue(lowering, node, scope, mode, undefined, true);
+}
+
+const listForm =
+  'The text of an array needs a local or a parameter with elements that are numbers, strings, booleans or bigints. Convert other elements first, as in xs.map((x) => x.name)';
 const joinForm =
   'join needs an array of strings without null and undefined. Convert other elements first, as in const words = xs.map((x) => String(x))';
 
