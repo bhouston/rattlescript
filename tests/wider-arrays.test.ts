@@ -145,6 +145,11 @@ function put(w: Wide): string {
     `${put(wrong)}\nfunction make(): Wide { const o: number[] = []; o.push(1); return o; }`,
     'put(make());',
   ],
+  [
+    'a new array in an object',
+    `${put(wrong)}\nfunction take(o: { w: Wide }): void { put(o.w); }`,
+    'take({ w: [1] }); const o: { w: Wide } = { w: [...a] }; take(o);',
+  ],
   ['a swap', put('const t = w[0]!; w[0] = w[1]!; w[1] = t; [w[0], w[1]] = [w[1]!, w[0]!];'), 'put(a);'],
   ['a value that fits', put('w[0] = 2;'), 'put(a);'],
   [

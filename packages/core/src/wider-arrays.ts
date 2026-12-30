@@ -69,6 +69,8 @@ export function arrayElements(type: ts.Type, checker: ts.TypeChecker, seen = new
   return [...own, ...[...own, ...inner].flatMap((one) => arrayElements(one, checker, seen))];
 }
 
+const isName = (node: ts.Node) => 'name' in node.parent && node.parent.name === node;
+
 /** Whether a name is in an import or an export, which uses no value. */
 const isImported = ({ parent }: ts.Node) =>
   ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent) || ts.isImportClause(parent);
@@ -302,7 +304,8 @@ export function widerArrays(
             for (const to of wanted) add(node, from, to);
         }
       }
-      if (!ts.isExpression(node)) return;
+      // The name in `{ w: [1] }` is no value, but that in `{ w }` is one.
+      if (!ts.isExpression(node) || (!ts.isShorthandPropertyAssignment(node.parent) && isName(node))) return;
       const whole = () => !isNew(node, checker) && !isOnlyName(node) && !goesToReader(node);
       if (ts.isAssertionExpression(node))
         add(node, checker.getTypeAtLocation(node.expression), checker.getTypeAtLocation(node), whole());
