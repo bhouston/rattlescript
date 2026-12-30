@@ -205,7 +205,7 @@ export function mayBeGlobal(given: ts.Expression, seen = new Set<ts.Node>()): bo
   return either(declared.initializer, values[declared.parent.parameters.indexOf(declared)]);
 }
 
-const isConstant = (node: ts.Declaration) => !!(ts.getCombinedNodeFlags(node) & ts.NodeFlags.Const);
+export const isConstant = (node: ts.Declaration) => !!(ts.getCombinedNodeFlags(node) & ts.NodeFlags.Const);
 
 /** The member of `Object` or `Reflect` that a node calls, also by the name of a constant that holds it. */
 export function reflected(node: ts.Node) {

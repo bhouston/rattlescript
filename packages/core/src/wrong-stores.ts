@@ -29,6 +29,7 @@ import type { MethodSources, Misfit } from './method-source.js';
 import { anyArguments, changes, keyOf, outsideStores } from './outside-stores.js';
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
+import { sharedArrays } from './shared-arrays.js';
 import { testedCast } from './tested-casts.js';
 import { element, hiddenIn, lostMember, typeErrors, unsetField, unsetNames, wrongCopy } from './undone-checks.js';
 import type { Location } from '@verifyscript/ir';
@@ -567,6 +568,17 @@ export function wrongStores(
     }
     return found.filter(({ object }) => !writtenHere(object, checker));
   };
+  /** The problem of what the code gives an element, or what a call such as `xs.push(1)` adds to an array. */
+  const misfitAt = (place: ts.Expression, target: ts.Type) => {
+    const values = ts.isElementAccessExpression(place) && replaces(place) ? undefined : addedValues(place);
+    if (!values) return replacedBy(place, placeValue({ node: place, object: place }), target);
+    const added = values.map((value) => {
+      const type = checker.getTypeAtLocation(ts.isSpreadElement(value) ? value.expression : value);
+      return ts.isSpreadElement(value) ? (memberType(type, undefined) ?? checker.getUnknownType()) : type;
+    });
+    return added.map((type) => mismatch(type, target)).find((found) => found);
+  };
+  const shared = sharedArrays([...files, ...apart], checker, misfitAt);
   let all: { source: ts.SourceFile; stores: FieldChange[]; misfits?: ReturnType<typeof find> }[] | undefined;
   let extending: ts.ClassLikeDeclaration[] | undefined;
   const elsewhere = apart.length ? outsideStores(files, checker, generated, apart) : undefined;
@@ -897,6 +909,13 @@ export function wrongStores(
         const place = placeOf(source, node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
+    // A copy of a member, such as a length, has no element in it.
+    const found = property && target && (!from?.length || from[0] === element) ? shared(property, target) : undefined;
+    if (found) {
+      const place = placeOf(found.store.getSourceFile(), found.store.getStart());
+      const type = checker.typeToString(found.element);
+      return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${found.message}. The array of ${type} in the field can be the one that this line changes. Give the code there a copy, as in [...xs]`;
+    }
     for (const type of target ? literals(target, seen) : [])
       for (const { name: member } of checker.getPropertiesOfType(type)) {
         if (path && member !== path[0]) continue;
