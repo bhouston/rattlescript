@@ -749,7 +749,6 @@ function select(
       }),
       ...((a.partly || b.partly) && { partly: true }),
       bits: m && n && Math.max(m, n),
-      integral: fp.isIntegral(a) && fp.isIntegral(b),
       ...(integer
         ? { integer }
         : p && q && { sum: { z: ctx.If(test, p.z, q.z), nonnegative: p.nonnegative && q.nonnegative } }),
@@ -4101,6 +4100,11 @@ class Execution {
               this.relaxFacts.push(path.and(a.z.isZero()).and(nonzero).implies(q.isZero()));
             }
           }
+          const order = result && e.op === '-' && !this.quantifierDepth ? fp.quotientOrder(result.z) : [];
+          if (result && order.length) {
+            this.relaxed.push([result.z, this.ctx.Float.const('#order' + result.z.id(), this.ctx.Float.sort64())]);
+            this.relaxFacts.push(...order);
+          }
           if (result && e.op === '/' && a.integer && b.integer) {
             // The largest finite quotient of two safe integers has magnitude
             // at most MAX_SAFE_INTEGER. A zero divisor is the only exception.
@@ -4148,15 +4152,14 @@ class Execution {
             }
           }
           if (result) {
-            const bits = fp.resultBits(e.op, a, b);
             const integral = ['+', '-', '*'].includes(e.op) && fp.isIntegral(a) && fp.isIntegral(b);
-            // Whether such a value is whole depends only on its size.
-            if (integral && !bits && !this.quantifierDepth) {
-              const { relaxed, facts } = fp.sizeFacts(result.z);
-              this.relaxed.push(...relaxed);
-              this.relaxFacts.push(...facts);
-            }
-            return { ...result, ...quotient, scaledUnit: fp.scaleUnit(e.op, a, b), bits, integral };
+            return {
+              ...result,
+              ...quotient,
+              scaledUnit: fp.scaleUnit(e.op, a, b),
+              bits: fp.resultBits(e.op, a, b),
+              integral,
+            };
           }
           throw new Unsupported(loc, 'Unsupported floating-point operation ' + e.op);
         }
@@ -4335,6 +4338,13 @@ class Execution {
               this.integerTests.add(value.z.id());
             if (e.method === 'isSafeInteger') this.checkedIntegers.add(value.z.id());
             const test = fp.classify(e.method, value);
+            // Whether a sum of rounded values is whole depends only on its size. Only a proof uses this.
+            if (value.integral && !value.bits && !this.quantifierDepth && /^is(Safe)?Integer$/.test(e.method)) {
+              const { relaxed, facts, size } = fp.sizeFacts(value.z);
+              const most = e.method === 'isInteger' ? Number.MAX_VALUE : Number.MAX_SAFE_INTEGER;
+              if (size) this.relaxed.push([test, size.abs().le(most)], ...relaxed);
+              this.relaxFacts.push(...facts);
+            }
             if (e.method === 'isInteger' || e.method === 'isSafeInteger')
               this.loopLimits.whole(e.method, value.z, test);
             return bool(test);

@@ -202,19 +202,18 @@ export function steps(min, max, size) {
     ['1 <= size', '0 <= size'],
   ],
   [
-    'only rounded quotients have a whole difference',
+    'a difference of halves keeps the order',
     `/**
- * @param {number} min
- * @param {number} max
- * @param {number} size
+ * @param {number} a
+ * @param {number} b
  * @returns {number}
- * @requires 1 <= size && size <= 100 && 0 <= min && min <= max && max <= 1000
- * @ensures Number.isInteger(result)
+ * @requires 0 <= b && b <= a && a <= 1000
+ * @ensures result >= 0
  */
-export function steps(min, max, size) {
-  return Math.ceil(max / size) - Math.floor(min / size);
+export function halfDifference(a, b) {
+  return a / 2 - b / 2;
 }`,
-    ['- Math.floor(min / size)', '- min / size'],
+    ['result >= 0', 'result > 0'],
   ],
   [
     'a sum of rounded values is whole and finite',

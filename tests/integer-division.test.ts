@@ -265,6 +265,19 @@ export function wrap(x,y) { return ~~(x / y); }`,
   expect(await verify([file])).toMatchObject({ verified: ['wrap'], diagnostics: [] });
 });
 
+// A file with ordinary annotations, where a quotient is a float64 until an operator cuts off its fraction.
+function checkInts(requires: string, ensures: string, body: string) {
+  const file = join(directory, 'ints' + ++id + '.ts');
+  writeFileSync(
+    file,
+    `/** @numeric int
+ * @requires ${requires}
+ * @ensures ${ensures} */
+export function f(x: number): number { return ${body}; }`,
+  );
+  return verify([file]);
+}
+
 // Each row: the result, a claim that holds and one that does not.
 test.each([
   ['(x / 8) | 0', 'implies(x >= 0, result * 8 <= x && x - result * 8 < 8)', 'result * 8 <= x'],
@@ -273,10 +286,9 @@ test.each([
   ['(x / 0) | 0', 'result === 0', 'result === x'],
   ['Math.floor(x / 1e3)', 'result * 1000 <= x && x - result * 1000 < 1000', 'result <= 999'],
 ])('%s cuts off the fraction like JavaScript', async (body, right, wrong) => {
-  const source = (claim: string) =>
-    `export function f(x: number): number requires -1000000 <= x && x <= 1000000; ensures ${claim}; { return ${body}; }`;
-  expect(await check(source(right))).toMatchObject({ verified: ['f'], diagnostics: [] });
-  const { verified, diagnostics } = await check(source(wrong));
+  const range = '-1000000 <= x && x <= 1000000';
+  expect(await checkInts(range, right, body)).toMatchObject({ verified: ['f'], diagnostics: [] });
+  const { verified, diagnostics } = await checkInts(range, wrong, body);
   expect(verified).toEqual([]);
   expect(diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
   // oxlint-disable-next-line no-new-func
@@ -285,10 +297,9 @@ test.each([
 });
 
 test('a quotient beyond 32 bits wraps in an operator', async () => {
-  const source = (claim: string) =>
-    `export function f(x: number): number requires x === 34359738376; ensures ${claim}; { return (x / 8) | 0; }`;
-  expect(await check(source('result === 1'))).toMatchObject({ verified: ['f'], diagnostics: [] });
-  expect((await check(source('result === 4294967297'))).verified).toEqual([]);
+  const wraps = (claim: string) => checkInts('x === 34359738376', claim, '(x / 8) | 0');
+  expect(await wraps('result === 1')).toMatchObject({ verified: ['f'], diagnostics: [] });
+  expect((await wraps('result === 4294967297')).verified).toEqual([]);
 });
 
 test('a limit such as 1e7 is a whole number in a float64 function', async () => {

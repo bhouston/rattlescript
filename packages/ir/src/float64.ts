@@ -180,13 +180,20 @@ export const isIntegral = (x: FloatTerm): boolean => !!x.integral || bitsOf(x) !
 
 /**
  * How large a sum or a difference of rounded quotients can be, and each of these terms with a free value for it. A bound
- * of the exact result is a power of two or the dividend, which rounding does not go past.
+ * of the exact result is a power of two or the dividend, which rounding does not go past. `size` is the
+ * free value of the whole sum.
  */
-export function sizeFacts(z: FP): { relaxed: [FP, FP][]; facts: Bool[] } {
+export function sizeFacts(z: FP): { relaxed: [FP, FP][]; facts: Bool[]; size?: FP } {
   const { ctx } = z;
   const relaxed: [FP, FP][] = [];
   const facts: Bool[] = [];
-  const small = (x: FP, sums: number) => x.abs().le(2 ** (53 + sums));
+  /** If each operand is at most 2^32 or 2^53, the result is at most twice that for each sum inside. */
+  const bound = (operands: FP[], inner: number, x: FP, sums: number) => {
+    for (const bits of [32, 53]) {
+      const small = operands.map((operand) => operand.abs().le(2 ** (bits + inner)));
+      facts.push(ctx.And(...small).implies(x.abs().le(2 ** (bits + sums))));
+    }
+  };
   /** Returns how many sums are inside each other. */
   const visit = (x: FP): number => {
     if (!ctx.isApp(x)) return 0;
@@ -196,18 +203,35 @@ export function sizeFacts(z: FP): { relaxed: [FP, FP][]; facts: Bool[] } {
     if (kind === Op.Z3_OP_FPA_ADD || kind === Op.Z3_OP_FPA_SUB) {
       const inner = Math.max(visit(a!), visit(b!));
       sums = inner + 1;
-      facts.push(small(a!, inner).and(small(b!, inner)).implies(small(x, sums)));
+      bound([a!, b!], inner, x, sums);
     } else if (kind === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) {
       visit(a!);
-      facts.push(small(a!, 0).implies(small(x, 0)));
+      bound([a!], 0, x, 0);
     } else if (kind === Op.Z3_OP_FPA_DIV)
       facts.push(b!.abs().ge(1).and(a!.abs().le(Number.MAX_VALUE)).implies(x.abs().le(a!.abs())));
     else return 0;
     relaxed.push([x, ctx.Float.const('#size' + x.id(), ctx.Float.sort64())]);
     return sums;
   };
-  visit(z);
-  return { relaxed, facts };
+  // One rounded value is easy for the solver without this.
+  return visit(z) ? { relaxed, facts, size: relaxed.at(-1)![1] } : { relaxed: [], facts: [] };
+}
+
+/**
+ * The sign of `a / k - b / k` for a constant k of at least 1. Rounding keeps the order of the quotients, and they are
+ * finite if `a` and `b` are.
+ */
+export function quotientOrder(z: FP): Bool[] {
+  const { ctx } = z;
+  const isA = (x: FP, kind: Op) => ctx.isApp(x) && x.decl().kind() === kind;
+  if (!isA(z, Op.Z3_OP_FPA_SUB)) return [];
+  const [p, q] = [z.arg(1) as FP, z.arg(2) as FP];
+  if (!isA(p, Op.Z3_OP_FPA_DIV) || !isA(q, Op.Z3_OP_FPA_DIV)) return [];
+  const [a, b] = [p.arg(1) as FP, q.arg(1) as FP];
+  const divisor = constant(p.arg(2) as FP);
+  if (divisor === undefined || !(divisor >= 1 && divisor < Infinity) || divisor !== constant(q.arg(2) as FP)) return [];
+  const finite = a.abs().le(Number.MAX_VALUE).and(b.abs().le(Number.MAX_VALUE));
+  return [finite.and(b.le(a)).implies(z.ge(0)), finite.and(a.le(b)).implies(z.le(0))];
 }
 
 /** An exact integer of magnitude at most 2^53 as a sum of one part. */
@@ -935,9 +959,9 @@ export function classify(method: string, term: FloatTerm): Bool {
     case 'isFinite':
       return term.finiteCondition ?? x.isInf().or(x.isNaN()).not();
     case 'isInteger':
-      return term.integral ? classify('isFinite', term) : integer(x);
+      return integer(x);
     case 'isSafeInteger':
-      return (term.integral ? classify('isFinite', term) : integer(x)).and(x.abs().le(Number.MAX_SAFE_INTEGER));
+      return integer(x).and(x.abs().le(Number.MAX_SAFE_INTEGER));
     default:
       throw new Error('Unknown Number predicate');
   }
