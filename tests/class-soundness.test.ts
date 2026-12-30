@@ -4678,6 +4678,10 @@ class Sub extends Owner { z: number = 1; }`,
     'Object.assign with written types',
     't: { b: { a: number; c: number } } = { b: Object.assign<{ a: number; unit: string }, { c: number }>(M, { c: 1 }) };',
   ],
+  ...['unknown as { a: number; c: number }', 'any'].map((type): (typeof storedGetters)[number] => [
+    `a cast to ${type} of Object.assign with written types`,
+    `t: { b: { a: number; c: number } } = { b: Object.assign<{ a: number; unit: string }, { e: number }>(M, { e: 1 }) as ${type} };`,
+  ]),
   ...['{ readonly a: number; unit: string } = M', "Pick<typeof more, 'a'> = more", 'Readonly<typeof more> = more'].map(
     (lit): (typeof storedGetters)[number] => [
       `a constant of a written type that Object.assign extends: ${lit}`,

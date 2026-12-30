@@ -787,7 +787,7 @@ export function wrongStores(
         const given = node.arguments[name === 'setPrototypeOf' ? 1 : 0];
         // A written type, as in `Object.assign<A, C>(lit, more)` or `const lit: A = { ... }`, does not name the literal.
         const made = name === 'assign' && given && literalOf(given);
-        if (made) found.set(made, [...(found.get(made) ?? []), node]);
+        if (made) found.set(made, [...(found.get(made) ?? []), node, outermost(node)]);
         if (given && (extended || name === 'setPrototypeOf')) add(checker.getTypeAtLocation(given));
       }
     };
