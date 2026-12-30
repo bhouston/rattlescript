@@ -4174,6 +4174,10 @@ class Execution {
                 : undefined;
           if (source?.sort === 'float64' && source.parsed) return this.parsedText(source.z);
         }
+        if (e.method === 'toUpperCase') {
+          const upper = upperDigits(e.args[0]!);
+          if (upper) return evaluate(upper);
+        }
         const operands = e.args.map((x) => evaluate(x));
         if (e.method === 'String') {
           const x = operands[0]!;
@@ -4271,7 +4275,8 @@ class Execution {
           this.longest.set(text.id(), { z: text, most: digits ? maxDigits : Infinity });
           if (digits) lemma(path.implies(text.length().le(maxDigits)));
         }
-        if (e.method === 'encodeURIComponent' || e.method === 'decodeURIComponent') this.fresh++;
+        if (e.method === 'encodeURIComponent' || e.method === 'decodeURIComponent' || e.method === 'replaceCapture')
+          this.fresh++;
         const grows = /^(?:replace|pad|repeat|encodeURIComponent)/.test(e.method);
         return result.sort === 'string' && grows ? this.concat(result.z, path) : result;
       }
@@ -6078,6 +6083,25 @@ export function wordRequirements(functions: Fn[]) {
     if (changed) words = propagate();
   };
   return { calls, usesWords, widen };
+}
+
+// ASCII uppercasing distributes over concatenation and choices. Use uppercase digits directly,
+// keeping a padded radix conversion out of the Unicode case model.
+function upperDigits(e: Expr): Expr | undefined {
+  if (e.kind === 'string' && e.method === 'radixText')
+    return { ...e, args: [...e.args, { kind: 'literal', value: 1, loc: e.loc }] };
+  if (e.kind === 'literal' && typeof e.value === 'string' && !/[\x80-\uffff]/.test(e.value))
+    return { ...e, value: e.value.toUpperCase() };
+  if (e.kind === 'conditional') {
+    const yes = upperDigits(e.yes),
+      other = upperDigits(e.else);
+    if (yes && other) return { ...e, yes, else: other };
+  }
+  if (e.kind === 'binary' && e.op === '+') {
+    const left = upperDigits(e.left),
+      right = upperDigits(e.right);
+    if (left && right) return { ...e, left, right };
+  }
 }
 
 const calledIn = (body: Stmt[]) => dependencies({ requires: [], ensures: [], body });

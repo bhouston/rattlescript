@@ -32,6 +32,7 @@ export {
   exactMatch,
   fixedText,
   literalParts,
+  capturePattern,
   parseMatch,
   parseRegex,
 } from './regex.js';

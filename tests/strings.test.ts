@@ -327,7 +327,7 @@ test.each([
   ['s.codePointAt(0) === 0 ? s : s', 'String method codePointAt is unsupported'],
   ["s.localeCompare('a') === 0 ? s : s", 'String method localeCompare is unsupported'],
   ['s.replace(/a|b/, "c")', 'Unsupported regular expression /a|b/: alternatives'],
-  ['s.length.toString(2)', 'Only toString() of a number, bigint, boolean or string is supported, without a radix'],
+  ['s.length.toString(1)', 'Expected a number and a literal radix of 2, 10 or 16 for toString'],
   ['s.slice()', 'Invalid argument count for String method slice'],
   ['s.trim?.()', 'Optional chaining on a method is unsupported'],
   ['s.at === s.charAt ? s : s', 'String property at is unsupported'],

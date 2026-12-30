@@ -11,6 +11,7 @@ import {
   type Sort,
   type Stmt,
   type StringMethod,
+  capturePattern,
   countDelimiter,
   coversSet,
   exactMatch,
@@ -315,13 +316,22 @@ function partOf(lowering: Lowering, node: ts.Node, split: ts.CallExpression, str
 }
 
 /** The text before, between and after the uses of the match in a callback such as `(match) => open + match + close`. */
-function aroundMatch(lowering: Lowering, node: ts.SignatureDeclaration, scope: Scope, mode: Mode): Expr[] {
+function aroundMatch(
+  lowering: Lowering,
+  node: ts.SignatureDeclaration,
+  scope: Scope,
+  mode: Mode,
+  capture = false,
+): Expr[] {
   const form =
     'A function as the replacement is supported only as (match) => open + match + close, where each other part is a string literal or a variable';
-  const [param, extra] = node.parameters;
-  if (!ts.isArrowFunction(node) || node.modifiers || !param || extra) return fail(node, form);
-  if (!ts.isIdentifier(param.name) || param.dotDotDotToken || param.initializer) return fail(node, form);
-  const match = param.name.text;
+  if (!ts.isArrowFunction(node) || node.modifiers || node.parameters.length !== (capture ? 2 : 1))
+    return fail(node, form);
+  const names = node.parameters.map((param) => {
+    if (!ts.isIdentifier(param.name) || param.dotDotDotToken || param.initializer) return fail(node, form);
+    return param.name.text;
+  });
+  const match = names.at(-1)!;
   const texts: Expr[] = [{ kind: 'literal', loc: location(node), value: '' }];
   const add = (right: Expr) => texts.push({ kind: 'binary', op: '+', loc: right.loc, left: texts.pop()!, right });
   const read = (part: ts.Node): void => {
@@ -336,7 +346,9 @@ function aroundMatch(lowering: Lowering, node: ts.SignatureDeclaration, scope: S
     else if (ts.isBinaryExpression(part) && part.operatorToken.kind === ts.SyntaxKind.PlusToken) {
       read(part.left);
       read(part.right);
-    } else if (ts.isIdentifier(part) && part.text === match) texts.push({ kind: 'literal', loc, value: '' });
+    } else if (capture && ts.isIdentifier(part) && part.text === names[0])
+      fail(part, 'Use the captured group alone in the replacement');
+    else if (ts.isIdentifier(part) && part.text === match) texts.push({ kind: 'literal', loc, value: '' });
     else if (ts.isIdentifier(part) || ts.isStringLiteralLike(part)) add(lowering.expected(part, scope, mode, 'string'));
     else fail(part, form);
   };
@@ -414,11 +426,11 @@ function stringType(type: ts.Type): boolean {
 const formatOf = ({ name }: ts.PropertyAccessExpression) => numberFormats.find((method) => method === name.text);
 
 // Allow only methods declared exclusively in the standard library.
-export function builtInText({ expression: callee, arguments: args }: ts.CallExpression, checker: ts.TypeChecker) {
+export function builtInText({ expression: callee }: ts.CallExpression, checker: ts.TypeChecker) {
   if (!ts.isPropertyAccessExpression(callee)) return false;
   if (
     !formatOf(callee) &&
-    (callee.name.text !== 'toString' || args.length) &&
+    callee.name.text !== 'toString' &&
     !(Object.hasOwn(stringMethods, callee.name.text) && stringType(checker.getTypeAtLocation(callee.expression)))
   )
     return false;
@@ -635,11 +647,17 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   if (call && ts.isPropertyAccessExpression(access) && access.name.text === 'toString') {
     if (ts.isOptionalChain(call))
       fail(node, 'Optional chaining on toString() is unsupported. Compare the value with null or undefined first');
-    if (!builtInText(call, checker))
-      fail(node, 'Only toString() of a number, bigint, boolean or string is supported, without a radix');
+    if (!builtInText(call, checker)) fail(node, 'Only toString() of a number, bigint, boolean or string is supported');
     const { expression: receiver } = access;
     const value = lowering.expression(receiver, scope, mode);
     if (value.sort === 'unknown') fail(node, untested('toString()'));
+    if (call.arguments.length) {
+      const radix = call.arguments.length === 1 && literalIndex(unwrap(call.arguments[0]!), 16);
+      if (!numeric(value.sort) || (radix !== 2 && radix !== 10 && radix !== 16))
+        fail(node, 'Expected a number and a literal radix of 2, 10 or 16 for toString');
+      const args: Expr[] = [convert(value, 'number', receiver), { kind: 'literal', value: radix, loc }];
+      return { sort: 'string', expr: { loc, kind: 'string', method: 'radixText', args } };
+    }
     return { sort: 'string', expr: toText(value, receiver, fail) };
   }
   if (!stringType(receiverType(lowering, access))) {
@@ -694,6 +712,14 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     const [first, replacement] = call.arguments as unknown as [ts.Expression, ts.Expression];
     const literal = regexOf(first, checker, lowering.constants);
     const global = !!literal && /g[a-z]*$/.test(literal.text);
+    if (literal && global && ts.isArrowFunction(replacement) && replacement.parameters.length === 2) {
+      const regex = parsed(withoutGlobal(literal), first);
+      if (!capturePattern(regex)) fail(first, 'Expected one captured run between two delimiters outside the run');
+      const around = aroundMatch(lowering, replacement, scope, mode, true);
+      if (around.length !== 2) fail(replacement, 'Use the captured group once in the replacement');
+      const args = [lowering.expected(access.expression, scope, mode, 'string'), ...around];
+      return { sort: 'string', expr: { loc, kind: 'string', method: 'replaceCapture', args, regex } };
+    }
     const pattern = literal && patternOf(lowering, first, global);
     if (literal && name === 'replaceAll' && !global) fail(first, 'replaceAll throws a TypeError without the g flag');
     const around = ts.isFunctionLike(replacement) && aroundMatch(lowering, replacement, scope, mode);
