@@ -241,9 +241,15 @@ export function round(value: number, precision: number): number {
   const { verified } = await verify([file], { onQuery: (event) => events.push(event) });
   expect(verified).toEqual(['startOfHour', 'round']);
   const checks = events.filter(({ message }) => /^(?:No result can|Every permitted input)/.test(message));
-  expect(checks.map(({ strategy, outcome }) => [strategy, outcome])).toEqual(
-    Array.from({ length: 3 }, () => ['sample', 'sat']),
-  );
+  // The first sample of `round` has 1 for both inputs and for the unknown Math.pow(10, 1), which is 10. The next one
+  // leaves the power to the solver.
+  expect(checks.map(({ functionName, strategy, outcome }) => [functionName, strategy, outcome])).toEqual([
+    ['startOfHour', 'sample', 'sat'],
+    ['startOfHour', 'sample', 'sat'],
+    ['round', 'sample', 'unsat'],
+    ['round', 'sample', 'sat'],
+  ]);
+  expect(checks[2]!.resources).toBeLessThan(1000);
   for (const { resources } of checks) expect(resources).toBeLessThan(100_000);
 });
 

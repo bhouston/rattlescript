@@ -66,6 +66,7 @@ const texts = new Set<string>([
   'trimEnd',
   'toLowerCase',
   'toUpperCase',
+  'normalize',
   'match',
   'afterMatch',
   'String',

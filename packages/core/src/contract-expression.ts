@@ -42,14 +42,27 @@ export const operations = [
   'boundedSequence',
 ];
 
-export const expressionExpected = (tag: string, lines = 'on one line ') =>
-  tag === 'snapshot'
-    ? 'Expected a name and one expression on one line after @snapshot, as in @snapshot dx = x - y'
-    : `Expected one expression ${lines}after @${tag}. Put notes above the tags` +
-      (tag === 'decreases' ? '' : `, and split a long condition into several @${tag} tags`);
+/** What to write for a clause that {@link tagExpression} rejects. */
+export function expressionExpected(node: ts.JSDocTag, lines = 'on one line '): string {
+  const tag = node.tagName.text;
+  const expected =
+    tag === 'snapshot'
+      ? 'Expected a name and one expression on one line after @snapshot, as in @snapshot dx = x - y'
+      : `Expected one expression ${lines}after @${tag}. Put notes above the tags` +
+        (tag === 'decreases' ? '' : `, and split a long condition into several @${tag} tags`);
+  // TypeScript starts a tag at an at sign after a space, and a link at `{@link`, also inside a literal.
+  const { text } = node.getSourceFile();
+  const cut = typeof node.comment === 'string' ? text[node.end] === '@' : node.comment;
+  return cut && /["'/]/.test(text.slice(node.tagName.end, node.end))
+    ? `${expected}. In a string, write an at sign after a space or in {@link as \\x40`
+    : expected;
+}
 
 const isLiteralText = (node: ts.Node) =>
   ts.isStringLiteral(node) || ts.isRegularExpressionLiteral(node) || ts.isTemplateLiteralToken(node);
+
+// An at sign that starts a tag in a comment, also inside a literal. The spaces are those of TypeScript.
+const startsTag = /[\s\x85\u200b]@(?!\s)/u;
 
 // A complete literal is inert text, unless it could end the comment or start
 // another tag. Blank the others, so that their contents are not read as syntax.
@@ -60,7 +73,8 @@ function blankLiterals({ text, source }: ClauseSyntax): string {
     output = output.slice(0, node.getStart() - 1) + blank + output.slice(node.end - 1);
   };
   (function visit(node: ts.Node) {
-    if (isLiteralText(node) && !/[@\r\n\u2028\u2029]|\*\//u.test(node.getText()))
+    const literal = isLiteralText(node) ? node.getText() : '';
+    if (literal && !/[\r\n\u2028\u2029]|\*\/|\{@link/u.test(literal) && !startsTag.test(literal))
       // Not a letter or a digit, which would join the name after the `${` of a template.
       replace(node, '+'.repeat(node.end - node.getStart()));
     if (ts.isObjectLiteralExpression(node) || ts.isObjectBindingPattern(node)) {
@@ -352,7 +366,7 @@ export function bodyProblem(node: ts.Node): { tag: ts.JSDocTag; message: string 
     const clause = bodyClause(tag);
     // Only a space, a tab or a line break, which is blank here, ends the name of the tag for the rewrite.
     if (!/^[ \t]/.test(clause) || !tagExpression(clauseSyntax(normalizeClause(clause), tag)))
-      return { tag, message: name === 'lemma' ? lemmaUse : expressionExpected(name, '') };
+      return { tag, message: name === 'lemma' ? lemmaUse : expressionExpected(tag, '') };
     if (name === 'decreases' && measured) return { tag, message: 'Expected one @decreases before a loop' };
     measured ||= name === 'decreases';
   }

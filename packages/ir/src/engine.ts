@@ -4390,6 +4390,8 @@ class Execution {
           // The model leaves out the Unicode tables, so a counterexample can be impossible.
           this.fresh++;
         }
+        // The same holds for the tables of a normal form.
+        if (e.method === 'normalize') this.fresh++;
         if (result.sort === 'boolean' && e.args.length === 2)
           this.testCased(
             args[0]!.z as Seq,
