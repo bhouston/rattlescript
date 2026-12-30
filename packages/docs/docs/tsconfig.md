@@ -247,6 +247,7 @@ A class also keeps its proofs if its checked members use only scalar parameters 
 - It casts an object of the class to `any` or `unknown`, stores it in a variable with such a type, or passes it to a function of `Object`, such as `Object.create`.
 - It uses a checked method without a call, as in `const { stop } = loader` or `loader.stop.call(other)`.
 - It stores a value under the name of the field in an object whose type is not a class, such as `{ n: number }`.
+- It gives a member with the name of the field, in an object that can stand for one of the class, a value that it does not write out or calculate, as in `{ n: build(), stop: loader.stop }`.
 
 To keep the proofs of a class, give `build` a correct result type, for example with a check of the value, and remove the comment.
 
@@ -255,12 +256,24 @@ To keep the proofs of a class, give `build` a correct result type, for example w
 - Errors that give no value a wrong type: a read through `null` or `undefined` (TS2531 to TS2533 and TS18047 to TS18049), an implicit `any` (TS7xxx) and a field without a value (TS2564). A name or a module that TypeScript cannot find (such as TS2304 and TS2307) has the type `any` too, unless a comment hides the error or the file has contracts.
 - In a project that turns `strictNullChecks` off, errors that TypeScript reports only with `strictNullChecks`. VerifyScript still rejects a class if it finds a store of `null` in one of its fields.
 
-[A check of a project](#which-files-are-checked) follows hidden errors through all of its files, also those without a contract. These ways to a field are not found, so a contract of the class can be reported as verified although it is false:
+[A check of a project](#which-files-are-checked) follows hidden errors through all of its files, also those without a contract. Code outside the project can pass one object to several functions, so VerifyScript also goes by the names and the types of the fields. If code that uses the hidden error gives a wrong value to a field `x`, it rejects these classes:
 
-- Two exported functions get the same object from code outside the project. One stores the value in it, and the other copies it to the class.
-- A function has a parameter of the type `unknown`, casts it to a record and stores the value in a private field under a calculated name.
-- The code gives the object the type of another class without a cast of the object itself, as in `[loader] as unknown as Other[]`, or runs a method with another object as `this` without naming the method.
-- With `--isolated`, code outside the class calls a method that stores the value, as in `loader.setName(build())`.
+- A class with a field `x` that its code reads, if the store can be in one of its objects and the field can have the declared type of the value. The object of the store can have an interface or a type that is written out, such as `{ x: number }`, or the type of another class with the same public members.
+- A class that a new object such as `{ x: build() }` can stand for, because it has the same public members or a method from other code.
+- A class that gets a copy of a field `x`, as in `loader.size = box.x`, directly or through other fields.
+
+The types do not count if a cast, a type guard or a value of the type `any` can give the object another type.
+
+A store in an element of an array or a `Map` counts for all such collections with elements of that type, and one in a record for all records. A store under a calculated name, in a record that comes from a cast or in an object of the type `any`, `unknown` or `object`, rejects every class whose fields other code can change.
+
+These ways to a field are not found if only code outside the project connects the class with the code that has the wrong value, so a contract of the class can be reported as verified although it is false:
+
+- A function returns the value, or an array, a `Map` or a generator with it, and code outside the project passes the result on.
+- A method, a function or a getter that the code makes gives the value, as in `{ size() { return build(); } }`, or a constructor stores it from a parameter.
+- The code passes the value to a function or a method that it gets as a parameter, as in `callback(build())` and `box.setSize(build())`.
+- The name of the field is a symbol.
+
+With `--isolated`, VerifyScript compares the arguments of the calls in the file with the parameters that a method stores. So `loader.setName(build())` rejects the methods that read `name`, and so does a call without the argument.
 
 **What else a comment stops**
 
