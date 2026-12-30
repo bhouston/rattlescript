@@ -77,7 +77,16 @@ A function can pass a DOM object to another function with a contract. The caller
 
 A class method can write to a DOM object too, but it cannot read a field of one after that. Read the field into a `const` before the write. The same holds for an object with an interface or object type of your own, if some code gives it a DOM object, or a value of the type `any` or `unknown`, and the DOM has a writable field of that name.
 
-TypeScript also accepts a DOM object for a parameter of your own type, such as `{ lineWidth: number }`. If a function with a contract changes such a parameter, VerifyScript refuses the code that passes a DOM object to it. The proof of an exported function assumes that no other caller passes one.
+TypeScript also accepts a DOM object for a parameter of your own type, such as `{ lineWidth: number }`. The proof of a function with a contract that changes such a parameter assumes that no caller passes a DOM object. VerifyScript refuses code that passes one directly, as in `thin(context)`, through a constant with your type, a cast or a function that passes its parameter on, and code that passes a value of the type `any`. It does not find:
+
+- a value of the type `any` that a constant or a variable gives another type, as in `const line: Line = value`, or a DOM object in a field of such a value,
+- a spread argument, or a call through a callback, such as `contexts.forEach(thin)`, a variable that holds the function, or `call`, `apply` or `bind` in a method without a contract,
+- a DOM object in an array or in a field of an object that the code passes,
+- a pattern, a `for...of` or an `Object.assign` that copies the DOM object from another object,
+- a write with a calculated key, as in `line[key] = 1`, or a function with `@trusted`,
+- any of these calls with `--isolated`, or in code outside the check.
+
+The same limits apply to a DOM object that code stores in a field of a class.
 
 ### Fields of a global
 
