@@ -295,7 +295,7 @@ export function copiedValues(
   const lost = (node: ts.Expression, [name, ...rest]: readonly string[]) => {
     if (name === undefined || rest.length) return;
     const found = lostMembers(node, checker).get(name);
-    if (found) return `${found} ${placeOf(node)}`;
+    if (found) return `${found}, ${placeOf(node)}`;
     const d = ts.isIdentifier(node) ? declarationOf(node, checker) : undefined;
     for (const { value, at, members } of (d && flows.get(d)) ?? []) {
       if (!members || at.length) continue;
@@ -303,8 +303,8 @@ export function copiedValues(
         const member = checker.getPropertyOfType(typeOf(node), key);
         return member && checker.getTypeOfSymbol(member);
       };
-      const reason = undefinedMembers(value, declared, checker).find(([key]) => key === name)?.[1];
-      if (reason) return `${reason} ${placeOf(value)}`;
+      const lost = undefinedMembers(value, typeOf(node), declared, checker).find((one) => one.name === name);
+      if (lost) return `${lost.node.getText()} can have ${lost.what} in its member ${name} ${placeOf(value)}`;
     }
   };
   /** Whether the code between a value and the place that gets it replaces `undefined`, as in `value ?? 1` and `value + 1`. */

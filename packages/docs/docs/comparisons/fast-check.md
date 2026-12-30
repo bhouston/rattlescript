@@ -8,27 +8,25 @@ sidebar_label: fast-check
 
 ## Can a percentage fall outside 0 to 100?
 
-Save this as `percent.mjs`. The part cannot exceed the whole. What happens when the two are equal?
+Save this as `percent.ts`. The part cannot exceed the whole. What happens when the two are equal?
 
-```js
+```ts
 /**
- * @param {number} part
- * @param {number} whole
  * @requires 0 <= part && part <= whole && whole > 0
  * @ensures 0 <= result && result <= 100
  */
-export function percent(part, whole) {
+export function percent(part: number, whole: number): number {
   return (part / whole) * 100;
 }
 ```
 
 ### fast-check
 
-Install with `npm install --save-dev fast-check`. Save this as `percent-test.mjs` and run `node percent-test.mjs`.
+Install with `npm install --save-dev fast-check`. Save this as `percent-test.mjs` and run `node percent-test.mjs` with Node.js 24 or later.
 
 ```js
 import * as fc from 'fast-check';
-import { percent } from './percent.mjs';
+import { percent } from './percent.ts';
 
 const positive = fc.double({ min: Number.MIN_VALUE, noNaN: true });
 await fc.assert(
@@ -44,17 +42,18 @@ Using the same generated number twice tests the equality boundary on every run. 
 
 ### VerifyScript
 
-Run `vsc check percent.mjs`. The checker reads the contract directly and considers unequal arguments too.
+Run `vsc check percent.ts`. The checker reads the contract directly and considers unequal arguments too.
 
 ```text
 Counterexample  part = Infinity, whole = Infinity, $result = NaN
 ```
 
-If the whole represents a finite count from 1 to 10,000, replace the precondition with the following and run the same command again.
+If the whole represents a finite count from 1 to 10,000, replace the contract with the following and run the same command again.
 
-```js
+```ts
 /**
  * @requires 0 <= part && part <= whole && 1 <= whole && whole <= 10000
+ * @ensures 0 <= result && result <= 100
  */
 ```
 
@@ -115,10 +114,11 @@ A balance starts at zero. A deposit adds one unit and a withdrawal is legal only
 
 In a trusted test, give each run fresh state. The withdrawal below changes only the model.
 
-```js
-import { findCommandCounterexample, replayCommands } from '@verifyscript/core';
+```ts
+import { type CommandModel, findCommandCounterexample, replayCommands } from '@verifyscript/core';
 
-const account = {
+type Account = { balance: number };
+const account: CommandModel<Account, Account> = {
   setup: () => ({ model: { balance: 0 }, real: { balance: 0 } }),
   commands: {
     deposit: {
@@ -146,14 +146,14 @@ Try adding `real.balance--` to `withdraw` and replaying the same trace. See [com
 
 Two searches start in order. If the newer response arrives first, the older one can overwrite it. Test both completion orders and replay the failing order after changing the handler to ignore stale results.
 
-Use a trusted test with a single batch of labeled promises. Register the whole batch before the first `await`. The trace names the order in which the wrapped promises delivered their results.
+Save this trusted test as `order.mts` so Node.js treats it as an ES module. It schedules a single batch of labeled promises. Register the whole batch before the first `await`. The trace names the order in which the wrapped promises delivered their results.
 
-```js
-import { findPromiseCounterexample, replayPromises } from '@verifyscript/core';
+```ts
+import { findPromiseCounterexample, type PromiseProperty, replayPromises } from '@verifyscript/core';
 
-const test = async (schedule) => {
-  let displayed;
-  const load = (id) =>
+const test: PromiseProperty = async (schedule) => {
+  let displayed: string | undefined;
+  const load = (id: string) =>
     schedule(id, Promise.resolve(id)).then((value) => {
       displayed = value;
     });
