@@ -7,8 +7,8 @@ import { verify } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-nullable-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let number = 0;
-async function check(text: string) {
-  const path = join(dir, ++number + '.js');
+async function check(text: string, extension = '.js') {
+  const path = join(dir, ++number + extension);
   writeFileSync(path, text);
   return verify([path], { isolated: true, numericMode: 'float64' });
 }
@@ -173,7 +173,7 @@ test.each([
   [
     'arithmetic on a possibly null field',
     '/** @return {number}\n * @ensures true */\n next() { return this.rows + 1; }',
-    'A nullable field is not a number: compare it with === null or === undefined',
+    'Compare it with null or undefined first',
   ],
   [
     'a compound update of a possibly null field',
@@ -181,19 +181,9 @@ test.each([
     'A nullable field is not a number: compare it with === null or === undefined',
   ],
   [
-    'truthiness of a nullable field',
-    '/** @return {number}\n * @ensures true */\n next() { return this.rows ? 1 : 0; }',
-    'A nullable field is not a number: compare it with === null or === undefined',
-  ],
-  [
     'an ordering comparison with null',
     '/** @return {boolean}\n * @ensures true */\n next() { return this.rows > 0; }',
-    'A nullable field is not a number: compare it with === null or === undefined',
-  ],
-  [
-    'a nullable local',
-    '/** @return {boolean}\n * @ensures true */\n next() { const rows = this.rows; return rows === null; }',
-    'A nullable field is not a number: compare it with === null or === undefined',
+    'Compare it with null or undefined first',
   ],
   [
     'null compared with an undeclared field',
@@ -733,4 +723,54 @@ test.each(['', '/** @type {string} */'])(
 test('a structural alias also admitting the empty string is not necessarily truthy', async () => {
   const source = identity('TextLike', '/** @typedef {{length: number}} TextLike */', '!!result');
   expect((await check(source)).verified).toEqual([]);
+});
+
+const slot = (members: string) => `export class Slot {
+  y: number | undefined;
+  z: number | null = null;
+  n = 0;
+  constructor() { this.y = undefined; }
+  clear(): void { this.y = undefined; }
+  ${members}
+}`;
+const members = async (method: string) => {
+  const { verified, diagnostics } = await check(slot(method), '.ts');
+  return { verified: verified.length, messages: diagnostics.map((d) => d.message) };
+};
+test.each([
+  [
+    'old(this.y) === undefined ? result === 0 : Object.is(result, this.y! + 1)',
+    'number',
+    'if (this.y !== undefined) return this.y + 1; return 0;',
+  ],
+  [
+    'this.y === undefined ? result === 0 : Object.is(result, this.y)',
+    'number',
+    'return this.y === undefined ? 0 : this.y;',
+  ],
+  ['this.y !== undefined || result === 0', 'number', 'return this.y ?? 0;'],
+  ['this.z !== null || result === 0', 'number', 'return this.z ? this.z * 2 : 0;'],
+  ['this.z !== null || result === -1', 'number', 'const z = this.z; if (z === null) return -1; return z;'],
+  ['this.z !== null || !result', 'boolean', 'return this.z !== null && this.z > 3;'],
+  ['old(this.z) !== null || this.z === 1', 'void', 'this.z = this.z === null ? 1 : this.z + 1;'],
+])('a nullable number field has a value after a test: %s', async (claim, type, body) => {
+  const method = (ensures: string) => `/** @ensures ${ensures} */\n  m(): ${type} { ${body} }`;
+  expect(await members(method(claim))).toEqual({ verified: 1, messages: [] });
+  expect(await members(method(`!(${claim})`))).toEqual({ verified: 0, messages: ['Postcondition failed'] });
+});
+test('a precondition gives a nullable number field its value', async () => {
+  const read = (requires: string) =>
+    `/** @requires ${requires}\n * @ensures Object.is(result, now - this.y!) */\n  m(now: number): number { return now - this.y!; }`;
+  expect(await members(read('this.y !== undefined'))).toEqual({ verified: 1, messages: [] });
+  expect((await members(read('now > 0'))).messages.join()).toContain('can be undefined');
+});
+test.each([
+  // A call or a store through another name ends what a test shows, although TypeScript keeps the type.
+  ['', 'if (this.y !== undefined) { this.clear(); return this.y + 1; } return 0;'],
+  ['o: Slot', 'if (this.y !== undefined) { o.y = undefined; return this.y + 1; } return 0;'],
+  ['', 'return this.y!;'],
+])('a nullable number field can lose its value: %s %s', async (params, body) => {
+  const { verified, messages } = await members(`/** @ensures true */\n  m(${params}): number { ${body} }`);
+  expect(verified).toBe(0);
+  expect(messages.join()).toContain('can be undefined');
 });

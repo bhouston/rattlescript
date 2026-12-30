@@ -57,6 +57,22 @@ A field holds `null` or `undefined` only if its declaration says so. Declare `/*
 
 A field declared `number|null` can also store a number. Compare it with `Object.is(this.rows, n)` and preserve it with `@ensures Object.is(this.rows, old(this.rows))`.
 
+Such a number field reads like any [value that can be missing](../supported/values.md#values-that-can-be-null-or-undefined). Use `this.rows ?? 0`, or test the field first, as in `if (this.rows !== null) return this.rows + 1`. A precondition can say that it has a value, and `!` then proves it at each use:
+
+```ts
+export class Slot {
+  start: number | undefined;
+
+  /**
+   * @requires this.start !== undefined
+   * @ensures Object.is(result, now - this.start!)
+   */
+  elapsed(now: number): number {
+    return now - this.start!;
+  }
+}
+```
+
 A field that holds an object of a class or an array, or `null`, can be declared as `{?Box}` or `{Box | null}`. Check it before you use the object:
 
 ```js
@@ -102,9 +118,9 @@ A method with `@returns {Box}` has to prove that its result is not `null`.
 **Limits.**
 
 - `null` and `undefined` do not equal each other, so a contract that says `=== undefined` fails when the body stores `null`.
-- A field declared `number|null` is never a number. Arithmetic, ordering, truthiness and a local copy are rejected, even behind a guard.
+- A field declared `number|null` cannot be the target of `+=` or `++`, or be copied directly to another field. Write `this.rows = this.rows + 1` after a test.
 - A call or a store that can set the field to `null` ends what an earlier check of the field shows.
-- Optional chaining, `??` and parameters that can be `null` are unsupported here.
+- For an object or an array that can be `null`, optional chaining, `??` and parameters are unsupported here.
 - If VerifyScript does not find the type, as in `{?Texture}` for a class of a package, a method can only compare the field with `null`, set it to `null` and copy it to a field that can be `null` too.
 - A result such as `{?Texture}`, `{Texture | undefined}` or `{?number}` can be `null`, `undefined` or a field with such a type, if the result type lists each of the two that the field can hold. A contract can compare the result with `null` and `undefined` but cannot use its value, and other methods can call the method only as a statement.
 - A counterexample shows such a field as `this.rows.kind`: `0` is `null`, `1` is `undefined` and any other value is a present number.

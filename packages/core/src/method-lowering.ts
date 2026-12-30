@@ -1543,7 +1543,6 @@ function lowerWith(
     const objects = new Map<string, ObjectType>();
     const bothMissing = new Set<string>();
     const accesses: Access[] = [];
-    let nullable = false;
     const promises: NonNullable<Fn['functions']> = {};
     for (const [i, param] of method.parameters.entries()) {
       const promise = promiseType(declaration.parameters[i]!, checker, policy);
@@ -1605,7 +1604,6 @@ function lowerWith(
             records.push(record);
             params.push(...arrayInputs(record).map((field) => ({ ...field, when })));
           } else params.push({ name, sort: collection!, when, ...(set && { set: true as const }) });
-          nullable = true;
           continue;
         }
       }
@@ -1646,7 +1644,6 @@ function lowerWith(
           param,
           `The default of ${name} must be its first use. Put it at the start of the body, and do not name ${name} in the contract`,
         );
-      nullable ||= optional;
       const fields = ts.isMethodDeclaration(method) ? methods.stringFields(type) : undefined;
       const numericField =
         ts.isMethodDeclaration(method) &&
@@ -2604,9 +2601,9 @@ function lowerWith(
       const object = lowering.expression(node.expression, scope, mode);
       const type = object.object?.type;
       const getter = type && methods.accessor(type, node.name.text, true);
-      if (!getter && type?.record && nullableDomain(type.record.get(node.name.text))) {
+      if (type && !getter && nullableDomain(methods.fieldTypeNode(type, node.name.text))?.numeric) {
         const read = nullableField(object, node.name.text, node, mode);
-        if (read?.declared && read.domain.numeric) {
+        if (read?.declared) {
           const sort = nullableSort(read.declared.sort, read.domain);
           return any({ sort, expr: scalarValue(read, sort) });
         }
@@ -4287,7 +4284,7 @@ function lowerWith(
       ...(missing && !scalarResult
         ? { result: { missing } }
         : result?.sort === 'object' && { result: reference(result) }),
-      nullable: nullable || !!scalarResult || records.length > 0,
+      nullable: true,
       refers,
       expression,
       statement,
