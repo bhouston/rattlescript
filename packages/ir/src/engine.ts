@@ -44,6 +44,7 @@ import {
   classTest,
   isDate,
   tags,
+  elementOf,
   lengthOf,
   timeOf,
   type AnyTerm,
@@ -1882,6 +1883,11 @@ class Execution {
       formula: path.and(hasTag(value, 'null', 'undefined')),
       lengthRead: { value, length, path },
     });
+    const own = length.views.number as fp.FloatTerm;
+    if (e.array && !this.quantifierDepth) {
+      const real = this.ctx.And(hasTag(length, 'number'), this.isSafe(own), own.z.ge(0), own.z.le(maxLength));
+      this.queries.push({ assume: classTest(value, 'isArray', 'Array').implies(real) });
+    }
     const text = value.views.string;
     if (!text) return length;
     const units: Expr = { kind: 'string', method: 'length', args: [{ kind: 'var', name: '#text', loc }], loc };
@@ -1891,7 +1897,6 @@ class Execution {
     // An assumption in a quantifier could depend on its variable.
     if (this.quantifierDepth) return select(this.ctx, isText, this.untyped(count, loc), length, loc);
     const { z } = count as fp.FloatTerm;
-    const own = length.views.number as fp.FloatTerm;
     // The conversion of the length to binary64 is hard for the solver, and few proofs need more than this.
     const whole = this.isSafe(own).and(own.z.ge(0));
     const short = isText.and(lengthBound(text as StringTerm));
@@ -2624,7 +2629,7 @@ class Execution {
 
   /** The value of an array expression under a name of its own. Only a name and a call can give an array that is known. */
   private named(e: Expr, given: ArrayValue): ArrayValue {
-    if (e.kind === 'array' || e.kind === 'call') return given;
+    if (e.kind === 'array' || e.kind === 'call' || (e.kind === 'iterate' && e.same)) return given;
     const array = { ...given };
     // Each of these gives an array that nothing has yet. Parameters have no negative number.
     if (e.kind === 'elements' || e.kind === 'join' || e.kind === 'slice')
@@ -3164,7 +3169,7 @@ class Execution {
         }
         // Each element is the callback body at that index. Substitution keeps
         // reads quantifier-free and exact for every in-bounds index.
-        return {
+        const mapped: ArrayValue = {
           length: array.length,
           sort,
           read: (at) => {
@@ -3197,6 +3202,8 @@ class Execution {
             };
           },
         };
+        if (e.same) this.identities.set(mapped, this.identityOf(array));
+        return mapped;
       }
       case 'conditional': {
         const test = predicate(this.expr(e.test, env, path), e.loc);
@@ -4538,6 +4545,15 @@ class Execution {
         return this.coerce(e, env, path);
       case 'lengthOf':
         return this.unknownLength(e, env, path);
+      case 'elementOf': {
+        const value = this.untyped(this.anyExpr(e.operand, env, path), loc);
+        this.queries.push({
+          loc,
+          message: `${named(e.operand)} can be something other than an array`,
+          formula: path.and(classTest(value, 'isArray', 'Array').not()),
+        });
+        return elementOf(value, this.expr(e.index, env, path).z as Arith);
+      }
       case 'date':
         return e.of === 'made' ? this.newDate(e, env, path) : this.dateValue(e, env, path);
       case 'conditional': {
@@ -5590,6 +5606,15 @@ class Execution {
         // Every read relies on the declared type, and the lowering compares only the classes of a write.
         if (value.sort === 'object' && !field.nullable)
           this.notNull(value, 'The value can be null', stmt.value!.loc, path);
+        if (stmt.moved) {
+          const { from, offset, reversed } = stmt.moved;
+          const [first, z] = [from, offset].map((e) => this.expr(e, env, path).z as Arith) as [Arith, Arith];
+          env.set(
+            key,
+            this.heap!.move(map, object, first, (index) => (reversed ? z.sub(index) : z.add(index))),
+          );
+          continue;
+        }
         env.set(key, this.heap!.write(map, object, value));
         // A typed array of another kind can share the buffer, except with a new one.
         for (const other of object.index && isViewCells(stmt.field) ? this.heap!.fields : [])

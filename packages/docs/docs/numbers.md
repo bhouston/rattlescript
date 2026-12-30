@@ -124,7 +124,7 @@ The checker tests each type at verified call sites, annotated local writes and r
 
 **Locals, constants and collections**
 
-- Annotate a local with `/** @type {uint8} */` on the preceding line to check its initializer and later writes. The comment must start on its own line, or stand directly before the name as in `for (let /** @type {uint8} */ i = 0; ...)`. TypeScript ignores a comment that follows `{` or `;` on the same line, so the checker rejects a type there.
+- In JavaScript, annotate a local with `/** @type {uint8} */` on the preceding line to check its initializer and later writes. The comment must start on its own line, or stand directly before the name as in `for (let /** @type {uint8} */ i = 0; ...)`. TypeScript ignores a comment that follows `{` or `;` on the same line, so the checker rejects a type there. In a TypeScript file, write `let i: uint8 = 0`. A type in a comment has no effect there, as in TypeScript itself.
 - The checker rejects these types where no check covers them: in a cast such as `/** @type {uint8} */ (x)`, in `@satisfies`, in a JSDoc comment before the last one, unless the last one replaces the type, and on a getter that has no contract, unless it returns a field of the same type.
 - A module constant with such a type needs a value of that type. Only `--isolated` checks and class methods that import the constant accept the type. Elsewhere, leave it out.
 - Use `readonly uint8[]` for a dense, stable array of bytes. The verifier checks the element constraint across the whole array at calls. These annotations do not describe a mutable typed array or its storage conversions.

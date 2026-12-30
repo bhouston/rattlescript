@@ -236,7 +236,7 @@ import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
-import { asksTypeof, known, typeTest, unknownLength } from './lower-unknown.js';
+import { asksTypeof, known, typeTest, unknownRead } from './lower-unknown.js';
 import { elementSearch } from './record-search.js';
 import { search, searchLiteral } from './value-search.js';
 import { ranges } from './record-storage.js';
@@ -291,7 +291,7 @@ import {
 import { checkOverloads } from './overloads.js';
 import { ObjectWrites } from './object-writes.js';
 import { pageSignature, usesPage } from './page-globals.js';
-import { isEntryDeclaration, scalarSnapshot } from './entry-value.js';
+import { isEntryDeclaration, nativeCall, scalarSnapshot } from './entry-value.js';
 import {
   arraySort,
   allOfOneKind,
@@ -322,7 +322,7 @@ import {
   type Policy,
 } from './declared-sorts.js';
 import { constantType, parameterType, resultType, returnType } from './signature-types.js';
-import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
+import { isLemma, isNative, proofOnly, refinement, commentReturnType, commentType } from './syntax.js';
 import { builtIn, javascriptFile, relativePath } from './extensions.js';
 import { libraryTypes, platformFile, platformGlobal, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
@@ -515,7 +515,7 @@ function testsMissingIndex(lowering: Lowering, node: ts.Expression, scope: Scope
     !(parent.parent.flags & ts.NodeFlags.Const)
   )
     return false;
-  const type = parent.type ?? ts.getJSDocType(parent);
+  const type = parent.type ?? commentType(parent);
   if (type && !nilOf(lowering.checker.getTypeFromTypeNode(type)).undefined) return false;
   const symbol = lowering.checker.getSymbolAtLocation(parent.name);
   return (
@@ -593,7 +593,7 @@ function takesUndefined(lowering: Lowering, node: ts.Expression): boolean {
   if (ts.isReturnStatement(parent) || parent === lowering.declaration) return sortParts(lowering.fn.sort).undefined;
   if (ts.isCallExpression(parent)) return takesMissing(lowering, parent, parent.arguments.indexOf(node));
   if (ts.isVariableDeclaration(parent)) {
-    const type = parent.type ?? ts.getJSDocType(parent);
+    const type = parent.type ?? commentType(parent);
     if (type) return nilOf(lowering.checker.getTypeFromTypeNode(type)).undefined;
     if (!ts.isIdentifier(parent.name)) return false;
     // Without a test, the place to report is the one that reads the value.
@@ -695,6 +695,13 @@ function optionalArray(lowering: Lowering, node: ts.Expression, scope: Scope, mo
   return other ? coalesce(node, value, other) : value;
 }
 
+// The same answer for each call, because an engine has a built-in or not.
+function nativeProbe(node: ts.Expression): Typed | undefined {
+  if (!ts.isCallExpression(node) || node.expression.getText() !== nativeCall) return;
+  const name = '#native.' + (node.arguments[0] as ts.StringLiteral).text;
+  return { sort: 'boolean', expr: { kind: 'apply', name, sort: 'boolean', args: [], loc: location(node) } };
+}
+
 // The host can omit Intl or individual constructors. Evaluate only a guarded
 // presence test, so the right side cannot throw when Intl is absent.
 function intlProbe(lowering: Lowering, node: ts.Expression, scope: Scope): Typed | undefined {
@@ -765,6 +772,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (asked) return asked;
   const own =
     intlProbe(lowering, node, scope) ??
+    nativeProbe(node) ??
     methods?.expression(lowering, node, scope, mode, use) ??
     awaited(lowering, node, scope, mode, use) ??
     localFunction(lowering, node, scope, mode, use) ??
@@ -1032,8 +1040,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       fail(node, 'Use a Map or Set only through size, has, get and its update methods. It cannot be aliased');
     return narrowed(lowering, node, { sort, expr: { loc, kind: 'var', name }, object: methods?.known.get(name) }, mode);
   }
-  const length = unknownLength(lowering, node, scope, mode);
-  if (length) return length;
+  const part = unknownRead(lowering, node, scope, mode);
+  if (part) return part;
   const accessed =
     (ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node)) && !lowering.skips(node)
       ? objectPath(lowering, node.expression)
@@ -1260,7 +1268,7 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
       fn.fields,
       (e, sort) => lowering.expected(e, scope, executable, sort),
       fail,
-      !!(lowering.declaration.flags & ts.NodeFlags.JavaScriptFile) && !!ts.getJSDocReturnType(lowering.declaration),
+      !!commentReturnType(lowering.declaration),
     );
     return [{ loc, kind: 'return', expr: { kind: 'literal', loc, value: true }, fields }];
   }
@@ -1886,7 +1894,7 @@ export function lowerOnce(signature: Signature, environment: Environment, number
     whole.set(d, { loc, ...(loop && { loop }) });
     floats.delete(d);
   };
-  const typeOf = (d: Counted) => (ts.isVariableDeclaration(d) ? (d.type ?? ts.getJSDocType(d)) : undefined);
+  const typeOf = (d: Counted) => (ts.isVariableDeclaration(d) ? (d.type ?? commentType(d)) : undefined);
   names.clear();
   widened.clear();
   try {
@@ -3455,7 +3463,7 @@ export function lower(
         if (refused && (givesArrays(node, checker) || (forceMixed !== 'results' && holds())))
           fail(node, 'Array results are unsupported in float64 mode');
         // Only inline type syntax declares record fields.
-        const inline = ts.getJSDocReturnType(node) ? node.type : resultType(node, checker);
+        const inline = commentReturnType(node) ? node.type : resultType(node, checker);
         if (
           plain &&
           !object &&
@@ -3533,8 +3541,8 @@ export function lower(
           !callback &&
           !proofOnly(node) &&
           (newFields || !plain) &&
-          (projected || readonlyResult(ts.getJSDocReturnType(node)))
-            ? jsdocFields(ts.getJSDocReturnType(node), numericPolicy.defaultSort)
+          (projected || readonlyResult(commentReturnType(node)))
+            ? jsdocFields(commentReturnType(node), numericPolicy.defaultSort)
             : undefined;
         const fields =
           identityResult || factory || uncallable

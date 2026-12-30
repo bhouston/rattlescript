@@ -11,7 +11,6 @@ import {
   nullableElements,
   primitive,
   refuseAny,
-  refuseRestricted,
   scalarAnnotation,
 } from './declared-sorts.js';
 import { builtIn } from './extensions.js';
@@ -69,7 +68,9 @@ import {
 import { mappedMatchLengths, splitArray } from './lower-strings.js';
 import { numeric, untested, type Typed } from './scalar.js';
 import { canBe, checked } from './tagged-unions.js';
+import { typedParameter, typedResult, typeOf } from './typed-callbacks.js';
 import { fail, holesUnsupported, location } from './unsupported.js';
+import { commentReturnType, commentType } from './syntax.js';
 
 export function aliasing(operation: string) {
   return (
@@ -190,7 +191,7 @@ function callbackBody(
         if (projected && scope.has('#' + d.name.text) && (!outer || isArray(outer) || isCollection(outer)))
           return fail(d, 'Shadowing is supported only for scalar locals in isolated mode');
         let value = lowering.expression(d.initializer, scope, { ...inner, callbackLocals: env });
-        const annotation = d.type ?? ts.getJSDocType(d);
+        const annotation = d.type ?? commentType(d);
         if (annotation) {
           if (
             !numericAnnotationName(annotation, checker) &&
@@ -268,64 +269,6 @@ function callbackBody(
     return fail(first, 'Array callbacks support only const declarations, if statements and returns');
   }
   return lowerCallback(callbackStatements ?? body.statements, mode.callbackLocals ?? new Map());
-}
-
-/**
- * Give a value the numeric type of a callback parameter or result, as `const name: type = value` does. TypeScript takes
- * any number for it, so `check` makes the proof show that the value fits. Without such a type there is no `check`.
- */
-function typedAs(
-  lowering: Lowering,
-  type: ts.TypeNode | undefined,
-  name: string,
-  value: Typed,
-): { sort: Sort; check?: (body: Typed) => Typed } {
-  const { checker, policy } = lowering;
-  const { sort } = value;
-  if (!type) return { sort };
-  const scalar = scalarAnnotation(type);
-  const numericName = numericAnnotationName(scalar, checker);
-  if (!numericName) refuseRestricted(scalar, checker, policy);
-  // `number` and `float64` say nothing more about a number.
-  if (!numericName || numericName === 'float64') return { sort };
-  const parts = sortParts(sort);
-  if (!parts.base || !numeric(parts.base)) fail(type, `This value cannot have the type ${numericName}`);
-  const base = declared('number', scalar, checker, policy);
-  const wanted = isNullable(sort) ? nullable(base, parts) : base;
-  const converted = convert(value, wanted, type);
-  const obligation = lowering.obligation(type, name, type, wanted);
-  if (wanted === sort && !obligation) return { sort };
-  // Its callers would take the converted value for a fact.
-  if (lowering.fn.trusted)
-    fail(
-      type,
-      `Nothing proves in a trusted contract that this value is ${numericName}. Write number and state the range`,
-    );
-  const check = ({ sort: result, expr: body }: Typed): Typed => ({
-    sort: result,
-    expr: {
-      kind: 'binding',
-      loc: location(type),
-      name,
-      value: converted,
-      body,
-      ...(obligation && { check: obligation }),
-    },
-  });
-  return { sort: wanted, check };
-}
-
-const typeOf = (param: ts.ParameterDeclaration) => param.type ?? ts.getJSDocType(param);
-
-/** {@link typedAs} for a parameter whose value has the given name and sort. */
-export const typedParameter = (lowering: Lowering, param: ts.ParameterDeclaration, name: string, sort: Sort) =>
-  typedAs(lowering, typeOf(param), name, { sort, expr: { kind: 'var', name, loc: location(param) } });
-
-/** {@link typedAs} for the result of a callback. */
-export function typedResult(lowering: Lowering, arrow: ts.SignatureDeclaration, value: Typed): Typed {
-  const name = '#returned';
-  const { sort, check } = typedAs(lowering, arrow.type ?? ts.getJSDocReturnType(arrow), name, value);
-  return check ? check({ sort, expr: { kind: 'var', name, loc: value.expr.loc } }) : value;
 }
 
 /** The numeric type that a type names, also through an alias or in a field, if it says more than `number` does. */
@@ -501,7 +444,7 @@ export function iterate(
       make ||
       ts.isBlock(body) ||
       arrow.type ||
-      ts.getJSDocReturnType(arrow)
+      commentReturnType(arrow)
     )
       return fail(node, message);
     const innerMode = { ...mode, quantified: true, inCallback: true };
@@ -528,7 +471,7 @@ export function iterate(
     return { sort: result, expr };
   }
   const wanted = method === 'map' ? target : 'boolean';
-  const type = arrow.type ?? ts.getJSDocReturnType(arrow);
+  const type = arrow.type ?? commentReturnType(arrow);
   if (make && type)
     fail(type, 'Leave out this type, and give the type of the new array to the const or the result of the function');
   let value = callbackBody(
@@ -1242,7 +1185,7 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
   const init = d.initializer!;
   const fill = fillLoop(init, checker);
   if (fill) {
-    const sort = arraySort(d.type ?? ts.getJSDocType(d), checker, policy, 'local') ?? fn.arrayResult;
+    const sort = arraySort(d.type ?? commentType(d), checker, policy, 'local') ?? fn.arrayResult;
     if (!sort) return fail(d, 'Declare the array element type, as in const out: number[] = Array(n)');
     const symbol = checker.getSymbolAtLocation(d.name);
     // Array length, iteration and aliases could expose the holes. Reads through
@@ -1293,7 +1236,7 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
     if (ts.isOmittedExpression(e)) fail(e, holesUnsupported);
     return lowering.expression(e, scope, executable);
   });
-  const annotation = d.type ?? ts.getJSDocType(d);
+  const annotation = d.type ?? commentType(d);
   const sort =
     (annotation && arraySort(annotation, checker, policy, 'local')) ??
     (!annotation && lowering.numbers.floats.has(d)
