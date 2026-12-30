@@ -99,6 +99,8 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 **A scalar or an array.** For a parameter `c: string | readonly string[]`, `arrayUnion` in [records.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/records.ts) gives the function two inputs: `c` with the sort `unknown`, and an array that exists only if `c` is one. `typeof`, `Array.isArray` and comparisons use the first. Where TypeScript has narrowed `c` to the array, reads use the second, and the engine must prove that `c` is an array there. The narrowing selects the input and proves nothing.
 
+**Properties of a global.** For `window.gtag`, `pageSignature` in [page-globals.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/page-globals.ts) gives the function one more input, a reference to `window` that can be absent. [heap.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/heap.ts) holds its properties, each with the sort `unknown`. The declared type, or `undefined`, is a fact at entry and an obligation at each write. No statement of the body may run code that is not lowered, because that could change a property.
+
 **Local match iterators.** For a supported `const it = s.matchAll(/a+/g)`, `matchLocal` in [lower-matches.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-matches.ts) saves the original string in a mutable local. Before each statement that always evaluates `it.next()` once, `matchReads` saves the first match and assigns the remaining suffix to that local. Both operations use the same decomposition in `firstMatch`. Since the pattern must consume at least one code unit, an empty match means the iterator is done. An unchecked read of `m.value[0]` must prove that a match exists.
 
 ## 4. Execute symbolically
@@ -141,6 +143,8 @@ For `Array.from(s.matchAll(/a+/g), m => m[0].length)`, `mappedMatchLengths` chec
 
 For `startsWith` and `endsWith`, the engine can use the count of a repeated literal at the corresponding end of a concatenation. Enough copies prove the test immediately. With fewer copies, the solver checks the whole concatenation because the next piece may complete the prefix or suffix.
 
+The solver does not connect a suffix with the slice of the same length. For a string variable and a suffix that is not a literal, `endsWith` is therefore that slice compared with the suffix.
+
 ## 5. Ask Z3
 
 `Execution.build` returns a `Problem`: the assumptions and queries in order, with what is needed to explain a failure. `Answering.check` in [answer.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/answer.ts) sends the queries in that order and stops at the first one that fails, so each function produces at most one solver diagnostic per run.
@@ -159,7 +163,9 @@ A test of a calculated float64 for zero is first tried on its operands (`zeroTes
 
 The test of an integer remainder by a positive literal against zero does not go through the sign of the remainder. Z3 then sees that a multiple of 400 is a multiple of 4 without the bits of a converted float64.
 
-A goal of a function with a costly operation, such as a square root, is first tried with each predicate as an independent Boolean (`booleanContradiction` in [float64.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/float64.ts)). This does not expand the operations, so it can only establish a proof. It keeps comparisons of integers with literals and with each other. A quotient of two integers is 0 there if the dividend is, 1 if the two are equal and not 0, and unknown otherwise. If this attempt fails, the engine looks for a counterexample with each integer argument set to 1, where such a quotient needs no rounding.
+A goal of a function with a costly operation, such as a square root, is first tried with each predicate as an independent Boolean (`booleanContradiction` in [float64.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/float64.ts)). This does not expand the operations, so it can only establish a proof. It keeps comparisons of integers with literals and, in a goal with a quotient of two integers, whether integers are equal. Such a quotient is 0 there if the dividend is, 1 if the two are equal and not 0, and unknown otherwise. If this attempt fails, the engine looks for a counterexample with each integer argument set to 1, where such a quotient needs no rounding.
+
+A call can return its `number` argument unchanged on some paths, as `implies(low <= x && x <= high, result === x)` says. If the argument is a known integer, `sameInteger` in the engine keeps that integer for those paths, also through a sum with another integer. `Problem.rounded` lists what the bits of the float64 say on the other paths. A query about such a value is first tried on integers alone: each entry of `rounded` becomes a free constant, and every other fact about a float64 is left out. This can only establish a proof.
 
 A floating-point remainder by a literal is exact where the encoding is small: for powers of two, and for dividends below twice the divisor. For other inputs it is an uninterpreted function of the operands, cut to the range that every remainder has. `x ** 2` is an uninterpreted function too, except for the inputs that ECMAScript fixes. A proof then holds for every such function, and so for the real one, while a counterexample can be abstract. The bounds of a remainder, and of its sum with a literal, are first used in place of the rounded subtraction and addition.
 

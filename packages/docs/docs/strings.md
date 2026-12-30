@@ -67,7 +67,7 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 
 **Details**
 
-- Numeric arguments must be safe integers.
+- Numeric arguments must be safe integers. A helper can calculate one in a `number` parameter or result, such as a position limited to `0..s.length`. Its contract must say when it returns its argument, for example `implies(low <= x && x <= high, result === x)`, and the caller must require `Number.isSafeInteger(x)`.
 - The separator of `split` must be a string literal or a [regular expression](#replace-and-split-with-a-regular-expression). The filler of `padStart` and `padEnd` must be a string literal of one code unit. A top-level `const` with a string literal as its value counts as a literal.
 - Iterate with an index `while` loop or a [counted `for` loop](vts/loops.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
 - Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat`, `normalize` and `localeCompare`. `toString(radix)` and `x?.toString()` are rejected too.

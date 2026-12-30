@@ -26,6 +26,8 @@ export interface FloatTerm {
   atLeastMinusOneOrNaN?: boolean;
   nanCondition?: Bool;
   finiteCondition?: Bool;
+  /** The value is a quotient of integers, also in a conditional. */
+  ratio?: boolean;
   /** Whether the value is 0 or -0. */
   zeroCondition?: Bool;
   integer?: IntegerTerm;
@@ -37,6 +39,8 @@ export interface FloatTerm {
   sum?: Sum;
   /** Exact integer sum or difference when both the operand and result are safe integers. */
   guardedSum?: { guard: Bool; z: Arith };
+  /** The value is a known integer on some paths, as a call returns it. See `sameInteger` in the engine. */
+  partly?: boolean;
   /** The value is a finite whole number of at most 2^bits, possibly rounded and possibly -0. */
   bits?: number | undefined;
   /** The value is a binary32 value, so Math.fround returns it unchanged. */
@@ -817,6 +821,15 @@ export function promote(x: Arith, negativeZero?: Bool): FP {
   return negativeZero ? ctx.If(negativeZero, ctx.Float.zero(sort, true), value) : value;
 }
 
+/** The integer that `promote` made this value from. The two are equal if the integer is safe. */
+export function promoted(x: FP): Arith | undefined {
+  const { ctx } = x;
+  if (!ctx.isApp(x) || x.decl().kind() !== Op.Z3_OP_FPA_TO_FP) return;
+  const bits = x.children().at(-1)!;
+  const z = ctx.isApp(bits) && bits.decl().kind() === Op.Z3_OP_INT2BV ? (bits.arg(0) as Arith) : undefined;
+  return z && promote(z).eqIdentity(x) ? z : undefined;
+}
+
 /** Any binary64 value as a time value, which is NaN or an integer in range and not -0. */
 export function dateTime(x: FP): FloatTerm {
   const { ctx } = x;
@@ -966,6 +979,7 @@ export async function booleanContradiction(
   timeoutMs?: number,
   splits = 16,
   start?: number,
+  equalities = true,
 ): Promise<boolean> {
   const ctx = formula.ctx;
   const cache = new Map<number, Bool>();
@@ -1006,10 +1020,12 @@ export async function booleanContradiction(
         break;
       default:
         // The comparison of an integer constant with a literal costs nothing and decides the paths of an unrolled loop.
-        // Neither does the equality of two of them.
+        // The equality of two of them costs a little more, so only `equalities` keeps it.
         result =
           ((op === Op.Z3_OP_LE || op === Op.Z3_OP_GE) && ctx.isIntVal(t.arg(1)) && ctx.isConst(t.arg(0))) ||
-          (op === Op.Z3_OP_EQ && t.children().every((x) => ctx.isIntVal(x) || (ctx.isInt(x) && ctx.isConst(x))))
+          (equalities &&
+            op === Op.Z3_OP_EQ &&
+            t.children().every((x) => ctx.isIntVal(x) || (ctx.isInt(x) && ctx.isConst(x))))
             ? (t as Bool)
             : op === Op.Z3_OP_EQ && name(t.arg(0)) === name(t.arg(1))
               ? ctx.Bool.val(true)
@@ -1035,7 +1051,7 @@ export async function booleanContradiction(
     for (const value of [true, false]) {
       // Keep the test itself, which can exclude another one, as x === 0 and x === y do for a positive y.
       const arm = ctx.And(value ? choice : choice.not(), ctx.substitute(simple, [choice, ctx.Bool.val(value)]) as Bool);
-      if (left() <= 0 || !(await booleanContradiction(arm, timeoutMs, splits - 1, from))) return false;
+      if (left() <= 0 || !(await booleanContradiction(arm, timeoutMs, splits - 1, from, equalities))) return false;
     }
     return true;
   } finally {

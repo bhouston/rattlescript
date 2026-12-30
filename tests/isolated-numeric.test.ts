@@ -581,3 +581,40 @@ test('an exact quotient of integers has the sign of JavaScript', async () => {
   expect(negated.verified).toEqual([]);
   expect(negated.diagnostics).toHaveLength(pairs.length);
 });
+
+test('integer products under a square root and a calculated quotient keep their cheap proofs', async () => {
+  const file = join(directory, 'cheap-proofs.js');
+  writeFileSync(
+    file,
+    `/**
+ * @param {readonly int[]} a
+ * @returns {number}
+ * @requires a.length === 2
+ * @requires -1000 <= a[0] && a[0] <= 1000
+ * @requires -1000 <= a[1] && a[1] <= 1000
+ * @ensures result >= 0
+ * @ensures implies(a[0] === 0 && a[1] === 0, result === 0)
+ */
+export function length(a) {
+  var x = a[0],
+    y = a[1];
+  return Math.sqrt(x * x + y * y);
+}
+/**
+ * @param {number} slope
+ * @param {number} intercept
+ * @param {number} angle
+ * @returns {number}
+ * @requires -7 <= angle && angle <= 7
+ * @ensures Number.isNaN(result) || result >= 0
+ */
+export function distance(slope, intercept, angle) {
+  const d = intercept / (Math.sin(angle) - slope * Math.cos(angle));
+  return d < 0 ? Infinity : d;
+}`,
+  );
+  expect(await verify([file], { isolated: true, numericMode: 'mixed' })).toMatchObject({
+    verified: ['length', 'distance'],
+    diagnostics: [],
+  });
+}, 60000);
