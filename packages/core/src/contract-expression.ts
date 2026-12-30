@@ -528,3 +528,36 @@ export const contractTag = /@(?:requires|ensures|invariant|snapshot|reads|writes
 
 /** Whether a declaration has a contract, also in a comment inside it. */
 export const hasContractTag = (node: ts.Node) => contractTag.test(node.getFullText());
+
+/**
+ * The names of postconditions, as in `@ensures positive: result > 0`, and the text with a blank in place of each. The
+ * offsets stay the same, so all isolated projections (including mutation assertions) share one mapping.
+ */
+export function clauseNames(source: ts.SourceFile) {
+  const { text } = source;
+  if (!/@ensures[ \t]+[A-Za-z_]\w*[ \t]*:/.test(text)) return;
+  const labels: { start: number; end: number; clause: string }[] = [];
+  const chars = text.split('');
+  const found = (problem?: { offset: number; message: string }) => ({ text: chars.join(''), labels, problem });
+  for (const statement of source.statements) {
+    for (const node of ts.isClassDeclaration(statement) ? statement.members : [statement]) {
+      const names = new Set<string>();
+      for (const tag of ts.getJSDocTags(node)) {
+        if (tag.tagName.text !== 'ensures') continue;
+        const match = /^[ \t]+([A-Za-z_]\w*)[ \t]*:/.exec(text.slice(tag.tagName.end, tag.end));
+        if (!match) continue;
+        const offset = tag.getStart();
+        // Isolated projections run the JSDoc pass again. Never let a
+        // second label on the same tag become a new clause in that pass.
+        if (/^[ \t]*[A-Za-z_]\w*[ \t]*:/.test(text.slice(tag.tagName.end + match[0].length, tag.end)))
+          return found({ offset, message: 'Expected one postcondition name' });
+        const clause = match[1]!;
+        if (names.has(clause)) return found({ offset, message: 'Duplicate postcondition name: ' + clause });
+        names.add(clause);
+        labels.push({ start: offset, end: tag.end, clause });
+        chars.fill(' ', tag.tagName.end, tag.tagName.end + match[0].length);
+      }
+    }
+  }
+  return found();
+}
