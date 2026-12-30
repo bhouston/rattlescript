@@ -1194,8 +1194,20 @@ function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked
 
 /** What a function has that only takes and returns scalars. Such a function cannot reach the objects of its caller. */
 const scalarParts = new Set<string>([
-  ...['name', 'loc', 'params', 'sort', 'requires', 'ensures', 'body', 'decreases', 'void'],
-  ...['inline', 'passes', 'locals', 'effectKey', 'linked'],
+  'name',
+  'loc',
+  'params',
+  'sort',
+  'requires',
+  'ensures',
+  'body',
+  'decreases',
+  'void',
+  'inline',
+  'passes',
+  'locals',
+  'effectKey',
+  'linked',
 ] satisfies (keyof Fn)[]);
 function isScalar(sort: Param['sort']) {
   if (isArray(sort) || isCollection(sort)) return false;
