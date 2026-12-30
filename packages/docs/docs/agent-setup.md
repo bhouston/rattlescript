@@ -93,9 +93,19 @@ Add `--json` for a [report that is easier to read](ai-agents.md#read-the-json-re
 
 Never add a `@requires`, remove an `@ensures` or add `@trusted` only to make a check pass.
 
-## 6. Keep the check running
+## 6. Add a script to package.json
 
-Add a script to `package.json`, with the command from step 4:
+Add a `verify` script to the `scripts` in `package.json`, so that people and CI run the same check. In a TypeScript project:
+
+```json
+{
+  "scripts": {
+    "verify": "vsc check"
+  }
+}
+```
+
+In a JavaScript project, name the files with contracts:
 
 ```json
 {
@@ -105,7 +115,7 @@ Add a script to `package.json`, with the command from step 4:
 }
 ```
 
-If the project has CI, offer to run this script there, next to the tests. Run the project's own tests, linter and formatter before you finish.
+Run it once with `npm run verify`, or the same command of the project's package manager. If the project has CI, offer to run this script there, next to the tests. Run the project's own tests, linter and formatter before you finish.
 
 ## 7. Report
 
@@ -121,4 +131,4 @@ Tell the user:
 
 ## Grow the coverage
 
-Later sessions repeat steps 2 to 7 with more functions. Good moments are a new function, a bug fix and a change to code that has no contract yet. In a JavaScript project, add each new file to the `verify` script. The [GitHub Action](tutorial.md#use-the-github-action) reports coverage and can fail below a minimum, which you can raise as coverage grows.
+Later sessions repeat steps 2 to 7 with more functions. Good moments are a new function, a bug fix and a change to code that has no contract yet. In a JavaScript project, add each new file to the `verify` script in `package.json`. The [GitHub Action](tutorial.md#use-the-github-action) reports coverage and can fail below a minimum, which you can raise as coverage grows.
