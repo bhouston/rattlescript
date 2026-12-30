@@ -961,6 +961,7 @@ test.each<[string, string, boolean]>([
   );
 });
 
+const material = 'class Texture { size = 1; }\nclass Material { join: Texture | null = null; }\n';
 test.each([
   ['export function f(p: any): void { p.join = () => 1; }', ['counted', 'whole']],
   ['export function f(p: any): void { p.parseFloat = () => 1; }', ['counted', 'joined']],
@@ -968,7 +969,23 @@ test.each([
   ['export function f(p: any): void { p.size = 1; p.max = 1; p.length = 1; }', ['counted', 'joined', 'whole']],
   ["export function f(p: any): void { Object.defineProperty(p, 'size', { value: 1 }); }", ['joined', 'whole']],
   // Code can run a method on another object, but `new` gives a constructor and an initializer a new one.
-  ['export class K { join = 1; f() { this.join = 2; } }', ['counted', 'whole']],
+  ['export class K { join: any = 1; f() { this.join = 2; } }', ['counted', 'whole']],
+  // The type of an object shows that it is no array and no prototype of one.
+  ['export class K { join = 1; f() { this.join = 2; } }', ['counted', 'joined', 'whole']],
+  [material + 'export function f(m: Material) { m.join = null; }', ['counted', 'joined', 'whole']],
+  [material + 'class Skin extends Material { f() { this.join = null; } }', ['counted', 'joined', 'whole']],
+  [material + 'export function f<T extends Material>(m: T) { m.join = null; }', ['counted', 'joined', 'whole']],
+  [material + 'export function f(m: Material) { Object.assign(m, { join: null }); }', ['counted', 'joined', 'whole']],
+  [material + 'export function f(m: Material) { (m as any).join = null; }', ['counted', 'whole']],
+  [material + 'export function f(m: Material | string[]) { (m as Material).join = null; }', ['counted', 'whole']],
+  ['export function f(m: { join: object }) { m.join = {}; }', ['counted', 'whole']],
+  ['export function f(m: { join(): string }) { m.join = () => "x"; }', ['counted', 'whole']],
+  ['export function f(m: { join: { name: string } }) { m.join = f; }', ['counted', 'whole']],
+  ['export function f<T>(m: T & { join: any }) { m.join = 1; }', ['counted', 'whole']],
+  ['export function f(m: Record<string, unknown>) { m.join = 1; }', ['counted', 'whole']],
+  ['export function f(m: unknown[]) { m.join = () => "x"; }', ['counted', 'whole']],
+  ["(Array.prototype as any).join = () => 'x';", []],
+  ["Object.assign(Array.prototype, { join: () => 'x' });", []],
   ['export class K { join: number; constructor() { this.join = 2; } }', ['counted', 'joined', 'whole']],
   ['export const o = { join: 1 }; o.join = 2;', ['counted', 'joined', 'whole']],
 ])('methods of a class that code in another file leaves alone: %s', async (code, verified) => {
@@ -981,15 +998,21 @@ test.each([
   /** @ensures !(result < 1) */
   whole(s: string): number { return Math.max(1, parseFloat(s)); }
 }
+/** @requires xs.length === 0
+ * @ensures result === '' */
+export function joined(xs: readonly string[]): string { return xs.join(); }
 `;
   const files = { 'b.ts': code, 'tsconfig.json': config() };
   for (const start of ['', "import * as b from './b.js';\nexport { b };\n"]) {
     const report = await check({ 'a.ts': start + cls, ...files });
     const own = code.includes('class K');
     // The code of a class that no import connects does not count for `this`.
-    expect(report.verified).toEqual(
-      (own && !start ? ['counted', 'joined', 'whole'] : verified).map((name) => 'C.' + name),
-    );
+    const names = own && !start ? ['counted', 'joined', 'whole'] : verified;
+    // A function gets the same answer as a method.
+    expect(report.verified).toEqual([
+      ...names.map((name) => 'C.' + name),
+      ...(names.includes('joined') ? ['joined'] : []),
+    ]);
   }
 });
 

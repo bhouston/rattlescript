@@ -69,7 +69,7 @@ import {
 import { checkSettings, type Settings } from './settings.js';
 import { indirectStores, outsideStores } from './outside-stores.js';
 import { namedWrites } from './module-writes.js';
-import { mayDerive, memberPlace, unrelatedObjects, type Overrider } from './patches.js';
+import { mayDerive, memberPlace, unrelatedObjects, type Overrider, type ReplacedNames } from './patches.js';
 import { browserArguments, browserObjects, otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
 import { boundArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
 import { shownName } from './object-methods.js';
@@ -515,8 +515,8 @@ interface GroupResult {
   overriders: ReadonlyMap<string, readonly Overrider[]>;
   /** The writes to a member of an object that can be a built-in one. */
   builtinWrites: BuiltinWrite[];
-  /** The members of built-ins that other code may replace, with whether it can replace an accessor. */
-  replacedNames: ReadonlyMap<string, boolean>;
+  /** The members of built-ins that other code may replace. A group that was not read has none. */
+  replacedNames: ReplacedNames | undefined;
   /** Successful queries by function, if requested. */
   goals?: Map<string, ProofGoal[]>;
 }
@@ -585,7 +585,7 @@ async function checkGroup(
   let replacedMembers: GroupResult['replacedMembers'] = new Map();
   let overriders: GroupResult['overriders'] = new Map();
   let builtinWrites: BuiltinWrite[] = [];
-  let replacedNames: GroupResult['replacedNames'] = new Map();
+  let replacedNames: ReplacedNames | undefined;
   const rejected = (stop?: Diagnostic): GroupResult => ({
     files,
     diagnostics:

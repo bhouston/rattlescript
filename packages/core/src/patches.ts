@@ -50,6 +50,40 @@ export function builtinUse(
   return ts.forEachChild(node, (child) => builtinUse(child, checker, constants, names, isKept));
 }
 
+/** The members of built-ins that other code may replace. */
+export interface ReplacedNames {
+  /** Whether code writes to this name on an object that can be a built-in one. */
+  has: (name: string) => boolean;
+  /** Whether code can replace a method or a function with this name. */
+  method: (name: string) => boolean;
+  /** Whether code can replace an accessor with this name, which takes a definition. */
+  accessor: (name: string) => boolean;
+}
+
+/**
+ * Whether an object can have a method of a built-in under a name, by its type. For `material.map = texture` the class
+ * declares `map` as a texture, so neither an array nor its prototype has this type. A cast counts with both types.
+ */
+export function mayHoldMethod(object: ts.Expression, key: string, checker: ts.TypeChecker): boolean {
+  const named = checker.resolveName('Function', undefined, ts.SymbolFlags.Type, false);
+  const fn = named && checker.getDeclaredTypeOfSymbol(named);
+  const isFunction = (given: ts.Type): boolean => {
+    const type = checker.getBaseConstraintOfType(given) ?? given;
+    if (type.isUnionOrIntersection()) return type.types.some(isFunction);
+    return !fn || !!type.getCallSignatures().length || checker.isTypeAssignableTo(fn, type);
+  };
+  const holds = (given: ts.Type): boolean => {
+    const type = checker.getBaseConstraintOfType(given) ?? given;
+    if (type.isUnion()) return type.types.some(holds);
+    if (type.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined)) return false;
+    const member = type.getProperty(key);
+    return !member || isFunction(checker.getTypeOfSymbol(member));
+  };
+  return (
+    holds(checker.getTypeAtLocation(object)) || (wrapper(object) && mayHoldMethod(object.expression, key, checker))
+  );
+}
+
 const isStatic = ({ parent }: ts.Node) =>
   ts.isPropertyAccessExpression(parent) && ['Math', 'Number', 'Object'].includes(parent.expression.getText());
 
