@@ -672,7 +672,7 @@ export function wrongStores(
   const maySame = memo((type: ts.Type) => memo((other: ts.Type) => outside.maySame(type, other)));
   let extending: ts.ClassLikeDeclaration[] | undefined;
   let traced: ReturnType<typeof copiedValues> | undefined;
-  const flows = () => (traced ??= copiedValues([...files, ...apart], checker, whereOf));
+  const flows = () => (traced ??= copiedValues([...files, ...apart], checker, whereOf, mismatchAt));
   const elsewhere = apart.length ? outsideStores(files, checker, generated, apart) : undefined;
   const outside = outsideStores(files, checker, generated, undefined, elsewhere);
   // A generic assertion erases the origin of a dictionary in the type of (this.table as any)[key].
@@ -816,8 +816,16 @@ export function wrongStores(
           // The object of `(this.parts as any)[name] = 1` with `parts: T` can be of any type that fits T.
           (dynamic && from !== object && isParameter(from) && shape!.fits(from))
         );
-      if (!cls) return shape!.fits(object) || (!ts.isClassLike(from) && from !== object && shape!.fits(from));
-      return mayHold(object, cls, subclasses, checker) || (from !== object && mayHold(from, cls, subclasses, checker));
+      const holds = (one: FieldChange['object']) => (cls ? mayHold(one, cls, subclasses, checker) : shape!.fits(one));
+      if (holds(object) || (from !== object && holds(from))) return true;
+      // A variable or a parameter of type `any` holds what the code gives it.
+      return (
+        !ts.isClassLike(from) &&
+        isAny(from) &&
+        flows()
+          .originsOf(from)
+          .some((one) => !isAny(one) && holds(one))
+      );
     };
     /** Whether the type of an object, or of the one under a cast, says more than that some members have the same names. */
     const isExact = (given: FieldChange['object']) => {
