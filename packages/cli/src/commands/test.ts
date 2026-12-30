@@ -94,7 +94,7 @@ export const command = defineCommand({
               proofs ??= await verify([plan.file])
                 .then((r) => r.verified)
                 .catch(() => []);
-              possibleWrongProof = proofs.includes(plan.name);
+              possibleWrongProof = 'local' in plan && proofs.includes(plan.local);
               if (possibleWrongProof) verified++;
             }
             message = [

@@ -70,3 +70,58 @@ test('a thrown error and a timeout include their inputs', () => {
   expect(result.stdout).toMatch(/threw \[ 0 \].*oops/);
   expect(result.stdout).toContain('timeout [ 0 ]');
 });
+
+test('interface records, bigint literal unions, exported aliases and default arguments', () => {
+  writeFileSync(
+    join(dir, 'aliases.ts'),
+    `
+interface Point {x:number}
+/** @ensures Object.is(result, p.x) */
+function point(p:Point, size: 3n | -5n) { return p.x }
+export {point as coordinate}
+/** @ensures Object.is(result, x) */
+export function defaults(x:number=12) {return x}
+/** @ensures x++ > 0 */
+export function mutating(x:number) { return x }
+`,
+  );
+  const result = run('aliases.ts', '--json');
+  expect(result.status).toBe(0);
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    results: [
+      { name: 'coordinate', status: 'complete' },
+      { name: 'defaults', status: 'complete' },
+      { name: 'mutating', status: 'skipped' },
+    ],
+    summary: { tested: 2, skipped: 1 },
+  });
+  expect(result.stdout).toContain('unsupported mutation');
+});
+
+test('tries noninteger, string, bigint and array length boundaries from preconditions', () => {
+  writeFileSync(
+    join(dir, 'bounds.ts'),
+    `
+/** @requires x === 0.25
+ * @ensures result */
+export function decimal(x:number){return false}
+/** @requires x === 'puzzle'
+ * @ensures result */
+export function word(x:string){return false}
+/** @requires x === -9876543210123456789n
+ * @ensures result */
+export function large(x:bigint){return false}
+/** @requires xs.length > 20
+ * @ensures result */
+export function more(xs:boolean[]){return false}
+/** @ensures result */
+export function alias(a: number[], b: number[]){return a !== b}`,
+  );
+  const result = run('bounds.ts', '--json');
+  expect(result.status).toBe(1);
+  expect(JSON.parse(result.stdout)).toMatchObject({ summary: { tested: 5, failed: 5, skipped: 0 } });
+  expect(result.stdout).toContain('0.25');
+  expect(result.stdout).toContain('puzzle');
+  expect(result.stdout).toContain('b === a');
+  expect(result.stdout).toContain('-9876543210123456789n');
+});

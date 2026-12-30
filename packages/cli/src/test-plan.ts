@@ -9,22 +9,27 @@ export type Shape =
   | 'undefined'
   | 'null'
   | { literal: string | number | boolean }
+  | { bigint: string }
   | { one: Shape[] }
   | { array: Shape }
   | { record: Record<string, Shape> };
 export interface Plan {
   file: string;
   name: string;
+  local: string;
   parameters: string[];
   shapes: Shape[];
   requires: string[];
   ensures: string[];
   bounds: number[];
+  bigints: string[];
+  strings: string[];
   checks: string[];
 }
 
-function shape(node: ts.TypeNode, aliases: Map<string, ts.TypeNode>, depth = 0): Shape {
-  const next = (n: ts.TypeNode) => shape(n, aliases, depth + 1);
+type Declaration = ts.TypeNode | ts.InterfaceDeclaration;
+function shape(node: Declaration, aliases: Map<string, Declaration>, depth = 0): Shape {
+  const next = (n: Declaration) => shape(n, aliases, depth + 1);
   if (depth > 12) throw new Error('recursive or deeply nested type');
   if (ts.isParenthesizedTypeNode(node)) return next(node.type);
   if (ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.ReadonlyKeyword) return next(node.type);
@@ -37,7 +42,9 @@ function shape(node: ts.TypeNode, aliases: Map<string, ts.TypeNode>, depth = 0):
     if ((name === 'Array' || name === 'ReadonlyArray') && node.typeArguments?.length === 1)
       return { array: next(node.typeArguments[0]!) };
   }
-  if (ts.isTypeLiteralNode(node)) {
+  if (ts.isTypeLiteralNode(node) || ts.isInterfaceDeclaration(node)) {
+    if (ts.isInterfaceDeclaration(node) && (node.heritageClauses || node.typeParameters))
+      throw new Error('unsupported interface ' + node.name.text);
     const record: Record<string, Shape> = Object.create(null);
     for (const field of node.members) {
       if (
@@ -53,7 +60,10 @@ function shape(node: ts.TypeNode, aliases: Map<string, ts.TypeNode>, depth = 0):
   }
   if (ts.isLiteralTypeNode(node)) {
     if (ts.isStringLiteral(node.literal)) return { literal: node.literal.text };
-    if (Number.isFinite(Number(node.getText()))) return { literal: Number(node.getText()) };
+    const value = ts.isPrefixUnaryExpression(node.literal) ? node.literal.operand : node.literal;
+    const sign = ts.isPrefixUnaryExpression(node.literal) ? '-' : '';
+    if (ts.isBigIntLiteral(value)) return { bigint: sign + BigInt(value.text.slice(0, -1)).toString() };
+    if (ts.isNumericLiteral(value)) return { literal: Number(sign + value.text) };
     if (['true', 'false'].includes(node.getText())) return { literal: node.getText() === 'true' };
   }
   const text = node.getText();
@@ -75,14 +85,27 @@ export function plans(file: string): Array<Plan | { file: string; name: string; 
   const text = ts.sys.readFile(file);
   if (text === undefined) throw new Error('Cannot read ' + file);
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-  const aliases = new Map(source.statements.filter(ts.isTypeAliasDeclaration).map((t) => [t.name.text, t.type]));
+  const aliases = new Map<string, Declaration>();
+  const exported = new Map<string, string>();
+  for (const statement of source.statements) {
+    if (ts.isTypeAliasDeclaration(statement)) aliases.set(statement.name.text, statement.type);
+    if (ts.isInterfaceDeclaration(statement)) aliases.set(statement.name.text, statement);
+    if (
+      ts.isExportDeclaration(statement) &&
+      !statement.isTypeOnly &&
+      !statement.moduleSpecifier &&
+      statement.exportClause &&
+      ts.isNamedExports(statement.exportClause)
+    )
+      for (const e of statement.exportClause.elements)
+        if (!e.isTypeOnly) exported.set((e.propertyName ?? e.name).text, e.name.text);
+    if (ts.isExportAssignment(statement) && !statement.isExportEquals && ts.isIdentifier(statement.expression))
+      exported.set(statement.expression.text, 'default');
+  }
   const results: ReturnType<typeof plans> = [];
   for (const statement of source.statements) {
-    if (
-      !ts.canHaveModifiers(statement) ||
-      !ts.getModifiers(statement)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
-    )
-      continue;
+    const modifiers = ts.canHaveModifiers(statement) ? ts.getModifiers(statement) : undefined;
+    const direct = modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
     const entries = ts.isFunctionDeclaration(statement)
       ? [statement]
       : ts.isVariableStatement(statement)
@@ -105,9 +128,13 @@ export function plans(file: string): Array<Plan | { file: string; name: string; 
       const requires = clauses('requires'),
         ensures = clauses('ensures');
       if (!requires.length && !ensures.length) continue;
-      const name = ts.getModifiers(statement)?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword)
-        ? 'default'
-        : (entry.name?.getText() ?? 'default');
+      const local = entry.name?.getText() ?? 'default';
+      const name = direct
+        ? modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword)
+          ? 'default'
+          : local
+        : exported.get(local);
+      if (!name) continue;
       try {
         if (!ensures.length) throw new Error('missing @ensures');
         if (fn.asteriskToken || fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword))
@@ -122,20 +149,42 @@ export function plans(file: string): Array<Plan | { file: string; name: string; 
           const type = p.type ?? tag?.typeExpression?.type;
           if (!type) throw new Error('missing type for ' + p.name.getText());
           const value = shape(type, aliases);
-          return p.questionToken || p.initializer || tag?.isBracketed ? { one: ['undefined', value] } : value;
+          // With an initializer, the body observes a computed default instead of undefined.
+          // Exercise explicit arguments without evaluating the initializer outside the module.
+          return !p.initializer && (p.questionToken || tag?.isBracketed) ? { one: ['undefined', value] } : value;
         });
         const bounds: number[] = [];
+        const bigints: string[] = [];
+        const strings: string[] = [];
         const checks: string[] = [];
-        for (const clause of [...requires, ...ensures]) {
+        for (const [i, clause] of [...requires, ...ensures].entries()) {
           const parsed = ts.createSourceFile('clause.js', '(' + clause + ')', ts.ScriptTarget.Latest, true);
           let rewritten = clause;
           const starts: number[] = [];
           const visit = (n: ts.Node): void => {
-            if (ts.isNumericLiteral(n) && Number.isSafeInteger(+n.text)) bounds.push(+n.text, -Number(n.text));
+            if (i < requires.length) {
+              if (ts.isNumericLiteral(n) && Number.isFinite(+n.text)) bounds.push(+n.text, -Number(n.text));
+              if (ts.isBigIntLiteral(n)) {
+                const value = BigInt(n.text.slice(0, -1));
+                bigints.push(String(value), String(-value));
+              }
+              if (ts.isStringLiteralLike(n)) strings.push(n.text);
+            }
+            if (
+              (ts.isBinaryExpression(n) &&
+                n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+                n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) ||
+              ts.isPostfixUnaryExpression(n) ||
+              ts.isDeleteExpression(n) ||
+              (ts.isPrefixUnaryExpression(n) &&
+                (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken))
+            )
+              throw new Error('unsupported mutation in contract');
             if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text !== 'old')
               throw new Error('unsupported contract call ' + n.expression.text);
             if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'old') {
-              if (n.arguments.length !== 1) throw new Error('expected old(expression)');
+              if (i < requires.length || n.arguments.length !== 1)
+                throw new Error('expected old(expression) in @ensures');
               starts.push(n.arguments[0]!.getStart() - 1);
             }
             ts.forEachChild(n, visit);
@@ -148,11 +197,14 @@ export function plans(file: string): Array<Plan | { file: string; name: string; 
         results.push({
           file,
           name,
+          local,
           parameters,
           shapes,
           requires,
           ensures,
           bounds,
+          bigints,
+          strings,
           checks: checks.slice(requires.length),
         });
       } catch (error) {
