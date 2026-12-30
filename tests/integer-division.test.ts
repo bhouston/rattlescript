@@ -264,3 +264,54 @@ export function wrap(x,y) { return ~~(x / y); }`,
   );
   expect(await verify([file])).toMatchObject({ verified: ['wrap'], diagnostics: [] });
 });
+
+// A file with ordinary annotations, where a quotient is a float64 until an operator cuts off its fraction.
+function checkInts(requires: string, ensures: string, body: string) {
+  const file = join(directory, 'ints' + ++id + '.ts');
+  writeFileSync(
+    file,
+    `/** @numeric int
+ * @requires ${requires}
+ * @ensures ${ensures} */
+export function f(x: number): number { return ${body}; }`,
+  );
+  return verify([file]);
+}
+
+// Each row: the result, a claim that holds and one that does not.
+test.each([
+  ['(x / 8) | 0', 'implies(x >= 0, result * 8 <= x && x - result * 8 < 8)', 'result * 8 <= x'],
+  ['(x / 8) >> 0', 'implies(x <= 0, x <= result * 8)', 'x - result * 8 < 7'],
+  ['(x / 8) >>> 0', 'implies(x >= 0, result * 8 <= x)', 'result <= 125000'],
+  ['(x / 0) | 0', 'result === 0', 'result === x'],
+  ['Math.floor(x / 1e3)', 'result * 1000 <= x && x - result * 1000 < 1000', 'result <= 999'],
+])('%s cuts off the fraction like JavaScript', async (body, right, wrong) => {
+  const range = '-1000000 <= x && x <= 1000000';
+  expect(await checkInts(range, right, body)).toMatchObject({ verified: ['f'], diagnostics: [] });
+  const { verified, diagnostics } = await checkInts(range, wrong, body);
+  expect(verified).toEqual([]);
+  expect(diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+  // oxlint-disable-next-line no-new-func
+  const run = new Function('x', `const result = ${body}; return ${wrong};`);
+  expect(run(Number(diagnostics[0]!.counterexample!['x']))).toBe(false);
+});
+
+test('a quotient beyond 32 bits wraps in an operator', async () => {
+  const wraps = (claim: string) => checkInts('x === 34359738376', claim, '(x / 8) | 0');
+  expect(await wraps('result === 1')).toMatchObject({ verified: ['f'], diagnostics: [] });
+  expect((await wraps('result === 4294967297')).verified).toEqual([]);
+});
+
+test('a limit such as 1e7 is a whole number in a float64 function', async () => {
+  const file = join(directory, 'carry.js');
+  const source = (most: number) => `const BASE = 1e7;
+/** @param {int} t
+ * @returns {int}
+ * @requires 0 <= t && t <= 9000000000000000
+ * @ensures 0 <= result && result <= ${most} */
+export function carryOf(t) { return Math.floor(t / BASE); }`;
+  writeFileSync(file, source(900_000_000));
+  expect(await verify([file])).toMatchObject({ verified: ['carryOf'], diagnostics: [] });
+  writeFileSync(file, source(899_999_999));
+  expect(await verify([file])).toMatchObject({ verified: [], diagnostics: [{ message: 'Postcondition failed' }] });
+});
