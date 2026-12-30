@@ -223,7 +223,15 @@ Only then does the main query get all its steps, in a solver that has seen none 
 
 For an integer bound `k` with `|k| < 2^52`, `roundedComparison` in `float64.ts` compares the input of `Math.round` directly to an exact half-integer. For example, `Math.round(x) < 60` becomes `x < 59.5`. Ties go toward positive infinity, and either comparison is false for `NaN`. Other bounds keep the full floating-point operation.
 
-A separate proof attempt uses a fresh function of the operand positions for each binary64 operation with round-to-nearest ties-to-even. Equal operands in the same order give the same result, with distinct positions for positive and negative zero. The actual calculation is one possible interpretation, so only an unsatisfiable query proves the goal. This attempt never supplies a witness. For queries containing only floats, bits and conditions, the engine tries this before translating the whole circuit. A square root circuit can exhaust the solver. For other calculations it comes last because creating new terms can change the search order of earlier queries.
+**Rounded results by their order.** Before the fifth form, a separate proof attempt keeps the integer places of form 4 and replaces each other operation by a fresh function of its operands (`ordered` with `abstract` in `restate.ts`). Equal operands in the same order give the same result, with distinct places for the two zeros. For a sum, difference, product, quotient or square root that rounds to nearest, [rounding-facts.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/rounding-facts.ts) adds facts that hold for every pair of operands:
+
+- when the result is NaN
+- its sign, also for a product that underflows to 0
+- bounds that follow because rounding is monotone. A factor of size at most 1 does not increase the size of the other factor, and `x / y` is at most 1 if the size of `x` is at most that of `y`.
+
+Comparisons with literals that hold for the whole query also give a range for each operand. Interval arithmetic with the corners of these ranges, as in `binary64-range.ts`, bounds the results, such as a polynomial of an input from 0 to 1. A converted safe integer keeps its order relative to the others. What a quantifier says about its own variable gets no such facts.
+
+The actual calculation is one of the possible functions, so an unsatisfiable query proves the goal. A part of the query without such a form is left out, which only adds models. This attempt never supplies a counterexample.
 
 A test of a calculated float64 for zero is first tried on its operands (`zeroTest` in [float64.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/float64.ts)). For example, a sum of squares is zero if each squared value is, and `x - y` is zero exactly if `x` is finite and `x === y`. Whether another product underflows to zero stays open there, so this form alone can only establish a proof. The inputs of its model are then tried on the original query. Like the rest of the encoding, these rules are trusted. `--require-certificates` does not use them.
 

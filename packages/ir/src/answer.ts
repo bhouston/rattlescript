@@ -956,7 +956,6 @@ export class Answering {
             : 'unknown';
         let status: Answer = first === 'sat' || short === 'sat' ? 'sat' : 'unknown';
         let translated = false;
-        let tryCongruence = false;
         const facts = [...earlier, q.formula, ...(problem.sets ? [problem.sets] : [])];
         if (
           status === 'unknown' &&
@@ -978,16 +977,13 @@ export class Answering {
           else quick.release();
           if (status === 'unknown') {
             status = await restated(facts);
-            const circuit = status === 'unknown' && !problem.sets && onlyFloats(facts);
-            if (status === 'unknown' && !q.expectSat) {
-              // A square root circuit can exhaust the solver before a final retry.
-              if (circuit) status = await weaker(ordered(this.ctx, facts, true)?.formulas, 'restated');
-              else tryCongruence = true;
-            }
+            // A square root circuit can exhaust the solver before a later retry, and most proofs about rounding end here.
+            if (status === 'unknown' && !q.expectSat)
+              status = await weaker(ordered(this.ctx, facts, true)?.formulas, 'restated');
             // The model satisfies the rules for sets too.
             if (status === 'sat') first = 'sat';
             // After push() Z3 solves incrementally, which is far slower for bits alone than one translation of the query.
-            else if (status === 'unknown' && circuit) {
+            else if (status === 'unknown' && !problem.sets && onlyFloats(facts)) {
               translated = true;
               status = await search([...solver.assertions()], allowed);
             }
@@ -1131,9 +1127,6 @@ export class Answering {
         }
         const sampled = status === 'unknown' && (await sample(true));
         if (sampled) status = 'sat';
-        // Creating fresh functions earlier can change Z3's search order for the original goal.
-        if (status === 'unknown' && tryCongruence)
-          status = await weaker(ordered(this.ctx, facts, true)?.formulas, 'restated');
         const found = status === 'sat' && !q.expectSat ? modelOf(retry ?? solver) : undefined;
         if (status === 'unknown' || (status === 'sat' && !q.expectSat && !found)) {
           // A rerun does not help code that needs an integer.
