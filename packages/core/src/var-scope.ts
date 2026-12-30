@@ -284,6 +284,8 @@ function calculatesNumber(given: ts.Expression, own: ts.Node, seen: readonly ts.
     d.name === name &&
     !!(d.parent.flags & ts.NodeFlags.Const) &&
     !!d.initializer &&
+    // The initializer of a `declare const` never runs. Other code gives the value.
+    emitted(d) &&
     !seen.includes(d) &&
     calculatesNumber(d.initializer, own, [...seen, d])
   );
@@ -327,6 +329,8 @@ export function numberVariable(d: ts.Node, checker?: ts.TypeChecker): string | f
     !ts.isSourceFile(d.parent.parent.parent) ||
     (d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Let ||
     isNative(d.getSourceFile()) ||
+    d.getSourceFile().isDeclarationFile ||
+    !emitted(d) ||
     (d.type ?? ts.getJSDocType(d) ?? { kind: ts.SyntaxKind.NumberKeyword }).kind !== ts.SyntaxKind.NumberKeyword ||
     !d.initializer ||
     !calculatesNumber(d.initializer, d.name)

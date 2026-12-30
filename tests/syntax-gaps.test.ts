@@ -615,6 +615,12 @@ export function f(xs: readonly number[]): ${result} { ${body} }`,
     ['export function g(): void { (count as any) = typeof 1; }', problem],
     ['export function g(): void { (count as any) = -10n; }', problem],
     ['const start: number = JSON.parse("[]"); export function g(): void { count = start; }', problem],
+    // The initializer of an ambient const never runs.
+    ['declare const start = 5; export function g(): void { count = start; }', problem],
+    ['declare const start = 5; export function g(): void { count = count + start; }', problem],
+    ['declare const start = 5; const next = start; export function g(): void { count = next; }', problem],
+    ['declare global { const start = 5; } export function g(): void { count = start; }', problem],
+    ['declare namespace N { const start = 5; } export function g(): void { count = N.start; }', problem],
     ['export function g(text: string): void { eval(text); }', 'eval'],
   ])('no function can read it with %s', async (code, message) => {
     const { verified, messages } = await run(code, 'true', 'return count;');
@@ -631,6 +637,27 @@ export function f(xs: readonly number[]): ${result} { ${body} }`,
     expect(verified).toEqual([]);
     expect(messages).toEqual([expect.stringContaining(message)]);
   });
+});
+
+// Other code gives an ambient name its value, so nothing says that it is a number.
+test.each([
+  ['declare const start = 5; let count = start;'],
+  ['declare const start = 5; const next = start; let count = next;'],
+  ['declare const start = 5; let count = 1 + start;'],
+  ['declare global { const start = 5; } let count = start;'],
+  ['declare namespace N { const start = 5; } let count = N.start;'],
+  ["import { start } from './ambient-start.js'; let count = start;"],
+  ['// @ts-nocheck\ndeclare let count = 5;'],
+  ["// @ts-nocheck\nimport { count } from './ambient-start.js';"],
+])('a module variable does not start with an ambient value: %s (#2166)', async (code) => {
+  writeFileSync(join(dir, 'ambient-start.d.ts'), 'export declare const start = 5;\nexport let count = 5;\n');
+  const { verified } = await check(
+    `${code}
+/** @ensures result */
+export function f(): boolean { return typeof count === 'number'; }`,
+    'mixed',
+  );
+  expect(verified).not.toContain('f');
 });
 
 test('an isolated check reads the writes in the whole file (#2166)', async () => {
