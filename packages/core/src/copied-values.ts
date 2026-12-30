@@ -216,6 +216,11 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
 
   /** A read of a value, or of what a path of members reads from it. */
   type Read = readonly [value: ts.Expression | ts.BindingPattern, path: readonly string[]];
+  const partsOf = (type: ts.Type) => (type.isUnion() ? type.types : [type]);
+  const related = (a: ts.Type, b: ts.Type) => {
+    const [first, second] = [a, b].map((type) => checker.getBaseTypeOfLiteralType(type));
+    return checker.isTypeAssignableTo(first!, second!) || checker.isTypeAssignableTo(second!, first!);
+  };
   const typeOf = (node: ts.Node) => checker.getNonNullableType(checker.getTypeAtLocation(node));
   const nothing =
     ts.TypeFlags.StringLike |
@@ -363,36 +368,46 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
     /** The reads without a copy, for the same fields with a wrong value. */
     const clean = new Set<string>();
     /** Why a member that a path reads from an object of a class can have a value of another type. */
-    const inObject = (node: ts.Node, path: readonly string[], one: boolean) => {
+    const inObject = (node: ts.Node, path: readonly string[], to: ts.Type | undefined) => {
+      const read: { symbol: ts.Symbol; at: number }[] = [];
+      const steps: string[] = [];
       let type = path.length ? typeOf(node) : undefined;
-      for (const [i, name] of path.entries()) {
+      const intoElement = () => {
+        type = type && (type.getNumberIndexType() ?? type.getStringIndexType());
+        steps.push(element);
+      };
+      for (const name of path) {
         // The path has no name for an element of an array.
         // ponytail: an array can contain itself, so this looks in five.
-        for (let depth = 0; type && depth < 5 && !checker.getPropertyOfType(type, name); depth++)
-          type = type.getNumberIndexType();
-        if (!type) return;
-        const symbol = checker.getPropertyOfType(type, name);
-        if (!symbol) return;
-        type = checker.getNonNullableType(checker.getTypeOfSymbol(symbol));
-        const rest = path.slice(i + 1);
-        const found = wrong(symbol, one && !rest.length && type.getNumberIndexType() ? [element] : rest);
+        for (let depth = 0; type && depth < 5 && !checker.getPropertyOfType(type, name); depth++) intoElement();
+        const symbol = type && checker.getPropertyOfType(type, name);
+        steps.push(name);
+        if (symbol) read.push({ symbol, at: steps.length });
+        type = symbol && checker.getNonNullableType(checker.getTypeOfSymbol(symbol));
+      }
+      const isList = (of: ts.Type) => !!of.getNumberIndexType();
+      if (to && type && isList(type) && !isList(to)) intoElement();
+      // A value keeps its type on the way. If the types have nothing in common, only the paths are too rough.
+      if (to && type && !partsOf(type).some((part) => partsOf(to).some((other) => related(part, other)))) return;
+      for (const { symbol, at } of read) {
+        const found = wrong(symbol, steps.slice(at));
         if (found) return found;
       }
     };
     return (value: ts.Expression, from: readonly string[] = []): string | undefined => {
       if (!canCopy(value, from)) return;
       const reads: Read[] = [[value, from]];
-      /** Whether the value is no array, so that a copy of it from an array is an element. */
-      const type = typeOf(value);
-      const one = !from.length && !(type.flags & ts.TypeFlags.Any) && !type.getNumberIndexType();
+      const to = from.length ? undefined : typeOf(value);
+      const goal = to && !(to.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never)) ? to : undefined;
+      const kind = goal && checker.typeToString(goal);
       const visited = new Set<string>();
       for (const [given, path] of reads) {
         const node = ts.isExpression(given) ? unwrap(given) : given;
-        const id = [one, idOf(node), ...path].join();
+        const id = [idOf(node), ...path, kind].join();
         if (visited.has(id) || clean.has(id)) continue;
         visited.add(id);
         if (path.length && path.length > depthOf(typeOf(node), path[0]!)) continue;
-        const found = inObject(node, path, one);
+        const found = inObject(node, path, goal);
         if (found) return found;
         reads.push(...sourcesOf(node, path));
       }

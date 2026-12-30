@@ -233,8 +233,19 @@ export function wrongStores(
   ): { message: string } | undefined => {
     if (name === undefined) return mismatch(type, target);
     const [given, wanted] = [checker.getNonNullableType(type), checker.getNonNullableType(target)];
+    if (checker.isTypeAssignableTo(given, wanted)) return;
+    if (name === element) {
+      const inside = (of: ts.Type) => of.getNumberIndexType() ?? of.getStringIndexType();
+      const list = inside(wanted);
+      for (const part of list ? partsOf(given) : []) {
+        const own = inside(part);
+        const found = own ? mismatchAt(own, list!, rest) : mismatch(part, wanted);
+        if (found) return found;
+      }
+      return;
+    }
     const member = checker.getPropertyOfType(wanted, name);
-    if (!member || checker.isTypeAssignableTo(given, wanted)) return;
+    if (!member) return;
     for (const part of given.isUnion() ? given.types : [given]) {
       const own = checker.getPropertyOfType(part, name);
       const found = mismatchAt(
@@ -650,7 +661,7 @@ export function wrongStores(
         // The error of a value does not say which of its members is wrong. A wrong element can be the one that is copied.
         const read =
           path && misfit && target && value && replaces(store.node)
-            ? mismatchAt(checker.getTypeAtLocation(unwrap(value)), target, path)
+            ? mismatchAt(checker.getTypeAtLocation(unwrap(value)), target, from!)
             : path && !target
               ? undefined
               : misfit;
@@ -662,7 +673,7 @@ export function wrongStores(
           : `Field ${key} is given a value ${where} that can have another type. ${copy}`;
       }
     for (const { source } of target ? all : [])
-      for (const { node, object, message } of reflectedStores(source, key, target!, path)) {
+      for (const { node, object, message } of reflectedStores(source, key, target!, from)) {
         if (!mayBe(object) || (isApart.has(source) && !elsewhere!.holds(object, cls))) continue;
         const place = placeOf(source, node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
