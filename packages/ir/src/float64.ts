@@ -606,7 +606,10 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
       const product = a.id() < b.id() ? a.mul(rounding, b) : b.mul(rounding, a);
       if (left.binary32 && constant(b) === 2) return doubled(product, a);
       if (right.binary32 && constant(a) === 2) return doubled(product, b);
-      return { ...floating(product), productNaN };
+      // Expand classification only for a choice of factors. With ordinary operands
+      // the native test shares the product already used in comparisons and loop invariants.
+      const selected = (value: FP) => ctx.isApp(value) && value.decl().kind() === Op.Z3_OP_ITE;
+      return selected(a) || selected(b) ? { ...floating(product), productNaN } : floating(product);
     }
     case '/': {
       // Division by a positive finite constant is monotone. Rounding preserves the exact endpoints 0/d and d/d.

@@ -338,6 +338,14 @@ test('formulas without a rule or with too many terms keep their form', () => {
   expect([...simpleValues(ctx, [long])]).toEqual([]);
 });
 
+test('a plain NaN check shares the rounded product used in a sign test', () => {
+  const product = (b: typeof y) => fp.arithmetic(ctx, '*', fp.floating(x), fp.floating(b))!;
+  const plain = product(y);
+  expect(fp.classify('isNaN', plain).eqIdentity(plain.z.isNaN())).toBe(true);
+  const chosen = product(ctx.If(c, y, float(2)));
+  expect(fp.classify('isNaN', chosen).eqIdentity(chosen.z.isNaN())).toBe(false);
+});
+
 test('NaN classification of products agrees with IEEE multiplication', async () => {
   for (const [a, b] of [
     [x, y],
