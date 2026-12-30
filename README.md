@@ -114,6 +114,8 @@ export function discount(price: bigint, coupon: bigint): bigint {
 
 Plain `number` means a real JavaScript number, including fractions, NaN and infinities. Declare the [narrowest type](packages/docs/docs/numbers.md#narrow-your-numbers) that is true, such as `int` for safe integers or `uint8` for bytes. Built-in checks cover array bounds, safe integer overflow and `bigint` division by zero, even when a function has no `@ensures`.
 
+To share project settings, add [`verify.config.ts` or `verify.config.js`](packages/docs/docs/config.md) and run `npx vsc`. CLI flags override the defaults. Config files execute as code. Use `--no-config` to skip them.
+
 In an existing JavaScript file, `vsc check --isolated file.js` checks only the functions that carry contracts. In a TypeScript project, `vsc check` without files uses your [`tsconfig.json`](https://verifyscript.org/docs/tsconfig) and checks the functions with contracts and the code that their proofs use. Add `--watch` to check again whenever a file changes, or [see failures in your editor](packages/docs/docs/editor.md). Failed checks exit with code 1, and `--format github` adds annotations to pull requests in GitHub Actions. [Add a verified coverage badge](badge/README.md) to your README. The [JSDoc guide](packages/docs/docs/jsdoc.md) covers loops, arrays and helper functions.
 
 In a monorepo, point `--project` at the package that contains your code. For example, from the workspace root, run this to check the files selected by `packages/core/tsconfig.json`:

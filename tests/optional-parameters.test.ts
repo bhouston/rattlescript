@@ -100,9 +100,27 @@ describe('a method without a contract', () => {
   });
 });
 
-test('an optional field or a parameter property still rejects the class', async () => {
-  const optional = await check(`export class P { y?: number; x = 0;\n${get}}`);
-  expect(optional).toEqual({ verified: [], messages: ['Optional members are unsupported in checked classes'] });
+test('an optional field can be undefined', async () => {
+  const optional = (post: string, result: string, type = 'number') =>
+    check(`export class P { y?: ${type}; x = 0;\n/** @ensures ${post} */\nm(): boolean { return ${result}; } }`);
+  for (const type of ['number', 'string', 'P', 'number[]', '() => void'])
+    expect(await optional('result === (this.y === undefined)', 'this.y === undefined', type), type).toEqual({
+      verified: ['P.m'],
+      messages: [],
+    });
+  for (const [result, type] of [
+    ['this.y !== undefined'],
+    ['this.y === undefined'],
+    ["typeof this.y === 'number'"],
+    ['this.y !== undefined', 'P'],
+  ])
+    expect((await optional('result', result!, type)).verified, result).toEqual([]);
+});
+
+test('an optional field needs a type', async () => {
+  const { verified, messages } = await check(`export class P { y? = 1; x = 0;\n${get}}`);
+  expect(verified).toEqual([]);
+  expect(messages).toEqual(['Declare the type of this optional member']);
 });
 
 describe('an object that the body creates if it is omitted', () => {
