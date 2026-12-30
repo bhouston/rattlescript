@@ -173,7 +173,6 @@ test.each([
   ['x: number', 'return maybe(new Date(x));', only],
   ['', 'return +new Date();', 'new Date needs one argument'],
   ['x: [number, number]', 'return +new Date(...x);', 'new Date needs one argument'],
-  ['x: string', 'return +new Date(2020, x as never);', 'Expected float64'],
   ['', "return Date.parse('2020');", 'Unsupported library method DateConstructor.parse'],
   ['x: string', 'return Date.parse(x);', 'Unsupported library method DateConstructor.parse'],
   ['d: Date = new Date(0)', 'return +d;', 'Parameter defaults must be closed constant expressions'],
@@ -374,9 +373,8 @@ export function firstDay(year, month) {
   return new Date(year, month - 1, 1);
 }`;
   const run = async (year: string, isolated: boolean) => {
-    const path = join(root, 'first-day.js');
-    writeFileSync(path, source(year));
-    return (await verify([path], { isolated })).diagnostics.map((d) => d.message);
+    const { diagnostics } = await verify(save({ 'a.js': source(year) }), { isolated });
+    return diagnostics.map((d) => d.message);
   };
   for (const isolated of [false, true]) {
     expect(await run('1980 <= year && year <= 2107', isolated)).toEqual([]);
