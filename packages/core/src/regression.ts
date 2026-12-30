@@ -84,9 +84,10 @@ function render(expr: Expr, bindings: Map<string, string>, depth?: number): stri
       if (!receiver || args.includes(undefined)) return;
       if (expr.method === 'test') return `${expr.regex}.test(${receiver})`;
       // A replacement with a callback, whose text is not here.
-      if (args.length > 2) return;
+      if (args.length > 2 || expr.method === 'replaceCapture') return;
       if (expr.regex) args[0] = expr.regex + (expr.method === 'replaceAll' ? 'g' : '');
       if (['encodeURIComponent', 'decodeURIComponent', 'match', 'afterMatch'].includes(expr.method)) return;
+      if (expr.method === 'radixText') return `(${receiver}).toString(${args[0]})`;
       if (expr.method === 'fromCharCode') return `globalThis.String.fromCharCode(${receiver})`;
       if (expr.method === 'String') return `String(${receiver})`;
       if (expr.method === 'length') return `${receiver}.length`;

@@ -126,3 +126,55 @@ export function contentLength(s) { return Number.parseInt(s, 10); }`;
   ])
     expect((await check(wrong)).verified).toEqual([]);
 });
+
+test('the high digit of a hexadecimal byte needs padding', async () => {
+  const source = `/**
+ * @param {int} i
+ * @requires 0 <= i && i < 256
+ * @returns {string}
+ * @ensures result.length === 3
+ */
+export function hexByte(i) {
+  return '%' + ((i < 16 ? '0' : '') + i.toString(16)).toUpperCase();
+}`;
+  expect(await check(source)).toMatchObject({ verified: ['hexByte'], diagnostics: [] });
+  expect(await check(source.replace("(i < 16 ? '0' : '') + ", ''))).toMatchObject({
+    verified: [],
+    diagnostics: [{ message: 'Postcondition failed' }],
+  });
+});
+
+test('digits and signs agree with Node for integers in each supported radix', async () => {
+  const source = [2, 10, 16]
+    .flatMap((radix) =>
+      [0, -31, 255, Number.MAX_SAFE_INTEGER].map(
+        (n, i) => `/**
+ * @param {int} x
+ * @requires x === ${n}
+ * @returns {string}
+ * @ensures result === '${n.toString(radix)}'
+ */
+export function print${radix}_${i}(x) {return x.toString(${radix});}`,
+      ),
+    )
+    .join('\n');
+  expect((await check(source)).diagnostics).toEqual([]);
+});
+
+test('a global callback surrounds a single captured run, never the full match', async () => {
+  const source = String.raw`/**
+ * @param {string} text
+ * @returns {string}
+ * @ensures implies(!text.includes('&'), result === text)
+ * @ensures implies(text === '&123;', result === '<123>')
+ */
+export function entities(text) {
+  return text.replace(/&(\d+);/g, (match, digits) => '<' + digits + '>');
+}`;
+  expect(await check(source)).toMatchObject({ verified: ['entities'], diagnostics: [] });
+  expect(await check(source.replace("'<123>'", "'<&123;>'"))).toMatchObject({
+    verified: [],
+    diagnostics: [{ message: 'Postcondition failed' }],
+  });
+  expect((await check(source.replace('(\\d+)', '(?:\\d+)'))).diagnostics[0]?.message).toContain('one captured run');
+});

@@ -154,9 +154,10 @@ function predicate(e: Expr): string | undefined {
       if (!receiver || args.includes(undefined)) return;
       if (e.method === 'test') return `${e.regex}.test(${receiver})`;
       // A replacement with a callback, whose text is not here.
-      if (args.length > 2) return;
+      if (args.length > 2 || e.method === 'replaceCapture') return;
       if (e.regex) args[0] = e.regex + (e.method === 'replaceAll' ? 'g' : '');
       if (['encodeURIComponent', 'decodeURIComponent', 'match', 'afterMatch'].includes(e.method)) return;
+      if (e.method === 'radixText') return `(${receiver}).toString(${args[0]})`;
       if (e.method === 'fromCharCode') return `globalThis.String.fromCharCode(${receiver})`;
       if (e.method === 'String') return `globalThis.String(${receiver})`;
       if (e.method === 'length') return `${receiver}.length`;

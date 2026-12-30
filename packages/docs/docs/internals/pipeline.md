@@ -145,6 +145,10 @@ For `Array.from(s.matchAll(/a+/g), m => m[0].length)`, `mappedMatchLengths` chec
 
 **Text and numbers.** `stringOperation` projects an integer to one UTF-16 unit modulo 65536 for `String.fromCharCode`. For `decodeURIComponent`, the engine checks the exception path and models a normal return as a function that fixes strings without percent signs and never increases length. It supplies two consequences of exact string operations to Z3. Removing trailing space from a prefix preserves a prefix. A literal replacement can only reintroduce an absent code unit through its replacement text.
 
+For a safe integer and a literal radix of 2 or 16, `radixText` uses integer division and remainder to form each digit. The solver receives the corresponding digit count. For an uppercased concatenation of ASCII literals and digits, `upperDigits` prints uppercase digits directly. A radix of 10 uses decimal conversion.
+
+For a global replacement with a delimited capture, `capturePattern` checks that neither delimiter can appear in the captured run. `replaceCapture` returns the input when there is no match. A match covering the input uniquely determines the capture and the result. Other matches produce an abstract result, independent of the model for callbacks that preserve the whole match.
+
 For an explicit `String(x)` of a binary64 value the engine selects exact decimal digits for safe integers and a nonempty function of the input otherwise. For `parseInt` in radix ten, `Execution.external` relates the result to up to eight safe decimal digit strings from the function, guarded by equality to the argument.
 
 For `startsWith` and `endsWith`, the engine can use the count of a repeated literal at the corresponding end of a concatenation. Enough copies prove the test immediately. With fewer copies, the solver checks the whole concatenation because the next piece may complete the prefix or suffix.

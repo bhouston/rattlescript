@@ -2,7 +2,16 @@ import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type IntNum, t
 import { fromWhole } from './float64.js';
 import type { ArrayValue } from './arrays.js';
 import type { StringMethod } from './ir.js';
-import { countDelimiter, coversSet, exactMatch, parseMatch, parseRegex, regexTerm, without } from './regex.js';
+import {
+  capturePattern,
+  countDelimiter,
+  coversSet,
+  exactMatch,
+  parseMatch,
+  parseRegex,
+  regexTerm,
+  without,
+} from './regex.js';
 import {
   cased,
   decodedComponent,
@@ -132,6 +141,26 @@ export function stringOperation(
   const text = (i: number) => (args[i] as StringTerm).z;
   const int = (i: number) => (args[i] as { z: Arith }).z;
   const optional = (i: number) => (args.length > i ? int(i) : undefined);
+  if (method === 'radixText') {
+    const radix = Number((int(1) as IntNum).value());
+    const x = int(0);
+    if (radix === 10) return str(decimal(ctx, x));
+    if (radix !== 2 && radix !== 16) throw new Error('Invalid radix');
+    const magnitude = ctx.If(x.lt(0), x.neg(), x);
+    const alphabet = args.length === 3 ? '0123456789ABCDEF' : '0123456789abcdef';
+    let text = ctx.String.val('');
+    let digits: Arith = ctx.Int.val(1);
+    // The first digit always prints. Higher digits are present up to the highest nonzero one.
+    for (let place = 1, width = 1; place <= Number.MAX_SAFE_INTEGER; place *= radix, width++) {
+      const digit = magnitude.div(place).mod(radix);
+      const unit = ctx.String.val(alphabet).at(digit);
+      text = place === 1 ? unit : ctx.If(magnitude.ge(place), unit.concat(text), text);
+      if (place > 1) digits = ctx.If(magnitude.ge(place), ctx.Int.val(width), digits);
+    }
+    const result = ctx.If(x.lt(0), ctx.String.val('-').concat(text), text);
+    lemma(result.length().eq(ctx.If(x.lt(0), digits.add(1), digits)));
+    return str(result);
+  }
   if (method === 'fromCharCode') return str(ctx.String.fromCode(int(0).mod(65536)));
   if (method === 'String') return str(decimal(ctx, int(0)));
   const s = text(0);
@@ -257,6 +286,15 @@ export function stringOperation(
         return str(before.concat(ctx.If(found, value, ctx.String.val(''))).concat(after));
       }
       return str(s.replace(text(1), value));
+    }
+    case 'replaceCapture': {
+      const found = ctx.InRe(s, regexTerm(ctx, parseRegex(regex!)));
+      const whole = ctx.InRe(s, regexTerm(ctx, capturePattern(regex!)!));
+      const exact = text(1)
+        .concat(s.extract(1, n.sub(2)))
+        .concat(text(2));
+      const other = replaced(ctx, method, args as StringTerm[], regex);
+      return str(ctx.If(found, ctx.If(whole, exact, other), s));
     }
     case 'replaceAll': {
       // §22.1.3.20
