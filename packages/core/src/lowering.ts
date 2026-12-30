@@ -222,6 +222,8 @@ export interface ObjectForms {
 
 // Signatures are keyed by the name that functionNames gives each function.
 export interface Signature {
+  /** The global queue to which a strict function only appends its native arguments object. */
+  nativeQueuePush?: string;
   /** Present only when the result is an opaque JSX element or null. */
   jsxFactory?: string;
   /** The array arm of a string-or-array result. */

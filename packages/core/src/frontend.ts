@@ -3372,7 +3372,7 @@ export function lower(
       if (hidden) fail(declaration, hidden);
       const lost = script && !entry.fn.trusted && lostType(declaration);
       if (lost) fail(lost.node, lost.message);
-      for (const part of readParts(declaration)) refuseFeatures(part, checker);
+      for (const part of readParts(declaration)) refuseFeatures(part, checker, !!entry.nativeQueuePush);
       if (!projected && !entry.fn.trusted) checkClaims(declaration, checker, !entry.fn.spec);
       wider.set(entry.fn, inferNumbers(entry, environment));
     }, entry.declaration);
