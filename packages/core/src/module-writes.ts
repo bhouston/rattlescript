@@ -3,7 +3,7 @@ import ts from 'typescript';
 import { bodyTags, clauseCalls, confusedLimit, limitName, operations, trustedBody } from './contract-expression.js';
 import { errorChecks } from '@verifyscript/ir';
 import { bindingName, unnamedType } from './jsdoc-numeric.js';
-import { bindingOf, bindingsOf, isFileVar, isGlobal, namesOf } from './scopes.js';
+import { bindingOf, bindingsOf, isFileVar, isGlobal, isVoidZero, namesOf } from './scopes.js';
 import { fail, replacesNames, Unsupported } from './unsupported.js';
 
 // A proof relies on the built-ins and on the methods of a class as they are declared. This finds the statements that
@@ -357,16 +357,65 @@ function isOwnMember({ expression }: Access) {
     );
 }
 
-/** `Error.stackTraceLimit` and `Error.prepareStackTrace` only decide the text of `stack`, which no contract can read. */
-const isStackOption = (node: ts.Expression) => {
-  if (!ts.isPropertyAccessExpression(node)) return false;
+/** The function, or the member of a class, whose code a node is in. */
+const codeAround = (node: ts.Node) => ts.findAncestor(node, (at) => ts.isFunctionLike(at) || ts.isClassElement(at));
+
+const isStackOption = (given: ts.Expression, key: string) => {
+  const node = unwrap(given);
+  if (!ts.isPropertyAccessExpression(node) || node.name.text !== key) return false;
   const object = unwrap(node.expression);
-  return (
-    ts.isIdentifier(object) &&
-    object.text === 'Error' &&
-    ['prepareStackTrace', 'stackTraceLimit'].includes(node.name.text)
-  );
+  return ts.isIdentifier(object) && object.text === 'Error' && isGlobal(object);
 };
+
+/**
+ * Whether a local variable holds the old value of a member of `Error`: the last store in the text is
+ * `saved = Error.stackTraceLimit`, in a block where the use comes later, so it runs before each use. A minified file uses
+ * the variable for something else before that.
+ */
+function holdsStackOption(use: ts.Identifier, key: string): boolean {
+  const [name, ...more] = bindingsOf(use);
+  if (!name || more.length || !ts.isVariableDeclaration(name.parent)) return false;
+  const stores = namesOf(use.getSourceFile())
+    .get(use.text)!
+    .filter(
+      (at) => at === name || (bindingOf(at) === name && (isStored(at) || ts.isShorthandPropertyAssignment(at.parent))),
+    );
+  const last = stores.reduce((a, b) => (a.pos > b.pos ? a : b));
+  const code = codeAround(use);
+  if (!code || last.pos > use.pos || stores.some((at) => codeAround(at) !== code)) return false;
+  let at: ts.Node = last.parent;
+  const value = ts.isVariableDeclaration(at)
+    ? at.initializer
+    : ts.isBinaryExpression(at) && at.operatorToken.kind === ts.SyntaxKind.EqualsToken
+      ? at.right
+      : undefined;
+  if (!value || !isStackOption(value, key)) return false;
+  if (ts.isVariableDeclaration(at)) at = at.parent.parent;
+  else {
+    const isComma = (node: ts.Node) =>
+      ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.CommaToken;
+    while (isComma(at.parent) || ts.isParenthesizedExpression(at.parent)) at = at.parent;
+    at = at.parent;
+  }
+  if (!ts.isVariableStatement(at) && !ts.isExpressionStatement(at)) return false;
+  const block = at.parent;
+  return ts.isBlock(block) && !!ts.findAncestor(use, (node) => node === block);
+}
+
+/**
+ * Whether a write to `Error.prepareStackTrace` or `Error.stackTraceLimit` keeps `stack` a text that the engine makes. With
+ * another value, such as a function or no number, `stack` can be anything.
+ */
+function keepsStack(node: ts.Expression, value: Stored | undefined): boolean {
+  if (!value || value === 'unseen') return false;
+  const given = unwrap(value);
+  const holds = (key: string) => ts.isIdentifier(given) && holdsStackOption(given, key);
+  if (isStackOption(node, 'stackTraceLimit'))
+    return ts.isNumericLiteral(constantValue(given)) || holds('stackTraceLimit');
+  if (!isStackOption(node, 'prepareStackTrace')) return false;
+  const isUndefined = ts.isIdentifier(given) && given.text === 'undefined' && isGlobal(given);
+  return isUndefined || isVoidZero(given) || holds('prepareStackTrace');
+}
 
 // A data descriptor written out in full cannot run code on a read.
 function dataDescriptor(node: ts.Expression | undefined) {
@@ -774,7 +823,7 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
   function target(givenNode: ts.Expression, value?: Stored): void {
     const node = unwrap(givenNode);
     // A member of a local value still counts, as in `const Math = globalThis.Math; Math.max = f`.
-    if (!isStackOption(node) && (!ts.isIdentifier(node) || !isOwnVariable(node))) refuse(builtin(node));
+    if (!keepsStack(node, value) && (!ts.isIdentifier(node) || !isOwnVariable(node))) refuse(builtin(node));
     if (ts.isIdentifier(node)) {
       // A local variable can have the same spelling as a top-level function.
       // Keep ambiguous writes and writes to the module binding itself.

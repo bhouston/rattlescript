@@ -226,14 +226,22 @@ describe('code that is not checked but changes what a proof relies on', () => {
     expect(messages).toContain('Unverified callee abs');
   });
 
-  // Both only decide the text of `stack`.
-  test('the options of Error for a stack', async () => {
-    const vendor = `export function trace() {
-  const error = Error as any, saved = error.prepareStackTrace;
+  // `stack` stays a text that the engine makes.
+  test.each([
+    '(Error as any).prepareStackTrace = void 0;',
+    '(Error as any).prepareStackTrace = undefined;',
+    '(Error as any).stackTraceLimit = 5;',
+    'const limit = 10; Error.stackTraceLimit = limit;',
+    `const saved = (Error as any).prepareStackTrace;
   (Error as any).prepareStackTrace = void 0;
-  (Error as any).stackTraceLimit = 5;
-  try { return String(new Error().stack); } finally { (Error as any).prepareStackTrace = saved; }
-}`;
+  try { return String(new Error().stack); } finally { (Error as any).prepareStackTrace = saved; }`,
+    'const saved = Error.stackTraceLimit; Error.stackTraceLimit = 50; Error.stackTraceLimit = saved;',
+    // As in the minified React.
+    `var o = [1].at(0) as any; if (o === 2) return 'a';
+  o = (Error as any).prepareStackTrace, (Error as any).prepareStackTrace = void 0;
+  try { return 'b'; } finally { (Error as any).prepareStackTrace = o; }`,
+  ])('an option of Error for a stack: %s', async (code) => {
+    const vendor = `export function trace(): string {\n  ${code}\n  return '';\n}`;
     const main = (claim: string) => `import './vendor.js';\n${abs.replace('result >= 0', claim)}`;
     const right = await check({ 'a.ts': main('result >= 0'), 'vendor.ts': vendor });
     expect(right.verified).toEqual(['abs']);
@@ -241,6 +249,47 @@ describe('code that is not checked but changes what a proof relies on', () => {
     const wrong = await check({ 'a.ts': main('result > 0'), 'vendor.ts': vendor });
     expect(wrong.verified).toEqual([]);
     expect(wrong.messages).toContain('Postcondition failed');
+  });
+  // Any other value can make `stack` something else than a text, and code without a contract can put it in a field.
+  test.each([
+    '(Error as any).prepareStackTrace = (_: Error, sites: unknown[]) => sites;',
+    '(Error as any).prepareStackTrace = () => 5;',
+    '(Error as any).stackTraceLimit = undefined;',
+    '(Error as any).stackTraceLimit = "5";',
+    '(Error as any).stackTraceLimit++;',
+    '[(Error as any).prepareStackTrace] = [undefined];',
+    'delete (Error as any).stackTraceLimit;',
+    // The variable holds something else, or possibly does.
+    'const saved = () => 5; (Error as any).prepareStackTrace = saved;',
+    'const saved = Error.stackTraceLimit; (Error as any).prepareStackTrace = saved;',
+    'let saved = (Error as any).prepareStackTrace; saved = () => 5; (Error as any).prepareStackTrace = saved;',
+    'let saved: any = () => 5; if (now) saved = (Error as any).prepareStackTrace; (Error as any).prepareStackTrace = saved;',
+    'let saved: any = () => 5; now && (saved = (Error as any).prepareStackTrace, 1); (Error as any).prepareStackTrace = saved;',
+    'let saved: any = () => 5; if (now) { saved = (Error as any).prepareStackTrace; } (Error as any).prepareStackTrace = saved;',
+    'let saved = (Error as any).prepareStackTrace; const set = () => { saved = () => 5; }; set(); (Error as any).prepareStackTrace = saved;',
+    'let saved = (Error as any).prepareStackTrace; for (let i = 0; i < 2; i++) { (Error as any).prepareStackTrace = saved; saved = () => 5; }',
+    'let saved: any = () => 5; try { JSON.parse("{"); saved = (Error as any).prepareStackTrace; } catch {} (Error as any).prepareStackTrace = saved;',
+    'let saved = (Error as any).prepareStackTrace; if (now) saved = () => 5; (Error as any).prepareStackTrace = saved;',
+    'let saved = (Error as any).prepareStackTrace; [saved] = [() => 5]; (Error as any).prepareStackTrace = saved;',
+    'let saved = (Error as any).prepareStackTrace; ({ saved } = { saved: () => 5 }); (Error as any).prepareStackTrace = saved;',
+    'let saved: any = () => 5; out: { if (now) break out; saved = (Error as any).prepareStackTrace; } (Error as any).prepareStackTrace = saved;',
+    'for (let i = 0, saved: any = () => 5; i < 2; i++) { (Error as any).prepareStackTrace = saved; saved = (Error as any).prepareStackTrace; }',
+  ])('another value for an option of Error: %s', async (code) => {
+    const vendor = `const now = Date.now() > 5;
+export function where(): string {\n  ${code}\n  return new Error('x').stack ?? '';\n}`;
+    const main = `import { where } from './vendor.js';
+${abs}export class D {
+  t: string = '';
+  mark(): void { this.t = where(); }
+  /** @ensures result === true */
+  ok(): boolean { return typeof this.t === 'string'; }
+}`;
+    expect((await check({ 'a.ts': main, 'vendor.ts': vendor })).verified).toEqual([]);
+  });
+  test('a parameter with the name Error is another object', async () => {
+    const vendor = 'export function change(Error: any): void { Error.prepareStackTrace = undefined; }';
+    const { messages } = await check({ 'a.ts': `import './vendor.js';\n${abs}`, 'vendor.ts': vendor });
+    expect(messages.join()).toContain('may be replaced by code that is not checked');
   });
   test.each([
     'Error.prototype.name = "x";',
