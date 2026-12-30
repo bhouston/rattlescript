@@ -162,7 +162,8 @@ function mayFit(object: FieldChange['object'], shape: ts.Type, checker: ts.TypeC
 }
 
 /** The array or the element that a change such as `(l.xs as any)[0] = 1` is to, and its keys in the field. */
-function changedElement({ node }: Pick<FieldChange, 'node'>) {
+function changedElement(change: Pick<FieldChange, 'node'>) {
+  let { node } = change;
   const keys: (string | undefined)[] = [];
   for (;;) {
     const { parent } = node;
