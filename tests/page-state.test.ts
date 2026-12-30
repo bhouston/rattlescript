@@ -826,6 +826,10 @@ describe('a function that changes an object of a type of the project', () => {
       `thin changes lineWidth of its parameter, and ${value} can be an object of the browser, because TypeScript does not know its type. Store it in a const with a type first`;
     expect((await started('unknown', 'thin(c as Line);')).messages).toEqual([unknown('c')]);
     expect((await started('any', 'thin(c);')).messages).toEqual([unknown('c')]);
+    // Nothing changes the value here.
+    expect(
+      (await started('unknown', 'Pen.of(c);', 'static of(c: unknown): Line { return c as Line; }')).messages,
+    ).toEqual([]);
     expect((await started('string', 'const l: Line = JSON.parse(c); thin(l);')).messages).toEqual([]);
   });
   test('accepts a browser object that a function only reads', async () => {

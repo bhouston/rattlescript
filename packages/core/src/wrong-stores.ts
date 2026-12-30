@@ -718,11 +718,12 @@ export function browserObjects(
   };
 }
 
+/** The expression with the casts and parentheses around it. */
+const withCasts = (node: ts.Node): ts.Node => (wrapper(node.parent) ? withCasts(node.parent) : node);
+
 /** Whether a call passes a value to a function that only reads fields of the parameter, or passes it on to such ones. */
 function onlyRead(node: ts.Expression, checker: ts.TypeChecker, seen = new Set<ts.Node>()): boolean {
-  let outer: ts.Node = node;
-  while (wrapper(outer.parent)) outer = outer.parent;
-  const { code, param } = argumentOf(outer, checker) ?? {};
+  const { code, param } = argumentOf(withCasts(node), checker) ?? {};
   // Only the name of a function leads to one body.
   if (!param || !ts.isIdentifier(param.name) || !ts.isFunctionDeclaration(code!) || !code.body) return false;
   if (seen.has(param)) return true;
@@ -773,14 +774,13 @@ export function browserArguments(
   const uses = browserUses(files, checker);
   const found = new Map<ts.Node, ReturnType<typeof browserArguments>[number]>();
   for (const { key, shape, changer } of stores)
-    for (const use of partsOf(shape, checker).some((part) => ofBrowser(part, checker)) ? [] : uses)
-      if (!found.has(use.node) && reaches(use, key, shape, checker) && !onlyRead(use.node, checker))
-        found.set(use.node, {
-          node: use.node,
-          key: use.path + key,
-          changer,
-          known: use.own.some((type) => ofBrowser(type, checker)),
-        });
+    for (const use of partsOf(shape, checker).some((part) => ofBrowser(part, checker)) ? [] : uses) {
+      if (found.has(use.node) || !reaches(use, key, shape, checker) || onlyRead(use.node, checker)) continue;
+      const known = use.own.some((type) => ofBrowser(type, checker));
+      // Most values of an unknown type are no browser objects, so only a direct call of such a function counts.
+      if (known || changers.has(argumentOf(withCasts(use.node), checker)?.code as ts.Node))
+        found.set(use.node, { node: use.node, key: use.path + key, changer, known });
+    }
   return [...found.values()];
 }
 
