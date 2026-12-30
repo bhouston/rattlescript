@@ -460,6 +460,25 @@ ${abs}export class D {
     expect(verified).not.toContain('abs');
     expect(verified).not.toContain('D.ok');
   });
+  // TypeScript reports the second declaration in the file, but `D` is not in that file.
+  test.each([
+    [true, 'function off() {}'],
+    [false, 'var off = function () { return 5; }; function off() {}'],
+    [false, 'for (var off = function () { return 5; }; ; ) { break; } function off() {}'],
+  ])('a function for console whose name can have another value: %s, %s', async (accepted, code) => {
+    const vendor = `(function () { ${code} Object.defineProperties(console, { log: { value: off } }); })();`;
+    const main = `import './vendor.cjs';
+function call(): any { return console.log('x'); }
+export class D {
+  t: string = '';
+  mark(): void { this.t = call(); }
+  /** @ensures result === true */
+  ok(): boolean { return typeof this.t === 'string'; }
+}`;
+    const options = { compilerOptions: { ...dom.compilerOptions, allowJs: true } };
+    const { verified, messages } = await check({ 'a.ts': main, 'vendor.cjs': vendor }, options);
+    expect(verified.includes('D.ok'), messages.join()).toBe(accepted);
+  });
   test('a script, whose functions another script can replace', async () => {
     const vendor = 'function off() {}\nObject.defineProperties(console, { log: { value: off } });';
     const { messages } = await check({ 'a.ts': `import './vendor.js';\n${abs}`, 'vendor.ts': vendor }, dom);
