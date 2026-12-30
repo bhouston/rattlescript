@@ -296,3 +296,43 @@ export const swapped = (a: bigint, b: bigint): { readonly low: bigint; readonly 
     ['Postcondition failed', 'result.low === b */'],
   ]);
 });
+
+describe('a function that is the fallback for a built-in', () => {
+  const contract = (ensures: string) => `/** @param {number} x\n * @returns {number}\n * @ensures ${ensures} */\n`;
+  const positive = contract('implies(x > 0, result === 1)');
+  const body = 'function (x) {\n  if (x > 0) return 1;\n  return x < 0 ? -1 : 0;\n};\n';
+
+  test.each([{}, { isolated: true }])('has a contract that holds for both (%o)', async (options) => {
+    const use = positive + 'export const use = (x) => sign(x);\n';
+    for (const head of ['Math.sign || ', 'Math.sign ?? ', 'Math.sign||', 'Math.sign ||\n  ']) {
+      const report = await check(`${positive}export const sign = ${head}${body}${use}`, options);
+      expect(report.diagnostics).toEqual([]);
+      expect(report.verified).toEqual(['sign', 'use']);
+    }
+  });
+
+  test.each([
+    ['only the built-in', 'implies(x > 0, result === 1)', 'function (x) { return 2; }'],
+    ['only the function', 'result === 1', 'function (x) { return 1; }'],
+  ])('fails if the contract holds for %s', async (_, ensures, fn) => {
+    const source = `${contract(ensures)}export const sign = Math.sign || ${fn};\n`;
+    for (const options of [{}, { isolated: true }]) {
+      const report = await check(source, options);
+      expect(report.verified).toEqual([]);
+      expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+      expect(at(source, report.diagnostics[0]!)).toContain(ensures);
+    }
+  });
+
+  test.each([
+    ['Math.sign && function (x) { return 1; }', /Expected a contract tag/],
+    ['Math.sign || function (Math) { return 1; }', /Expected a contract tag/],
+    ['Math.sign || function own(x) { return own(x); }', /Expected a contract tag/],
+    ['Math.other || function (x) { return 1; }', /TS2339/],
+    ['Math.sign || function (x) { return 1; };\nMath.sign = () => 5', /Math may be replaced|Shadowed intrinsics/],
+  ])('is refused: %s', async (code, message) => {
+    const report = await check(`${contract('true')}export const f = ${code};\n`);
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics.map((d) => d.message).join()).toMatch(message);
+  });
+});

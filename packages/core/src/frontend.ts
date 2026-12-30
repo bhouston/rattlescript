@@ -284,7 +284,7 @@ import {
 import { checkOverloads } from './overloads.js';
 import { ObjectWrites } from './object-writes.js';
 import { pageSignature, usesPage } from './page-globals.js';
-import { isEntryDeclaration, scalarSnapshot } from './entry-value.js';
+import { isEntryDeclaration, nativeCall, scalarSnapshot } from './entry-value.js';
 import {
   arraySort,
   allOfOneKind,
@@ -688,6 +688,13 @@ function optionalArray(lowering: Lowering, node: ts.Expression, scope: Scope, mo
   return other ? coalesce(node, value, other) : value;
 }
 
+// The same answer for each call, because an engine has a built-in or not.
+function nativeProbe(node: ts.Expression): Typed | undefined {
+  if (!ts.isCallExpression(node) || node.expression.getText() !== nativeCall) return;
+  const name = '#native.' + (node.arguments[0] as ts.StringLiteral).text;
+  return { sort: 'boolean', expr: { kind: 'apply', name, sort: 'boolean', args: [], loc: location(node) } };
+}
+
 // The host can omit Intl or individual constructors. Evaluate only a guarded
 // presence test, so the right side cannot throw when Intl is absent.
 function intlProbe(lowering: Lowering, node: ts.Expression, scope: Scope): Typed | undefined {
@@ -758,6 +765,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (asked) return asked;
   const own =
     intlProbe(lowering, node, scope) ??
+    nativeProbe(node) ??
     methods?.expression(lowering, node, scope, mode, use) ??
     awaited(lowering, node, scope, mode, use) ??
     localFunction(lowering, node, scope, mode, use) ??
