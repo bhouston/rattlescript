@@ -121,17 +121,27 @@ function wrongField(statement: ts.Node, { start, length }: ts.Diagnostic): strin
   return found;
 }
 
+/** Whether a call runs a function of `Object`, such as `Object.values`, also under another name. */
+function callsObject(node: ts.CallExpression, checker: ts.TypeChecker): boolean {
+  const owner = checker.getResolvedSignature(node)?.declaration?.parent;
+  return !!owner && ts.isInterfaceDeclaration(owner) && owner.name.text === 'ObjectConstructor';
+}
+
 /** Whether code can read a field of this name. */
 function readsField(code: ts.Node, key: string, checker: ts.TypeChecker): boolean {
-  const has = (object: ts.Expression) => !!checker.getPropertyOfType(checker.getTypeAtLocation(object), key);
+  const has = (object: ts.Expression) => {
+    const type = checker.getTypeAtLocation(object);
+    return (
+      !!(type.flags & (ts.TypeFlags.NonPrimitive | ts.TypeFlags.Unknown)) || !!checker.getPropertyOfType(type, key)
+    );
+  };
   let found = false;
   visitAll(code, (node) => {
     if (ts.isElementAccessExpression(node))
       found ||= !ts.isStringLiteralLike(node.argumentExpression) && has(node.expression);
-    // As in `Object.values(object)`.
-    else if (ts.isCallExpression(node))
-      found ||= /^Object\b/.test(node.expression.getText()) && node.arguments.some(has);
-    if (!(ts.isIdentifier(node) || ts.isStringLiteralLike(node)) || node.text !== key) return;
+    else if (ts.isCallExpression(node)) found ||= node.arguments.some(has) && callsObject(node, checker);
+    if (!(ts.isIdentifier(node) || ts.isPrivateIdentifier(node) || ts.isStringLiteralLike(node))) return;
+    if (node.text !== key) return;
     const { parent } = node;
     const store = ts.isBinaryExpression(parent.parent) && parent.parent.left === parent;
     found ||=
@@ -1073,6 +1083,96 @@ function changesObjects(node: ts.Node, checker: ts.TypeChecker, member: boolean,
   return found;
 }
 
+/** Whether code calls a member of an object. */
+function callsMethod(node: ts.Node): boolean {
+  let found = false;
+  visitAll(node, (n) => {
+    if (ts.isCallExpression(n))
+      found ||= !n.arguments.length && !ts.isIdentifier(n.expression) && !ts.findAncestor(n, isClause);
+  });
+  return found;
+}
+
+/** Tests whether an expression can hold an object of a class. */
+function objectsOf(cls: ts.Node, checker: ts.TypeChecker) {
+  const partsOf = (object: ts.Node) => {
+    const type = checker.getTypeAtLocation(object);
+    return type.isUnionOrIntersection() ? type.types : [type];
+  };
+  const derives = (d: ts.Node) =>
+    ts.isClassLike(d) && (d === cls || baseClasses(d, checker).has(cls as ts.Declaration));
+  /** Whether the type says so. */
+  const isObject = (object: ts.Node) => partsOf(object).some((type) => !!type.symbol?.declarations?.some(derives));
+  /**
+   * Whether the type allows it. A cast can give an object any type of the project without a class, so only the type of
+   * another class or of the platform excludes it. A store in an object of type `any` is assumed to fit, as everywhere.
+   */
+  const mayBe = (object: ts.Node) =>
+    !(ts.isExpression(object) && isNewObject(object)) &&
+    partsOf(object).some(
+      (type) =>
+        !(type.flags & ts.TypeFlags.Any) &&
+        !scalarType(type) &&
+        !type.symbol?.declarations?.every((d) => ts.isClassLike(d) && !derives(d)) &&
+        !type.symbol?.declarations?.some((d) => ts.isInterfaceDeclaration(d) && platformFile(d.getSourceFile())),
+    );
+  return { isObject, mayBe };
+}
+
+/**
+ * The classes with a checked method that code can run with another object as `this`: it reads the method without a call,
+ * uses an object of the class as a prototype, or casts one to `any` or `unknown`.
+ */
+function lentClasses(
+  classes: readonly ts.ClassDeclaration[],
+  checker: ts.TypeChecker,
+  files: readonly ts.SourceFile[],
+): Set<ts.Node> {
+  const lent = new Set<ts.Node>();
+  // Another object can have a field of the same name, such as a number.
+  const mayRun = (type: ts.Type): boolean =>
+    type.isUnionOrIntersection()
+      ? type.types.some(mayRun)
+      : type.getCallSignatures().length > 0 ||
+        !!(
+          type.flags &
+          (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive | ts.TypeFlags.Instantiable)
+        );
+  const all = classes.map((cls) => ({
+    cls,
+    methods: new Set(
+      cls.members.flatMap((m) => (ts.isMethodDeclaration(m) && hasContractTag(m) ? m.name.getText() : [])),
+    ),
+    ...objectsOf(cls, checker),
+  }));
+  const find = (test: (cls: (typeof all)[number]) => boolean) => {
+    for (const item of all) if (!lent.has(item.cls) && test(item)) lent.add(item.cls);
+  };
+  for (const file of all.length ? files : [])
+    visitAll(file, (node) => {
+      if (ts.isAssertionExpression(node)) {
+        if (checker.getTypeAtLocation(node).flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))
+          find(({ isObject }) => isObject(node.expression));
+      } else if (ts.isCallExpression(node)) {
+        if (callsObject(node, checker)) find(({ isObject }) => node.arguments.some(isObject));
+      } else if (ts.isElementAccessExpression(node)) {
+        if (!ts.isStringLiteralLike(node.argumentExpression)) find(({ isObject }) => isObject(node.expression));
+      } else if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) {
+        const { parent } = node;
+        const access = ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent);
+        let object: ts.Node | undefined;
+        if (access && parent.expression !== node) {
+          if (!(ts.isCallExpression(parent.parent) && parent.parent.expression === parent)) object = parent.expression;
+        } else if (ts.isBindingElement(parent) && (parent.propertyName ?? parent.name) === node) object = parent.parent;
+        // As in `({ method } = object)`.
+        const given = ts.isObjectLiteralElement(parent) && parent.name === node && assigned(parent);
+        if ((object && mayRun(checker.getTypeAtLocation(access ? parent : node))) || given)
+          find(({ methods, mayBe }) => methods.has(node.text) && (!object || mayBe(object)));
+      }
+    });
+  return lent;
+}
+
 /**
  * Whether no value from other code can get into what the checked members of a class use: scalar parameters, and fields
  * that are private and start as a literal or as a new Map or Set whose keys and values can have any type. The class gives
@@ -1090,12 +1190,15 @@ function keepsFields(cls: ts.ClassDeclaration, checker: ts.TypeChecker, files: r
     !!symbolAt(node, checker)?.declarations?.every((d) => platformFile(d.getSourceFile()));
   const generic = (type: ts.Type) => !!(type.flags & ts.TypeFlags.TypeParameter) && !type.getConstraint();
   const kept = new Set<string>();
+  // A sum with one of these is a text.
+  const texts = new Set<string>();
+  const named = (node: ts.Node) => ts.isIdentifier(node) || ts.isPrivateIdentifier(node);
   for (const member of cls.members) {
-    if (!ts.isPropertyDeclaration(member) || !member.initializer || !ts.isIdentifier(member.name)) continue;
+    if (!ts.isPropertyDeclaration(member) || !member.initializer || !named(member.name)) continue;
     const { initializer: value } = member;
     const flags = ts.getCombinedModifierFlags(member);
-    if (!(flags & ts.ModifierFlags.Private) || flags & ts.ModifierFlags.Static || ts.getDecorators(member)?.length)
-      continue;
+    const hidden = flags & ts.ModifierFlags.Private || ts.isPrivateIdentifier(member.name);
+    if (!hidden || flags & ts.ModifierFlags.Static || ts.getDecorators(member)?.length) continue;
     const collection =
       ts.isNewExpression(value) &&
       !value.arguments?.length &&
@@ -1103,28 +1206,27 @@ function keepsFields(cls: ts.ClassDeclaration, checker: ts.TypeChecker, files: r
       platform(value.expression) &&
       checker.getTypeArguments(checker.getTypeAtLocation(value) as ts.TypeReference).every(generic);
     if (collection || literalValue(value)) kept.add(member.name.text);
+    if (ts.isStringLiteralLike(value)) texts.add(member.name.text);
   }
   visitAll(cls, (node) => {
-    if (!(ts.isIdentifier(node) || ts.isStringLiteralLike(node)) || !kept.has(node.text)) return;
+    if (!(named(node) || ts.isStringLiteralLike(node)) || !kept.has(node.text)) return;
     const { parent } = node;
     if (ts.isPropertyDeclaration(parent) && parent.name === node) return;
     const { parent: store } = parent;
     const fixed =
       (ts.isBinaryExpression(store) &&
-        (literalValue(store.right) || ts.isTemplateExpression(store.right)) &&
-        [ts.SyntaxKind.EqualsToken, ts.SyntaxKind.PlusEqualsToken].includes(store.operatorToken.kind)) ||
+        ((store.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken && texts.has(node.text)) ||
+          ((literalValue(store.right) || ts.isTemplateExpression(store.right)) &&
+            [ts.SyntaxKind.EqualsToken, ts.SyntaxKind.PlusEqualsToken].includes(store.operatorToken.kind)))) ||
       ts.isPrefixUnaryExpression(store) ||
       ts.isPostfixUnaryExpression(store);
     if (!ts.isPropertyAccessExpression(parent) || parent.name !== node || (assigned(parent) && !fixed))
       kept.delete(node.text);
   });
-  const type = checker.getTypeAtLocation(cls);
-  const mayBe = (object: ts.Expression) => {
-    const other = checker.getTypeAtLocation(object);
-    // A store in an object of type `any` is assumed to fit, as everywhere.
-    if (other.flags & ts.TypeFlags.Any || isNewObject(object)) return false;
-    return checker.isTypeAssignableTo(type, other) || checker.isTypeAssignableTo(other, type);
-  };
+  const { isObject, mayBe } = objectsOf(cls, checker);
+  // A record is an object of the class only after a cast, and `lentClasses` finds those.
+  const holds = (object: ts.Expression) =>
+    isObject(object) || checker.isTypeAssignableTo(checker.getTypeAtLocation(cls), checker.getTypeAtLocation(object));
   for (const file of files) {
     let writes: ReturnType<typeof namedWrites>;
     try {
@@ -1135,7 +1237,7 @@ function keepsFields(cls: ts.ClassDeclaration, checker: ts.TypeChecker, files: r
       throw e;
     }
     const { foreign, redefined, unnamed } = writes;
-    if (unnamed.some(mayBe)) return false;
+    if (unnamed.some((object) => mayBe(object) && holds(object))) return false;
     for (const name of kept)
       for (const object of [...(foreign.get(name) ?? []), ...(redefined.get(name) ?? [])])
         if (!ts.findAncestor(object, (node) => node === cls) && mayBe(object)) kept.delete(name);
@@ -1147,7 +1249,7 @@ function keepsFields(cls: ts.ClassDeclaration, checker: ts.TypeChecker, files: r
       own &&= !ts.isJsxOpeningLikeElement(node) && !ts.isJsxOpeningFragment(node);
       if (!own) return;
       if (ts.isJSDoc(node))
-        own &&= [...node.getText().matchAll(/([\w$]+)\s*(?:\.\s*([\w$]+)|\[)/g)].every(([, object, name = '']) =>
+        own &&= [...node.getText().matchAll(/([\w$]+)\s*(?:\.\s*(#?[\w$]+)|\[)/g)].every(([, object, name = '']) =>
           object === 'this' ? kept.has(name) : ['Object', 'Math', 'Number'].includes(object!),
         );
       else if (node.kind === ts.SyntaxKind.ThisKeyword)
@@ -1394,8 +1496,9 @@ export function untrustedStatements(
       distrust(error, code === 6200 ? source.statements : [innerTypes(statement).find(around) ?? statement]);
     }
   };
-  // An augmentation changes the types of other files without a name.
-  const near = withImports(program, inputs);
+  // An augmentation changes the types of other files without a name, and a value of a wrong type can get into an object
+  // of a class through any file.
+  const near = wrongValues.size || fields.size ? new Set(files) : withImports(program, inputs);
   const queue = files.flatMap((source) => [
     ...source.statements
       .filter((s) => (near.has(source) ? !ts.isExportDeclaration(s) : ts.isModuleDeclaration(s)))
@@ -1518,10 +1621,12 @@ export function untrustedStatements(
     for (const node of all) for (const next of named.get(node) ?? []) all.add(next);
     return all;
   };
+  const classesWithProofs = (wrongValues.size || fields.size ? queue : []).filter(
+    (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && hasContractTag(s),
+  );
+  const lent = lentClasses(classesWithProofs, checker, files);
   const checked = new Map<ts.Node, Set<ts.Node> | undefined>(
-    (wrongValues.size || fields.size ? queue : []).flatMap((s) =>
-      ts.isClassDeclaration(s) && hasContractTag(s) && !keepsFields(s, checker, files) ? [[s, undefined]] : [],
-    ),
+    classesWithProofs.flatMap((s) => (lent.has(s) || !keepsFields(s, checker, files) ? [[s, undefined]] : [])),
   );
   const sharedBy = (cls: ts.Node) => {
     const known =
@@ -1542,8 +1647,15 @@ export function untrustedStatements(
         for (const code of ts.isClassDeclaration(node) ? node.members : [node]) {
           if (!readsField(code, key, checker)) continue;
           const part = memberParts.get(code) ?? node;
-          if (code !== node && part === node && !changesObjects(code, checker, true, true))
-            follow((code as ts.ClassElement).name?.getText() ?? key, origin);
+          const { name } = code as ts.ClassElement;
+          // Any code can use a member with a calculated name.
+          if (
+            code !== node &&
+            part === node &&
+            !(name && ts.isComputedPropertyName(name)) &&
+            !changesObjects(code, checker, true, true)
+          )
+            follow(name?.text ?? key, origin);
           else if (!wrongValues.has(part)) {
             wrongValues.set(part, origin);
             readers.add(part);
@@ -1566,12 +1678,17 @@ export function untrustedStatements(
       stores.has(origin) &&
       (node !== part || !ts.isClassDeclaration(node) || !node.members.some((m) => memberParts.has(m)));
     const changes = !!node && changesObjects(node, checker, node !== part, copies);
-    if (changes) {
+    // Without such a change, a call such as `own.method()` can still run a method with an object of the code itself.
+    if (changes || (node && lent.size && callsMethod(node))) {
       const all = reachable(part);
       if (ts.isClassDeclaration(node)) all.add(node);
       else if (node !== part) all.add(node.parent);
       for (const cls of checked.keys())
-        if (all.has(cls) || [...sharedBy(cls)].some((statement) => all.has(statement))) {
+        if (
+          changes
+            ? all.has(cls) || [...sharedBy(cls)].some((statement) => all.has(statement))
+            : lent.has(cls) && all.has(cls)
+        ) {
           const { reach, value } = partsOf(cls);
           for (const to of [cls, reach, value]) {
             edge(origin, to);
@@ -1581,15 +1698,21 @@ export function untrustedStatements(
         }
     }
     const reads = readers.has(part) && !changes && !(node && ts.isClassDeclaration(node));
-    const name = reads && node !== part && (node as ts.ClassElement).name?.getText();
-    if (name) follow(name, origin);
-    else
+    const name = reads && node !== part ? (node as ts.ClassElement).name : undefined;
+    if (name && !ts.isComputedPropertyName(name)) follow(name.text, origin);
+    else {
+      // Any code can use a member with a calculated name.
+      if (name && !wrongValues.has(node!.parent)) {
+        wrongValues.set(node!.parent, origin);
+        readers.add(node!.parent);
+      }
       for (const user of [...(users.get(part) ?? []), ...(holders.get(part) ?? [])]) {
         if (wrongValues.has(user) && (reads || !readers.delete(user))) continue;
         wrongValues.delete(user);
         wrongValues.set(user, origin);
         if (reads) readers.add(user);
       }
+    }
   }
   const spread = (except?: Set<Part>) => {
     for (const { part, indirect } of pending)
