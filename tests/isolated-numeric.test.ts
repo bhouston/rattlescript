@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, expect, test } from 'vitest';
+import { afterAll, describe, expect, test } from 'vitest';
 import { resourceLimits } from '../packages/ir/src/solver-limits.js';
 import { verify, verifyWithAssumptions, type Options } from '../packages/core/src/verify.js';
 
@@ -744,4 +744,42 @@ test.each([
 export function average(xs,total){return total / xs.length;}`);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]?.message).toBe('Postcondition failed');
+});
+
+describe.each([undefined, 'float64'] as const)('a DOM parameter with the numeric mode %s', (numericMode) => {
+  const report = (type: string, result: string, claim: string, body: string) => {
+    const path = join(directory, `case${++index}.js`);
+    writeFileSync(
+      path,
+      `/**
+ * @param {${type}} it
+ * @param {number} x
+ * @returns {${result}}
+ * @ensures ${claim}
+ */
+export function f(it, x) { ${body} }`,
+    );
+    const compilerOptions = { lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'] };
+    return verify([path], { isolated: true, compilerOptions, ...(numericMode && { numericMode }) });
+  };
+  test.each([
+    ['HTMLCanvasElement', 'number', 'result === it.width / 2', 'return it.width / 2;'],
+    ['HTMLCanvasElement', 'number', '0 <= result && result <= 8589934590', 'return it.width + it.height;'],
+    ['CanvasRenderingContext2D', 'void', 'true', 'it.beginPath(); it.moveTo(x, x / 2); it.stroke();'],
+  ])('checks a %s that gives %s', async (...given) => {
+    expect(await report(...given)).toEqual({ verified: ['f'], diagnostics: [] });
+  });
+  test.each([
+    ['a wrong quotient', 'result === it.width / 3', 'return it.width / 2;'],
+    ['a half', 'Number.isInteger(result)', 'return it.width / 2;'],
+    // The other parameter is still any number.
+    ['a number that is no integer', 'Number.isInteger(result) || result !== result', 'return x;'],
+    ['NaN', 'result === it.width + x', 'return it.width + x;'],
+  ])('rejects %s', async (_, claim, body) => {
+    const { verified, diagnostics } = await report('HTMLCanvasElement', 'number', claim, body);
+    expect(verified).toEqual([]);
+    expect(diagnostics).toEqual([
+      expect.objectContaining({ message: 'Postcondition failed', counterexample: expect.any(Object) }),
+    ]);
+  });
 });
