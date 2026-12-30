@@ -788,6 +788,7 @@ const wrong = "function build(): number {\n  // @ts-ignore\n  return 'x';\n}\n";
 const open = closed('n: number = 0;', 'set(x: number): void { this.n = x; }');
 const only = 'const only = new L();\nfunction run(f: (o: { n: number }) => void): void { f(only); }\n';
 const counted = closed(counter, 'up(): void { this.n++; }');
+const registry = 'const reg = new Map<string, number>();\n';
 const lend = (code: string) => start2(`const o = { n: build(), f: (): boolean => true }; ${code}`);
 test.each<[string, string, string, boolean]>([
   ['a function', open, `function put(l: L, x: number): void { l['n'] = x; }\n${start2('put(l, build());')}`, false],
@@ -809,6 +810,44 @@ test.each<[string, string, string, boolean]>([
     false,
   ],
   ['a cast to a record', counted, start2("const o = l as unknown as Record<string, number>; o['n'] = build();"), false],
+  [
+    'a record of a variable with the type unknown',
+    counted,
+    start2('const u: unknown = l; const o = u as Record<string, number>; o[k] = build();', 'l: L, k: string'),
+    false,
+  ],
+  [
+    'an object with a type parameter',
+    counted,
+    `function mix<T extends object>(o: T, p: object): void { Object.assign(o, p); }\n${start2('mix(l, { n: build() });')}`,
+    false,
+  ],
+  [
+    'a constant with a Map',
+    open,
+    `${registry}export function put(): void { reg.set('a', build()); }\n${start2("l.n = reg.get('a')!;")}`,
+    false,
+  ],
+  [
+    'another name of such a constant',
+    open,
+    `${registry}export function put(): void { const r = reg; r.set('a', build()); }\n${start2("l.n = reg.get('a')!;")}`,
+    false,
+  ],
+  [
+    'a constant with an object that two functions get',
+    open,
+    `class Box { x: number = 0; }\nconst box = new Box();
+function put(b: Box): void { b.x = build(); }\nfunction use(b: Box, l: L): void { l.n = b.x; }
+export const on1 = (): void => { put(box); };\nexport const on2 = (l: L): void => { use(box, l); };\n`,
+    false,
+  ],
+  [
+    'no code beside a constant with a Map',
+    open,
+    `${registry}export function put(): void { reg.set('a', build()); }\n${start2('l.n = 3;')}`,
+    true,
+  ],
   ['another this', counted, lend('l.bad.call(o as unknown as L);'), false],
   ['a method of another object', counted, lend('o.f = l.bad; o.f();'), false],
   ['a method from a pattern', counted, lend('const { bad } = l; o.f = bad; o.f();'), false],
@@ -870,6 +909,20 @@ test('a name or a module that TypeScript cannot find has the type any, not a wro
 
 const text = (name: string) => `export function ${name}(): number { return 'x'; }\n`;
 const goes = (code: string) => `export function go(l: L): void { ${code} }\n`;
+test.each([
+  ['a method', open, `${im}export function go(l: L): void { COMMENT l.set(); }\n`],
+  [
+    'a constructor',
+    'export class L { n: number; constructor(x: number) { this.n = x; }\n' +
+      bad("typeof this.n === 'number'") +
+      '\n}\n',
+    `${im}COMMENT export const l = new L();\n`,
+  ],
+])('a call of %s without an argument that it needs gives undefined', async (_, cls, code) => {
+  const files = (comment: string) => ({ 'a.ts': cls, 'b.ts': code.replace('COMMENT', comment) });
+  for (const comment of ['', '\n// @ts-ignore\n']) expect((await check(files(comment))).verified).toEqual([]);
+});
+
 test.each<[string, Record<string, string>]>([
   [
     'in the file of the class',
