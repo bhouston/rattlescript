@@ -4,13 +4,13 @@ title: Case studies
 
 # Case studies
 
-We found **233 bugs in 39 of 49 projects** while adding contracts to them. Each study lists every bug with the functions it affects, and shows the contracts and their limits.
+We found **243 bugs in 40 of 50 projects** while adding contracts to them. Each study lists every bug with the functions it affects, and shows the contracts and their limits.
 
 One mistake repeated in many functions counts as one bug. Every bug counted here reproduces on the original code through the public API. Findings that we are not sure about are listed on the pages as suspected bugs and are not counted.
 
 ## Finding bugs in mature projects
 
-We found **199 bugs affecting 411 functions in 28 of 36 projects** that are tested and widely used, while adding contracts to our forks. Some need unusual inputs or extreme numbers.
+We found **209 bugs affecting 421 functions in 29 of 37 projects** that are tested and widely used, while adding contracts to our forks. Some need unusual inputs or extreme numbers.
 
 | Project                                   | Bugs | Functions affected | What we found                                                                                                                                        |
 | ----------------------------------------- | ---: | -----------------: | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -21,6 +21,7 @@ We found **199 bugs affecting 411 functions in 28 of 36 projects** that are test
 | [Matter.js](matterjs.md)                  |   11 |                 23 | Moving a composite left nested ones behind, and a time scale of 0 made positions `NaN`.                                                              |
 | [Moment.js](moment.md)                    |   11 |                 15 | Turkish showed the 40th day as `NaN`, and 24 locales rejected 24-hour times with a day period.                                                       |
 | [Three.js](threejs.md)                    |   10 |                 85 | Sharing an object broke 50 methods, a scene could lose a subtree and large angles never finished.                                                    |
+| [Floating UI](floating-ui.md)             |   10 |                 10 | Typing in a list never reached a second item with the same label, and the up arrow in a grid could select a disabled item.                           |
 | [Chart.js](chartjs.md)                    |   10 |                  8 | Hidden slices moved to other data, the hover mode `index` missed points on a reversed axis, and areas in horizontal charts filled to the wrong side. |
 | [Simple Statistics](simple-statistics.md) |    8 |                  9 | Repeated values broke class breaks and density estimates, and a permutation test missed ties.                                                        |
 | [date-fns](date-fns.md)                   |    6 |                 25 | A skipped day broke 23 functions, invalid ISO dates were accepted and duration formatting lost weeks.                                                |
