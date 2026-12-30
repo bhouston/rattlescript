@@ -67,6 +67,7 @@ export function negativeOrZero(xs: readonly int[]): int {
 - A predicate that claims more, such as `x is 0 | 1`, is an error, unless it [lists strings](#literal-types). So is a cast such as `/** @type {0 | 1} */ (x)`. Test the value with `x === 0 || x === 1` instead.
 - `f?.()`, `s.trim?.()` and `as` for these values are unsupported.
 - For a function of a package, pass a value that is not `undefined`, because its declaration does not show whether the parameter has a default.
+- VerifyScript rejects [a promise that can be `null`](async.md#promises-and-await).
 
 ### Missing elements and fields
 
