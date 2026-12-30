@@ -25,7 +25,7 @@ To append with `target.push(value)` or `target[target.length] = value`, prove `t
 | Filling a preallocated array                                                       | Partial     | Follow `const out = Array(n)` immediately with a `for` loop. Write each position in order, read only initialized positions, and prove the loop fills all `n` positions. |
 | Building a local array with `push`                                                 | Partial     | Usually needs [loop invariants](../vts/collections.md#build-an-array-with-push).                                                                                        |
 | Arrays of objects                                                                  | Partial     | [Reads, searches and copies](#arrays-of-objects). Changes to an element are rejected.                                                                                   |
-| Arrays with a fixed length                                                         | Partial     | [Parameters, results, fields and elements](#arrays-with-a-fixed-length) such as `readonly [number, number]`, with scalar elements.                                          |
+| Arrays with a fixed length                                                         | Partial     | [Parameters, results, fields and elements](#arrays-with-a-fixed-length) such as `readonly [number, number]`, with scalar elements.                                      |
 | Changing an array parameter                                                        | Partial     | TypeScript and JSDoc functions can update scalar elements and append with a capacity proof.                                                                             |
 | `sort`, `concat` and others                                                        | Unsupported | Use spread instead of `concat`. `toSorted` and `at` work on [arrays of objects](../vts/collections.md#read-an-array-of-records) only.                                   |
 | Lookup tables in constants                                                         | Partial     | [`Set`, `Map`, objects and arrays of literals](#lookup-tables) in a top-level `const`.                                                                                  |
@@ -233,7 +233,7 @@ export function separatorOf(options?: { separator?: string; digits?: number }): 
 - Code that can change the table or pass it on, such as `T.add(3)`, `T.a = 5`, `const alias = T` or `use(T)`, makes the contents unknown, and the error names that line. So does an `export`.
 - `Object.freeze({ small: 1 })` and `Object.freeze([2, 3])` allow all of this. They do not protect a `Set` or a `Map`, so do not export those.
 - Writing to a value, as in `T[k][m] = v`, is always rejected, because `T['__proto__']` is the prototype of every object.
-- With `--isolated`, tables work in functions and class methods if every entry is a literal and there is no spread. A function cannot read a table with `$` or an escape such as `\n` in its text. Methods of a class in a TypeScript file cannot read a table.
+- With `--isolated`, tables work in functions and class methods if every entry is a literal, also in the tables that a spread copies. A function cannot read a table with `$` or an escape such as `\n` in its text. Methods of a class in a TypeScript file cannot read a table.
 - Another package cannot use a contract that reads a table.
 
 ## Arrays with a fixed length
