@@ -30,7 +30,28 @@ export function subject(bits: number): number {
   });
 });
 
-const exact = [0, -0, 1, 2, 10, 31, 52, 53, 64, 300, 1022, 1023, NaN, Infinity, -Infinity];
+const exact = [
+  0,
+  -0,
+  1,
+  2,
+  10,
+  31,
+  52,
+  53,
+  64,
+  300,
+  1022,
+  1023,
+  -1,
+  -10,
+  -1022,
+  -1023,
+  -1074,
+  NaN,
+  Infinity,
+  -Infinity,
+];
 test.each(['mixed', 'float64'] as const)('matches Node where the result is known in %s mode', async (numericMode) => {
   const source = (claim: (x: number) => string) =>
     exact
@@ -43,7 +64,10 @@ export function f${i}(x: number): number { return ${i % 2 ? '2 ** x' : 'Math.pow
       )
       .join('\n');
   // Hexadecimal, because a decimal integer literal must be a safe integer.
-  const value = (x: number) => (Number.isFinite(2 ** x) ? '0x' + BigInt(2 ** x).toString(16) : literal(2 ** x));
+  const value = (x: number) => {
+    const power = 2 ** x;
+    return Number.isInteger(power) ? '0x' + BigInt(power).toString(16) : literal(power);
+  };
   const right = await check(
     source((x) => `Object.is(result, ${value(x)})`),
     { numericMode },
@@ -90,6 +114,41 @@ export function expInOut(t: number): number {
   expect(verified).toHaveLength(2);
 });
 
+test('engines give every power of two that binary64 has exactly', () => {
+  const bits = new BigUint64Array(1);
+  for (let n = -1074; n <= 1023; n++) {
+    bits[0] = n < -1022 ? 1n << BigInt(n + 1074) : BigInt(n + 1023) << 52n;
+    const [power] = new Float64Array(bits.buffer);
+    expect([2 ** n, Math.pow(2, n)]).toEqual([power, power]);
+  }
+});
+
+test('proves the range of a power with a negative exponent', async () => {
+  await expectProofPair({
+    source: `/**
+ * @requires Number.isInteger(n) && -10 <= n && n <= -1
+ * @ensures target: result >= 0.0009765625
+ */
+export function subject(n: number): number {
+  return 2 ** n;
+}`,
+    property: 'result >= 0.0009765625',
+    replacement: 'result > 0.0009765625',
+    witness: { n: '-10', $result: '0.0009765625' },
+  });
+  const { verified, messages } = await check(`
+/** @requires -1074 <= n && n <= 1023
+ * @ensures result > 0 && Number.isFinite(result) */
+export function positive(n: int): number { return 2 ** n; }
+/** @requires -1022 <= n && n <= 0
+ * @ensures 2.2250738585072014e-308 <= result && result <= 1 */
+export function normal(n: int): number { return 2 ** n; }
+/** @ensures result === 0.125 */
+export function eighth(): number { return 2 ** -3; }`);
+  expect(messages).toEqual([]);
+  expect(verified).toHaveLength(3);
+});
+
 test('bounds every other power, and does not claim its value', async () => {
   const report = await check(`
 /** @ensures Number.isNaN(x) || result >= 0 */
@@ -126,11 +185,8 @@ export function nan(x: number): number { return 2 ** x; }
  * @ensures Number.isInteger(result) */
 export function fraction(x: number): number { return 2 ** x; }
 /** @requires x === -1
- * @ensures result === 0.5 */
+ * @ensures result === 0.25 */
 export function half(x: number): number { return 2 ** x; }
-/** @requires x === 0.5
- * @ensures result > 1 */
-export function root(x: number): number { return 2 ** x; }
 /** @requires x === 1024
  * @ensures Number.isFinite(result) */
 export function overflow(x: number): number { return 2 ** x; }
@@ -144,10 +200,19 @@ export function other(x: number, y: number): number { return 2 ** (x + 1); }`);
   expect(new Set(wrong.messages)).toEqual(new Set(['Postcondition failed']));
 });
 
+test('an impossible value of a power is no failure', async () => {
+  const root = (claim: string) =>
+    check(
+      `/** @requires x === 0.5\n * @ensures ${claim} */\nexport function root(x: number): number { return 2 ** x; }`,
+    );
+  expect((await root('result > 1')).messages).toEqual([expect.stringMatching(/^Inconclusive/)]);
+  expect((await root('result > 1.5')).messages).toEqual(['Postcondition failed']);
+});
+
 test('other powers stay unsupported', async () => {
   for (const [body, numericMode] of [
     ['3 ** x', 'mixed'],
-    ['2 ** -1', 'mixed'],
+    ['2 ** -1075', 'mixed'],
     ['2 ** 1024', 'mixed'],
     ['(-2) ** x', 'mixed'],
     ['2 ** x', 'safe-integer'],

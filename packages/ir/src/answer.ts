@@ -11,6 +11,7 @@ import {
   type FP,
   type IntNum,
   type Model,
+  type Seq,
   type Solver,
 } from 'z3-solver';
 import type { ArrayValue } from './arrays.js';
@@ -64,7 +65,7 @@ import { approximate } from './rounding-errors.js';
 import { simplestModel, type Special } from './simplest-model.js';
 import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTimeoutMs } from './solver-limits.js';
 import { resourceDelta } from './verified-resources.js';
-import { quote, showString } from './strings.js';
+import { constant as textOf, quote, showString } from './strings.js';
 import { listed } from './numeric-refinement.js';
 import {
   bool,
@@ -76,6 +77,7 @@ import {
   type ObjectTerm,
   type Term,
   type UnknownTerm,
+  stringLiteral,
 } from './terms.js';
 import { queryDuration, sampleClock } from './verified-clock.js';
 import type { ClauseGoal, EngineSettings, QueryTiming } from './settings.js';
@@ -198,6 +200,34 @@ function unknownFloats(...rest: Z3Expr[]): FP[] {
   return found;
 }
 
+/** A call of a built-in with an unknown result, and what this engine gives for a value of the input. */
+export interface HostCall {
+  input: Seq | FP;
+  result: Seq | FP;
+  value: (input: string | number) => string | number | undefined;
+  /** An input that has this result. */
+  inverse?: (result: number) => string;
+}
+
+/** The right results of the calls that a model has wrong. Each holds only for the input that the model has. */
+function hostFacts(ctx: Context, calls: HostCall[], model: Model): { is: Bool; right: Bool; other?: Bool }[] {
+  const read = (z: Seq | FP) => (ctx.isFP(z) ? fp.modelFloat(ctx, model, z) : textOf(model.eval(z, true) as Seq));
+  const is = (z: Seq | FP, value: string | number): Bool =>
+    ctx.isFP(z)
+      ? (z.eq(ctx.Float.val(value as number, ctx.Float.sort64())) as Bool)
+      : z.eq(stringLiteral(ctx, value as string));
+  return calls.flatMap(({ input, result, value, inverse }) => {
+    const given = read(input);
+    const right = given === undefined ? undefined : value(given);
+    const found = read(result);
+    if (given === undefined || right === undefined || Object.is(found, right)) return [];
+    const text = typeof found === 'number' ? inverse?.(found) : undefined;
+    const other =
+      text !== undefined && Object.is(value(text), found) ? is(input, text).and(is(result, found!)) : undefined;
+    return [{ is: is(input, given), right: is(result, right), other }];
+  });
+}
+
 /** The calls of abstract functions such as Math.tan that give a float64. */
 function applications(formula: Z3Expr): Z3Expr[] {
   const found: Z3Expr[] = [];
@@ -305,7 +335,7 @@ export interface Problem {
   /** Accumulator symbols of reduce calls without an invariant. */
   folds: Map<string, { name: string; known?: Bool }>;
   /** Terms that are hard for the solver and that few proofs need, each with a free constant to replace it. */
-  relaxed: ([Bool, Bool] | [FP, FP] | [Arith, Arith])[];
+  relaxed: ([Bool, Bool] | [FP, FP] | [Arith, Arith] | [Seq, Seq])[];
   relaxFacts: Bool[];
   /** Where the facts about some value admit states that no execution reaches, so that a model shows no failure. */
   vague: Bool[];
@@ -332,6 +362,8 @@ export interface Problem {
   touched: Set<string>;
   /** Some binary64 value was tested to be a safe integer. */
   hasGuardedIntegers: boolean;
+  /** The calls of built-ins with an unknown result, and what this engine gives for an input. */
+  hosted: HostCall[];
   /** Some symbol is not an input, so a model can describe an unreachable state. */
   hasFreshSymbols: boolean;
   /** Calls that can enter a catch or finally block for lack of stack. */
@@ -1193,6 +1225,25 @@ export class Answering {
           if (status === 'unsat') status = 'unknown';
           found = status === 'sat' ? modelOf(retry ?? solver) : undefined;
         }
+        // The model can give a built-in a result that this engine does not. Ask for another one, with the right results.
+        const known: Bool[] = [];
+        for (let round = 0; found; round++) {
+          const right = hostFacts(this.ctx, problem.hosted, found);
+          if (!right.length) break;
+          found.release();
+          found = undefined;
+          retry?.release();
+          retry = undefined;
+          known.push(...right.map((call) => call.is.implies(call.right)));
+          const real = [...solver.assertions(), ...known, ...(vague ? [vague.not()] : [])];
+          // The same inputs often show a failure with the right results too, and so do inputs that have the same results.
+          // The solver finds that in few steps.
+          const same = right.flatMap((call) => [call.is, call.right]);
+          const other = right.map((call) => call.other ?? call.is.and(call.right));
+          const steps = Math.min(budget, resourceLimits.fresh);
+          for (const facts of round < 8 ? [same, other, []] : [])
+            if (!found && (await search([...facts, ...real], steps)) === 'sat') found = modelOf(retry!);
+        }
         if (status === 'unknown' || (status === 'sat' && !q.expectSat && !found)) {
           // A rerun does not help code that needs an integer.
           const advice =
@@ -1437,6 +1488,7 @@ export class Answering {
               .flatMap((earlier) => ('assume' in earlier ? [earlier.assume] : []));
             if (problem.sets) facts.push(problem.sets);
             if (vague) facts.push(vague.not());
+            facts.push(...known);
             const violation = this.ctx.And(q.formula, ...facts);
             const simplified = (await this.ctx.simplify(violation)) as Bool;
             // Extra facts only choose which violation to show.
@@ -1466,7 +1518,8 @@ export class Answering {
                   left -= resourceDelta(before, resourceCount(simpler));
                   const candidate = outcome === 'sat' ? modelOf(simpler) : undefined;
                   // An array too long to print would make a concrete violation abstract.
-                  if (!candidate || !short || !long(candidate)) return { outcome, model: candidate };
+                  const right = !candidate || !hostFacts(this.ctx, problem.hosted, candidate).length;
+                  if (!candidate || (right && (!short || !long(candidate)))) return { outcome, model: candidate };
                   candidate.release();
                   return { outcome: 'unknown' };
                 } finally {

@@ -780,7 +780,8 @@ interface Live {
 type Numeric = fp.FloatTerm | IntegerTerm;
 /** A call of a numeric format. `text` is what an uninterpreted function gives for `args`: the number and the digits. */
 interface Formatted {
-  format: (typeof numberFormats)[number];
+  /** The text for constants, or undefined where JavaScript does not say it. It can throw a RangeError. */
+  print: (value: number, digits?: number) => string | undefined;
   args: Numeric[];
   text: Seq;
   assumption: Assumption;
@@ -788,6 +789,11 @@ interface Formatted {
 
 /** An assumption that a formula with a quantifier cannot have. */
 const impure = (q: Query | Assumption) => 'assume' in q && !q.total;
+
+type Whole = { sort: 'number'; z: Arith };
+
+/** `Number(text)`, or undefined where an engine can round a number with more than 20 significant digits in two ways. */
+const numberOf = (text: string) => (text.replace(/\D/g, '').length <= 20 ? Number(text) : undefined);
 
 // Analyze one function at a time. A path formula records exactly when a
 // subexpression is evaluated, including short-circuiting in contracts.
@@ -837,6 +843,9 @@ class Execution {
   private readonly compared: [Numeric, Numeric][] = [];
   /** The formatted numbers with unspecified text. {@link formatFacts} fills in the assumption of each. */
   private readonly formatted: Formatted[] = [];
+  private readonly hosted: Problem['hosted'] = [];
+  /** Short texts in the program, for which the number is known. */
+  private readonly texts = new Set<string>();
   /** Sums with a constant in the body and products that follow them. */
   private readonly shifted = new Set<number>();
   private readonly shiftedProducts = new Map<number, FP>();
@@ -2270,13 +2279,49 @@ class Execution {
     return { sort: 'string', z: this.special(x, ctx.If(x.isZero().or(any.length().le(0)), zero, any) as Seq) };
   }
 
+  /** The text of a float64 in a radix. JavaScript leaves the digits of a fraction to the engine. */
+  private radixText(x: fp.FloatTerm, radix: Whole, upper?: Whole): StringTerm {
+    const { ctx } = this;
+    const { z } = x;
+    const base = Number(ctx.isIntVal(radix.z) && radix.z.value());
+    const print = (text: string) => (upper ? text.toUpperCase() : text);
+    const literal = (text: string) => ctx.String.val(print(text));
+    const any = ctx.Function.declare(print('#digits' + base), z.sort, ctx.String.sort()).call(z.abs()) as Seq;
+    const digits = ctx.If(any.length().gt(0).and(literal('-').prefixOf(any).not()), any, literal('0'));
+    const magnitude = ctx.If(z.isInf(), literal('Infinity'), digits) as Seq;
+    const signed = ctx.If(z.lt(0), literal('-').concat(magnitude), magnitude);
+    let text = ctx.If(z.isNaN(), literal('NaN'), ctx.If(z.isZero(), literal('0'), signed)) as Seq;
+    // The exact digits make a query slow, so they are only for a value that the program tests or that is known.
+    if (this.checked(z) || Number.isSafeInteger(fp.constant(z))) {
+      const lemma = (fact: Bool) => {
+        if (!this.quantifierDepth) this.queries.push({ assume: fact });
+      };
+      const integer = { sort: 'number' as const, z: this.projected(x) };
+      const args = upper ? [integer, radix, upper] : [integer, radix];
+      const exact = stringOperation(ctx, 'radixText', args, () => {}, lemma, lemma) as StringTerm;
+      text = ctx.If(this.isSafe(x), exact.z, text) as Seq;
+    } else if (!this.quantifierDepth) {
+      this.relaxed.push([any, ctx.String.const('#digits' + any.id())]);
+      const assumption = { assume: ctx.Bool.val(true) };
+      this.queries.push(assumption);
+      const whole = (value: number) => (Number.isSafeInteger(value) ? print(value.toString(base)) : undefined);
+      this.formatted.push({ print: whole, args: [x], text, assumption });
+    }
+    this.fresh++;
+    if (!this.quantifierDepth) {
+      this.queries.push({ assume: text.eq(ctx.String.val('')).not() });
+      this.hosted.push({ input: z, result: text, value: (input) => print(Number(input).toString(base)) });
+    }
+    return { sort: 'string', z: text };
+  }
+
   /** `Number(x)` or `String(x)` where the kind of the value does not say the result. */
   private coerce(e: Extract<Expr, { kind: 'coerce' }>, env: Env, path: Bool): Term {
     const operand = this.anyExpr(e.operand, env, path);
     const text = e.text && operand.sort === 'string' ? constantText(operand.z) : undefined;
-    // An engine can round a number with more than 20 significant digits in two ways.
-    if (text !== undefined && text.replace(/\D/g, '').length <= 20)
-      return { ...fp.floating(this.ctx.Float.val(Number(text), this.ctx.Float.sort64())), parsed: true };
+    const known = text === undefined ? undefined : numberOf(text);
+    if (known !== undefined)
+      return { ...fp.floating(this.ctx.Float.val(known, this.ctx.Float.sort64())), parsed: true };
     const value = this.untyped(operand, e.loc);
     const refuse = (message: string, ...names: string[]) =>
       this.queries.push({ loc: e.loc, message, formula: path.and(hasTag(value, ...names)) });
@@ -2292,7 +2337,23 @@ class Execution {
     else if (!this.runs(e.operand)) refuse(code, 'object', 'function');
     const result = this.symbol(e.to, 'converted' + this.fresh++);
     if (result.sort === 'string') this.queries.push({ assume: lengthBound(result) });
-    return result.sort === 'float64' && e.text ? { ...result, parsed: true } : result;
+    if (result.sort !== 'float64' || operand.sort !== 'string' || !e.text) return result;
+    const { ctx } = this;
+    const { z } = operand;
+    for (const known of this.texts) {
+      const same = result.z.eq(ctx.Float.val(numberOf(known)!, ctx.Float.sort64())) as Bool;
+      this.queries.push({ assume: z.eq(stringLiteral(ctx, known)).implies(same) });
+    }
+    // Text without anything but white space is 0.
+    const blank = ctx.InRe(z, regexTerm(ctx, parseRegex('/^\\s*$/')));
+    const number = ctx.If(blank, ctx.Float.zero(ctx.Float.sort64()), result.z) as FP;
+    this.hosted.push({
+      input: z,
+      result: number,
+      value: (input) => numberOf(String(input)),
+      inverse: (x) => (Object.is(x, -0) ? '-0' : String(x)),
+    });
+    return { ...fp.floating(number), parsed: true };
   }
 
   private unexecuted<R>(run: () => R): R {
@@ -3809,6 +3870,7 @@ class Execution {
               // Most proofs need only the bounds of the power, and not the bits of its exponent.
               this.relaxed.push([power.z, this.ctx.Float.const('#power' + power.z.id(), this.ctx.Float.sort64())]);
               this.relaxFacts.push(...fp.powerBounds(b.z, power.z));
+              this.hosted.push({ input: b.z, result: power.z, value: (x) => 2 ** Number(x) });
             }
             return power;
           }
@@ -4502,7 +4564,12 @@ class Execution {
           if (!this.quantifierDepth) {
             const assumption = { assume: ctx.Bool.val(true) };
             this.queries.push(assumption);
-            this.formatted.push({ format, args: digits ? [x, digits] : [x], text: z, assumption });
+            this.formatted.push({
+              print: (value, places) => value[format](places),
+              args: digits ? [x, digits] : [x],
+              text: z,
+              assumption,
+            });
           }
           const text = ctx.If(z.length().gt(0), z, ctx.String.val('0'));
           return { sort: 'string', z: format === 'toFixed' || x.sort !== 'float64' ? text : this.special(x.z, text) };
@@ -4534,8 +4601,15 @@ class Execution {
             return { sort: 'string', z };
           }
         }
+        if (e.method === 'radixText') {
+          const [x, radix, upper] = operands;
+          if (x!.sort === 'float64') {
+            if (!x.integer) return this.radixText(x, radix as Whole, upper as Whole | undefined);
+            operands[0] = x.integer;
+          }
+        }
         // Remaining methods take only strings and integers.
-        const args = operands as (StringTerm | { sort: 'number'; z: Arith })[];
+        const args = operands as (StringTerm | Whole)[];
         if (e.method === 'test') {
           const test = this.ctx.InRe(args[0]!.z as Seq, regexTerm(this.ctx, parseRegex(e.regex!)));
           this.testCased(args[0]!.z as Seq, test, e.regex!);
@@ -6136,17 +6210,18 @@ class Execution {
       return value === 0 ? z.isZero() : z.eq(ctx.Float.val(value, ctx.Float.sort64()));
     };
     const unknown = new Set<Query | Assumption>();
-    for (const { format, args, text, assumption } of this.formatted) {
+    for (const { print, args, text, assumption } of this.formatted) {
       const [x, digits] = args as [Numeric, Numeric?];
       const facts: Bool[] = [];
       for (const value of this.constantsOf(x))
         for (const precision of digits ? this.constantsOf(digits) : [undefined]) {
-          let known: string;
+          let known: string | undefined;
           try {
-            known = value[format](precision);
+            known = print(value, precision);
           } catch {
             continue; // A RangeError. The query for the digits fails too.
           }
+          if (known === undefined) continue;
           const guard = digits ? equals(x, value).and(equals(digits, precision!)) : equals(x, value);
           facts.push(guard.implies(text.eq(stringLiteral(ctx, known))));
         }
@@ -6164,6 +6239,8 @@ class Execution {
     this.checking = fn;
     let remainder = false;
     dependencies(fn, (e) => {
+      if (e.kind === 'literal' && typeof e.value === 'string' && this.texts.size < 16 && e.value.length <= 40)
+        if (numberOf(e.value) !== undefined) this.texts.add(e.value);
       if (e.kind === 'date') this.usesDates = true;
       if (
         e.kind === 'literal' &&
@@ -6383,6 +6460,7 @@ class Execution {
       ...(sets.length && { sets: this.ctx.And(...sets) }),
       hasGuardedIntegers: this.checkedIntegers.size > 0 || this.integerTests.size > 0,
       guardedCalls: this.guardedCalls,
+      hosted: this.hosted,
       hasFreshSymbols: this.fresh > 0 || this.cells.size > 0,
     };
   }
@@ -6579,7 +6657,10 @@ const narrowing = new WeakMap<Fn, boolean>();
 function narrowsNumbers(fn: Fn) {
   const known = narrowing.get(fn);
   if (known !== undefined) return known;
-  const narrows = (e: Expr): boolean => (e.kind === 'convert' && e.target === 'number') || children(e).some(narrows);
+  const narrows = (e: Expr): boolean =>
+    (e.kind === 'convert' && e.target === 'number') ||
+    (e.kind === 'string' && e.method === 'radixText') ||
+    children(e).some(narrows);
   const found = [...statements(fn.body)].some((s) => expressions(s).some(narrows));
   narrowing.set(fn, found);
   return found;
