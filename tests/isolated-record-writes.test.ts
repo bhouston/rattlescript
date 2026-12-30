@@ -1,0 +1,112 @@
+import { expect, test } from 'vitest';
+import { checker } from './adversarial-helpers.js';
+
+const check = checker('verifyscript-isolated-record-writes-');
+const run = async (source: string) => {
+  const { verified, diagnostics } = await check(source);
+  return { verified, messages: diagnostics.map((d) => d.message) };
+};
+const failed = 'Postcondition failed';
+
+test('an isolated function changes a parameter with an inline object type (#1630)', async () => {
+  const reset = (body: string) => `/**
+   * @param {{x: number}} p
+   * @returns {void}
+   * @ensures p.x === 0
+   */
+  export function reset(p) { ${body} }`;
+  expect(await run(reset('p.x = 0;'))).toEqual({ verified: ['reset'], messages: [] });
+  expect(await run(reset('p.x = 1;'))).toEqual({ verified: [], messages: [failed] });
+});
+
+test('two parameters can be one object, also in a field (#1630)', async () => {
+  const source = (requires: string) => `/**
+   * @param {{x: number}} a
+   * @param {{x: number, name: string}} b
+   * ${requires}
+   * @ensures Object.is(b.x, old(b.x)) && b.name === 'b'
+   */
+  export function plain(a, b) { b.name = 'b'; a.x = 1; }
+  /**
+   * @param {{at: {x: number}}} a
+   * @param {{at: {x: number}}} b
+   * ${requires.replaceAll(/\b([ab])\b/g, '$1.at')}
+   * @ensures Object.is(b.at.x, old(b.at.x))
+   */
+  export function nested(a, b) { a.at.x = 1; }`;
+  expect(await run(source('@requires !Object.is(a, b)'))).toEqual({ verified: ['plain', 'nested'], messages: [] });
+  expect(await run(source(''))).toEqual({ verified: [], messages: [failed, failed] });
+});
+
+test('a call changes the object of the caller between two reads (#1630)', async () => {
+  const source = (body: string) => `/**
+   * @param {{x: number}} p
+   * @returns {void}
+   * @ensures p.x === 0
+   */
+  export function reset(p) { p.x = 0; }
+  /**
+   * @param {{x: number}} p
+   * @returns {number}
+   * @requires p.x === 2
+   * @ensures result === 2
+   */
+  export function take(p) { ${body} }`;
+  expect(await run(source('const x = p.x; reset(p); return x;'))).toEqual({
+    verified: ['reset', 'take'],
+    messages: [],
+  });
+  expect(await run(source('reset(p); return p.x;'))).toEqual({ verified: ['reset'], messages: [failed] });
+});
+
+test('a write cannot break the invariant of a class (#1630)', async () => {
+  const box = `/** @invariant this.x >= 0 && this.half >= 0 */
+  export class Box {
+    constructor() { this.x = 0; this.w = 0; this.z = 0; }
+    get half() { return this.w / 2; }
+    /** @returns {number}
+     * @ensures result >= 0 */
+    get() { return this.x; }
+  }`;
+  const write = (key: string, body = `p.${key} = -1;`) => `${box}
+  /**
+   * @param {{${key}: number}} p
+   * @returns {void}
+   * @ensures p.${key} === -1
+   */
+  export function write(p) { ${body} }`;
+  expect(await run(write('z'))).toEqual({ verified: expect.arrayContaining(['Box.get', 'write']), messages: [] });
+  for (const wrong of [write('x'), write('w'), write('x', "const q = p; q['x'] = -1;")])
+    expect(await run(wrong)).toEqual({
+      verified: ['Box.get'],
+      messages: [expect.stringContaining('is changed here, which can break the @invariant of Box')],
+    });
+  const push = `${box}
+  /**
+   * @param {number[]} xs
+   * @returns {void}
+   * @ensures xs.length > 0
+   */
+  export function push(xs) { xs.push(1); }`;
+  expect((await run(push)).verified).toEqual(['Box.get']);
+});
+
+test('a parameter with an inline type beside one with a class (#1630)', async () => {
+  const add = (requires: string) => `export class Point {
+    constructor() { this.x = 0; }
+  }
+  /**
+   * @param {Point} p
+   * @param {{x: number}} v
+   * ${requires}
+   * @ensures Object.is(p.x, old(p.x) + v.x)
+   */
+  export function add(p, v) { p.x += v.x; }`;
+  expect(await run(add('@requires p !== v'))).toEqual({ verified: ['add'], messages: [] });
+  expect(await run(add(''))).toEqual({ verified: [], messages: [failed] });
+  const spoil = add('')
+    .replace('export class', '/** @invariant this.x >= 0 */ export class')
+    .replace('@ensures Object.is(p.x, old(p.x) + v.x)', '@ensures v.x === -1')
+    .replace('p.x += v.x;', 'v.x = -1;');
+  expect((await run(spoil)).verified).toEqual([]);
+});

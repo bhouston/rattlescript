@@ -640,7 +640,7 @@ function lowerWith(
     if (!node) return;
     const inline =
       param &&
-      ts.isMethodDeclaration(method) &&
+      (ts.isMethodDeclaration(method) || ts.isFunctionDeclaration(method)) &&
       !isAsync(method) &&
       ts.isTypeLiteralNode(node) &&
       !defaultOf(method, param) &&
