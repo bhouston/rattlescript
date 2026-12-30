@@ -522,6 +522,8 @@ test.each([
 test.each([
   ['b: [number, number] | [string, string]', 'return b.length;', 'needs another length in each member'],
   ['b: [number] | [number, number]', 'b[0] = 1; return 0;', ''],
+  // The length of an array is not enumerable, so a spread does not copy it.
+  ['b: [number] | [number, number]', 'const o = { min: 0, ...b }; return o.length;', 'Spread an object with declared'],
 ])('refuses f(%s) { %s }', async (param, body, message) => {
   const { verified, diagnostics } = await verify([
     save(`/** @ensures true */\nexport function f(${param}): number { ${body} }`),

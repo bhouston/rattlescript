@@ -371,7 +371,7 @@ const rowUses =
 export const rowSort = (sort: RecordPath['sort']) => (typeof sort === 'string' ? undefined : sort[0]?.row);
 
 /** The way to an element of a row. See `readField`. */
-const cellOf = ({ name, sort, ...row }: RecordPath, of: Sort, cell: Expr): RecordPath => ({
+const cellOf = ({ name, ...row }: RecordPath, of: Sort, cell: Expr): RecordPath => ({
   ...row,
   name: name + '.#cell',
   sort: of,
@@ -1135,7 +1135,7 @@ export function mergedLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
     const path = ts.isIdentifier(source) ? recordPath(lowering, source, scope, executable) : undefined;
     if (!path || typeof path.sort === 'string' || path.array || path.index || path.optional || path.when)
       return fail(p, 'Spread an object parameter or a const with an object by its name, as in { min: 0, ...options }');
-    if (path.sort[0]?.name === '0' || lowering.isMap(path))
+    if ([isPair, isPairs].some((is) => is(path.sort)) || lowering.isMap(path))
       return fail(p, 'Spread an object with declared fields. This one has any number of keys');
     lowering.fn.spread = loc;
     const undefinedValue: Typed = { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } };
@@ -1148,8 +1148,8 @@ export function mergedLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
       // Used only where the object is there.
       const own = keep({ sort, expr: read(fieldOf(path, field).name, undefined, loc) });
       const prior = fields.get(field.name);
-      const missable = field.optional || field.indexed;
-      const absent = object || missable;
+      const missable = field.optional ?? field.indexed;
+      const absent = object ?? missable;
       if (!absent) {
         next.set(field.name, own);
         continue;
