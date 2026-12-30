@@ -113,10 +113,15 @@ describe('a class with a static field that has a value', () => {
   });
 
   test('that a method reads', async () => {
-    const code = cell('static readonly max: number = 60;', 'result === 60', 'return T.max;');
-    expect(await check(code)).toEqual({
+    const code = (field: string, value: number) =>
+      cell(`${field}: number = 60;`, `result === ${value}`, 'return T.max;');
+    expect(await check(code('static readonly max', 60))).toEqual({ verified: ['T.get'], messages: [] });
+    expect((await check(code('static readonly max', 61))).verified).toEqual([]);
+    expect(await check(code('static max', 60))).toEqual({
       verified: [],
-      messages: ['T.max is a static member of a class, whose value is unknown here'],
+      messages: [
+        'The value of T.max is unknown here, because code in another file can change it. Declare it as `static readonly`',
+      ],
     });
   });
 
