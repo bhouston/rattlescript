@@ -101,6 +101,8 @@ body:     if (x < low) return low
 
 For indexed writes and appends to a scalar array parameter, `indexedStore` routes the function and callers through the object heap. A returned array reference retains its identity. `writeArray` checks the length limit for an append and checks that an index computed from the length before evaluating the right side still equals the length.
 
+A conditional `for` update lowers to an `if` in the loop tail, including on `continue` paths. For opposite strict comparisons of the same integer locals, `directional` proposes a distance to the limit, bounds on the index and a relation to a counter. The engine checks termination and drops any guess it cannot prove.
+
 For a local `const out = Array(n)` followed by a filling `for` loop, `mutableLocal` checks the capacity and starts with an empty initialized prefix. Until the end of the loop only indexed uses are allowed. Indexed stores can extend that prefix by one, and reads must stay within it. `forLoop` checks that its final length equals the saved capacity.
 
 For destructuring assignment into scalar locals declared without an initializer, `literalStores` matches the pattern against a literal for both type inference and lowering. `assign` saves every value in an IR constant before checking each target and preserves possible interruptions at array iterator steps.
