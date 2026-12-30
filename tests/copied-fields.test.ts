@@ -398,6 +398,11 @@ export class P {
       [`${given}, w?: number`, form(['(flat[i] as Q).x', 'w!'])],
       [given, form(['(flat[i] as Q).x', 'pick(flat)[0] as number'])],
       [given, form(['p.push(', "(flat[i] as any).x = 'a'; p.push("])],
+      [given, form(['(flat[i] as Q).x', '(flat[i + 1] as Q)?.x'])],
+      // An array inside another one stays, because only the first one is unpacked.
+      ['...v: (Q | number[])[] | number[]', form(undefined, unpacked)],
+      ['v: Q[][][] | Q[] | number[]', form(undefined, unpacked)],
+      ['v: [number, string][] | number[]', form(['(flat[i] as Q).x', '1'], unpacked)],
       // The array inside another one is not unpacked.
       ['v: (Q[] | number[])[] | Q[] | number[]', form()],
       // Another test.
