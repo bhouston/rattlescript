@@ -645,7 +645,35 @@ function jsonValue(lowering: Lowering, given: ts.Expression, scope: Scope, mode:
   })).expr;
 }
 
-export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+// The constructor that a primitive value gets from the prototype of its type. A number has one sort in each mode.
+const constructors: Partial<Record<Sort, string>> = {
+  string: 'String',
+  number: 'Number',
+  float64: 'Number',
+  float32: 'Number',
+  bigint: 'BigInt',
+  boolean: 'Boolean',
+};
+
+/** `x.constructor.name` for a name with a primitive value. An object can have another constructor than its type says. */
+function constructorName(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'name' || node.questionDotToken) return;
+  const read = node.expression;
+  if (!ts.isPropertyAccessExpression(read) || read.name.text !== 'constructor' || read.questionDotToken) return;
+  if (!ts.isIdentifier(read.expression)) return;
+  const value = constructors[lowering.expression(read.expression, scope, mode).sort];
+  if (value === undefined) return fail(node, 'Only a string, number, bigint or boolean has a known constructor');
+  return { sort: 'string', expr: { kind: 'literal', loc: location(node), value } };
+}
+
+/** An expression with a text. `list` gives the text of an array, and undefined for anything else. */
+export function text(
+  lowering: Lowering,
+  node: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+  list: (node: ts.Expression) => Expr | undefined,
+): Typed | undefined {
   const { checker } = lowering;
   const loc = location(node);
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
@@ -653,7 +681,8 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   if (ts.isTemplateExpression(node)) {
     let expr: Expr = { kind: 'literal', loc, value: node.head.text };
     for (const span of node.templateSpans) {
-      const part = toText(lowering.expression(span.expression, scope, mode), span.expression, fail);
+      const part =
+        list(span.expression) ?? toText(lowering.expression(span.expression, scope, mode), span.expression, fail);
       expr = { kind: 'binary', op: '+', loc, left: expr, right: part };
       expr = { kind: 'binary', op: '+', loc, left: expr, right: { kind: 'literal', loc, value: span.literal.text } };
     }
@@ -682,6 +711,8 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
       const input = lowering.expected(arg!, scope, mode, 'string');
       return { sort: 'string', expr: { kind: 'string', loc, method: node.expression.text, args: [input] } };
     }
+    const listed = list(arg!);
+    if (listed) return { sort: 'string', expr: listed };
     const value = lowering.expression(arg!, scope, mode);
     if (value.sort === 'float64' || value.sort === 'float32')
       return { sort: 'string', expr: { kind: 'string', loc, method: 'String', args: [value.expr] } };
@@ -691,6 +722,8 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     const json = (node.expression as ts.PropertyAccessExpression).expression;
     if (builtIn(checker.getSymbolAtLocation(json)?.valueDeclaration)) return jsonText(lowering, node, scope, mode);
   }
+  const wrapper = constructorName(lowering, node, scope, mode);
+  if (wrapper) return wrapper;
   const access =
     ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)
       ? node

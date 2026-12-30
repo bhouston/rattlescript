@@ -82,7 +82,7 @@ export function conversion(lowering: Lowering, node: ts.Expression, scope: Scope
   if (sort === 'unknown') fail(node, untested(`${method}(x)`));
   // A value of the type stays as it is, also NaN and -0.
   if (method === 'Number' ? numeric(sort) : !test && sort === 'bigint') return value;
-  if (method === 'Number' ? sort !== 'bigint' : !numeric(sort)) {
+  if (method === 'Number' ? sort !== 'bigint' : !numeric(sort) && (method !== 'BigInt' || sort !== 'string')) {
     const { base } = sortParts(sort);
     const way = isNullable(sort)
       ? 'Compare the value with null or undefined first'

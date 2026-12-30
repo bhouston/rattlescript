@@ -804,7 +804,17 @@ export function* simpleValues(ctx: Context, formulas: Bool[]): Generator<[Z3Expr
     if (texts.length) yield row([]);
     return;
   }
-  const values = inputs.length ? numbers : integers;
+  // The steps can run out before the turn of -0, so it comes early where the formulas tell it from 0: in a comparison
+  // with -0, and in 1 / x.
+  const signs = all.some(
+    (t) =>
+      isDouble(t) &&
+      (Object.is(fp.constant(t), -0) ||
+        (kindOf(t) === Op.Z3_OP_FPA_DIV &&
+          fp.constant(t.arg(1) as FP) !== undefined &&
+          fp.constant(t.arg(2) as FP) === undefined)),
+  );
+  const values = !inputs.length ? integers : signs ? [...numbers.slice(0, 2), -0, ...numbers.slice(2)] : numbers;
   for (const x of values) {
     const sample = row(chosen.map(() => x));
     yield sample;

@@ -52,6 +52,8 @@ export interface Parsed {
   imported?: ReadonlySet<string>;
   /** Functions that the contracts of files read outside the program call by name. */
   dependencyCalls?: string[];
+  /** Whether the source writes to a method that the text of an array calls, in code that the rewritten text leaves out. */
+  replacesText?: boolean;
   /** Methods lowered from the source itself, which the rewritten text leaves out. */
   methods?: LoweredMethod[];
   /** Declarations that could not be checked, and those that call them. They reject nothing else. */
