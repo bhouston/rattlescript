@@ -119,6 +119,7 @@ import { parsed } from './schema-parses.js';
 import { isParse, schemaElement, unnamedParse } from './schemas.js';
 import { platformFile } from './library.js';
 import { isVoidZero } from './scopes.js';
+import { commentReturnType, commentType } from './syntax.js';
 
 type RecordResult = NonNullable<Fn['recordResult']>;
 
@@ -224,7 +225,7 @@ export function objectResult(
   policy: Policy,
   claimed = givesArrays(node, checker),
 ): ObjectResult | undefined {
-  const type = node.type ?? ts.getJSDocReturnType(node);
+  const type = node.type ?? commentReturnType(node);
   if (!type) return;
   const whole = checker.getTypeFromTypeNode(type);
   const nil = nilOf(whole);
@@ -327,7 +328,7 @@ function objectValues(
  */
 export function objectLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
   const { checker, policy } = lowering;
-  const type = d.type ?? ts.getJSDocType(d);
+  const type = d.type ?? commentType(d);
   const makes = (given: ts.Expression): boolean => {
     const node = strip(given);
     const choice = choiceOf(node);
@@ -734,7 +735,7 @@ export function missingLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
   if (!lowering.nullable || !ts.isIdentifier(d.name)) return;
   // `recordLocal` proves that a parse result has data.
   if (d.initializer && lowering.fieldPath(d.initializer)?.when) return;
-  const note = d.type ?? ts.getJSDocType(d);
+  const note = d.type ?? commentType(d);
   const type = note ? checker.getTypeFromTypeNode(note) : checker.getTypeAtLocation(d.initializer!);
   // A declaration without an initializer still starts as undefined, even with a definite assignment assertion.
   const nil = d.initializer ? nilOf(type) : { ...nilOf(type), undefined: true };
@@ -1302,7 +1303,7 @@ const moving = new WeakMap<ts.Symbol, { path: RecordPath; declared: Declared }>(
 export function undefinedLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
   const fixed = (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
   if (fixed || !ts.isIdentifier(d.name) || (d.initializer && !isUndefined(lowering, d.initializer, scope))) return;
-  const type = d.type ?? ts.getJSDocType(d);
+  const type = d.type ?? commentType(d);
   if (!type) return;
   const actual = lowering.checker.getTypeFromTypeNode(type);
   if (lowering.checker.isArrayType(lowering.checker.getNonNullableType(actual))) {

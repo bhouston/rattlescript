@@ -9,6 +9,7 @@ import { statesContract } from './frontend.js';
 import { marker } from './lowering.js';
 import { location } from './unsupported.js';
 import type { Diagnostic } from '@verifyscript/ir';
+import { commentType } from './syntax.js';
 
 const anyNumber = 'if it can be any number';
 
@@ -22,7 +23,7 @@ const wholeLiteral = (e: ts.Expression | undefined): boolean =>
     ? wholeLiteral(e.operand)
     : ts.isNumericLiteral(e) && Number.isInteger(Number(e.text)));
 
-const typeOf = (node: ts.Node & { type?: ts.TypeNode }) => node.type ?? ts.getJSDocType(node);
+const typeOf = (node: ts.Node & { type?: ts.TypeNode }) => node.type ?? commentType(node);
 
 /** The field that a statement such as `this.x = 0` in a constructor declares. */
 const fieldStore = (node: ts.Node) =>
@@ -204,7 +205,7 @@ export function numberWarnings(
         const field = fieldStore(statement);
         if (!field || declared(field.name.text)) continue;
         // Without a contract, only the fields of the constructor count.
-        const type = ts.getJSDocType(statement);
+        const type = commentType(statement);
         if (type) visit(type, type);
         else if (wholeLiteral(field.value)) warn(field.name, field.name);
       }

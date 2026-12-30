@@ -6,6 +6,7 @@ import { withNumericTypes } from './jsdoc-numeric.js';
 import { classInvariants } from './methods.js';
 import { isPattern, memberKey, reflected, storing, unwrap } from './module-writes.js';
 import { baseOf, classesIn, derives, mayDerive, replaced, unseenBase, type MemberUse } from './patches.js';
+import { commentType } from './syntax.js';
 
 /**
  * A program of the files as they are written, with their imports. An isolated run checks a projection of them
@@ -45,7 +46,7 @@ export function typeAt(node: ts.Node, checker: ts.TypeChecker) {
 /** Whether a cast gives the expression its type. */
 function cast(node: ts.Expression) {
   let outer: ts.Node = node;
-  while (ts.isParenthesizedExpression(outer.parent) && !ts.getJSDocType(outer.parent)) outer = outer.parent;
+  while (ts.isParenthesizedExpression(outer.parent) && !commentType(outer.parent)) outer = outer.parent;
   const { parent } = outer;
   return ts.isParenthesizedExpression(parent) || ts.isAssertionExpression(parent) || ts.isSatisfiesExpression(parent);
 }
@@ -53,7 +54,7 @@ function cast(node: ts.Expression) {
 /** Whether an expression is a part of one that has a cast, as in `[shape] as Square[]`. */
 const inCast = (node: ts.Expression) =>
   !!ts.findAncestor(node.parent, (n) => {
-    if (ts.isAssertionExpression(n) || (ts.isParenthesizedExpression(n) && ts.getJSDocType(n))) return true;
+    if (ts.isAssertionExpression(n) || (ts.isParenthesizedExpression(n) && commentType(n))) return true;
     // `/** @type {any} */ (shape = square)` says nothing about the value of the variable.
     const stops = ts.isStatement(n) || ts.isFunctionLike(n) || ts.isCallExpression(n) || ts.isNewExpression(n);
     return stops || (ts.isBinaryExpression(n) && storing.has(n.operatorToken.getText())) ? 'quit' : false;

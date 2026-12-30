@@ -31,6 +31,7 @@ import {
 import { numeric, type Typed } from './scalar.js';
 import { checked } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';
+import { commentType } from './syntax.js';
 
 // `const m = new Map<K, V>()` or `new Set<K>()`: an empty local that only this function can see.
 export function newCollection(
@@ -45,7 +46,7 @@ export function newCollection(
   const constructor = init.expression.text;
   const global = builtIn(checker.getSymbolAtLocation(init.expression)?.declarations?.[0]);
   if ((constructor !== 'Map' && constructor !== 'Set') || !global) return;
-  const declaredType = annotatedCollection(d.type ?? ts.getJSDocType(d), checker, policy, true);
+  const declaredType = annotatedCollection(d.type ?? commentType(d), checker, policy, true);
   const collection =
     init.typeArguments || !declaredType
       ? collectionSort(init.expression, init.typeArguments, checker, policy, true)!

@@ -10,6 +10,7 @@ import { assignments } from './patches.js';
 import { opaque, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
+import { commentType } from './syntax.js';
 
 const inner = (node: ts.Expression): ts.Expression =>
   ts.isParenthesizedExpression(node) ? inner(node.expression) : node;
@@ -94,7 +95,7 @@ export function unknownLength(lowering: Lowering, node: ts.Expression, scope: Sc
 /** The declaration `const type = typeof x` of a name, and the variable that keeps the value which `x` has there. */
 export function storedTypeof(node: ts.Expression, checker: ts.TypeChecker) {
   const d = ts.isIdentifier(node) ? localDeclaration(node, checker) : undefined;
-  if (!d || !ts.isVariableDeclaration(d) || !d.initializer || d.type || ts.getJSDocType(d)) return;
+  if (!d || !ts.isVariableDeclaration(d) || !d.initializer || d.type || commentType(d)) return;
   const value = inner(d.initializer);
   return ts.isTypeOfExpression(value) ? { operand: value.expression, name: '#typeof:' + d.pos } : undefined;
 }

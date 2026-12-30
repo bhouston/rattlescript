@@ -32,6 +32,7 @@ import { platformGlobal } from './library.js';
 import { fail, literalResult, location } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
 import { isParse, parsesDate, unnamedParse } from './schemas.js';
+import { commentReturnType } from './syntax.js';
 
 // An async function is checked like any other: its contract describes the value that its promise is fulfilled with, and
 // a rejection is a throw. Other code runs while it waits and can change every object that a caller gave it. So an `await`
@@ -105,7 +106,7 @@ const inPackage = (node: ts.Node) => node.getSourceFile().isDeclarationFile;
  */
 export function givesPromise(node: ts.SignatureDeclaration): boolean {
   if (isAsync(node)) return !isGenerator(node);
-  const written = node.type ?? ts.getJSDocReturnType(node);
+  const written = node.type ?? commentReturnType(node);
   return !!written && !!promised(written) && (inPackage(node) || !!trustedBody(node));
 }
 
@@ -348,7 +349,7 @@ function checkResult(node: ts.SignatureDeclaration, checker: ts.TypeChecker, tru
     const written = resultAnnotation(node, checker);
     // `recordFields` reads the fields.
     const record = written && (ts.isUnionTypeNode(written) ? written.types : [written]).some(ts.isTypeLiteralNode);
-    if (record && !node.type && ts.getJSDocReturnType(node)) fail(node, literalResult);
+    if (record && !node.type && commentReturnType(node)) fail(node, literalResult);
     if (!record && !(value && (value.flags & ts.TypeFlags.Void || immutable(value))))
       fail(
         node.type ?? node,

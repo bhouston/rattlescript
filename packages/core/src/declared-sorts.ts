@@ -19,15 +19,15 @@ import { resolveSymbol, type CheckedFunction } from './module-scope.js';
 import { memberKey, returnsOnly } from './module-writes.js';
 import { packFile, platformFile } from './library.js';
 import { parameterType, resultType } from './signature-types.js';
-import { refinement } from './syntax.js';
+import { refinement, commentReturnType, commentType } from './syntax.js';
 import { dateHint, fail, location } from './unsupported.js';
 import { isVoidZero } from './scopes.js';
 
 const written = (node: ts.Node) =>
   (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)
-    ? (node.type ?? ts.getJSDocReturnType(node))
+    ? (node.type ?? commentReturnType(node))
     : ts.isParameter(node) || ts.isVariableDeclaration(node)
-      ? (node.type ?? ts.getJSDocType(node))
+      ? (node.type ?? commentType(node))
       : undefined) ?? node;
 
 /** Which of null and undefined a type admits. A type that says nothing admits both. */
@@ -556,7 +556,7 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
   const visit = (child: ts.Node) => {
     if (ts.isFunctionLike(child)) {
       // TypeScript infers a predicate only from a body that proves it.
-      const result = child.type ?? ts.getJSDocReturnType(child) ?? ts.getJSDocType(child);
+      const result = child.type ?? commentReturnType(child) ?? commentType(child);
       const signature = result && checker.getSignatureFromDeclaration(child);
       const predicate = signature && checker.getTypePredicateOfSignature(signature);
       const parameter = signature?.parameters[predicate?.parameterIndex ?? -1];
@@ -759,7 +759,7 @@ export function numericDefaults(
     return (
       inner ||
       ((ts.isTypeReferenceNode(n) || ts.isImportTypeNode(n)) && !!annotationSort(n, checker)) ||
-      (ts.isVariableDeclaration(n) && !!annotationSort(scalarAnnotation(ts.getJSDocType(n)), checker)) ||
+      (ts.isVariableDeclaration(n) && !!annotationSort(scalarAnnotation(commentType(n)), checker)) ||
       !!ts.forEachChild(n, annotated)
     );
   }
@@ -861,7 +861,7 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
     } else if (ts.isCallExpression(value)) {
       const fn = checker.getResolvedSignature(value)?.declaration;
       if (!fn || builtIn(fn) || !ts.isFunctionLike(fn)) return;
-      const result = fn.type ?? ts.getJSDocReturnType(fn);
+      const result = fn.type ?? commentReturnType(fn);
       if (result) checkNested(result);
       else if ('body' in fn && fn.body) {
         if (!ts.isBlock(fn.body)) return checkValue(fn.body);
@@ -893,7 +893,7 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
     }
     if (ts.isJSDocPropertyLikeTag(node)) return node.typeExpression && checkNested(node.typeExpression);
     const { type, initializer } = node as ts.VariableDeclaration;
-    for (const given of [type, ts.getJSDocType(node), ts.getJSDocReturnType(node)]) if (given) checkNested(given);
+    for (const given of [type, commentType(node), commentReturnType(node)]) if (given) checkNested(given);
     if (ts.isFunctionLike(node)) node.parameters.forEach(checkDeclaration);
     // Without a type, the declaration has that of its value, such as `5 as uint8`.
     else if (!type && initializer) {
@@ -923,7 +923,7 @@ export function hidesNumeric(type: ts.TypeNode, checker: ts.TypeChecker): boolea
     seen.add(node);
     if (numeric(node)) return true;
     if (ts.isIdentifier(node) && declarationsOf(node).some(anywhere)) return true;
-    const comment = ts.getJSDocType(node);
+    const comment = commentType(node);
     return (!!comment && anywhere(comment)) || !!ts.forEachChild(node, anywhere);
   };
   const visited = new Set<ts.Node>();

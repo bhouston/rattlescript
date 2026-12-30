@@ -60,6 +60,7 @@ import { elementFields, isObject, maybeElement, maybeOf, objectShape, presentTyp
 import { common, convert, numeric } from './scalar.js';
 import { elementsShape, taggedShape, wherePresent, withUnions } from './tagged-unions.js';
 import { fail, holesUnsupported, location } from './unsupported.js';
+import { commentType } from './syntax.js';
 
 // An array of objects is one array for each field, and one with a number for each object. See `fieldArrays`. A new array
 // gets its own from what its elements have. No checked function that has one changes an object, so a copy of the fields
@@ -75,7 +76,7 @@ export interface Declared {
 /** What the declared type of a local says about the objects in it, or about the object that it is. */
 export function declaredObjects(lowering: Lowering, d: ts.VariableDeclaration): Declared | undefined {
   const { checker, policy } = lowering;
-  const annotation = d.type ?? ts.getJSDocType(d);
+  const annotation = d.type ?? commentType(d);
   if (!annotation || lowering.methods) return;
   const type = checker.getTypeFromTypeNode(annotation);
   const element = checker.getIndexTypeOfType(type, ts.IndexKind.Number);

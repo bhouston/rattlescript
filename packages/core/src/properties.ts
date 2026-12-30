@@ -3,6 +3,7 @@ import ts from 'typescript';
 import type { Location, ProofReport } from '@verifyscript/ir';
 import { typescriptFile } from './extensions.js';
 import { location } from './unsupported.js';
+import { commentType } from './syntax.js';
 
 /** Result of checking one proposed JavaScript contract. */
 export interface PropertySuggestion {
@@ -101,7 +102,7 @@ function proposals(node: Declaration, owner: string, suggesters: readonly Proper
     name: node.name.text,
     params: node.parameters.map((p) => p.name.getText()),
     numeric: node.parameters.every((p) => {
-      const type = ts.getJSDocType(p);
+      const type = commentType(p);
       if (type?.kind === ts.SyntaxKind.NumberKeyword) return true;
       try {
         return !!jsdocNumericName(type);

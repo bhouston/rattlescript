@@ -1932,3 +1932,54 @@ test.each([
   expect(verified).toEqual([]);
   expect(problems[0]).toContain('Cannot trust make: Other code can have this object too and change its fields');
 });
+
+test('a type in a comment of a TypeScript file has no effect (#1899)', async () => {
+  // TypeScript infers string, number and boolean for each of these.
+  const wrong = `/** @returns {'a' | 'b'}
+ * @ensures true
+ * @trusted */
+const text = (x: string) => x;
+/** @ensures result === 'a' || result === 'b' */
+export function texts(x: string): string { return text(x); }
+/** @returns {1 | 2}
+ * @ensures true
+ * @trusted */
+function number(x: number) { return x; }
+/** @ensures result === 1 || result === 2 */
+export function numbers(x: number): number { return number(x); }
+/** @param {'a' | 'b'} x
+ * @ensures result === 'a' || result === 'b' */
+export function parameter(x = 'a') { return x; }
+/** @ensures result <= 255 */
+export function local(x: number): number {
+  /** @type {uint8} */
+  const y = x;
+  return y;
+}
+export class A {
+  k = 'a';
+  /** @returns {'a' | 'b'}
+   * @ensures true
+   * @trusted */
+  s() { return this.k; }
+  /** @ensures result === 'a' || result === 'b' */
+  get(): string { return this.s(); }
+  /** @param {'a' | 'b'} x
+   * @ensures result === 'a' || result === 'b' */
+  p(x = 'a') { return x; }
+}`;
+  expect((await check(wrong)).verified).toEqual([]);
+  const right = `/**
+ * @param {Array<number>} v1 first vector
+ * @param {Array<number>} v2 second vector
+ * @returns {Array<number>} cross product
+ * @ensures Object.is(result, v1[0] * v2[1] - v2[0] * v1[1])
+ */
+export function crossProduct(v1: [number, number], v2: [number, number]) {
+  return v1[0] * v2[1] - v2[0] * v1[1];
+}`;
+  expect(await check(right)).toEqual({ verified: ['crossProduct'], trusted: [], problems: [] });
+  // Such a type counts in JavaScript, so the body has to give it.
+  const script = "/** @returns {'a'}\n * @ensures result === 'a' */\nexport function f() { return 'b'; }";
+  expect((await check({ 'a.js': script })).verified).toEqual([]);
+});

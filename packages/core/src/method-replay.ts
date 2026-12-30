@@ -3,6 +3,7 @@ import { replayArrays } from '@verifyscript/ir';
 import ts from 'typescript';
 import { isAsync } from './lower-await.js';
 import { literal, type ReplayPlan } from './regression.js';
+import { commentType } from './syntax.js';
 
 // Only print a small, pure expression language. Never splice the original
 // JSDoc into executable code. Snapshot old(field) before calling the method.
@@ -87,7 +88,7 @@ function methodCall(textSource: string, d: Diagnostic, partial: boolean) {
       for (const param of method.parameters) {
         const key = param.name.getText();
         args.push(key);
-        const type = ts.getJSDocType(param)?.getText();
+        const type = commentType(param)?.getText();
         if (type === cls.name.text) roots.push(key);
         else {
           const value = literal(

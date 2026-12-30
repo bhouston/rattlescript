@@ -18,6 +18,7 @@ import {
 import { propertyKey as fieldKey } from './records.js';
 import { common, numeric, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
+import { commentType } from './syntax.js';
 
 // Reads of a lookup table in a module constant. Its contents are known, so a read is a comparison with each entry.
 
@@ -278,7 +279,7 @@ export function defaultsPattern(lowering: Lowering, d: ts.VariableDeclaration, s
     return fail(choice.left, 'Expected the name of an object with fields to the left of ??');
   if ((d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
     fail(d, 'Names for the fields of an object must be const');
-  const note = d.type ?? ts.getJSDocType(d);
+  const note = d.type ?? commentType(d);
   if (note) fail(note, 'Omit the type of this pattern. The objects have the types of the fields');
   const test = hasObject(lowering, choice.left, scope, executable);
   return d.name.elements.map((element): Stmt => {

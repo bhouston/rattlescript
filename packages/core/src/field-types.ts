@@ -4,6 +4,7 @@ import { bindingName, lostSignature, lostStatementType } from './jsdoc-numeric.j
 import { foreignWrites, isPattern, memberKey, reflected, storing, wrapper } from './module-writes.js';
 import { bindingOf, bindingsOf, namesOf } from './scopes.js';
 import { declaredType } from './string-tokens.js';
+import { commentType } from './syntax.js';
 
 export function unwrapped(givenNode: ts.Expression) {
   let node = givenNode;
@@ -143,7 +144,7 @@ export function placeType(node: ts.Node): ts.TypeNode | undefined {
   const { parent } = node;
   // The comment before these is attached to the parent.
   const inner = ts.isExpressionStatement(parent) || (modifies(parent) && parent.left === node);
-  const type = inner ? ts.getJSDocType(node) : declaredType(node);
+  const type = inner ? commentType(node) : declaredType(node);
   if (type) return type;
   if (inner || modifies(parent) || ts.isParenthesizedExpression(parent)) return placeType(parent);
 }

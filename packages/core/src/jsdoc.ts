@@ -27,7 +27,7 @@ import {
   hasContractTag,
 } from './contract-expression.js';
 import ts from 'typescript';
-import { lemmaTag } from './syntax.js';
+import { lemmaTag, commentReturnType } from './syntax.js';
 import { typescriptFile } from './extensions.js';
 import { declaredNames, entryDeclaration, snapshotCall } from './entry-value.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
@@ -319,7 +319,7 @@ function trustedProblems(source: ts.SourceFile, reject: (offset: number, message
       reject(at, 'Write @trusted at the start of a line of the comment');
     if (!tags.some(({ tagName }) => tagName.text === 'requires' || tagName.text === 'ensures'))
       reject(at, 'A function with @trusted needs a contract to trust. Add @requires or @ensures');
-    if (!fn.type && !ts.getJSDocReturnType(node))
+    if (!fn.type && !commentReturnType(node))
       reject(
         at,
         `A function with @trusted needs a declared result type, because its body is not read. ${typescriptFile.test(source.fileName) ? 'Write it after the parameters' : 'Add @returns with a type'}`,
@@ -451,7 +451,7 @@ function insertClauses(file: string, input: string, functions: readonly Contract
       if (kind === 'ensures' && expr) {
         // A parameter can hide the function itself.
         // Outside of a generic function its type parameters are unknown.
-        const written = fn?.type ?? ts.getJSDocReturnType(node);
+        const written = fn?.type ?? commentReturnType(node);
         const generic =
           !method && fn && ts.getEffectiveTypeParameterDeclarations(fn).length > 0 && written?.kind !== predicate;
         // The type of an overloaded function has the results of its overloads, and they are not checked. The type of a
@@ -901,7 +901,7 @@ function annotateText(
   });
   for (const { node, fn } of functions) {
     const tag = ts.getJSDocTags(node).find(({ tagName }) => tagName.text === 'ensures');
-    if (tag && overloaded(node) && !fn!.type && !ts.getJSDocReturnType(node))
+    if (tag && overloaded(node) && !fn!.type && !commentReturnType(node))
       reject(tag.getStart(), 'Declare the result type of the implementation. The overloads do not say what it returns');
   }
   const inserted = insertClauses(file, input, functions, projected);

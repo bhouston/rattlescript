@@ -11,6 +11,14 @@ import { mayDerive } from './patches.js';
 import { viewNamed } from './lower-views.js';
 import { enumValue } from './refused-features.js';
 
+const typeTags = new Set([
+  ts.SyntaxKind.JSDocParameterTag,
+  ts.SyntaxKind.JSDocReturnTag,
+  ts.SyntaxKind.JSDocTypeTag,
+  ts.SyntaxKind.JSDocSatisfiesTag,
+  ts.SyntaxKind.JSDocOverloadTag,
+]);
+
 /** A closed return expression is safe to evaluate at a call that omits an argument.
  * Never use a function's body in place of a trusted contract or skip a precondition. */
 function helperDefault(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
@@ -407,7 +415,15 @@ export function classesAsJavaScript(
     }
     ts.forEachChild(node, typeSyntax);
   }
+  // TypeScript ignores a type in a comment, but in JavaScript it would count, also before the generated tag.
+  // Keep the description separate from any preceding contract clause.
+  function ignoreTypes(node: ts.Node) {
+    for (const tag of ts.getJSDocTags(node))
+      if (typeTags.has(tag.kind)) edits.push({ start: tag.tagName.getStart(), end: tag.tagName.end, text: 'remarks' });
+    ts.forEachChild(node, ignoreTypes);
+  }
   for (const cls of classes) {
+    ignoreTypes(cls);
     modifiers(cls);
     // `implements` has no effect at run time. The base class keeps its name, without type arguments.
     for (const clause of cls.heritageClauses ?? [])
@@ -455,14 +471,6 @@ export function classesAsJavaScript(
       const same = (program.statements[source.statements.indexOf(cls)] as ts.ClassDeclaration).members[
         cls.members.indexOf(member)
       ] as typeof method;
-      // In JavaScript the first @param or inline @type wins over the generated tag.
-      // Keep the description separate from any preceding contract clause.
-      for (const node of [method, ...method.parameters]) {
-        for (const tag of ts.getJSDocTags(node)) {
-          if (node === method ? ts.isJSDocParameterTag(tag) : ts.isJSDocTypeTag(tag))
-            edits.push({ start: tag.tagName.getStart(), end: tag.tagName.end, text: 'remarks' });
-        }
-      }
       for (const [i, param] of method.parameters.entries()) {
         if (ts.isParameterPropertyDeclaration(param, method)) {
           // Instance field initializers run before the constructor assigns these

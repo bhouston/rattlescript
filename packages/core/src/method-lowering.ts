@@ -140,6 +140,7 @@ import { binary, compoundOperator, numeric, truth, type ObjectType, type Typed }
 import { booleanOrLiterals, checkStringField, listedValues, stringDefault } from './string-tokens.js';
 import { fail, location, Unsupported } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
+import { commentReturnType, commentType } from './syntax.js';
 
 type Declared = ObjectType & {
   sort: Sort;
@@ -380,11 +381,11 @@ const isFallback = (node: ts.Node): node is ts.BinaryExpression =>
 /** Whether a caller can leave the argument out, which gives undefined. A tag can say so with `[x]`. */
 const canBeOmitted = (param: ts.ParameterDeclaration) =>
   !param.initializer &&
-  (canBeUndefined(ts.getJSDocType(param)) || ts.getJSDocParameterTags(param).some((tag) => tag.isBracketed));
+  (canBeUndefined(commentType(param)) || ts.getJSDocParameterTags(param).some((tag) => tag.isBracketed));
 
 /** What a parameter can be instead of a value, if it can be only one of null and undefined. */
 function missingKind(param: ts.ParameterDeclaration): 'null' | 'undefined' | undefined {
-  const type = ts.getJSDocType(param);
+  const type = commentType(param);
   const none = !!type && unionMembers(type).includes('null');
   const omitted = canBeOmitted(param);
   return none === omitted ? undefined : none ? 'null' : 'undefined';
@@ -395,14 +396,14 @@ const isNullByDefault = ({ initializer }: ts.ParameterDeclaration) => initialize
 
 /** Whether a parameter without a default is a scalar that can be undefined. */
 function optionalScalar(param: ts.ParameterDeclaration): boolean {
-  const type = ts.getJSDocType(param);
+  const type = commentType(param);
   const value = !!type && canBeOmitted(param) && present(type);
   return !!value && (scalars.has(value.kind) || !!jsdocNumericName(value));
 }
 
 /** A required scalar may have null as a value even when the caller cannot omit it. */
 function nullableScalar(param: ts.ParameterDeclaration): boolean {
-  const type = ts.getJSDocType(param);
+  const type = commentType(param);
   const value = type && unionMembers(type).includes('null') && present(type);
   return !!value && (scalars.has(value.kind) || !!jsdocNumericName(value));
 }
@@ -470,7 +471,7 @@ function ownFields(method: ts.Node): ts.PropertyAccessExpression[] {
 
 /** The numeric type such as uint8 in the declaration of a field. */
 function rangeOf(field: ts.Symbol | undefined, checker: ts.TypeChecker): string | undefined {
-  const node = field?.declarations?.map((d) => (d as ts.PropertySignature).type ?? ts.getJSDocType(d)).find(Boolean);
+  const node = field?.declarations?.map((d) => (d as ts.PropertySignature).type ?? commentType(d)).find(Boolean);
   const type = scalarAnnotation(node);
   return numericAnnotationName(type, checker) ?? jsdocNumericName(type);
 }
@@ -751,7 +752,7 @@ function lowerWith(
 
   /** What the type of a parameter says, or that of the result. A readonly array is a sequence, which is no object. */
   function annotated(method: Callable, param?: ts.ParameterDeclaration) {
-    const node = param ? ts.getJSDocType(param) : returnType(method);
+    const node = param ? commentType(param) : returnType(method);
     if (!node) return;
     const atOnce = () => {
       const { declaration, checker } = withContract(sources, method);
@@ -785,7 +786,7 @@ function lowerWith(
       return { declared: { ...object, nil, nullable: nil === 'null' }, supported: true, problem: undefined };
     const { declaration, checker } = withContract(sources, method);
     const copy = param ? declaration.parameters[method.parameters.indexOf(param)]! : declaration;
-    const array = arrayType(param ? ts.getJSDocType(copy) : returnType(copy), checker);
+    const array = arrayType(param ? commentType(copy) : returnType(copy), checker);
     if (!array) {
       const declared = declaredType(node);
       const problem = some(node, ts.isImportTypeNode)
@@ -843,7 +844,7 @@ function lowerWith(
       stableKeys.add(name);
       if (typeof sort === 'string') continue;
       const field = members(type, checker)?.list.find(({ node }) => 'name' in node && node.name?.getText() === name);
-      const inner = field && ((field.node as ts.PropertySignature).type ?? ts.getJSDocType(field.node));
+      const inner = field && ((field.node as ts.PropertySignature).type ?? commentType(field.node));
       plainFields(
         (inner && present(inner)) ?? fail(type, `The type of ${name} is unsupported here`),
         sort,
@@ -885,7 +886,7 @@ function lowerWith(
     const field = cls.members.find(
       (member) => ts.isPropertyDeclaration(member) && !isStaticMember(member) && member.name.getText() === key,
     );
-    const shape = field && plainElements(ts.getJSDocType(field), checker, policy, file);
+    const shape = field && plainElements(commentType(field), checker, policy, file);
     if (!shape) return;
     const narrow = leaves(name, shape).find(({ refinement }) => refinement && refinement !== 'float64');
     if (narrow) fail(field, `Nothing checks that other code stores only ${narrow.refinement} in ${narrow.name}`);
@@ -1360,7 +1361,7 @@ function lowerWith(
       // No call can use its contract, because the arguments of such a call are scalars.
       if (isAsync(method) || method.parameters.some((p) => p.initializer ?? p.dotDotDotToken))
         fail(method, 'Expected a synchronous @trusted function without default values or a rest parameter');
-      if (!ts.getJSDocReturnType(method)) fail(method, 'A @trusted function needs a declared result type');
+      if (!commentReturnType(method)) fail(method, 'A @trusted function needs a declared result type');
     } else if (trusted) {
       if (
         !isMethod ||
@@ -1376,8 +1377,7 @@ function lowerWith(
           method,
           'Expected a synchronous @trusted instance method in this file without overrides or optional parameters',
         );
-      if (!method.type && !ts.getJSDocReturnType(method))
-        fail(method, 'A @trusted method needs a declared result type');
+      if (!method.type && !commentReturnType(method)) fail(method, 'A @trusted method needs a declared result type');
       if (!ts.getJSDocTags(method).some((t) => ['requires', 'ensures'].includes(t.tagName.text)))
         fail(method, 'A @trusted method needs a contract');
     }
@@ -1395,7 +1395,7 @@ function lowerWith(
         fail(method, 'An async method that a subclass overrides, or that overrides another one, is unsupported');
       if (waits) waiting ??= method;
     }
-    const fixedView = method.parameters.some((param) => viewType(ts.getJSDocType(param)) === 'Float64Array');
+    const fixedView = method.parameters.some((param) => viewType(commentType(param)) === 'Float64Array');
     const views = viewPaths(declaration.body!, checker, fixedView, caller);
     const layout = views.views.size > 0 || fixedView;
     const permissions = [
@@ -1413,7 +1413,7 @@ function lowerWith(
     for (const [i, param] of method.parameters.entries()) {
       const given = annotated(method, param);
       if (!given || given.supported || given.declared || param.initializer || canBeOmitted(param)) continue;
-      const shape = plainElements(ts.getJSDocType(declaration.parameters[i]!), checker, policy, file, instances);
+      const shape = plainElements(commentType(declaration.parameters[i]!), checker, policy, file, instances);
       if (shape) records.push({ name: param.name.getText(), sort: shape, array: true });
     }
     // So is `this.items` with such objects, if the method uses more of it than the length.
@@ -1535,7 +1535,7 @@ function lowerWith(
     const unsupported = !((result ?? elements ?? fields ?? returnsVoid) || typed?.supported);
     if (!returnsVoid && unsupported) return fail(method, typed?.problem ?? 'Expected a supported @return type');
     const typedLocal = (node: ts.Node) =>
-      ts.isVariableDeclaration(node) && !!ts.getJSDocType(node) && !plain(ts.getJSDocType(node)!);
+      ts.isVariableDeclaration(node) && !!commentType(node) && !plain(commentType(node)!);
     if (some(method.body!, typedLocal)) fail(method, 'Expected plain types of locals');
     const params: Param[] = isMethod
       ? [{ name: 'this', sort: 'object', ...(receiverClass && { class: receiverClass }) }]
@@ -1575,13 +1575,13 @@ function lowerWith(
       const fallback = defaultOf(method, param);
       // A missing collection has its own presence input, just as in a free function.
       // Expanded calls and override checks still pass one value per parameter.
-      const annotation = ts.getJSDocType(declaration.parameters[i]!);
+      const annotation = commentType(declaration.parameters[i]!);
       const missingCollection =
         !fallback &&
         annotation &&
         (canBeOmitted(param) || unionMembers(annotation).includes('null')) &&
         present(annotation);
-      const original = ts.getJSDocType(param);
+      const original = commentType(param);
       const baseType = original && present(original);
       if (missingCollection && baseType && plain(baseType)) {
         const general = { ...policy, method: false, mixed: true };
@@ -1630,7 +1630,7 @@ function lowerWith(
         }
       }
       const optional =
-        !fallback && (optionalScalar(param) || nullableScalar(param) || !!nullableDomain(ts.getJSDocType(param))?.text);
+        !fallback && (optionalScalar(param) || nullableScalar(param) || !!nullableDomain(commentType(param))?.text);
       const nil = declared?.nil;
       const omitted = !fallback && !optional && !nil && canBeOmitted(param);
       if ((!given?.supported && !optional && !numericArgument) || omitted || (declared?.nullable && !nil))
@@ -1654,7 +1654,7 @@ function lowerWith(
         ts.isPropertyAccessExpression(fallback) &&
         !fallback.questionDotToken &&
         fallback.expression.kind === ts.SyntaxKind.ThisKeyword &&
-        ts.getJSDocType(param)?.kind === ts.SyntaxKind.NumberKeyword &&
+        commentType(param)?.kind === ts.SyntaxKind.NumberKeyword &&
         methods.fieldTypeNode(type, fallback.name.text)?.kind === ts.SyntaxKind.NumberKeyword &&
         !methods.accessor(type, fallback.name.text);
       const readsField = numericField || (!!fields && stringDefault(param, fields));
@@ -1691,7 +1691,7 @@ function lowerWith(
     for (const [index, param] of method.parameters.entries()) {
       if (!param.dotDotDotToken) continue;
       const input = params.find((p) => p.name === param.name.getText());
-      const annotation = ts.getJSDocType(declaration.parameters[index]!);
+      const annotation = commentType(declaration.parameters[index]!);
       if (
         (!ts.isMethodDeclaration(method) && !constructs) ||
         waits ||
@@ -3257,7 +3257,7 @@ function lowerWith(
             node,
             'A method must pass every argument of a @trusted function without defaults or optional parameters',
           );
-        const params = target.parameters.map((p) => scalar(ts.getJSDocType(p)));
+        const params = target.parameters.map((p) => scalar(commentType(p)));
         const sort = scalar(returnType(target));
         const args = node.arguments.map((arg, i) => lowering.expected(arg, scope, mode, params[i]!));
         contractHelpers.push({ name, params, sort, loc });
@@ -3351,12 +3351,12 @@ function lowerWith(
           arg &&
           ts.isIdentifier(arg) &&
           !omitted &&
-          /^readonly (?:bigint|boolean|string)\[\]$/.test(ts.getJSDocType(target.parameters[i]!)?.getText() ?? '') &&
+          /^readonly (?:bigint|boolean|string)\[\]$/.test(commentType(target.parameters[i]!)?.getText() ?? '') &&
           declaration.parameters.some(
             (p) =>
               ts.isIdentifier(p.name) &&
               checker.getSymbolAtLocation(arg)?.valueDeclaration === p &&
-              ts.getJSDocType(p)?.getText() === ts.getJSDocType(target.parameters[i]!)?.getText(),
+              commentType(p)?.getText() === commentType(target.parameters[i]!)?.getText(),
           ) &&
           scope.get(lowering.irName(arg)) === kind
         ) {
@@ -3733,7 +3733,7 @@ function lowerWith(
             ts.isParameter(param) &&
             param.dotDotDotToken &&
             declaration.parameters.includes(param) &&
-            ts.getJSDocType(param)?.getText() === 'readonly number[]' &&
+            commentType(param)?.getText() === 'readonly number[]' &&
             first.declared.field?.owner &&
             methods.fieldTypeNode(first.declared.field.owner, first.key)?.getText() === 'readonly number[]'
           ) {
@@ -4005,7 +4005,7 @@ function lowerWith(
                 !declaration.parameters.some(
                   (p) =>
                     checker.getSymbolAtLocation(arg)?.valueDeclaration === p &&
-                    /^readonly (?:bigint|string|boolean)\[\]$/.test(ts.getJSDocType(p)?.getText() ?? ''),
+                    /^readonly (?:bigint|string|boolean)\[\]$/.test(commentType(p)?.getText() ?? ''),
                 )
               )
                 fail(arg, 'Pass a readonly array parameter to the lemma');
@@ -4075,7 +4075,7 @@ function lowerWith(
         local?.initializer &&
         !other &&
         !local.type &&
-        !ts.getJSDocType(local) &&
+        !commentType(local) &&
         ts.isObjectBindingPattern(local.name) &&
         (local.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const &&
         refers(lowering, local.initializer, scope, {})
@@ -4589,7 +4589,7 @@ function lowerWith(
   const texts = lowered.map(({ method }) => {
     let text = method.getFullText();
     // The name of a class in the type of a parameter or result means that class, also if a library has the name.
-    for (const node of [...method.parameters.map((param) => ts.getJSDocType(param)), ts.getJSDocReturnType(method)])
+    for (const node of [...method.parameters.map((param) => commentType(param)), commentReturnType(method)])
       if (node)
         some(node, (at) => {
           const known = ts.isTypeNode(at) && !jsdocNumericName(at) && namedType(at);
@@ -4694,7 +4694,7 @@ function moduleConstants(source: ts.SourceFile, checker: ts.TypeChecker) {
 
 /** Whether a declaration is `let x;`. */
 const isOpen = (node: ts.VariableDeclaration) =>
-  !node.initializer && !!(node.parent.flags & ts.NodeFlags.Let) && !ts.getJSDocType(node);
+  !node.initializer && !!(node.parent.flags & ts.NodeFlags.Let) && !commentType(node);
 
 /** Whether the statements assign to the name. */
 const assigns = (body: ts.Node, name: string) =>

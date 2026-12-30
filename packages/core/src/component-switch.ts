@@ -1,5 +1,6 @@
 import { jsdocNumericName } from './jsdoc-numeric.js';
 import ts from 'typescript';
+import { commentType } from './syntax.js';
 
 function checkField(expr: ts.Expression) {
   if (
@@ -30,7 +31,7 @@ export function componentSwitch(method: ts.MethodDeclaration) {
       !method.parameters.some(
         (p) =>
           p.name.getText() === expr.text &&
-          (ts.getJSDocType(p)?.kind === ts.SyntaxKind.NumberKeyword || !!jsdocNumericName(ts.getJSDocType(p))),
+          (commentType(p)?.kind === ts.SyntaxKind.NumberKeyword || !!jsdocNumericName(commentType(p))),
       )
     )
       throw new Error('Expected a numeric parameter');

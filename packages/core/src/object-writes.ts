@@ -58,7 +58,7 @@ import { trustedBody } from './contract-expression.js';
 import { isScalar } from './local-functions.js';
 import { isEntryCall, scalarSnapshot } from './entry-value.js';
 import { handedOver } from './read-keys.js';
-import { isLemma, proofOnly } from './syntax.js';
+import { isLemma, proofOnly, commentReturnType, commentType } from './syntax.js';
 import { fail, location, Unsupported } from './unsupported.js';
 
 type Callable = (ts.FunctionDeclaration | ts.ArrowFunction) & { body: ts.Block };
@@ -480,7 +480,7 @@ export class ObjectWrites {
         continue;
       }
       if (isObject(type, checker)) {
-        const annotation = param.type ?? ts.getJSDocType(param);
+        const annotation = param.type ?? commentType(param);
         if (schemaPart(annotation, checker, policy))
           fail(
             param,
@@ -551,7 +551,7 @@ export class ObjectWrites {
     const declared = checker.getReturnTypeOfSignature(signature);
     const result = async ? (fulfilled(declared, checker) ?? fail(node, 'Write the result as Promise<T>')) : declared;
     const returnsVoid = (result.flags & ts.TypeFlags.Void) !== 0;
-    const annotation = async ? resultAnnotation(node, checker) : (node.type ?? ts.getJSDocReturnType(node));
+    const annotation = async ? resultAnnotation(node, checker) : (node.type ?? commentReturnType(node));
     let sort: Sort = 'boolean';
     const output = !async && sharedArrays && arraySort(annotation, checker, policy, 'parameter');
     let reference: Reference | undefined;

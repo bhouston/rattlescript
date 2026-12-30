@@ -23,7 +23,7 @@ import type { LibraryImports } from './library-imports.js';
 import { wrapper } from './module-writes.js';
 import { bindingOf, bindingsOf, namesOf } from './scopes.js';
 import { assigned } from './untrusted.js';
-import { isNative, proofOnly } from './syntax.js';
+import { isNative, proofOnly, commentType } from './syntax.js';
 import { contractTag, marker } from './contract-expression.js';
 import { enumUnsupported, fail, namespaceUnsupported } from './unsupported.js';
 import { shownName } from './object-methods.js';
@@ -284,7 +284,7 @@ function isText(given: ts.Expression, checker: ts.TypeChecker, seen = new Set<ts
   // Its other values are strings, if this one is.
   if (seen.has(d)) return true;
   seen.add(d);
-  const type = ts.isParameter(d) ? (d.type ?? ts.getJSDocType(d)) : undefined;
+  const type = ts.isParameter(d) ? (d.type ?? commentType(d)) : undefined;
   if (
     ts.isParameter(d) ? type?.kind !== ts.SyntaxKind.StringKeyword || !hasContract(d.parent, checker) : !d.initializer
   )
@@ -514,7 +514,7 @@ export function moduleValue(
   if (regex) return regex;
   const contents = table && unknownTable(declaration as ts.VariableDeclaration, table, checker, constants);
   if (contents) return `${name} is ${a} constant whose contents are unknown here. ${contents}`;
-  const type = ts.isVariableDeclaration(declaration) && (declaration.type ?? ts.getJSDocType(declaration));
+  const type = ts.isVariableDeclaration(declaration) && (declaration.type ?? commentType(declaration));
   const typed = type && !scalarKeywords.has(type.kind as ts.KeywordTypeSyntaxKind);
   return !kind || kind === ts.NodeFlags.Const
     ? `${name} is ${a} constant whose value is unknown here. ${inexactPower(declaration, checker, constants) ?? initialize}` +
@@ -873,7 +873,7 @@ export function constant(
   for (const d of node.declarationList.declarations) {
     if (inertArrowBinding(d)) continue;
     const math = mathPattern(d);
-    if (math && !lost && !d.type && !ts.getJSDocType(d) && globalObject(math.receiver, checker)) {
+    if (math && !lost && !d.type && !commentType(d) && globalObject(math.receiver, checker)) {
       for (const entry of math.elements) constants.add(entry);
       continue;
     }
@@ -884,7 +884,7 @@ export function constant(
           ts.isPropertyAccessExpression(d.initializer) &&
           d.initializer.getText() === 'Array.isArray' &&
           globalObject(d.initializer.expression, checker)));
-    const type = d.type ?? ts.getJSDocType(d);
+    const type = d.type ?? commentType(d);
     const table = !known && moduleTable(d, checker, constants, files);
     const regex = regexConstant(d, checker, constants);
     if (kind === ts.NodeFlags.Let) {

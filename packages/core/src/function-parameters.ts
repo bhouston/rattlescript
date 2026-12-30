@@ -15,6 +15,7 @@ import { pureParameters } from './module-writes.js';
 import { parameterName, type Lowering, type Mode } from './lowering.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
+import { commentType } from './syntax.js';
 
 /** The declaration of the type of a parameter that is a function, as in `test: (x: number) => boolean`. */
 function functionDeclaration(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
@@ -75,7 +76,7 @@ export function functionType(
     if ((p as { name?: ts.Node }).name) parameterName(p);
     else if (p.dotDotDotToken) fail(p, 'Only simple required parameters are supported');
     plain(p.type, p);
-    const map = mapShape(p.type ?? ts.getJSDocType(p), checker, policy);
+    const map = mapShape(p.type ?? commentType(p), checker, policy);
     if (map) return mapSort(map);
     const sort = parameterSort(p, checker, policy, true);
     if (sort === 'unknown' || sort === 'object' || isCollection(sort) || isNullable(sort) || sort === 'float32')

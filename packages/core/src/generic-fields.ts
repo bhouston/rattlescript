@@ -22,6 +22,7 @@ import { executable, narrowTo, type Lowering, type Mode } from './lowering.js';
 import { closed, constantTable, valueSymbol } from './module-scope.js';
 import { parameterName, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
+import { commentType } from './syntax.js';
 
 const wayOut = (parameter: string) =>
   `Declare it in the constraint as a field of type number, int, bigint, boolean or string, as in ${parameter} extends { readonly id: number }`;
@@ -181,7 +182,7 @@ export function genericPattern(lowering: Lowering, d: ts.VariableDeclaration, sc
   if ((d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
     fail(d, 'Names for the fields of an object must be const');
   // It could give a field another type than the constraint.
-  const note = d.type ?? ts.getJSDocType(d);
+  const note = d.type ?? commentType(d);
   if (note)
     fail(note, 'Omit the type of this pattern. The constraint of the type parameter has the types of the fields');
   const type = lowering.checker.getTypeAtLocation(d.initializer);
