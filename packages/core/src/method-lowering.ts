@@ -73,7 +73,7 @@ import {
   sequenceFact,
   sequencePaths,
 } from './lower-sequences.js';
-import { joined } from './lower-arrays.js';
+import { joined, listTextCalls, readsListText, textReplacedHere } from './lower-arrays.js';
 import { builtInText } from './lower-strings.js';
 import { type PageFields, pageField, refuseStaleReads } from './page-state.js';
 import { isMapSlot, mapEntry, mapRead, mapType, mapUpdate, newMap, type MapUse } from './lower-maps.js';
@@ -4480,6 +4480,7 @@ function lowerWith(
         ? copy.body!.statements.filter((node) => /^\w*(?:requires|ensures)\(/.test(node.getText()))
         : [copy];
     for (const node of read) standardCalls(node, written, own);
+    if (listTextCalls.some((name) => written.has(name)) && readsListText(fn)) fail(copy, textReplacedHere);
   }
   const used = accessed.get(checked)!;
   // An object that is not one of a class can be an array.

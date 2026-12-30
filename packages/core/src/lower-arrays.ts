@@ -16,11 +16,13 @@ import {
 } from './declared-sorts.js';
 import { builtIn } from './extensions.js';
 import { promiseAll, refuseStarted, startedMap } from './lower-await.js';
-import type { ArrayMethod, ArraySort, Expr, Scalar, Sort, Stmt } from '@verifyscript/ir';
+import type { ArrayMethod, ArraySort, Expr, Fn, Scalar, Sort, Stmt } from '@verifyscript/ir';
 import {
   instantiateSort,
   arrayOf,
+  children,
   elementSort,
+  expressions,
   isArray,
   isCollection,
   isGeneric,
@@ -883,14 +885,7 @@ export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   if (ts.isOptionalChain(node) || node.typeArguments || extra || (separator && ts.isSpreadElement(separator)))
     fail(node, 'Expected join(separator) with at most one argument');
   const loc = location(node);
-  const source = receiver(lowering, object, scope, mode);
-  const own = source && scope.get(source.name);
-  const array =
-    source && !source.records && isArray(own)
-      ? { sort: own, expr: { kind: 'array', name: source.name, loc } as const }
-      : source
-        ? fail(node, joinForm)
-        : arrayValue(lowering, object, scope, mode, undefined, true);
+  const array = joinable(lowering, object, node, scope, mode, joinForm);
   if (!array) return withoutName(object, mode);
   if (elementSort(array.sort) !== 'string') fail(node, joinForm);
   const between: Expr = separator
@@ -898,6 +893,49 @@ export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     : { kind: 'literal', value: ',', loc };
   return { sort: 'string', expr: { kind: 'joined', array: array.expr, separator: between, loc } };
 }
+
+/** The text of an array of numbers, strings, booleans or bigints in a template or `String(x)`: its elements with commas between them. */
+export function listText(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Expr | undefined {
+  if (!lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(node))) return;
+  const array = joinable(lowering, node, node, scope, mode, listForm);
+  if (!array) return;
+  if (!['number', 'float64', 'string', 'boolean', 'bigint'].includes(elementSort(array.sort) as string))
+    fail(node, listForm);
+  const loc = location(node);
+  return { kind: 'joined', array: array.expr, separator: { kind: 'literal', value: ',', loc }, implicit: true, loc };
+}
+
+/** The methods that the text of an array calls. The source does not name them. */
+export const listTextCalls = ['join', 'toString'];
+export const textReplacedHere = 'The text of an array may be replaced, because this file writes to join or toString';
+
+/** Whether a function uses the text of an array. */
+export const readsListText = (fn: Fn) => evaluates(fn, (e) => e.kind === 'joined' && !!e.implicit);
+
+/** Whether the contract or the body of a function has such an expression. */
+export function evaluates({ requires, ensures, body }: Fn, test: (e: Expr) => boolean): boolean {
+  const found = (e: Expr): boolean => test(e) || children(e).some(found);
+  const own = [...requires, ...ensures.map(({ expr }) => expr), ...[...statements(body)].flatMap(expressions)];
+  return own.some(found);
+}
+
+function joinable(
+  lowering: Lowering,
+  node: ts.Expression,
+  whole: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+  message: string,
+) {
+  const source = receiver(lowering, node, scope, mode);
+  const own = source && scope.get(source.name);
+  if (source && !source.records && isArray(own))
+    return { sort: own, expr: { kind: 'array', name: source.name, loc: location(whole) } as const };
+  return source ? fail(whole, message) : arrayValue(lowering, node, scope, mode, undefined, true);
+}
+
+const listForm =
+  'The text of an array needs a local or a parameter with elements that are numbers, strings, booleans or bigints. Convert other elements first, as in xs.map((x) => x.name)';
 const joinForm =
   'join needs an array of strings without null and undefined. Convert other elements first, as in const words = xs.map((x) => String(x))';
 

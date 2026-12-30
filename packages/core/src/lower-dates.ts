@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { hasDate, isDate } from './declared-sorts.js';
 import type { Expr, Stmt } from '@verifyscript/ir';
-import { setters } from '@verifyscript/ir';
+import { parts, setters } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { platformGlobal } from './library.js';
 import { convert, executable, isUndefined, type Lowering, type Mode } from './lowering.js';
@@ -20,8 +20,28 @@ function timeValue(lowering: Lowering, node: ts.Expression, scope: Scope, mode: 
   const loc = location(node);
   if (isDateCall(node, checker)) {
     const [value, ...others] = node.arguments ?? [];
-    if (!value || others.length || ts.isSpreadElement(value))
-      return fail(node, 'new Date is supported only with one argument, which is a number, a string or a Date');
+    if (!value || others.length >= parts.length || node.arguments!.some(ts.isSpreadElement))
+      return fail(node, 'new Date needs one argument, which is a number, a string or a Date, or two to seven numbers');
+    if (others.length) {
+      if (mode.quantified || fn.spec)
+        fail(node, 'new Date(year, month) is unsupported here, because each call can have another offset from UTC');
+      const args = node.arguments!.map((arg) => lowering.expected(arg, scope, mode, 'float64'));
+      const zero: Expr = { kind: 'literal', value: 0, floating: true, loc };
+      const start: Expr = {
+        kind: 'date',
+        of: 'new',
+        operand: convert({ sort: 'float64', expr: zero }, 'unknown', node),
+        loc,
+      };
+      return {
+        kind: 'date',
+        of: 'set',
+        name: 'Parts',
+        operand: { kind: 'date', of: 'own', operand: start, loc },
+        args,
+        loc,
+      };
+    }
     const copied = timeValue(lowering, value, scope, mode);
     if (copied) return copied;
     const given = lowering.expression(value, scope, mode);

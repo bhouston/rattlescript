@@ -285,6 +285,7 @@ export type Expr = { loc: Location } & (
   // The time value of a Date, or of `new Date(x)` for a number, a string or a Date. Oblige the operand to be one.
   // The operand can also be the time value of a Date that the function makes itself. `own` is that value, `get` the value
   // of a getter in UTC, and `set` the time value after a setter. Their names have no `set` or `get`, as in `UTCHours`.
+  // The setter `Parts` gives the time value of `new Date(year, month, ...)`, whatever the operand is.
   // `made` is a new object with that time value.
   | { kind: 'date'; of: 'time' | 'new' | 'own' | 'made'; operand: Expr }
   | { kind: 'date'; of: 'get' | 'set'; name: string; operand: Expr; args: Expr[] }
@@ -373,8 +374,9 @@ export type Expr = { loc: Location } & (
   | { kind: 'slice'; name: string; from?: Expr; to?: Expr }
   // The length of a `slice` or a `filter` that has no name.
   | { kind: 'count'; array: Expr }
-  // `array.join(separator)` for an array of strings.
-  | { kind: 'joined'; array: Expr; separator: Expr }
+  // `array.join(separator)` for an array of strings. `implicit` marks the text of an array in a template or `String(x)`,
+  // which calls `toString` and `join` without their names in the source.
+  | { kind: 'joined'; array: Expr; separator: Expr; implicit?: true }
   // The row lengths of consecutive slices with a stride of at least one.
   | { kind: 'chunks'; name: string; stride: Expr }
   // The elements of `name` at the positions in the array `at`, which are all inside.
