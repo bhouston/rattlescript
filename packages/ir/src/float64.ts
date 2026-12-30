@@ -27,6 +27,34 @@ export interface Sum {
   nonnegative: boolean;
 }
 
+export interface Rounded {
+  z: Arith;
+  limit: number;
+}
+
+/** The binary64 sum or difference of two whole numbers as an integer: round to nearest, and to even in a tie. */
+export function roundSum(op: '+' | '-', a?: Rounded, b?: Rounded): Rounded | undefined {
+  if (!a || !b) return;
+  const exact = op === '+' ? a.z.add(b.z) : a.z.sub(b.z);
+  const { ctx } = exact;
+  const limit = a.limit + b.limit;
+  // From 2^53 to 2^54, the binary64 values are the multiples of 2, then of 4 up to 2^55, and so on.
+  const round = (size: number, unit: number): Arith => {
+    const quotient = exact.div(unit);
+    const rest = exact.sub(quotient.mul(unit));
+    const up = rest
+      .mul(2)
+      .gt(unit)
+      .or(rest.mul(2).eq(unit).and(quotient.mod(2).eq(1)));
+    const z = unit === 1 ? exact : ctx.If(up, quotient.add(1), quotient).mul(unit);
+    return size >= limit
+      ? z
+      : (ctx.If(exact.ge(-BigInt(size)).and(exact.le(BigInt(size))), z, round(size * 2, unit * 2)) as Arith);
+  };
+  // ponytail: four sizes are enough for the sum of eight safe integers. A longer one uses the bits of the value.
+  return limit > 2 ** 56 ? undefined : { z: round(2 ** 53, 1), limit };
+}
+
 export interface FloatTerm {
   sort: 'float64';
   z: FP;
@@ -58,6 +86,8 @@ export interface FloatTerm {
   scaled?: { base: IntegerTerm; exponent: number };
   /** The exact sum or difference of safe integers, of which the value is the rounded one. */
   sum?: Sum;
+  /** The value of sums and differences of safe integers, with each step rounded. Its size is at most `limit`. */
+  rounded?: Rounded | undefined;
   /** Exact integer sum or difference when both the operand and result are safe integers, or a power of two. */
   guardedSum?: { guard: Bool; z: Arith };
   /** The value is a known integer on some paths, as a call returns it. See `sameInteger` in the engine. */

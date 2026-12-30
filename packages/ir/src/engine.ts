@@ -1358,6 +1358,8 @@ class Execution {
 
   /** Use integer time values for changes to Dates, differences and comparisons. */
   private wholeTimes = false;
+  /** A loop measure converts a float64 with BigInt, so values that are stated to be whole become integers. */
+  private wholeMeasure = false;
   private comparesDateCalls = false;
   private usesDates = false;
   private readonly hexLiterals = new Set<string>();
@@ -3919,6 +3921,10 @@ class Execution {
             else if (a.integer) result.product = { factor: b, bound: a.integer };
           }
           const [x, y] = [leftPart ?? a.sum, rightPart ?? b.sum];
+          if (result && this.wholeMeasure && (e.op === '+' || e.op === '-')) {
+            const [left, right] = [leftPart, rightPart].map((part) => part && { z: part.z, limit: 2 ** 53 });
+            result.rounded = fp.roundSum(e.op, left ?? a.rounded, right ?? b.rounded);
+          }
           if (result && x && y && (e.op === '+' || e.op === '-')) {
             const nonnegative = e.op === '+' && x.nonnegative && y.nonnegative;
             if (nonnegative || (leftPart && rightPart))
@@ -4141,6 +4147,7 @@ class Execution {
           const whole = value.sort === 'float64' ? value.integer : value;
           if (e.method === 'BigInt' && whole?.sort === 'number') return { sort: 'bigint', z: whole.z };
           if (e.method !== 'BigInt' || value.sort !== 'float64') throw new Unsupported(loc, 'Unexpected conversion');
+          if (value.rounded) return { sort: 'bigint', z: value.rounded.z };
           const n = this.ctx.ToInt(value.z.toReal());
           this.queries.push({
             loc,
@@ -4776,7 +4783,7 @@ class Execution {
       if (!waits && !isHidden(field.name)) this.loopFields.add(field.name);
       env.set(key, arbitrary);
     }
-    path = this.forget(modified, env, path, body);
+    path = this.forget(modified, env, path, body, invariants);
     for (const name of modified) {
       const value = env.get(name);
       // ponytail: mutable local arrays are not printed. The identity of an object has no text.
@@ -4878,7 +4885,7 @@ class Execution {
    * Give each of these names any value of its type, for what the statements of `body` can do to them. Returns the path
    * with what is known about the values.
    */
-  private forget(names: Iterable<string>, env: Env, path: Bool, body: Stmt[]): Bool {
+  private forget(names: Iterable<string>, env: Env, path: Bool, body: Stmt[], invariants: Expr[] = []): Bool {
     const changed = new Set(names);
     // The facts about what an object has go by its identity. Only a value that is an object has one.
     for (const name of [...statements(body)].flatMap((s) => (s.kind === 'wait' ? s.kept : []))) {
@@ -4933,6 +4940,14 @@ class Execution {
         !old.whole.minusZero &&
         old.whole.limit <= maxTime &&
         [...statements(body)].every(isTime);
+      // Every state that the loop reaches satisfies its invariants.
+      if (old.sort === 'float64' && this.wholeMeasure && this.integers.allowed && isWhole(invariants, name, true)) {
+        this.integers.used = true;
+        const integer = this.symbol('number', symbol) as IntegerTerm;
+        path = path.and(safe(integer.z));
+        env.set(name, { ...fp.floating(fp.promote(integer.z, integer.negativeZero)), integer });
+        continue;
+      }
       const fresh = time ? this.someTime() : this.symbol(old.sort, symbol);
       if (fresh.sort === 'number') path = path.and(safe(fresh.z));
       // A step such as `i + 1` never gives -0, so only the value before the loop can be one.
@@ -6069,6 +6084,8 @@ class Execution {
       if (e.kind === 'convert' && e.target === 'float64' && e.operand.kind === 'binary' && e.operand.op === '%')
         remainder = true;
     });
+    const converts = (e: Expr): boolean => (e.kind === 'math' && e.method === 'BigInt') || children(e).some(converts);
+    forEachLoop(fn.body, ({ decreases }) => (this.wholeMeasure ||= converts(decreases)));
     let path = this.ctx.Bool.val(true);
     // What the type alone says about each parameter.
     const domains: Bool[] = [];
@@ -6126,7 +6143,8 @@ class Execution {
       }
       // Keep explicitly guarded integers exact when reasoning about dates or integer remainders.
       const exact = this.wholeTimes || remainder || narrowsNumbers(fn);
-      if (sort === 'float64' && exact && this.integers.allowed && isWhole(fn.requires, name)) {
+      const whole = (exact && isWhole(fn.requires, name)) || (this.wholeMeasure && isWhole(fn.requires, name, true));
+      if (sort === 'float64' && whole && this.integers.allowed) {
         this.integers.used = true;
         const integer = this.symbol('number', symbol) as IntegerTerm;
         narrow(safe(integer.z));
@@ -6242,8 +6260,11 @@ function forEachLoop(body: Stmt[], visit: (loop: Loop) => void) {
   for (const s of statements(body)) if (s.kind === 'while') visit(s);
 }
 
-/** Whether the preconditions say in so many words that a parameter is a safe integer, or -0. */
-function isWhole(requires: Expr[], name: string): boolean {
+/**
+ * Whether some conditions say in so many words that a value is a safe integer, or -0. With `words`, a comparison with
+ * its 32-bit form says so too, as in `(x | 0) === x`.
+ */
+function isWhole(requires: Expr[], name: string, words = false): boolean {
   const split = (e: Expr): Expr[] =>
     e.kind === 'binary' && e.op === '&&' ? [...split(e.left), ...split(e.right)] : [e];
   const facts = requires.flatMap(split);
@@ -6262,7 +6283,20 @@ function isWhole(requires: Expr[], name: string): boolean {
         ((/^<=?$/.test(e.op) && small(e.left) && large(e.right)) ||
           (/^>=?$/.test(e.op) && small(e.right) && large(e.left))),
     );
+  const isWord = (e: Expr): boolean =>
+    e.kind === 'convert'
+      ? isWord(e.operand)
+      : e.kind === 'binary' &&
+        (e.op === '|' || e.op === '>>>') &&
+        isName(e.left) &&
+        e.right.kind === 'literal' &&
+        e.right.value === 0;
+  const isOwnWord = (e: Expr) =>
+    e.kind === 'binary' &&
+    e.op === '===' &&
+    ((isWord(e.left) && isName(e.right)) || (isWord(e.right) && isName(e.left)));
   return (
+    (words && facts.some(isOwnWord)) ||
     facts.some((e) => isTest(e, 'isSafeInteger')) ||
     (facts.some((e) => isTest(e, 'isInteger')) &&
       (ordered(isSize, isSafe) || (ordered(isSafe, isName) && ordered(isName, isSafe))))

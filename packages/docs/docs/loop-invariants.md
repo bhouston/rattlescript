@@ -75,6 +75,7 @@ export function countTo(n) {
 
 - **`@invariant`** must hold before the loop and after every iteration. Use as many as you need.
 - **`@decreases`** gives the measure: an integer that stays at or above zero and shrinks in every iteration. Use at most one.
+- A `float64` local can count in whole numbers too. Say so in an invariant, and convert the measure: `@invariant (level | 0) === level && level <= last` with `@decreases BigInt(last - level)`.
 - Leave either out if the checker can [infer it](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan).
 - Both can use the counter of a `for` loop and the index of `for (const [i, x] of xs.entries())`, but not the element or a local of the body.
 - The comment starts with `/**` and stands on its own line before the loop.
