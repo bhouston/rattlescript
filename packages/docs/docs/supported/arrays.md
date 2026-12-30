@@ -267,7 +267,7 @@ export function separatorOf(options?: { separator?: string; digits?: number }): 
 
 **Limits.**
 
-- Keys and values are literals or other [constant expressions](files.md#imports-and-exports), and there are at most 128 entries. Every read becomes a comparison with each entry, so a large table takes the solver longer.
+- Keys and values are literals or other [constant expressions](files.md#imports-and-exports), and there are at most 256 entries. Every read becomes a comparison with each entry, so a large table takes the solver longer.
 - All keys of a table need one type, and so do all values. Only an object whose fields are read by name, as in `T.small`, can mix them.
 - Rejected in a table: a spread in an array, a `Set` or a `Map`, a spread of anything but an earlier table of the file, any other computed name, a getter, a method, `__proto__`, a table built from another array, as in `new Set(OTHER)`, and `null`, `undefined` or a unary `+` as entries.
 - Code that can change the table or pass it on, such as `T.add(3)`, `T.a = 5`, `const alias = T` or `use(T)`, makes the contents unknown, and the error names that line. So does an `export`.
