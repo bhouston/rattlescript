@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { isLabel } from './constant-tables.js';
 import { unwrap, wrapper } from './module-writes.js';
 import { bindingOf, namesOf } from './scopes.js';
 
@@ -77,7 +78,7 @@ export function testedCast(value: ts.Expression, checker: ts.TypeChecker): boole
 
   const usesOf = (binding: ts.Identifier) =>
     (namesOf(binding.getSourceFile()).get(binding.text) ?? []).filter(
-      (use) => use !== binding && bindingOf(use) === binding,
+      (use) => use !== binding && !isLabel(use) && bindingOf(use) === binding,
     );
   // Nothing else can change the variable or the array in it before the store.
   const last = test.thenStatement.statements.at(-1);
