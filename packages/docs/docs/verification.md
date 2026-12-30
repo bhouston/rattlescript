@@ -85,7 +85,7 @@ A passing formula contract can miss a geometric error. In the [Three.js audit](h
 
 ## How it fits with FormalJS and TLA-ts
 
-[FormalJS](https://formaljs.com) collects models of npm packages and checks them in CI. A TLA-ts model can explore sequences of calls to a published package. VerifyScript can prove a contract on the function body for every permitted input in its model. See [how the checks complement each other](comparisons/formaljs.md) on a function that returns the sign of an integer.
+[FormalJS](https://formaljs.com) collects models of npm packages and checks them in CI. A TLA-ts model can explore sequences of calls to a published package. VerifyScript can prove a contract on the function body for every permitted input in its model. See [how the checks complement each other](exports/formaljs.md) on a function that returns the sign of an integer.
 
 ## How it compares with Rattle
 

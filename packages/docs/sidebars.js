@@ -124,13 +124,18 @@ module.exports = {
     },
     {
       type: 'category',
+      label: 'Proofs and exports',
+      link: { type: 'doc', id: 'exports/index' },
+      items: ['exports/lean', 'exports/tla-ts', 'exports/formaljs'],
+    },
+    {
+      type: 'category',
       label: 'Comparisons',
       link: { type: 'doc', id: 'comparisons/index' },
       items: [
         'comparisons/dafny',
         'comparisons/esverify',
         'comparisons/fast-check',
-        'comparisons/formaljs',
         'comparisons/formver-ts',
         'comparisons/javert',
         'comparisons/lemmascript',

@@ -1,5 +1,5 @@
 ---
-sidebar_label: FormalJS and TLA-ts
+sidebar_label: FormalJS
 ---
 
 # How VerifyScript fits with FormalJS and TLA-ts
@@ -51,7 +51,7 @@ Now `return value;` would violate the contract at `2n`. VerifyScript can find th
 
 ## Use the same contract for both FormalJS checks
 
-With both exporters installed, generate a TLA-ts model that includes the cases `-2n` and `2n` and a Lean proof for arbitrary integers. The model imports the published function and evaluates the three postconditions. Lean checks a definition translated from the extracted source.
+Generate a [TLA-ts model](tla-ts.md) that includes the cases `-2n` and `2n` and a [Lean proof](lean.md) for arbitrary integers. The model imports the published function and evaluates the three postconditions. Lean checks a definition translated from the extracted source.
 
 ```sh
 vsc export-tla sign.js --function sign --module @sundaeswap/bigint-math --domain '{"value":["-2n","-1n","0n","1n","2n"]}' > check-sign.tla.ts

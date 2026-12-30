@@ -140,33 +140,7 @@ When a reduction succeeds, the `Reduced` line shows a JavaScript call you can co
 
 ## Check a package with TLA-ts
 
-`vsc export-tla` writes a [TLA-ts](https://tla-ts.com/) model to standard output. It reads the JSDoc contract of a named or default export from one JavaScript or TypeScript file. The model imports the corresponding export from the installed package. Generating it does not load the package or verify the implementation.
-
-For example, save this contract in `major.d.ts` to check how `semver` extracts the major version from two releases.
-
-```ts
-/**
- * @requires version === "1.2.3" || version === "2.3.4"
- * @ensures result === (version === "1.2.3" ? 1 : 2)
- */
-export default function major(version: string): number;
-```
-
-In a [FormalJS](https://github.com/aidenybai/formaljs) checkout with `semver` pinned to `7.8.6` in `packages/formalized/package.json`, run these commands from its root with `vsc` on your path.
-
-```sh
-pnpm install --frozen-lockfile
-vsc export-tla major.d.ts --function default --module semver/functions/major.js \
-  --domain '{"version":["1.2.3","2.3.4"]}' > packages/formalized/semver/major.tla.ts
-pnpm verify
-```
-
-Change the expected second major from `2` to `3`, regenerate and run `pnpm verify` again. The `contractHolds` invariant should now fail. Reproduce any suspected bug in Node against the same package and patches. Only run models for packages you trust.
-
-- Provide a nonempty JSON array for each parameter. TLA-ts explores the Cartesian product. If any combination violates a precondition, the `inputsMeetPreconditions` invariant fails and the model skips that call. Narrow the domain to valid inputs.
-- Use synchronous functions with boolean, ASCII string, safe integer or bigint parameters. Write bigints as strings ending in `n`, such as `"9007199254740993n"`. Use the export name for `--function`, or `default` for a default export.
-- The model checks `@requires` and `@ensures` expressions with parameters, `result` in postconditions, primitive literals, strict equality and inequality, comparisons, boolean operators, conditionals, addition, subtraction and multiplication. At least one guarantee must mention `result`. Calls, property access and `old` are unsupported.
-- A pass covers the selected inputs under TLA-ts semantics. It gives no guarantee for other inputs. Review the generated model and rerun it after a package or contract change.
+Use [TLA-ts generation](exports/tla-ts.md) to check a published export on a finite set of inputs. The guide includes a complete example for `semver`.
 
 ## Numeric counterexamples
 
@@ -213,15 +187,4 @@ As with any request, the server sees your IP address. The report asks Sentry not
 
 ## Export a Lean proof
 
-Check [discount.js](https://github.com/bhouston/verifyscript/blob/main/examples/discount.js) and print a standalone Lean 4 file. Run Lean separately to check the generated theorem and the example showing that the preconditions can hold.
-
-```sh
-vsc export-lean examples/discount.js > Discount.lean
-lean -DwarningAsError=true Discount.lean
-```
-
-Supply a JavaScript or TypeScript file containing one named `export function` with simple `bigint` parameters, a `bigint` result and at least one postcondition. Use returns, returning `if` branches, conditional expressions, integer addition, subtraction, negation, comparisons and Boolean connectives. The entry example tries zero for every parameter. Use `--witness=10,2` to give an input in parameter order, with decimal integers and no `n` suffix.
-
-For [FormalJS](comparisons/formaljs.md), use `--package name@1.2.3` and `--source-path dist/file.js` to identify the release and original file. If you applied a patch, `--patch fix.patch` records its hash. These options supply metadata. The command reads the annotated local source and does not fetch, patch or execute a package.
-
-Lean proves the claim about the generated definition over mathematical integers. Review it against the published implementation and compare their outputs on boundary cases. Regenerate in the same directory layout and compare the files in CI to detect changes to the source, contract or patch. A successful export alone does not establish that Lean checked the proof.
+Use [Lean generation and certificates](exports/lean.md) to prove a bigint contract in Lean or replay recorded proof steps against your current source.
