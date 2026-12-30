@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineCommand } from 'yargs-file-commands';
 import { verify } from '@verifyscript/core';
+import { expandGlobs } from '../cli-shared.js';
 import { plans, type Plan } from '../test-plan.js';
 
 interface Observation {
@@ -52,7 +53,7 @@ export const command = defineCommand({
         type: 'string',
         array: true,
         default: [] as string[],
-        describe: 'Trusted JavaScript or TypeScript files',
+        describe: 'Trusted JavaScript or TypeScript files or globs',
       })
       .options({
         seed: { type: 'number', default: 114, requiresArg: true, describe: 'Random input seed' },
@@ -74,7 +75,7 @@ export const command = defineCommand({
       failed = 0,
       skipped = 0,
       verified = 0;
-    for (const file of files) {
+    for (const file of expandGlobs(files)) {
       let proofs: string[] | undefined;
       for (const plan of plans(resolve(file))) {
         const observations: Observation[] =

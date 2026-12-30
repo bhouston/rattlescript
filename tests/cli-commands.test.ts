@@ -6,7 +6,7 @@ import { format } from 'node:util';
 import { expect, test, vi } from 'vitest';
 import { commandLine, extendMatchers, scratchDirectory } from 'vitest-command-line';
 import { runCli, type Commands } from '../packages/cli/src/run.js';
-import { printReport } from '../packages/cli/src/cli-shared.js';
+import { expandGlobs, printReport } from '../packages/cli/src/cli-shared.js';
 import { command as check } from '../packages/cli/src/commands/check.js';
 import { command as build } from '../packages/cli/src/commands/build.js';
 import { command as aliases } from '../packages/cli/src/commands/explore-aliases.js';
@@ -387,6 +387,59 @@ test('names the current directory in a diagnostic', async () => {
   const result = await cli.run(['check', '.']);
   expect(result.exitCode).toBe(1);
   expect(result.stderr).toMatch(/^\.:1:1 {2}This is a directory\. Pass files instead, for example \*\.js$/m);
+});
+
+test('expands globs to source files', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const at = (name: string) => join(dir.path, name);
+  const zero = (name: string) => `/** @ensures result === 0 */\nexport function ${name}(): number { return 0; }\n`;
+  for (const [name, text] of Object.entries({
+    'tsconfig.json': '{ "include": ["src"] }',
+    'src/a.ts': zero('a'),
+    'src/deep/er/b.ts': zero('b'),
+    'src/[id]/c.ts': zero('c'),
+    'src/i/d.ts': zero('d'),
+    'src/types.d.ts': 'declare const setting: number;\n',
+    'src/notes.md': '',
+    'src/node_modules/acme/index.ts': zero('acme'),
+  })) {
+    mkdirSync(dirname(at(name)), { recursive: true });
+    writeFileSync(at(name), text);
+  }
+  const all = ['src/[id]/c.ts', 'src/a.ts', 'src/deep/er/b.ts', 'src/i/d.ts', 'src/types.d.ts'].map(at);
+  expect(expandGlobs([at('src/**')]).toSorted()).toEqual(all.toSorted());
+  // A path that exists is no pattern, overlaps count once, and a missing file keeps its own diagnostic.
+  expect(expandGlobs([at('src/[id]/c.ts')])).toEqual([at('src/[id]/c.ts')]);
+  expect(expandGlobs([at('src/a.ts'), at('src/*.{ts,js}')])).toEqual([at('src/a.ts'), at('src/types.d.ts')]);
+  expect(expandGlobs([at('src/node_modules/**/*.ts')])).toEqual([at('src/node_modules/acme/index.ts')]);
+  expect(expandGlobs([at('missing.ts')])).toEqual([at('missing.ts')]);
+
+  // The project also supplies types.d.ts.
+  const report = await cli.run(['check', at('src/**/*.ts'), '--json']);
+  expect(report).toSucceed();
+  const { verified } = report.json() as { verified: string[] };
+  expect(verified.toSorted()).toEqual(['a', 'b', 'c', 'd']);
+  const none = await cli.run(['check', at('src/*.vts')]);
+  expect(none.exitCode).toBe(2);
+  expect(none.stderr).toContain(`No source file matches '${at('src/*.vts')}'`);
+});
+
+test('expands globs in the approved contracts', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'half.ts');
+  writeFileSync(
+    file,
+    `/** @trusted\n * @ensures result === 1 */
+export function one(): number { return 1; }
+/** @ensures result === 1 */
+export function same(): number { return one(); }
+`,
+  );
+  const approved = (names: string) => cli.run(['check', file, '--json', '--approved-contracts', names]);
+  expect((await approved('es')).exitCode).toBe(1);
+  expect(await approved(`es,${join(dir.path, '*.ts')}`)).toSucceed();
 });
 
 test('strict builds reject uncovered private helpers before emission', async () => {

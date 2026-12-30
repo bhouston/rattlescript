@@ -33,6 +33,7 @@ export function highest(scores${ext === 'ts' ? ':readonly number[]' : ''}){retur
   expect(failure.stdout).toMatch(/-1.*@ensures scores.includes\(result\).*result = 0.*seed 77/);
   writeFileSync(helper, 'export function largest(values){return Math.max(...values)}');
   expect(run(file)).toMatchObject({ status: 0, stdout: expect.stringContaining('no failure in 12 inputs') });
+  expect(run('high*.' + ext)).toMatchObject({ status: 0, stdout: expect.stringContaining('no failure in 12 inputs') });
 });
 test('preserve old arguments, deterministic samples, unsupported types and impossible guards', () => {
   writeFileSync(
