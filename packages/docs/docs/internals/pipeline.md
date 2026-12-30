@@ -84,6 +84,8 @@ The real insertion is on one line, the original comment stays in place, and an i
 
 ## 3. Lower to the intermediate representation
 
+The `--closed-regex-imports` option adds an explicit assumption to module proofs. Every consumer of an exported regular expression must be in the supplied program and use static ES imports. In `module-scope.ts`, `regexProblem` and `otherUse` follow named imports through TypeScript symbols, including renamed bindings, across checked and unchecked files. They reject escapes, re-exports, changes and stateful patterns. The proof inventory records this assumption. Isolated projections cannot establish these uses.
+
 `lower` in [frontend.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/frontend.ts) collects every function signature and follows the imports that each function uses (`importUse` in [module-scope.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/module-scope.ts)). Then `lowerBody` translates each body to the language in [ir.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/ir.ts). For `clamp`, abbreviated:
 
 ```text

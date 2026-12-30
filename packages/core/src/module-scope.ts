@@ -285,6 +285,7 @@ function regexProblem(
   { text: literal }: ts.RegularExpressionLiteral,
   checker: ts.TypeChecker,
   running: readonly ts.SourceFile[] = [],
+  closedImports = false,
 ) {
   const file = d.getSourceFile();
   const name = d.name as ts.Identifier;
@@ -301,6 +302,7 @@ function regexProblem(
     return ts.isExportSpecifier(node.parent) || !!symbol?.declarations?.includes(d);
   };
   // A call of any other function could change the object.
+  const closedExport = closedImports && !frozen && !!(ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export);
   const reads = (node: ts.Node) => {
     let use = node;
     while (wrapper(use.parent)) use = use.parent;
@@ -317,7 +319,7 @@ function regexProblem(
       ts.isPropertyAccessExpression(parent.expression) &&
       readers.has(parent.expression.name.text) &&
       !!(checker.getTypeAtLocation(parent.expression.expression).flags & ts.TypeFlags.StringLike) &&
-      (isText(parent.expression.expression, checker) || !running.some(changesPatterns))
+      (isText(parent.expression.expression, checker) || (!closedExport && !running.some(changesPatterns)))
     );
   };
   const direct = `${name.text}.source, typeof ${name.text}, ${name.text}.test(s)`;
@@ -326,10 +328,14 @@ function regexProblem(
     'If a file of the project can change a pattern, as with the name compile, setPrototypeOf or Symbol.replace, the code has to show that s is a string, as for a string parameter of a function with a contract';
   // Another script can use the names of a script.
   const open = !isModule(file, checker) || contains(file, (node) => ts.isIdentifier(node) && node.text === 'eval');
-  if (frozen && isConst && !open && running.includes(file)) {
-    const use = otherUse(d, checker, running, reads);
+  if ((frozen || closedExport) && isConst && !open && running.includes(file)) {
+    if (closedExport && /[gy][a-z]*$/.test(literal))
+      return `${name.text} is an exported regular expression with mutable lastIndex. Remove the g or y flag`;
+    const use = otherUse(d, checker, running, reads, closedExport);
     if (!use) return;
     const { line } = use.getSourceFile().getLineAndCharacterOfPosition(use.getStart());
+    if (closedExport)
+      return `${name.text} is a regular expression that other code could change. Check line ${line + 1} of ${basename(use.getSourceFile().fileName)}. Use static named imports and read the pattern directly`;
     return `${name.text} is a regular expression that other code could change. See ${use.parent.getText().split('\n')[0]} in line ${line + 1} of ${basename(use.getSourceFile().fileName)}. Object.freeze does not protect it from compile, so the files of the project can only use it in ${direct} and in ${inStrings}. ${needsText}`;
   }
   return (ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export) !== 0 ||
@@ -345,6 +351,7 @@ function otherUse(
   checker: ts.TypeChecker,
   files: readonly ts.SourceFile[],
   reads: (node: ts.Node) => boolean,
+  closedExport: boolean,
 ): ts.Node | undefined {
   const isIt = (symbol: ts.Symbol | undefined) =>
     !!symbol &&
@@ -361,10 +368,25 @@ function otherUse(
     // Its text can use the names of the file.
     const text = namesOf(file).get('eval')?.[0];
     if (text) return text;
+    // Unresolved dynamic loading can expose the entire module under a name the checker never sees.
+    if (
+      closedExport &&
+      (namesOf(file).has('require') ||
+        contains(file, (node) => ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword))
+    )
+      return file;
     const local = new Set(names);
     for (const specifier of imports) {
       const { parent } = specifier;
       if (!exportsOf(specifier).length || typeOnly(specifier) || ts.isJSDocImportTag(parent)) continue;
+      if (
+        closedExport &&
+        (ts.isExportDeclaration(parent) ||
+          (ts.isImportDeclaration(parent) &&
+            parent.importClause?.namedBindings &&
+            ts.isNamespaceImport(parent.importClause.namedBindings)))
+      )
+        return specifier;
       // The object of a whole module can lead to the constant under any name.
       if (ts.isExportDeclaration(parent) && !(parent.exportClause && ts.isNamespaceExport(parent.exportClause)))
         continue;
@@ -395,8 +417,7 @@ function otherUse(
         typeOnly(id) ||
         ts.isImportSpecifier(parent) ||
         ts.isImportClause(parent) ||
-        ts.isExportSpecifier(parent) ||
-        ts.isExportAssignment(parent)
+        (!closedExport && (ts.isExportSpecifier(parent) || ts.isExportAssignment(parent)))
       )
         continue;
       const symbol = ts.isShorthandPropertyAssignment(parent)
@@ -418,6 +439,7 @@ export function moduleValue(
   checker: ts.TypeChecker,
   constants: Constants,
   running?: readonly ts.SourceFile[],
+  closedImports = false,
 ) {
   const [a, value] = imported ? ['an imported', 'Import'] : ['a module', name];
   if (declaration && ts.isEnumDeclaration(declaration)) return enumUnsupported(name);
@@ -433,7 +455,7 @@ export function moduleValue(
   const table =
     kind !== ts.NodeFlags.Let && ts.isVariableDeclaration(declaration) && moduleTable(declaration, checker, constants);
   const literal = ts.isVariableDeclaration(declaration) && regexConstant(declaration, checker, constants);
-  const regex = literal && regexProblem(declaration, literal, checker, running);
+  const regex = literal && regexProblem(declaration, literal, checker, running, closedImports);
   if (regex) return regex;
   const contents = table && unknownTable(declaration as ts.VariableDeclaration, table, checker, constants);
   if (contents) return `${name} is ${a} constant whose contents are unknown here. ${contents}`;
@@ -766,6 +788,7 @@ export function constant(
   files?: ReadonlySet<ts.SourceFile>,
   /** All files of the project that run with these. */
   running?: readonly ts.SourceFile[],
+  closedImports = false,
 ) {
   const kind = node.declarationList.flags & ts.NodeFlags.BlockScoped;
   const lost = javascriptFile.test(node.getSourceFile().fileName) && lostConstantType(node);
@@ -789,7 +812,7 @@ export function constant(
     else if (!kind && varProblem(d, checker)) unknown(d, varProblem(d, checker)!);
     else if (lost) unknown(d, lost);
     else if (regex) {
-      const problem = regexProblem(d, regex, checker, running);
+      const problem = regexProblem(d, regex, checker, running, closedImports);
       if (problem) unknown(d, problem);
       else constants.add(d);
     } else if (table && ts.isIdentifier(d.name)) {

@@ -568,6 +568,7 @@ async function checkGroup(
           : mayBe(object, cls),
       config.contractsOnly && !config.projected,
       program.getCompilerOptions(),
+      !config.projected && config.closedRegexImports,
     );
   if (sources.length !== files.length) {
     // The other problems of the modules, so that one run lists them all.
@@ -802,6 +803,7 @@ function describeProofs(
     const loc = parsedSource(item.file)?.original({ ...item, message: '' }) ?? item;
     const inputs = {
       ...item,
+      ...(config.closedRegexImports && !config.projected && { closedRegexImports: true as const }),
       ...(config.smallAngleTrigImplementation &&
         item.trusted.some(({ name }) => name === 'Math.sin' || name === 'Math.cos') && {
           smallAngleTrig: {
@@ -1515,6 +1517,7 @@ function validate(paths: string[], build: boolean, config: Options) {
     if (limit !== undefined && !validQueryLimit(limit))
       throw new Error('Expected ' + name + ' in the range 1 to 2147483647');
   }
+  if (config.isolated && config.closedRegexImports) throw new Error('Closed regex imports require whole modules');
   const runtime = config.smallAngleTrigImplementation;
   if (runtime !== undefined && (typeof runtime !== 'string' || !runtime.trim()))
     throw new Error('Name the implementation that guarantees small-angle accuracy');
