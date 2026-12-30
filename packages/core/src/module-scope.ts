@@ -15,7 +15,6 @@ import {
   mapped,
   pathCandidates,
   relativePath,
-  typescriptFile,
 } from './extensions.js';
 import { knownNumericType, lostConstantType } from './jsdoc-numeric.js';
 import type { LoweredMethod } from './method-lowering.js';
@@ -1044,11 +1043,7 @@ export function checkModule(
     // TypeScript can prefer foo.ts even when an explicit ./foo.js exists.
     // Only accept extension substitution when the JS is still to be built.
     const resolved = target && resolve(target.fileName);
-    const tsBuild =
-      typescriptFile.test(source.fileName) &&
-      !!resolved &&
-      !ts.sys.fileExists(requested) &&
-      compilesTo(resolved, requested);
+    const tsBuild = !!resolved && !ts.sys.fileExists(requested) && compilesTo(resolved, requested);
     if (isNative(source) || proofImport(node)) {
       if (!target || !isNative(target) || resolved !== requested + '.ts' || !named!.length)
         fail(node, 'Expected a named native proof import');
