@@ -14,6 +14,11 @@ export interface Given {
   /** The members that the place gets from the value, as `['a', 'b']` for `x` in `({ a: { b: x } } = value)`. */
   from: readonly string[];
 }
+/**
+ * Why a value that TypeScript did not compare with its place, or what a path of members reads from it, can have another type.
+ * With `isDefined`, other code replaces `undefined`.
+ */
+type Why = (path: readonly string[], isDefined: boolean) => string | undefined;
 /** A value that code gives a variable, or the member `at` of the object in it. */
 type Flow = Given & {
   at: readonly string[];
@@ -21,6 +26,7 @@ type Flow = Given & {
   index?: number | undefined;
   /** Whether the code copies only the members of the value, as `Object.assign` does. */
   members?: boolean;
+  why?: Why | undefined;
 };
 /** Why a field, or what a path of members reads from the object in it, can have a value of another type. */
 type WrongField = (field: ts.Symbol, path: readonly string[]) => string | undefined;
@@ -122,6 +128,8 @@ export function copiedValues(
   checker: ts.TypeChecker,
   /** The place of a node for a message, as in `in line 3 of a.ts`. */
   placeOf: (node: ts.Node) => string,
+  /** The problem of what a path of members reads from a value of a type that code gives a place of another type. */
+  mismatchAt: (type: ts.Type, target: ts.Type, path: readonly string[]) => { message: string } | undefined,
 ) {
   const flows = new Map<ts.Declaration, Flow[]>();
   let count = 0;
@@ -132,7 +140,7 @@ export function copiedValues(
     to: ts.Declaration | undefined,
     given: Given,
     at: readonly string[] = [],
-    more: Pick<Flow, 'index' | 'members'> = {},
+    more: Pick<Flow, 'index' | 'members' | 'why'> = {},
   ) => {
     const id = to && [idOf(to), idOf(given.value), given.from, '', at, '', more.index].join();
     if (!to || !id || seen.has(id)) return;
@@ -146,6 +154,40 @@ export function copiedValues(
       const name = hasBody(m) && m.name && memberKey(m.name as ts.PropertyName);
       if (name) overrides.set(name, [...(overrides.get(name) ?? []), m as Code]);
     }
+  const isAny = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Any);
+  /** A method and the ones of subclasses that replace it. */
+  const withOverrides = (method: Code, name: string) => {
+    const cls = method.parent;
+    if (!ts.isClassLike(cls)) return [method];
+    const others = (overrides.get(name) ?? []).filter(
+      ({ parent }) => ts.isClassLike(parent) && parent !== cls && mayDerive(parent, cls, checker),
+    );
+    return [method, ...others];
+  };
+  /**
+   * The methods that a call through the type `any`, or through a cast, can run: those of the objects that the code gives the
+   * receiver. An object of an unknown type and a calculated name are not found.
+   */
+  const hiddenMethods = (access: ts.Expression, visited: Set<ts.Node>): Code[] => {
+    if (!isAccess(access)) return [];
+    const name = ts.isPropertyAccessExpression(access) ? access.name.text : constantKey(access.argumentExpression);
+    if (name === undefined || (!isAny(access.expression) && unwrap(access.expression) === access.expression)) return [];
+    return findOrigins(access.expression).flatMap((origin) => {
+      if (isAny(origin)) return [];
+      const member = partsOf(typeOf(origin)).flatMap((type) => checker.getPropertyOfType(type, name) ?? []);
+      return member.flatMap((symbol) =>
+        (symbol.declarations ?? []).flatMap((d) => {
+          if (hasBody(d)) return withOverrides(d, name);
+          const value = (d as { initializer?: ts.Expression }).initializer;
+          return value ? functionsOf(value, visited) : [];
+        }),
+      );
+    });
+  };
+  const constantKey = (key: ts.Expression) => {
+    const type = checker.getTypeAtLocation(key);
+    return type.isStringLiteral() ? type.value : literalKey(key);
+  };
 
   /** The functions that an expression can hold. */
   const functionsOf = (given: ts.Expression, visited = new Set<ts.Node>()): Code[] => {
@@ -155,20 +197,19 @@ export function copiedValues(
     if (hasBody(node)) return [node];
     const name = ts.isIdentifier(node) ? node : ts.isPropertyAccessExpression(node) ? node.name : undefined;
     const d = name && ts.isIdentifier(name) ? declarationOf(name, checker) : undefined;
-    if (!d) return [];
+    const hidden = d && hasBody(d) ? [] : hiddenMethods(node, visited);
+    if (!d) return hidden;
+    if (ts.isClassLike(d))
+      return d.members.filter(
+        (m): m is Code & ts.ConstructorDeclaration => ts.isConstructorDeclaration(m) && hasBody(m),
+      );
     const own = (d as { initializer?: ts.Expression }).initializer;
     const inner = [...(own ? [own] : []), ...(flows.get(d) ?? []).map(({ value }) => value)];
     const written = checker.getSymbolAtLocation(name!)?.declarations?.filter(hasBody) ?? (hasBody(d) ? [d] : []);
-    const cls = d.parent;
-    const others = ts.isClassLike(cls)
-      ? (overrides.get(name!.text) ?? []).filter(
-          ({ parent }) => ts.isClassLike(parent) && parent !== cls && mayDerive(parent, cls, checker),
-        )
-      : [];
     return [
-      ...(hasBody(d) ? [d] : []),
+      ...hidden,
+      ...(hasBody(d) ? withOverrides(d, name!.text) : []),
       ...written,
-      ...others,
       ...inner.flatMap((value) => functionsOf(value, visited)),
     ];
   };
@@ -181,6 +222,113 @@ export function copiedValues(
     const own = hasBody(declared) ? [declared] : [];
     return { declared, library, code: library ? [] : [...new Set([...own, ...functionsOf(node.expression)])] };
   };
+
+  const typeOfParameter = (p: ts.ParameterDeclaration) => {
+    const type = checker.getTypeAtLocation(p);
+    return p.dotDotDotToken ? (type.getNumberIndexType() ?? type) : type;
+  };
+  /** The same as `mismatchAt` for the type of a value, member by member for an object or an array that is written there. */
+  const misfit = (
+    value: ts.Expression,
+    target: ts.Type,
+    path: readonly string[],
+    isDefined: boolean,
+  ): { message: string } | undefined => {
+    if (ts.isParenthesizedExpression(value)) return misfit(value.expression, target, path, isDefined);
+    if (ts.isConditionalExpression(value))
+      return misfit(value.whenTrue, target, path, isDefined) ?? misfit(value.whenFalse, target, path, isDefined);
+    const given = checker.getTypeAtLocation(value);
+    // The code can show what a value of type `any` is.
+    if (given.flags & ts.TypeFlags.Any) {
+      const known = findOrigins(value).filter((origin) => origin !== value && !isAny(origin));
+      return known.map((origin) => misfit(origin, target, path, isDefined)).find((found) => found);
+    }
+    const type = isDefined && !path.length ? withoutUndefined(given) : given;
+    const found = type && mismatchAt(type, target, path);
+    if (!found) return;
+    // The type of a new object is wider than its value: `{ mode: string }` for `{ mode: 'on' }`.
+    if (ts.isArrayLiteralExpression(value) && !value.elements.some(ts.isSpreadElement)) {
+      const lists = partsOf(target).flatMap((part) => part.getNumberIndexType() ?? []);
+      if (lists.some((item) => !value.elements.some((one) => misfit(one, item, path, false)))) return;
+    }
+    if (ts.isObjectLiteralExpression(value) && value.properties.every(ts.isPropertyAssignment)) {
+      const [name, ...rest] = path;
+      const fits = partsOf(target).some((part) => {
+        if (!(part.flags & ts.TypeFlags.Object)) return false;
+        return checker.getPropertiesOfType(part).every((member) => {
+          if (name !== undefined && member.name !== name) return true;
+          const own = value.properties.findLast((p) => p.name && memberKey(p.name) === member.name);
+          if (!own) return !!(member.flags & ts.SymbolFlags.Optional);
+          const wanted = checker.getTypeOfSymbol(member);
+          return !misfit((own as ts.PropertyAssignment).initializer, wanted, rest, false);
+        });
+      });
+      if (fits) return;
+    }
+    return found;
+  };
+  const withoutUndefined = (type: ts.Type) => {
+    const parts = partsOf(type).filter(({ flags }) => !(flags & ts.TypeFlags.Undefined));
+    // The other types fit or not one by one, and a type of only undefined leaves nothing to compare.
+    return parts.length === partsOf(type).length ? type : parts.length ? checker.getNonNullableType(type) : undefined;
+  };
+  const wrongResults = new Map<ts.Node, string>();
+  /** Compares an argument that TypeScript did not compare with the type of its parameter. */
+  const unchecked = (call: ts.Node, p: ts.ParameterDeclaration, value: ts.Expression | undefined, isList = false) => {
+    if (!p.type || isGenericParameter(p)) return;
+    const says = (message: string) =>
+      `The call ${placeOf(call)} gives the parameter ${p.name.getText()} a value of another type: ${message}`;
+    const target = typeOfParameter(p);
+    const why: Why = (path, isDefined) => {
+      const replaced = isDefined || !!p.initializer || !!p.questionToken;
+      if (!value) {
+        const missing = replaced || path.length ? undefined : mismatchAt(checker.getUndefinedType(), target, path);
+        return missing && says(missing.message);
+      }
+      if (!isList) {
+        const found = misfit(value, target, path, replaced);
+        return found && says(found.message);
+      }
+      const item = checker.getTypeAtLocation(value).getNumberIndexType();
+      const found = item && mismatchAt(item, target, path);
+      return found && says(found.message);
+    };
+    // The function itself has no wrong value, but what it returns.
+    const message = value && ts.isFunctionLike(unwrap(value)) ? why([], false) : undefined;
+    if (message) wrongResults.set(unwrap(value!), message);
+    return why;
+  };
+  const isGenericParameter = (p: ts.ParameterDeclaration) => {
+    let generic = false;
+    const visit = (node: ts.Node): void => {
+      if (ts.isTypeReferenceNode(node) && checker.getTypeAtLocation(node).flags & ts.TypeFlags.TypeParameter)
+        generic = true;
+      if (!generic) ts.forEachChild(node, visit);
+    };
+    if (p.type) visit(p.type);
+    return generic;
+  };
+  /** The function, the arguments and the list of arguments of a call such as `f.call(o, 1)` and `Reflect.apply(f, o, xs)`. */
+  const appliedBy = (node: ts.CallExpression | ts.NewExpression) => {
+    const callee = unwrap(node.expression);
+    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(callee)) return;
+    const name = callee.name.text;
+    const isReflect = name === 'apply' && callee.expression.getText() === 'Reflect';
+    if (!isReflect && name !== 'call' && name !== 'apply') return;
+    const fn = isReflect ? node.arguments[0] : callee.expression;
+    const code = fn ? functionsOf(fn) : [];
+    if (!code.length) return;
+    const list = name === 'apply' ? node.arguments[isReflect ? 2 : 1] : undefined;
+    const args = name === 'call' ? written(node.arguments.slice(1)) : list ? inList(list) : [];
+    return { code, args, isUnchecked: isReflect || isAny(callee) };
+  };
+  /** The values of a list of arguments. A value in a list that is not written there keeps the list. */
+  const inList = (list: ts.Expression): { value: ts.Expression; isList?: boolean }[] => {
+    const node = unwrap(list);
+    return ts.isArrayLiteralExpression(node) ? written(node.elements) : [{ value: list, isList: true }];
+  };
+  const written = (values: readonly ts.Expression[]) =>
+    values.flatMap((value) => (ts.isSpreadElement(value) ? inList(value.expression) : [{ value }]));
 
   const calls: (ts.CallExpression | ts.NewExpression)[] = [];
   const collect = (node: ts.Node): void => {
@@ -195,15 +343,29 @@ export function copiedValues(
   };
   const pass = (node: ts.CallExpression | ts.NewExpression) => {
     const args = [...(node.arguments ?? [])];
-    const { library, code } = calledBy(node);
-    for (const { parameters } of code)
-      for (const [i, arg] of args.entries())
-        for (const [j, p] of parameters.entries())
+    const applied = appliedBy(node);
+    const { declared, library, code } = calledBy(node);
+    // TypeScript knows no signature of a call through `any`, and a cast can give a wrong one.
+    const isUnchecked = applied?.isUnchecked ?? (!declared || !hasBody(declared));
+    const given = applied?.args ?? written(args);
+    const list = given.findIndex(({ isList }) => isList);
+    for (const { parameters } of applied?.code ?? code)
+      for (const [j, p] of parameters.entries()) {
+        const isKnown = list < 0 || j < list;
+        for (const [i, { value, isList }] of given.entries())
           // A list can give a value to each parameter from there on.
-          if (j === i || (j < i && p.dotDotDotToken) || (j > i && args.slice(0, i + 1).some(ts.isSpreadElement))) {
-            const isKnown = p.dotDotDotToken && !args.slice(0, i + 1).some(ts.isSpreadElement);
-            add(p, { value: spreadOf(arg), from: [] }, [], { index: isKnown ? i - j : undefined });
+          if (j === i || (j < i && p.dotDotDotToken) || (j > i && !isKnown && i >= list)) {
+            const why = isUnchecked ? unchecked(node, p, value, isList) : undefined;
+            add(p, { value, from: [] }, [], {
+              index: p.dotDotDotToken && (list < 0 || i < list) ? i - j : undefined,
+              why,
+            });
           }
+        if (isUnchecked && isKnown && j >= given.length && !p.dotDotDotToken && ts.isIdentifier(p.name)) {
+          const why = unchecked(node, p, undefined);
+          if (why?.([], false)) add(p, { value: p.name, from: [] }, [], { why });
+        }
+      }
     if (!library) return;
     const [receiver] = receiverOf(node);
     const name = isAccess(node.expression) && ts.isPropertyAccessExpression(node.expression) && node.expression.name;
@@ -227,16 +389,8 @@ export function copiedValues(
             for (const value of values) if (value !== arg) add(p, { value, from: [] });
     }
   };
-  files.forEach(collect);
-  let before: number;
-  // A function that a parameter holds is known only after the calls that pass it.
-  do {
-    before = count;
-    calls.forEach(pass);
-  } while (count > before);
-
   /** A read of a value, or of what a path of members reads from it. */
-  type Read = readonly [value: ts.Expression | ts.BindingPattern, path: readonly string[]];
+  type Read = readonly [value: ts.Expression | ts.BindingPattern, path: readonly string[], why?: Why | undefined];
   const partsOf = (type: ts.Type) => (type.isUnion() ? type.types : [type]);
   const related = (a: ts.Type, b: ts.Type) => {
     const [first, second] = [a, b].map((type) => checker.getBaseTypeOfLiteralType(type));
@@ -323,7 +477,7 @@ export function copiedValues(
     const own = (flows.get(d) ?? [])
       // A read of the whole object also reads the member.
       .filter(({ at }) => at.every((name, i) => i >= path.length || name === path[i]))
-      .map(({ at, value, from }): Read => [value, [...from, ...path.slice(at.length)]]);
+      .map(({ at, value, from, why }): Read => [value, [...from, ...path.slice(at.length)], why]);
     if (ts.isVariableDeclaration(d)) {
       const loop = d.parent.parent;
       const value = d.initializer ?? (ts.isForOfStatement(loop) ? loop.expression : undefined);
@@ -371,10 +525,17 @@ export function copiedValues(
     }
     if (ts.isCallExpression(node)) {
       const { declared, code } = calledBy(node);
-      if (code.length) return all(...code.flatMap(returned));
+      if (code.length)
+        return code.flatMap((fn) => {
+          const wrong = wrongResults.get(fn);
+          return returned(fn).map((value): Read => [value, path, wrong ? () => wrong : undefined]);
+        });
       if (!isGeneric(declared?.type, checker)) return [];
       const [first] = node.arguments;
-      if (first && /^Object\.(values|entries)$/.test(node.expression.getText())) return anyMember(first, path);
+      const text = node.expression.getText();
+      // The text is no part of the value that it describes.
+      if (text === 'JSON.parse') return [];
+      if (first && /^Object\.(values|entries)$/.test(text)) return anyMember(first, path);
       return all(
         ...receiverOf(node),
         ...node.arguments.filter((arg) => !hasBody(unwrap(arg))),
@@ -389,7 +550,7 @@ export function copiedValues(
     if (!isAccess(node)) return [];
     const key = ts.isPropertyAccessExpression(node) ? node.name.text : literalKey(node.argumentExpression);
     const given = ts.isElementAccessExpression(node) ? argumentsAt(node) : undefined;
-    if (given) return given.map(({ value, from }): Read => [value, [...from, ...path]]);
+    if (given) return given.map(({ value, from, why }): Read => [value, [...from, ...path], why]);
     const isElement = ts.isElementAccessExpression(node) && !ts.isStringLiteralLike(node.argumentExpression);
     if (isElement || key === undefined || inDictionary(typeOf(node.expression), key))
       return anyMember(node.expression, path);
@@ -414,11 +575,8 @@ export function copiedValues(
     const d = ts.isIdentifier(node) ? declarationOf(node, checker) : undefined;
     return lostMembers(node, checker).size > 0 || !!(d && flows.get(d)?.some(({ members }) => members));
   };
-  const origins = new Map<ts.Expression, ts.Expression[]>();
   /** The expressions that give a value, on the way from its origin to a place. */
-  const originsOf = (value: ts.Expression): ts.Expression[] => {
-    const cached = origins.get(value);
-    if (cached) return cached;
+  const findOrigins = (value: ts.Expression): ts.Expression[] => {
     const found: ts.Expression[] = [];
     const reads: Read[] = [[value, []]];
     const visited = new Set<string>();
@@ -430,6 +588,19 @@ export function copiedValues(
       if (!path.length && ts.isExpression(node)) found.push(node);
       reads.push(...sourcesOf(node, path));
     }
+    return found;
+  };
+  files.forEach(collect);
+  let before: number;
+  // A function that a parameter holds is known only after the calls that pass it.
+  do {
+    before = count;
+    calls.forEach(pass);
+  } while (count > before);
+
+  const origins = new Map<ts.Expression, ts.Expression[]>();
+  const originsOf = (value: ts.Expression) => {
+    const found = origins.get(value) ?? findOrigins(value);
     origins.set(value, found);
     return found;
   };
@@ -448,8 +619,8 @@ export function copiedValues(
         const node = ts.isExpression(given) ? unwrap(given) : given;
         if (harmless.has(node)) continue;
         if (ts.isExpression(node) && membersLost(node)) return true;
-        for (const [next, path] of sourcesOf(node, [])) {
-          if (path.some(hasWrong)) return true;
+        for (const [next, path, why] of sourcesOf(node, [])) {
+          if (path.some(hasWrong) || why?.([], false)) return true;
           nodes.add(next);
         }
       }
@@ -511,8 +682,13 @@ export function copiedValues(
           continue;
         const found = inObject(node, path, goal) ?? (ts.isExpression(node) && !isDefined && lost(node, path));
         if (found) return found;
-        for (const next of sourcesOf(node, path))
-          reads.push({ read: next, isDefined: isDefined || (!path.length && replacesMissing(node, next[0])) });
+        for (const next of sourcesOf(node, path)) {
+          const [source, inner, why] = next;
+          const isReplaced = isDefined || (!path.length && replacesMissing(node, source));
+          const wrong = why?.(inner, isReplaced);
+          if (wrong) return wrong;
+          reads.push({ read: next, isDefined: isReplaced });
+        }
       }
       for (const id of visited) clean.add(id);
     };
