@@ -713,6 +713,11 @@ export function wrongStores(
     extending ??= [...files, ...apart].flatMap(derivedClasses);
     const subclasses = cls ? extending.filter((sub) => sub !== cls && mayDerive(sub, cls, checker)) : [];
     const fits = (object: ts.Expression) => (cls ? mayHold(object, cls, subclasses, checker) : shape!.fits(object));
+    /** Whether the object has a type parameter such as `T` as its type, without a constraint. */
+    const isUnknown = (object: FieldChange['object']) => {
+      const from = ts.isClassLike(object) ? object : unwrap(object);
+      return isParameter(from) && !checker.getTypeAtLocation(from).getConstraint();
+    };
     const mayBe = (object: FieldChange['object'], dynamic = false) => {
       const from = ts.isClassLike(object) ? object : origin(object);
       // A function reading an interface relies on stores through that same declaration.
