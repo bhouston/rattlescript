@@ -396,19 +396,26 @@ function holdsStackOption(use: ts.Identifier, key: string): boolean {
       ? at.right
       : undefined;
   if (!value || !isStackOption(value, key)) return false;
+  const isComma = (node: ts.Node) =>
+    ts.isParenthesizedExpression(node) ||
+    (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.CommaToken);
   if (ts.isVariableDeclaration(at)) at = at.parent.parent;
   else {
-    const isComma = (node: ts.Node) =>
-      ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.CommaToken;
-    while (isComma(at.parent) || ts.isParenthesizedExpression(at.parent)) at = at.parent;
+    while (isComma(at.parent)) at = at.parent;
     at = at.parent;
   }
   if (!ts.isVariableStatement(at) && !ts.isExpressionStatement(at)) return false;
-  // Only a loop can go from a store after the use back to the use without the read of the old value.
+  // A later store can run before the use in the same statement, as the right side of a pattern does before the left one,
+  // and in a loop or a `switch`. After a comma it runs later.
+  const storesIn = (node: ts.Node) => stores.filter((each) => each.pos > use.pos && each.end <= node.end).length;
+  let list: ts.Node = use;
+  while (wrapper(list.parent)) list = list.parent;
+  for (list = list.parent; isComma(list.parent);) list = list.parent;
+  if (storesIn(ts.findAncestor(use, ts.isStatement)!) > storesIn(list)) return false;
   let around: ts.Node = use;
   while (around !== at.parent) {
     if (ts.isSourceFile(around)) return false;
-    if (ts.isIterationStatement(around, false) && before.length < stores.length) return false;
+    if ((ts.isIterationStatement(around, false) || ts.isSwitchStatement(around)) && storesIn(around)) return false;
     around = around.parent;
   }
   return ts.isBlock(around);
