@@ -105,6 +105,33 @@ export function worlds(x, width) { return Math.round(x / width); }`;
   expect((await run(`result >= ${down - 1}`, `x === ${large} && width === 3`)).verified).toEqual(['worlds']);
 });
 
+test('Math.round of a quotient by a literal is exact for every dividend', async () => {
+  // All but the last quotient reach a half integer from below, so they round up from there.
+  for (const [x, divisor] of [
+    [9007199254740970, 3],
+    [-9007199254740970, -3],
+    [-9007199254740971, 3],
+    [9007199254740971, -3],
+    [9006548569292648, 4294967297],
+    [9007199254740986, 12],
+  ] as const) {
+    const value = Math.round(x / divisor);
+    const source = (claim: number) => `/** @numeric int
+ * @param {number} x
+ * @returns {number}
+ * @requires x === ${x}
+ * @ensures result === ${claim} */
+export function literal(x) { return Math.round(x / ${divisor}); }`;
+    const file = join(directory, 'literal.js');
+    for (const claim of [value, value - 1, value + 1]) {
+      writeFileSync(file, source(claim));
+      expect((await verify([file])).verified, `${x} / ${divisor} is ${claim}`).toEqual(
+        claim === value ? ['literal'] : [],
+      );
+    }
+  }
+});
+
 test('resolves the mixed-mode quotient cases quickly', async () => {
   const report = await check(
     `

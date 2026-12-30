@@ -55,7 +55,7 @@ import { regressionCase, replayPath, replayPlan } from './regression.js';
 import { classInvariants, contractClass } from './methods.js';
 import { schemaNames } from './schemas.js';
 import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
-import { importsHelper, leaveCallers } from './isolated.js';
+import { declaresType, importsHelper, leaveCallers, wordsOf } from './isolated.js';
 import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
 import { indirectStores, outsideStores } from './outside-stores.js';
@@ -282,14 +282,36 @@ function typeError(error: ts.Diagnostic, imported?: ReadonlySet<string>): Diagno
   return found;
 }
 
-// The function of a projection that a type error belongs to. Nothing but a caller can depend on it. A type that a
-// comment declares counts for the whole file.
-function functionOf(source: ts.SourceFile, position: number) {
+/**
+ * The statements of a projection that a type error belongs to, or undefined if it counts for the whole file. Nothing but
+ * a caller can depend on a function. A type that a comment declares belongs to each function that names it, also through
+ * another such type, and to the one that the same comment describes.
+ */
+function ownersOf(source: ts.SourceFile, position: number): ts.Statement[] | undefined {
+  const removable = (s: ts.Statement) => ts.isFunctionDeclaration(s) || importsHelper(s) || !!boundArrow(s);
+  const docsOf = (node: ts.Node) => node.getChildren(source).filter(ts.isJSDoc);
+  const typeNames = ({ tags }: ts.JSDoc) => tags?.filter(declaresType).map((tag) => tag.name?.getText()) ?? [];
   const found = source.statements.find((s) => s.pos <= position && position < s.end);
-  if (!found || !(ts.isFunctionDeclaration(found) || importsHelper(found) || boundArrow(found))) return;
-  const doc = (found as ts.Node & { jsDoc?: ts.JSDoc[] }).jsDoc?.at(-1);
-  const declares = doc?.tags?.some((tag) => ts.isJSDocTypedefTag(tag) || ts.isJSDocCallbackTag(tag));
-  return position >= (doc ?? found).getStart() && !declares ? found : undefined;
+  const docs = [...source.statements, source.endOfFileToken].flatMap(docsOf).filter((doc) => typeNames(doc).length);
+  const wrong = docs.find((doc) => doc.pos <= position && position < doc.end);
+  if (!wrong)
+    return found && removable(found) && position >= (docsOf(found).at(-1) ?? found).getStart() ? [found] : undefined;
+  // A type without a name takes that of the code after it.
+  if (docs.some((doc) => typeNames(doc).includes(undefined))) return;
+  const reached = new Set([wrong]);
+  // A set also visits what the loop adds.
+  for (const { tags } of reached)
+    for (const doc of docs)
+      if (tags!.some((tag) => declaresType(tag) && wordsOf(doc.getText()).has(tag.name!.getText()))) reached.add(doc);
+  const names = [...reached].flatMap(typeNames);
+  const owners = source.statements.filter((s) => {
+    const own = docsOf(s);
+    const described = own.at(-1);
+    const texts = own.filter((doc) => doc === described || !typeNames(doc).length).map((doc) => doc.getText());
+    const words = wordsOf([...texts, s.getText()].join(' '));
+    return (described && reached.has(described)) || names.some((name) => words.has(name!));
+  });
+  return owners.every(removable) ? owners : undefined;
 }
 
 // Errors that stop JavaScript from loading the file, such as `await` in an ordinary function or a second `let x`.
@@ -411,9 +433,9 @@ function checkTypes(
       continue;
     }
     const errors = typeErrors(program, source);
-    const owners = errors.map((error) => (projected ? functionOf(source, error.start!) : undefined));
+    const owners = errors.map((error) => (projected ? ownersOf(source, error.start!) : undefined));
     // The projection of the other file has no such function, and says why. Only the functions that call it need it.
-    const missing = (i: number) => !!owners[i] && importsHelper(owners[i]);
+    const missing = (i: number) => !!owners[i]?.some(importsHelper);
     const contained = diagnostics.length === before && !errors.some(stopsLoading) && owners.every((owner) => !!owner);
     // The copy of an object method repeats the errors of the original.
     const reported = new Set<string>();
@@ -422,7 +444,7 @@ function checkTypes(
       const key = diagnosticKey(parsedSource(file)?.original(problem) ?? problem);
       if ((!contained || !missing(i)) && !reported.has(key)) diagnostics.push(problem);
       reported.add(key);
-      if (contained && !untrusted.has(owners[i]!)) untrusted.set(owners[i]!, () => problem);
+      if (contained) for (const owner of owners[i]!) if (!untrusted.has(owner)) untrusted.set(owner, () => problem);
       // A pack can declare a type that the libraries of this program lack.
       if (undefinedName(error) || libraryName(error)) unmodeled.add(errorText(error));
     }

@@ -215,6 +215,8 @@ export interface ObjectForms {
   /** Both return undefined for the forms that a function has too. */
   expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed | undefined;
   statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined;
+  /** The fields that an object has where the method returns it, or undefined for anything else. */
+  returnedFields?(lowering: Lowering, node: ts.Expression, keys: string[], scope: Scope): Typed[] | undefined;
   /** The first assignment to `let x;`, which the block declares. */
   declare?(lowering: Lowering, node: ts.BinaryExpression, scope: Scope, block: ts.Node): Stmt[] | undefined;
   /** The field initializers that run before the body of a constructor. */
@@ -367,18 +369,24 @@ export interface Environment {
 }
 
 /**
- * The locals of type `number` that start at an integer. The checker keeps one as an integer where it can, because that
- * makes proofs about counters possible. See `inferNumbers`.
+ * A local that starts at an integer, or as an array of integers. For a field of the objects in an array, it is the value
+ * of the field in the first object.
+ */
+export type Counted = ts.VariableDeclaration | ts.Expression;
+
+/**
+ * The locals of type `number` that start at an integer, and the arrays that start with integers. The checker keeps one as
+ * an integer where it can, because that makes proofs about counters possible. See `inferNumbers`.
  */
 export interface Numbers {
   /** Those that hold any number. */
-  floats: Set<ts.VariableDeclaration>;
+  floats: Set<Counted>;
   /** Those that code needs as an integer, with the place that does. */
-  whole: Map<ts.VariableDeclaration, { loc: Location; loop?: boolean }>;
+  whole: Map<Counted, { loc: Location; loop?: boolean }>;
   /** All that are declared so far, with their IR names. */
-  names: Map<ts.VariableDeclaration, string>;
+  names: Map<Counted, string>;
   /** The integers that get a value of another numeric type. */
-  widened: Set<ts.VariableDeclaration>;
+  widened: Set<Counted>;
   /** Whether the accumulator of a `reduce` that starts at an integer holds any number. */
   folds: boolean;
 }
@@ -466,6 +474,8 @@ export class Lowering {
   /** The calls of `next` and the constants with their results, by the local that has the text of the match. */
   readonly captures = new Map<ts.Symbol, { name: string; prefix: number; suffix: number }>();
   readonly matches = new Map<ts.Node | ts.Symbol, string>();
+  /** The constants with the result of `s.match(pattern)`, by the local that has the text of the match. */
+  readonly firstMatches = new Map<ts.Symbol, string>();
   /** A let can receive another array, so its presence must be checked on every read. */
   readonly reboundArrays = new Set<string>();
   /** The arrays that can be null or undefined, with the sort of the input that says so. See `presenceOf`. */

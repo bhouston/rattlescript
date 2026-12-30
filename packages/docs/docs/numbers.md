@@ -177,7 +177,7 @@ Use `int` for an index and `float64` for data that can include fractions, NaN or
 
 - The divisor must be nonzero. The result is a safe integer with JavaScript's sign of zero, so `Math.trunc(-1 / 2)` is `-0`.
 - In mixed functions, the quotient can also be held in a constant, as in `const q = a / b` followed by `Math.trunc(q)`.
-- `Math.floor`, `Math.ceil` and `Math.trunc` are exact. `Math.round` is exact for |a| ≤ 2⁵² and for a literal divisor that is a power of two. For a larger |a| the binary64 quotient can reach the next half integer, so the checker only knows the result to within 1, and a counterexample can be abstract.
+- `Math.floor`, `Math.ceil` and `Math.trunc` are exact. `Math.round` is exact for a literal divisor and for |a| ≤ 2⁵². For another divisor and a larger |a|, the binary64 quotient can reach the next half integer, so the checker only knows the result to within 1, and a counterexample can be abstract.
 
 ### Remainder
 
@@ -314,9 +314,9 @@ Bounds for a value in `[0, 1)` times a constant come from the rounded endpoints:
 
 ### Select a default for each function
 
-Plain `number` means `float64` by default. Use a leading JSDoc comment `/** @numeric int */` or `/** @numeric float64 */` to choose the meaning of `number` for one function. Explicit types override the default. A local without a type can hold any number, also if it starts at an integer, as in `let total = 0`.
+Plain `number` means `float64` by default. Use a leading JSDoc comment `/** @numeric int */` or `/** @numeric float64 */` to choose the meaning of `number` for one function. Explicit types override the default. A local without a type can hold any number, also if it starts at an integer, as in `let total = 0`. The same is true for the elements of an array that starts with integers, as in `const sizes = [1]`, and for the fields of the objects in one.
 
-The checker still treats such a local as an integer if it only gets integers, as in `i++`, or if the code needs one, for example as an index. It then reports a value that may not be a safe integer. Where arithmetic on such a local can leave the safe range, the checker treats it as a `float64` as well, unless the code needs an integer or you pass `--require-certificates`. Where `number` means an integer, as with `@numeric int`, it reports the arithmetic instead. The accumulator of a `reduce` can start at an integer and hold any number too. Declare a local as `int` if it must always be an integer.
+The checker still treats such a value as an integer if it only gets integers, as in `i++`, or if the code needs one, for example as an index. It then reports a value that may not be a safe integer. Where arithmetic on such a local can leave the safe range, the checker treats it as a `float64` as well, unless the code needs an integer or you pass `--require-certificates`. Where `number` means an integer, as with `@numeric int`, it reports the arithmetic instead. The accumulator of a `reduce` can start at an integer and hold any number too. Declare a local as `int` if it must always be an integer.
 
 ### Migrate integer proofs
 

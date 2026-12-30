@@ -11,6 +11,7 @@ import { componentSwitch } from './component-switch.js';
 import {
   arraySort,
   arrayType,
+  readonlyCollection,
   setSort,
   mapShape,
   declared as declaredSort,
@@ -1587,7 +1588,7 @@ function lowerWith(
         const map = mapShape(missingCollection, checker, general);
         const collection = set ?? arraySort(missingCollection, checker, policy);
         if (collection || map) {
-          if ((map || set) && !missingCollection.getText().startsWith('Readonly'))
+          if ((map || set) && !readonlyCollection(missingCollection, checker))
             fail(param, 'Use ReadonlyMap or ReadonlySet for a collection that can be missing');
           if (expanded || part || waits || constructs)
             fail(param, 'A collection that can be missing needs a synchronous method without calls to it or overrides');
@@ -4197,6 +4198,51 @@ function lowerWith(
       return [{ kind: 'const', name: '#call' + temporaries++, expr, loc }];
     }
 
+    /** The result has the values that the fields have at the return, so nothing may change them after they are read. */
+    function returnedFields(
+      lowering: Lowering,
+      node: ts.Expression,
+      keys: string[],
+      scope: Scope,
+    ): Typed[] | undefined {
+      if (!refers(lowering, node, scope, {}) || hasMethodCall(node)) return;
+      const object = lowering.expression(node, scope, {});
+      if (!object.object?.type || object.object.nil) return;
+      let place: ts.Node = node;
+      while (
+        ts.isArrayLiteralExpression(place.parent) ||
+        ts.isParenthesizedExpression(place.parent) ||
+        ts.isConditionalExpression(place.parent)
+      )
+        place = place.parent;
+      const { parent } = place;
+      if (
+        !(ts.isReturnStatement(parent) || (ts.isArrowFunction(parent) && parent.body === place)) ||
+        hasMethodCall(place) ||
+        ts.findAncestor(place, ts.isTryStatement)
+      )
+        fail(node, 'Put this object in a new array directly in a return, without a call beside it and outside try');
+      if (waits || isAsync(method)) {
+        const claims = declaration.body!.statements.filter((s) => /^\w*ensures\(/.test(s.getText()));
+        const claimed = claims.some((claim) =>
+          some(
+            claim,
+            (at) => ts.isIdentifier(at) && at.text === 'result' && !ts.isParameter(at.parent) && !isLength(at.parent),
+          ),
+        );
+        if (claimed)
+          fail(
+            node,
+            'Other code can change this object before the caller of an async method goes on, so the contract can only use the length of the result',
+          );
+      }
+      return keys.map((key) => {
+        const declared = use(object, key, node);
+        access(object, key, 'read', node, {});
+        return load(object, key, declared, location(node));
+      });
+    }
+
     const forms: ObjectForms = {
       known: objects,
       ...(missing && !scalarResult
@@ -4206,6 +4252,7 @@ function lowerWith(
       refers,
       expression,
       statement,
+      returnedFields,
       declare,
       // Those of a class with a base class run after `super(...)`.
       ...(constructs && {

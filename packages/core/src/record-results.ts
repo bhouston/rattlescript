@@ -111,6 +111,8 @@ import { arrayKeys, givesElement, givesArrays } from './read-keys.js';
 import { numeric, type Typed } from './scalar.js';
 import { parameterType, resultType } from './signature-types.js';
 import { canBe, elementsShape, taggedShape, withUnions } from './tagged-unions.js';
+import { primitive } from './class-types.js';
+import { unwrap } from './constant-tables.js';
 import { fail, literalResult, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 import { parsed } from './schema-parses.js';
@@ -155,6 +157,30 @@ export function returnsLiterals(node: ts.SignatureDeclaration): boolean {
   const other = (part: ts.Node): boolean =>
     ts.isReturnStatement(part) ? !literal(part.expression) : !ts.isFunctionLike(part) && !!ts.forEachChild(part, other);
   return !!body && (ts.isBlock(body) ? !other(body) : literal(body));
+}
+
+/** Whether every return gives an object literal with literals for the objects in it, so that no other code has them. */
+export function returnsNewObjects(node: ts.FunctionLikeDeclaration, type: ts.Type, checker: ts.TypeChecker): boolean {
+  const plain = (of: ts.Type): boolean => (of.isUnion() ? of.types.every(plain) : !!(of.flags & primitive));
+  const isNew = (given: ts.Expression, wanted: ts.Type): boolean => {
+    const value = unwrap(given);
+    if (plain(wanted) || plain(checker.getTypeAtLocation(value))) return true;
+    return (
+      ts.isObjectLiteralExpression(value) &&
+      value.properties.every((p) => {
+        if (!(ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) || ts.isComputedPropertyName(p.name))
+          return false;
+        const field = checker.getPropertyOfType(checker.getNonNullableType(wanted), p.name.text);
+        return !!field && isNew(ts.isPropertyAssignment(p) ? p.initializer : p.name, checker.getTypeOfSymbol(field));
+      })
+    );
+  };
+  const returns = (part: ts.Node): boolean =>
+    ts.isReturnStatement(part)
+      ? !!part.expression && isNew(part.expression, type)
+      : ts.isFunctionLike(part) || ts.forEachChild(part, (child) => !returns(child)) !== true;
+  const { body } = node;
+  return !!body && (ts.isBlock(body) ? returns(body) : isNew(body, type));
 }
 
 /**

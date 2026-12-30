@@ -19,9 +19,19 @@ import {
   leaves,
 } from '@verifyscript/ir';
 import { comparison } from './comparators.js';
+import { informs } from './evaluation-order.js';
 import { strip } from './inner-functions.js';
 import type { Scope } from './loop-inference.js';
-import { aliasing, checkRecordType, entriesUnnamed, iterate, receiver, type Naming } from './lower-arrays.js';
+import {
+  aliasing,
+  checkRecordType,
+  countElements,
+  entriesUnnamed,
+  iterate,
+  noteElements,
+  receiver,
+  type Naming,
+} from './lower-arrays.js';
 import {
   arraysFor,
   bindPath,
@@ -124,8 +134,20 @@ function inferred(lowering: Lowering, given: ts.Expression, scope: Scope, mode: 
     const { base } = sortParts(sort);
     if (!base || sort === 'unknown' || sort === 'object' || isArray(sort) || isGeneric(base))
       return fail(value, `Declare the type of the new object or array, which says what ${name} is`);
-    return { name, sort };
+    return { name, sort: sort === 'number' && lowering.numbers.floats.has(value) ? 'float64' : sort };
   });
+}
+
+/** Note the fields that are integers in the first of the new objects in an array, for `noteElements`. */
+function countFields(lowering: Lowering, literal: ts.Expression, name: string, shape: Shape) {
+  for (const field of fieldArrays(name, shape)) {
+    let value: ts.Expression | undefined = literal;
+    for (const key of field.name.slice(name.length + '[].'.length).split('.')) {
+      const object: ts.Expression | undefined = value && strip(value);
+      value = object && isLiteral(object) ? new Map(literalFields(object)).get(key) : undefined;
+    }
+    if (value) countElements(lowering, value, field.name, field.sort);
+  }
 }
 
 /** The shape of an array for the object that a path leads to. */
@@ -200,6 +222,31 @@ function stored(
   return [...values, maybe ? { kind: 'conditional', test: there(lowering, path, loc), yes: id, else: fresh, loc } : id];
 }
 
+/** What a call passes for an array of objects if the argument is a new array with only new objects and names of others. */
+export function literalRows(
+  lowering: Lowering,
+  node: ts.ArrayLiteralExpression,
+  sort: Shape,
+  scope: Scope,
+  mode: Mode,
+  unread: Expr[],
+): Expr[] {
+  const before = unread.length;
+  const rows = node.elements.map((element) => {
+    if (ts.isOmittedExpression(element)) return fail(element, holesUnsupported);
+    if (ts.isSpreadElement(element))
+      return fail(element, 'Give an array with a spread a name before the call, as in const kept = [...xs, x]');
+    return stored(lowering, strip(element), { sort }, scope, mode, unread);
+  });
+  // Each field is an argument, so the values of a second object would run after only some of those of the first.
+  if (rows.length > 1 && [...rows.flat(), ...unread.slice(before)].some(informs))
+    fail(node, 'Store the result of each call, and each new string, in a const before it goes into this array');
+  return fieldArrays('', sort).map((field, i): Expr => {
+    const values = rows.map((row) => row[i]!);
+    return { kind: 'elements', values, sort: field.sort, loc: values[0]?.loc ?? location(node) };
+  });
+}
+
 /** The arrays of a path in the order of `fieldArrays` for another shape. An integer of one object fits a field with any number. */
 export const arraysOf = (lowering: Lowering, node: ts.Expression, path: RecordPath, wanted: Shape, what: string) =>
   arraysFor(lowering, node, path, wanted, (field, sort) => {
@@ -270,6 +317,7 @@ export function listed(
   naming: Naming,
   made: Stmt[],
   declared?: Declared,
+  onto = name,
 ): RecordPath {
   const loc = location(at);
   let sort = declared?.sort;
@@ -279,6 +327,8 @@ export function listed(
     return { kind: 'var', name: own, loc: expr.loc };
   };
   const parts: Expr[][] = [];
+  // The arrays that decide whether a field holds integers: this one, or those before a new object.
+  const arrays = [onto];
   for (const value of values) {
     if (ts.isOmittedExpression(value)) fail(value, holesUnsupported);
     if (ts.isSpreadElement(value)) {
@@ -288,6 +338,7 @@ export function listed(
       if (!path)
         return fail(value, 'Expected to spread an array of objects by name, or a literal, map, filter, slice or call');
       sort ??= orMissing(lowering, path.sort as Shape, at);
+      arrays.push(path.name);
       if (declared?.type) checkFields(lowering.checker, node, declared.type, 'each');
       parts.push(arraysOf(lowering, value, path, sort, 'These objects'));
       continue;
@@ -302,6 +353,8 @@ export function listed(
       const first = objectFields(lowering, node, scope, executable);
       const fields = others.reduce((all, one) => widened(lowering, all, one, scope), first);
       sort = orMissing(lowering, fields, at);
+      if (ts.isArrayLiteralExpression(at) && ts.isVariableDeclaration(at.parent) && ts.isIdentifier(at.parent.name))
+        countFields(lowering, node, name, sort);
     }
     const unread: Expr[] = [];
     const fields = stored(lowering, node, { ...declared, sort }, scope, executable, unread);
@@ -309,6 +362,8 @@ export function listed(
     const kept = new Map(
       [...fields, ...unread].toSorted((a, b) => byPlace(a.loc, b.loc)).map((expr) => [expr, keep(expr)]),
     );
+    for (const own of arrays)
+      fieldArrays(own, sort).forEach((field, i) => noteElements(lowering, field.name, [fields[i]!]));
     const sorts = fieldArrays('', sort).map((field) => field.sort);
     parts.push(
       fields.map((field, i) => ({ kind: 'elements', values: [kept.get(field)!], sort: sorts[i]!, loc: field.loc })),
@@ -401,8 +456,11 @@ export function growing(
   const loc = location(node);
   const sort = first.sort as Shape;
   const values = cells(first, count, loc);
+  const { names } = lowering.numbers;
+  const before = fieldArrays(first.name, sort);
   const made = fieldArrays(name, sort).map((field, i): Stmt => {
     scope.set(field.name, field.sort);
+    for (const [d, id] of names) if (id === before[i]!.name) names.set(d, field.name);
     return { kind: 'const', name: field.name, expr: { kind: 'fresh', ...values[i]!, loc }, loc };
   });
   lowering.mutable.add(name);
@@ -433,7 +491,7 @@ export function pushObjects(
   const sort = path.sort as Shape;
   const declared = declaredObjects(lowering, d as ts.VariableDeclaration) ?? { sort };
   const added = '#pushed' + lowering.freshCallbackBinding();
-  const given = listed(lowering, call.arguments, call, added, scope, naming(made), made, declared);
+  const given = listed(lowering, call.arguments, call, added, scope, naming(made), made, declared, path.name);
   const values = cells(given, call.arguments.length, loc);
   const pushed = fieldArrays(path.name, sort).map(({ name }, i): Stmt => ({
     kind: 'assign',

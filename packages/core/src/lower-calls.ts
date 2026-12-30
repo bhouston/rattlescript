@@ -39,7 +39,7 @@ import { canRunFirst } from './evaluation-order.js';
 import { parameterCall } from './function-parameters.js';
 import { builtIn } from './extensions.js';
 import { harmless } from './harmless.js';
-import { isFunctionValue } from './inner-functions.js';
+import { isFunctionValue, strip } from './inner-functions.js';
 import { changesArgument, functionArgument, isScalar } from './local-functions.js';
 import { collectionFields, parameterKey } from './records.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
@@ -59,10 +59,12 @@ import {
   missableArray,
   noArray,
   nullableArgument,
+  objectValue,
   recordArgument,
   unbound,
 } from './lower-records.js';
 import { overloadResult } from './overloads.js';
+import { literalRows } from './record-storage.js';
 import { handedOver, isCallable, pickedLocals, unreadParameter } from './read-keys.js';
 import { valueSymbol, type CheckedFunction } from './module-scope.js';
 import {
@@ -850,7 +852,10 @@ export function functionCall(
       );
   };
   const records = (arg: ts.Expression, shape: Shape, i: number) => {
-    const values = elementsArgument(lowering, arg, shape, scope, mode);
+    const given = strip(arg);
+    const values = ts.isArrayLiteralExpression(given)
+      ? literalRows(lowering, given, shape, scope, mode, unread)
+      : elementsArgument(lowering, arg, shape, scope, mode);
     refuseShared(arg, values);
     checkFields(checker, arg, checker.getTypeAtLocation(parameters[i]!), true);
     return values;
@@ -1189,7 +1194,10 @@ export function functionCall(
       return [{ loc: location(arg), kind: 'var', name: lowering.irName(arg) }];
     }
     if (isArray(sort)) return [arrayValues(arg, sort, input)];
-    const value = lowered.get(arg) ?? lowering.expression(arg, scope, mode);
+    const value =
+      lowered.get(arg) ??
+      (sort === 'unknown' ? objectValue(lowering, arg, scope, mode) : undefined) ??
+      lowering.expression(arg, scope, mode);
     return [supplied(i, arg, value, sort)];
   });
   // The fields of a library object can stand anywhere between the other inputs, so each one is found by its name.

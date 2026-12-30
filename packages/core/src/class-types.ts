@@ -109,7 +109,7 @@ const typeArguments = (type: ts.Type, checker: ts.TypeChecker): readonly ts.Type
 
 const object = ts.TypeFlags.Object | ts.TypeFlags.Intersection;
 /** The types that hold no object. */
-const primitive =
+export const primitive =
   ts.TypeFlags.StringLike |
   ts.TypeFlags.NumberLike |
   ts.TypeFlags.BigIntLike |

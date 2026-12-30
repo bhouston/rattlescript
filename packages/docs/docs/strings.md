@@ -292,6 +292,24 @@ export function path(url: string): string {
 - `s.match(/pattern/)` is supported only where code asks whether there is a match: compared with `null`, or as a condition, as in `if (s.match(/a/))` and `!s.match(/a/)`. The array that it returns is unsupported.
 - Both ignore the `g` flag, and need a regular expression as the argument, not a string.
 
+### Match a pattern from a caller
+
+A parameter, result or local of a top-level function can have the type `RegExp`, also beside `undefined`, `null` or scalars. Its text and flags are unknown, so a match is only known to be some part of the string:
+
+```ts
+/** @ensures result === null || text.includes(result) */
+export function firstMatch(text: string, pattern: RegExp): string | null {
+  const match = text.match(pattern);
+  return match ? match[0] : null;
+}
+```
+
+- Store the result in a `const`. Use it as a condition, compare it with `null`, or read `match[0]` or `match?.[0]`. The groups, `index` and `length` depend on the pattern and its flags, so a read of them is an error.
+- Two calls with the same pattern can have different answers, because a call with the `g` or `y` flag changes `lastIndex`. For the same reason, `test` and `exec` are unsupported on such a pattern. So are its properties, and `replace`, `split`, `search` and `matchAll` with it.
+- A frozen pattern with the `g` or `y` flag makes `match` throw, so `match` counts as a call that can throw.
+- The proof assumes that the pattern comes from a literal or `new RegExp`. An object of a class that extends `RegExp` can have an `exec` of its own.
+- A checked function can pass on its own pattern or a literal, as in `firstMatch(text, /a+/)`. It cannot pass a [top-level constant](#name-a-regular-expression).
+
 ### Read each match
 
 `const it = s.matchAll(/pattern/g)` gives an iterator. You can [collect match lengths](supported/arrays.md#collect-match-lengths) directly with `Array.from`. Each `it.next()` reads the next match, from left to right and without overlaps.

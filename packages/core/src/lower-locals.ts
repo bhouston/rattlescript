@@ -14,7 +14,15 @@ import {
 } from '@verifyscript/ir';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
-import { aliasing, arrayValue, makesNewArray, mutableLocal, noteArrays } from './lower-arrays.js';
+import {
+  aliasing,
+  arrayValue,
+  countElements,
+  makesNewArray,
+  mutableLocal,
+  noteArrays,
+  noteElements,
+} from './lower-arrays.js';
 import {
   checkLocal,
   fulfilled,
@@ -207,7 +215,9 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       ts.isArrayLiteralExpression(unwrap(d.initializer)) &&
       symbol &&
       lowering.assigned(symbol).length > 0;
-    const target = wide || replaceable ? plain : arraySort(note, checker, policy);
+    const target =
+      (wide || replaceable ? plain : arraySort(note, checker, policy)) ??
+      (lowering.numbers.floats.has(d) ? 'float64[]' : undefined);
     const before: Stmt[] = [];
     const array =
       !ghost && arrayValue(lowering, d.initializer, scope, executable, target, false, chained(lowering, scope, before));
@@ -215,6 +225,10 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       scalarOnly(false);
       if (!replaceable) checkArrayBinding(d);
       else lowering.newArrays.add(name);
+      const { expr } = array;
+      const counts =
+        expr.kind === 'elements' || ('name' in expr && [...lowering.numbers.names.values()].includes(expr.name));
+      if (!note && counts) countElements(lowering, d, name, array.sort);
       if (lowering.nullable) refuseAny(d, checker, array.sort);
       scope.set(name, array.sort);
       const changes = !!symbol && lowering.sorted.has(symbol);
@@ -471,6 +485,7 @@ export function assign(
     const sort = scope.get(name) as ArraySort;
     const index = lowering.expected(left.argumentExpression, scope, executable, 'number');
     const value = lowering.expected(assignment.right, scope, executable, elementSort(sort));
+    noteElements(lowering, name, [value]);
     return [
       {
         loc,
@@ -517,6 +532,7 @@ export function assign(
     ts.isArrayLiteralExpression(unwrap(assignment.right))
   ) {
     const value = arrayValue(lowering, assignment.right, scope, executable, sort)!;
+    if (value.expr.kind === 'elements') noteElements(lowering, name, value.expr.values);
     return [{ kind: 'assign', name, expr: value.expr, loc }];
   }
   if (sort === 'object') fail(left, 'Expected a let local');

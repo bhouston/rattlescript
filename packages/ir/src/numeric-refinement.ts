@@ -52,7 +52,7 @@ function oneOf(type: string, value: Expr): Expr | undefined {
   const tests = membersOf(type).map((text): Expr | undefined => {
     if (/^(?:number|string|bigint|boolean|symbol)$/.test(text))
       return { kind: 'test', test: 'typeof', of: text, operand: value, loc };
-    if (text === 'Date') {
+    if (text === 'Date' || text === 'RegExp') {
       const object: Expr = { kind: 'test', test: 'typeof', of: 'object', operand: value, loc };
       const right: Expr = { kind: 'test', test: 'instanceof', of: text, operand: value, loc };
       return { kind: 'binary', op: '&&', left: object, right, loc };

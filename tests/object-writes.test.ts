@@ -423,6 +423,130 @@ export function same(x: bigint): bigint
   expect(await verify([save(own, 'vts')])).toEqual({ verified: ['old', 'same'], diagnostics: [] });
 });
 
+// A Map or a Set of scalars is no object that such a function can change (#1864).
+// A Map can have the value NaN, which is not equal to itself.
+const store = `/** @ensures Object.is(out.total, counts.get(name) ?? 0) */
+export function store(out: { total: number }, counts: ReadonlyMap<string, number>, name: string): void {
+  out.total = counts.get(name) ?? 0;
+}
+`;
+test('reads a Map and a Set beside an object that changes', async () => {
+  const source = `${store}/** @ensures Object.is(out.total, counts.get('a') ?? 0) */
+export function outer(out: { total: number }, counts: ReadonlyMap<string, number>): void { store(out, counts, 'a'); }
+/** @ensures out.found === names.has(name) */
+export function find(out: { found: boolean }, names: ReadonlySet<string>, name: string): void {
+  out.found = names.has(name);
+}`;
+  expect(await verify([save(source)])).toEqual({ verified: ['store', 'outer', 'find'], diagnostics: [] });
+  const out = { total: 0, found: false };
+  const { outer, find } = await load(source);
+  outer(out, new Map([['a', 4]]));
+  find(out, new Set(['b']), 'b');
+  expect(out).toEqual({ total: 4, found: true });
+  const js = `/** @param {{ total: number }} out
+ * @param {ReadonlyMap<string, bigint>} counts
+ * @returns {void}
+ * @ensures out.total === (counts.has('a') ? 1 : 2) */
+export function pick(out, counts) { out.total = counts.has('a') ? 1 : 2; }`;
+  expect(await verify([save(js, 'js')], { isolated: true })).toEqual({ verified: ['pick'], diagnostics: [] });
+});
+test.each([
+  [
+    '/** @ensures out.total === (counts.get("a") ?? 0) */',
+    'out: { total: number }, counts: ReadonlyMap<string, number>',
+    "out.total = counts.get('a') ?? 0;",
+    'Postcondition failed',
+  ],
+  [
+    '/** @ensures Object.is(out.total, 0) */',
+    'out: { total: number }, counts: ReadonlyMap<string, number>',
+    "out.total = counts.get('a') ?? 0;",
+    'Postcondition failed',
+  ],
+  [
+    "/** @ensures Object.is(out.total, counts.get('a') ?? 0) */",
+    'out: { total: number }, counts: ReadonlyMap<string, number>, more: ReadonlyMap<string, number>',
+    "store(out, more, 'a');",
+    'Postcondition failed',
+  ],
+  // The object in the Map can be the one that changes.
+  [
+    '/** @ensures true */',
+    'out: { total: number }, m: ReadonlyMap<string, { total: number }>',
+    'out.total = 1;',
+    'a ReadonlyMap or',
+  ],
+  ['/** @ensures true */', 'out: { total: number }, m: Map<string, number>', 'out.total = 1;', 'a ReadonlyMap or'],
+])('proves no more with a Map beside an object that changes: %s (%s)', async (contract, params, body, message) => {
+  const report = await verify([save(`${store}${contract}\nexport function f(${params}): void { ${body} }`)]);
+  expect(report.verified).toEqual(['store']);
+  expect(messages(report)).toEqual([expect.stringContaining(message)]);
+});
+test('an async function that changes an object takes no Map', async () => {
+  const report = await verify([
+    save(`/** @ensures true */
+export async function f(out: { total: number }, m: ReadonlyMap<string, number>, p: Promise<number>): Promise<void> {
+  const n = await p; out.total = n;
+}`),
+  ]);
+  expect(report.verified).toEqual([]);
+  expect(messages(report)).toEqual([expect.stringContaining('a ReadonlyMap or')]);
+});
+
+// A tuple is an object with the fields 0, 1 and so on (#1867).
+test('a function assigns to an element of a tuple', async () => {
+  const source = `/** @ensures range[0] === 0
+ * @ensures Object.is(range[1], old(range[1])) */
+export function reset(range: [number, number]): void { range[0] = 0; }
+/** @requires a !== b
+ * @ensures a[0] === 0 && b[0] === 1 */
+export function apart(a: [number, number], b: [number, number]): void { a[0] = 0; b[0] = 1; }
+/** @ensures r[0] === 1 */
+export function outer(r: [number, number]): void { reset(r); r[0] += 1; }`;
+  expect(await verify([save(source)])).toEqual({
+    verified: ['reset', 'apart', 'outer'],
+    diagnostics: [],
+  });
+  const [a, b] = [
+    [5, 6],
+    [7, 8],
+  ];
+  const { apart, outer } = await load(source);
+  apart(a, b);
+  outer(b);
+  expect([a, b]).toEqual([
+    [0, 6],
+    [1, 8],
+  ]);
+  const mixed = `/** @ensures range[0] === 1n && range[1] === 'x' && result === 2 */
+export function mixed(range: [bigint, string]): number { range[0] = 1n; range[1] = 'x'; return range.length; }`;
+  expect(await verify([save(mixed)])).toEqual({ verified: ['mixed'], diagnostics: [] });
+  const js = `/** @param {[number, number]} range
+ * @returns {void}
+ * @ensures range[0] === 0 */
+export function clear(range) { range[0] = 0; }`;
+  expect(await verify([save(js, 'js')], { isolated: true })).toEqual({ verified: ['clear'], diagnostics: [] });
+});
+test.each([
+  ['a: [number, number]', 'a[0] = 0;', 'a[1] === 0', 'Postcondition failed'],
+  // Two parameters can be the same array.
+  ['a: [number, number], b: [number, number]', 'a[0] = 0; b[0] = 1;', 'a[0] === 0', 'Postcondition failed'],
+  ['a: [string, string], b: readonly [string, string]', "a[0] = 'q';", 'b[0] === old(b[0])', 'Postcondition failed'],
+  ['a: [number, number], xs: readonly number[]', 'a[0] = 1;', 'true', 'can be the same array as another parameter'],
+  ['a: [number, number], o: { xs: number[] }', 'a[0] = 1;', 'true', 'can be the same array as another parameter'],
+  ['a: [number, number], o: { length: number }', 'a[0] = 1; o.length = 0;', 'true', 'length'],
+  ['a: [number, number]', 'a[0] = 1; a.push(3);', 'true', ''],
+  ['a: [number, number]', 'a[0] = 1; a.length = 2;', 'true', ''],
+  ['a: [number, number], i: number', 'a[i] = 1;', 'true', 'is changed here'],
+  ['a: [number, number]', '[a[0], a[1]] = [a[1], a[0]];', 'true', 'separately'],
+  ['o: { r: [number, number] }', 'o.r[0] = 1;', 'true', ''],
+])('a write to a tuple proves no more: (%s) { %s } %s', async (params, body, claim, message) => {
+  const report = await verify([save(`/** @ensures ${claim} */\nexport function f(${params}): void { ${body} }`)]);
+  expect(report.verified).toEqual([]);
+  expect(messages(report).join('\n')).toContain(message);
+  expect(report.diagnostics.length).toBeGreaterThan(0);
+});
+
 const rejected: [name: string, body: string, message: string][] = [
   ['a readonly field', 'export function f(a: { readonly value: bigint }): void { a.value = 1n; }', 'TS2540'],
   ['a Readonly object', 'export function f(a: Readonly<Account>): void { a.value = 1n; }', 'TS2540'],

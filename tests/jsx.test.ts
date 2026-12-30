@@ -574,12 +574,10 @@ test.each([
 // the spread diagnostic changes, so a single unsupported helper cannot hide the other dependencies.
 const withoutHelpers = (source: string) => source.replace(/\{\.\.\.[a-zA-Z]+\(props\)\}/g, '');
 const noRef = withoutHelpers(shapeCurve).replace('ref={pathRef}', '');
-const noPathRef = noRef.replace(', pathRef', '').replace('pathRef: unknown;', '');
 test.each([
   ['CurveImpl ref', withoutHelpers(shapeCurve), 'key, ref and __proto__'],
-  ['CurveImpl unknown path ref', noRef, 'A field of type unknown'],
-  ['CurveImpl layout hook', noPathRef, 'useChartLayout has no checked signature'],
-  ['CurveImpl class helper', noPathRef.replace('useChartLayout()', "'horizontal'"), 'clsx has no checked signature'],
+  ['CurveImpl layout hook', noRef, 'useChartLayout has no checked signature'],
+  ['CurveImpl class helper', noRef.replace('useChartLayout()', "'horizontal'"), 'clsx has no checked signature'],
   ['DotImpl class helper', withoutHelpers(shapeDot), 'clsx has no checked signature'],
   [
     'DotImpl numeric guard',
