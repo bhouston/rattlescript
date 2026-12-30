@@ -315,6 +315,8 @@ test('a spread array in Math.min and Math.max has limits', async () => {
   for (const [body, message] of [
     ['return Math.max(...xs, ...ys);', 'Math.max supports one spread argument. Call it once for each array'],
     ['return Math.min(...xs, next(ys));', 'Store this value in a const before the call, or put it before the spread'],
+    // JavaScript runs the call first, and it can change what a later argument reads.
+    ['return Math.min(...[next(ys), 7], ys.length);', 'The code in the spread runs before this argument'],
     ['return ys.map((y) => Math.max(y, ...xs)).length;', 'Impure array callback'],
   ] as const) {
     const { verified, messages } = await check(

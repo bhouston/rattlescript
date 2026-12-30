@@ -70,7 +70,7 @@ export function smallest(values: readonly number[]): number {
 - The result is one of the arguments, and none of them is less, or greater for `Math.max`. `-0` counts as less than `0`.
 - If an argument is NaN, so is the result. Require `values.every((value) => !Number.isNaN(value))` to rule that out.
 - Without another argument, an empty array gives `Infinity` for `Math.min` and `-Infinity` for `Math.max`. So a function with an integer result needs a proof that the array is not empty, or a fixed argument, as in `Math.max(0, ...xs)`.
-- An argument after the spread cannot call a function. In a contract, say what holds for all elements instead, as above.
+- An argument after the spread cannot call a function. If the spread calls one, as in `...xs.map(f)`, only a literal number can follow it. In a contract, say what holds for all elements instead, as above.
 - A JavaScript engine may throw a `RangeError` for a very long argument list. If that can happen, use a loop.
 
 ## Collect match lengths

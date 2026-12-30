@@ -21,15 +21,19 @@ import {
   word,
   type Typed,
 } from './scalar.js';
+import { written } from './object-writes.js';
 import { fail, location } from './unsupported.js';
 
-/** Whether an expression can run other code. */
-const callsCode = (node: ts.Node): boolean =>
+/** Whether an expression can run other code or change a variable. */
+const hasEffects = (node: ts.Node): boolean =>
   ts.isCallExpression(node) ||
   ts.isNewExpression(node) ||
   ts.isAwaitExpression(node) ||
   ts.isTaggedTemplateExpression(node) ||
-  !!ts.forEachChild(node, callsCode);
+  !!written(node) ||
+  !!ts.forEachChild(node, hasEffects);
+const isNumber = (node: ts.Expression): boolean =>
+  ts.isNumericLiteral(ts.isPrefixUnaryExpression(node) ? node.operand : node);
 
 // `Number.EPSILON` and other constants. Returns undefined for one without a meaning in this mode.
 export function numberConstant(lowering: Lowering, node: ts.PropertyAccessExpression): Typed | undefined {
@@ -226,9 +230,13 @@ export function mathCall(
     const fixed = node.arguments.filter((arg) => arg !== spread);
     const second = spread && fixed.find(ts.isSpreadElement);
     if (second) fail(second, `Math.${method} supports one spread argument. Call it once for each array`);
-    // The arguments are evaluated before the array, which a later one could change.
-    const late = spread && node.arguments.slice(node.arguments.indexOf(spread) + 1).find(callsCode);
+    // The engine evaluates the fixed arguments before the array, and JavaScript evaluates all of them in order.
+    const after = spread ? node.arguments.slice(node.arguments.indexOf(spread) + 1) : [];
+    const late = after.find(hasEffects);
     if (late) fail(late, 'Store this value in a const before the call, or put it before the spread');
+    const changed = spread && hasEffects(spread) && after.find((arg) => !isNumber(arg));
+    if (changed)
+      fail(changed, 'The code in the spread runs before this argument. Store the array in a const before the call');
     const arity = method === 'imul' ? 2 : 1;
     if (variadic ? node.arguments.length < 1 : node.arguments.length !== arity)
       fail(node, 'Invalid argument count for Math.' + method);
