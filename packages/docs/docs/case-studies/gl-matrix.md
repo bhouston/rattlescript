@@ -65,6 +65,8 @@ The determinant checks cover the zero and identity cases. For 3×3 and 4×4 matr
 
 We examined the exports across all ten implementation modules. The isolated checker cannot resolve the shared comparison helper in imported modules. Frobenius norm checks exceeded solver limits, and the symmetric rounding helper needs a fractional remainder ([#1425](https://github.com/bhouston/verifyscript/issues/1425)).
 
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 11 of the 38 contracts allow only one result for each permitted input, and 8 of these repeat the body of the function. Another 27 allow more than one result for some input.
+
 ## Supplementary checks of 135 output routines
 
 Most of the production functions write to an output parameter and return it. For [ordinary dense arrays](../supported/arrays.md), a JSDoc or TypeScript contract can check in-bounds writes and the identity of the returned array. The [study script](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/verification/writes.mjs) reads all nine vector, quaternion and matrix modules. It copies the statements before the final `return out` into typed functions that return nothing. These 135 checks are **excluded from the verified function count**.

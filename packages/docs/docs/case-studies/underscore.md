@@ -58,6 +58,8 @@ The [`isUndefined` study code](https://github.com/bhouston/underscore/blob/verif
 
 We scanned all 193 function bodies in `modules`, including 108 named top-level candidates, and tried contracts on 24 functions. The [`isElement` predicate](https://github.com/bhouston/underscore/blob/verifyscript-contracts/modules/isElement.js) tests the truthiness of its argument before reading `nodeType`. Even a required record type cannot currently pass that guard ([#1496](https://github.com/bhouston/verifyscript/issues/1496)). The slicing helpers `initial` and `rest` use [`_setup.js`](https://github.com/bhouston/underscore/blob/verifyscript-contracts/modules/_setup.js), whose dynamic `Function` constructor blocks verification. In `range`, renaming a local that shadows the function still leaves an unsupported `Array(length)` allocation. Factory functions such as `constant` return closures outside the supported result types.
 
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 5 of the 6 contracts allow only one result for each permitted input, and 3 of these repeat the body of the function. One more allows more than one result for some input.
+
 ## Run it yourself
 
 From the [Underscore study branch](https://github.com/bhouston/underscore/tree/verifyscript-contracts), run the following with the VerifyScript CLI on your path.

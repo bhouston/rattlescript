@@ -134,3 +134,5 @@ pnpm verify
 ## Limits to further coverage
 
 The reconnect handler consumes parsed events from an [async generator](https://github.com/bhouston/verifyscript/issues/1406) inside a local async function. VerifyScript checks [bounded consumers of scalar values](../supported/async.md#bounded-async-iteration). The nested handler and generator body remain unchecked, including how they carry the delay and last event ID between attempts.
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 3 of the 7 contracts allow only one result for each permitted input. One more allows more than one result for some input. The review gives no answer for the other 3.

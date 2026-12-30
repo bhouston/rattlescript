@@ -245,6 +245,32 @@ export function total(a, b) {
 }`,
     ['Math.trunc(b / 7)', 'b / 7'],
   ],
+  [
+    'a cosine has its limits for a finite angle',
+    `/**
+ * @param {number} t
+ * @returns {number}
+ * @requires 0 <= t && t <= 1
+ * @ensures 0 <= result && result <= 2
+ */
+export function easeInSine(t) {
+  return 1 - Math.cos(t * (Math.PI / 2));
+}`,
+    ['result <= 2', 'result <= 0.5'],
+  ],
+  [
+    'a power of 2 has a lower limit',
+    `/**
+ * @param {number} t
+ * @returns {number}
+ * @requires 0 <= t && t <= 1
+ * @ensures result >= -0.001
+ */
+export function easeInExpo(t) {
+  return (Math.pow(2, 10 * t) - 1) / 1023;
+}`,
+    ['result >= -0.001', 'result <= 0.5'],
+  ],
 ];
 test.each(bounded)('%s, with and without --isolated', async (_, source, [from, to]) => {
   const file = join(directory, 'bounded.js');
@@ -371,3 +397,38 @@ export function breaks(min, max, count) {
   },
   120_000,
 );
+
+// Each claim is false for one of the values at the edge of a rule: NaN, an infinity, -0, or an exponent whose power
+// underflows or overflows.
+test.each([
+  ['the power of -1075 is 0', '!Number.isNaN(t)', 't <= 0', 'Math.pow(2, t)', 'result > 0'],
+  ['the power of 1024 is infinite', 't >= 0', 't <= 1024', 'Math.pow(2, t)', 'Number.isFinite(result)'],
+  ['the power of NaN is NaN', '!(t < 0)', '!(t > 1)', 'Math.pow(2, t)', 'result > 0.5'],
+  ['the power of -0 is 1', 't >= 0', 't <= 1', 'Math.pow(2, t)', 'result > 1'],
+  ['the cosine of an infinite angle is NaN', '0 <= t', 't <= 1.5e308', '1 - Math.cos(t * 2)', 'result <= 2'],
+  ['the cosine of NaN is NaN', '!(t < 0)', '!(t > 1)', '1 - Math.cos(t * 2)', 'result <= 2'],
+  ['the condition is false for NaN', '!(t > 1)', 'implies(t <= 1, 1 <= u && u <= 2)', 'u / 3 + t * 0', 'result <= 1'],
+  ['the condition is open', '0 <= t && t <= 1', 'implies(t < 1, 1 <= u && u <= 2)', 'u / 3 + t * 0', 'result <= 1'],
+  ['no case is excluded', '0 <= t && t <= 1', '(t > 0 || 1 <= u && u <= 2)', 'u / 3 + t * 0', 'result <= 1'],
+])('a claim at the edge of a rule stays refused: %s', async (_, first, second, value, claim) => {
+  const file = join(directory, 'edge.js');
+  for (const isolated of [false, true]) {
+    writeFileSync(
+      file,
+      `/**
+ * @param {number} t
+ * @param {number} u
+ * @returns {number}
+ * @requires ${first}
+ * @requires ${second}
+ * @ensures ${claim}
+ */
+export function edge(t, u) {
+  return ${value};
+}`,
+    );
+    const { verified, diagnostics } = await verify([file], { isolated });
+    expect(verified).toEqual([]);
+    expect(diagnostics[0]!.message).toMatch(/^Postcondition/);
+  }
+});

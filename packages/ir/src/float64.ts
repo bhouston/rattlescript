@@ -936,8 +936,8 @@ export const powerBounds = (x: FP, power: FP): Bool[] => [
   power.isNaN().eq(x.isNaN()),
   x.isZero().implies(power.eq(x.ctx.Float.val(1, x.sort))),
   x.le(0).implies(power.ge(0).and(power.le(1))),
-  x.gt(0).implies(power.gt(0.5)),
-  x.gt(0).and(x.le(300)).implies(power.lt(1e301)),
+  x.ge(0).implies(power.gt(0.5)),
+  x.ge(0).and(x.le(300)).implies(power.lt(1e301)),
 ];
 
 // For unbiased exponent e in [0,51] the low 52-e fraction bits

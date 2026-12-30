@@ -56,6 +56,8 @@ The original inventory included 188 functions and methods. The branch moves the 
 
 The solver reached its limit on the range of `sinusoidalIn`. The proof of a [method default](https://github.com/bhouston/verifyscript/blob/main/tests/jsdoc-projections.test.ts) covers a helper that returns a fixed number. It gives no guarantee about a live clock. Other class checks encounter a possible replacement of `Tween.end` by a timeline label assignment ([#1424](https://github.com/bhouston/verifyscript/issues/1424)) and suppressed TypeScript diagnostics in dependencies.
 
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 4 of the 42 contracts allow only one result for each permitted input, by repeating the body of the function. Another 35 allow more than one result for some input. The review gives no answer for the other 3.
+
 ## Run it yourself
 
 From the [study branch](https://github.com/bhouston/tween.js/tree/verifyscript-contracts), run the verifier and the [reproduction](https://github.com/bhouston/tween.js/blob/verifyscript-contracts/verifyscript-repro.mjs). Use Node 24 or later for the TypeScript import.

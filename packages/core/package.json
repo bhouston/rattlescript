@@ -39,6 +39,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./generated-inputs": {
+      "types": "./dist/generated-inputs.d.ts",
+      "default": "./dist/generated-inputs.js"
+    },
     "./jsdoc": {
       "types": "./jsdoc.d.ts"
     }

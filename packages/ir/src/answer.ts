@@ -1,5 +1,5 @@
 import { captureInputs, replayArrays, replayWitnesses } from './replay-arrays.js';
-import { numericSample } from './numeric-samples.js';
+import { boundedSamples, numericSample } from './numeric-samples.js';
 import { sampleSeed } from './generated-inputs.js';
 import { recordSample } from './record-samples.js';
 import {
@@ -624,7 +624,7 @@ export class Answering {
           seed = 0,
           strategy: QueryTiming['strategy'] = 'retry',
         ) => {
-          const other = new this.ctx.Solver();
+          const other = new (facts[0]?.ctx ?? this.ctx).Solver();
           limitSolver(other, resources, timeoutMs);
           if (seed) other.set('random_seed', seed);
           other.add(...facts);
@@ -650,7 +650,7 @@ export class Answering {
           }
         };
         // A goal may not depend on float values, but they would still become bits.
-        const apart = (facts: Bool[]) => weaker(withoutFloats(this.ctx, facts), 'boolean');
+        const apart = (facts: Bool[], ctx = this.ctx) => weaker(withoutFloats(ctx, facts), 'boolean');
         // Bit-blasting the rounded comparisons can use the whole limit even
         // when the unit bound suffices. Freeing them only adds models, so unsat
         // proves the goal and any other answer proves nothing. The same holds for the length of a text as a binary64.
@@ -725,23 +725,23 @@ export class Answering {
             limit = originalLimit;
             return structured;
           }
-          const values = numericSample(fn, random);
-          if (!values) return false;
-          const chosen: [Z3Expr, Z3Expr][] = [];
-          for (const [i, arg] of args.entries()) {
-            if (arg.sort !== 'float64' || !this.ctx.isConst(arg.z)) return false;
-            chosen.push([arg.z, this.ctx.Float.val(values[i]!, this.ctx.Float.sort64())]);
-          }
           const facts = [...solver.assertions(), q.formula];
-          return (
-            (await search(
-              [
-                ...facts.map((f) => this.ctx.substitute(f, ...chosen) as Bool),
-                ...chosen.map(([a, b]) => a.eq(b) as Bool),
-              ],
-              resourceLimits.sample,
-            )) === 'sat'
-          );
+          const values = random ? undefined : numericSample(fn);
+          for (const row of random ? boundedSamples(fn, q.loc) : values ? [values] : []) {
+            const chosen: [Z3Expr, Z3Expr][] = [];
+            for (const [i, arg] of args.entries()) {
+              if ((arg.sort !== 'float64' && arg.sort !== 'number') || !this.ctx.isConst(arg.z)) return false;
+              const { Float, Int, Bool } = this.ctx;
+              chosen.push([arg.z, arg.sort === 'number' ? Int.val(row[i]!) : Float.val(row[i]!, Float.sort64())]);
+              if (arg.sort === 'number' && arg.negativeZero) chosen.push([arg.negativeZero, Bool.val(false)]);
+            }
+            const violation = [
+              ...facts.map((f) => this.ctx.substitute(f, ...chosen) as Bool),
+              ...chosen.map(([a, b]) => a.eq(b) as Bool),
+            ];
+            if ((await search(violation, resourceLimits.sample)) === 'sat') return true;
+          }
+          return false;
         };
         // Test the operands of a value in place of the rounded value. The tests only add models, so unsat proves the
         // goal. The inputs of a model can show a violation of the original formula.
@@ -807,9 +807,8 @@ export class Answering {
           }
         };
         // A query without a quick answer often has one in another form. A failed attempt says nothing about it.
-        const restated = async (facts: Bool[]): Promise<Answer> => {
+        const restated = async (facts: Bool[], ctx = this.ctx): Promise<Answer> => {
           const originalLimit = limit;
-          const { ctx } = this;
           const most = Math.min(budget, resourceLimits.fresh);
           const rules = async (facts: Bool[]): Promise<Answer> => {
             const easier = restate(ctx, facts);
@@ -856,7 +855,7 @@ export class Answering {
               // An attempt without an answer took all its steps, and one with an answer few.
               left -= resources;
             }
-            if (!q.expectSat && (await apart(facts)) === 'unsat') return 'unsat';
+            if (!q.expectSat && (await apart(facts, ctx)) === 'unsat') return 'unsat';
             const outcome = await rules(facts);
             if (outcome !== 'unknown') return outcome;
             // Constants can hide that a rule applies, but simpler formulas can also lose the form that a rule needs.
@@ -1052,8 +1051,8 @@ export class Answering {
         const rounded = async (): Promise<Answer> =>
           q.expectSat
             ? 'unknown'
-            : this.aside(facts, async (copies, ctx) => {
-                const order = await weaker(ordered(ctx, copies, true)?.formulas, 'restated');
+            : this.aside([...facts, ...problem.relaxFacts], async (copies, ctx) => {
+                const order = await weaker(ordered(ctx, copies.slice(0, facts.length), true)?.formulas, 'restated');
                 return order === 'unknown' ? weaker(approximate(ctx, copies), 'restated') : order;
               });
         // The circuit of a square root in a call can use all the memory, even in the first steps. So the easier forms come first.
@@ -1065,39 +1064,56 @@ export class Answering {
         }
         if (status === 'unknown' && easier) {
           // What Z3 tries here must not lead a longer search astray, so this is not the solver of that search.
-          const quick = new this.ctx.Solver();
-          const originalLimit = limit;
-          limitSolver(quick, resourceLimits.quick, timeoutMs);
-          quick.add(...earlier);
-          quick.push();
-          quick.add(...[...solver.assertions()].slice(earlier.length));
-          status = await attempt('solver', resourceLimits.quick, () => quick.check(), quick);
-          limit = originalLimit;
-          if (status === 'sat') retry = quick;
-          else quick.release();
-          if (status === 'unknown') {
-            if (!early) {
-              status = await restated(facts);
-              // Most proofs about rounding end here.
-              if (status === 'unknown') status = await rounded();
-            }
+          const quickly = async (before: Bool[], goal: Bool[], whole: Bool[], ctx: Context): Promise<Answer> => {
+            const quick = new ctx.Solver();
+            const originalLimit = limit;
+            limitSolver(quick, resourceLimits.quick, timeoutMs);
+            quick.add(...before);
+            quick.push();
+            quick.add(...goal);
+            const outcome = await attempt('solver', resourceLimits.quick, () => quick.check(), quick);
+            limit = originalLimit;
+            if (outcome === 'sat') retry = quick;
+            else quick.release();
+            if (outcome !== 'unknown' || early) return outcome;
+            const found = await restated(whole, ctx);
             // The model satisfies the rules for sets too.
-            if (status === 'sat') first = 'sat';
-            // After push() Z3 solves incrementally, which is far slower for bits alone than one translation of the query.
-            else if (status === 'unknown' && !problem.sets && onlyFloats(facts)) {
-              translated = true;
-              status = await search([...solver.assertions()], allowed);
-            } else if (status === 'unknown' && !problem.sets && !q.expectSat) {
-              const plain = withoutCalls(this.ctx, restate(this.ctx, facts)?.formulas ?? facts);
-              const originalLimit = limit;
-              const outcome = plain && (await search(plain, resourceLimits.restricted, 0, 'restated'));
-              limit = originalLimit;
-              if (outcome === 'unsat') status = outcome;
-              else if (outcome === 'sat') {
-                retry!.release();
-                retry = undefined;
-              }
-            }
+            if (found === 'sat' && ctx === this.ctx) first = 'sat';
+            return found;
+          };
+          const goal = [...solver.assertions()].slice(earlier.length);
+          // Even a solver of its own leaves terms in the context, and each of them can change which way the search goes.
+          status = await this.aside([...earlier, ...goal, ...facts], async (copies, ctx) => {
+            const start = earlier.length + goal.length;
+            const outcome = await quickly(
+              copies.slice(0, earlier.length),
+              copies.slice(earlier.length, start),
+              copies.slice(start),
+              ctx,
+            );
+            (retry as typeof solver | undefined)?.release();
+            retry = undefined;
+            return outcome;
+          });
+          // Only a model of this context can say what the values of the function are.
+          if (status === 'sat') status = await quickly(earlier, goal, facts, this.ctx);
+          // Most proofs about rounding end here.
+          if (status === 'unknown' && !early) status = await rounded();
+          // After push() Z3 solves incrementally, which is far slower for bits alone than one translation of the query.
+          if (status === 'unknown' && !problem.sets && onlyFloats(facts)) {
+            translated = true;
+            status = await search([...solver.assertions()], allowed);
+          } else if (status === 'unknown' && !problem.sets && !q.expectSat) {
+            const originalLimit = limit;
+            const outcome = await this.aside(facts, async (copies, ctx) => {
+              const plain = withoutCalls(ctx, restate(ctx, copies)?.formulas ?? copies);
+              const found = plain ? await search(plain, resourceLimits.restricted, 0, 'restated') : 'unknown';
+              (retry as typeof solver | undefined)?.release();
+              retry = undefined;
+              return found;
+            });
+            limit = originalLimit;
+            if (outcome === 'unsat') status = outcome;
           }
         }
         if (status === 'unknown') status = await attempt('solver', allowed, () => solver.check());
@@ -1265,7 +1281,7 @@ export class Answering {
         const impossible = !!found && !!vague && !this.ctx.isFalse(found.eval(vague, true));
         if (impossible) {
           found!.release();
-          retry?.release();
+          (retry as typeof solver | undefined)?.release();
           retry = undefined;
           // Another model can still show a failure that happens. Short arrays are easier to find.
           const real = [...solver.assertions(), vague!.not()];
@@ -1282,7 +1298,7 @@ export class Answering {
           if (!right.length) break;
           found.release();
           found = undefined;
-          retry?.release();
+          (retry as typeof solver | undefined)?.release();
           retry = undefined;
           known.push(...right.map((call) => call.is.implies(call.right)));
           const real = [...solver.assertions(), ...known, ...(vague ? [vague.not()] : [])];
