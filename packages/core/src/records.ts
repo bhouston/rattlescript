@@ -52,6 +52,7 @@ import {
 import { strip } from './inner-functions.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
+import { builtIn } from './extensions.js';
 import { dateHint, fail as unsupported, location, Unsupported } from './unsupported.js';
 import { valueSymbol } from './module-scope.js';
 import { asDeclared } from './property-origin.js';
@@ -1464,6 +1465,8 @@ export function objectUnion(
   const objects = given.types.filter((t) => t.flags & ts.TypeFlags.Object);
   const [held] = objects;
   if (objects.length !== 1 || !isObject(held!, checker) || held!.getCallSignatures().length) return;
+  // A type of the platform such as Date is no plain object. `scalarUnion` knows those that can be in a union.
+  if (held!.getSymbol()?.declarations?.some(builtIn)) return;
   // A scalar in the place of the object would not have the kind `object`.
   if (canBeFalse(held!, checker) || takesScalar(held!, checker)) return;
   const kinds = scalarUnion(given, nilOf(given), false, false, held);
