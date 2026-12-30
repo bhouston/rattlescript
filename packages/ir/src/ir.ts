@@ -204,6 +204,8 @@ export interface Param {
   sort: Sort | ArraySort | CollectionSort;
   /** The array has the values of a Set in their order. */
   set?: true;
+  /** The array can be a typed array, which can have more elements than an ordinary one. */
+  typed?: true;
   /** The class of an object, if the class has invariants. */
   class?: string;
   /** The null object stands for this value of a parameter of a method. */
