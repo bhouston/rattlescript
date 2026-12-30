@@ -60,6 +60,7 @@ module.exports = {
             'case-studies/nodemon',
             'case-studies/openlayers',
             'case-studies/pixijs',
+            'case-studies/playcanvas',
             'case-studies/qs',
             'case-studies/ramda',
             'case-studies/react',

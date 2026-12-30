@@ -76,11 +76,11 @@ function reads(use: ts.Expression, checker: ts.TypeChecker): boolean {
 }
 
 /** The types of the elements that the test of the first one leaves, or undefined if it does not tell the arrays apart. */
-function otherElements(array: ts.Type, { like }: { like: ts.TypeFlags }, checker: ts.TypeChecker) {
+function otherElements(arrays: ts.Type[], { like }: { like: ts.TypeFlags }, checker: ts.TypeChecker) {
   const known = ts.TypeFlags.NumberLike | ts.TypeFlags.StringLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.Object;
   const scalar = like === ts.TypeFlags.NumberLike ? checker.getNumberType() : checker.getStringType();
   const left: ts.Type[] = [];
-  for (const type of partsOf(array)) {
+  for (const type of arrays) {
     if (!checker.isArrayType(type)) return;
     const parts = partsOf(checker.getTypeArguments(type as ts.TypeReference)[0]!);
     if (parts.every(({ flags }) => flags & like)) continue;
@@ -137,7 +137,7 @@ export function testedCast(value: ts.Expression, checker: ts.TypeChecker): boole
       !parent.initializer &&
       (parent.parent as ts.FunctionLikeDeclaration).body === guard.parent &&
       isArrayOf(checker.getTypeAtLocation(value), kind!.plain) &&
-      !!otherElements(checker.getTypeAtLocation(name), kind!, checker) &&
+      !!otherElements(partsOf(checker.getTypeAtLocation(name)), kind!, checker) &&
       usesOf(variable).every((use) => use === name || within(guard.elseStatement)(use) || reads(use, checker))
     );
   }
@@ -176,10 +176,20 @@ export function testedCast(value: ts.Expression, checker: ts.TypeChecker): boole
   )
     return false;
 
-  const others = otherElements(checker.getTypeAtLocation(name), kind!, checker);
-  // An array inside the other one is unpacked, so the variable never starts with an array.
-  const left = others?.filter((part) => !start || !checker.isArrayType(part));
-  if (!left) return false;
+  const elementsOf = (type: ts.Type) =>
+    checker.isArrayType(type) ? partsOf(checker.getTypeArguments(type as ts.TypeReference)[0]!) : [];
+  const isNested = (type: ts.Type) => {
+    const elements = elementsOf(type);
+    return elements.length > 0 && elements.every((element) => checker.isArrayType(element));
+  };
+  // Of an array that has only arrays, the variable holds the first one. An array in that one, or beside other elements,
+  // would stay.
+  const held = partsOf(checker.getTypeAtLocation(parameter.name)).flatMap((type) =>
+    start && isNested(type) ? elementsOf(type) : type,
+  );
+  if (start && held.some((type) => elementsOf(type).some((element) => checker.isArrayType(element)))) return false;
+  const left = otherElements(held, kind!, checker);
+  if (!left || !otherElements(partsOf(checker.getTypeAtLocation(name)), kind!, checker)) return false;
 
   // The new array has only literals and members that every other element has with the right type.
   const list = bindingOf(change.right);
@@ -197,7 +207,8 @@ export function testedCast(value: ts.Expression, checker: ts.TypeChecker): boole
   const isShown = (item: ts.Expression) => {
     if (ts.isNumericLiteral(item) || ts.isStringLiteral(item))
       return !!(checker.getTypeAtLocation(item).flags & kind!.like);
-    const from = ts.isPropertyAccessExpression(item) && unwrap(item.expression);
+    // `flat[i]?.x` can be undefined.
+    const from = ts.isPropertyAccessExpression(item) && !ts.isOptionalChain(item) && unwrap(item.expression);
     if (!from || !ts.isElementAccessExpression(from) || !ts.isIdentifier(from.expression)) return false;
     if (bindingOf(from.expression) !== variable) return false;
     const { text } = (item as ts.PropertyAccessExpression).name;
