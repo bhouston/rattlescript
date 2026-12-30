@@ -7,6 +7,7 @@ import {
   elementSort,
   isArray,
   isNullable,
+  isPair,
   sourceNames,
   statements as allStatements,
 } from '@verifyscript/ir';
@@ -489,11 +490,14 @@ function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, 
     ? { name: '#visit' + node.pos, sort: local.lists.map(({ name, sort }) => ({ name, sort })), array: true, map: true }
     : lowering.entriesOf(source);
   // `for (const [low, high] of ranges)`
-  const { checker } = lowering;
-  const visitedType = checker.getTypeAtLocation(source);
-  const ofPairs =
-    checker.isArrayType(visitedType) &&
-    checker.isTupleType(checker.getTypeArguments(visitedType as ts.TypeReference)[0]!);
+  const ofPairs = () => {
+    const path = lowering.isName(source) ? recordPath(lowering, source, scope, executable) : undefined;
+    const { checker } = lowering;
+    const type = checker.getTypeAtLocation(source);
+    return path
+      ? isPair(path.sort)
+      : checker.isArrayType(type) && checker.isTupleType(checker.getTypeArguments(type as ts.TypeReference)[0]!);
+  };
   if (enumeration === 'entries') {
     const [k, v] = ts.isArrayBindingPattern(binding) ? binding.elements : [];
     if (
@@ -513,7 +517,7 @@ function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, 
       fail(binding, 'Write for (const [key, value] of Object.entries(o))');
     key = k.name;
     element = v.name;
-  } else if (ts.isArrayBindingPattern(binding) && !entries && !local && !ofPairs) {
+  } else if (ts.isArrayBindingPattern(binding) && !entries && !local && !ofPairs()) {
     const [i, x] = binding.elements;
     if (
       binding.elements.length !== 2 ||
