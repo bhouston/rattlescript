@@ -443,7 +443,9 @@ export function guardExports(
         }),
       );
   for (const fn of functions)
-    if (fn.rows)
+    if (fn.rowInputs)
+      diagnostics.push(parsed.original({ ...fn.loc, message: 'Checked exports do not support matrix parameters' }));
+    else if (fn.rows)
       diagnostics.push(parsed.original({ ...fn.loc, message: 'Checked exports do not support nested array results' }));
   // The guard checks only named fields. An extra enumerable getter could run even if the loop ignores its value.
   for (const fn of functions)

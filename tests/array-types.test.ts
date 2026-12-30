@@ -115,12 +115,20 @@ test.each([
   ['Numbers', `${expected}, found Numbers, ${generic}`],
   ['Named', `${expected}, found Named, ${generic}`],
   ['Readonly<Pair>', expected],
-  ['Grid', `${expected}, found Grid, which is an array. Array parameters need elements that are scalars`],
   ['Tree', `${expected}, found Tree, which is an array. Array parameters need elements that are scalars`],
 ])('%s is rejected', async (type, message) => {
   const { verified, messages } = await check(`${types}export function f(xs: ${type}): number { return 0; }`);
   expect(verified).toEqual([]);
   expect(messages).toEqual([expect.stringContaining(message)]);
+});
+
+test('Grid exposes its outer length but a row cannot be read as a scalar', async () => {
+  const source = (value: string) => `${types}
+  /** @ensures result === xs.length */
+  export function f(xs:Grid):number{return ${value};}`;
+  expect(await check(source('xs.length'))).toEqual({ verified: ['f'], messages: [] });
+  expect(await check(source('0'))).toEqual(failed);
+  expect((await check(source('xs[0].length'))).messages).toEqual([expect.stringContaining('Read the matrix length')]);
 });
 
 test('a type of the project with the name Readonly is another type', async () => {
