@@ -27,6 +27,8 @@ export interface Library {
   objects: Map<string, { type: string; nullable?: true }>;
   methods: Map<string, ReadMethod>;
   external: Map<string, ExternalMethod>;
+  /** Fields with a value that code or the platform can change, declared by `get` and `set`. No proof keeps one. */
+  accessors: Map<string, { get?: ExternalMethod; set?: ExternalMethod }>;
 }
 export type Libraries = Map<string, Library>;
 
@@ -331,9 +333,11 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
         objects: new Map(),
         methods: new Map(),
         external: new Map(),
+        accessors: new Map(),
       };
       if (name === 'Math' || name === 'NumberConstructor') lib.intrinsics = new Set();
       const pending = new Map<string, ts.MethodSignature>();
+      const accessors: ts.AccessorDeclaration[] = [];
       libs.set(name, lib);
       const tagsOnType = ts.getJSDocTags(node);
       if (tagsOnType.length) {
@@ -370,14 +374,17 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
           hasIndex = true;
           continue;
         }
+        const accessor = ts.isAccessor(member);
         if (
-          (!ts.isPropertySignature(member) && !ts.isMethodSignature(member)) ||
+          (!ts.isPropertySignature(member) && !ts.isMethodSignature(member) && !accessor) ||
           !ts.isIdentifier(member.name) ||
-          member.questionToken
+          (!accessor && member.questionToken)
         )
           reject(member, 'Expected a required field or method');
         const key = member.name.text;
         if (
+          // A field can have both `get` and `set`.
+          accessors.some((a) => a.name.getText(source) === key && !(accessor && a.kind !== member.kind)) ||
           lib.fields.has(key) ||
           lib.objects.has(key) ||
           lib.methods.has(key) ||
@@ -385,6 +392,11 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
           lib.intrinsics?.has(key)
         )
           reject(member, 'Duplicate member ' + key);
+        if (accessor) {
+          if (lib.intrinsics || member.body) reject(member, 'Expected a field without get and set');
+          accessors.push(member);
+          continue;
+        }
         if (
           ts.isMethodSignature(member) &&
           (tags.some((t) => t.tagName.text === 'requires' || t.tagName.text === 'ensures') ||
@@ -505,6 +517,14 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
       }
       // Resolve this.field after all fields have been declared.
       for (const [key, member] of pending) lib.external.set(key, externalMethod(name + '.' + key, member, lib, reject));
+      for (const member of accessors) {
+        const key = (member.name as ts.Identifier).text;
+        const get = ts.isGetAccessor(member);
+        const spec = externalMethod(name + '.' + key, member, lib, reject);
+        if (spec.params.length !== (get ? 0 : 1) || spec.params[0]?.optional || (spec.sort === 'void') === get)
+          reject(member, get ? 'Expected a type for the value that a read gives' : 'Expected one required parameter');
+        lib.accessors.set(key, { ...lib.accessors.get(key), [get ? 'get' : 'set']: spec });
+      }
       if (lib.elements && (lib.fields.get('length')?.range?.min ?? -1) < 0)
         reject(node, 'Indexed reads require a nonnegative length field');
       if (lib.methods.size) {

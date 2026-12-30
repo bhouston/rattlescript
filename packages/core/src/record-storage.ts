@@ -73,7 +73,7 @@ export function declaredObjects(lowering: Lowering, d: ts.VariableDeclaration): 
   return { sort: nil.null ? maybeElement(sort, nullable('boolean', nil) as Nullable) : sort, type };
 }
 
-/** Whether an expression gives an array in which each element is an object. */
+/** Whether an expression gives an array in which each element is an object or an array with a fixed length. */
 export function holdsObjects(lowering: Lowering, node: ts.Expression): boolean {
   const { checker, methods } = lowering;
   if (methods) return false;
@@ -82,7 +82,9 @@ export function holdsObjects(lowering: Lowering, node: ts.Expression): boolean {
   const type = ts.isOptionalChain(node) && !lowering.chains(node) ? checker.getNonNullableType(whole) : whole;
   const element = checker.isArrayType(type) && checker.getIndexTypeOfType(type, ts.IndexKind.Number);
   // TypeScript gives `unknown` without null the type `{}`.
-  return !!element && !anything(element) && isObject(checker.getNonNullableType(element), checker);
+  if (!element || anything(element)) return false;
+  const present = checker.getNonNullableType(element);
+  return isObject(present, checker) || checker.isTupleType(present);
 }
 
 /** The fields of a new object without a declared type, or of an object that has a name. */

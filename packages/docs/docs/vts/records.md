@@ -217,6 +217,7 @@ A caller knows what the `@ensures` clauses say and that no other field of any ob
 - **Other parameters and result.** The other parameters are numbers, bigints, booleans, strings, or arrays of those. An [async function](../supported/async.md) can also change an array parameter directly. The result is one of the scalars or nothing. Type parameters, default values, optional and rest parameters are rejected.
 - **Comparisons.** If TypeScript reports TS2367 for a comparison of two parameters, use `!Object.is(a, b)` to test that they differ.
 - **Loops.** A loop needs an `@invariant` for each field that code after it relies on. A loop with calls, an `await` or writes through changing references can forget the field in all objects, so state what the loop leaves unchanged in its invariant, or move the calculation into a helper that takes and returns the field value.
+- **With `--isolated`.** The rules are the same. If a class in the files of the run has an `@invariant`, the function cannot change a field that the invariant reads, or any array, because its parameter could be an instance. Declare the parameter [with the class](../classes/isolated.md#check-a-function-with-a-class-argument) instead.
 - **Contracts.** `old` works only in `@ensures`, or in an `ensures` clause of a `.vts` file.
 - **Assumptions.** The proof assumes that every field is an own data property, that the object is not frozen and that no object is the prototype of another.
 - `--checked-exports` rejects these functions, because a guard cannot show that two arguments are different objects with plain fields.
@@ -374,7 +375,7 @@ export function above(order: Order, limit: number): boolean {
 - **Outer array of such a read.** The outer array is a parameter, or an array of its elements such as `orders.filter(...)`, `[...orders]` or `[orders[0]]`. An array built with `push`, the result of a function and an array in a field such as `shop.orders` are rejected.
 - **Elements with only arrays.** The elements of an array can have only arrays in their fields, as in `readonly { items: Item[] }[]`.
 - **Identity.** Two fields can hold the same array. Two arrays cannot be compared with `===`.
-- **Rejected.** An array in a record that can be missing or in a tagged union, a tuple and an array of arrays. A [class method](../classes.md) cannot read an element of such an array. `--float64` rejects arrays.
+- **Rejected.** An array in a record that can be missing or in a tagged union, and an array of arrays. An [array with a fixed length](../supported/arrays.md#arrays-with-a-fixed-length) works. A [class method](../classes.md) cannot read an element of such an array. `--float64` rejects arrays.
 
 ## Return an object with an array
 

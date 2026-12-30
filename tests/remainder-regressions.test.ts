@@ -493,7 +493,7 @@ test('does not take a square for a product, and rejects other powers', async () 
   expect(await messages('x ** 2', 'Number.isNaN(x) || result === x * x')).toEqual(['Postcondition failed']);
   expect(await messages('x ** 2', 'result >= 0')).toEqual(['Postcondition failed']);
   expect(await messages('(x) ** (2)', 'Number.isNaN(x) || result >= 0')).toEqual([]);
-  for (const returned of ['x ** 3', 'x ** 0.5', 'x ** x', '2 ** x', 'x ** -2'])
+  for (const returned of ['x ** 3', 'x ** 0.5', 'x ** x', '10 ** x', 'x ** -2'])
     expect((await messages(returned))[0], returned).toContain('A power works only on integer constants');
 });
 

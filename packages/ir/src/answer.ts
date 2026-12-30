@@ -34,7 +34,7 @@ import {
   unionOf,
   withIndexes,
 } from './ir.js';
-import { isPair } from './shapes.js';
+import { holdsPair } from './shapes.js';
 import type {
   ArraySort,
   Diagnostic,
@@ -50,7 +50,16 @@ import type {
 import { forms, valuesOf, type Limit } from './loop-limits.js';
 import { support, type Assumption, type Support } from './premises.js';
 import { suggestWhole } from './number-types.js';
-import { onlyFloats, ordered, restate, simpleValues, useFloats, valueAt, withoutFloats } from './restate.js';
+import {
+  onlyFloats,
+  ordered,
+  restate,
+  simpleValues,
+  useFloats,
+  valueAt,
+  withoutCalls,
+  withoutFloats,
+} from './restate.js';
 import { simplestModel, type Special } from './simplest-model.js';
 import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTimeoutMs } from './solver-limits.js';
 import { resourceDelta } from './verified-resources.js';
@@ -253,8 +262,13 @@ function setField(fields: Fields, [key, ...rest]: string[], value: string) {
   setField(inner, rest, value);
 }
 
-const showFields = (fields: Fields): string =>
-  `{ ${[...fields].map(([key, value]) => `${key}: ${typeof value === 'string' ? value : showFields(value)}`).join(', ')} }`;
+const showFields = (fields: Fields): string => {
+  const values = [...fields].map(([key, value]) => [key, typeof value === 'string' ? value : showFields(value)]);
+  // An array with a fixed length. No object has a field with such a name.
+  return fields.has('0')
+    ? `[${values.map(([, value]) => value).join(', ')}]`
+    : `{ ${values.map(([key, value]) => `${key}: ${value}`).join(', ')} }`;
+};
 
 // Print at most this many array cells in a counterexample.
 const CELLS = 8;
@@ -958,7 +972,6 @@ export class Answering {
             : 'unknown';
         let status: Answer = first === 'sat' || short === 'sat' ? 'sat' : 'unknown';
         let translated = false;
-        let tryCongruence = false;
         const facts = [...earlier, q.formula, ...(problem.sets ? [problem.sets] : [])];
         if (
           status === 'unknown' &&
@@ -980,18 +993,25 @@ export class Answering {
           else quick.release();
           if (status === 'unknown') {
             status = await restated(facts);
-            const circuit = status === 'unknown' && !problem.sets && onlyFloats(facts);
-            if (status === 'unknown' && !q.expectSat) {
-              // A square root circuit can exhaust the solver before a final retry.
-              if (circuit) status = await weaker(ordered(this.ctx, facts, true)?.formulas, 'restated');
-              else tryCongruence = true;
-            }
+            // A square root circuit can exhaust the solver before a later retry, and most proofs about rounding end here.
+            if (status === 'unknown' && !q.expectSat)
+              status = await weaker(ordered(this.ctx, facts, true)?.formulas, 'restated');
             // The model satisfies the rules for sets too.
             if (status === 'sat') first = 'sat';
             // After push() Z3 solves incrementally, which is far slower for bits alone than one translation of the query.
-            else if (status === 'unknown' && circuit) {
+            else if (status === 'unknown' && !problem.sets && onlyFloats(facts)) {
               translated = true;
               status = await search([...solver.assertions()], allowed);
+            } else if (status === 'unknown' && !problem.sets && !q.expectSat) {
+              const plain = withoutCalls(this.ctx, restate(this.ctx, facts)?.formulas ?? facts);
+              const originalLimit = limit;
+              const outcome = plain && (await search(plain, resourceLimits.restricted, 0, 'restated'));
+              limit = originalLimit;
+              if (outcome === 'unsat') status = outcome;
+              else if (outcome === 'sat') {
+                retry!.release();
+                retry = undefined;
+              }
             }
           }
         }
@@ -1133,9 +1153,6 @@ export class Answering {
         }
         const sampled = status === 'unknown' && (await sample(true));
         if (sampled) status = 'sat';
-        // Creating fresh functions earlier can change Z3's search order for the original goal.
-        if (status === 'unknown' && tryCongruence)
-          status = await weaker(ordered(this.ctx, facts, true)?.formulas, 'restated');
         let found = status === 'sat' && !q.expectSat ? modelOf(retry ?? solver) : undefined;
         const vague = problem.vague.length ? this.ctx.Or(...problem.vague) : undefined;
         const impossible = !!found && !!vague && !this.ctx.isFalse(found.eval(vague, true));
@@ -1168,7 +1185,7 @@ export class Answering {
         }
         if (found) {
           // A method can have other names with a number, such as `this.elements.1`.
-          const pairs = [...(fn.records ?? []), ...(fn.object ? [fn.object] : [])].some((r) => isPair(r.sort));
+          const pairs = [...(fn.records ?? []), ...(fn.object ? [fn.object] : [])].some((r) => holdsPair(r.sort));
           const written = (name: string) => (pairs ? withIndexes(name) : name);
           const inSource = ({ cells, witness, counterexample, ...rest }: ReturnType<typeof describe>) => {
             const model = Object.fromEntries(

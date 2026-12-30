@@ -30,10 +30,10 @@ export class ProofPass {
     /** The functions in that form now. An edit can change it alone, such as one that adds the type `int`. */
     wider: (name: string) => Fn[] | undefined,
   ) {
-    const key = JSON.stringify(members.map((fn) => [fn.loc.file, fn.name]));
+    const key = JSON.stringify(members.map((fn) => [fn.loc.file, fn.name, ...(fn.linked ? ['linked'] : [])]));
     const old = this.previous?.get(key);
     // A library contract and a body that its callers run are compared like a proof, but have none.
-    const count = members.filter((fn) => !fn.trusted && !fn.expanded).length;
+    const count = members.filter((fn) => !fn.trusted && !fn.expanded && !fn.linked).length;
     // Compare the complete lowered input including signed zeros, BigInts,
     // sets and the actual specifications loaded from external declarations.
     if (

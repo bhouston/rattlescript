@@ -229,7 +229,6 @@ test.each([
     'return m.rows.length;',
     'An array in a field needs elements that are scalars or objects of one plain type',
   ],
-  ['m: { pair: [number, number] }', 'return m.pair[0];', 'An array in a field can be read only in a parameter'],
   [
     'a: Order, b: Order',
     'return a.items === b.items ? 1 : 2;',
