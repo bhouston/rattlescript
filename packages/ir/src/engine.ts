@@ -3616,9 +3616,11 @@ class Execution {
         if (a.sort === 'float64' || b.sort === 'float64') {
           if (a.sort !== 'float64' || b.sort !== 'float64') throw new Unsupported(loc, 'Expected two floats');
           if (e.op === '**') {
-            if (floatingLiteral(e.right) !== 2) throw new Unsupported(loc, 'Unsupported floating-point operation **');
-            this.fresh++;
-            return fp.square(a);
+            const square = floatingLiteral(e.right) === 2;
+            if (!square && floatingLiteral(e.left) !== 2)
+              throw new Unsupported(loc, 'Unsupported floating-point operation **');
+            if (fp.constant(b.z) === undefined || square) this.fresh++;
+            return square ? fp.square(a) : fp.powerOfTwo(b);
           }
           const wholes = this.wholes(e.op, a, b);
           if (wholes && !('limit' in wholes)) return bool(wholes);
@@ -3873,8 +3875,9 @@ class Execution {
             // exact integer sum agrees with the rounded result whenever that result is safe.
             const { partly } = operand;
             if (partly || this.checked(operand.z)) {
-              const left = leftPart?.z ?? this.project(a.z, partly);
-              const right = rightPart?.z ?? this.project(b.z, partly);
+              const integerOf = (x: fp.FloatTerm) => (partly ? this.projected(x) : this.project(x.z));
+              const left = leftPart?.z ?? integerOf(a);
+              const right = rightPart?.z ?? integerOf(b);
               const z = e.op === '+' ? left.add(right) : left.sub(right);
               result.guardedSum = { guard: this.isSafe(operand), z };
               if (partly) result.partly = true;

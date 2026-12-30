@@ -28,7 +28,7 @@ import {
   replacedMatches,
   trimmed,
 } from './string-functions.js';
-import { slicePosition, stringLiteral } from './terms.js';
+import { safe, slicePosition, stringLiteral } from './terms.js';
 
 // A JS string is a Z3 string over the BMP alphabet (see getContext). One SMT
 // character is one UTF-16 code unit, never a code point.
@@ -175,9 +175,10 @@ export function stringOperation(
     const radix = Number((int(1) as IntNum).value());
     const x = int(0);
     if (radix === 10) return str(decimal(ctx, x));
-    if (radix !== 2 && radix !== 16) throw new Error('Invalid radix');
+    if (!(radix >= 2 && radix <= 36)) throw new Error('Invalid radix');
     const magnitude = ctx.If(x.lt(0), x.neg(), x);
-    const alphabet = args.length === 3 ? '0123456789ABCDEF' : '0123456789abcdef';
+    const lower = '0123456789abcdefghijklmnopqrstuvwxyz';
+    const alphabet = args.length === 3 ? lower.toUpperCase() : lower;
     let text = ctx.String.val('');
     let digits: Arith = ctx.Int.val(1);
     // The first digit always prints. Higher digits are present up to the highest nonzero one.
@@ -189,6 +190,9 @@ export function stringOperation(
     }
     const result = ctx.If(x.lt(0), ctx.String.val('-').concat(text), text);
     lemma(result.length().eq(ctx.If(x.lt(0), digits.add(1), digits)));
+    // Different safe integers have different texts, so a function of the text gives the integer.
+    const inverse = ctx.Function.declare(`#radix${radix}${alphabet[10]}`, ctx.String.sort(), ctx.Int.sort());
+    lemma(safe(x).implies((inverse.call(result) as Arith).eq(x)));
     return str(result);
   }
   if (method === 'fromCharCode') return str(ctx.String.fromCode(int(0).mod(65536)));

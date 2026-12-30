@@ -1,5 +1,7 @@
 import ts from 'typescript';
+import { basename } from 'node:path';
 import { arrayType } from './declared-sorts.js';
+import { builtIn } from './extensions.js';
 import { unwrapped } from './field-types.js';
 import type { Fn } from '@verifyscript/ir';
 import { platformGlobal } from './library.js';
@@ -90,6 +92,46 @@ export function isArrayTest(node: ts.Node, checker: ts.TypeChecker): node is ts.
   );
 }
 
+/** Whether the ECMAScript part of TypeScript's library declares a symbol. An environment can lack parts of the DOM. */
+const ofLanguage = (symbol: ts.Symbol | undefined) =>
+  !!symbol?.declarations?.some((d) => builtIn(d) && /^lib\.es/.test(basename(d.getSourceFile().fileName)));
+
+const primitives =
+  ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.BooleanLike;
+
+/** Whether an expression names a method that a built-in value always has, such as `xs.indexOf` or `Array.isArray`. */
+function builtInMethod(node: ts.Expression, checker: ts.TypeChecker): boolean {
+  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken || !ts.isIdentifier(node.expression)) return false;
+  const owner = checker.getSymbolAtLocation(node.expression);
+  const declaration = owner?.valueDeclaration;
+  if (!declaration) return false;
+  const global = platformGlobal(node.expression, checker) && ofLanguage(owner);
+  // A variable without a first value can be undefined, whatever its type says.
+  const set = ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name) && declaration.initializer;
+  if (!global && !set && !ts.isParameter(declaration)) return false;
+  // The declared type, because a call can end what a test showed about a variable.
+  const type = checker.getTypeOfSymbolAtLocation(owner, declaration);
+  return (type.isUnion() ? type.types : [type]).every((part) => {
+    if (!global && !(part.flags & primitives) && !checker.isArrayLikeType(part)) return false;
+    const method = checker.getPropertyOfType(checker.getApparentType(part), node.name.text);
+    return (
+      ofLanguage(method) &&
+      !(method!.flags & ts.SymbolFlags.Optional) &&
+      !!checker.getTypeOfSymbolAtLocation(method!, node).getCallSignatures().length
+    );
+  });
+}
+
+/** The constant result of a test whether a built-in method exists, or undefined for another expression. */
+export function methodTest(node: ts.Expression, checker: ts.TypeChecker): boolean | undefined {
+  if (truthTested(node) && builtInMethod(node, checker)) return true;
+  if (!ts.isBinaryExpression(node) || !ts.isTypeOfExpression(node.left) || !ts.isStringLiteral(node.right)) return;
+  const { left, operatorToken, right } = node;
+  const equal = /^([!=])==?$/.exec(operatorToken.getText())?.[1];
+  if (!equal || !builtInMethod(left.expression, checker)) return;
+  return (equal === '=') === (right.text === 'function');
+}
+
 /** Whether an expression is what a function returns, perhaps as an arm of a conditional. */
 function isReturned(node: ts.Expression, root: ts.Node): boolean {
   const { parent } = node;
@@ -115,18 +157,31 @@ export function returnsInput(declaration: CheckedFunction, checker: ts.TypeCheck
   return !!declaration.body && visit(declaration.body);
 }
 
-/** Whether an expression is only compared or tested, as in `xs == null` and `xs && xs.length`. Nothing keeps the value. */
-function tested(node: ts.Expression): boolean {
+/** Whether only the truth of an expression matters. */
+function truthTested(node: ts.Expression): boolean {
   const { parent } = node;
-  if (ts.isParenthesizedExpression(parent)) return tested(parent);
+  if (ts.isParenthesizedExpression(parent)) return truthTested(parent);
   if (ts.isPrefixUnaryExpression(parent)) return parent.operator === ts.SyntaxKind.ExclamationToken;
   if (ts.isConditionalExpression(parent) || ts.isForStatement(parent)) return parent.condition === node;
   if (ts.isIfStatement(parent) || ts.isWhileStatement(parent) || ts.isDoStatement(parent)) return true;
   if (!ts.isBinaryExpression(parent)) return false;
+  const operator = parent.operatorToken.kind;
+  // A method is true, so it is never the value of `xs.at && y`.
+  if (operator === ts.SyntaxKind.AmpersandAmpersandToken && parent.left === node) return true;
+  return (
+    (operator === ts.SyntaxKind.AmpersandAmpersandToken || operator === ts.SyntaxKind.BarBarToken) &&
+    truthTested(parent)
+  );
+}
+
+/** Whether an expression is only compared or tested, as in `xs == null` and `xs && xs.length`. Nothing keeps the value. */
+function tested(node: ts.Expression): boolean {
+  if (truthTested(node)) return true;
+  const { parent } = node;
+  if (ts.isParenthesizedExpression(parent)) return tested(parent);
+  if (!ts.isBinaryExpression(parent)) return false;
   const operator = parent.operatorToken.getText();
-  // An array is true, so it is never the value of `xs && y`.
-  if (/^[!=]==?$/.test(operator) || (operator === '&&' && parent.left === node)) return true;
-  return (operator === '&&' || operator === '||') && tested(parent);
+  return /^[!=]==?$/.test(operator) || ((operator === '&&' || operator === '||') && tested(parent));
 }
 
 // A parameter typed number[] is modeled exactly like readonly number[], as one
@@ -164,6 +219,7 @@ export function checkArrayReads(
       if (target !== symbol) return;
       if ((ts.isPropertyAccessExpression(use) || ts.isElementAccessExpression(use)) && use.expression === node) {
         if (written(use)) changed(use);
+        if (methodTest(use, checker) || (ts.isTypeOfExpression(use.parent) && builtInMethod(use, checker))) return;
         if (ts.isElementAccessExpression(use) || use.name.text === 'length') return;
         if (ts.isCallExpression(use.parent) && use.parent.expression === use) {
           const method = use.name.text;
