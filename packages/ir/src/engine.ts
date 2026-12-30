@@ -2661,6 +2661,7 @@ class Execution {
         const array = this.array(e.name, env)!;
         const { at, facts } = sorted(this.ctx, array, this.fresh++, e.descending);
         this.queries.push({ assume: facts });
+        if (e.values) return { length: array.length, sort: array.sort, read: (index) => array.read(at(index)) };
         return { length: array.length, sort: 'number', read: (index) => ({ sort: 'number', z: at(index) }) };
       }
       case 'keys': {
@@ -3186,6 +3187,27 @@ class Execution {
       formula: path.and(at.eq(cells.z)).and(cells.z.ge(maxLength)),
     });
     return { ...write(cells, at, stored), z: ctx.If(at.eq(cells.z), cells.z.add(1), cells.z) as Arith };
+  }
+
+  /** The numbers of `array`, which is the array of `cells` in another order, as cells that statements can write. */
+  private reordered(cells: Cells, array: ArrayValue): Cells {
+    const { ctx } = this;
+    const id = this.fresh++;
+    const made = freshCells(ctx, cells.elem, 'reordered' + id, array.length);
+    const i = ctx.Int.const('bound r' + id);
+    const value = array.read(i) as Term;
+    const equal = (made.values.select(i) as FP).eq(value.z as FP);
+    const signs = made.signs && (made.signs.select(i) as Bool).eq(minusZero(value as IntegerTerm));
+    this.queries.push({
+      assume: ctx.ForAll(
+        [i],
+        i
+          .ge(0)
+          .and(i.lt(array.length))
+          .implies(signs ? equal.and(signs) : equal),
+      ),
+    });
+    return made;
   }
 
   private update(e: Expr, env: Env, path: Bool): Coll {
@@ -5071,15 +5093,13 @@ class Execution {
         this.raise(env, path, stmt.loc);
         return this.ctx.Bool.val(false);
       }
-      if (
-        (stmt.kind === 'let' || stmt.kind === 'assign') &&
-        (stmt.expr.kind === 'array' || stmt.expr.kind === 'elements' || stmt.expr.kind === 'join')
-      ) {
+      if ((stmt.kind === 'let' || stmt.kind === 'assign') && this.isArrayExpr(stmt.expr)) {
         // A rebindable reference to a readonly array follows control flow
         // in the environment, independently of its presence flag.
         const array = this.arrayValue(stmt.expr, env, path);
         path = this.step.returned ?? path;
-        env.set(stmt.name, { sort: 'shared', array });
+        const old = stmt.kind === 'assign' && env.get(stmt.name);
+        env.set(stmt.name, old && old.sort === 'cells' ? this.reordered(old, array) : { sort: 'shared', array });
         continue;
       }
       if ((stmt.kind === 'const' || stmt.kind === 'return') && this.isArrayExpr(stmt.expr)) {
@@ -5379,7 +5399,15 @@ class Execution {
     this.maintainAll(env, path, loc, 'call');
     this.before = new Map(env);
     const exits: Exit[] = [];
-    this.block(fn.body, env, path, exits);
+    if (fn.recursive) {
+      const changed = new Set([...this.running(fn.body)].map((s) => s.kind === 'write' && s.field));
+      this.fresh++;
+      for (const field of this.heap!.fields)
+        if (changed.has(field.name)) {
+          const key = '.' + field.name;
+          env.set(key, this.heap!.arbitrary(field, [], env.get(key) as FieldMap));
+        }
+    } else this.block(fn.body, env, path, exits);
     // A block that returns leaves its fields in the exit.
     for (const { name: field } of exits.length ? this.heap!.fields : [])
       env.set('.' + field, exits[0]!.env.get('.' + field)!);
@@ -5518,7 +5546,7 @@ class Execution {
     if (made) this.unfinished.push(made);
     for (const object of passed) path = this.maintain(object, env, path, loc, 'call');
     // Nothing is proved about an expanded function on its own, so each call must run its body.
-    if (fn.expanded && previous)
+    if (fn.expanded && previous && !fn.recursive)
       throw new Unsupported(
         loc,
         'Recursion through ' +
@@ -6668,7 +6696,7 @@ async function solveAlone(
             throw new Unsupported(fn.loc, 'Mutual recursion requires first-order functions or lemmas');
           // Contracts and ranks must have a meaning independent of the
           // hypothesis currently being established.
-          for (const [name, loc] of dependencies({ ...fn, body: [] })) {
+          for (const [name, loc] of dependencies({ ...fn, body: [], ...(fn.recursive && { relies: [] }) })) {
             if (groups.get(name) === members) throw new Unsupported(loc, 'Circular induction contract or measure');
           }
         }
@@ -6688,14 +6716,21 @@ async function solveAlone(
           if (!target)
             throw new Unsupported(loc, (unsupported?.has(name) ? 'Unverified callee ' : 'Unknown function ') + name);
           if (target === members) {
-            if (members.some(({ relies }) => relies))
+            if (members.some(({ relies, recursive }) => relies && !recursive))
               throw new Unsupported(
                 loc,
                 `Recursion through a method that a subclass overrides is unsupported, and a call in ${shown(fn.name)} can lead back to it`,
               );
-            if (fn.expanded)
+            if (fn.expanded && !fn.recursive)
               throw new Unsupported(loc, 'Recursion through ' + declaredName(fn.name) + ' is unsupported');
-            if (!fn.decreases) throw new Unsupported(loc, 'Recursive call to ' + fn.name + ' requires decreases');
+            const own = fn.recursive ? declaredName(fn.name) : fn.name;
+            if (!fn.decreases) throw new Unsupported(loc, 'Recursive call to ' + own + ' requires decreases');
+            // A call only relies on the contract, which says nothing about the fields that a throw leaves.
+            if (fn.recursive && throws.has(fn.name))
+              throw new Unsupported(
+                loc,
+                `${own} calls itself and can throw, which is unsupported if it changes an object`,
+              );
             continue;
           }
           if (!verified.has(target)) {
