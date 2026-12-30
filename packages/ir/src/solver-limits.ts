@@ -14,6 +14,12 @@ export const resourceLimits = {
   query: 8_000_000,
   /** The main query in isolated mode, where aliasing makes binary64 proofs longer. */
   isolated: 12_000_000,
+  /** The first try of the main query. Most queries end here, and the others get easier forms before they go on. */
+  quick: 30_000,
+  /** One choice of simple values for the inputs of a query. */
+  value: 20_000,
+  /** All those choices for one query. */
+  values: 100_000,
   /** A guess about an array that a loop fills. One that holds rarely takes more than some ten thousand steps. */
   filled: 1_000_000,
   /** The last retry without a float64 argument, and each one that sets a float64 aside. */

@@ -50,6 +50,7 @@ import type {
 import { forms, valuesOf, type Limit } from './loop-limits.js';
 import { support, type Assumption, type Support } from './premises.js';
 import { suggestWhole } from './number-types.js';
+import { onlyFloats, ordered, restate, simpleValues, useFloats, valueAt, withoutFloats } from './restate.js';
 import { simplestModel, type Special } from './simplest-model.js';
 import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTimeoutMs } from './solver-limits.js';
 import { resourceDelta } from './verified-resources.js';
@@ -559,15 +560,38 @@ export class Answering {
           if (goals || q.coverage) await record(q);
           continue;
         }
-        const search = async (facts: Bool[], resources: number, seed = 0) => {
+        const search = async (
+          facts: Bool[],
+          resources: number,
+          seed = 0,
+          strategy: QueryTiming['strategy'] = 'retry',
+        ) => {
           const other = new this.ctx.Solver();
           limitSolver(other, resources, timeoutMs);
           if (seed) other.set('random_seed', seed);
           other.add(...facts);
-          const outcome = await attempt('retry', resources, () => other.check(), other);
+          const outcome = await attempt(strategy, resources, () => other.check(), other);
           if (outcome === 'sat') retry = other;
           else other.release();
           return outcome;
+        };
+        // A goal may not depend on float values, but they would still become bits. Unknown values in their place only add
+        // models, so unsat proves the goal.
+        const apart = async (facts: Bool[]): Promise<Answer> => {
+          const rest = withoutFloats(this.ctx, facts);
+          if (!rest) return 'unknown';
+          const other = new this.ctx.Solver();
+          try {
+            const most = Math.min(budget, resourceLimits.fresh);
+            limitSolver(other, most, timeoutMs);
+            other.add(...rest);
+            const originalLimit = limit;
+            const outcome = await attempt('boolean', most, () => other.check(), other);
+            limit = originalLimit;
+            return outcome === 'unsat' ? outcome : 'unknown';
+          } finally {
+            other.release();
+          }
         };
         // Bit-blasting the rounded comparisons can use the whole limit even
         // when the unit bound suffices. Freeing them only adds models, so unsat
@@ -584,6 +608,7 @@ export class Answering {
           const all = this.ctx.And(...premises, q.formula, ...problem.relaxFacts, ...limits.map(({ facts }) => facts));
           const tests = limits.flatMap(({ tests: each }) => each);
           const relaxed = this.ctx.substitute(all, ...problem.relaxed, ...forms(tests));
+          if ((await apart([relaxed as Bool])) === 'unsat') return 'unsat';
           const unit = new this.ctx.Solver();
           try {
             const steps = problem.relaxFacts.length ? resourceLimits.quotient : resourceLimits.unit;
@@ -723,6 +748,65 @@ export class Answering {
             exact.release();
           }
         };
+        // A query without a quick answer often has one in another form. A failed attempt says nothing about it.
+        const restated = async (facts: Bool[]): Promise<Answer> => {
+          const originalLimit = limit;
+          const { ctx } = this;
+          const most = Math.min(budget, resourceLimits.fresh);
+          const rules = async (facts: Bool[]): Promise<Answer> => {
+            const easier = restate(ctx, facts);
+            const order = ordered(ctx, easier?.formulas ?? facts);
+            if (order) {
+              const found = await search(order.formulas, most, 0, 'restated');
+              if (found !== 'sat') return found;
+              const model = modelOf(retry!);
+              retry!.release();
+              retry = undefined;
+              if (!model) return 'unknown';
+              const chosen = order.places.map(([term, place]): [Z3Expr, Z3Expr] => [
+                term,
+                ctx.Float.val(valueAt((model.eval(place, true) as IntNum).value()), ctx.Float.sort64()),
+              ]);
+              model.release();
+              const given = facts.map((fact) => ctx.substitute(fact, ...chosen) as Bool);
+              const same = chosen.map(([term, value]) => term.eq(value) as Bool);
+              return (await search([...given, ...same], most, 0, 'restated')) === 'sat' ? 'sat' : 'unknown';
+            }
+            if (!easier) return 'unknown';
+            const found = await search(easier.formulas, most, 0, 'restated');
+            if (found !== 'sat' || !easier.safe.length) return found;
+            retry!.release();
+            retry = undefined;
+            const safe = await search([...easier.formulas, ...easier.safe], most, 0, 'restated');
+            return safe === 'sat' ? safe : 'unknown';
+          };
+          const all = async (): Promise<Answer> => {
+            // Simple values can only show that something satisfies the query.
+            const whole = ctx.And(...facts);
+            let left: number = Math.min(budget, resourceLimits.values);
+            for (const chosen of simpleValues(ctx, facts)) {
+              if (left <= 0) break;
+              const given = ctx.substitute(whole, ...chosen) as Bool;
+              const known = restate(ctx, [given]) ?? { formulas: [given], safe: [] };
+              const formula = (await ctx.simplify(ctx.And(...known.formulas, ...known.safe))) as Bool;
+              if (ctx.isFalse(formula)) continue;
+              const same = chosen.map(([term, value]) => term.eq(value) as Bool);
+              const resources = Math.min(left, resourceLimits.value);
+              if ((await search([formula, ...same], resources, 0, 'sample')) === 'sat') return 'sat';
+              // An attempt without an answer took all its steps, and one with an answer few.
+              left -= resources;
+            }
+            if (!q.expectSat && (await apart(facts)) === 'unsat') return 'unsat';
+            const outcome = await rules(facts);
+            if (outcome !== 'unknown') return outcome;
+            // Constants can hide that a rule applies, but simpler formulas can also lose the form that a rule needs.
+            const simple = (await ctx.simplify(whole)) as Bool;
+            return rules([simple]);
+          };
+          const answer = await all();
+          limit = originalLimit;
+          return answer;
+        };
         const { eager, limits } = problem;
         let first = (await sample(false)) || (await equal()) ? 'sat' : await zeros();
         if (first === 'unknown') first = await integers();
@@ -732,6 +816,7 @@ export class Answering {
           if (goals || q.coverage) await record(q);
           continue;
         }
+        const earlier = [...solver.assertions()];
         solver.push();
         // Simplify repeated FP expressions before bit-blasting. Certificate
         // checking below always uses the original obligation.
@@ -869,8 +954,39 @@ export class Answering {
           first !== 'sat' && problem.relaxed.length && texts.length && !tape && !q.expectSat && !brief
             ? await search([...solver.assertions(), ...texts], resourceLimits.restricted)
             : 'unknown';
-        let status =
-          first === 'sat' || short === 'sat' ? 'sat' : await attempt('solver', allowed, () => solver.check());
+        let status: Answer = first === 'sat' || short === 'sat' ? 'sat' : 'unknown';
+        let translated = false;
+        const facts = [...earlier, q.formula, ...(problem.sets ? [problem.sets] : [])];
+        if (
+          status === 'unknown' &&
+          allowed > resourceLimits.quick &&
+          !tape &&
+          !requireCertificates &&
+          useFloats(facts)
+        ) {
+          // What Z3 tries here must not lead a longer search astray, so this is not the solver of that search.
+          const quick = new this.ctx.Solver();
+          const originalLimit = limit;
+          limitSolver(quick, resourceLimits.quick, timeoutMs);
+          quick.add(...earlier);
+          quick.push();
+          quick.add(...[...solver.assertions()].slice(earlier.length));
+          status = await attempt('solver', resourceLimits.quick, () => quick.check(), quick);
+          limit = originalLimit;
+          if (status === 'sat') retry = quick;
+          else quick.release();
+          if (status === 'unknown') {
+            status = await restated(facts);
+            // The model satisfies the rules for sets too.
+            if (status === 'sat') first = 'sat';
+            // After push() Z3 solves incrementally, which is far slower for bits alone than one translation of the query.
+            else if (status === 'unknown' && !problem.sets && onlyFloats(facts)) {
+              translated = true;
+              status = await search([...solver.assertions()], Math.min(allowed, resourceLimits.retry));
+            }
+          }
+        }
+        if (status === 'unknown') status = await attempt('solver', allowed, () => solver.check());
         // Most goals need nothing of this, and the solver takes two or three times as many steps with it.
         if (status !== 'unsat' && first !== 'sat' && problem.sets && !guessed && !requireCertificates) {
           solver.add(problem.sets);
@@ -901,7 +1017,7 @@ export class Answering {
         if (skipped) status = 'sat';
         else if (status === 'sat' && q.expectSat) {
           witness?.release();
-          witness = modelOf(solver);
+          witness = modelOf(retry ?? solver);
           // The answer alone rules out a contradiction in a library contract.
           if (!witness && (q.library ?? q.optional)) skipped = true;
           else if (!witness) status = 'unknown';
@@ -998,7 +1114,7 @@ export class Answering {
           }
           // Finally retry without restrictions: after push() Z3 solves incrementally, which can be far slower than
           // bit-blasting the query once. Only this retry and the one with fewer facts can prove the goal.
-          if (status === 'unknown')
+          if (status === 'unknown' && !translated)
             status = await search(all, floating ? Math.min(budget, resourceLimits.retry) : fresh);
           // An empty string says at once what each operation on it gives. This is last, as its terms could change the
           // retries above. It can only find a violation.

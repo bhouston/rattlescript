@@ -1,0 +1,93 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-restated-'));
+afterAll(() => rmSync(directory, { force: true, recursive: true }));
+
+// Z3 can take millions of steps for the bits of these. Each needs an easier form of the query, or simple values.
+const cases: [name: string, source: string, wrong: [from: string, to: string]][] = [
+  [
+    'the sign of a difference',
+    `export function width(low: float64, high: float64): float64
+  requires low <= high && Number.isFinite(low) && Number.isFinite(high);
+  ensures result >= 0;
+{ return high - low; }`,
+    ['result >= 0', 'result > 0'],
+  ],
+  [
+    'the sign of a square root of integers',
+    `export function length(x: int, y: int): float64
+  requires -1000 <= x && x <= 1000 && -1000 <= y && y <= 1000;
+  ensures result >= 0;
+{ return Math.sqrt(x * x + y * y); }`,
+    ['result >= 0', 'result > 0'],
+  ],
+  [
+    'the order of the arguments',
+    `export function clamp(x: float64, low: float64, high: float64): float64
+  requires low <= high && !Number.isNaN(x);
+  ensures low <= result && result <= high;
+{ return Math.min(high, Math.max(low, x)); }`,
+    ['low <= result &&', 'low < result &&'],
+  ],
+  [
+    'a query about bits alone',
+    `export function add(x: float64): float64
+  ensures result === (x | 0) + 0.5;
+{ return (x | 0) + 0.5; }`,
+    ['+ 0.5;\n', '+ 0.25;\n'],
+  ],
+  [
+    'an input for a precondition with a sum',
+    `export function next(x: float64): int
+  requires x + 1 === 2;
+  ensures result === 0;
+{ return 0; }`,
+    ['result === 0', 'result === 1'],
+  ],
+  [
+    'a claim for one value of an argument',
+    `export function rest(xs: readonly float64[], a: float64): readonly float64[]
+  ensures implies(xs.length === 3 && a === -1.5, result.length === 1);
+{ return xs.slice(a); }`,
+    ['result.length === 1', 'result.length === 2'],
+  ],
+  [
+    'an integer that is not a fraction',
+    `export function fraction(x: int | null): int
+  requires x === null || !(x <= 0.25 && x >= 0.25);
+  ensures result === 0;
+{ return 0; }`,
+    ['result === 0', 'result === 1'],
+  ],
+];
+
+test.each(cases)(
+  'few steps decide %s',
+  async (_, source, [from, to]) => {
+    expect(source).toContain(from);
+    for (const [name, text] of [
+      ['right.vts', source],
+      ['wrong.vts', source.replace(from, to)],
+    ] as const) {
+      const file = join(directory, name);
+      writeFileSync(file, text);
+      let steps = 0;
+      const { verified, diagnostics } = await verify([file], {
+        onQuery(query) {
+          // The search for a simpler counterexample has a limit of its own.
+          if (query.strategy !== 'simplify') steps += query.resources;
+        },
+      });
+      expect(diagnostics.map((d) => [d.message, !!d.counterexample])).toEqual(
+        name === 'right.vts' ? [] : [['Postcondition failed', true]],
+      );
+      expect(verified).toHaveLength(name === 'right.vts' ? 1 : 0);
+      expect(steps, name).toBeLessThan(600_000);
+    }
+  },
+  60_000,
+);

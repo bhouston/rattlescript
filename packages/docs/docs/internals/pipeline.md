@@ -185,6 +185,16 @@ The solver does not connect a suffix with the slice of the same length. For a st
 
 **Retries.** Some queries are tried in several forms. A form with extra restrictions, such as sample inputs or short arrays, can find a counterexample but cannot establish a proof. A form with fewer facts can establish a proof but cannot find a counterexample.
 
+**Easier forms.** Z3 turns a float64 into bits and each operation on it into a circuit, which can take millions of steps for a simple claim. So a query about floats gets 30,000 steps at first. If that gives no answer, [restate.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/restate.ts) supplies other forms, each with a small limit:
+
+1. Simple values, such as 1 or 0, for the float64 inputs, the integers that become a float64 and the strings. These can only find a counterexample or an input for the preconditions.
+2. An unknown value for each term that is calculated from a float. This can only establish a proof, for a goal that does not depend on the floats.
+3. The same claims in terms that Z3 decides without a circuit. Comparisons of converted integers become comparisons of integers, `a - b >= 0` becomes `a >= b` with the cases for NaN and infinity, and a square root is negative for no input.
+4. If only the order of the float64 values is left, an integer for each value: its place in that order. The values of a model are then tried on the original query.
+5. For a query that is only about float64 values and bits, a new solver, which translates the whole query once.
+
+Only then does the main query get all its steps, in a solver that has seen none of these forms. Like the rest of the encoding, the rules in `restate.ts` are trusted. Its tests compare each rule with the values that Z3 calculates for the original formula. `--require-certificates` does not use them.
+
 A test of a calculated float64 for zero is first tried on its operands (`zeroTest` in [float64.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/float64.ts)). For example, a sum of squares is zero if each squared value is, and `x - y` is zero exactly if `x` is finite and `x === y`. Whether another product underflows to zero stays open there, so this form alone can only establish a proof. The inputs of its model are then tried on the original query. Like the rest of the encoding, these rules are trusted. `--require-certificates` does not use them.
 
 A comparison in the body of a loop can use the same integer approximation of a floating limit as the loop condition. The engine tries this form early for a counter that can trigger a return inside the loop.
@@ -197,7 +207,7 @@ A call can return its `number` argument unchanged on some paths, as `implies(low
 
 A floating-point remainder by a literal is exact where the encoding is small: for powers of two, and for dividends below twice the divisor. For other inputs it is an uninterpreted function of the operands, cut to the range that every remainder has. `x ** 2` is an uninterpreted function too, except for the inputs that ECMAScript fixes. A proof then holds for every such function, and so for the real one, while a counterexample can be abstract. The bounds of a remainder, and of its sum with a literal, are first used in place of the rounded subtraction and addition.
 
-**Sample inputs.** `numeric-samples` evaluates supported expressions on candidate numbers. `record-samples` builds short arrays with one column per numeric field and picks indices from the generated length. It checks the preconditions before sending the candidate to `answer`. Z3 must still satisfy the original counterexample query with the candidate fixed. The checker never imports the user's module to try these inputs. The check that some input satisfies the preconditions tries simple inputs, such as 1 for each number. It can also set the calls of a function without an exact model, such as `Math.tan`, to 1, because the solver may choose their value.
+**Sample inputs.** `numeric-samples` evaluates supported expressions on candidate numbers. `record-samples` builds short arrays with one column per numeric field and picks indices from the generated length. It checks the preconditions before sending the candidate to `answer`. Z3 must still satisfy the original counterexample query with the candidate fixed. The checker never imports the user's module to try these inputs. The check that some input satisfies the preconditions tries 1 for each number first. It can also set the calls of a function without an exact model, such as `Math.tan`, to 1, because the solver may choose their value.
 
 ## 6. Report or compile
 
