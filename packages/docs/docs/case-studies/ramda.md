@@ -68,6 +68,8 @@ The proofs for `all`, `any`, the two value searches and the four `takeWhile` and
 
 Other checks cover arithmetic on binary64 numbers, comparison including `NaN`, boolean logic, conditional callback execution, composition order and index normalization. The index calculations for `insert` and `insertAll` stay in the closed interval from zero to the list length. The subsequent splice and concatenation remain unchecked.
 
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 39 of the 54 contracts allow only one result for each permitted input, and 10 of these repeat the body of the function. Another 11 allow more than one result for some input. The review gives no answer for the other 4.
+
 ## Scope and limits
 
 We reviewed the production functions in `source` and checked the scalar operations, predicate loops and index calculations that could be separated from dispatch. The branch moves anonymous and [nested callbacks](https://github.com/bhouston/verifyscript/issues/491) to named declarations, adds 12 helpers and expresses boolean exclusive-or as inequality of negations. The public functions retain their currying and dispatch wrappers. All 1,271 tests in the Ramda specification suite passed.

@@ -3,6 +3,7 @@ import { readFileSync, writeSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { compileFunction } from 'node:vm';
 import { inspect } from 'node:util';
+import { numbersWithin } from '@verifyscript/core/generated-inputs';
 import type { Plan, Shape } from './test-plan.js';
 
 const { plan, seed, inputs }: { plan: Plan; seed: number; inputs: number } = JSON.parse(readFileSync(0, 'utf8'));
@@ -130,6 +131,10 @@ async function test() {
       : { status: 'failed', clause: plan.ensures[failed], actual: display(result) };
   };
   let count = 0;
+  const numeric = plan.parameters.filter((_, i) => plan.shapes[i] === 'number' || plan.shapes[i] === 'int');
+  const whole = plan.parameters.filter((name, i) => plan.shapes[i] === 'int' || plan.integers.includes(name));
+  const within =
+    plan.limits.length && numeric.length ? numbersWithin(numeric, plan.limits, new Set(whole), seed) : null;
   for (let trial = 0; trial < inputs * 20 && count < inputs; trial++) {
     const args = plan.shapes.map((s, j) =>
       generate(s, trial < 3 || j === 0 ? trial : trial + Math.floor(random() * (j + 1) * 5)),
@@ -139,6 +144,9 @@ async function test() {
         const j = plan.shapes.findIndex((s) => JSON.stringify(s) === JSON.stringify(plan.shapes[i]));
         if (j < i && typeof args[j] === 'object') args[i] = args[j];
       }
+    // The other trials keep values such as NaN and those of the literals.
+    if (within && trial % 4)
+      for (const [k, value] of within().entries()) args[plan.parameters.indexOf(numeric[k]!)] = value;
     let outcome = observe(args);
     if (!outcome) continue;
     count++;

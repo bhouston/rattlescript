@@ -1,3 +1,10 @@
+<p align="center">
+  <a href="https://verifyscript.org/" target="_blank" rel="noopener noreferrer">
+    <img alt="VerifyScript logo" src="https://raw.githubusercontent.com/bhouston/verifyscript/main/packages/docs/static/img/logo.svg" height="96">
+  </a>
+</p>
+<br/>
+
 # @verifyscript/ir
 
 The intermediate language of [VerifyScript](https://github.com/bhouston/verifyscript) and the engine that checks it with [Z3](https://github.com/Z3Prover/z3). It knows nothing of TypeScript syntax, JSDoc or `.vts`.
