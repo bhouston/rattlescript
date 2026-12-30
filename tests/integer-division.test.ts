@@ -161,3 +161,51 @@ test('matches Node on boundary and random quotients and shifts', async () => {
   expect(report.diagnostics).toEqual([]);
   expect(report.verified).toHaveLength(pairs.length);
 }, 120_000);
+
+test('integer conversion and double complement of a ratio use exact integer arithmetic', async () => {
+  const file = join(directory, 'integer-ratios.js');
+  const source = `/**
+ * @param {int} value
+ * @returns {boolean}
+ * @requires 0 <= value && value <= 1000000
+ * @ensures teen: result === (value % 100 >= 10 && value % 100 < 20)
+ */
+export function isTeen(value) {
+    return ~~((value % 100) / 10) === 1;
+}
+/**
+ * @param {int} value
+ * @returns {int}
+ * @requires 0 <= value && value <= 9999
+ * @ensures quotient: result === Math.floor(value / 100)
+ */
+export function hundreds(value) {
+    const rest = value % 100;
+    return (value - rest) / 100;
+}`;
+  writeFileSync(file, source);
+  for (const isolated of [true, false]) {
+    const report = await verify([file], { isolated });
+    expect(report.diagnostics).toEqual([]);
+    expect(report.verified.toSorted()).toEqual(['hundreds', 'isTeen']);
+  }
+  writeFileSync(file, source.replace('=== 1;', '=== 2;').replace('value - rest', 'value'));
+  expect((await verify([file])).verified).toEqual([]);
+});
+
+test('double complement wraps, truncates toward zero and maps nonfinite ratios to zero', async () => {
+  const file = join(directory, 'wrapped.js');
+  writeFileSync(
+    file,
+    `/**
+ * @param {int} x
+ * @param {int} y
+ * @returns {int}
+ * @ensures implies(x === 4294967297 && y === 2, result === -2147483648)
+ * @ensures implies(x === -7 && y === 2, result === -3)
+ * @ensures implies(y === 0, result === 0)
+ */
+export function wrap(x,y) { return ~~(x / y); }`,
+  );
+  expect(await verify([file])).toMatchObject({ verified: ['wrap'], diagnostics: [] });
+});
