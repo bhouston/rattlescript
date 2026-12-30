@@ -1351,6 +1351,12 @@ export function mapShape(
   });
 }
 
+/** Whether a type is a union of a type parameter and an object type, as in `T | Box<T>`. Its value can be anything. */
+export const opaqueUnion = (type: ts.Type) =>
+  type.isUnion() &&
+  type.types.some((t) => t.flags & ts.TypeFlags.TypeParameter) &&
+  type.types.some((t) => t.flags & ts.TypeFlags.Object);
+
 export function parameterSort(
   param: ts.ParameterDeclaration,
   checker: ts.TypeChecker,
@@ -1371,6 +1377,10 @@ export function parameterSort(
     return collection.sort;
   }
   const array = arraySort(annotation, checker, policy, 'parameter');
+  if (nil && !array && !param.initializer && opaqueUnion(checker.getTypeAtLocation(param))) {
+    refuseRestricted(annotation, checker, policy);
+    return 'unknown';
+  }
   if (nil && !array) {
     const sort = scalarSort(checker.getTypeAtLocation(param), param, annotation, checker, policy, true);
     if (!param.initializer) return sort;

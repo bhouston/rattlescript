@@ -287,7 +287,7 @@ export function separatorOf(options?: { separator?: string; digits?: number }): 
 
 **Limits.**
 
-- Keys and values are literals or other [constant expressions](files.md#imports-and-exports), and there are at most 128 entries. Every read becomes a comparison with each entry, so a large table takes the solver longer.
+- Keys and values are literals or other [constant expressions](files.md#imports-and-exports), and there are at most 256 entries. Every read becomes a comparison with each entry, so a large table takes the solver longer.
 - All keys of a table need one type, and so do all values. Only an object whose fields are read by name, as in `T.small`, can mix them.
 - Rejected in a table: a spread in an array, a `Set` or a `Map`, a spread of anything but an earlier table of the file, any other computed name, a getter, a method, `__proto__`, a table built from another array, as in `new Set(OTHER)`, and `null`, `undefined` or a unary `+` as entries.
 - Code that can change the table or pass it on, such as `T.add(3)`, `T.a = 5`, `const alias = T` or `use(T)`, makes the contents unknown, and the error names that line. So does an `export`.
@@ -318,6 +318,7 @@ export function flip(range: Range): Range {
 - Each element has its own type: a number, a bigint, a boolean, a string, a [literal union](values.md#literal-types) or a [union of them](values.md#unions-of-scalar-types), also with `null` and `undefined`.
 - Supported are a read by a literal index, `const [min, max] = range`, `range.length`, `range?.length`, `const other = range`, a call that takes the same type, and `return` of a parameter, of a call or of a new array such as `[a, b]`.
 - Such an array can also be a field of an object, as in `match.range[1]`, or an element of another array, as in `ranges[0][1]`, `ranges.some(([min, max]) => min > max)` and `for (const [min, max] of ranges)`.
+- A function without a declared result can return `[x, 0] as const`. If it returns several such arrays, they need the same length and one type at each index. The literal values are not known to a caller unless the contract says so.
 - A call can take a new array of them, as in `countRanges([[x, 1], range])`. The same goes for objects, as in `total([{ price: 1 }])`. Give an array with a spread a name first. If the array has several elements, also give the result of each call in it a name.
 - The rows of a local such as `const edges = [[a, b], [b, a]]` are arrays with a fixed length too, without a declared type. Write each row as a new array of the same length. Rows can be read but not changed.
 - `const pair: [number, number] = [a, b]` is an [array of numbers](../vts/collections.md#check-array-callbacks). It can be passed and returned as an array with a fixed length if the function does not change it.

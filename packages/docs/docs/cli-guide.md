@@ -18,6 +18,10 @@ This page shows how to run the `vsc` subcommands, starting with `check`, and lin
 
 [Install VerifyScript](tutorial.md#1-install) as a development dependency first. The docs show each command as you write it in a `package.json` script. To run one directly in a terminal, put `npx` in front, as in `npx vsc replay file.ts`.
 
+## Set project defaults
+
+Put shared options in [`verify.config.ts` or `verify.config.js`](config.md) and run `vsc`. Command-line options override those defaults. The table above describes execution of source files. The CLI also executes any discovered config and its imports. Use `--no-config` to skip that step.
+
 ## Check contracts
 
 `vsc check` checks contracts and built-in rules. `vsc checkout.js` is shorthand for `vsc check checkout.js`.
@@ -29,7 +33,7 @@ vsc check search.js
 [search.js](https://github.com/bhouston/verifyscript/blob/main/examples/search.js) is a binary search from the repository that you can download.
 
 - With files, `check` checks those files. They can be JavaScript, TypeScript and `.vts` files together.
-- Without files, it checks the project of the [nearest `tsconfig.json`](tsconfig.md).
+- Without files or a configured selection, it checks the project of the [nearest `tsconfig.json`](tsconfig.md).
 - `--isolated` checks only the annotated functions and instance methods of a JavaScript file.
 - `--json` prints the report as JSON.
 - [`--clause-coverage`](diagnostics.md#find-clauses-that-did-not-get-a-proof) prints the status of each clause, including any the checker could not reach.
