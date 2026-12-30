@@ -1839,10 +1839,12 @@ function lowerWith(
     function onPage({ expr, object }: Typed, key: string, node: ts.Node) {
       const types = object?.union ?? [object?.type];
       const fields = [object?.field, ...types.map((type) => type?.field)].filter((field) => field !== undefined);
+      const array = object?.array || (object?.field?.owner && methods.arrayField(object.field.owner, object.field.key));
       if (
         heldByBrowser(object?.field) ||
         types.some((type) => type && browserField(type, key)) ||
-        (!object?.array && !object?.view && !object?.map && types.some((type) => methods.hidesBrowser(type, key))) ||
+        // No collection of the language is an object of the browser.
+        (!array && !object?.view && !object?.map && types.some((type) => methods.hidesBrowser(type, key))) ||
         fields.some((field) => methods.storesBrowser(field, key))
       )
         page.set(pageField(expr, key), node);
