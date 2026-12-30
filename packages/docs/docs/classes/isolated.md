@@ -84,6 +84,7 @@ The [limits of such arrays in a method](fields.md#read-an-array-of-objects-in-a-
 **Limits.**
 
 - The helper must be a synchronous function declaration with an available body in a relative JavaScript file. Import it by name, as the default or with the whole module, as in `import * as tools from './tools.js'` and `tools.clampX(p.x)`. The class itself needs a name of its own: `tools.Point` and `tools['clampX']` are unsupported. Recursive, generic, async and trusted helpers are unsupported.
+- A function with [`@trusted`](../contracts.md#trust-a-function-of-your-own) can take an object of a class. It is listed as trusted, and a check that calls it is an error.
 - A helper without a contract can leave a required numeric parameter unannotated. Each call must then supply a number.
 - State the length before indexing a fixed-width array, as in `@requires m.elements.length === 16`. A postcondition such as `Object.is(m.elements[0], old(m.elements[0]))` checks that the entry is unchanged.
 

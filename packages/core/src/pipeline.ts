@@ -694,7 +694,7 @@ async function checkGroup(
       // Each expanded method has its own heap, but shares the source contract and approval of its declaration.
       const contracts = all.map((each, i) => {
         if (!each.trusted) return;
-        const node = declarations[i] as ts.MethodDeclaration;
+        const node = declarations[i] as ts.MethodDeclaration | ts.FunctionDeclaration;
         const file = node.getSourceFile();
         const generated = loaded.generatedClasses?.get(resolve(file.fileName));
         const source = generated?.source ?? file;
@@ -704,7 +704,7 @@ async function checkGroup(
           file: source.fileName,
           line: pos.line + 1,
           column: pos.character + 1,
-          name: (node.parent as ts.ClassDeclaration).name!.text + '.' + node.name.getText(),
+          name: (ts.isClassDeclaration(node.parent) ? node.parent.name!.text + '.' : '') + node.name!.getText(),
           declaration: source.text.slice(original(node.pos), original(node.body!.getStart())).trim(),
         };
       });

@@ -363,6 +363,8 @@ An isolated function that calls an imported helper has two paths. `lowerMethod` 
 
 Before the projection, `namedNamespaces` in `module-scope.ts` rewrites a member of a namespace import, as in `m.f(x)` after `import * as m`, to a named import `m_f`. The name has the same length, so positions stay the same, and messages show the written name. `Methods.read` does the same for the files of helpers. A member whose new name occurs elsewhere in the file is left alone, and is then refused.
 
+A function with `@trusted` keeps its signature and contract in the projection and loses its body. If its signature names a class, `lowerMethod` reads the contract instead, because a projection has no class. `keepsArguments` first looks for changes of an argument in the original body.
+
 For such a call, `contractImport` finds the declaration of the helper behind any export, and `MethodSources.want` asks the projection of its file for it. That projection exports it as `verifyscript$name`, also if it has no contract, and leaves out the rest of a file that no input names. `rewriteProgram` projects a file again if another one asks for more of its functions later, and `MethodSources.refuse` drops the imports of a file whose projection fails as a whole. If a file cannot give the function, only the callers are unverified.
 
 For a lemma used only in comments, the projection keeps a named import from a relative JavaScript file if `MethodSources.lemmaExports` finds its declaration. The import connects the projected files for checking. The imported proof must succeed, and each use must meet the lemma's preconditions.
