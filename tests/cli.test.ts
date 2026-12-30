@@ -36,6 +36,8 @@ test('OpenCLI describes the same file commands and flags as help', () => {
     'vsc build',
     'vsc check',
     'vsc explore-aliases',
+    'vsc export-lean',
+    'vsc export-tla',
     'vsc replay',
     'vsc suggest',
     'vsc test',
