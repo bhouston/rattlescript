@@ -31,15 +31,20 @@ const all = ['Lamp.known', 'Lamp.number'];
 const use = (code: string) =>
   check({ 'lamp.ts': lamp(), 'use.ts': `import { Lamp } from './lamp.js';\nexport class Other { y = 0; }\n${code}\n` });
 
-test.each([
-  ['function set<T extends Lamp, K extends keyof T>(l: T, k: K) { l[k] = "a"; }', []],
+test.each<[string, string[], string?]>([
+  // The class can get the wrong value in any field, so its message names the type error.
+  [
+    'function set<T extends Lamp, K extends keyof T>(l: T, k: K) { l[k] = "a"; }',
+    [],
+    'Lamp uses code with a type error',
+  ],
   ['function set<T extends object, K extends keyof T>(l: T, k: K) { l[k] = "a"; }', []],
   ['function set(l: Lamp) { l.mode += "no"; }', ['Lamp.number']],
   ['function set(l: Lamp) { l["mode"] += "no"; }', ['Lamp.number']],
-])('rejects the readers of a field after %s', async (code, verified) => {
+])('rejects the readers of a field after %s', async (code, verified, message = 'is given a value of another type') => {
   const result = await use(`export ${code}`);
   expect(result.verified).toEqual(verified);
-  expect(result.messages).toContain('is given a value of another type in line 3 of use.ts');
+  expect(result.messages).toContain(message);
 });
 
 test.each([

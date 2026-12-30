@@ -112,7 +112,7 @@ describe.each([false, true])('isolated: %s', (isolated) => {
 // Each verifies if `x` is set at the top.
 const S = 'const s = this;';
 const some =
-  '/** @returns {{ x?: number }} */ function some(/** @type {number} */ a) { return a > 5 ? { x: a } : {}; }';
+  '/** @returns {{ x: number } | {}} */ function some(/** @type {number} */ a) { return a > 5 ? { x: a } : {}; }';
 const twins: [name: string, body: string, members?: string, before?: string][] = [
   ['an object method that returns', `${S} const o = { m() { return 1; } }; this.y = s.x; o.m(); this.x = a;`],
   ['an object method that sets it later', `${S} const o = { m() { s.x = 1; } }; this.y = s.x; o.m(); this.x = a;`],
@@ -342,15 +342,15 @@ const twins: [name: string, body: string, members?: string, before?: string][] =
   ],
   [
     'a write in a function that a list holds',
-    'let t = this; const f = () => { t = { x: 1 }; }; for (const g of [[f]]) g[0](); t.x = a; this.y = this.x; this.x = a;',
+    'let t = /** @type {{ x: number }} */ (this); const f = () => { t = { x: 1 }; }; for (const g of [[f]]) g[0](); t.x = a; this.y = this.x; this.x = a;',
   ],
   [
     'a write in a getter',
-    'let t = this; const o = { get p() { t = { x: 1 }; return 1; } }; o.p; t.x = a; this.y = this.x; this.x = a;',
+    'let t = /** @type {{ x: number }} */ (this); const o = { get p() { t = { x: 1 }; return 1; } }; o.p; t.x = a; this.y = this.x; this.x = a;',
   ],
   [
     'a write in a class that is made elsewhere',
-    'let t = this; class D { constructor() { t = { x: 1 }; } } Reflect.construct(D, []); t.x = a; this.y = this.x; this.x = a;',
+    'let t = /** @type {{ x: number }} */ (this); class D { constructor() { t = { x: 1 }; } } Reflect.construct(D, []); t.x = a; this.y = this.x; this.x = a;',
   ],
   ['two declarations with var', 'var t = this; for (var t of [{ x: 1 }]) {} t.x = a; this.y = this.x; this.x = a;'],
   [
@@ -360,9 +360,12 @@ const twins: [name: string, body: string, members?: string, before?: string][] =
   ],
   [
     'a write before throw in a recursion',
-    'let t = this; const f = (/** @type {number} */ n) => { if (n > 0) { try { f(0); } catch {} t.x = a; } else { t = { x: 1 }; throw 1; } }; f(1); this.y = this.x; this.x = a;',
+    'let t = /** @type {{ x: number }} */ (this); const f = (/** @type {number} */ n) => { if (n > 0) { try { f(0); } catch {} t.x = a; } else { t = { x: 1 }; throw 1; } }; f(1); this.y = this.x; this.x = a;',
   ],
-  ['a write in the target of a store', 'let t = this; (t = { x: 1 }, t).x = a; this.y = this.x; this.x = a;'],
+  [
+    'a write in the target of a store',
+    'let t = /** @type {{ x: number }} */ (this); (t = { x: 1 }, t).x = a; this.y = this.x; this.x = a;',
+  ],
   [
     'a field that is replaced under a calculated key',
     "this.s = this; for (const k of ['s']) this[k] = { x: 1 }; this.s.x = a; this.y = this.x; this.x = a;",

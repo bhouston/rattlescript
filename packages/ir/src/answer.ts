@@ -48,6 +48,7 @@ import type {
   Stmt,
   When,
 } from './ir.js';
+import { hasKnownLength, satisfies, writtenOut, type Shape } from './known-lengths.js';
 import { forms, valuesOf, type Limit } from './loop-limits.js';
 import { support, type Assumption, type Support } from './premises.js';
 import { suggestWhole } from './number-types.js';
@@ -512,6 +513,7 @@ export class Answering {
     const solver = new this.ctx.Solver();
     let retry: typeof solver | undefined;
     let witness: Model | undefined;
+    const shapes = new Map<number, Shape>();
     try {
       const { queryResourceLimit: budget = resourceLimits.query, queryTimeoutMs: timeoutMs = defaultTimeoutMs } =
         this.options;
@@ -1013,6 +1015,28 @@ export class Answering {
         let status: Answer = first === 'sat' || short === 'sat' ? 'sat' : 'unknown';
         let translated = false;
         const facts = [...earlier, q.formula, ...(problem.sets ? [problem.sets] : [])];
+        // Sums and remainders of the elements of an array of a known length can take all the steps, and few with the rules
+        // for these elements written out.
+        const elements = (): Promise<Answer> =>
+          this.aside(facts, async (copies, ctx) => {
+            const written = writtenOut(ctx, copies);
+            if (!written) return 'unknown';
+            const originalLimit = limit;
+            const other = new ctx.Solver();
+            try {
+              const steps = Math.min(allowed, q.expectSat ? resourceLimits.sample : resourceLimits.fresh);
+              limitSolver(other, steps, timeoutMs);
+              other.add(...written.formulas);
+              const outcome = await attempt('restated', steps, () => other.check(), other);
+              if (outcome !== 'sat') return outcome;
+              const model = q.expectSat && modelOf(other);
+              return model && (await satisfies(ctx, copies, written, model)) ? outcome : 'unknown';
+            } finally {
+              other.release();
+              limit = originalLimit;
+            }
+          });
+        let confirmed = false;
         const easier = allowed > resourceLimits.quick && !tape && !requireCertificates && useFloats(facts);
         const rounded = async (): Promise<Answer> =>
           q.expectSat
@@ -1066,6 +1090,13 @@ export class Answering {
           }
         }
         if (status === 'unknown') status = await attempt('solver', allowed, () => solver.check());
+        // What the main solver learns from one goal helps it with the next. So it tries each goal first.
+        const writable = !guessed && !q.library && !q.optional && !tape && !requireCertificates;
+        if (status === 'unknown' && writable && hasKnownLength(facts, shapes)) {
+          status = await elements();
+          confirmed = status === 'sat';
+          if (confirmed) first = 'sat';
+        }
         // Most goals need nothing of this, and the solver takes two or three times as many steps with it.
         if (status !== 'unsat' && first !== 'sat' && problem.sets && !guessed && !requireCertificates) {
           solver.add(problem.sets);
@@ -1094,7 +1125,7 @@ export class Answering {
           skipped = (await attempt('solver', budget, () => solver.check())) === 'unsat';
         }
         if (skipped) status = 'sat';
-        else if (status === 'sat' && q.expectSat) {
+        else if (status === 'sat' && q.expectSat && !confirmed) {
           witness?.release();
           witness = modelOf(retry ?? solver);
           // The answer alone rules out a contradiction in a library contract.

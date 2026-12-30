@@ -7,6 +7,7 @@ vsc check                      # check the project of the nearest tsconfig.json
 vsc check --project packages/a # check another project, by file or folder
 vsc check --all                # also check the functions without a contract
 vsc check src/price.ts         # check one file with the options of its project
+vsc check 'src/**/*.ts'        # check the files that a glob matches
 vsc build                      # compile the .vts files of the project
 ```
 
@@ -60,6 +61,7 @@ Files that import each other are checked together. Names follow the scoping rule
 
 With files, `vsc` looks for `tsconfig.json` from the folder of each file upwards, as editors do. The project supplies its options and its declaration files (`.d.ts`, `.d.mts`, `.d.cts` and names such as `.d.css.ts`), even if its `include` leaves out the named file.
 
+- [Globs](cli-guide.md#name-files-with-globs) such as `'src/**/*.ts'` name several files.
 - Files from different projects need separate commands. As in `tsc`, `--project` cannot be combined with files.
 - Without a `tsconfig.json`, name the files. The options are then `target` and `lib` ES2022, `module` ESNext, `moduleResolution` Bundler, `jsx` `react-jsx` and no `types`.
 - `--watch` also checks again when `tsconfig.json` or a declaration file of an imported package changes, or a file is added to the project.
@@ -246,9 +248,9 @@ A class also keeps its proofs if its checked members use only scalar parameters 
 
 To keep the proofs of a class, give `build` a correct result type, for example with a check of the value, and remove the comment.
 
-`vsc check` without file names checks only the functions with a contract, so it can accept a visible type error in other code. Such an error counts like a hidden one. In both cases, some errors do not reject the classes that the code can reach:
+`vsc check` without file names checks only the functions with a contract, so it can accept a visible type error in other code. Such an error counts like a hidden one, also in a file without a contract. If you name files, a type error rejects only the classes of other files that its code can reach, because VerifyScript reports the error for its own file. Some errors do not reject these classes:
 
-- Errors that give no value a wrong type: a read through `null` or `undefined` (TS2531 to TS2533 and TS18047 to TS18049), an implicit `any` (TS7xxx) and a field without a value (TS2564).
+- Errors that give no value a wrong type: a read through `null` or `undefined` (TS2531 to TS2533 and TS18047 to TS18049), an implicit `any` (TS7xxx) and a field without a value (TS2564). A name or a module that TypeScript cannot find (such as TS2304 and TS2307) has the type `any` too, unless a comment hides the error or the file has contracts.
 - In a project that turns `strictNullChecks` off, errors that TypeScript reports only with `strictNullChecks`. VerifyScript still rejects a class if it finds a store of `null` in one of its fields.
 
 [A check of a project](#which-files-are-checked) follows hidden errors through all of its files, also those without a contract. These ways to a field are not found, so a contract of the class can be reported as verified although it is false:

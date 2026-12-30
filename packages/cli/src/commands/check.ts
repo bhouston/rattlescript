@@ -31,7 +31,7 @@ export const command = defineCommand({
   builder: (parser) =>
     sourceOptions(
       parser,
-      'JavaScript, TypeScript or .vts files. Without files, check the project of the nearest tsconfig.json',
+      'JavaScript, TypeScript or .vts files, or globs such as "src/**/*.ts". Without files, check the project of the nearest tsconfig.json',
     ).options({
       'init-proof': {
         type: 'string',

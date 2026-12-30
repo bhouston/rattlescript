@@ -2216,7 +2216,7 @@
   "turf": {
     "upstream": "Turfjs/turf",
     "base": "8ca25b34d6464b26169a62f054e2afbb95ac723e",
-    "ref": "1ae4ff3f53f85249d9aa421129b685aef4bb119d",
+    "ref": "78b07d8fb0fcea3bec1cf0618930567669df7670",
     "manager": "pnpm@12.25.1",
     "args": ["-p", "verifyscript.tsconfig.json"],
     "roots": [

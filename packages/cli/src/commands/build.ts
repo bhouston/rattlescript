@@ -90,7 +90,7 @@ export const command = defineCommand({
   builder: (parser) =>
     sourceOptions(
       parser,
-      '.vts files, or also .ts and .js files with --checked-exports. Without files, build the .vts files of the nearest tsconfig.json',
+      '.vts files or globs, or also .ts and .js files with --checked-exports. Without files, build the .vts files of the nearest tsconfig.json',
     ).options({
       'gen-tests': {
         type: 'string',

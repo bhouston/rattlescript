@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { styleText } from 'node:util';
 import type { Argv } from 'yargs';
@@ -48,7 +48,7 @@ export function sourceOptions(parser: Argv, describe: string) {
       type: 'string',
       requiresArg: true,
       describe:
-        'Trust only these comma-separated contracts: es, dom, node, package names, paths of .d.ts files or of files with @trusted, or none',
+        'Trust only these comma-separated contracts: es, dom, node, package names, paths or globs of .d.ts files or of files with @trusted, or none',
     },
     'require-postconditions': {
       type: 'boolean',
@@ -81,11 +81,26 @@ function packs(value: string) {
   return names;
 }
 
+/** Replace each glob with the source files that it matches. A path that exists is no glob, as in `app/[id]/page.ts`. */
+export function expandGlobs(paths: string[]): string[] {
+  const expanded = paths.flatMap((path) => {
+    if (!/[*?[{]|[!+@]\(/.test(path) || existsSync(path)) return [path];
+    const packages = path.includes('node_modules');
+    const matches = globSync(path, { exclude: (name) => !packages && /(?:^|[\\/])node_modules$/.test(name) }).filter(
+      (match) => /\.(?:[cm]?[jt]s|[jt]sx|vts)$/.test(match) && statSync(match, { throwIfNoEntry: false })?.isFile(),
+    );
+    if (!matches.length) throw new Error(`No source file matches '${path}'`);
+    return matches.toSorted();
+  });
+  // Patterns can overlap.
+  return [...new Map(expanded.map((path) => [resolve(path), path])).values()];
+}
+
 type SourceArguments = Awaited<ReturnType<typeof sourceOptions>['argv']>;
 
 /** Find the files and compiler options, as `tsc` does. `only` limits the files taken from a project. */
 export const projectOf = ({ files, project, lib, types }: SourceArguments, only?: ProjectSettings['only']) =>
-  loadProject(files, { project, lib, types, only });
+  loadProject(expandGlobs(files), { project, lib, types, only });
 
 // ponytail: only an explicit setting counts. Before TypeScript 6, a project without `strict` has it off too.
 /** Reports `strictNullChecks` if the project turns it off, because its callers can then break the types of a proof. */
@@ -109,7 +124,7 @@ export function verificationOptions(args: SourceArguments) {
         ? undefined
         : args.approvedContracts === 'none'
           ? []
-          : packs(args.approvedContracts),
+          : expandGlobs(packs(args.approvedContracts)),
     requireCertificates: args.requireCertificates,
     inlineCalls: args.inlineCalls,
     queryResourceLimit: args.queryResourceLimit,

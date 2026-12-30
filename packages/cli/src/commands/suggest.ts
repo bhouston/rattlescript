@@ -10,7 +10,7 @@ export const command = defineCommand({
   command: 'suggest [files..]',
   describe: 'Suggest a @requires for each function without a contract that can fail a built-in check',
   builder: (parser) =>
-    sourceOptions(parser, 'JavaScript or TypeScript files').options({
+    sourceOptions(parser, 'JavaScript or TypeScript files or globs').options({
       ensures: {
         type: 'boolean',
         describe: 'Suggest and check postconditions for functions that compare and return two parameters',

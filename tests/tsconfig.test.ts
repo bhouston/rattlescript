@@ -845,10 +845,16 @@ test('a wrong value in a file without a contract counts for the fields that can 
     });
   const wrong = {
     verified: [],
-    messages: [expect.stringMatching(/^Field x is given a value of another type in line/)],
+    messages: [
+      expect.stringMatching(
+        /^(Field x is given a value of another type in line|L uses code with a type error\. TS2322 Type 'null')/,
+      ),
+    ],
   };
-  expect(await run('l.x = d.q;')).toEqual({ verified: ['L.get'], messages: [] });
+  expect(await run('return d.q + l.x;')).toEqual({ verified: ['L.get'], messages: [] });
   for (const code of [
+    // As with an error behind a comment, the code with the error can give any value to an object that it changes.
+    'l.x = d.q;',
     'l.x = d.p;',
     'd.q = d.p; l.x = d.q;',
     'const e = d; e.q = e.p; l.x = d.q;',

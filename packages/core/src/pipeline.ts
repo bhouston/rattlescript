@@ -57,7 +57,15 @@ import { classInvariants, contractClass } from './methods.js';
 import { schemaNames } from './schemas.js';
 import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
 import { declaresType, importsHelper, leaveCallers, wordsOf } from './isolated.js';
-import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
+import {
+  acceptedErrors,
+  fileSuppression,
+  uncheckedFile,
+  visibleErrors,
+  wrongTypes,
+  type Distrust,
+  type Untrusted,
+} from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
 import { indirectStores, outsideStores } from './outside-stores.js';
 import { namedWrites } from './module-writes.js';
@@ -72,6 +80,8 @@ import type { CompileOptions, CompileReport, Evidence, Options, Output } from '.
 interface Collectors {
   /** Source forms of inferred loop clauses. The suggester checks them again as explicit annotations. */
   loops?: (at: Location, name: string, invariant?: string, decreases?: string) => void;
+  /** Verified top-level functions in their checked representation, for proof export. */
+  verifiedFunctions?: Fn[];
   clauses?: ClauseInventory;
   tape?: ProofTape;
   pass?: ProofPass;
@@ -348,6 +358,22 @@ function acceptErrors(program: ts.Program, files: string[]) {
       source,
       errors.map((error) => ({ start: error.start!, code: error.code, problem: typeError(error) })),
     );
+  }
+}
+
+// A name or a module that TypeScript cannot find. Its value has the type `any`, as if the code had written that.
+const missing = new Set([2304, 2307, 2580, 2582, 2583, 2584, 2591, 2592, 2593, 2792]);
+
+// A wrong value can also come from a file that is not checked, or that the check rejects for its type errors.
+function followErrors(program: ts.Program, own: () => ts.TypeChecker) {
+  const checker = own();
+  for (const source of program.getSourceFiles().filter(isImplementation(program))) {
+    // A later run can reuse the file.
+    visibleErrors.delete(source);
+    // `@ts-nocheck` hides each error.
+    if (uncheckedFile(source) >= 0) continue;
+    const errors = wrongTypes(source, checker).filter(({ code }) => !missing.has(code));
+    if (errors.length) visibleErrors.set(source, { errors, problem: typeError });
   }
 }
 
@@ -999,13 +1025,15 @@ async function checkProgram(
     proposal,
     trackFields: describe || !!pass,
     keepOriginals: !!tests || !!collectors.replay,
-    ...(config.contractsOnly &&
-      !config.projected && {
-        acceptErrors: (program, files) => {
+    ...(!config.projected && {
+      acceptErrors: (program, files, own) => {
+        if (config.contractsOnly) {
           connection = connect(program, files);
           acceptErrors(program, connection.groups.flat());
-        },
-      }),
+        }
+        followErrors(program, own);
+      },
+    }),
   });
   const result: Checked = {
     tagWarnings: loaded.tagWarnings,
@@ -1788,6 +1816,9 @@ export async function analyze(
       column: 1,
       message: 'No functions with a contract to verify',
     });
+  if (collectors.verifiedFunctions && !diagnostics.length)
+    for (const group of checked.groups)
+      for (const name of group.verified) collectors.verifiedFunctions.push(group.signatures.get(name)!.fn);
   const built = build && !diagnostics.length ? emitOutputs(checked, config.checkedExports) : undefined;
   if (built) diagnostics.push(...built.diagnostics);
   return {

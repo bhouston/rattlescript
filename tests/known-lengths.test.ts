@@ -1,0 +1,120 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-known-lengths-'));
+afterAll(() => rmSync(directory, { force: true, recursive: true }));
+
+/** An eighth of the usual limit. */
+const queryResourceLimit = 1_000_000;
+
+const sum = (factors: number[], array = 'd') => factors.map((k, i) => `${k} * ${array}[${i}]`).join(' + ');
+const [first, second] = [
+  [3, 7, 6, 1, 8, 9, 4, 5, 2],
+  [5, 4, 3, 2, 7, 6, 5, 4, 3],
+];
+/** What the loop has added after i digits from the end: each second one twice, less 9 from 10 on. */
+const luhn = (i: string) =>
+  Array.from({ length: 14 }, (_, k) => {
+    const value = k % 2 ? `2 * d[${k}] - (d[${k}] > 4 ? 9 : 0)` : `d[${k}]`;
+    return `(${i} > ${13 - k} ? ${value} : 0)`;
+  }).join(' + ');
+
+// These are the checksums of an identity card, a phone and a tax number. A change of the names in a query decided
+// whether their proofs ended within 8 million steps.
+const cases: [name: string, source: string, wrong: [from: string, to: string]][] = [
+  [
+    'two remainders where the second uses the first',
+    `/** @requires d.length === 11 && d.every((x) => 0 <= x && x <= 9)
+ * @ensures implies(result, (${sum(first)} + d[9]) % 11 === 0)
+ * @ensures implies(result, (${sum(second)} + 2 * d[9] + d[10]) % 11 === 0) */
+export function check(d: readonly int[]): boolean {
+  const k1 = (11 - ((${sum(first)}) % 11)) % 11;
+  const k2 = (11 - ((${sum(second)} + 2 * k1) % 11)) % 11;
+  return k1 === d[9] && k2 === d[10];
+}`,
+    ['2 * d[9] + d[10]) % 11 === 0', '3 * d[9] + d[10]) % 11 === 0'],
+  ],
+  [
+    'a sum in a loop from the last digit',
+    `/** @requires d.length === 15 && d.every((x) => 0 <= x && x <= 9)
+ * @ensures result === (d[14] === (10 - ((${luhn('14')}) % 10)) % 10) */
+export function check(d: readonly int[]): boolean {
+  let sum = 0;
+  let mul = 2;
+  /** @invariant 0 <= i && i <= 14
+   * @invariant mul === (i % 2 === 0 ? 2 : 1)
+   * @invariant sum === ${luhn('i')} */
+  for (let i = 0; i < 14; i++) {
+    const product = d[14 - i - 1] * mul;
+    if (product >= 10) sum += (product % 10) + 1;
+    else sum += product;
+    if (mul === 1) mul += 1;
+    else mul -= 1;
+  }
+  return (10 - (sum % 10)) % 10 === d[14];
+}`,
+    ['sum += (product % 10) + 1', 'sum += (product % 10) + 2'],
+  ],
+];
+
+test.each(cases)(
+  'the digits of an array of a known length: %s',
+  async (_, source, [from, to]) => {
+    expect(source).toContain(from);
+    const file = join(directory, 'check.ts');
+    const run = async (text: string) => {
+      writeFileSync(file, `import type { int } from '@verifyscript/core';\n${text}`);
+      return verify([file], { queryResourceLimit });
+    };
+    const right = await run(source);
+    expect(right.diagnostics).toEqual([]);
+    expect(right.verified).toEqual(['check']);
+    const wrong = await run(source.replace(from, to));
+    expect(wrong.verified).toEqual([]);
+    expect(wrong.diagnostics[0]?.message).toMatch(/Postcondition failed|Loop invariant not preserved/);
+  },
+  120_000,
+);
+
+// A tax number. The proof that the length of the note is a safe integer takes long strings out, so an input that returns
+// has to be found.
+test('an input with digits that pass each step of a checksum is found in few steps', async () => {
+  const chain = Array.from({ length: 10 }).reduce<string>((value, _, i) => `step(${value}, d[${i}])`, '10');
+  const source = `import type { int } from '@verifyscript/core';
+/** @spec */
+export function step(value: int, digit: int): int {
+  return 0 <= value && value <= 10 && 0 <= digit && digit <= 9
+    ? ((value + digit) % 10 === 0 ? 10 : (value + digit) % 10) * 2 % 11 : 0;
+}
+/** @trusted
+ * @requires text.length <= 20
+ * @ensures result.length === text.length && result.every((x) => 0 <= x && x <= 9)
+ * @ensures forall(0, result.length, (i) => result[i] === text.charCodeAt(i) - 48) */
+export function digitsOf(text: string): readonly int[] {
+  return [...text].map(Number);
+}
+/** @trusted
+ * @requires d.length === 11
+ * @ensures result === ((d[10] + ${chain}) % 10 === 1) */
+export function passes(d: readonly int[]): boolean {
+  return d.length > 0;
+}
+/** @requires text.length === 11
+ * @ensures implies(result, 48 <= text.charCodeAt(10) && text.charCodeAt(10) <= 57) */
+export function check(text: string, note: string): boolean {
+  const digits = digitsOf(text);
+  return note.length + 10 > 10 && passes(digits);
+}`;
+  const file = join(directory, 'tax.ts');
+  writeFileSync(file, source);
+  const right = await verify([file], { queryResourceLimit });
+  expect(right.diagnostics).toEqual([]);
+  expect(right.verified).toContain('check');
+  writeFileSync(file, source.replace('<= 57)', '<= 56)'));
+  const wrong = await verify([file], { queryResourceLimit });
+  expect(wrong.verified).not.toContain('check');
+  expect(wrong.diagnostics).toHaveLength(1);
+}, 120_000);
