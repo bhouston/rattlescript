@@ -27,6 +27,7 @@ import {
   fieldArrays,
   inputsOf,
   isPair,
+  isPairs,
   leaves,
   objectLeaves,
   whenThere,
@@ -90,6 +91,8 @@ const literalIndex = (node: ts.AccessExpression) =>
   ts.isElementAccessExpression(node) && ts.isNumericLiteral(node.argumentExpression)
     ? node.argumentExpression.text
     : undefined;
+
+const isLength = (node: ts.Expression) => ts.isPropertyAccessExpression(node) && node.name.text === 'length';
 
 const otherLength = 'This array needs the length that its type has here';
 
@@ -240,7 +243,7 @@ export function optionalPath(
     return { ...cell, ...(node.questionDotToken && { optional: parent }) };
   }
   if (row && !(ts.isPropertyAccessExpression(node) && node.name.text === 'length')) return fail(node, rowUses);
-  const pair = isPair(parent.sort);
+  const pair = isPair(parent.sort) || (isPairs(parent.sort) && !isLength(node));
   // The length is a number, which recordValue reads.
   if (pair && ts.isPropertyAccessExpression(node) && node.name.text === 'length') return;
   const missable = node.questionDotToken && (parent.nil || (parent.index && isElement(parent)));
@@ -842,14 +845,17 @@ export function bindPath(
     }
     return;
   }
-  const pair = isPair(path.sort);
+  const pair = isPair(path.sort) || isPairs(path.sort);
   if (!path.array && (pair || lowering.isMap(path))) {
     const uses = pair ? pairUses : mapEntries;
     if (!ts.isArrayBindingPattern(name) || name.elements.length > path.sort.length) return fail(name, uses);
     for (const [i, element] of name.elements.entries()) {
       if (ts.isOmittedExpression(element)) continue;
       if (element.dotDotDotToken || element.initializer || !ts.isIdentifier(element.name)) return fail(element, uses);
-      bindPath(lowering, element.name, fieldOf(path, (path.sort as Shape)[i]!), scope);
+      const field = isPairs(path.sort)
+        ? (path.sort as Shape).find((f) => f.name === String(i))
+        : (path.sort as Shape)[i];
+      bindPath(lowering, element.name, fieldOf(path, field ?? fail(element, uses)), scope);
     }
     return;
   }
@@ -1384,6 +1390,8 @@ export function recordArgument(
   const scalar = (source: RecordPath, name: string, sort: Sort, when?: When): Expr => {
     const field = typeof source.sort === 'string' ? undefined : source.sort.find((f) => f.name === name);
     const tag = when && scalar(source, when.tag, when.sort);
+    if (name === 'length' && sort === 'number' && isPair(source.sort))
+      return { kind: 'literal', value: source.sort.length, loc };
     // A field that takes several kinds of values has the requirement that this is one of them. A field that has several
     // is proved to have the kind of the parameter.
     const { base } = sortParts(sort);
@@ -1464,8 +1472,13 @@ export function recordArgument(
   if (size) return [size];
   if (source?.array) return fail(arg, 'Expected an object, not an array');
   if (source) {
-    if (isPair(all) && source.sort.length !== all.length) fail(arg, otherLength);
     unread.push(...reached(lowering, source, loc));
+    if (isPair(all) && isPairs(source.sort)) {
+      const left = readField(lowering, fieldOf(source, (source.sort as Shape)[0]!), loc);
+      const right: Expr = { kind: 'literal', value: all.length, loc };
+      const fits: Expr = { kind: 'binary', op: '===', left, right, loc };
+      unread.push(guarded({ kind: 'literal', value: true, loc }, fits, otherLength));
+    } else if (isPair(all) && source.sort.length !== all.length) fail(arg, otherLength);
     // No input proves that the element is there if the called function reads none of its keys.
     if (source.index && !shape.length) unread.push(existing(source, loc));
     return project(source, shape);
@@ -1507,11 +1520,12 @@ export function recordArgument(
   const held =
     scalars && !mode.inContract ? lowering.methods?.returnedFields?.(lowering, arg, names, scope) : undefined;
   if (held) return held.map((value, i) => convert(value, shape[i]!.sort as Sort, arg));
-  const pair = isPair(all) && ts.isArrayLiteralExpression(arg);
+  const pairs = isPairs(all);
+  const pair = (isPair(all) || pairs) && ts.isArrayLiteralExpression(arg);
   if (!pair && !ts.isObjectLiteralExpression(arg))
     return fail(
       arg,
-      isPair(all)
+      isPair(all) || pairs
         ? 'Expected a new array such as [a, b], or the name of a parameter or a result with a fixed length'
         : 'Expected a record parameter or a fresh record literal',
     );
@@ -1559,8 +1573,9 @@ export function recordArgument(
     return shape.map((f) => values.get(f.name)!);
   }
   const given = pair ? pairValues(arg) : dataFields(arg as ts.ObjectLiteralExpression);
-  if (pair && given.length !== all.length) fail(arg, otherLength);
+  if (pair && !pairs && given.length !== all.length) fail(arg, otherLength);
   const values = new Map<string, Expr[]>();
+  if (pairs) values.set('length', [{ kind: 'literal', value: given.length, loc }]);
   for (const [name, part] of given) {
     const value = armOf(lowering, part);
     const field = shape.find((f) => f.name === name);

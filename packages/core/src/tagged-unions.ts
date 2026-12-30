@@ -24,6 +24,7 @@ import {
   maybeElement,
   members,
   membersOf,
+  pairShape,
   presentType,
   recordShape,
   type Reading,
@@ -45,6 +46,17 @@ function kinds({ sort, refinement }: Shape[number], policy: Policy): string | un
 
 const nilOnly = /^(null|undefined)(\|undefined)?$/;
 
+/** The fields of the arrays in a union of arrays with fixed lengths. The length is the tag, so each needs another one. */
+function pairShapes(types: ts.TypeNode[], checker: ts.TypeChecker, policy: Policy): Shape[] | undefined {
+  // See `partPair` for why these know no array with a fixed length.
+  if (types.length < 2 || policy.method || policy.changes) return;
+  if (!types.every((type) => checker.isTupleType(checker.getTypeFromTypeNode(type)))) return;
+  const shapes = types.map((type) => pairShape(type, checker, policy) ?? []);
+  if (new Set(shapes.map(({ length }) => length)).size < shapes.length)
+    fail(types[0]!, 'A union of arrays with a fixed length needs another length in each member');
+  return shapes.map((shape) => [{ name: 'length', sort: 'number', refinement: String(shape.length) }, ...shape]);
+}
+
 /** The fields of a tagged union of object types, or undefined for any other type. With `nil`, null and undefined can be beside them. */
 export function taggedShape(
   type: ts.TypeNode | undefined,
@@ -61,7 +73,7 @@ export function taggedShape(
     types.length === 1
       ? genericUnionShapes(types[0]!, checker, policy, around)
       : types.every((member) => checker.getTypeFromTypeNode(member).flags & ts.TypeFlags.Object)
-        ? types.map((member) => recordShape(member, checker, policy, around)!)
+        ? (pairShapes(types, checker, policy) ?? types.map((member) => recordShape(member, checker, policy, around)!))
         : undefined;
   if (!shapes || shapes.length < 2) return;
   if (shapes.includes(undefined!)) return;
