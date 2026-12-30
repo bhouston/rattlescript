@@ -130,6 +130,7 @@ module.exports = {
         'comparisons/dafny',
         'comparisons/esverify',
         'comparisons/fast-check',
+        'comparisons/formaljs',
         'comparisons/formver-ts',
         'comparisons/javert',
         'comparisons/lemmascript',
