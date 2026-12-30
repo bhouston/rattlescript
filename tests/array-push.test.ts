@@ -265,8 +265,8 @@ test('mutation that could be observed through another reference is rejected', as
     ],
     ['export function g(): number { const r = [1]; return r.push(2); }', 'Call push only as a statement'],
     [
-      'export function g(xs: readonly int[]): readonly int[] { const r = xs.map((x) => x); r.push(1); return r; }',
-      'Only an array literal assigned to a local can be mutated',
+      'export function g(xs: readonly int[]): readonly int[] { const r = xs; r.push(1); return r; }',
+      'Only an array literal or a copy such as xs.slice() assigned to a local can be mutated',
     ],
     ['export function g(): readonly int[] { const r = [1]; r[0] += 1; return r; }', 'Only r[i] = e is supported'],
     [
@@ -276,10 +276,6 @@ test('mutation that could be observed through another reference is rejected', as
     ['export function g(): readonly int[] { const r = [1]; r.push(...[2]); return r; }', 'Spread arguments'],
     ['export function g(): readonly int[] { const r = [1]; r.pop(); return r; }', 'Unsupported array method pop'],
     ['export function g(): int { [0].push(1); return 0; }', 'push is supported only on a local array'],
-    [
-      'export function g(xs: readonly int[]): readonly int[] { const r = [...xs]; r.push(1); return r; }',
-      'A local array that changes must start as an array literal without spreads',
-    ],
     ['export function g(): int { const r = []; r.push(1); return r.length; }', 'Annotate the element type'],
   ];
   for (const [source, message] of cases) {
@@ -334,4 +330,45 @@ export function write(x: string): (string | null | undefined)[] {
 }`;
   expect(await check(source, 'ts')).toMatchObject({ verified: ['write'], diagnostics: [] });
   expect((await messages(source.replace('y[0] = null', 'y[0] = x'), 'ts'))[0]).toContain('Postcondition failed');
+});
+
+const js = (sort: string, requires: string, ensures: string, body: string) =>
+  `/** @requires ${requires}\n * @ensures ${ensures} */
+export function f(xs: readonly ${sort}[]): readonly ${sort}[] { ${body} }`;
+
+test.each([
+  ['number', 'const r = xs.slice(); r[0] = 1; return r;', 'result[0] === 1 && result.length === xs.length'],
+  ['number', 'const r = [...xs]; r[0] = xs[1]; r[1] = xs[0]; return r;', 'Object.is(result[1], xs[0])'],
+  ['bigint', 'let r = xs.slice(); r[0] = 1n; return r;', 'result.every((x, i) => i === 0 || x === xs[i])'],
+  ['string', "const r = xs.map((x) => x + '!'); r.push('a'); return r;", "result[xs.length] === 'a'"],
+])('a copy of an array of %s can change: %s', async (sort, body, ensures) => {
+  const requires = 'xs.length > 1 && xs.length < 1000';
+  expect(await check(js(sort, requires, ensures, body), 'ts')).toEqual({ verified: ['f'], diagnostics: [] });
+  // The original does not change, and the copy is another array.
+  for (const claim of [`!(${ensures})`, 'xs[0] === result[0]', 'result === xs'])
+    expect(await messages(js(sort, requires, claim, body), 'ts')).toEqual(['Postcondition failed']);
+});
+
+test('a copy that changes keeps the bounds of its length', async () => {
+  expect(await messages(js('number', 'true', 'true', 'const r = xs.slice(); r[0] = 1; return r;'), 'ts')).toEqual([
+    'Array index out of bounds',
+  ]);
+  const choice = 'const r = xs.length > 3 ? xs : xs.slice(); r[0] = 1; return r;';
+  expect((await check(js('number', 'xs.length > 0', 'true', choice), 'ts')).verified).toEqual([]);
+});
+
+test('a write at the end of an array that starts empty adds an element', async () => {
+  const filled = (body: string, ensures = 'result.length === xs.length') =>
+    js('number', 'true', ensures, `const r: number[] = []; ${body} return r;`);
+  const loop = 'for (let k = 0; k < xs.length; k++) r[k] = xs[k];';
+  expect(await check(filled(loop), 'ts')).toEqual({ verified: ['f'], diagnostics: [] });
+  expect(await messages(filled(loop, 'result.length > xs.length'), 'ts')).toContain('Postcondition failed');
+  expect(await check(filled('r[0] = 1; r[0] = 2;', 'result.length === 1 && result[0] === 2'), 'ts')).toEqual({
+    verified: ['f'],
+    diagnostics: [],
+  });
+  for (const gap of ['r[1] = 1;', 'r[-1] = 1;', 'r[0] = 1; r[2] = 1;'])
+    expect(await messages(filled(gap, 'true'), 'ts')).toEqual(['Array index out of bounds']);
+  // An array that gets its elements from push keeps its length in a write.
+  expect(await messages(filled('r.push(1); r[1] = 1;', 'true'), 'ts')).toEqual(['Array index out of bounds']);
 });

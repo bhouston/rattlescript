@@ -360,7 +360,7 @@ function unset(lowering: Lowering, d: ts.VariableDeclaration, id: ts.Identifier,
 }
 
 /** Whether code writes `r[n++] = e` or `r[r.length] = e`, which can add an element to an array. */
-function appends({ expression, argumentExpression: index }: ts.ElementAccessExpression) {
+export function appends({ expression, argumentExpression: index }: ts.ElementAccessExpression) {
   return ts.isPostfixUnaryExpression(index)
     ? index.operator === ts.SyntaxKind.PlusPlusToken
     : ts.isPropertyAccessExpression(index) &&
@@ -497,7 +497,10 @@ export function assign(
           name,
           index,
           value,
-          append: appends(left) || [...lowering.filling.values()].some((fill) => fill.name === name),
+          append:
+            appends(left) ||
+            lowering.indexed.has(name) ||
+            [...lowering.filling.values()].some((fill) => fill.name === name),
         },
       },
     ];

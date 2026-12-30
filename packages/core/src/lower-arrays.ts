@@ -51,6 +51,7 @@ import {
   localLists,
   type RecordPath,
 } from './lowering.js';
+import { appends } from './lower-locals.js';
 import {
   bindPath,
   convertedArray,
@@ -1198,6 +1199,54 @@ export function noteArrays(lowering: Lowering, made: Stmt[]) {
     if (s.kind === 'const' && isNewArray(lowering, s.expr)) lowering.newArrays.add(s.name);
 }
 
+/** Whether no code adds an element to a local array in a way that says so, such as `r.push(e)` or `r[r.length] = e`. */
+function onlyIndexed(d: ts.VariableDeclaration, checker: ts.TypeChecker): boolean {
+  const symbol = checker.getSymbolAtLocation(d.name);
+  const adds = (node: ts.Node): boolean =>
+    ((ts.isPropertyAccessExpression(node) && ['push', 'unshift', 'splice'].includes(node.name.text)) ||
+      (ts.isElementAccessExpression(node) && appends(node))) &&
+    ts.isIdentifier(node.expression) &&
+    valueSymbol(node.expression, checker) === symbol
+      ? true
+      : !!ts.forEachChild(node, adds);
+  return !adds(ts.findAncestor(d, ts.isFunctionLike) ?? d.getSourceFile());
+}
+
+/** `const r = xs.slice()` or `const r = [...xs]` that the body later mutates. No other code holds the new array. */
+function mutableCopy(
+  lowering: Lowering,
+  d: ts.VariableDeclaration,
+  init: ts.Expression,
+  name: string,
+  scope: Scope,
+  kind: 'const' | 'let',
+): Stmt[] | undefined {
+  const { checker, policy } = lowering;
+  if (ts.isArrayLiteralExpression(init) && !init.elements.some(ts.isSpreadElement)) return;
+  const annotation = d.type ?? ts.getJSDocType(d);
+  const target = annotation
+    ? arraySort(annotation, checker, policy, 'local')
+    : lowering.numbers.floats.has(d)
+      ? 'float64[]'
+      : undefined;
+  const made = arrayValue(lowering, init, scope, executable, target);
+  if (!made || !makesNewArray(lowering, made.expr)) return;
+  if (!['float64[]', 'number[]', 'bigint[]', 'string[]'].includes(made.sort))
+    fail(d, 'A local array that changes needs elements of a numeric, bigint or string type');
+  if (!annotation) countElements(lowering, d, name, made.sort);
+  else refuseAny(d, checker, made.sort);
+  const loc = location(init);
+  const from = lowering.freshCallbackBinding();
+  scope.set(from, made.sort);
+  scope.set(name, made.sort);
+  lowering.mutable.add(name);
+  return [
+    { kind: 'const', name: from, expr: made.expr, loc },
+    { kind, name, expr: { kind: 'fresh', sort: made.sort, values: [], loc }, loc: location(d) },
+    { kind: 'assign', name, expr: { kind: 'array', name: from, loc }, loc },
+  ];
+}
+
 // `const r: number[] = []` or `let r = [a, b]` that the body later mutates.
 export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name: string, scope: Scope): Stmt[] {
   const { checker, fn, policy, mutable } = lowering;
@@ -1248,8 +1297,14 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
   const made = ts.isCallExpression(init) ? lowering.signatureOf(init.expression)?.fn : undefined;
   if (made?.arrayResult)
     fail(d, `A checked function can only read the array that ${made.name} returns. Build a new array with map or push`);
+  const kind = d.parent.flags & ts.NodeFlags.Const ? 'const' : 'let';
+  const copied = mutableCopy(lowering, d, init, name, scope, kind);
+  if (copied) return copied;
   if (!ts.isArrayLiteralExpression(init))
-    fail(d, 'Only an array literal assigned to a local can be mutated with push or index assignment');
+    fail(
+      d,
+      'Only an array literal or a copy such as xs.slice() assigned to a local can be mutated with push or index assignment',
+    );
   const values = init.elements.map((e) => {
     if (ts.isSpreadElement(e)) fail(e, 'A local array that changes must start as an array literal without spreads');
     if (ts.isOmittedExpression(e)) fail(e, holesUnsupported);
@@ -1277,7 +1332,8 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
   const converted = values.map((v, i) => convert(v, elementSort(sort), init.elements[i]!));
   scope.set(name, sort);
   mutable.add(name);
-  const kind = d.parent.flags & ts.NodeFlags.Const ? 'const' : 'let';
+  // Without another way to add an element, a write at the end does.
+  if (!values.length && onlyIndexed(d, checker)) lowering.indexed.add(name);
   return [
     {
       loc: location(d),

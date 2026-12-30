@@ -237,7 +237,7 @@ const refused: [params: string, result: string, body: string, message: string][]
     xs,
     'number',
     'const p = copies(xs); const a = p.a; a.push(1); return 1;',
-    'Only an array literal assigned to a local',
+    'Only an array literal or a copy such as xs.slice()',
   ],
   // The result could hold the array that changes.
   [

@@ -452,6 +452,8 @@ export class Lowering {
   readonly sorted = new Set<ts.Symbol>();
   /** The IR names of the mutated locals in scope. */
   readonly mutable = new Set<string>();
+  /** Local arrays that start empty and get their elements only from writes such as `r[k] = e`. */
+  readonly indexed = new Set<string>();
   /** While filling an allocation, only the initialized prefix is represented by the IR array. */
   readonly allocated = new Set<string>();
   readonly filling = new Map<ts.ForStatement, { name: string; capacity: string }>();
