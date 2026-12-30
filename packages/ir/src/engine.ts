@@ -2733,18 +2733,22 @@ class Execution {
   private flatMap(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool): ArrayValue {
     const { ctx } = this;
     const map = (body: Expr) => this.arrayValue({ ...e, method: 'map', body }, env, path);
-    if (e.body.kind === 'elements') {
+    // An element without a row adds nothing, as if a filter took it out before.
+    const kept = e.body.kind === 'conditional' ? this.keptPositions({ ...e, body: e.body.test }, env, path) : undefined;
+    const rows = e.body.kind === 'conditional' ? e.body.yes : e.body;
+    if (rows.kind === 'elements') {
       // Each output position selects one column of a fixed-width row.
-      const columns = e.body.values.map(map);
+      const columns = rows.values.map(map);
       const width = columns.length;
-      const { sort, length } = columns[0]!;
-      const total = length.mul(width);
+      const { sort } = columns[0]!;
+      const total = (kept ?? columns[0]!).length.mul(width);
       // FlattenIntoArray uses CreateDataProperty. Keys above the last array index do not grow length.
       return {
         length: ctx.If(total.le(maxLength), total, ctx.Int.val(maxLength)),
         sort,
         read: (index) => {
-          const row = index.div(width);
+          const place = index.div(width);
+          const row = kept ? kept.at(place) : place;
           const column = index.mod(width);
           return columns
             .slice(1)
@@ -2822,7 +2826,8 @@ class Execution {
     return { ...value, partly: true, guardedSum: { guard: some, z: result.z as Arith } };
   }
 
-  private filter(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool): ArrayValue {
+  /** The number of elements that pass the test of the body, and the position of each. */
+  private keptPositions(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool) {
     const { body, ...visit } = this.callback(e, env, path);
     const test = predicate(body, e.body.loc);
     const { array, index } = visit;
@@ -2834,8 +2839,12 @@ class Execution {
       same = { n: array.length, key, ...filtered(this.ctx, visit, test, id, 'bound' + this.fresh++) };
       this.kept.push(same);
     }
-    const { length, at, facts } = same;
-    this.queries.push({ assume: facts });
+    this.queries.push({ assume: same.facts });
+    return { array, length: same.length, at: same.at };
+  }
+
+  private filter(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool): ArrayValue {
+    const { array, length, at } = this.keptPositions(e, env, path);
     const read = (i: Arith) => array.read(at(i));
     const sort = elementSort(e.sort!);
     if (!isNullable(array.sort) || array.sort === sort) return { length, sort: array.sort, read };
@@ -3242,7 +3251,11 @@ class Execution {
           read: (at) => {
             const replace = <T extends Bool | Arith | FP | Seq>(t: T) => this.ctx.substitute(t, [index, at]) as T;
             const moved = (term: Term): Term => {
-              if (term.sort === 'float64') return fp.floating(replace(term.z));
+              if (term.sort === 'float64') {
+                // An index stays an integer, so that a comparison of it does not go through its bits.
+                const integer = term.integer && (moved(term.integer) as IntegerTerm);
+                return { ...fp.floating(replace(term.z)), ...(integer && { integer }) };
+              }
               if (term.sort === 'boolean') return bool(replace(term.z));
               if (term.sort === 'generic') return { ...term, z: replace(term.z) };
               if (term.sort === 'string') return { sort: 'string', z: replace(term.z) };
@@ -3273,8 +3286,12 @@ class Execution {
         return mapped;
       }
       case 'conditional': {
-        const test = predicate(this.expr(e.test, env, path), e.loc);
-        const [yes, no] = [this.arrayValue(e.yes, env, path), this.arrayValue(e.else, env, path)];
+        const value = this.expr(e.test, env, path);
+        const test = predicate(value, e.loc);
+        const [left, right] = [new Map(env), new Map(env)];
+        const yes = this.within(apart(value).yes, () => this.arrayValue(e.yes, left, path.and(test)));
+        const no = this.within(apart(value).no, () => this.arrayValue(e.else, right, path.and(test.not())));
+        this.join(env, test, left, right, apart(value), e.loc);
         return {
           length: this.ctx.If(test, yes.length, no.length),
           sort: yes.sort,
