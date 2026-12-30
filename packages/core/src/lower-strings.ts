@@ -495,6 +495,34 @@ export function matchTest(
   return { sort: 'boolean', expr: sign === '=' ? { kind: 'unary', op: '!', operand: found, loc } : found };
 }
 
+/** `JSON.stringify(x)` of a value for which it runs no other code, such as `toJSON`, and always gives a string. */
+function jsonText(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed {
+  const loc = location(node);
+  const [arg, ...others] = node.arguments;
+  if (!arg || others.length || ts.isSpreadElement(arg) || node.typeArguments || node.questionDotToken)
+    return fail(node, 'Expected JSON.stringify(value) with one argument');
+  const none: Expr = { kind: 'literal', value: 'null', loc };
+  if (arg.kind === ts.SyntaxKind.NullKeyword) return { sort: 'string', expr: none };
+  const value = lowering.expression(arg, scope, mode);
+  if (value.sort === 'boolean' || value.sort === 'number') return { sort: 'string', expr: toText(value, arg, fail) };
+  if (value.sort !== 'float64' && value.sort !== 'float32')
+    return fail(
+      arg,
+      'JSON.stringify is supported only for a number, a boolean or null. An object can have a toJSON method, a bigint throws, and undefined gives undefined instead of a string',
+    );
+  // Every other number has the text of String(x), and that is "0" for both zeros.
+  return once(lowering, value, ({ expr }) => ({
+    sort: 'string',
+    expr: {
+      kind: 'conditional',
+      test: { kind: 'math', method: 'isFinite', args: [expr], loc },
+      yes: { kind: 'string', method: 'String', args: [expr], loc },
+      else: none,
+      loc,
+    },
+  }));
+}
+
 export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   const { checker } = lowering;
   const loc = location(node);
@@ -536,6 +564,10 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     if (value.sort === 'float64' || value.sort === 'float32')
       return { sort: 'string', expr: { kind: 'string', loc, method: 'String', args: [value.expr] } };
     return { sort: 'string', expr: toText(value, arg!, fail) };
+  }
+  if (ts.isCallExpression(node) && node.expression.getText() === 'JSON.stringify') {
+    const json = (node.expression as ts.PropertyAccessExpression).expression;
+    if (builtIn(checker.getSymbolAtLocation(json)?.valueDeclaration)) return jsonText(lowering, node, scope, mode);
   }
   const access =
     ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)
