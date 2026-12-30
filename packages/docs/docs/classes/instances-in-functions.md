@@ -5,7 +5,7 @@ sidebar_label: 'Instances in functions'
 
 # Instances of a class in functions
 
-This page shows how a checked function reads the fields of an instance of a class, and lists the fields and classes that it cannot read.
+This page shows how a checked function reads the fields of an instance of a class, and lists the fields and classes that it cannot read. A function can also change an instance of a class that has only public fields.
 
 ## Read an instance in a function
 
@@ -35,7 +35,7 @@ export function scaled(view: View, factor: number): number {
 }
 ```
 
-The function reads the value that a field has when it is called. A call from checked code has to prove the range of each field, such as `level: uint8`. No checked function changes an instance outside the methods of its class, so two parameters can be the same instance.
+The function reads the value that a field has when it is called. A call from checked code has to prove the range of each field, such as `level: uint8`. Two parameters can be the same instance.
 
 - **What can be read.** The fields of base classes, a class as the type of a field or of the elements of an array, and object patterns such as `{ width }: View` work too.
 - **Field declarations.** In JavaScript, an assignment to `this` in the constructor declares a field. A field without a declared type can be read if TypeScript infers `number`, `bigint`, `boolean` or `string` for it. A field with [an array](../vts/records.md#read-an-array-in-a-field) needs a declared type.
@@ -50,3 +50,23 @@ The function reads the value that a field has when it is called. A call from che
 - **[Parameter properties](../unsupported.md#parameter-properties).** Declare the field, and assign it in the constructor.
 
 A class is rejected as a whole if its constructor returns a value (other than [an instance that it got](rules.md#typescript-and-class-syntax)), if it has a decorator, type arguments or a second declaration, or if its base class cannot be told, as for `extends mixin(Base)`. Functions cannot create an instance, return one or call its methods. With `--isolated`, a function with a class parameter follows [other rules](isolated.md#check-a-function-with-a-class-argument).
+
+## Change an instance in a function
+
+A function can write to the fields of an instance, as to those of an [object of an interface](../vts/records.md#change-a-record), if the class only holds data:
+
+```ts
+// node.ts
+export class GridNode {
+  cost: number = 0;
+  visited: boolean = false;
+}
+
+/** @ensures node.cost === 0 && !node.visited */
+export function cleanNode(node: GridNode): void {
+  node.cost = 0;
+  node.visited = false;
+}
+```
+
+Such a class has public fields and maybe a constructor. It has no method, accessor, private field, type parameter or `@invariant`, extends no class, and no other class of the program extends it. An instance of any other class is changed only by its methods, because a write from outside could break what they rely on.

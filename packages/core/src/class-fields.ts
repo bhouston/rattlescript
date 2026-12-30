@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import { unwrap } from './constant-tables.js';
+import { hasContractTag } from './contract-expression.js';
 import { nilOf } from './declared-sorts.js';
 import { platformFile } from './library.js';
 import { memberKey } from './module-writes.js';
@@ -201,6 +202,24 @@ export function classProblem(cls: ts.ClassDeclaration, checker: ts.TypeChecker):
     if (baseClass(at, checker) === undefined)
       return `The base class of ${nameOf(at)} cannot be told, so it can have any member`;
   }
+}
+
+/**
+ * Whether the instances of a class are plain data that any code may change: it has only public fields and maybe a
+ * constructor, no contract, and no other class in the program derives from it.
+ */
+export function plainInstances(cls: ts.Declaration | undefined, checker: ts.TypeChecker): boolean {
+  if (!cls || !ts.isClassDeclaration(cls) || ambient(cls) || cls.heritageClauses || cls.typeParameters) return false;
+  if (classProblem(cls, checker) || hasContractTag(cls) || subclasses(cls, checker)?.length !== 0) return false;
+  const hidden = ts.ModifierFlags.Private | ts.ModifierFlags.Protected | ts.ModifierFlags.Accessor;
+  const open = checker.getPropertiesOfType(checker.getTypeAtLocation(cls)).every(
+    ({ valueDeclaration: d }) =>
+      !!d &&
+      !ts.isFunctionLike(d) &&
+      !decorated(d) &&
+      !(ts.getCombinedModifierFlags(d) & hidden),
+  );
+  return open && !cls.members.some((m) => !!m.name && ts.isPrivateIdentifier(m.name));
 }
 
 /** Whether a class stands for an interface in the JavaScript form of a TypeScript file. */
