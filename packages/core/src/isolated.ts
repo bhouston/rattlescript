@@ -13,6 +13,7 @@ import {
   typedef,
 } from './jsdoc-numeric.js';
 import { sequenceClause } from './lower-sequences.js';
+import { arrayChange } from './object-array-writes.js';
 import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
 import { privateRows, tableOf, tableProblem, type Table } from './constant-tables.js';
@@ -596,12 +597,7 @@ function keepClasses(fn: CheckedFunction, methods: Methods) {
       if (problem) fail(target, problem);
     }
     // Any array can be the one in a field.
-    if (
-      callee &&
-      ts.isPropertyAccessExpression(callee) &&
-      callee.name.text === 'push' &&
-      fromParameter(callee.expression)
-    )
+    if (callee && ts.isPropertyAccessExpression(callee) && arrayChange(node) && fromParameter(callee.expression))
       changes.push({ node: callee, key: undefined });
     ts.forEachChild(node, visit);
   };

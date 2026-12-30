@@ -36,7 +36,7 @@ import {
   scalarSort,
   type Policy,
 } from './declared-sorts.js';
-import { arrayFields, declareArray, readArray, writeArray } from './object-array-writes.js';
+import { arrayChange, arrayFields, declareArray, moveElements, readArray, writeArray } from './object-array-writes.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { parameterType } from './signature-types.js';
@@ -242,10 +242,8 @@ function indexedStore(fn: Callable, node: ts.Node, checker: ts.TypeChecker, proj
     target &&
     ts.isElementAccessExpression(target)
       ? target.expression
-      : ts.isCallExpression(node) &&
-          ts.isPropertyAccessExpression(node.expression) &&
-          node.expression.name.text === 'push'
-        ? node.expression.expression
+      : arrayChange(node)
+        ? ((node as ts.CallExpression).expression as ts.PropertyAccessExpression).expression
         : undefined;
   if (!receiver || !ts.isIdentifier(receiver)) return false;
   const param = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
@@ -297,7 +295,7 @@ export function objectChangers(
         if (
           ts.isCallExpression(node) &&
           ts.isPropertyAccessExpression(node.expression) &&
-          node.expression.name.text === 'push' &&
+          arrayChange(node) &&
           scalarArray(node.expression.expression, checker) &&
           fromParameter(node.expression.expression, fn, checker)
         )
@@ -1115,13 +1113,16 @@ export class ObjectWrites {
         if (
           ts.isCallExpression(effect) &&
           ts.isPropertyAccessExpression(effect.expression) &&
-          effect.expression.name.text === 'push' &&
+          arrayChange(effect) &&
           refers(lowering, effect.expression.expression, scope) &&
           checker.isArrayType(checker.getTypeAtLocation(effect.expression.expression))
         ) {
           const { value } = object(lowering, effect.expression.expression, scope, {});
           const dense = (value.object as Reference).dense;
-          if (!dense || effect.questionDotToken || effect.expression.questionDotToken || effect.arguments.length !== 1)
+          const optional = effect.questionDotToken || effect.expression.questionDotToken;
+          if (dense && !optional && arrayChange(effect) !== 'push')
+            return moveElements(lowering, scope, value.expr, dense, effect);
+          if (!dense || optional || effect.arguments.length !== 1)
             fail(effect, 'Append one element at a time, as in xs.push(value)');
           return writeArray(lowering, scope, value.expr, dense, effect.arguments[0]!);
         }
