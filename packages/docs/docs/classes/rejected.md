@@ -50,7 +50,7 @@ VerifyScript looks at all code of the files that it checks, also where a comment
 
 - The code has to show that the object is of that class. A store through a `@typedef` of the class, a type parameter or an element of an array is not found.
 - A wrong value passed through a parameter, as in `set(p, 'a')` with `function set(p, v) { p.x = v; }`, can escape the check. So can a store through a setter that keeps the value in another field, an index computed at run time, and a store in a file outside the run, such as one that only `await import('./store.js')` loads.
-- A copy as an element of an array, as in `this.sizes = [this.options.size]`, or in a loop over such an array is not found. A store in the object itself through a wider type, as in `const o: { size?: number } = this.options; o.size = undefined`, is not found either.
+- A copy as an element of an array, as in `this.sizes = [this.options.size]`, or in a loop over such an array is not found. A store in the object itself through a wider type, as in `const o: { size?: number } = this.options; o.size = undefined`, is not found either. With `--isolated`, neither the field with such a value nor a copy of it is found if TypeScript reports no error.
 - The checks trust untyped parameters, values from packages without type declarations, reads past the end of an array and some assertions.
 - A primitive in a field of type `Object`, or of a class without members of its own such as `class Box {}`, is found directly, through a variable and as the result of a function. It is not found as an element of an array, as a default or through `Object.assign(this, …)`.
 - A field without a declaration has to be declared if a pattern or a loop sets it, as in `[this.x] = xs`.
