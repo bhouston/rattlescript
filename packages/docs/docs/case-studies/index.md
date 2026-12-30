@@ -4,13 +4,13 @@ title: Case studies
 
 # Case studies
 
-We found **228 bugs in 38 of 47 projects** while adding contracts to them. Each study lists every bug with the functions it affects, and shows the contracts and their limits.
+We found **233 bugs in 39 of 49 projects** while adding contracts to them. Each study lists every bug with the functions it affects, and shows the contracts and their limits.
 
 One mistake repeated in many functions counts as one bug. Every bug counted here reproduces on the original code through the public API. Findings that we are not sure about are listed on the pages as suspected bugs and are not counted.
 
 ## Finding bugs in mature projects
 
-We found **194 bugs affecting 387 functions in 27 of 34 projects** that are tested and widely used, while adding contracts to our forks. Some need unusual inputs or extreme numbers.
+We found **199 bugs affecting 411 functions in 28 of 36 projects** that are tested and widely used, while adding contracts to our forks. Some need unusual inputs or extreme numbers.
 
 | Project                                   | Bugs | Functions affected | What we found                                                                                                                                        |
 | ----------------------------------------- | ---: | -----------------: | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -24,6 +24,7 @@ We found **194 bugs affecting 387 functions in 27 of 34 projects** that are test
 | [Chart.js](chartjs.md)                    |   10 |                  8 | Hidden slices moved to other data, the hover mode `index` missed points on a reversed axis, and areas in horizontal charts filled to the wrong side. |
 | [Simple Statistics](simple-statistics.md) |    8 |                  9 | Repeated values broke class breaks and density estimates, and a permutation test missed ties.                                                        |
 | [date-fns](date-fns.md)                   |    6 |                 25 | A skipped day broke 23 functions, invalid ISO dates were accepted and duration formatting lost weeks.                                                |
+| [fflate](fflate.md)                       |    5 |                 24 | Some file names made a GZIP file unreadable, and long blocks lost data without an error.                                                             |
 | [PixiJS](pixijs.md)                       |    5 |                  7 | A matrix multiplied by itself was wrong and query strings changed asset formats.                                                                     |
 | [Leaflet](leaflet.md)                     |    4 |                 10 | A duration of 0 still animated the map, and the center of a polygon on one line was off.                                                             |
 | [Color.js](colorjs.md)                    |    3 |                  6 | Small numbers lost digits, sign copying mishandled zero and binary search overflowed at large offsets.                                               |
@@ -43,6 +44,7 @@ We found **194 bugs affecting 387 functions in 27 of 34 projects** that are test
 | [Recharts](recharts.md)                   |    1 |                  1 | Interpolation missed its endpoint.                                                                                                                   |
 | [Axios](axios.md)                         |    0 |                  0 | No bugs found.                                                                                                                                       |
 | [D3 Ease](d3-ease.md)                     |    0 |                  0 | No bugs found.                                                                                                                                       |
+| [decimal.js](decimaljs.md)                |    0 |                  0 | No bugs found.                                                                                                                                       |
 | [Express](express.md)                     |    0 |                  0 | No bugs found.                                                                                                                                       |
 | [Fastify](fastify.md)                     |    0 |                  0 | No bugs found.                                                                                                                                       |
 | [Hono](hono.md)                           |    0 |                  0 | No bugs found.                                                                                                                                       |
