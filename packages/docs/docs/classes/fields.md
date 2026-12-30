@@ -7,6 +7,8 @@ sidebar_label: 'Field types'
 
 A field is a number unless its declaration says otherwise, and this page shows how to declare and use a field that holds a string, `null` or `undefined`, an object, a `Map` or a `Set`, or an array.
 
+For a store such as `this.start = config.start` with `config` declared as `any` or `unknown`, declare the field type explicitly. A numeric conversion such as `+this.start` can produce a number even when the field holds an object.
+
 ## Copy and compare string fields
 
 Declare a string field with `/** @type {string} */ this.order = order` in the constructor, and a string parameter with `@param {string} order`. A method can then copy, compare, order and join strings with `+`, and call [string methods](../strings.md) such as `trim()` and `slice(0, 1)` in a body or a contract. For example, `@ensures this.order === old(other.order)` checks a copy even when the two receivers alias.
@@ -107,6 +109,32 @@ A method with `@returns {Box}` has to prove that its result is not `null`.
 - A result such as `{?Texture}`, `{Texture | undefined}` or `{?number}` can be `null`, `undefined` or a field with such a type, if the result type lists each of the two that the field can hold. A contract can compare the result with `null` and `undefined` but cannot use its value, and other methods can call the method only as a statement.
 - A counterexample shows such a field as `this.rows.kind`: `0` is `null`, `1` is `undefined` and any other value is a present number.
 
+## Read a nullable record
+
+Declare the record both on the constructor parameter and where the constructor stores it. The non-null branch can read its numeric fields. In this example the other branch returns `NaN`, so the postcondition uses `Number.isNaN`.
+
+```js
+export class Moment {
+  /** @param {{year: number, month: number} | null} fields */
+  constructor(fields) {
+    /** @type {{year: number, month: number} | null} */
+    this.fields = fields;
+  }
+
+  /**
+   * @returns {number}
+   * @ensures implies(this.fields === null, Number.isNaN(result))
+   */
+  year() {
+    return this.fields !== null ? this.fields.year : NaN;
+  }
+}
+```
+
+A member of the record can itself be missing. For example, with `@type {{days: number | undefined}}`, the expression `this.values.days || 0` gives a number other than `NaN`. If the input is `NaN`, the fallback supplies zero. Changing the expression to `this.values.days ?? 0` would keep the `NaN`.
+
+A method returning `string | null` can also select between a field of a class instance and `null`, as in `return this.invalid ? this.invalid.text : null`.
+
 ## Store and compare object references
 
 Declare the field with an object type, such as `/** @type {Object} */ this.requestHeader = {}` in the constructor, and give the parameter the same type. A chainable setter `setRequestHeader(requestHeader) { this.requestHeader = requestHeader; return this; }` then satisfies `@ensures this.requestHeader === requestHeader` and `@ensures result === this`, and a method that returns the field satisfies `@ensures result === this.requestHeader`.
@@ -121,6 +149,10 @@ Declare the field with an object type, such as `/** @type {Object} */ this.reque
 - A read through another object that may alias the one written can see the store, unless a precondition such as `@requires this !== other` separates them.
 - A field declared as `Object<string, Attribute>` can be reset with `this.attributes = {}`, and `@ensures this.attributes !== old(this.attributes)` checks that the replacement is fresh. Reading and writing entries by key and looping over the keys are unsupported.
 - For a parameter such as `Array<number> | Attribute`, store the other value with `if (Array.isArray(index)) { ... } else { this.index = index; }`. The assignment must be the first statement of the `else` arm.
+
+## Compare numeric values of objects
+
+A method can compare `+this < +other` when both objects have a checked `valueOf()` that returns a numeric field directly. For example, `@ensures Object.is(result, this.ts)` on `valueOf` lets the comparison method prove `@ensures result === (this.ts < other.ts)`. The check needs a class without inheritance or custom primitive conversion hooks. The verifier rejects this conversion when the checked files use `Symbol`, computed member names or computed writes that could affect it.
 
 ## Keep a Map or a Set in a field
 

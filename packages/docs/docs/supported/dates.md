@@ -51,6 +51,22 @@ export function timeOf(date: Date | null): number {
 - Two different exact differences of time values can round to the same binary64 value.
 - A proof [assumes](../verification.md#what-you-still-have-to-trust) that a subclass does not override `getTime` or `valueOf`.
 
+## Bound a UTC timestamp
+
+The year range keeps this timestamp on or after the Unix epoch. January is month zero. The proof needs only a lower bound, so it can leave the number of elapsed milliseconds unknown.
+
+```js
+/**
+ * @param {int} year
+ * @returns {number}
+ * @requires 1970 <= year && year <= 2100
+ * @ensures result >= 0
+ */
+export function startOfYear(year) {
+  return Date.UTC(year, 0, 1);
+}
+```
+
 ## Change a Date
 
 A function can make a `Date` in a `const`, and call setters on it as statements:
