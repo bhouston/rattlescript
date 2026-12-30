@@ -8,7 +8,7 @@ import { guardedPrimitive } from './lower-unknown.js';
 import { external } from './lower-objects.js';
 import { convert, type Lowering, type Mode } from './lowering.js';
 import { integer } from './lower-strings.js';
-import { namedConstant } from './module-scope.js';
+import { mathBinding, namedConstant } from './module-scope.js';
 import {
   binary as scalarBinary,
   common,
@@ -103,6 +103,15 @@ export function aliasCall(lowering: Lowering, node: ts.CallExpression, scope: Sc
   const { checker, constants, fn } = lowering;
   const parsed = ts.isIdentifier(node.expression) && external(lowering, node, scope, mode);
   if (parsed) return { sort: parsed.spec.sort as Sort, expr: parsed };
+  const math = mathBinding(node.expression, checker, constants);
+  if (math) {
+    if ((mode.inContract && !mode.loopTest) || fn.spec || fn.lemma)
+      fail(node, 'Calls inside contracts are unsupported');
+    return (
+      mathCall(lowering, node, math.receiver, math.method, scope, mode) ??
+      fail(node, 'Unsupported library method Math.' + math.method)
+    );
+  }
   let member = ts.isIdentifier(node.expression)
     ? namedConstant(node.expression, checker, constants)?.initializer
     : undefined;

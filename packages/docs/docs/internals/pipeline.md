@@ -151,6 +151,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **Calls.** The caller must prove the callee's `requires` clauses and may then assume its `ensures` clauses. For a function from a package, one more query must be satisfiable: that some result meets those clauses. Its body is never executed.
 
+**Constant tables.** `tableOf` splits literal strings with literal separators and keeps each part with its source. A frozen inner object supplies named fields. For an indexed read from a table of arrays, `privateRows` checks the original module for escapes or writes before `tableRead` selects a column and requires the row to exist. A spread copies a frozen array's elements. A computed read from a local literal checks that the key selects a field and evaluates the key once.
+
 **Defaults in object patterns.** `tableProblem` checks mutation and escape of the whole table before `defaultsPattern` selects fields from `options ?? DEFAULTS`. A nested literal or imported array can coexist with scalar fields. `tableIn` refuses to read its contents because an alias can mutate them independently.
 
 **Dictionary writes.** For a mutable `Record<string, T>`, `object-writes.ts` uses two heap fields keyed by object identity and string. One stores the value. The other records a write so a read cannot assume that an arbitrary key was present on entry. The key is evaluated once and checked against `__proto__`.
@@ -162,6 +164,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 **Classifying products.** When a conditional selects a factor, `arithmetic` in `float64.ts` can decide `Number.isNaN(a * b)` from the operands. The product is `NaN` exactly when an operand is `NaN` or a signed zero multiplies an infinity. This handles a scale factor chosen from a table. With ordinary factors, the NaN check uses the product itself, so a loop invariant can share the same term with a sign comparison. The engine builds this test only on demand, so an unrelated interpolation proof gets no extra terms. Checks of the numeric result still use the rounded multiplication.
 
 **Square roots of sums of squares.** After validating a global ES pack call, `methodCall` in `lower-objects.ts` lowers `Math.sqrt(a ** 2 + b ** 2)` to the IEEE square root intrinsic. The operand can be NaN. The intrinsic preserves it and evaluates the original sum once. Other executable square roots keep their pack precondition.
+
+**Math bindings.** `mathPattern` accepts plain names and aliases in a top-level constant pattern on the global `Math`. The checker resolves the declaration before using a numeric constant or lowering a method call. An isolated projection copies the bindings used in the function after checking for shadowing and writes.
 
 **A bounded spread.** For `Math.max(0, ...xs)`, `mathCall` in `lower-math.ts` stores the array separately from the fixed arguments on the `math` expression. `Execution` evaluates the fixed arguments and then the array once. It asks whether the total can exceed nine and folds up to that limit with the ordinary maximum operation. Each slot beyond the array length repeats the first argument, preserving NaN and the sign of zero.
 
@@ -315,7 +319,9 @@ For what this means to a user, see [what you still have to trust](../verificatio
 
 ### JavaScript bindings and isolated checks
 
-`boundExpressions` in `jsdoc.ts` gives a top-level function expression the same contract handling as an arrow when it uses neither the receiver, the arguments object nor its private name. The rewrite preserves the positions of the contract and body. It checks stability and declaration order before treating a module `var` as a lexical binding.
+The scan for ignored tags skips a detached line comment with `@requires` followed by a dependency name, a comma and prose that fails to parse as an expression. A direct write to a module object keeps its values unknown. The diagnostic explains how to move the state into a parameter for a postcondition.
+
+`boundExpressions` in `jsdoc.ts` gives a top-level function expression the same contract handling as an arrow when it uses neither the receiver, the arguments object nor its private name. For a JavaScript default export of an arrow, the pass binds the arrow to an unused local name and appends its default export. The rewrite preserves the positions of the contract and body. It checks stability and declaration order before treating a module `var` as a lexical binding.
 
 `constants` in `isolated.ts` inspects the original file for references to private regular expressions. It copies a stateless literal only when every use calls its `test` method directly. A constant alias for `Array.isArray` keeps its initializer so the checker can resolve the platform binding. `namedWrites` keeps assignments to shadowing locals in `bindings` for field type checks. Only assignments that could affect the outer declaration enter `moduleBindings` for function stability checks. A numeric literal bound with `var` must pass the same module stability checks as a function expression. The reserved-name scan distinguishes regex anchors in parsed loop invariants from dollar signs in identifiers.
 

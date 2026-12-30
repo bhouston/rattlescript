@@ -14,14 +14,14 @@ import {
 import { sequenceClause } from './lower-sequences.js';
 import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
-import { tableOf, tableProblem } from './constant-tables.js';
+import { privateRows, tableOf, tableProblem } from './constant-tables.js';
 import { viewClause } from './lower-views.js';
 import { Methods, reserved, stable, isStaticMember, type Overridable } from './methods.js';
 import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } from './module-writes.js';
 import { fieldChanges } from './field-types.js';
 import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
-import { boundArrow, unstableArrow, type CheckedFunction } from './module-scope.js';
+import { boundArrow, mathPattern, unstableArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { bindingOf, bindingsFrom, bindingsOf, namesOf } from './scopes.js';
 import { stableModuleVar } from './var-scope.js';
@@ -128,7 +128,21 @@ function tableUnknown(d: ts.VariableDeclaration): string | undefined {
     ts.isBigIntLiteral(node) ||
     node.kind === ts.SyntaxKind.TrueKeyword ||
     node.kind === ts.SyntaxKind.FalseKeyword;
-  const problem = typeof table === 'string' ? table : tableProblem(d, table, literal);
+  // Native files keep their own declaration rules. Only a JavaScript
+  // projection needs to establish row privacy before dropping other functions.
+  const problem =
+    typeof table === 'string'
+      ? table
+      : tableProblem(
+          d,
+          table,
+          (value) =>
+            literal(value) ||
+            (table.kind === 'object' &&
+              ts.isArrayLiteralExpression(value) &&
+              privateRows(d) &&
+              value.elements.every(literal)),
+        );
   // The names that a projection adds contain $.
   return problem ?? (/[$\\]/.test(d.getText()) ? 'It has a $ or an escape, which isolated mode reserves' : undefined);
 }
@@ -248,6 +262,14 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
         !(d.initializer && ts.isNumericLiteral(d.initializer) && stableModuleVar(d))
       )
         continue;
+      const math = mathPattern(d);
+      if (math && !ts.getJSDocType(d) && !/[$\\]/.test(d.getText())) {
+        for (const entry of math.elements) {
+          const key = (entry.propertyName ?? entry.name).getText();
+          if (names.has(entry.name.getText()) && !moduleWrites(stmt.getSourceFile()).properties.has(key))
+            parts.push({ origin: entry.getStart(), text: 'const {' + entry.getText() + '} = Math;\n' });
+        }
+      }
       if (names.has(d.name.getText()) && privateTest(d, stmt)) {
         parts.push({ origin: d.getStart(), text: copied(d) + 'export {};\n' });
         continue;
