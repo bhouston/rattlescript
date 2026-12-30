@@ -140,8 +140,24 @@ The Three.js study has a complete fixture in [`box3-aliases.mjs`](https://github
 
 ## Exit codes
 
-| Code | Meaning                                                       |
-| ---- | ------------------------------------------------------------- |
-| 0    | Success.                                                      |
-| 1    | `check`, `replay` or `build` printed at least one diagnostic. |
-| 2    | The command line or the configuration is wrong.               |
+| Code | Meaning                                                                  |
+| ---- | ------------------------------------------------------------------------ |
+| 0    | Success.                                                                 |
+| 1    | `check`, `replay` or `build` printed at least one diagnostic.            |
+| 2    | The command line or the configuration is wrong, or VerifyScript crashed. |
+
+## Crash reports
+
+A crash is a bug in VerifyScript, not a failed check or a wrong option. `vsc` then prints the error and asks you to [report it](https://github.com/bhouston/verifyscript/issues). It can also send a report to the maintainers through [Sentry](https://sentry.io). **This is off unless you turn it on**:
+
+```sh
+export VERIFYSCRIPT_CRASH_REPORTS=1
+```
+
+| Sent                                                                                       | Not sent                                       |
+| ------------------------------------------------------------------------------------------ | ---------------------------------------------- |
+| The kind of error, such as `TypeError`, and its message if it is a known one without names | Your code, contracts and counterexamples       |
+| The functions, files and lines of VerifyScript, TypeScript and Z3 in the stack trace       | Paths and names of your files, and the command |
+| The versions of VerifyScript and Node.js, and the operating system                         | Your user name, host name and environment      |
+
+As with any request, the server sees your IP address. The report asks Sentry not to store it. `vsc` prints the ID of each report that it sends, which you can add to an issue. [crash-report.ts](https://github.com/bhouston/verifyscript/blob/main/packages/cli/src/crash-report.ts) builds the report.
