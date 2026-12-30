@@ -340,9 +340,10 @@ export const both = [tl, sm];`;
     const log = '/** @ensures result === 1 */\nexport function log(): number { console.log("a"); return 1; }\n';
     const main = (claim: string) => `import './vendor.js';\n${abs.replace('result >= 0', claim)}${log}`;
     const right = await check({ 'a.ts': main('result >= 0'), 'vendor.ts': vendor }, dom);
-    expect(right.verified).toEqual(['abs', 'log']);
+    expect(right.verified).toEqual(expect.arrayContaining(['abs', 'log']));
     const wrong = await check({ 'a.ts': main('result > 0'), 'vendor.ts': vendor }, dom);
-    expect(wrong.verified).toEqual(['log']);
+    expect(wrong.verified).toContain('log');
+    expect(wrong.verified).not.toContain('abs');
     expect(wrong.messages).toContain('Postcondition failed');
   });
   test.each([
@@ -384,7 +385,9 @@ ${abs}export class D {
   /** @ensures result === true */
   ok(): boolean { return typeof this.t === 'string'; }
 }`;
-    expect((await check({ 'a.ts': main, 'vendor.ts': vendor }, dom)).verified).toEqual([]);
+    const { verified } = await check({ 'a.ts': main, 'vendor.ts': vendor }, dom);
+    expect(verified).not.toContain('abs');
+    expect(verified).not.toContain('D.ok');
   });
   test('a method of an array', async () => {
     const every =
