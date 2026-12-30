@@ -245,6 +245,8 @@ For `vsc build`, `analyze` continues only if there are no diagnostics:
 
 The program of the run does not exist yet at that point, so [method-source.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/method-source.ts) makes one for each file, with the contracts as calls in the bodies and without the imports of the file. Nobody reports its type errors, so a type from its checker may select a form but never prove anything. An error that says that a stored value does not fit its field rejects the methods that read the field.
 
+For a class field with a numeric inline record type, `checkRecordRange` in `methods.ts` checks the literal initializers and possible stores to each narrow numeric property before the method can rely on its range. The check uses property names across files because a plain record may have aliases.
+
 When a class has numeric constructor properties, `untrusted.ts` can isolate checked getters and methods from conflicting declarations behind unrelated fields. It checks every contracted member's body and postconditions. A rectangle method can return a fresh record of numeric literals and direct property reads. The engine evaluates fields in declaration order, so `recordValues` permits numeric literals to move past reads while preserving the relative order of other initializers.
 
 The class lookup in `methods.ts` stops at the global `Error` and `EventTarget` constructors. It assumes they preserve the receiver, excludes collisions with their instance members and supplies no facts about inherited fields.

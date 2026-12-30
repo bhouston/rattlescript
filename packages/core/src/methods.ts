@@ -178,7 +178,7 @@ export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
 }
 
 // Inline numeric record types describe stable storage, not class instances.
-export function fieldType(type: ts.TypeNode | undefined): ClassRef | string | undefined {
+export function fieldType(type: ts.TypeNode | undefined, nested = false): ClassRef | string | undefined {
   // A declared boolean is a scalar field with its own sort, never a number.
   if (type?.kind === ts.SyntaxKind.BooleanKeyword) return 'boolean';
   if (!type || !ts.isTypeLiteralNode(type)) return jsdocNumericName(type) ?? namedType(type);
@@ -190,7 +190,8 @@ export function fieldType(type: ts.TypeNode | undefined): ClassRef | string | un
       field.questionToken ||
       field.modifiers?.length ||
       !field.type ||
-      (field.type.kind !== ts.SyntaxKind.NumberKeyword && jsdocNumericName(field.type) !== 'float64') ||
+      (field.type.kind !== ts.SyntaxKind.NumberKeyword &&
+        (nested ? !jsdocNumericName(field.type) : jsdocNumericName(field.type) !== 'float64')) ||
       record.has(field.name.text) ||
       field.name.text === '__proto__'
     )
@@ -1699,6 +1700,9 @@ export class Methods {
         if (value !== 'unseen') this.plainValue(value, key, false);
     if (type?.record) {
       const field = type.field;
+      const range = jsdocNumericName(type.record.get(key));
+      if (field && range && range !== 'float64')
+        this.consult(() => this.checkRecordRange(field.owner, field.key, key, range));
       const owner = field && this.classDeclaration(field.owner);
       const problem = owner && this.consult(() => this.misfit(owner, field.key, key));
       if (problem) throw new Error(problem);
@@ -1907,6 +1911,76 @@ export class Methods {
     );
   }
 
+  // TypeScript erases every numeric refinement to number. A plain record can
+  // escape through any alias, so check stores by property name, across all files.
+  private checkRecordRange(owner: ClassRef, field: string, key: string, range: string) {
+    const refuse = (): never => {
+      throw new Error(
+        `Cannot prove that every store to ${field}.${key} fits ${range}. Use numeric literals or declare a class for ${field}`,
+      );
+    };
+    const literal = (value: ts.Expression) => {
+      const minus = ts.isPrefixUnaryExpression(value) && value.operator === ts.SyntaxKind.MinusToken;
+      const node = minus ? value.operand : value;
+      if (!ts.isNumericLiteral(node)) return refuse();
+      const n = Number(node.text) * (minus ? -1 : 1);
+      const domain = integerDomain(range);
+      if (domain && integerInRange(n, domain.min, domain.max)) return;
+      if (range === 'float32' && Math.fround(n) === n) return;
+      if (range === 'FiniteNumber' && Number.isFinite(n)) return;
+      if (range === 'NormalizedFloat' && n >= 0 && n <= 1) return;
+      refuse();
+    };
+    const record = (value: ts.Expression) => {
+      if (!ts.isObjectLiteralExpression(value)) return refuse();
+      let present = false;
+      for (const part of value.properties) {
+        if (!ts.isPropertyAssignment(part) || !ts.isIdentifier(part.name)) return refuse();
+        if (part.name.text !== key) continue;
+        literal(part.initializer);
+        present = true;
+      }
+      if (!present) refuse();
+    };
+    if (field === key) refuse();
+    const stores = this.stored(owner, field);
+    if (!stores.length) refuse();
+    for (const value of stores)
+      if (value === 'unseen') refuse();
+      else record(value);
+    const cls = this.classDeclaration(owner);
+    if (!cls) return refuse();
+    for (const file of this.filesOf(cls)) {
+      const writes = moduleWrites(file);
+      if (
+        writes.stores.get(key)?.includes('unseen') ||
+        writes.computed.length ||
+        writes.redefined.has(field) ||
+        writes.redefined.has(key) ||
+        writes.changesPrototype
+      )
+        refuse();
+      for (const { key: name, node } of fieldChanges(file)) {
+        if (name === undefined) refuse();
+        if (name !== key && name !== field) continue;
+        const update = node.parent;
+        const value = ts.isPropertyDeclaration(node)
+          ? node.initializer
+          : ts.isBinaryExpression(update) &&
+              update.left === node &&
+              update.operatorToken.kind === ts.SyntaxKind.EqualsToken
+            ? update.right
+            : undefined;
+        if (!value) return refuse();
+        if (name === field) record(value);
+        else literal(value);
+      }
+      visitAll(file, (node) => {
+        if (reflected(node)) refuse();
+      });
+    }
+  }
+
   /** A structural argument can be any object, including an object literal. */
   checkRecordField(key: string) {
     this.accessor(undefined, key);
@@ -1944,7 +2018,7 @@ export class Methods {
   // coordinates continue to use the ordinary stable-field model. A string
   // result names a scalar: a numeric type or `boolean`.
   field(type: ClassRef, key: string) {
-    const declared = fieldType(this.fieldTypeNode(type, key));
+    const declared = fieldType(this.fieldTypeNode(type, key), true);
     return typeof declared === 'object' ? { ...declared, field: { owner: type, key } } : declared;
   }
 
