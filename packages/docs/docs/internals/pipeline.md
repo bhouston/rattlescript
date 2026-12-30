@@ -219,6 +219,8 @@ The solver does not connect a suffix with the slice of the same length. For a st
 
 Only then does the main query get all its steps, in a solver that has seen none of these forms. Like the rest of the encoding, the rules in `restate.ts` are trusted. Its tests compare each rule with the values that Z3 calculates for the original formula. `--require-certificates` does not use them.
 
+For an integer bound `k` with `|k| < 2^52`, `roundedComparison` in `float64.ts` compares the input of `Math.round` directly to an exact half-integer. For example, `Math.round(x) < 60` becomes `x < 59.5`. Ties go toward positive infinity, and either comparison is false for `NaN`. Other bounds keep the full floating-point operation.
+
 A test of a calculated float64 for zero is first tried on its operands (`zeroTest` in [float64.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/float64.ts)). For example, a sum of squares is zero if each squared value is, and `x - y` is zero exactly if `x` is finite and `x === y`. Whether another product underflows to zero stays open there, so this form alone can only establish a proof. The inputs of its model are then tried on the original query. Like the rest of the encoding, these rules are trusted. `--require-certificates` does not use them.
 
 A comparison in the body of a loop can use the same integer approximation of a floating limit as the loop condition. The engine tries this form early for a counter that can trigger a return inside the loop.

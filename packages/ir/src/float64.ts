@@ -21,6 +21,8 @@ export interface Sum {
 export interface FloatTerm {
   sort: 'float64';
   z: FP;
+  /** The original argument of Math.round. */
+  roundedFrom?: FP;
   nonnegativeOrNaN?: boolean;
   atMostOneOrNaN?: boolean;
   atLeastMinusOneOrNaN?: boolean;
@@ -156,6 +158,29 @@ export function rootLowerBound(op: string, left: FP, right: FP): Bool | undefine
   if (p === undefined || !(p >= 2 ** -510 && p <= 2 ** 511) || p !== 2 ** Math.round(Math.log2(p))) return;
   const threshold = op === '>' || op === '<' ? p * p * (1 + 2 * Number.EPSILON) : p * p;
   return (root.arg(1) as FP).ge(threshold);
+}
+
+// Math.round breaks half ties toward positive infinity, including -0.5.
+// A strict upper bound or inclusive lower bound on the rounded result starts
+// at k - 1/2. The other two comparisons change at k + 1/2. Restrict the
+// shortcut to integers for which both half-integers are exactly binary64.
+export function roundedComparison(op: string, a: FloatTerm, b: FloatTerm): Bool | undefined {
+  if (op !== '<' && op !== '<=' && op !== '>' && op !== '>=') return;
+  const x = a.roundedFrom ?? b.roundedFrom;
+  if (!x) return;
+  const k = constant(a.roundedFrom ? b.z : a.z);
+  if (k === undefined || !Number.isInteger(k) || Math.abs(k) >= 2 ** 52) return;
+  const order = a.roundedFrom ? op : { '<': '>', '<=': '>=', '>': '<', '>=': '<=' }[op];
+  switch (order) {
+    case '<':
+      return x.lt(k - 0.5);
+    case '>=':
+      return x.ge(k - 0.5);
+    case '<=':
+      return x.lt(k + 0.5);
+    case '>':
+      return x.ge(k + 0.5);
+  }
 }
 
 export function sharedEquality(op: string, a: FloatTerm, b: FloatTerm): Bool | undefined {
