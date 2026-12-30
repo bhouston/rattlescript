@@ -982,7 +982,7 @@ export class Answering {
             // After push() Z3 solves incrementally, which is far slower for bits alone than one translation of the query.
             else if (status === 'unknown' && !problem.sets && onlyFloats(facts)) {
               translated = true;
-              status = await search([...solver.assertions()], Math.min(allowed, resourceLimits.retry));
+              status = await search([...solver.assertions()], allowed);
             }
           }
         }
