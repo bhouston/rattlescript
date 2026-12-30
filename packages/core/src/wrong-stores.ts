@@ -527,8 +527,15 @@ export function wrongStores(
       const name = reflected(call);
       const [object, at, value, receiver] = call.arguments;
       if (!object || !at) continue;
-      if (name === 'assign' && !unusedPrototype(object))
-        for (const given of call.arguments.slice(1)) {
+      if (name === 'assign' && !unusedPrototype(object)) {
+        // Nothing reads a new `{}` before the call ends, so a later literal with the name replaces the values before it.
+        const isNew = ts.isObjectLiteralExpression(object) && !object.properties.length;
+        const sets = (p: ts.ObjectLiteralElementLike) =>
+          (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && memberKey(p.name) === key;
+        const first = call.arguments.findLastIndex(
+          (given) => isNew && ts.isObjectLiteralExpression(given) && given.properties.some(sets),
+        );
+        for (const given of call.arguments.slice(Math.max(1, first))) {
           // The names in a literal are found above, but a spread after such a name replaces its value.
           const entries = ts.isObjectLiteralExpression(given) ? [...given.properties] : [];
           const last = entries.findLastIndex((p) => p.name && memberKey(p.name) === key);
@@ -548,6 +555,7 @@ export function wrongStores(
             }
           }
         }
+      }
       // The type of a key such as `const key = 'size'` lists its names.
       const type = checker.getTypeAtLocation(at);
       const named = (type.isUnion() ? type.types : [type]).some((t) => t.isStringLiteral() && t.value === key);
