@@ -19,7 +19,7 @@ export function amountDue(price, coupon, credit) {
 }`;
 
 const agentPrompt =
-  'Set up VerifyScript in this project and start verifying it. Follow https://verifyscript.org/docs/agent-setup and report any bugs you find.';
+  'Set up VerifyScript in this project and start verifying it. Follow https://verifyscript.org/docs/agent-setup';
 
 const install = `npm install --save-dev verifyscript
 npm pkg set scripts.verify="vsc check"`;
@@ -219,13 +219,7 @@ export default function Home() {
               <a href="https://github.com/anthropics/rattle">Anthropic’s Rattle</a>. It is designed to be adopted
               incrementally: start with one function and grow coverage over time.
             </p>
-            <p className={styles.label}>
-              Give this prompt to your <Link to="/docs/agent-setup">coding agent</Link>:
-            </p>
-            <CodeBlock language="text" className={styles.agentPrompt}>
-              {agentPrompt}
-            </CodeBlock>
-            <p className={styles.label}>Or add it to your project yourself:</p>
+            <p className={styles.label}>Add it to your project:</p>
             <CodeBlock language="bash" className={styles.install}>
               {install}
             </CodeBlock>
@@ -254,6 +248,20 @@ export default function Home() {
               {'\n0 verified, 1 diagnostics'}
             </Terminal>
           </div>
+        </section>
+
+        <section className={styles.agentSetup} aria-labelledby="agent-setup">
+          <h2 id="agent-setup">
+            Set up VerifyScript using your <Link to="/docs/agent-setup">coding agent</Link>
+          </h2>
+          <ul>
+            <li>Installs the VerifyScript CLI.</li>
+            <li>Adds a bunch of VerifyScript JSDoc contracts to your code.</li>
+            <li>Runs an initial verify.</li>
+          </ul>
+          <CodeBlock language="text" className={styles.agentPrompt}>
+            {agentPrompt}
+          </CodeBlock>
         </section>
 
         <section aria-labelledby="difference">
