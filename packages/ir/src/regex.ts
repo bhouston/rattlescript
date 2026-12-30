@@ -306,17 +306,18 @@ export function parseRegex(literal: string): Regex {
   ));
 }
 
-/** For replacement without capture references, (a|b) consumes exactly the same unit as [ab].
+/** For replacement without capture references, (a|b) and a|b consume exactly the same unit as [ab].
  * Keep split on the original pattern because its output includes captures. */
 export function replacementPattern(literal: string): string {
-  if (!literal.includes('(')) return literal;
+  if (!/[(|]/.test(literal)) return literal;
   // Validate the original escapes, flags and group forms first.
   if (parsed(literal).membershipOnly) return literal;
-  const source = literal.slice(1, literal.lastIndexOf('/'));
-  const pattern = new RegExpParser().parsePattern(source);
+  const pattern = new RegExpParser().parsePattern(literal.slice(1, literal.lastIndexOf('/')));
+  const parts = pattern.alternatives.length > 1 ? [pattern] : pattern.alternatives[0]!.elements;
   let result = literal;
-  for (const part of pattern.alternatives.flatMap((branch) => branch.elements).toReversed()) {
-    if ((part.type !== 'CapturingGroup' && part.type !== 'Group') || part.alternatives.length < 2) continue;
+  for (const part of parts.toReversed()) {
+    if (part.type !== 'Pattern' && part.type !== 'CapturingGroup' && part.type !== 'Group') continue;
+    if (part.alternatives.length < 2) continue;
     const units: string[] = [];
     for (const { elements } of part.alternatives) {
       if (elements.length !== 1 || elements[0]?.type !== 'Character') return literal;
@@ -327,16 +328,48 @@ export function replacementPattern(literal: string): string {
   return result;
 }
 
+/** The fewest and the most units of a string of a pattern. */
+function lengthsOf(regex: Regex): [min: number, max: number] {
+  if (regex.kind === 'units') return [1, 1];
+  if (regex.kind === 'repeat') {
+    const [min, max] = lengthsOf(regex.body);
+    return [min * regex.min, max && regex.max && max * regex.max];
+  }
+  if (regex.kind !== 'seq' && regex.kind !== 'alt') return [0, Infinity];
+  const lengths = regex.items.map(lengthsOf);
+  const [least, most] = [lengths.map(([min]) => min), lengths.map(([, max]) => max)];
+  if (regex.kind === 'alt') return [Math.min(...least), Math.max(...most)];
+  const sum = (all: number[]) => all.reduce((a, b) => a + b, 0);
+  return [sum(least), sum(most)];
+}
+
 /** How many units each string of a pattern has, or undefined if it depends on the string. */
 function widthOf(regex: Regex): number | undefined {
-  if (regex.kind === 'units') return 1;
-  if (regex.kind === 'repeat') {
-    const width = regex.min === regex.max ? widthOf(regex.body) : undefined;
-    return width === undefined ? undefined : width * regex.min;
-  }
-  const widths = regex.items.map(widthOf);
-  if (regex.kind === 'alt') return widths.every((width) => width === widths[0]) ? widths[0] : undefined;
-  return widths.reduce((sum, width) => (sum === undefined || width === undefined ? undefined : sum + width), 0);
+  const [min, max] = lengthsOf(regex);
+  return min === max ? min : undefined;
+}
+
+/** Whether a pattern has alternatives at its top level, of which the first match can be any. */
+export const hasAlternatives = (literal: string): boolean => parsed(literal).branches.length > 1;
+
+/**
+ * What holds for each match of a pattern, also of one with alternatives: the fewest and the most units, and the units
+ * that are never left between the matches of a global search.
+ */
+export function matchFacts(literal: string): { min: number; max: number; units: CharSet } {
+  const { branches } = parsed(literal);
+  const units = CharSet.empty(0xffff);
+  if (!branches.length) return { min: 0, max: Infinity, units };
+  const [min, max] = lengthsOf({ kind: 'alt', items: branches.map(({ items }) => ({ kind: 'seq', items })) });
+  // An alternative that can match an empty string can win over the one for a unit, and the search then skips the unit.
+  if (!min) return { min, max, units };
+  const sets = branches.flatMap(({ start, end, items }) => {
+    const [part, ...others] = start || end ? [] : items.filter((item) => lengthsOf(item)[0]);
+    if (!part || others.length) return [];
+    const one = part.kind === 'repeat' && part.min === 1 ? part.body : part;
+    return one.kind === 'units' ? [one.units] : [];
+  });
+  return { min, max, units: units.union(...sets) };
 }
 
 /** The arguments of a `slice` of the input. */
@@ -389,6 +422,24 @@ export function startAlternative(literal: string): [first: string, others: strin
   const others = literal.slice(end + 2, at);
   // An empty pattern is a comment.
   return [literal.slice(0, end + 1) + literal.slice(at), '/' + (others || '(?:)') + literal.slice(at)];
+}
+
+/**
+ * The parts of a pattern such as `/^\s+|\s+$/` with an alternative at the start and one at the end, neither of which
+ * matches an empty string. A global search finds the match at the start, and then that at the end of the rest. If the
+ * alternative for the end is the first one, it wins where it matches the whole input, as `whole` tells.
+ */
+export function endAlternatives(literal: string): { first: string; last: string; whole?: string } | undefined {
+  const { branches, multiline } = parsed(literal);
+  const at = branches.findIndex(({ start }) => start);
+  const [first, last] = [branches[at], branches[1 - at]];
+  if (multiline || branches.length !== 2 || !first || !last || first.end || last.start || !last.end) return;
+  if (![first, last].every(({ items }) => lengthsOf({ kind: 'seq', items })[0])) return;
+  const flags = literal.lastIndexOf('/');
+  const parts = new RegExpParser().parsePattern(literal.slice(1, flags)).alternatives;
+  const pattern = (text: string) => '/' + text + literal.slice(flags);
+  const end = parts[1 - at]!.raw;
+  return { first: pattern(parts[at]!.raw), last: pattern(end), ...(at && { whole: pattern('^' + end) }) };
 }
 
 /** A single capture between two one-unit delimiters, with no delimiter in the capture.

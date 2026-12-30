@@ -36,6 +36,8 @@ export {
   replacementPattern,
   groupPlaces,
   startAlternative,
+  endAlternatives,
+  hasAlternatives,
   type Place,
   parseMatch,
   parseRegex,

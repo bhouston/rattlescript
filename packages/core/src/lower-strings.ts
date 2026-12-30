@@ -15,11 +15,13 @@ import {
   type StringMethod,
   capturePattern,
   groupPlaces,
+  hasAlternatives,
   replacementPattern,
   startAlternative,
   type Place,
   countDelimiter,
   coversSet,
+  endAlternatives,
   exactMatch,
   fixedText,
   literalParts,
@@ -101,7 +103,7 @@ function patternOf(
   lowering: Lowering,
   node: ts.Expression | undefined,
   global: boolean,
-  ignoreCaptures = false,
+  replaces?: 'captures ignored' | 'captures',
 ): Pattern | undefined {
   const literal = node && regexOf(node, lowering.checker, lowering.constants);
   if (!node || !literal) {
@@ -110,7 +112,12 @@ function patternOf(
   }
   const original = global ? withoutGlobal(literal) : literal.text;
   try {
-    const regex = ignoreCaptures ? replacementPattern(original) : original;
+    const regex =
+      replaces === 'captures ignored' || (replaces && !original.includes('('))
+        ? replacementPattern(original)
+        : original;
+    // Less is known of the result than for a match that is exact.
+    if (replaces && hasAlternatives(regex)) return { text: regex, regex };
     const match = parseMatch(regex);
     const value = fixedText(match);
     return value === undefined ? { text: regex, regex, match } : { text: value };
@@ -149,8 +156,8 @@ function expanded(text: string, source: Expr, places: (Place | undefined)[]): Ex
 
 /**
  * `source.replace(regex, value)` for a pattern whose matches all have the same place, as in `/^"(.+)"$/`, or that has
- * alternatives of which only the last can start later than the input. `text` is the value if it is a constant. Undefined
- * if the general form, or its message, applies.
+ * alternatives of which only the last can start later than the input, or for each match of one like `/^\s+|\s+$/`. `text`
+ * is the value if it is a constant. Undefined if the general form, or its message, applies.
  */
 function replaceFirst(
   regex: string,
@@ -163,6 +170,28 @@ function replaceFirst(
   const plain = text !== undefined && !text.includes('$');
   const exact = exactMatch(plain ? replacementPattern(regex) : regex);
   const test = (pattern: string): Expr => ({ kind: 'string', method: 'test', regex: pattern, args: [source], loc });
+  const ends = global && plain ? endAlternatives(regex) : undefined;
+  if (ends) {
+    const { whole } = ends;
+    const [first, last] = [ends.first, ends.last].map(replacementPattern) as [string, string];
+    if (!exactMatch(first) || !exactMatch(last)) return;
+    const change = (of: Expr, pattern: string, by: Expr): Expr => {
+      const args: Expr[] = [of, { kind: 'literal', value: pattern, loc }, by];
+      return { kind: 'string', method: 'replace', args, regex: pattern, loc };
+    };
+    const none: Expr = { kind: 'literal', value: '', loc };
+    const rest = change(change(source, first, none), last, value);
+    const both: Expr = text
+      ? {
+          kind: 'conditional',
+          test: test(first),
+          yes: { kind: 'binary', op: '+', left: value, right: rest, loc },
+          else: change(source, last, value),
+          loc,
+        }
+      : rest;
+    return whole ? { kind: 'conditional', test: test(whole), yes: value, else: both, loc } : both;
+  }
   const places = text !== undefined && !(plain && exact) ? groupPlaces(regex) : undefined;
   const whole = places?.[0];
   const parts = whole && expanded(text!, source, places!);
@@ -998,7 +1027,12 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     }
     const pattern =
       literal &&
-      patternOf(lowering, first, global, ts.isStringLiteralLike(replacement) && !replacement.text.includes('$'));
+      patternOf(
+        lowering,
+        first,
+        global,
+        ts.isStringLiteralLike(replacement) && !replacement.text.includes('$') ? 'captures ignored' : 'captures',
+      );
     const around = ts.isFunctionLike(replacement) && aroundMatch(lowering, replacement, scope, mode);
     if (pattern || around) {
       const operands: Expr[] = [
