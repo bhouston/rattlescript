@@ -14,14 +14,17 @@ async function run(source: string) {
   return { ok: verified.includes('Best.f'), messages: diagnostics.map(({ message }) => message) };
 }
 const check = (method: string) =>
-  run(`interface Item { id: number; score: number }
+  run(`import type { int } from '@verifyscript/core';
+interface Item { id: number; score: number }
 interface Extra { id: number; name?: string; max: number | null }
 export class Best {
   items: Item[] = [];
   extras: Extra[] = [];
   scores: Array<number> = [];
   others: Array<number> = [];
+  plain: number[] = [];
   names: string[] = [];
+  add(v: number): void { if (this.scores.length < 99) this.scores.push(v); }
   /** @ensures this.scores.length === 0 */
   reset(): number { this.scores = []; return 1; }
   ${method}
@@ -96,7 +99,11 @@ test.each([
   ['a spread', 'f(): void { this.scores.push(...[1, 2]); }', 'as a statement'],
   ['another method', 'f(): void { this.scores.pop(); }', 'as a statement'],
   ['a read-only array', 'f(xs: readonly number[]): void { this.scores.push(1); }', 'with a readonly array'],
-  ['a read of an element', 'f(): void { this.scores.push(this.others[0]); }', ''],
+  [
+    'an unknown new element',
+    'f(item: Item): number { this.items.push(item); return this.others[0]!; }',
+    'is read here',
+  ],
   ['a search', 'f(): void { if (!this.scores.includes(1)) this.scores.push(1); }', ''],
 ])('push is refused with %s', async (_, method, message) => {
   const { ok, messages } = await check(`/** @requires this.scores.length < 9 && this.others.length === 1
@@ -105,4 +112,74 @@ test.each([
   expect(ok).toBe(false);
   expect(messages).toEqual([expect.stringContaining(message)]);
   expect(messages[0]).not.toContain('failed');
+});
+
+test.each([
+  ['a number', 'v: number', 'this.scores.push(v);', 'Object.is(this.scores[this.scores.length - 1], v)'],
+  ['a string', 's: string', 'this.names.push(s);', 'this.names[this.names.length - 1] === s'],
+  ['a type with []', 'v: number', 'this.plain.push(v);', 'Object.is(this.plain[this.plain.length - 1], v)'],
+  ['the first of two', 'v: number', 'this.scores.push(v, 1);', 'Object.is(this.scores[this.scores.length - 2], v)'],
+  ['another method', 'v: number', 'this.add(v);', 'Object.is(this.scores[this.scores.length - 1], v)'],
+  ['a shorter array', 'v: number', 'this.plain.length = 0; this.plain.push(v);', 'Object.is(this.plain[0], v)'],
+  ['a local', 'v: number', 'const all = this.plain; all.push(v);', 'Object.is(this.plain[this.plain.length - 1], v)'],
+  [
+    'the other elements',
+    'v: number, i: int',
+    'if (i >= 0 && i < this.scores.length) this.scores.push(v);',
+    '!(i >= 0 && i < old(this.scores.length)) || Object.is(this.scores[i], old(this.scores[i]))',
+  ],
+])('the elements after push are known: %s', async (_, params, body, post) => {
+  const text = (
+    claim: string,
+  ) => `/** @requires this.scores.length < 9 && this.names.length < 9 && this.plain.length < 9
+   * @ensures ${claim} */
+  f(${params}): void { ${body} }`;
+  expect(await check(text(post))).toEqual(proved);
+  expect(await check(text(`!(${post})`))).toEqual(refuted);
+});
+
+test.each([
+  ['NaN', 'v: number', 'this.plain.push(v);', 'this.plain[this.plain.length - 1] === v', 'Postcondition failed'],
+  ['-0', '', 'this.plain.push(-0);', 'Object.is(this.plain[this.plain.length - 1], 0)', 'Postcondition failed'],
+  [
+    'an array that two fields hold',
+    'v: number',
+    'this.scores.push(v); this.others.push(1);',
+    'Object.is(this.scores[this.scores.length - 1], v)',
+    'Postcondition failed',
+  ],
+  ['no such element', 'v: number', 'this.plain.push(v);', 'this.plain[this.plain.length] === 1', 'Array index out'],
+  ['a loop', '', 'for (let i = 0; i < 2; i++) this.plain.push(i);', 'this.plain[0] === 1', 'Postcondition failed'],
+])('a claim about an element fails: %s', async (_, params, body, post, message) => {
+  const { ok, messages } = await check(`/** @requires this.scores.length < 9 && this.others.length < 9
+   * @requires this.plain.length < 9
+   * @ensures ${post} */
+  f(${params}): void { ${body} }`);
+  expect(ok).toBe(false);
+  expect(messages).toEqual([expect.stringContaining(message)]);
+});
+
+test.each([
+  ['a field', 'v: uint8', '{ id: v, level: null, box: { deep: 1 } }', '{ id: 300, level: null, box: { deep: 1 } }'],
+  ['a name', 'id: uint8, big: number', '{ id, level: 1, box: { deep: 1 } }', '{ id: big, level: 1, box: { deep: 1 } }'],
+  ['null', 'v: uint8', '{ id: 1, level: v, box: { deep: 1 } }', '{ id: 1, level: 256, box: { deep: 1 } }'],
+  ['an inner object', 'v: uint8', '{ id: 1, level: 1, box: { deep: v } }', '{ id: 1, level: 1, box: { deep: -1 } }'],
+  ['an object', 'cell: Cell, loose: Loose', 'cell', 'loose'],
+  ['an inner object of a type', 'box: Box, wide: Wide', '{ id: 1, level: 1, box }', '{ id: 1, level: 1, box: wide }'],
+])('push keeps the declared range: %s', async (_, params, good, bad) => {
+  const text = (value: string) =>
+    run(`import type { uint8 } from '@verifyscript/core';
+interface Box { deep: uint8 }
+interface Wide { deep: number }
+interface Cell { id: uint8; level: uint8 | null; box: Box }
+interface Loose { id: uint8; level: uint8 | null; box: Wide }
+export class Best {
+  cells: Cell[] = [];
+  /** @requires this.cells.length < 9 */
+  f(${params}): void { this.cells.push(${value}); }
+}`);
+  expect(await text(good)).toEqual(proved);
+  const { ok, messages } = await text(bad);
+  expect(ok).toBe(false);
+  expect(messages).toEqual([expect.stringMatching(/uint8|safe integer/)]);
 });

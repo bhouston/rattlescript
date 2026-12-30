@@ -17,6 +17,7 @@ import {
   numericDefaults,
   parameterSort,
   primitive,
+  scalarAnnotation,
   type Policy,
 } from './declared-sorts.js';
 import { hasContractTag, trustedBody } from './contract-expression.js';
@@ -450,6 +451,35 @@ function ownFields(method: ts.Node): ts.PropertyAccessExpression[] {
   return found;
 }
 
+/** The numeric type such as uint8 in the declaration of a field. */
+function rangeOf(field: ts.Symbol | undefined, checker: ts.TypeChecker): string | undefined {
+  const node = field?.declarations?.map((d) => (d as ts.PropertySignature).type ?? ts.getJSDocType(d)).find(Boolean);
+  const type = scalarAnnotation(node);
+  return numericAnnotationName(type, checker) ?? jsdocNumericName(type);
+}
+
+/** The first field that has a numeric type in `to` and another one in `from`, also in an inner object. */
+function looserField(
+  from: ts.Type,
+  to: ts.Type,
+  checker: ts.TypeChecker,
+  seen = new Set<ts.Type>(),
+): { name: string; range: string } | undefined {
+  if (from === to || seen.has(to)) return;
+  seen.add(to);
+  for (const field of checker.getPropertiesOfType(to)) {
+    const given = checker.getPropertyOfType(from, field.name);
+    if (!given) continue;
+    const range = rangeOf(field, checker);
+    if (range && rangeOf(given, checker) !== range) return { name: field.name, range };
+    const inner = looserField(checker.getTypeOfSymbol(given), checker.getTypeOfSymbol(field), checker, seen);
+    if (inner) return inner;
+  }
+}
+
+/** The hidden field with the elements of the arrays of one sort. An array of numbers is never one of strings. */
+const cellsOf = (sort: Sort) => '#array cells' + (sort === 'number' || sort === 'float64' ? '' : ' ' + sort);
+
 const isLength = (node: ts.Node) => ts.isPropertyAccessExpression(node) && node.name.text === 'length';
 
 /** `xs.push(x)` as a statement. */
@@ -579,6 +609,8 @@ function lowerWith(
   let indexedCell: ts.Node | undefined;
   let fixedCell: ts.Node | undefined;
   let storesCell: ts.Node | undefined;
+  /** What the method does to an array whose new elements the model does not have. */
+  let unknownCells: string | undefined;
   let resizes: ts.Node | undefined;
   let notified: ts.Node | undefined;
   /**
@@ -2108,17 +2140,21 @@ function lowerWith(
         const through = ts.isPropertyAccessExpression(
           ts.findAncestor(node.parent, (n) => !ts.isParenthesizedExpression(n))!,
         );
+        const leads =
+          through ||
+          ts.isVariableDeclaration(node.parent) ||
+          (ts.isElementAccessExpression(node.parent) && node.parent.expression === node);
         const layouts = { view: views.views, integer: views.integers, flag: views.flags, owner: views.owners };
         const stated = states('arrays')
           ? 'sequence'
           : states('capacities')
             ? 'capacity'
             : ((Object.keys(layouts) as (keyof typeof layouts)[]).find((kind) => layouts[kind].has(path + '.' + key)) ??
+              // The code then goes on to the length or an element.
+              (leads && type && isScalarArray(methods.fieldTypeNode(type, key)) ? 'owner' : undefined) ??
               (widths.has(path + '.' + key) ? 'array' : undefined) ??
               // A field that the code reads through holds an object.
-              ((through && !(type && !methods.fieldTypeNode(type, key) && methods.arrayField(type, key))) ||
-              // The local then leads to the length, as the field does.
-              (type && ts.isVariableDeclaration(node.parent) && isScalarArray(methods.fieldTypeNode(type, key)))
+              (through && !(type && !methods.fieldTypeNode(type, key) && methods.arrayField(type, key))
                 ? 'owner'
                 : undefined));
         // The capacity and the length are integers.
@@ -2156,16 +2192,19 @@ function lowerWith(
       const binding =
         !arrayField && type && ts.isIdentifier(node.expression) && localDeclaration(node.expression, checker);
       const parameter = binding && ts.isParameter(binding);
+      const annotation = arrayField?.owner && methods.fieldTypeNode(arrayField.owner, arrayField.key);
+      const scalar = annotation && storedScalars(annotation, plainSort);
       // Ordinary array elements have identity by array and index, without the overlapping storage of views.
       const dynamic =
-        index === undefined &&
         kind === 'read' &&
         !code &&
-        object.object?.array &&
+        (object.object?.array || scalar) &&
         !inLoop(node) &&
-        (arrayField?.owner ? methods.fieldTypeNode(arrayField.owner, arrayField.key) : parameter) &&
-        ts.isIdentifier(node.argumentExpression) &&
-        scope.get(lowering.irName(node.argumentExpression)) === 'number';
+        ((annotation && width === undefined) ||
+          (index === undefined &&
+            (annotation ?? parameter) &&
+            ts.isIdentifier(node.argumentExpression) &&
+            scope.get(lowering.irName(node.argumentExpression)) === 'number'));
       if (dynamic && parameter && width === undefined)
         fail(
           node,
@@ -2182,12 +2221,16 @@ function lowerWith(
         ? { sort: 'object', type, ...(invariantClass && { class: invariantClass }) }
         : items
           ? numericType(items, node)
-          : number;
+          : scalar
+            ? { sort: elementSort(scalar) }
+            : number;
       if (dynamic) {
         indexedCell = node;
-        const at = lowering.expected(node.argumentExpression, scope, mode, 'number');
+        if (scalar) methods.checkContainer(arrayField!.owner, arrayField!.key!, 'Array');
+        const { sort, expr: at } = lowering.expression(node.argumentExpression, scope, mode);
+        if (sort !== 'number') fail(node.argumentExpression, 'Expected a whole number as an index, such as an int');
         field('length', lengthField, node);
-        const key = field('#array cells', declared, node);
+        const key = field(cellsOf(declared.sort), declared, node);
         if (!mode.inContract) accesses.push({ root: path, key, kind, array: { field: arrayField } });
         return { object, key, declared, index: at };
       }
@@ -2296,6 +2339,7 @@ function lowerWith(
       resizes = array;
       accesses.push({ root: object!.path, key: 'length', kind: 'write', array: { field: object!.field } });
       if (!object!.sequence) return push(lowering, array, target, args, scope);
+      unknownCells = 'changes an array of records. Its elements are unknown';
       return sequenceEffect(lowering, array.parent as ts.Expression, target, name, args, scope, slot(array));
     }
 
@@ -2303,7 +2347,7 @@ function lowerWith(
     const inField = ({ object }: Typed) =>
       !!object?.field?.owner && !object.view && !object.map && methods.arrayField(object.field.owner, object.field.key);
 
-    /** Add elements to an array in a field. The model has only its new length, so no element is read in such a method. */
+    /** Add elements to an array in a field. The model has the new length, and the new elements if they are scalars. */
     function push(
       lowering: Lowering,
       node: ts.Expression,
@@ -2318,36 +2362,60 @@ function lowerWith(
       const annotation = methods.fieldTypeNode(owner!, key!);
       const scalar = annotation && storedScalars(annotation, plainSort);
       const cls = elements && realClass(elements, file) ? elements : undefined;
-      const keep = (expr: Expr, at: ts.Node): Stmt => ({
-        kind: 'const',
+      if (!scalar && args.length)
+        unknownCells =
+          'adds elements to an array that are no plain numbers, strings, booleans or bigints. The new elements are unknown';
+      const keep = (expr: Expr, at: ts.Node) => ({
+        kind: 'const' as const,
         name: '#pushed' + temporaries++,
         expr,
         loc: location(at),
       });
-      // TypeScript has checked the type of the element. A literal is no object that the method can read later.
-      const evaluated = (arg: ts.Expression): Stmt[] => {
+      // TypeScript has checked the type of the element, but not the range of a number. A literal is no object that the
+      // method can read later.
+      const evaluated = (arg: ts.Expression, range?: string): Stmt[] => {
         if (scalar) return [keep(lowering.expected(arg, scope, {}, elementSort(scalar)), arg)];
         if (cls) return [keep(assigned(lowering.expression(arg, scope, {}), { sort: 'object', type: cls }, arg), arg)];
         if (arg.kind === ts.SyntaxKind.NullKeyword || isUndefined(arg)) return [];
-        if (!ts.isObjectLiteralExpression(arg)) return [keep(lowering.expression(arg, scope, {}).expr, arg)];
-        return arg.properties.flatMap((p) =>
-          ts.isPropertyAssignment(p) && !ts.isComputedPropertyName(p.name)
-            ? evaluated(p.initializer)
-            : ts.isShorthandPropertyAssignment(p)
-              ? evaluated(p.name)
-              : fail(p, 'Expected a field with a name and a value'),
-        );
+        if (range) {
+          const sort = numericSort(range)!;
+          const stored = keep(assigned(lowering.expression(arg, scope, {}), { sort }, arg), arg);
+          const domain = numericRefinement(range, stored.name, stored.loc, false, sort);
+          return domain ? [stored, { kind: 'assert', expr: domain, refinement: range, loc: stored.loc }] : [stored];
+        }
+        const type = checker.getContextualType(arg);
+        if (!ts.isObjectLiteralExpression(arg)) {
+          const field = type && looserField(checker.getTypeAtLocation(arg), type, checker);
+          if (field) fail(arg, `Declare ${field.name} as ${field.range} in the type of this object`);
+          return [keep(lowering.expression(arg, scope, {}).expr, arg)];
+        }
+        return arg.properties.flatMap((p) => {
+          if (!(ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) || ts.isComputedPropertyName(p.name))
+            return fail(p, 'Expected a field with a name and a value');
+          const declared = type && checker.getPropertyOfType(type, p.name.text);
+          return evaluated(ts.isPropertyAssignment(p) ? p.initializer : p.name, rangeOf(declared, checker));
+        });
       };
       // JavaScript reads the field first, and the length after the arguments.
       const name = '#array' + temporaries++;
       const array: Expr = { kind: 'var', name, loc };
       const read: Expr = { kind: 'field', object: array, field: field('length', lengthField, node), loc };
-      const count: Expr = { kind: 'literal', value: args.length, loc };
-      const longer: Expr = { kind: 'binary', op: '+', left: read, right: count, loc };
+      const size = '#length' + temporaries++;
+      const end: Expr = { kind: 'var', name: size, loc };
+      const after = (i: number): Expr => ({
+        kind: 'binary',
+        op: '+',
+        left: end,
+        right: { kind: 'literal', value: i, loc },
+        loc,
+      });
+      const longer = after(args.length);
+      const values = args.map((arg) => evaluated(arg));
       const limit: Expr = { kind: 'literal', value: 0xffffffff, loc };
       return [
         { kind: 'const', name, expr: target.expr, loc },
-        ...args.flatMap(evaluated),
+        ...values.flat(),
+        { kind: 'const', name: size, expr: read, loc },
         {
           kind: 'assert',
           expr: { kind: 'binary', op: '<=', left: longer, right: limit, loc },
@@ -2355,6 +2423,21 @@ function lowerWith(
           loc,
         },
         { kind: 'write', object: array, field: 'length', value: longer, loc },
+        // The engine leaves these out if nothing reads an element.
+        ...values.flatMap(([value], i): Stmt[] =>
+          scalar && value?.kind === 'const'
+            ? [
+                {
+                  kind: 'write',
+                  object: array,
+                  field: cellsOf(elementSort(scalar)),
+                  index: after(i),
+                  value: { kind: 'var', name: value.name, loc },
+                  loc,
+                },
+              ]
+            : [],
+        ),
       ];
     }
 
@@ -4202,9 +4285,13 @@ function lowerWith(
       root,
       'A map in a field is unsupported in a method with a Map or a Set as a parameter, because both can be the same object. Use the field in a method without this parameter',
     );
-  // Whether an element is there was checked with the length at entry.
-  if ((resizes || setsLength) && readsCell)
-    fail(resizes ?? readsCell, 'Array elements in a method that changes the length of an array are unsupported');
+  if (readsCell && unknownCells) fail(readsCell, 'An element of an array is read here, but the method ' + unknownCells);
+  // Whether an element with a fixed index is there was checked with the length at entry.
+  if (fixedCell && (resizes || setsLength))
+    fail(
+      fixedCell,
+      'An element at a constant index is read or written here, and the method changes the length of an array. State a limit of the length in @requires, such as >= 2 instead of === 2',
+    );
   const change = used.find(({ root: path, kind }) => kind === 'write' && path !== fresh && !isMade(path));
   // No object that exists before the call is the one that a constructor makes.
   const made = ts.isConstructorDeclaration(root) ? ['this', fresh] : [fresh];
