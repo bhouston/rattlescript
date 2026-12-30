@@ -387,7 +387,7 @@ test.each([
   [
     'return this._instanceInfo.length -',
     'return this._instanceInfo.push(1) -',
-    /^Expected an object with a known class$/,
+    /^Unsupported use of this\._instanceInfo\.push on an array in a field/,
   ],
   // The class of the other object must declare the field as plain data.
   ['this.count = count;', '', /^Expected a class without a base class that declares count$/],

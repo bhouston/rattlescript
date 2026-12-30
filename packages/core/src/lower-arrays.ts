@@ -31,7 +31,7 @@ import {
   statements,
 } from '@verifyscript/ir';
 import { unsupportedMethod } from './array-reads.js';
-import { sortedNumbers } from './record-storage.js';
+import { sortedNumbers } from './comparators.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { frozenValue } from './constant-tables.js';
@@ -43,7 +43,6 @@ import {
   generated,
   marker,
   narrowTo,
-  once,
   parameterName,
   plainName,
   type Lowering,
@@ -64,7 +63,7 @@ import {
   visitedPath,
 } from './lower-records.js';
 import { mappedMatchLengths, splitArray } from './lower-strings.js';
-import { binary, numeric, untested, type Typed } from './scalar.js';
+import { numeric, untested, type Typed } from './scalar.js';
 import { canBe, checked } from './tagged-unions.js';
 import { fail, holesUnsupported, location } from './unsupported.js';
 
@@ -575,71 +574,6 @@ export function iterate(
   return { sort: result, expr };
 }
 
-// `xs.includes(e)` is `xs.some((x) => x === e)`, except that NaN equals itself. `xs.indexOf(e)` is
-// `xs.findIndex((x) => x === e)`. Neither equality separates 0 from -0.
-export function search(
-  lowering: Lowering,
-  node: ts.CallExpression,
-  scope: Scope,
-  mode: Mode,
-  name: string,
-  sort: ArraySort,
-  /** `position` is `indexOf` that finds NaN too, as the keys of a Map do. */
-  method: 'includes' | 'indexOf' | 'position',
-  /** Whether the array has the keys of a Map. */
-  keys = false,
-): Typed {
-  const { float64, mixed } = lowering;
-  const loc = location(node);
-  const [argument] = node.arguments;
-  if (node.typeArguments || node.arguments.length !== 1 || ts.isSpreadElement(argument!))
-    return fail(
-      node,
-      method === 'position'
-        ? 'Expected get(key) with one argument'
-        : `Expected ${method}(value) on an array with one argument. A start position is unsupported`,
-    );
-  return once(lowering, lowering.expression(argument!, scope, mode), (wanted) => {
-    const element = lowering.freshCallbackBinding();
-    const found: Typed = { sort: elementSort(sort), expr: { kind: 'var', loc, name: element } };
-    const body =
-      method !== 'indexOf'
-        ? sameValueZero(lowering, node, [node, found], [argument!, wanted])
-        : binary(node, loc, '===', node, found, argument!, wanted, float64, mixed, fail).expr;
-    const known = wanted.sort === found.sort || (found.sort === 'float64' && wanted.sort === 'number');
-    const key = keys && known && { key: convert(wanted, found.sort, argument!) };
-    return {
-      sort: method === 'includes' ? 'boolean' : 'number',
-      expr: { kind: 'iterate', loc, method: method === 'includes' ? 'some' : 'findIndex', name, element, body, ...key },
-    };
-  });
-}
-
-/** Whether two values are equal, where NaN equals itself, as in `includes` and the keys of a Map or Set. */
-export function sameValueZero(
-  { float64, mixed }: Lowering,
-  node: ts.Node,
-  [foundNode, found]: [ts.Expression, Typed],
-  [wantedNode, wanted]: [ts.Expression, Typed],
-): Expr {
-  const loc = location(node);
-  const { expr } = binary(node, loc, '===', foundNode, found, wantedNode, wanted, float64, mixed, fail);
-  const { base } = sortParts(found.sort);
-  // Only a value can be NaN, so null, undefined and any other literal need no other test than `===`.
-  const literal = found.expr.kind === 'literal' && !Number.isNaN(found.expr.value);
-  if (!sortParts(wanted.sort).base || literal) return expr;
-  // Any value can be NaN.
-  const other = [found, wanted].some(({ sort }) => sort === 'unknown') && 'unknown';
-  const float = (value: Typed, at: ts.Node) => convert(value, other || nullable('float64', sortParts(value.sort)), at);
-  const same: Expr | undefined =
-    other || (base && numeric(base) && base !== 'number')
-      ? { kind: 'binary', op: 'is', loc, left: float(found, foundNode), right: float(wanted, wantedNode) }
-      : isGeneric(base)
-        ? { kind: 'binary', op: 'is', loc, left: found.expr, right: wanted.expr }
-        : undefined;
-  return same ? { kind: 'binary', op: '||', loc, left: expr, right: same } : expr;
-}
-
 /** What a Set parameter allows. Its `entries()` gives each value twice and no position. */
 export const setUses =
   'A Set parameter supports only size, has, for...of, [...set] and calls that take it by its name. It cannot be changed or aliased';
@@ -810,7 +744,7 @@ export function joined(
       }
     }
     const local = localLists(lowering, e.expression, scope)?.lists;
-    if (local?.[1]) fail(e, 'An entry of a Map has no name. Copy its keys, as in [...map.keys()], or its values');
+    if (local?.[1]) fail(e, entriesUnnamed);
     const visited = lowering.listName(e.expression);
     // In mixed mode a local initialized with integer literals may have an integer sort.
     // A rest spread copies those values, so converting them cannot introduce an alias.
@@ -980,6 +914,8 @@ export const isChoice = (lowering: Lowering, node: ts.Expression): node is Choic
     (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
       node.operatorToken.kind === ts.SyntaxKind.BarBarToken) &&
     !!(lowering.missing(node.left) ?? skippedArray(lowering, node.left)));
+
+export const entriesUnnamed = 'An entry of a Map has no name. Copy its keys, as in [...map.keys()], or its values';
 
 /** Only the standard static method has Array.from's iteration and allocation semantics. */
 export function isArrayFrom(

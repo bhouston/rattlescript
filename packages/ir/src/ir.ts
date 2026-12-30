@@ -374,7 +374,7 @@ export type Expr = { loc: Location } & (
   // `array.join(separator)` for an array of strings.
   | { kind: 'joined'; array: Expr; separator: Expr }
   // The row lengths of consecutive slices with a stride of at least one.
-  | { kind: 'chunks'; name: string }
+  | { kind: 'chunks'; name: string; stride: Expr }
   // The elements of `name` at the positions in the array `at`, which are all inside.
   | { kind: 'pick'; name: string; at: string }
   // The positions of the elements of `name`, which are numbers, in the order of their values. Equal ones keep theirs.
@@ -424,7 +424,6 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'var':
     case 'length':
     case 'array':
-    case 'chunks':
     case 'pick':
     case 'sorted':
     case 'size':
@@ -460,6 +459,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
       return { ...e, arrays: e.arrays.map((x) => f(x)) };
     case 'keys':
       return { ...e, checks: e.checks.map((x) => f(x)) };
+    case 'chunks':
+      return { ...e, stride: f(e.stride) };
     case 'count':
       return { ...e, array: f(e.array) };
     case 'joined':

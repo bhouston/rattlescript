@@ -276,7 +276,7 @@ The checker models a collection as the set of keys present, a value for each key
 
 **Limits.**
 
-- Keys and values are `bigint`, `number`, `int`, `boolean` or `string`, and in a function they can include `null` and `undefined`. A readonly parameter of a checked top-level function can also use a range such as `uint8`. For maps from objects to objects, see [object keys](#object-keys).
+- Keys and values are `bigint`, `number`, `int`, `boolean` or `string`, and in a function they can include `null` and `undefined`. A readonly parameter of a checked top-level function can also use a range such as `uint8`. A `Map` parameter can also have [objects as its values](#read-a-map-with-objects). For maps from objects to objects, see [object keys](#object-keys).
 - `get` returns `undefined` for a missing key. [Compare it](../supported/values.md#values-that-can-be-null-or-undefined), write `m.get(k) ?? fallback`, or write `m.get(k)!`, which obliges the key to be present (`Map key may be missing`). JavaScript code has no `!`, but a contract in a comment can use it.
 - The size is zero exactly when no key is present. Other counting facts, such as two different present keys implying a size of at least two, are not known. Engine limits on the number of entries are outside the model.
 - A local cannot be aliased, reassigned, or created from an iterable. It can be passed to a function with a readonly parameter, which reads its current state. `set`, `add`, `delete` and `clear` must be statements.
@@ -383,6 +383,32 @@ Leave out the test in the loop and the checker reports a map with an entry that 
 - Name the key and the value where an entry is visited, or read `[...map][i][0]` and `[...map][i][1]`. An entry itself has no name, and two entries cannot be compared, because each visit makes a new array.
 - To name the visited entries in an invariant, loop over `for (const [i, [key, value]] of [...map].entries())`.
 - `map.keys()`, `map.values()` and `map.entries()` work in a loop and in a spread, as in `[...map.values()]`.
+
+### Read a Map with objects
+
+The values of a `Map` or `ReadonlyMap` parameter, or of a `Map` in a field of an object parameter, can be objects of one plain type. `get` gives the object, or `undefined` for a missing key.
+
+```ts
+interface Term {
+  readonly id: number;
+  readonly count: number;
+}
+
+/** @ensures terms.byName.has(name) || result === 0 */
+export function countOf(terms: { readonly byName: ReadonlyMap<string, Term> }, name: string): number {
+  const term = terms.byName.get(name);
+  return term === undefined ? 0 : term.count;
+}
+```
+
+- Read a field with `m.get(k)?.count`, or with `m.get(k)!.count` where the key is present. `for (const [key, value] of map)` names each object.
+- A checked function can take the object, as in `total(term)`, or the whole parameter `m`, if it has the same types of keys and fields.
+
+**Limits.**
+
+- Two keys can have the same object. Two objects cannot be compared with `===`.
+- The function can only read the map and its objects. A function that changes one of its parameters cannot take such a map.
+- `map.values()`, returning the object of an entry, values that can be `null`, that are arrays or of a union type, `@trusted` functions, class methods and a local `new Map()` with objects are rejected.
 
 ### Return a collection or read one in a record
 

@@ -504,13 +504,16 @@ class Validator {
         this.expr(e.array, scope);
         this.expect(e.separator, 'string', scope, 'a separator');
         return 'string';
+      case 'chunks': {
+        const stride = this.expr(e.stride, scope);
+        if (stride !== 'number' && stride !== 'float64') this.expect(e.stride, 'number', scope, 'a stride');
+        this.array(scope, e.name, loc);
+        return 'number[]';
+      }
       case 'sorted': {
         const sort = this.array(scope, e.name, loc);
         return e.values ? sort : 'number[]';
       }
-      case 'chunks':
-        this.array(scope, e.name, loc);
-        return 'number[]';
       case 'pick':
         this.array(scope, e.at, loc);
         return this.array(scope, e.name, loc);
