@@ -5094,7 +5094,7 @@ class Execution {
             method,
             spec.params.map((p) => (env.get(p.name) as fp.FloatTerm).z),
           )
-        : spec.name === 'DateConstructor.now'
+        : spec.name === 'DateConstructor.now' || spec.name === 'DateConstructor.UTC'
           ? this.someTime()
           : isMixed(spec.sort as Sort)
             ? this.anything(spec.sort as Mixed, spec.name, path)
