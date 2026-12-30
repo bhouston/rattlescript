@@ -160,6 +160,14 @@ export const globalName = ({ file, name, hidden }: ClassRef) =>
     ? undefined
     : name;
 
+/** Whether the name of a type is that of a built-in object or of a numeric type. */
+export function isBuiltin(type: ts.TypeReferenceNode) {
+  if (jsdocNumericName(type)) return true;
+  const ref = namedType(type);
+  const name = ref && globalName(ref);
+  return !!name && (name === 'Readonly' || intrinsics.has(name));
+}
+
 /** The type of the elements, if the type is an array. */
 export function elementType(type: ts.TypeNode) {
   if (ts.isArrayTypeNode(type)) return type.elementType;
