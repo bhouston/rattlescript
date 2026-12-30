@@ -24,9 +24,6 @@ https://verifyscript.org/docs/agent-setup`;
 const install = `npm install --save-dev verifyscript
 npm pkg set scripts.verify="vsc check"`;
 
-const fix = `const due = price - coupon - credit;
-return due > 0n ? due : 0n;`;
-
 function Terminal({ label, command, children }) {
   return (
     <pre className={styles.terminal} role="region" aria-label={label} tabIndex={0}>
@@ -258,17 +255,6 @@ export default function Home() {
               <a href="https://github.com/anthropics/rattle">Anthropic’s Rattle</a>. It is designed to be adopted
               incrementally: start with one function and grow coverage over time.
             </p>
-            <div className={styles.actions}>
-              <Link className="button button--primary button--lg" to="/playground">
-                Try the playground
-              </Link>
-              <Link className="button button--outline button--primary button--lg" to="/docs">
-                Get started
-              </Link>
-            </div>
-            <p className={styles.status}>
-              VerifyScript checks your code locally. <Link to="/docs/supported">See supported language features</Link>.
-            </p>
           </div>
           <div className={styles.demo}>
             <CodeBlock language="js" title="checkout.js" metastring="{8}">
@@ -286,67 +272,24 @@ export default function Home() {
         </section>
 
         <section className={styles.install} aria-labelledby="install">
-          <div>
-            <p className={styles.kicker}>Installation</p>
-            <h2 id="install">Add it to your project</h2>
-          </div>
-          <CodeBlock language="bash">{install}</CodeBlock>
-        </section>
-
-        <section className={styles.agentSetup} aria-labelledby="agent-setup">
-          <h2 id="agent-setup">
-            Set up VerifyScript using your <Link to="/docs/agent-setup">coding agent</Link>
-          </h2>
-          <ul>
-            <li>Installs the VerifyScript CLI.</li>
-            <li>Adds an initial set of VerifyScript JSDoc contracts to your code.</li>
-            <li>Runs an initial verify.</li>
-          </ul>
-          <CodeBlock language="text" className={styles.agentPrompt}>
-            {agentPrompt}
-          </CodeBlock>
-          <CopyPrompt />
-        </section>
-
-        <section aria-labelledby="difference">
-          <h2 id="difference">What types and tests miss here</h2>
+          <h2 id="install">Installation</h2>
           <div className={styles.columns}>
-            <div>
+            <section aria-labelledby="agent-setup">
+              <h3 id="agent-setup">Agent Instructions</h3>
               <p>
-                The price is one cent. The customer has a one-cent coupon and one cent of credit. Each discount fits the
-                bill on its own. Together they push the total below zero.
+                Give your <Link to="/docs/agent-setup">coding agent</Link> this prompt.
               </p>
-              <p>
-                TypeScript accepts the result because −1 is a valid bigint. A test such as{' '}
-                <code>amountDue(100n, 10n, 20n)</code> returns <code>70n</code>, as expected, and the bug stays hidden
-                until someone thinks to try a large coupon with a large credit. Add{' '}
-                <code>@ensures result &gt;= 0n</code> and VerifyScript finds the combination that breaks the rule.
-              </p>
-              <p>
-                <Link to="/docs/formal-verification">Formal verification</Link> checks the rule for every input the
-                contract permits, within the verifier’s model. Keep the tests too. They run the code you ship.
-              </p>
-            </div>
-            <div>
-              <h3>Confirm the bug and fix it</h3>
-              <p>
-                On this example,{' '}
-                <Link to="/docs/cli-guide#replay-a-counterexample">
-                  <code>npx vsc replay checkout.js</code>
-                </Link>{' '}
-                calls the exported function in Node and reports <code>confirmed result = -1n</code>. Only replay code
-                you trust.
-              </p>
-              <p>Replace the last line of the function. The comment stays as it is, and there is no build step.</p>
-              <CodeBlock language="js" title="checkout.js">
-                {fix}
-              </CodeBlock>
-              <p>
-                <code>npm run verify -- checkout.js</code> then ends with <code>1 verified, 0 diagnostics</code>: no
-                permitted price, coupon and credit gives a negative total.
-              </p>
-              <Link to="/docs/tutorial">Follow the tutorial</Link>
-            </div>
+              <CodeBlock language="text">{agentPrompt}</CodeBlock>
+              <CopyPrompt />
+            </section>
+            <section aria-labelledby="manual-setup">
+              <h3 id="manual-setup">Manual Setup</h3>
+              <p>Run these commands in your project directory.</p>
+              <CodeBlock language="bash">{install}</CodeBlock>
+              <Link className="button button--outline button--primary button--lg" to="/docs#check-a-function">
+                Check your first function
+              </Link>
+            </section>
           </div>
         </section>
 
@@ -398,13 +341,7 @@ export default function Home() {
         </section>
 
         <section aria-labelledby="comparison">
-          <h2 id="comparison">Compare verification and property-based testing</h2>
-          <p>
-            VerifyScript checks a contract for every permitted input in its model.{' '}
-            <Link to="/docs/comparisons/fast-check">fast-check</Link> runs JavaScript on generated inputs. The
-            property-based testing rows describe runtime checks for both tools. A passing test covers only the inputs it
-            exercised.
-          </p>
+          <h2 id="comparison">VerifyScript Feature List</h2>
           <p className={styles.scrollHint}>
             Scroll for more tools <span aria-hidden="true">→</span>
           </p>
@@ -457,18 +394,7 @@ export default function Home() {
           <p>
             <span className={styles.yes}>✓</span> yes, <span className={styles.partial}>●</span> partial,{' '}
             <span className={styles.no}>■</span> no, — unassessed. “No” means rejected, or not found in the project’s
-            documentation and source. Feature names link to the docs. Open issues appear below the VerifyScript rating.
-          </p>
-          <p>
-            For example, VerifyScript can{' '}
-            <Link to="/docs/loop-invariants#sum-an-array-in-order">infer the running sum</Link> of a floating-point
-            array and prove that a forward loop agrees with <code>reduce</code>. Order matters. Adding{' '}
-            <code>[1e20, -1e20, 1]</code> gives 1, while adding the same numbers in reverse gives 0.
-          </p>
-          <p>
-            Also compare VerifyScript with <Link to="/docs/comparisons/dafny">Dafny</Link>,{' '}
-            <Link to="/docs/comparisons/javert">JaVerT</Link>, <Link to="/docs/comparisons/rattle">Rattle</Link> and{' '}
-            <Link to="/docs/comparisons/verus">Verus</Link>. <Link to="/docs/comparisons">All comparisons</Link>
+            documentation and source.
           </p>
         </section>
       </main>

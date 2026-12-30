@@ -146,9 +146,9 @@ html[data-theme='dark'] .button.button--primary:hover {
   background: var(--ifm-color-primary-light);
 }
 
-.footer {
-  background: var(--verify-ink);
-  color: var(--verify-paper);
-  --ifm-footer-link-color: var(--verify-yellow);
-  --ifm-footer-link-hover-color: #ffffff;
+html[data-theme] .footer {
+  --ifm-footer-background-color: var(--ifm-background-color);
+  --ifm-footer-color: var(--ifm-font-color-base);
+  --ifm-footer-link-color: var(--ifm-link-color);
+  --ifm-footer-link-hover-color: var(--ifm-link-hover-color);
 }
