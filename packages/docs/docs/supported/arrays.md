@@ -32,6 +32,27 @@ To append with `target.push(value)` or `target[target.length] = value`, prove `t
 | `Map` and `Set`                                                                    | Partial     | [Reads, updates and loops](#map-and-set). `forEach` is rejected.                                                                                                        |
 | Typed arrays                                                                       | Partial     | Some [buffer patterns](#typed-arrays).                                                                                                                                  |
 
+## Swap two elements
+
+Check this JavaScript file with `vsc check --isolated`. Both indices must be in bounds. They may be equal, in which case the element stays the same. Each `old` expression reads the array before either assignment.
+
+```js
+/**
+ * @param {number[]} xs
+ * @param {int} i
+ * @param {int} j
+ * @requires 0 <= i && i < xs.length && 0 <= j && j < xs.length
+ * @ensures Object.is(xs[i], old(xs[j])) && Object.is(xs[j], old(xs[i]))
+ */
+export function swap(xs, i, j) {
+  const saved = xs[i];
+  xs[i] = xs[j];
+  xs[j] = saved;
+}
+```
+
+`Object.is` handles `NaN` and distinguishes negative zero from positive zero. Replacing the final `saved` with `xs[i]` copies the same value into both positions and fails the check.
+
 ## Spread into Math.max
 
 In a function body, `Math.max` accepts a final spread of a dense numeric array with standard iteration after at least one fixed argument. The checker must prove that at most nine arguments reach the call, including the fixed ones. Use a loop for longer arrays.
