@@ -285,6 +285,7 @@ As in TypeScript, an `object` can be an array or a function, so `typeof options 
 
 - Reading a field needs a type with that field, such as `{{ readonly limit: number }}`.
 - A checked function cannot pass a new object, an array or a parameter with declared fields for an `object`.
+- Functions of a package cannot take one, because they could change it.
 - `Object` as a type, which also admits numbers and strings, is unsupported.
 
 ## Properties of a global object

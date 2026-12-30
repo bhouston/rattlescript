@@ -537,7 +537,19 @@ export function f(): bigint { return half(next); }`,
       ).messages;
     expect(await run('export interface T { readonly a: bigint }')).toEqual([]);
     expect(await run('export type T = number')).toEqual([]);
+    expect(await run('export type T = object')).toEqual([]);
     expect((await run('export type T = symbol')).join()).toContain('Expected bigint, number, boolean or string');
+  });
+
+  test('a function that could change an object without declared fields', async () => {
+    const { verified, messages } = await check({
+      'acme/index.d.ts': '/** @ensures result >= 0 */\nexport function weigh(x: object | null): number;',
+      'main.ts': `import { weigh } from 'acme';
+/** @ensures Object.is(result, d.getTime()) */
+export function f(d: Date): number { const t = d.getTime(); weigh(d); return t; }`,
+    });
+    expect(verified).toEqual([]);
+    expect(messages.join()).toContain('its declaration does not show that it leaves the object unchanged');
   });
 
   test('calls from class methods and isolated functions', async () => {
