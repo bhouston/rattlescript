@@ -46,7 +46,7 @@ import { location } from './unsupported.js';
 import type { Diagnostic, Location } from '@verifyscript/ir';
 import type { Settings } from './settings.js';
 import type { indirectStores } from './outside-stores.js';
-import { wrongStores, type OtherMap, type SeenAs, type WrongStore } from './wrong-stores.js';
+import { wrongStores, type BrowserObject, type OtherMap, type SeenAs, type WrongStore } from './wrong-stores.js';
 
 /** The classes of an ordinary run, which the isolated method checker reads in a second pass. */
 export interface ClassInputs {
@@ -80,6 +80,8 @@ export interface ClassInputs {
   mayDerive: (cls: ts.ClassLikeDeclaration, from: ts.ClassLikeDeclaration) => boolean;
   /** The other classes whose type the code of that run gives to an object of a class. */
   seenAs: SeenAs;
+  /** Whether an object of a type that is no class can be one of the browser in that run. */
+  browserObject: BrowserObject;
   /** What the code of that run can store in place of a built-in collection. */
   otherMap: OtherMap;
   /** The fields that `new` can leave without a value in that run. */
@@ -389,6 +391,7 @@ function rewriteProgram(
     classes?.mayWrite,
     classes?.linked,
     classes?.statics,
+    classes?.browserObject,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);

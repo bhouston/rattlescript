@@ -151,7 +151,7 @@ Apart from CommonJS, coverage would grow the most if a function could loop over 
 | ------------------------------------------------------------------------------------------------ | --------- | --------------------- | ------------------------------------------------------------- |
 | A call through a CommonJS module object, or the use of its state                                 | 62        | `Composite.translate` | By design                                                     |
 | An array or a dictionary of objects that the function changes, returns or stores                 | 59        | `Vertices.translate`  | [#1628](https://github.com/bhouston/verifyscript/issues/1628) |
-| The canvas, DOM events, timers and other browser objects                                         | 59        | `Render.bodies`       | [#1637](https://github.com/bhouston/verifyscript/issues/1637) |
+| The canvas, DOM events, timers and other browser objects                                         | 59        | `Render.bodies`       | No open issue                                                 |
 | Options and objects with arbitrary fields, `arguments`, `for...in` and `Function.prototype.call` | 32        | `Body.create`         | [#1635](https://github.com/bhouston/verifyscript/issues/1635) |
 | The function that wraps each CommonJS module                                                     | 30        | `Vector`              | By design                                                     |
 | A statement that calls a function to change its argument                                         | 17        | `Body.setDensity`     | [#1629](https://github.com/bhouston/verifyscript/issues/1629) |

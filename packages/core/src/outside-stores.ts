@@ -699,6 +699,9 @@ export function outsideStores(
     list.flatMap((node) => (ts.isSpreadElement(node) ? spread(node.expression) : [argument(node)]));
   /** The function of `Object` or `Reflect` that a call uses, also under another name, and what it gets. */
   function reflection(call: ts.CallExpression): Reflection | undefined {
+    const { expression: callee } = call;
+    if (isAccess(callee) && /^__define[GS]etter__$/.test(keyOf(callee) ?? ''))
+      return { node: call, name: 'defineProperty', given: argumentsOf([callee.expression, ...call.arguments]) };
     const direct = reflected(call);
     if (direct) return { node: call, name: direct, given: argumentsOf(call.arguments) };
     const target = reflectedTarget(call, typeOf);
@@ -997,6 +1000,31 @@ export function outsideStores(
       return !!value && valueFits(value, type);
     });
 
+  const isInstance = (type: ts.Type, cls: ts.ClassLikeDeclaration) => {
+    const of = classOf(type);
+    return !!of && related(of, cls) && !type.getConstructSignatures().length;
+  };
+  const asInstance = new Map<ts.ClassLikeDeclaration, boolean>();
+  /** Whether code gives the class itself, not an instance, the type of an instance or none, as in `const o: any = Grid`. */
+  function usedAsInstance(cls: ts.ClassLikeDeclaration): boolean {
+    const hides = (type: ts.Type | undefined) => !!type && (!known(type) || isInstance(type, cls));
+    const visit = (node: ts.Node): boolean => {
+      if ((ts.isIdentifier(node) && ts.isExpression(node)) || node.kind === ts.SyntaxKind.ThisKeyword) {
+        let use = node as ts.Expression;
+        const type = typeOf(use);
+        const of = type.getConstructSignatures().length ? classOf(type) : undefined;
+        if (of && related(of, cls))
+          for (; ; use = use.parent as ts.Expression) {
+            if (hides(typeOf(use)) || hides(checker.getContextualType(use))) return true;
+            if (!wrapper(use.parent)) break;
+          }
+      }
+      return !!ts.forEachChild(node, (child) => visit(child) || undefined);
+    };
+    if (!asInstance.has(cls)) asInstance.set(cls, searched.some(visit));
+    return asInstance.get(cls)!;
+  }
+
   type Broken = { node: ts.Node; key?: string } | undefined;
   const broken = new Map<ts.ClassDeclaration, Broken>();
   return {
@@ -1015,9 +1043,7 @@ export function outsideStores(
         // `staticChange` finds the static members that a subclass declares.
         if (ts.isPropertyDeclaration(node) || ts.isParameter(node)) return true;
         // An instance can have a field of the same name.
-        const type = typeOf(object);
-        const of = classOf(type);
-        return !!of && related(of, cls) && !type.getConstructSignatures().length;
+        return isInstance(typeOf(object), cls) && !usedAsInstance(cls);
       });
     },
     replacementOf: (read: Read, cls: ts.ClassDeclaration, ignored: (change: FieldChange) => boolean) =>

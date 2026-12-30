@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import type {
   ArraySort,
+  ExternalMethod,
   TrustedDeclaration,
   Expr,
   Location,
@@ -227,6 +228,9 @@ export interface ObjectForms {
 }
 
 // Signatures are keyed by the name that functionNames gives each function.
+/** What a function can change: only the drawing state of a canvas, or every field of the page. See `forgetPage`. */
+export type PageChange = 'state' | 'page';
+
 export interface Signature {
   /** The global queue to which a strict function only appends its native arguments object. */
   nativeQueuePush?: string;
@@ -248,6 +252,8 @@ export interface Signature {
   // Library parameters retain their original names here, even though the
   // solver sees only the individual scalar fields.
   objects: Libraries;
+  /** What a call changes of the page and of the drawing state of a canvas. Known once the function is lowered. */
+  changes?: PageChange;
   /** For a function inside another one: gives what it reads of the function around it a name among its parameters. */
   captured?: (lowering: Lowering, params: Scope) => void;
 }
@@ -358,6 +364,8 @@ export interface Environment {
   functions: Map<ts.Declaration, string>;
   predicates: Map<ts.Declaration, string>;
   projected: boolean;
+  /** Lower another function now, because a call needs its inputs. Returns the reason if that is not possible. */
+  lower?: (signature: Signature) => string | undefined;
 }
 
 /**
@@ -406,6 +414,7 @@ export class Lowering {
   readonly methods?: ObjectForms;
   readonly fn: Fn;
   readonly objects: Libraries;
+  readonly lower: Environment['lower'];
   readonly returnsVoid: boolean;
   readonly policy: Policy;
   readonly mixed: boolean;
@@ -483,6 +492,10 @@ export class Lowering {
   private readonly decided = new Set<ts.Node>();
   /** The library fields that the function or a method contract mentions. */
   readonly fieldsRead = new Set<string>();
+  /** The writes that can change every field of the page. See `forgetPage`. */
+  readonly pageWrites = new Set<ExternalMethod>();
+  /** The constants that name an object in a field of a library object, with its path. */
+  readonly pageNames = new Map<ts.Identifier, string>();
   /**
    * Record values cannot escape. Only a direct field read on a known binding
    * can use one, including in the result parameter of a postcondition.
@@ -533,6 +546,7 @@ export class Lowering {
       functions: this.functions,
       predicates: this.predicates,
       projected: this.projected,
+      lower: this.lower,
     } = environment);
     ({
       jsxFactory: this.jsxFactory,
@@ -540,10 +554,11 @@ export class Lowering {
       declaration: this.declaration,
       methods: this.methods,
       fn: this.fn,
-      objects: this.objects,
       returnsVoid: this.returnsVoid,
       policy: this.policy,
     } = signature);
+    // The body adds the objects in fields, and each attempt to lower it starts without them.
+    this.objects = new Map([...signature.objects].filter(([path]) => !path.includes('.')));
     this.mixed = this.policy.mixed;
     this.float64 = this.policy.floating;
     this.nullable = this.methods?.nullable ?? true;

@@ -106,6 +106,8 @@ export class Counter {
 
 In TypeScript, the function is checked on its own, as for a call from another function. The method proves its `@requires` and learns only its `@ensures`. If the function is not verified, neither is the method. In a JavaScript class, each call checks the body of the function with these arguments, so the function needs no `@ensures` of its own and can change an object that it gets, as in `reset(this);`.
 
+In TypeScript, an argument is a number, bigint, string, boolean, `null`, `undefined`, or the name of an array of such values. The array is a parameter of the method or a `const` in it, as in `this.total = count(xs)`. An array in a field, a new array such as `[1, 2]` and an object cannot be arguments. Neither can an array for a function that writes to it.
+
 A method can also read module constants, [lookup tables](../supported/arrays.md#lookup-tables), and an array of numbers, strings, booleans or bigints that it takes as `readonly number[]` or another of the [array types](../vts/collections.md#check-array-callbacks) for functions.
 
 **Limits.**

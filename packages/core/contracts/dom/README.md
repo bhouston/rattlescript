@@ -62,7 +62,33 @@ A verified call must keep every modeled field unchanged. The pack leaves out met
 
 Code can still read a field that the pack leaves out if TypeScript declares it as a number, a string or a boolean, or as one of these or `null`. The proof knows only that type. Each read gives a value of its own and can throw, and a contract cannot name the field.
 
-Code can set the drawing state of a canvas, such as `context.lineWidth = 2`, `context.fillStyle = 'red'` or `context.globalAlpha *= 0.5`. The proof learns nothing from the write, because [the canvas ignores some values](https://html.spec.whatwg.org/multipage/canvas.html#dom-context-2d-linewidth) and changes others. Each read gives a value of its own, and `globalAlpha` is from 0 to 1. A contract cannot name this state. Setting any other field, such as `canvas.width`, is an error, because it can change more than that field. So is a read of `fillStyle` or `strokeStyle`, which can give a `CanvasGradient` or a `CanvasPattern`. Code can store a parameter of these types there.
+### Fields that code sets
+
+Code can set the drawing state of a canvas, such as `context.lineWidth = 2`, `context.fillStyle = 'red'` or `context.globalAlpha *= 0.5`, and a contract can name it, as in `@ensures context.lineWidth === 2`. A postcondition reads what the function leaves.
+
+- [The canvas ignores some values](https://html.spec.whatwg.org/multipage/canvas.html#dom-context-2d-linewidth), such as a width of 0, and some browsers round a number to float32. So the proof knows the new value of `lineWidth`, `miterLimit`, `globalAlpha`, `lineDashOffset`, `shadowBlur`, `shadowOffsetX` and `shadowOffsetY` if it is in the range that the specification keeps and has an exact float32, as 1 and 1.5 do and 0.1 does not. For a variable, state `@requires Math.fround(width) === width`.
+- It also knows `imageSmoothingEnabled` and the keywords of `lineCap`, `lineJoin`, `textAlign`, `textBaseline`, `direction` and `globalCompositeOperation`. After any other text, and for a color, a font or a filter, it knows nothing.
+- A read of `fillStyle` or `strokeStyle` is an error, because it can give a `CanvasGradient` or a `CanvasPattern`. Code can store a parameter of these types there.
+- Two parameters can be the same context, so a write to `a.lineWidth` forgets `b.lineWidth`. A call of a method without a result, such as `restore`, forgets the drawing state of every context.
+
+Code can also set any other field that TypeScript declares as writable, such as `element.hidden = true` or `canvas.width = 5`. Such a write can change more than its field, for example the layout. So the proof forgets every field of every DOM object, and also whether a field such as `firstElementChild` is null. The write can throw. The proof assumes that no code of the project runs during the write, such as a setter of a custom element. With `--isolated`, code can set only the fields that the pack declares with `set`.
+
+A function can pass a DOM object to another function with a contract. The caller then forgets what the called function can change, and knows what its postconditions say.
+
+A class method can write to a DOM object too, but it cannot read a field of one after that. Read the field into a `const` before the write. The same holds for an object with an interface or object type of your own, if some code gives it a DOM object, or a value of the type `any` or `unknown`, and the DOM has a writable field of that name.
+
+TypeScript also accepts a DOM object for a parameter of your own type, such as `{ lineWidth: number }`. The proof of a function with a contract that changes such a parameter assumes that no caller passes a DOM object. VerifyScript refuses code that passes one directly, as in `thin(context)`, through a constant with your type, a cast or a function that passes its parameter on, and code that passes a value of the type `any` or a cast from `unknown` directly to the function. It does not find:
+
+- a value of the type `any` or `unknown` that gets another type in another place, as in `const line: Line = value`, or a DOM object in a field of such a value,
+- a spread argument, or a call through a callback, such as `contexts.forEach(thin)`, a variable that holds the function, or `call`, `apply` or `bind` in a method without a contract,
+- a DOM object in an array or in a field of an object that the code passes,
+- a pattern, a `for...of` or an `Object.assign` that copies the DOM object from another object,
+- a write with a calculated key, as in `line[key] = 1`, or a function with `@trusted`,
+- any of these calls with `--isolated`, or in code outside the check.
+
+The same limits apply to a DOM object that code stores in a field of a class.
+
+### Fields of a global
 
 Code can also read a scalar field of a global such as `navigator` or `screen`, and one of an object in it, as in `document.children.length`, if a test such as `typeof navigator !== 'undefined'` comes first. Each read of a global gives a value of its own, so `navigator.onLine` can change between two reads.
 

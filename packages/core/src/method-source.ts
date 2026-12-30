@@ -195,6 +195,7 @@ export class MethodSources {
     readonly mayWrite?: ClassInputs['mayWrite'],
     readonly linked?: ClassInputs['linked'],
     readonly statics?: ClassInputs['statics'],
+    readonly browserObject?: ClassInputs['browserObject'],
   ) {}
 
   /** The files that the method checker has parsed, for every method. */

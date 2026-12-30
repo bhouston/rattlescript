@@ -213,6 +213,16 @@ test.each<[string, string, string]>([
     'export class M { /** @ensures true */\nget(g: { size: number }): number { return g.size; } }\nnew M().get(Grid);',
   ],
   [
+    '__defineGetter__',
+    `export function s(): void { (Grid as any).__defineGetter__('size', () => 5); }`,
+    `export function s(): void { (Grid as any).__defineGetter__('other', () => 5); }`,
+  ],
+  [
+    '__defineSetter__',
+    `export function s(): void { (Grid as any).__defineSetter__('size', () => 5); }`,
+    `export function s(): void { (Grid as any).__defineSetter__('other', () => 5); }`,
+  ],
+  [
     'an instance with a field of the same name',
     'export class M { size: number = 1; set(g: typeof Grid): void { (g as { size: number }).size = 5; } }',
     'export class M { size: number = 1; set(): void { this.size = 5; } }',
@@ -265,4 +275,31 @@ test('does not know a static method that a generic function replaces', async () 
   expect(await run(up('return o[k];'), "up(Grid, 'one', () => 5);")).toEqual(all);
   expect(await run(put('o[k] = v; return v;'), "put(Grid, 'one', () => 5);")).toEqual([]);
   expect(await run(put('return o[k];'), "put(Grid, 'one', () => 5);")).toEqual(all);
+});
+
+test.each([
+  ['`any`', 'function p(o: Grid): void { o.size = 5; }\nexport function s(): void { const g: any = USED; p(g); }'],
+  ['its instance type', 'export function s(): void { const o = USED as unknown as Grid; o.size = 5; }'],
+  [
+    'the instance type of a subclass',
+    'class C extends Grid {}\nexport function s(): void { const o = USED as unknown as C; o.size = 5; }',
+  ],
+])('does not know a static field if the class is used as %s', async (_, other) => {
+  const run = async (used: string) => {
+    const { verified } = await check(
+      'a.ts',
+      `export class Grid {
+  static readonly size: number = 4;
+  size: number = 0;
+  /** @ensures result === 4 */
+  static own(): number { return this.size; }
+}
+`,
+      { contractsOnly: true },
+      { 'b.ts': `import { Grid } from './a.js';\n${other.replace('USED', used)}\n` },
+    );
+    return verified;
+  };
+  expect(await run('Grid')).toEqual([]);
+  expect(await run('new Grid()')).toEqual(['Grid.own']);
 });

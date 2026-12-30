@@ -147,6 +147,7 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
+import { forgetPage } from './page-state.js';
 import { matchRead, matchReads, patternArgument } from './lower-matches.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
@@ -320,7 +321,7 @@ import { libraryTypes, platformFile, platformGlobal, type Libraries } from './li
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
-import type { BuiltinWrite } from './wrong-stores.js';
+import type { browserArguments, BuiltinWrite } from './wrong-stores.js';
 import { checkVars, isModule } from './var-scope.js';
 import {
   isParse,
@@ -2056,6 +2057,19 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
       fn.body.push(...checks);
     }
   if (methods?.initializers) fn.body.push(...methods.initializers(lowering));
+  /** What each body needs at its end, also one that is only an expression. */
+  const finish = () => {
+    methods?.finished?.(lowering);
+    // Leave out the strings and booleans that nothing mentions. Every string input brings its length
+    // limit into each query, which no linear certificate covers.
+    fn.params = fn.params.filter(
+      ({ name, sort }) =>
+        (sort !== 'string' && sort !== 'boolean') || fieldsRead.has(name) || !objects.has(name.split('.')[0]!),
+    );
+    forgetPage(lowering, signature);
+    // The report of what a proof trusts also lists the objects in fields.
+    for (const [path, library] of objects) signature.objects.set(path, library);
+  };
   const locals = new Map(params);
   if (!ts.isBlock(implementation)) {
     const value = implementation;
@@ -2064,6 +2078,10 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
         ? returnedNothing(lowering, value, locals, location(value))
         : unnamed(lowering, value, locals, () => returned(lowering, value, locals, location(value)))),
     );
+    lowering.checkReads();
+    checkNarrow(lowering);
+    if (!lowering.outer && !fn.trusted) unreadComments(lowering);
+    finish();
     return;
   }
   let inPrologue = true;
@@ -2286,13 +2304,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   if (returnsVoid || fn.generator) fn.body.push(complete(fn.loc));
   // The end of a function returns undefined.
   if (omits(lowering) && !fn.trusted) fn.body.push(returnsNothing(lowering, fn.loc));
-  methods?.finished?.(lowering);
-  // Leave out the strings and booleans that nothing mentions. Every string input brings its length
-  // limit into each query, which no linear certificate covers.
-  fn.params = fn.params.filter(
-    ({ name, sort }) =>
-      (sort !== 'string' && sort !== 'boolean') || fieldsRead.has(name) || !objects.has(name.split('.')[0]!),
-  );
+  finish();
 }
 
 /** The value of `@snapshot name = e` in the contract of a function whose calls do not run its body. */
@@ -2448,6 +2460,8 @@ export function lower(
   contractsOnly = false,
   options: ts.CompilerOptions = {},
   closedRegexImports = false,
+  // Where the code gives a browser object the type of an object that a function changes.
+  argumentsOfBrowser: typeof browserArguments = () => [],
 ): {
   functions: Fn[];
   diagnostics: Diagnostic[];
@@ -3588,17 +3602,30 @@ export function lower(
       sources.filter(isNative).forEach(checkUse);
     });
   for (const body of writes.bodies) signatures.set(body.fn.name, body);
-  const environment = { signatures, checker, libs, constants, functions: names, predicates, projected };
+  const lowered = new Set<Signature>();
+  const underWay = new Set<Signature>();
+  const environment: Environment = {
+    signatures,
+    checker,
+    libs,
+    constants,
+    functions: names,
+    predicates,
+    projected,
+    lower(entry) {
+      if (underWay.has(entry)) return 'Recursion through a function with a library object parameter is unsupported';
+      const outer = owner;
+      if (!lowered.has(entry) && !unsupported.has(entry.fn.name) && !entry.uncallable) lowerEntry(entry);
+      owner = outer;
+      return unsupported.has(entry.fn.name)
+        ? `Cannot check the call, because ${declaredName(entry.fn.name)} is unsupported`
+        : undefined;
+    },
+  };
   const wider = new Map<Fn, () => Wider | undefined>();
-  for (const entry of signatures.values()) {
-    // An import that the function uses was already rejected.
-    if (unsupported.has(entry.fn.name)) continue;
-    // No checked code calls it, so it is code that this check does not read, like a component.
-    if (entry.uncallable) {
-      unread.add(entry.declaration.getSourceFile());
-      skipped++;
-      continue;
-    }
+  const lowerEntry = (entry: Signature) => {
+    lowered.add(entry);
+    underWay.add(entry);
     attempt(() => {
       owner = entry.fn.name;
       // In TypeScript code the type annotations decide, not the JSDoc types.
@@ -3612,6 +3639,18 @@ export function lower(
       if (!projected && !entry.fn.trusted) checkClaims(declaration, checker, !entry.fn.spec);
       wider.set(entry.fn, inferNumbers(entry, environment));
     }, entry.declaration);
+    underWay.delete(entry);
+  };
+  for (const entry of signatures.values()) {
+    // An import that the function uses was already rejected, or a call needed the function before.
+    if (unsupported.has(entry.fn.name) || lowered.has(entry)) continue;
+    // No checked code calls it, so it is code that this check does not read, like a component.
+    if (entry.uncallable) {
+      unread.add(entry.declaration.getSourceFile());
+      skipped++;
+      continue;
+    }
+    lowerEntry(entry);
   }
   for (const [name, problem] of unknownTypes) {
     if (!unsupported.has(name)) diagnostics.push(problem);
@@ -3743,13 +3782,16 @@ export function lower(
   const settable = (name: string) => {
     const all = [...libs.values()];
     const found = all.flatMap((lib) => lib.accessors.get(name) ?? []);
+    const fields = all.flatMap((lib) => lib.fields.get(name) ?? []);
     return (
       found.length > 0 &&
       found.every(
         ({ get, set }) =>
           set && (!get || (!get.ensures.length && ['float64', 'string', 'boolean'].includes(get.sort as string))),
       ) &&
-      !all.some((lib) => lib.fields.has(name) || lib.objects.has(name))
+      // A proof forgets such a field where code can change it.
+      fields.every((field) => field.state) &&
+      !all.some((lib) => lib.objects.has(name))
     );
   };
   const isKept = (d: ts.Declaration) => {
@@ -3934,6 +3976,22 @@ export function lower(
       if (member) fail(member, `${member.getText()} may be replaced: code that is not checked writes to this name`);
     });
   }
+  // TypeScript accepts a canvas context for `{ lineWidth: number }`. A function that writes to such an object is right for
+  // any other one, so the problem is where the code passes the context.
+  const changers = new Map<ts.Node, string>();
+  if (!projected)
+    for (const { fn, declaration, methods, uncallable } of signatures.values())
+      if (methods && !uncallable && !fn.trusted && !unsupported.has(fn.name))
+        changers.set(declaration, declaredName(fn.name));
+  for (const { node, key, changer, known } of changers.size ? argumentsOfBrowser([...all], checker, changers) : [])
+    attempt(() => {
+      const within = ts.findAncestor(node, (at) => names.has(at as ts.Declaration));
+      owner = within ? names.get(within as ts.Declaration)! : '';
+      fail(
+        node,
+        `${changer} changes ${key} of its parameter, and ${node.getText()} ${known ? `is an object of the browser, which can ignore or change the value. Set ${key} of the browser object here` : 'can be an object of the browser, because TypeScript does not know its type. Store it in a const with a type first'}`,
+      );
+    });
   const rest = contractsOnly ? leftOut() : { withoutContract: 0, uncheckedCalls: [] };
   // What no function with a contract needs: how many functions, and the places that name one with a precondition.
   function leftOut() {
