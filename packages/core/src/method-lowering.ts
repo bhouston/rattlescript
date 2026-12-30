@@ -768,16 +768,26 @@ function lowerWith(
   }
 
   /** Check that each field of a plain object is data that no known class replaces and no known code gives another type. */
-  function plainFields(type: ts.TypeNode, shape: Shape, checker: ts.TypeChecker, file: ts.SourceFile) {
+  function plainFields(
+    type: ts.TypeNode,
+    shape: Shape,
+    ...[checker, file, instances]: [ts.TypeChecker, ts.SourceFile, boolean]
+  ) {
     const named = namedType(type);
     // The names in the copy are those of the file.
     const ref = named && { ...named, file };
     const cls = ref && methods.classDeclaration(ref);
-    if (cls && !(structural(cls) && sources.generated?.has(resolve(cls.getSourceFile().fileName))))
+    if (cls && !instances && !(structural(cls) && sources.generated?.has(resolve(cls.getSourceFile().fileName))))
       fail(type, `${ref.name} is a class, so an array of its objects needs the type Array<${ref.name}>`);
     for (const { name, sort } of shape) {
       if (methods.accessor(ref, name)) fail(type, `${name} is a getter`);
-      if (ref) methods.fieldTypeNode(ref, name);
+      const written = ref && methods.fieldTypeNode(ref, name);
+      if (ref && instances) {
+        needsValue(ref, name, type);
+        const plain = !written || written.kind === ts.SyntaxKind.NumberKeyword;
+        if (plain && (sort === 'number' || sort === 'float64')) methods.checkNumber(ref, name);
+        else methods.checkStores(ref, name);
+      }
       stableKeys.add(name);
       if (typeof sort === 'string') continue;
       const field = members(type, checker)?.list.find(({ node }) => 'name' in node && node.name?.getText() === name);
@@ -787,6 +797,7 @@ function lowerWith(
         sort,
         checker,
         file,
+        instances,
       );
     }
   }
@@ -794,15 +805,21 @@ function lowerWith(
   /** Whether a name in the copy is that of a class, and not of an interface or an object type. */
   const realClass = (type: ClassRef, file: ts.SourceFile) => typeof methods.kindOfName({ ...type, file }) === 'object';
 
-  /** The fields of the plain objects in an array with this type in the copy, or undefined if it has anything else. */
-  function plainElements(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy, file: ts.SourceFile) {
+  /**
+   * The fields of the plain objects in an array with this type in the copy, or undefined if it has anything else. With
+   * `instances`, they can also be objects of a class, if the type is written as `C[]`.
+   */
+  function plainElements(
+    type: ts.TypeNode | undefined,
+    ...[checker, policy, file, instances = false]: [ts.TypeChecker, Policy, ts.SourceFile, boolean?]
+  ) {
     const element = arrayType(type, checker)?.element;
     const named = namedType(element);
-    if (!element || (named && realClass(named, file))) return;
-    const shape = elementsShape(type, checker, policy, undefined, false);
+    if (!element || (named && realClass(named, file) && !(instances && ts.isArrayTypeNode(element.parent)))) return;
+    const shape = elementsShape(type, checker, { ...policy, instances }, undefined, false);
     if (shape && maybeOf(shape))
       fail(element, 'Elements that can be null or undefined are unsupported in a class method');
-    if (shape) plainFields(element, shape, checker, file);
+    if (shape) plainFields(element, shape, checker, file, instances);
     return shape;
   }
 
@@ -1325,10 +1342,12 @@ function lowerWith(
       if (unknown.includes(tagName.text)) fail(method, '@' + tagName.text + ' is unsupported here');
     // An array of plain objects that the method only reads is an array of each field, as in a function.
     const records: NonNullable<Fn['records']> = [];
+    // The copy of a TypeScript class has other declarations.
+    const instances = !sources.generated?.has(resolve(file.fileName));
     for (const [i, param] of method.parameters.entries()) {
       const given = annotated(method, param);
       if (!given || given.supported || given.declared || param.initializer || canBeOmitted(param)) continue;
-      const shape = plainElements(ts.getJSDocType(declaration.parameters[i]!), checker, policy, file);
+      const shape = plainElements(ts.getJSDocType(declaration.parameters[i]!), checker, policy, file, instances);
       if (shape) records.push({ name: param.name.getText(), sort: shape, array: true });
     }
     // So is `this.items` with such objects, if the method uses more of it than the length.
