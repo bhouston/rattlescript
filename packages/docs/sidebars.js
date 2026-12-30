@@ -19,6 +19,7 @@ module.exports = {
           items: [
             'case-studies/axios',
             'case-studies/axios-eventsource',
+            'case-studies/chromajs',
             'case-studies/clidoc',
             'case-studies/colorjs',
             'case-studies/contract-strength',
@@ -41,6 +42,7 @@ module.exports = {
             'case-studies/jest-gpu',
             'case-studies/koa',
             'case-studies/lodash',
+            'case-studies/luxon',
             'case-studies/matterjs',
             'case-studies/node-prewarm',
             'case-studies/node-semver',

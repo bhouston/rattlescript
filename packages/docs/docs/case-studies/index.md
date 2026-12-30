@@ -4,16 +4,17 @@ title: Case studies
 
 # Case studies
 
-We found **102 bugs in 30 of 39 projects** while adding contracts to them. Each study lists every bug with the functions it affects, and shows the contracts and their limits.
+We found **120 bugs in 32 of 41 projects** while adding contracts to them. Each study lists every bug with the functions it affects, and shows the contracts and their limits.
 
 One mistake repeated in many functions counts as one bug. Every bug counted here reproduces on the original code through the public API. Findings that we are not sure about are listed on the pages as suspected bugs and are not counted.
 
 ## Finding bugs in mature projects
 
-We found **68 bugs affecting 234 functions in 19 of 26 projects** that are tested and widely used, while adding contracts to our forks. Some need unusual inputs or extreme numbers.
+We found **86 bugs affecting 265 functions in 21 of 28 projects** that are tested and widely used, while adding contracts to our forks. Some need unusual inputs or extreme numbers.
 
 | Project                                   | Bugs | Functions affected | What we found                                                                                               |
 | ----------------------------------------- | ---: | -----------------: | ----------------------------------------------------------------------------------------------------------- |
+| [Luxon](luxon.md)                         |   16 |                 25 | `DateTime.utc` changed the options of its caller, and relative times lost a hundredth.                      |
 | [Matter.js](matterjs.md)                  |   11 |                 23 | Moving a composite left nested ones behind, and a time scale of 0 made positions `NaN`.                     |
 | [Three.js](threejs.md)                    |   10 |                 85 | Sharing an object broke 50 methods, a scene could lose a subtree and large angles never finished.           |
 | [Simple Statistics](simple-statistics.md) |    8 |                  9 | Repeated values broke class breaks and density estimates, and a permutation test missed ties.               |
@@ -25,6 +26,7 @@ We found **68 bugs affecting 234 functions in 19 of 26 projects** that are teste
 | [Day.js](dayjs.md)                        |    3 |                  3 | Negative durations lost their sign and nine locales marked noon as morning.                                 |
 | [qs](qs.md)                               |    3 |                  1 | A large parameter limit and very large array indexes lost parameters.                                       |
 | [Ramda](ramda.md)                         |    2 |                 19 | Large moduli changed remainders and 18 functions threw on an object without `hasOwnProperty`.               |
+| [chroma.js](chromajs.md)                  |    2 |                  6 | Mixing two ordinary colors in `hsv` or `hcg` could throw an error.                                          |
 | [tween.js](tweenjs.md)                    |    2 |                  4 | Bézier interpolation returned `NaN` with 172 control values.                                                |
 | [nodemon](nodemon.md)                     |    2 |                  2 | Quoted words swallowed CLI options and fractional milliseconds were read as seconds.                        |
 | [Underscore](underscore.md)               |    2 |                  2 | A range dropped its last value and a backward search returned an excluded index.                            |
