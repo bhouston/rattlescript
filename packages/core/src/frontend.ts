@@ -3983,14 +3983,17 @@ export function lower(
     for (const { fn, declaration, methods, uncallable } of signatures.values())
       if (methods && !uncallable && !fn.trusted && !unsupported.has(fn.name))
         changers.set(declaration, declaredName(fn.name));
-  for (const { node, key, changer, known } of changers.size ? argumentsOfBrowser([...all], checker, changers) : [])
+  for (const { node, key, changer, kind } of changers.size ? argumentsOfBrowser([...all], checker, changers) : [])
     attempt(() => {
       const within = ts.findAncestor(node, (at) => names.has(at as ts.Declaration));
       owner = within ? names.get(within as ts.Declaration)! : '';
-      fail(
-        node,
-        `${changer} changes ${key} of its parameter, and ${node.getText()} ${known ? `is an object of the browser, which can ignore or change the value. Set ${key} of the browser object here` : 'can be an object of the browser, because TypeScript does not know its type. Store it in a const with a type first'}`,
-      );
+      const set = `which can ignore or change the value. Set ${key} of the browser object here`;
+      const reason = {
+        browser: `${node.getText()} is an object of the browser, ${set}`,
+        inside: `this code can give it an object of the browser, ${set}`,
+        unknown: `${node.getText()} can be an object of the browser, because TypeScript does not know its type. Store it in a const with a type first`,
+      }[kind];
+      fail(node, `${changer} changes ${key} of its parameter, and ${reason}`);
     });
   const rest = contractsOnly ? leftOut() : { withoutContract: 0, uncheckedCalls: [] };
   // What no function with a contract needs: how many functions, and the places that name one with a precondition.
