@@ -3002,9 +3002,12 @@ class Execution {
         };
       }
       case 'conditional': {
-        const test = predicate(this.expr(e.test, env, path), e.loc);
-        const yes = this.arrayValue(e.yes, env, path.and(test));
-        const no = this.arrayValue(e.else, env, path.and(test.not()));
+        const value = this.expr(e.test, env, path);
+        const test = predicate(value, e.loc);
+        const [left, right] = [new Map(env), new Map(env)];
+        const yes = this.within(apart(value).yes, () => this.arrayValue(e.yes, left, path.and(test)));
+        const no = this.within(apart(value).no, () => this.arrayValue(e.else, right, path.and(test.not())));
+        this.join(env, test, left, right, apart(value), e.loc);
         return {
           length: this.ctx.If(test, yes.length, no.length),
           sort: yes.sort,

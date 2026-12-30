@@ -440,3 +440,19 @@ export function write(x: string): (string | null | undefined)[] {
   expect(await check(source, 'ts')).toMatchObject({ verified: ['write'], diagnostics: [] });
   expect((await messages(source.replace('y[0] = null', 'y[0] = x'), 'ts'))[0]).toContain('Postcondition failed');
 });
+
+test('only the array that a conditional chooses runs its calls', async () => {
+  const code = (array: string, n: string) => `type P = { n: number };
+/** @requires p.n >= 0 && p.n < 100
+ * @ensures p.n === old(p.n) + 1 && result === p.n */
+export function inc(p: P): number { p.n = p.n + 1; return p.n; }
+/** @requires p.n === 0
+ * @ensures p.n === ${n} */
+export function f(p: P, c: boolean): number { const r = [5, ...(${array})]; return r.length; }`;
+  const one = 'c ? [inc(p)] : []';
+  const both = 'c ? [inc(p)] : [inc(p)]';
+  expect((await check(code(one, '(c ? 1 : 0)'), 'ts')).verified).toEqual(['inc', 'f']);
+  expect((await check(code(both, '1'), 'ts')).verified).toEqual(['inc', 'f']);
+  expect(await messages(code(one, '1'), 'ts')).toEqual(['Postcondition failed']);
+  expect(await messages(code(both, '2'), 'ts')).toEqual(['Postcondition failed']);
+});
