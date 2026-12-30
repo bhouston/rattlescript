@@ -151,7 +151,7 @@ Markers such as `Vector.prototype.isVector = true` change no method and are acce
 
 `const Symbol = root.Symbol` and `import Map from './my-map.js'` give the name of a built-in object to something else. Choose another name, such as `NativeSymbol` or `OrderedMap`.
 
-Class methods, and functions with `--isolated`, use built-ins by name, so such a declaration in their file is an error. In the default mode, a function that does not use the name is still checked.
+Class methods, and functions with `--isolated`, use built-ins by name, so such a declaration in their file is an error. A function can have the name `escape` or `unescape`, because no contract describes those two built-ins. In the default mode, a function that does not use the name is still checked.
 
 ## `Proxy` and `Reflect`
 
