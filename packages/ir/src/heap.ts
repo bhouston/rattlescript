@@ -1,5 +1,5 @@
 import { Z3_decl_kind as Op, type Arith, type BitVec, type Bool, type Context, type Expr } from 'z3-solver';
-import { isHidden } from './ir.js';
+import { isHidden, isViewCells } from './ir.js';
 import type { HeapField, Sort } from './ir.js';
 import {
   difference,
@@ -35,6 +35,10 @@ interface Host {
   same(a: FieldValue, b: FieldValue): Bool;
   select: (test: Bool, yes: FieldValue, no: FieldValue) => FieldValue;
   assume(fact: Bool): void;
+  /** Whether a read can depend on the variable of a quantifier. */
+  bound(): boolean;
+  /** An unknown value of the declared type for every integer. */
+  elements(field: HeapField): (address: Arith) => Term;
   /** What the declared type of a field says about its entry value. */
   domain(field: HeapField, value: Term | UnknownTerm): Bool | undefined;
   /** Called once for each object that is there at entry or `since` these moments, when it is first read. */
@@ -305,9 +309,21 @@ export class Heap {
   arbitrary(field: HeapField, shown?: [string, AnyTerm][], before?: FieldMap): FieldMap {
     const { host } = this;
     const seen: { object: Place; value: FieldValue }[] = [];
+    // A quantifier needs the elements as a function of the address. Other reads get constants, which are simpler.
+    let elements: ((address: Arith) => Term) | undefined;
+    const address = (place: Place) => this.start(place).add(place.index!);
+    const link = ({ object, value }: (typeof seen)[number]) =>
+      host.assume(host.same(value, elements!(address(object))));
     const read = (object: Place): FieldValue => {
       const known = seen.find((other) => this.same(other.object, object));
       if (known) return known.value;
+      if (object.index && isViewCells(field.name) && host.bound()) {
+        if (!elements) {
+          elements = host.elements(field);
+          seen.forEach(link);
+        }
+        return elements(address(object));
+      }
       // Each arm tells when an object in its field can come to exist. A read of null is an error of its own.
       const arms = this.arms(object);
       if (arms) {
@@ -332,6 +348,7 @@ export class Heap {
         if (!this.apart(other.object, object, this.always))
           host.assume(this.equal(other.object, object).implies(host.same(other.value, value)));
       seen.push({ object, value });
+      if (elements) link({ object, value });
       if (value.sort === 'object') {
         if (!field.nullable) host.assume(this.isNull(value).not());
         if (!shown && this.foreign && !this.there.has(this.id(object)))
