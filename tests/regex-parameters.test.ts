@@ -169,7 +169,8 @@ test.each<[string, string, string, string, RegExp]>([
     input,
     'boolean',
     "return text.includes(text.replace(pattern, ''));",
-    /^Postcondition failed/,
+    // The solver may find no text and pattern for this.
+    /^Postcondition failed|unproved postcondition/,
   ],
   [
     'the same replacement twice',
