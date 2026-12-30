@@ -32,8 +32,15 @@ jobs:
           args: --safe-integer --approved-contracts none --require-certificates
           files: |
             packages/core/src/verified-arithmetic.js
-            packages/ir/src/verified-certificates.js
             packages/core/src/verified-ranges.js
+      # One check reads the files of one project.
+      - name: Check the certificate checker with the local action
+        uses: ./
+        with:
+          version: workspace
+          minimum-coverage: 100
+          args: --safe-integer --approved-contracts none --require-certificates
+          files: packages/ir/src/verified-certificates.js
       # The badge includes the entire inventory of the IR, core and CLI, beyond the selected helpers.
       - name: Verify all self-check contracts and measure declaration coverage
         id: inventory
