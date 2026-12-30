@@ -362,7 +362,7 @@ Without the comment in `spread`, the check is inconclusive: that each element is
 - **`@lemma` alone on a line of a function's comment** makes the function a lemma. Its `@requires` tags say when the fact holds, its `@ensures` tags state the fact and its body is the proof. A body that calls the lemma itself is a proof by induction and needs a `@decreases` measure.
 - **`@lemma name(a, b)` in a comment inside a function** uses the lemma there, wherever `@assert` can stand. The checker proves the lemma's preconditions for these arguments, and later code on that path can use its guarantees.
 
-Nothing calls the lemma when the program runs. A file can import a lemma from another checked `.ts` or `.js` file by name.
+The comment does not call the lemma when the program runs. A build with `--checked-exports` drops a module-local lemma from the JavaScript when only comments and its own proof name it. It keeps exported lemmas and conservatively keeps local ones if the module uses `eval`. A file can import a lemma from another checked `.ts` or `.js` file by name.
 
 **Limits.**
 
