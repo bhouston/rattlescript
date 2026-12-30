@@ -5177,6 +5177,11 @@ class Execution {
     }
     // The arrays of an array of records have one length.
     const lengths = new Map<string, Arith>();
+    /** The value of a local that the loop does not change, where the path gives one. */
+    const bounds = (name: string) => {
+      const term = changed.has(name) ? undefined : env.get(name);
+      return term?.sort === 'float64' ? fp.constant(term.z) : undefined;
+    };
     for (const name of changed) {
       const old = env.get(name);
       if (!old || old.sort === 'field') continue;
@@ -5223,7 +5228,12 @@ class Execution {
         old.whole.limit <= maxTime &&
         [...statements(body)].every(isTime);
       // Every state that the loop reaches satisfies its invariants.
-      if (old.sort === 'float64' && this.wholeMeasure && this.integers.allowed && isWhole(invariants, name, true)) {
+      if (
+        old.sort === 'float64' &&
+        this.wholeMeasure &&
+        this.integers.allowed &&
+        isWhole(invariants, name, true, bounds)
+      ) {
         this.integers.used = true;
         const integer = this.symbol('number', symbol) as IntegerTerm;
         path = path.and(safe(integer.z));
@@ -6558,18 +6568,24 @@ function forEachLoop(body: Stmt[], visit: (loop: Loop) => void) {
 
 /**
  * Whether some conditions say in so many words that a value is a safe integer, or -0. With `words`, a comparison with
- * its 32-bit form says so too, as in `(x | 0) === x`.
+ * its 32-bit form says so too, as in `(x | 0) === x`. `known` gives the value of another variable that is a constant.
  */
-function isWhole(requires: Expr[], name: string, words = false): boolean {
+function isWhole(
+  requires: Expr[],
+  name: string,
+  words = false,
+  known: (name: string) => number | undefined = () => undefined,
+): boolean {
   const split = (e: Expr): Expr[] =>
     e.kind === 'binary' && e.op === '&&' ? [...split(e.left), ...split(e.right)] : [e];
   const facts = requires.flatMap(split);
   const isName = (e: Expr) => e.kind === 'var' && e.name === name;
   const isTest = (e: Expr, method: string) => e.kind === 'math' && e.method === method && isName(e.args[0]!);
-  const isSafe = (e: Expr): boolean =>
-    e.kind === 'convert' || (e.kind === 'unary' && e.op === '-')
-      ? isSafe(e.operand)
-      : e.kind === 'literal' && typeof e.value === 'number' && Math.abs(e.value) <= Number.MAX_SAFE_INTEGER;
+  const isSafe = (e: Expr): boolean => {
+    if (e.kind === 'convert' || (e.kind === 'unary' && e.op === '-')) return isSafe(e.operand);
+    const value = e.kind === 'literal' ? e.value : e.kind === 'var' ? known(e.name) : undefined;
+    return typeof value === 'number' && Math.abs(value) <= Number.MAX_SAFE_INTEGER;
+  };
   const isSize = (e: Expr) => isTest(e, 'abs');
   /** Whether one of the comparisons has these sides, the smaller one first. */
   const ordered = (small: (e: Expr) => boolean, large: (e: Expr) => boolean) =>
