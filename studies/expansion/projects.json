@@ -2950,6 +2950,7 @@
     "upstream": "chartjs/Chart.js",
     "base": "4696ba4acb1f490a1de774b05490012261f9e809",
     "ref": "45e48de33bf8a8eeefd3aa7b16165367adb06f86",
+    "manager": "pnpm@12.21.0",
     "args": ["-p", "verifyscript.tsconfig.json"],
     "roots": ["src"],
     "total": 1507,
