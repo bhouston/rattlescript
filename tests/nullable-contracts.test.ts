@@ -70,12 +70,13 @@ export function chain(t: Tree): boolean ensures !result || t.parent !== null; { 
 export function flipped(t: Tree): int { if (null === t.parent) return 0; return t.parent.kind; }
 export function element(t: Tree): int { if (t.parent !== null && t.parent.length > 2) return t.parent[1]; return 0; }
 export function call(t: Tree): int ensures result <= t.kind; { if (t.parent === null || t.parent.kind > t.kind) return 0; return t.parent.take(t.parent.kind); }
+export function truthy(t: Tree): boolean ensures result === (t.parent !== null); { return t.parent ? true : false; }
 export function flag(t: Tree): boolean ensures result; { return t.on === null || t.on === true || t.on === false; }
 export function shadow(t: Tree): int ensures result === 1; { const s = t.text; if (s === null) return 1; { const s = 1; return s; } }
 `,
   );
   expect(Object.values(found).filter(Boolean)).toEqual([]);
-  expect(Object.keys(found)).toHaveLength(13);
+  expect(Object.keys(found)).toHaveLength(14);
 });
 
 test('a value that can be null is rejected without a test', async () => {
@@ -101,7 +102,7 @@ test('a value that can be null is rejected without a test', async () => {
     ['(t: Tree): float64 { return t.size!; }', 't.size can be null'],
     ['(t: Tree): int { const s = t.text!; return s.length; }', 't.text can be null'],
     ['(t: Tree): boolean { return t.parent === t.root; }', whole + '. Compare this one with null'],
-    ['(t: Tree): int { return t.parent ? 1 : 0; }', whole + '. Compare this one with null'],
+    ['(t: Tree): boolean ensures result; { return t.parent ? true : false; }', post],
     ['(t: Tree): boolean { const p = t.root; return p === t.root; }', whole],
   ];
   const found = await outcomes('bad.vts', cases.map(([code], i) => `function f${i}${code}`).join('\n'));

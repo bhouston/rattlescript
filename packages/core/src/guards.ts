@@ -122,6 +122,11 @@ function predicate(e: Expr): string | undefined {
       const value = predicate(e.operand);
       return value && `(${value}).length`;
     }
+    case 'elementOf': {
+      const value = predicate(e.operand);
+      const index = predicate(e.index);
+      return value && index && `(${value})[${index}]`;
+    }
     case 'date': {
       if (e.of !== 'time' && e.of !== 'new') return;
       const value = predicate(e.operand);

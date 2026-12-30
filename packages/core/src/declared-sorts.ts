@@ -19,15 +19,15 @@ import { resolveSymbol, type CheckedFunction } from './module-scope.js';
 import { memberKey, returnsOnly } from './module-writes.js';
 import { packFile, platformFile } from './library.js';
 import { parameterType, resultType } from './signature-types.js';
-import { refinement } from './syntax.js';
+import { refinement, commentReturnType, commentType } from './syntax.js';
 import { dateHint, fail, location } from './unsupported.js';
 import { isVoidZero } from './scopes.js';
 
 const written = (node: ts.Node) =>
   (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)
-    ? (node.type ?? ts.getJSDocReturnType(node))
+    ? (node.type ?? commentReturnType(node))
     : ts.isParameter(node) || ts.isVariableDeclaration(node)
-      ? (node.type ?? ts.getJSDocType(node))
+      ? (node.type ?? commentType(node))
       : undefined) ?? node;
 
 /** Which of null and undefined a type admits. A type that says nothing admits both. */
@@ -575,7 +575,7 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
   const visit = (child: ts.Node) => {
     if (ts.isFunctionLike(child)) {
       // TypeScript infers a predicate only from a body that proves it.
-      const result = child.type ?? ts.getJSDocReturnType(child) ?? ts.getJSDocType(child);
+      const result = child.type ?? commentReturnType(child) ?? commentType(child);
       const signature = result && checker.getSignatureFromDeclaration(child);
       const predicate = signature && checker.getTypePredicateOfSignature(signature);
       const parameter = signature?.parameters[predicate?.parameterIndex ?? -1];
@@ -618,6 +618,59 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
     ts.forEachChild(child, visit);
   };
   visit(node);
+}
+
+/**
+ * Whether `x as T` is a result of a function `f<T extends string>(...): T`. It claims only that the result is a string,
+ * and `refuseCastResult` keeps callers from a claim about T.
+ */
+export function castResult(node: ts.AsExpression, checker: ts.TypeChecker): boolean {
+  const type = checker.getTypeAtLocation(node);
+  if (!(type.flags & ts.TypeFlags.TypeParameter)) return false;
+  let at: ts.Node = node;
+  while (
+    ts.isParenthesizedExpression(at.parent) ||
+    (ts.isConditionalExpression(at.parent) && at.parent.condition !== at)
+  )
+    at = at.parent;
+  let code = at.parent;
+  if (ts.isReturnStatement(code)) while (!ts.isFunctionLike(code)) code = code.parent;
+  else if (!ts.isArrowFunction(code) || code.body !== at) return false;
+  // A call of a method or of a local function does not get to `refuseCastResult`.
+  const declared = ts.isArrowFunction(code) && ts.isVariableDeclaration(code.parent) ? code.parent.parent.parent : code;
+  if (!(ts.isFunctionDeclaration(code) || ts.isArrowFunction(code)) || !ts.isSourceFile(declared.parent)) return false;
+  const own = code.typeParameters?.find((p) => checker.getTypeAtLocation(p) === type)?.constraint;
+  const signature = checker.getSignatureFromDeclaration(code);
+  // Not the constraint 'a' | 'b', and no name of a type, which could be a numeric one.
+  return (
+    own?.kind === ts.SyntaxKind.StringKeyword && !!signature && checker.getReturnTypeOfSignature(signature) === type
+  );
+}
+
+const casting = new WeakMap<ts.Node, boolean>();
+/**
+ * Refuse a use of a function with a `castResult` that gives its result another type than string. For
+ * `f<T extends string>(x: string): T`, TypeScript takes `f<'a'>(x)` for 'a', but no proof says so.
+ */
+export function refuseCastResult(name: ts.Node, code: ts.Node, checker: ts.TypeChecker) {
+  let casts = casting.get(code);
+  if (casts === undefined) {
+    const visit = (node: ts.Node): boolean =>
+      (ts.isAsExpression(node) && castResult(node, checker)) || !!ts.forEachChild(node, visit);
+    casting.set(code, (casts = ts.isFunctionLike(code) && !!code.typeParameters && visit(code)));
+  }
+  if (!casts) return;
+  const { parent } = name;
+  if (
+    ts.isCallExpression(parent) &&
+    parent.expression === name &&
+    checker.getTypeAtLocation(parent).flags & ts.TypeFlags.String
+  )
+    return;
+  fail(
+    name,
+    `${name.getText()} casts its result to a type parameter, which proves nothing about that type. Call it directly with string as the type argument, as in ${name.getText()}<string>(...)`,
+  );
 }
 
 type Numeric = 'number' | 'float64' | 'float32';
@@ -778,7 +831,7 @@ export function numericDefaults(
     return (
       inner ||
       ((ts.isTypeReferenceNode(n) || ts.isImportTypeNode(n)) && !!annotationSort(n, checker)) ||
-      (ts.isVariableDeclaration(n) && !!annotationSort(scalarAnnotation(ts.getJSDocType(n)), checker)) ||
+      (ts.isVariableDeclaration(n) && !!annotationSort(scalarAnnotation(commentType(n)), checker)) ||
       !!ts.forEachChild(n, annotated)
     );
   }
@@ -880,7 +933,7 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
     } else if (ts.isCallExpression(value)) {
       const fn = checker.getResolvedSignature(value)?.declaration;
       if (!fn || builtIn(fn) || !ts.isFunctionLike(fn)) return;
-      const result = fn.type ?? ts.getJSDocReturnType(fn);
+      const result = fn.type ?? commentReturnType(fn);
       if (result) checkNested(result);
       else if ('body' in fn && fn.body) {
         if (!ts.isBlock(fn.body)) return checkValue(fn.body);
@@ -912,7 +965,7 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
     }
     if (ts.isJSDocPropertyLikeTag(node)) return node.typeExpression && checkNested(node.typeExpression);
     const { type, initializer } = node as ts.VariableDeclaration;
-    for (const given of [type, ts.getJSDocType(node), ts.getJSDocReturnType(node)]) if (given) checkNested(given);
+    for (const given of [type, commentType(node), commentReturnType(node)]) if (given) checkNested(given);
     if (ts.isFunctionLike(node)) node.parameters.forEach(checkDeclaration);
     // Without a type, the declaration has that of its value, such as `5 as uint8`.
     else if (!type && initializer) {
@@ -942,7 +995,7 @@ export function hidesNumeric(type: ts.TypeNode, checker: ts.TypeChecker): boolea
     seen.add(node);
     if (numeric(node)) return true;
     if (ts.isIdentifier(node) && declarationsOf(node).some(anywhere)) return true;
-    const comment = ts.getJSDocType(node);
+    const comment = commentType(node);
     return (!!comment && anywhere(comment)) || !!ts.forEachChild(node, anywhere);
   };
   const visited = new Set<ts.Node>();

@@ -565,7 +565,7 @@ test.each([
   ['return xs.includes(p) ? 1 : 2;', 'Expected an object of an array here'],
   ['return xs.includes(xs[0], 1) ? 1 : 2;', 'A start position is unsupported'],
   ['return xs.indexOf(xs[0], 1);', 'A start position is unsupported'],
-  ['return xs.lastIndexOf(xs[0]);', 'Array method lastIndexOf is unsupported on an array of objects'],
+  ['return xs.lastIndexOf(xs[0], 1);', 'A start position is unsupported'],
   ['let a = xs[0]; a ??= xs[1]; return a.id;', 'Unsupported statement'],
   ['let zs = xs.slice(1); zs = xs.slice(); return zs.length;', 'Array locals must be const'],
   ['let { id } = xs[0]; return id;', 'Names for the fields of an object must be const'],

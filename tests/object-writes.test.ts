@@ -49,6 +49,26 @@ const features: {
   breaks: (m: Module) => { wrong: boolean[]; right: boolean[] };
 }[] = [
   {
+    name: 'an instance of a class with only public fields',
+    source: `export class Item { cost: number = 1; seen: boolean = false; parent: Item | null = null; }
+/** @ensures item.cost === 0 && !item.seen */
+export function clean(item: Item): void { item.cost = 0; item.seen = false; }
+/** @ensures result === 0 */
+export function cleaned(item: Item): number { clean(item); return item.cost; }
+/** @ensures b.cost === old(b.cost) */
+export function wrong(a: Item, b: Item): void { a.cost = 7; }`,
+    verified: ['clean', 'cleaned'],
+    failures: ['Postcondition failed'],
+    breaks: ({ Item, clean, wrong }) => {
+      const create = () => Reflect.construct(Item!, []) as { cost: number; seen: boolean };
+      const [a, b] = [create(), create()];
+      wrong!(a, a);
+      b.seen = true;
+      clean!(b);
+      return { wrong: [a.cost === 1], right: [b.cost === 0 && !b.seen] };
+    },
+  },
+  {
     name: 'the value after a write',
     source: `${account}/** @ensures a.value === 3n */
 export function set(a: Account): void { a.value = 3n; }
@@ -601,8 +621,23 @@ const rejected: [name: string, body: string, message: string][] = [
   ],
   ['an object that can be null', 'export function f(a: Account | null): void { if (a) a.value = 1n; }', 'changed here'],
   [
-    'an instance of a class',
-    'class Box { size = 1; }\nexport function f(b: Box): void { b.size = 2; }',
+    'an instance of a class with a method',
+    'class Box { size = 1; get(): number { return 1; } }\nexport function f(b: Box): void { b.size = 2; }',
+    'Box is a class, and only its methods can change an instance',
+  ],
+  [
+    'an instance of a class with a private field',
+    'class Box { size = 1; private n = 1; }\nexport function f(b: Box): void { b.size = 2; }',
+    'Box is a class, and only its methods can change an instance',
+  ],
+  [
+    'an instance of a class with an invariant',
+    '/** @invariant this.size >= 0 */\nclass Box { size: number = 1; }\nexport function f(b: Box): void { b.size = -2; }',
+    'Box is a class, and only its methods can change an instance',
+  ],
+  [
+    'an instance of a class with a subclass',
+    'class Box { size = 1; }\nclass Lid extends Box { top = 1; }\nexport function f(b: Box): void { b.size = 2; }',
     'Box is a class, and only its methods can change an instance',
   ],
 

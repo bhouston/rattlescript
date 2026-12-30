@@ -106,17 +106,17 @@ export function lowerBound(values, target) {
     name: 'Regular expression (unsupported)',
     language: 'js',
     expect: {
-      message: 'Unsupported regular expression /^[/]+|[/]+$/: alternatives',
+      message: 'Unsupported regular expression /\\bcat\\b/: word boundaries',
     },
     source: `/**
- * Remove slashes at both ends. A pattern with alternatives is outside the
- * supported subset, so the checker says so instead of guessing.
- * @param {string} path
- * @returns {string}
- * @ensures result.length <= path.length
+ * Whether a text has the word cat. A pattern with word boundaries is outside
+ * the supported subset, so the checker says so instead of guessing.
+ * @param {string} text
+ * @returns {boolean}
+ * @ensures !result || text.length >= 3
  */
-export function trimSlashes(path) {
-  return path.replace(/^[/]+|[/]+$/g, '');
+export function hasCat(text) {
+  return /\\bcat\\b/.test(text);
 }
 `,
   },

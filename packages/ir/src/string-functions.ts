@@ -3,7 +3,7 @@ import type { Arith, Bool, Context, Re, Seq } from 'z3-solver';
 import {
   anything,
   anyUnit,
-  coversSet,
+  matchFacts,
   parseMatch,
   parseRegex,
   regexTerm,
@@ -136,9 +136,15 @@ export function normalized(ctx: Context, source: Seq, form: string, assume: Assu
   return result;
 }
 
+/** The ASCII characters that are not letters. */
+const uncasedUnits = JS.createCharSet([{ min: 0, max: 0x7f }], {})
+  .without({ min: 65, max: 90 })
+  .without({ min: 97, max: 122 });
+
 /**
  * What a test of a cased string with a regular expression says about an ASCII source: that it matches
- * the expression in which each letter stands for both cases.
+ * the expression in which each letter stands for both cases. For an expression without letters and without characters
+ * outside ASCII, it says so about every source: no other text has a case form with such a character.
  */
 export function casedTest(test: Bool, { source, to }: Cased, pattern: string): Bool {
   const either = (regex: Regex): Regex => {
@@ -153,8 +159,16 @@ export function casedTest(test: Bool, { source, to }: Cased, pattern: string): B
       .union(JS.createCharSet(letters, {}));
     return { kind: 'units', units };
   };
+  const uncased = (regex: Regex): boolean =>
+    regex.kind === 'repeat'
+      ? uncased(regex.body)
+      : regex.kind === 'units'
+        ? regex.units.isSubsetOf(uncasedUnits)
+        : regex.items.every(uncased);
   const { ctx } = source;
-  return ascii(source).implies(test.eq(ctx.InRe(source, regexTerm(ctx, either(parseRegex(pattern))))));
+  const regex = parseRegex(pattern);
+  const same = test.eq(ctx.InRe(source, regexTerm(ctx, either(regex))));
+  return uncased(regex) ? same : ascii(source).implies(same);
 }
 
 /** A pattern for exactly the code units of a string. */
@@ -200,21 +214,23 @@ export function replacedLengths(z: Seq, seen = new Set<number>()): Bool[] {
   return facts;
 }
 
-/** What is known of `s` after each match of a regular expression, of which there is at least one, became `text`. */
-export function replacedMatches(s: Seq, result: Seq, text: string, literal: string): Bool[] {
+/**
+ * What is known of `s` after each match of a regular expression, of which there is at least one, or only the first one
+ * became `text`.
+ */
+export function replacedMatches(s: Seq, result: Seq, text: string, literal: string, global = true): Bool[] {
   const { ctx } = s;
-  const match = parseMatch(literal);
-  const [min, max] = [match.runs.reduce((n, run) => n + run.min, 0), match.runs.reduce((n, run) => n + run.max, 0)];
+  const { min, max, units } = matchFacts(literal);
   const facts: Bool[] = [];
   // Each match changes the length in the same direction, or not at all.
-  if (text.length <= min) facts.push(result.length().le(s.length().add(text.length - min)));
-  if (text.length >= max) facts.push(result.length().ge(s.length().add(text.length - max)));
-  if (coversSet(match)) {
+  if (!global || text.length <= min) facts.push(result.length().le(s.length().add(text.length - min)));
+  if (global ? text.length >= max : max < Infinity) facts.push(result.length().ge(s.length().add(text.length - max)));
+  if (global && !units.isEmpty) {
     // Each unit of the set was in a match, so the others and those of the text are left.
     const codes = Array.from({ length: text.length }, (_, i) => text.charCodeAt(i));
-    const units = match.pivot[0]!.negate().union(JS.createCharSet(codes, {}));
+    const left = units.negate().union(JS.createCharSet(codes, {}));
     facts.push(
-      ctx.InRe(result, regexTerm(ctx, { kind: 'repeat', body: { kind: 'units', units }, min: 0, max: Infinity })),
+      ctx.InRe(result, regexTerm(ctx, { kind: 'repeat', body: { kind: 'units', units: left }, min: 0, max: Infinity })),
     );
   }
   return facts;

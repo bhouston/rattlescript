@@ -87,3 +87,31 @@ export function subject(n: number): number {
   expect(verified).toEqual([]);
   expect(messages).toEqual([expect.stringMatching(/^Postcondition failed/)]);
 });
+
+// The invariant names the limit, which is a constant local. The local has to stay the same for all iterations.
+const limited = ({ declare = 'const limit = 30;', step = '', measure = '30n - BigInt(k)' }) => `/** @ensures true */
+export function firstSmall(x: number): number {
+  ${declare}
+  /**
+   * @invariant Number.isInteger(k) && 0 <= k && k <= limit
+   * @decreases ${measure}
+   */
+  for (let k = 0; k < limit; k++) {
+    if (x / Math.pow(2, k) < 1) return k;${step}
+  }
+  return limit;
+}`;
+
+test('a constant local bounds a local that counts whole numbers', async () => {
+  expect(await check(limited({}))).toEqual({ verified: ['firstSmall'], messages: [] });
+});
+
+test.each([
+  ['the loop changes', { declare: 'let limit = 30;', step: '\n    limit = limit + 1;' }],
+  ['is no safe integer', { declare: 'const limit = Infinity;', measure: '9007199254740991n - BigInt(k)' }],
+  ['is above the measure', { declare: 'const limit = 40;' }],
+])('refuses a limit that %s', async (_, change) => {
+  const { verified, messages } = await check(limited(change));
+  expect(verified).toEqual([]);
+  expect(messages.length).toBeGreaterThan(0);
+});

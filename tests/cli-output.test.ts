@@ -120,11 +120,17 @@ test('names the files whose contracts were not checked and succeeds', () => {
 
 const status = (...args: string[]) => spawnSync(process.execPath, [...cli, 'check', ...args]).status;
 
-test('exit codes separate verified, failed and misused checks', () => {
-  for (const mode of [[], ['--format', 'github'], ['--json'], ['--review'], ['--assumptions'], ['--evidence']]) {
-    expect(status('examples/refund.js', ...mode), mode.join()).toBe(0);
-    expect(status('examples/failing/broken.vts', ...mode), mode.join()).toBe(1);
-  }
+test.each(['', '--format=github', '--json', '--review', '--assumptions', '--evidence'])(
+  'exit codes separate verified and failed checks with the flag "%s"',
+  (flag) => {
+    const mode = flag ? [flag] : [];
+    expect(status('examples/refund.js', ...mode)).toBe(0);
+    expect(status('examples/failing/broken.vts', ...mode)).toBe(1);
+  },
+  90000,
+);
+
+test('exit codes separate misused checks', () => {
   for (const flags of ['--json', '--evidence', '--assumptions', '--review', '--gen-tests=x.mjs', '--format=github'])
     expect(status('examples/refund.js', '--watch', flags), flags).toBe(2);
   expect(status('examples/refund.js', '--format', 'github', '--json')).toBe(2);

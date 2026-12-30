@@ -208,7 +208,9 @@ export function optionalPath(
     if (
       !records ||
       !records.array ||
-      ['every', 'some', 'findIndex', 'findLastIndex', 'map', 'reduce', 'includes', 'indexOf'].includes(name.text)
+      ['every', 'some', 'findIndex', 'findLastIndex', 'map', 'reduce', 'includes', 'indexOf', 'lastIndexOf'].includes(
+        name.text,
+      )
     )
       return;
     if (!['find', 'findLast', 'at'].includes(name.text) || lowering.chains(node))
@@ -1970,7 +1972,7 @@ export function convertedArray(
   const element = lowering.freshCallbackBinding();
   const value: Typed = { sort: elementSort(given), expr: { kind: 'var', name: element, loc } };
   const body = convert(value, elementSort(wanted), node);
-  return { kind: 'iterate', method: 'map', name, element, body, sort: wanted, loc };
+  return { kind: 'iterate', method: 'map', name, element, body, same: true, sort: wanted, loc };
 }
 
 /**
