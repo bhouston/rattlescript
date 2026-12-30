@@ -132,16 +132,16 @@ Each summary has the `file`, `line` and `column` of the function or method in yo
 
 Every solver attempt has two limits. Reaching either one can make a check inconclusive, never verified, and the diagnostic says which one it was.
 
-| Option               | Default   | Unit                           | Depends on the machine |
-| -------------------- | --------- | ------------------------------ | ---------------------- |
-| `queryResourceLimit` | 1,000,000 | Z3 resource units              | No                     |
-| `queryTimeoutMs`     | 60,000    | Milliseconds of processor time | Only on its speed      |
+| Option               | Default                                   | Unit                           | Depends on the machine |
+| -------------------- | ----------------------------------------- | ------------------------------ | ---------------------- |
+| `queryResourceLimit` | 8,000,000, or 12,000,000 in isolated mode | Z3 resource units              | No                     |
+| `queryTimeoutMs`     | 60,000                                    | Milliseconds of processor time | Only on its speed      |
 
-Most queries take less than 10,000 units. Products, quotients and square roots of `float64` numbers can take millions. Use `queryResourceLimit`, or `--query-resource-limit` on `check` and `build`, to give a hard query more work, or to fail faster. Z3 counts a resource unit for each internal step, so the same function with the same options stops at the same point on every machine. `onQuery` and `vsc check --trace-solver` report `resources`, `resourceLimit` and `timeoutMs` for each attempt.
+Use `queryResourceLimit`, or `--query-resource-limit` on `check` and `build`, to give a hard query more work, or to fail faster. Z3 counts a resource unit for each internal step, so the same function with the same options stops at the same point on every machine. `onQuery` and `vsc check --trace-solver` report `resources`, `resourceLimit` and `timeoutMs` for each attempt.
 
 **Details**
 
-- `queryResourceLimit` applies to the main attempt at each query and to the retries that can prove it. Sampling, the other retries and the [search for a simple counterexample](diagnostics.md#read-a-model) have lower fixed limits. The search for a contradiction, such as a function that always throws, takes up to 8,000,000 units, because a function passes when that search finds nothing. A `queryResourceLimit` below the default applies to it too. The count for a query can change with another Z3 version.
+- `queryResourceLimit` applies to the main attempt at each query. Sampling, retries and the [search for a simple counterexample](diagnostics.md#read-a-model) have fixed limits. The count for a query can change with another Z3 version.
 - `queryTimeoutMs` applies to every attempt. It counts the processor time of the whole process, so other programs do not use it up. In a browser it is time on the clock.
 - Some steps of Z3 look at neither limit. The checker stops the solver if an attempt runs past the time limit by half of it, but at least five seconds, or after ten times the limit on the clock. That function is inconclusive, with `The solver did not stop at its time limit`.
 - The solver runs out of memory at 1 GB. That function is inconclusive, and counterexamples found before that point are reported without the search for simpler values.

@@ -461,8 +461,6 @@ export class Answering {
       const { queryResourceLimit: budget = resourceLimits.query, queryTimeoutMs: timeoutMs = defaultTimeoutMs } =
         this.options;
       limitSolver(solver, budget, timeoutMs);
-      // No answer to a search for a contradiction accepts the function, so a lower limit for proofs must not reach it.
-      const thorough = budget < resourceLimits.query ? budget : Math.max(budget, resourceLimits.contradiction);
       let goal = 0;
       const record = async (q: Query) => {
         if (q.coverage) {
@@ -472,7 +470,7 @@ export class Answering {
           // independently rule out its guard. Unknown leaves the proved implication intact.
           const reach = new this.ctx.Solver();
           try {
-            limitSolver(reach, thorough, timeoutMs);
+            limitSolver(reach, budget, timeoutMs);
             reach.add(path);
             if ((await reach.check()) === 'unsat') goal.status = 'unreachable';
           } finally {
@@ -588,7 +586,7 @@ export class Answering {
           const relaxed = this.ctx.substitute(all, ...problem.relaxed, ...forms(tests));
           const unit = new this.ctx.Solver();
           try {
-            const steps = problem.relaxFacts.length ? Math.min(budget, resourceLimits.quotient) : resourceLimits.unit;
+            const steps = problem.relaxFacts.length ? resourceLimits.quotient : resourceLimits.unit;
             limitSolver(unit, steps, timeoutMs);
             unit.add(relaxed as Bool);
             const outcome = await attempt('boolean', steps, () => unit.check(), unit);
@@ -860,9 +858,8 @@ export class Answering {
         const filled = guessed && (eager || q.candidate![1].filled?.has(q.candidate![0]));
         // If a length is not known to be short enough, another proof uses the limit, and no counterexample is needed.
         const brief = q.brief || q.kind === 'too-long';
-        const most = (q.library ?? q.optional) ? thorough : budget;
-        const allowed = Math.min(most, filled ? resourceLimits.filled : brief ? resourceLimits.fresh : most);
-        if (allowed !== budget) limitSolver(solver, allowed, timeoutMs);
+        const allowed = Math.min(budget, filled ? resourceLimits.filled : brief ? resourceLimits.fresh : budget);
+        if (allowed < budget) limitSolver(solver, allowed, timeoutMs);
         const texts = args.flatMap((arg) => stringIn(arg)?.z.length().eq(1) ?? []);
         const few = fn.params.flatMap(({ name }, i) =>
           problem.arrays.has(name) ? [(args[i] as IntegerTerm).z.le(3)] : [],
@@ -892,16 +889,15 @@ export class Answering {
                   : await attempt('solver', allowed, () => solver.check());
           }
         }
-        if (allowed !== most) limitSolver(solver, most, timeoutMs);
+        if (allowed < budget) limitSolver(solver, budget, timeoutMs);
         // A timeout shows no contradiction, and an unreachable call satisfies no contract.
         let skipped = !!(q.library ?? q.optional) && status === 'unknown';
         if (q.library && status === 'unsat') {
           solver.pop();
           solver.push();
           solver.add(q.library);
-          skipped = (await attempt('solver', most, () => solver.check())) === 'unsat';
+          skipped = (await attempt('solver', budget, () => solver.check())) === 'unsat';
         }
-        if (most !== budget) limitSolver(solver, budget, timeoutMs);
         if (skipped) status = 'sat';
         else if (status === 'sat' && q.expectSat) {
           witness?.release();

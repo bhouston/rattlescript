@@ -65,7 +65,8 @@ export function sourceOptions(parser: Argv, describe: string) {
     'query-resource-limit': {
       type: 'number',
       requiresArg: true,
-      describe: 'Limit the solver steps of each query (1000000 by default). Raise it for a proof that needs more',
+      describe:
+        'Limit the solver steps of the main attempt at each query (8000000 by default, 12000000 with --isolated)',
     },
     'fail-fast': {
       type: 'boolean',

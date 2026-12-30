@@ -114,7 +114,7 @@ test('explicit solver limits apply to main queries and invalidate session reuse'
     const result = await session.verify(paths, { ...options, onQuery: (e) => events.push(e) });
     expect(result.diagnostics).toEqual([]);
     expect(result.reused).toBe(0);
-    const { queryTimeoutMs: timeoutMs = 60000, queryResourceLimit: resourceLimit = 1000000 } = options as Options;
+    const { queryTimeoutMs: timeoutMs = 60000, queryResourceLimit: resourceLimit = 8000000 } = options as Options;
     expect(events).toContainEqual(expect.objectContaining({ strategy: 'solver', timeoutMs, resourceLimit }));
   }
   for (const name of ['queryTimeoutMs', 'queryResourceLimit'])

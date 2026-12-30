@@ -46,9 +46,9 @@ export type { Assumptions } from './assumptions.js';
 /** Settings shared by verification and compilation. All options are optional. */
 export interface Options {
   /**
-   * Limit per main solver query in Z3 resource units. Defaults to 1000000. Raise it for proofs that need
-   * more, such as binary64 products and square roots. It counts solver steps, not time, so the same function always
-   * stops at the same point, whatever else is checked. Other Z3 versions can change the count.
+   * Limit per main solver query in Z3 resource units. Defaults to 8000000, or 12000000 in isolated mode. It counts
+   * solver steps, not time, so the same function always stops at the same point, whatever else is checked. Other Z3
+   * versions can change the count.
    */
   queryResourceLimit?: number;
   /**
