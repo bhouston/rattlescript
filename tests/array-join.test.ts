@@ -123,3 +123,46 @@ test.each([
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
 });
+
+test('the text of an array in a template or String', async () => {
+  const xs = 'xs: readonly number[]';
+  await check([
+    ['shape', xs, 'return `shape (${xs})`;', 'result.length > 0', [[2, 3]]],
+    ['start', xs, "return 'at ' + String(xs);", "result.startsWith('at ')", [[NaN]]],
+    ['none', 'xs: readonly boolean[]', "return xs.length > 0 ? '' : `${xs}`;", "result === ''", [[]]],
+    [
+      'two',
+      'xs: readonly string[]',
+      "return xs.length === 2 ? `${xs}` : '';",
+      "xs.length !== 2 || result === xs[0] + ',' + xs[1]",
+      [['a', 'b']],
+    ],
+    ['same', xs, 'return `a ${xs}`;', 'result === `a ${xs}`', [[1.5, -0]]],
+    ['big', 'xs: bigint[]', 'return `${xs}!`;', "result !== ''", [[1n]]],
+    ['wrongEmpty', xs, 'return `${xs}`;', 'result.length > 0', [[]]],
+    ['wrongText', xs, 'return `${xs}`;', "result === ''", [[1]]],
+    [
+      'wrongTwo',
+      'xs: readonly string[]',
+      'return `${xs}`;',
+      'xs.length !== 2 || result === xs[0]! + xs[1]!',
+      [['a', 'b']],
+    ],
+  ]);
+  const changed = `/** @requires xs.length > 0
+ * @ensures result */
+export function f(xs: number[]): boolean { const text = \`\${xs}\`; xs[0] = 7; return text === \`\${xs}\`; }
+/** @requires xs.length === ys.length
+ * @ensures result */
+export function g(xs: readonly number[], ys: readonly number[]): boolean { return \`\${xs}\` === \`\${ys}\`; }`;
+  expect((await verify([write(changed)])).verified).toEqual([]);
+});
+
+test.each(['readonly { a: number }[]', 'readonly (number | null)[]', 'any[]', 'number[][]'])(
+  'the text of %s is unsupported',
+  async (type) => {
+    const report = await verify([write(`export function f(xs: ${type}): string { return \`\${xs}\`; }`)]);
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics[0]!.message).toMatch(/^The text of an array needs/);
+  },
+);

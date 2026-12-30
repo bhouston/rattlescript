@@ -3109,7 +3109,7 @@ class Execution {
 
   /** The text of a `join`, and what follows its first separator. The same elements and separator give the same text. */
   private unknownJoin({ length, read }: ArrayValue, separator: Seq) {
-    const terms = [length, (read(this.ctx.Int.const('#joined')) as StringTerm).z, separator];
+    const terms = [length, (read(this.ctx.Int.const('#joined')) as Term).z, separator];
     const key = terms.map((term) => term.id()).join(' ');
     let known = this.joins.get(key);
     if (!known) {
@@ -4821,6 +4821,14 @@ class Execution {
       case 'joined': {
         const array = this.arrayValue(e.array, env, path);
         const { z: separator } = evaluate(e.separator) as StringTerm;
+        if (elementSort(array.sort) !== 'string') {
+          if (this.quantifierDepth)
+            throw new Unsupported(loc, 'The text of an array is unsupported in a quantifier or an array callback');
+          // Only the text of no elements is known.
+          this.fresh++;
+          const some = this.unknownJoin(array, separator).all;
+          return this.concat(this.ctx.If(array.length.gt(0), some, this.ctx.String.val('')) as Seq, path);
+        }
         const lemma = (assume: Bool) => {
           if (!this.quantifierDepth) this.queries.push({ assume });
         };
