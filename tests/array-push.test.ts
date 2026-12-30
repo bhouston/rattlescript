@@ -320,7 +320,7 @@ export function f(${params}): ${sort}[] { return ${body}; }`;
 const positive = 'xs.flatMap((x, i) => (x > 0 ? [i] : []))';
 const one = 'xs.length === 2 && xs[0] > 0 && !(xs[1] > 0)';
 
-test.each([
+test.each<[body: string, ensures: string, requires?: string]>([
   [positive, 'result.every((i) => 0 <= i && i < xs.length && xs[i] > 0) && result.length <= xs.length'],
   [positive, 'result.length === 1 && result[0] === 0', one],
   [positive, 'result.length === 0', 'xs.length === 0'],
