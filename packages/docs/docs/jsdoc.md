@@ -373,6 +373,21 @@ The comment does not call the lemma when the program runs. A build with `--check
 - `@lemma` is unsupported with `@trusted` and on a function declared by a package's declaration file. A `.ts` or `.js` file cannot import a lemma from a `.vts` module. With `--isolated`, a function uses only the lemmas of its own file.
 - VerifyScript counts a lemma comment as a use when checking with `noUnusedLocals`. A separate TypeScript or linter run can still flag a lemma that only comments use. Exporting the lemma avoids that.
 
+### Use native proofs without a runtime import
+
+For whole-module checking, put one named `@import` comment on the first line of a TypeScript or JavaScript module. The target must be a relative `.vts` file. For example, if `facts.vts` exports a lemma `right` proving `x === x` for a bigint, this module checks its use under a local name.
+
+```ts
+/** @import { right as prove } from './facts.vts' */
+/** @ensures result === x */
+export function identity(x: bigint) {
+  /** @lemma prove(x) */
+  return x;
+}
+```
+
+Only contracts and proof comments may use the imported names. A named specification works in a contract too. A runtime export guard must still be expressible without the proof module. An ordinary JavaScript import of a `.vts` file would run at startup and is unsupported.
+
 ## Use helpers in TypeScript or JavaScript
 
 You can also write contracts as calls to imported helpers. Both forms use the same checker and can be combined. The calls stay in your program, so install the package with `npm install @verifyscript/core`. Save this as `increment.ts`.

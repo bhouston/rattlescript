@@ -23,7 +23,7 @@ import { annotateDeclarations } from './library-imports.js';
 import { declarationFile, implementationFile, javascriptFile, sourceOfMethod, urlScripts } from './extensions.js';
 import { moduleSpecifier } from './module-scope.js';
 import type { Parsed } from './syntax.js';
-import { nativeSources } from './proof-imports.js';
+import { checkedImport, nativeSources } from './proof-imports.js';
 import { globalTypes, withNumericTypes } from './jsdoc-numeric.js';
 import { annotate, contractSpelling, tagWarnings, withoutExamples, type Rejection } from './jsdoc.js';
 import { MethodSources } from './method-source.js';
@@ -223,6 +223,7 @@ function rewriteProgram(
     ambient: string[];
     proposed?: string;
     native: ReadonlyMap<string, Parsed>;
+    loadProof: (path: string) => void;
   },
   options: ts.CompilerOptions,
   packs: Packs,
@@ -397,6 +398,7 @@ function rewriteProgram(
     path = resolve(path);
     if (libraryFiles.has(path)) return libraryFiles.get(path);
     let parsed = native.get(path);
+    let proof: ReturnType<typeof checkedImport>;
     if (!parsed) {
       // Use the proposed text in both passes, including the original class
       // declarations used to map method diagnostics back to the source.
@@ -433,9 +435,10 @@ function rewriteProgram(
           if (node.name && hasContractTag(node)) untrusted!.set(node.name.text, { node, problem: mixedClass(node) });
       if (untrusted && original.statements.some((node) => ts.isClassDeclaration(node) && hasContractTag(node)))
         for (const early of readsEarly(path)) untrusted.set(early.node.name!.text, early);
+      if (!projected && inputs.files.includes(path)) proof = checkedImport(original, inputs.loadProof);
       let annotated = annotate(
         path,
-        original.text,
+        proof?.text ?? original.text,
         projected,
         float64,
         fields,
@@ -484,6 +487,7 @@ function rewriteProgram(
     const ast = ts.createSourceFile(path, text, format, true);
     const source = javascriptFile.test(path) ? withNumericTypes(ast, format) : ast;
     parsed.bind(source);
+    proof?.mark(source);
     return source;
   };
   // An isolated projection has only ES declarations. Give it just the
@@ -684,7 +688,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
     // No .vts file can change what another file declares.
     .filter((path) => implementationFile(path) && !inputs.includes(path));
   const diagnostics: Diagnostic[] = [];
-  const { files, native } = nativeSources(roots, diagnostics);
+  const { files, native, load: loadProof } = nativeSources(roots, diagnostics);
   // A projection holds only checked functions, so project types must not stand
   // in for the imports and local types that it leaves out.
   const { exactOptionalPropertyTypes } = config.compilerOptions ?? {};
@@ -692,7 +696,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
   const packs = selectPacks(ambient, config);
   diagnostics.push(...packs.diagnostics);
   const { program, others, calls, packSources, annotations, ...rewritten } = rewriteProgram(
-    { files, others: otherFiles, ambient, proposed: roots[0], native },
+    { files, others: otherFiles, ambient, proposed: roots[0], native, loadProof },
     options,
     packs,
     config,
