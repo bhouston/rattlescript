@@ -482,10 +482,10 @@ const cellsOf = (sort: Sort) => '#array cells' + (sort === 'number' || sort === 
 
 const isLength = (node: ts.Node) => ts.isPropertyAccessExpression(node) && node.name.text === 'length';
 
-/** `xs.push(x)` as a statement. */
-const isPushed = (node: ts.Node) =>
+/** `xs.push(x)` or `xs.pop()` as a statement. */
+const isResized = (node: ts.Node) =>
   ts.isPropertyAccessExpression(node) &&
-  node.name.text === 'push' &&
+  ['push', 'pop'].includes(node.name.text) &&
   ts.isCallExpression(node.parent) &&
   node.parent.expression === node &&
   ts.isExpressionStatement(node.parent.parent);
@@ -1378,7 +1378,7 @@ function lowerWith(
     const declaredSequences = sequencePaths(declaration.body!, checker, storedIn(type)).arrays;
     for (const key of new Set(uses.map(({ name }) => name.text))) {
       const nodes = uses.filter(({ name }) => name.text === key);
-      if (declaredSequences.has('this.' + key) || nodes.every(({ parent }) => isLength(parent) || isPushed(parent)))
+      if (declaredSequences.has('this.' + key) || nodes.every(({ parent }) => isLength(parent) || isResized(parent)))
         continue;
       const array = storedArray(declaration.parent as ts.ClassDeclaration, key, checker, policy, file);
       if (array) {
@@ -2332,13 +2332,13 @@ function lowerWith(
     ): Stmt[] | undefined {
       const target = lowering.expression(array, scope, {});
       const { object } = target;
-      const pushed = name === 'push' && inField(target) && !args.some(ts.isSpreadElement);
-      if (!object?.sequence && !pushed) return;
+      const known = (name === 'push' && !args.some(ts.isSpreadElement)) || (name === 'pop' && !args.length);
+      if (!object?.sequence && !(known && inField(target))) return;
       if (name !== 'length' && moduleWrites(file).properties.has(name))
         fail(array, 'The array method ' + name + ' may be replaced in this file');
       resizes = array;
       accesses.push({ root: object!.path, key: 'length', kind: 'write', array: { field: object!.field } });
-      if (!object!.sequence) return push(lowering, array, target, args, scope);
+      if (!object!.sequence) return name === 'pop' ? pop(array, target) : push(lowering, array, target, args, scope);
       unknownCells = 'changes an array of records. Its elements are unknown';
       return sequenceEffect(lowering, array.parent as ts.Expression, target, name, args, scope, slot(array));
     }
@@ -2346,6 +2346,28 @@ function lowerWith(
     /** Whether a value is the array of a field, by the declaration of the field or by what the class stores in it. */
     const inField = ({ object }: Typed) =>
       !!object?.field?.owner && !object.view && !object.map && methods.arrayField(object.field.owner, object.field.key);
+
+    /** Remove the last element of an array in a field, if there is one. */
+    function pop(node: ts.Expression, target: Typed): Stmt[] {
+      const loc = location(node);
+      const { owner, key } = target.object!.field!;
+      methods.checkContainer(owner, key!, 'Array');
+      const name = '#array' + temporaries++;
+      const array: Expr = { kind: 'var', name, loc };
+      const size: Expr = { kind: 'field', object: array, field: field('length', lengthField, node), loc };
+      const number = (value: number): Expr => ({ kind: 'literal', value, loc });
+      const value: Expr = {
+        kind: 'conditional',
+        test: { kind: 'binary', op: '>', left: size, right: number(0), loc },
+        yes: { kind: 'binary', op: '-', left: size, right: number(1), loc },
+        else: number(0),
+        loc,
+      };
+      return [
+        { kind: 'const', name, expr: target.expr, loc },
+        { kind: 'write', object: array, field: 'length', value, loc },
+      ];
+    }
 
     /** Add elements to an array in a field. The model has the new length, and the new elements if they are scalars. */
     function push(
@@ -3058,7 +3080,7 @@ function lowerWith(
         return fail(
           node,
           receiver && inField(receiver)
-            ? `Unsupported use of ${name} on an array in a field. A method can use push(...) as a statement there`
+            ? `Unsupported use of ${name} on an array in a field. A method can use push(...) or pop() as a statement there`
             : 'Expected an object with a known class',
         );
       const target =

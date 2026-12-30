@@ -239,6 +239,8 @@ An array has at most 4294967295 elements, so the method needs a precondition or 
 
 If the elements are numbers, strings, booleans or bigints, the contract can also say what they are, as in `@ensures Object.is(this.scores[this.scores.length - 1], score)` after `this.scores.push(score)`. The elements before it stay the same. The index can be any whole number that is proved to be below the length, such as `0`, `i` or `this.scores.length - 1`.
 
+A method can also remove the last element with `pop()` as a statement. The length then is one less, or still `0` if the array was empty. To use the element, read it first, as in `const last = this.scores[this.scores.length - 1]`.
+
 The numbers in a pushed object literal must fit the declared types of its fields, such as `uint8`. An object of another type needs the same numeric types in its own fields.
 
 **Limits.**
@@ -247,7 +249,7 @@ The numbers in a pushed object literal must fit the declared types of its fields
 - A method that changes a length cannot use an element at a constant index of an array whose length is stated with `===`. State a limit instead, such as `@requires this.scores.length >= 2`.
 - Elements cannot be read in a loop.
 - The method cannot have a parameter that is a read-only array, because it can be the array in the field.
-- The result of `push`, a spread such as `push(...xs)`, and other methods that change an array, such as `pop`, are unsupported.
+- The result of `push` or `pop`, a spread such as `push(...xs)`, and other methods that change an array, such as `shift`, are unsupported.
 
 ## Read an array of objects in a method
 
