@@ -977,7 +977,7 @@ function count(): number { m += 1; return m; }
   );
   const [wrong] = project({ 'wrong.ts': run + bad.join('') });
   const found = await verify([wrong!]);
-  expect(found.verified).toEqual(['same', 'keep']);
+  expect(found.verified).toEqual(['same', 'keep', 'count']);
   const problems = found.diagnostics.map((d) => d.message).join('\n');
   for (const [body, problem] of refused) expect(problems, body).toContain(problem);
   const writes = await import(wrong!);

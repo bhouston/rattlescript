@@ -192,4 +192,74 @@ export class B extends A {
     expect((await check(typed('v.options = { size: 2 };'), 'ts')).verified).toEqual(['A.one', 'B.claim']);
     expect((await check(typed('v.options = {};'), 'ts')).verified).toEqual(['A.one']);
   });
+
+  test('an element is not followed out of an array that a cast picks from a union', async () => {
+    const folder = join(directory, String(++count));
+    mkdirSync(folder);
+    const file = join(folder, 'm.ts');
+    const program = (
+      cast: string,
+      given = 'number[] | Point[] | (number[] | Point[])[]',
+      store = (value: string) => `this.points = ${value}`,
+    ) => `
+interface Point { x: number; y: number }
+export class Wrong { v: number[] | string[] = [1]; }
+export function store(q: Wrong): void { (q as any).v = [true]; }
+export class Bounds {
+  x: number = 0;
+  /** @ensures result === true */
+  claim(): boolean { return typeof this.x === 'number'; }
+}
+export class Matrix {
+  tx: number = 0;
+  move(x: number): void { this.tx += x; }
+  /** @ensures result === true */
+  claim(): boolean { return typeof this.tx === 'number'; }
+}
+export class Polygon {
+  points: number[];
+  constructor(flat: ${given}) { ${store(cast)}; }
+  /** @ensures result === true */
+  claim(): boolean { return this.points.length === 0 || typeof this.points[0] === 'number'; }
+  bounds(out: Bounds, matrix: Matrix): void {
+    let min = Infinity;
+    for (let i = 0; i < this.points.length; i++) {
+      const x = this.points[i]!;
+      min = x < min ? x : min;
+    }
+    out.x = min;
+    matrix.move(out.x);
+  }
+}`;
+    const verified = async (...of: Parameters<typeof program>) => {
+      writeFileSync(file, program(...of));
+      return (await verify([file])).verified;
+    };
+    // The method that uses the array itself is refused.
+    expect(await verified('flat as number[]')).toEqual(['Bounds.claim', 'Matrix.claim']);
+    // Every other cast can hide a wrong value.
+    for (const [cast, given] of [
+      ['flat as any'],
+      ['flat as unknown as number[]'],
+      ['flat as never'],
+      ['flat as any as number[]', 'number[] | string[]'],
+      ['flat as number[]', 'unknown'],
+      ['flat as number[]', '(number | string)[]'],
+      ['flat as number[]', '(number | string)[] | Point[]'],
+      ['flat as number[]', 'any[] | string[]'],
+      ['flat as any[]', 'any[] | string[]'],
+      ['flat as number[]', 'number[] | string[] | undefined'],
+      ['flat.v as number[]', 'Wrong'],
+    ] as const)
+      expect(await verified(cast, given), `${cast} of ${given}`).toEqual([]);
+    // The part that the cast picks does not fit the field, and something else hides it.
+    const [cast, given] = ['flat as string[]', 'string[] | boolean[]'];
+    for (const store of [
+      (value: string) => `(this as any).points = ${value}`,
+      (value: string) => `(this as any)['points'] = ${value}`,
+      (value: string) => `const wide: { points: (number | string)[] } = this; wide.points = ${value}`,
+    ])
+      expect(await verified(cast, given, store), store(cast)).toEqual([]);
+    expect(await verified('flat as string[] | number[]', 'string[] | number[] | boolean[]')).toEqual([]);
+  });
 });

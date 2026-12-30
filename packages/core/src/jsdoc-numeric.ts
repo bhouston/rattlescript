@@ -350,10 +350,11 @@ export function typeFits(from: string, to: string) {
 /** Why the declared type of a module constant is wrong or lost. The text of its value is closed. */
 export function constantClaim(d: ts.VariableDeclaration, text: string): string | undefined {
   const name = numericClaim(ts.getJSDocType(d) ?? ts.getJSDocSatisfiesTag(d)?.typeExpression.type);
+  const lost = lostStatementType(d.parent.parent as ts.VariableStatement);
+  if (!name) return lost;
   const [statement] = ts.createSourceFile('value.js', `(${text})`, ts.ScriptTarget.ES2022, true).statements;
   const value = closedValue((statement as ts.ExpressionStatement).expression);
-  const lost = lostStatementType(d.parent.parent as ts.VariableStatement);
-  return name && !fits(value, name) ? `${d.name.getText()} is ${value}, which is not a value of ${name}` : lost;
+  return fits(value, name) ? lost : `${d.name.getText()} is ${value}, which is not a value of ${name}`;
 }
 
 // TypeScript accepts any number for these types, and no check covers a cast.

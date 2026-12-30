@@ -122,7 +122,7 @@ export function outer(): boolean { return inner(${argument}); }
   // A function that counts its calls is not the same function at each call. See tests/local-functions.test.ts.
   const counting = await check(source('(n) => n > calls++'));
   expect(counting.verified).toEqual(['inner']);
-  expect(counting.messages).toContain('calls is a module variable that can change');
+  expect(counting.messages).toContain('A function inside a function cannot assign');
 });
 
 const every = (argument: string) => `/**

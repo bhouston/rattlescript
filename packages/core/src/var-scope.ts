@@ -1,11 +1,11 @@
 import { basename } from 'node:path';
 import ts from 'typescript';
 import { javascriptFile, relativePath } from './extensions.js';
-import { isNative } from './syntax.js';
+import { commentType, isNative } from './syntax.js';
 import { bindingsOf, namesOf } from './scopes.js';
 import { fail, findJsx, location } from './unsupported.js';
 import { assigned } from './untrusted.js';
-import { mayBeGlobal, moduleWrites } from './module-writes.js';
+import { mayBeGlobal, moduleWrites, unwrap, wrapper } from './module-writes.js';
 
 const contracts = '@verifyscript/core';
 
@@ -247,6 +247,132 @@ export function letProblem(d: ts.VariableDeclaration & { name: ts.Identifier }, 
   if (write)
     return `The top-level let ${text} is assigned again at ${basename(file.fileName)}:${location(write).line}, so it can be another function. Remove the assignment and declare it with const`;
   return names.has('eval') ? `eval could assign to the top-level let ${text}. ${constant}` : undefined;
+}
+
+/**
+ * Whether an expression gives a number, whatever the values of its names are. The types do not count, because a cast or
+ * a value of type `any` can hide another one. `own` is a variable that holds a number before the expression runs.
+ */
+function calculatesNumber(given: ts.Expression, own: ts.Node, seen: readonly ts.Node[] = []): boolean {
+  const node = unwrap(given);
+  const recurse = (child: ts.Expression) => calculatesNumber(child, own, seen);
+  if (ts.isNumericLiteral(node)) return true;
+  if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
+    // A bigint stays one, except that unary plus throws. `!` gives a boolean.
+    return (
+      node.operator === ts.SyntaxKind.PlusToken ||
+      (node.operator !== ts.SyntaxKind.ExclamationToken && recurse(node.operand))
+    );
+  if (ts.isConditionalExpression(node)) return recurse(node.whenTrue) && recurse(node.whenFalse);
+  if (ts.isBinaryExpression(node)) {
+    const operator = node.operatorToken.getText();
+    if (operator === '=') return recurse(node.right);
+    if (operator === '+') return recurse(node.left) && recurse(node.right);
+    // Both operands are numbers or both are bigints, or the operator throws.
+    return ['-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>'].includes(operator)
+      ? recurse(node.left) || recurse(node.right)
+      : operator === '>>>';
+  }
+  if (!ts.isIdentifier(node)) return false;
+  const [name, ...others] = bindingsOf(node);
+  if (!name) return node.text === 'NaN' || node.text === 'Infinity';
+  if (others.length) return false;
+  if (name === own) return true;
+  const d = name.parent;
+  return (
+    ts.isVariableDeclaration(d) &&
+    d.name === name &&
+    !!(d.parent.flags & ts.NodeFlags.Const) &&
+    !!d.initializer &&
+    // The initializer of a `declare const` never runs. Other code gives the value. `bindingsOf` also finds the names in
+    // `declare global` and in a namespace, which can be other variables.
+    emitted(d) &&
+    !ts.findAncestor(d, ts.isModuleBlock) &&
+    !seen.includes(d) &&
+    calculatesNumber(d.initializer, own, [...seen, d])
+  );
+}
+
+const writesOf = (name: ts.Identifier) =>
+  namesOf(name.getSourceFile())
+    .get(name.text)!
+    .filter((use) => assigned(use) && bindingsOf(use).includes(name));
+
+/**
+ * The assignment, `++` or `--` that gives a name its value. Undefined in a pattern, where the value comes from another
+ * object. There, `count = 5` is only a default.
+ */
+function storeOf(use: ts.Identifier) {
+  let node: ts.Node = use;
+  while (wrapper(node.parent)) node = node.parent;
+  const { parent } = node;
+  if (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) return parent;
+  return ts.isBinaryExpression(parent) && !assigned(parent) ? parent : undefined;
+}
+
+/** Whether a variable with a number still holds one after code that `assigned` finds. */
+function keepsNumber(use: ts.Identifier, own: ts.Node): boolean {
+  const store = storeOf(use);
+  if (!store || !ts.isBinaryExpression(store)) return !!store;
+  return (
+    !['=', '+=', '&&=', '||=', '??='].includes(store.operatorToken.getText()) || calculatesNumber(store.right, own)
+  );
+}
+
+/**
+ * Why a function cannot read a top-level `let` that starts with a number, or undefined if each read gives some number.
+ * `false` stands for any other declaration.
+ */
+export function numberVariable(d: ts.Node, checker?: ts.TypeChecker): string | false | undefined {
+  if (
+    !ts.isVariableDeclaration(d) ||
+    !ts.isIdentifier(d.name) ||
+    !ts.isVariableStatement(d.parent.parent) ||
+    !ts.isSourceFile(d.parent.parent.parent) ||
+    (d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Let ||
+    isNative(d.getSourceFile()) ||
+    d.getSourceFile().isDeclarationFile ||
+    !emitted(d) ||
+    (d.type ?? commentType(d) ?? { kind: ts.SyntaxKind.NumberKeyword }).kind !== ts.SyntaxKind.NumberKeyword ||
+    !d.initializer ||
+    !calculatesNumber(d.initializer, d.name)
+  )
+    return false;
+  const { name } = d;
+  const file = d.getSourceFile();
+  if (!isModule(file, checker))
+    return `A file whose JavaScript has no import or export can run as a script, where other code can change the top-level let ${name.text}. Pass its value as a parameter`;
+  const names = namesOf(file);
+  if (names.has('eval')) return `eval could assign to the top-level let ${name.text}. Pass its value as a parameter`;
+  const write = writesOf(name).find((use) => !keepsNumber(use, name));
+  return (
+    write &&
+    `The module variable ${name.text} may get a value that is no number at ${basename(file.fileName)}:${location(write).line}. Assign a calculation, such as ${name.text} + 1 or +value`
+  );
+}
+
+/**
+ * The least and the greatest value of a variable that `numberVariable` accepts, if code only counts with it, as in
+ * `count++` and `count = 0`. Then it is never NaN. Counting stops at 2 ** 53, where adding 1 changes nothing.
+ */
+export function countedRange(d: ts.VariableDeclaration & { name: ts.Identifier }): [number, number] | undefined {
+  const values: number[] = [];
+  const add = (given: ts.Expression) => {
+    const node = unwrap(given);
+    const negative = ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken;
+    const value = negative ? node.operand : node;
+    return ts.isNumericLiteral(value) && !!values.push(negative ? -Number(value.text) : Number(value.text));
+  };
+  if (!add(d.initializer!)) return;
+  for (const use of writesOf(d.name)) {
+    const store = storeOf(use);
+    if (!store) return;
+    if (!ts.isBinaryExpression(store))
+      values.push(store.operator === ts.SyntaxKind.PlusPlusToken ? 2 ** 53 : -(2 ** 53));
+    else if (store.operatorToken.kind !== ts.SyntaxKind.EqualsToken || !add(store.right)) return;
+  }
+  // Beyond 2 ** 53, adding 1 can round to a number that is 2 greater.
+  return values.every((value) => Math.abs(value) <= 2 ** 53) ? [Math.min(...values), Math.max(...values)] : undefined;
 }
 
 /** A projection has no type checker to resolve imports or hoisting.

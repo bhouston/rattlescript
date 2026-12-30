@@ -17,13 +17,21 @@ const inner = (node: ts.Expression): ts.Expression =>
 
 const outer = (node: ts.Node): ts.Node => (ts.isParenthesizedExpression(node.parent) ? outer(node.parent) : node);
 
+/** Whether `===` or `!==` compares an expression with a literal. */
+function besideLiteral(node: ts.Node): boolean {
+  const { parent } = node;
+  if (!ts.isBinaryExpression(parent) || !/^[!=]==$/.test(parent.operatorToken.getText())) return false;
+  const other = inner(parent.left === node ? parent.right : parent.left);
+  return ts.isLiteralExpression(other) || /^(true|false)$/.test(other.getText());
+}
+
 /**
  * The value of an expression where TypeScript knows more than that it can be anything. The engine has to prove that it
  * has that type. A type without a sort, such as `Date` or `string | number`, leaves it unknown.
  */
 export function known(lowering: Lowering, node: ts.Expression, value: Typed): Typed {
-  // typeof has an answer for every value, so nothing has to be proved for it.
-  if (ts.isTypeOfExpression(outer(node).parent)) return value;
+  // typeof and a comparison with a literal have an answer for every value, so nothing has to be proved for them.
+  if (ts.isTypeOfExpression(outer(node).parent) || besideLiteral(outer(node))) return value;
   const type = lowering.checker.getTypeAtLocation(node);
   const sort = knownSort(type) ?? equalSort(lowering, node);
   if (!sort) return value;

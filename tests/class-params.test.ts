@@ -343,3 +343,23 @@ export declare function size(b: Box): number;`,
   expect(verified).toEqual([]);
   expect(messages.join('\n')).toContain('it can change the field b.width');
 });
+
+test('a TypeScript method with the result type this', async () => {
+  const report = await check({
+    'main.ts': `export class Box {
+  width: number = 1;
+  /**
+   * @returns This box, for chaining.
+   * @ensures result === this
+   * @ensures Object.is(this.width, w)
+   */
+  set(w: number): this { this.width = w; return this; }
+  /** @ensures Object.is(this.width, w) */
+  twice(w: number): void { this.set(1).set(w); }
+  /** @ensures Object.is(this.width, w) */
+  wrong(w: number): void { this.set(w).set(1); }
+}`,
+  });
+  expect(report.verified).toEqual(['Box.set', 'Box.twice']);
+  expect(report.messages).toEqual(['Postcondition failed']);
+});

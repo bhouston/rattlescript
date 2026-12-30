@@ -24,6 +24,7 @@ import {
   maybeElement,
   members,
   membersOf,
+  pairShape,
   presentType,
   recordShape,
   type Reading,
@@ -46,6 +47,34 @@ function kinds({ sort, refinement }: Shape[number], policy: Policy): string | un
 
 const nilOnly = /^(null|undefined)(\|undefined)?$/;
 
+/** The fields of the arrays in a union of arrays with fixed lengths. The length is the tag, so each needs another one. */
+function pairShapes(types: ts.TypeNode[], checker: ts.TypeChecker, policy: Policy): Shape[] | undefined {
+  // See `partPair` for why these know no array with a fixed length.
+  if (types.length < 2 || policy.method || policy.changes) return;
+  if (!types.every((type) => checker.isTupleType(checker.getTypeFromTypeNode(type)))) return;
+  const shapes = types.map((type) => pairShape(type, checker, policy) ?? []);
+  if (new Set(shapes.map(({ length }) => length)).size < shapes.length)
+    fail(types[0]!, 'A union of arrays with a fixed length needs another length in each member');
+  return shapes.map((shape) => [{ name: 'length', sort: 'number', refinement: String(shape.length) }, ...shape]);
+}
+
+/**
+ * The fields of a union of object types without a tag, as in `{ x: number; native: boolean } | { x: number }`. The type
+ * says nothing about a field that a member does not declare, so its value can be anything. TypeScript allows a read of it
+ * after a test such as `'native' in event`.
+ */
+const mixed = (shapes: Shape[], names: string[], policy: Policy): Shape =>
+  names.flatMap((name): Shape => {
+    const fields = shapes.map((shape) => shape.find((field) => field.name === name));
+    const [first] = fields;
+    if (first && fields.every((f) => JSON.stringify(f) === JSON.stringify(first))) return [first];
+    // An object in such a field has no input, so a read of it is an error. See `recordPath`.
+    if (fields.some((f) => f && typeof f.sort !== 'string')) return [];
+    const all = fields.map((f) => f && !f.optional && kinds(f, policy));
+    const refinement = all.every(Boolean) && [...new Set(all)].join('|');
+    return [{ name, sort: 'unknown', ...(refinement ? { refinement } : { optional: true }) }];
+  });
+
 /** The fields of a tagged union of object types, or undefined for any other type. With `nil`, null and undefined can be beside them. */
 export function taggedShape(
   type: ts.TypeNode | undefined,
@@ -62,7 +91,7 @@ export function taggedShape(
     types.length === 1
       ? genericUnionShapes(types[0]!, checker, policy, around)
       : types.every((member) => checker.getTypeFromTypeNode(member).flags & ts.TypeFlags.Object)
-        ? types.map((member) => recordShape(member, checker, policy, around)!)
+        ? (pairShapes(types, checker, policy) ?? types.map((member) => recordShape(member, checker, policy, around)!))
         : undefined;
   if (!shapes || shapes.length < 2) return;
   if (shapes.includes(undefined!)) return;
@@ -80,6 +109,8 @@ export function taggedShape(
       !all.includes(undefined) && new Set(all).size === all.length && fields.every((f) => f!.sort === fields[0]!.sort)
     );
   });
+  if (!tag && !names.some((name) => named(name).every((f) => f?.refinement && !f.optional && listed(f.refinement))))
+    return mixed(shapes, names, policy);
   if (!tag)
     return fail(
       type!,
@@ -260,7 +291,9 @@ export function wherePresent(when: When | undefined, condition: Expr, inputs: re
 /** The values of a tag, for a message. */
 export const tagValues = ({ sort, values }: When) =>
   sort === 'unknown'
-    ? 'an array'
+    ? values === 'object'
+      ? 'an object'
+      : 'an array'
     : listed(values)!
         .map((value) => (typeof value === 'bigint' ? value + 'n' : JSON.stringify(value)))
         .join(' or ');
