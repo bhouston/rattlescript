@@ -51,7 +51,6 @@ import {
   localLists,
   type RecordPath,
 } from './lowering.js';
-import { appends } from './lower-locals.js';
 import {
   bindPath,
   convertedArray,
@@ -1197,6 +1196,15 @@ export function refuseSharedArray({ fn }: Lowering, node: ts.Expression) {
 export function noteArrays(lowering: Lowering, made: Stmt[]) {
   for (const s of statements(made))
     if (s.kind === 'const' && isNewArray(lowering, s.expr)) lowering.newArrays.add(s.name);
+}
+
+/** Whether code writes `r[n++] = e` or `r[r.length] = e`, which can add an element to an array. */
+export function appends({ expression, argumentExpression: index }: ts.ElementAccessExpression) {
+  return ts.isPostfixUnaryExpression(index)
+    ? index.operator === ts.SyntaxKind.PlusPlusToken
+    : ts.isPropertyAccessExpression(index) &&
+        index.name.text === 'length' &&
+        index.expression.getText() === expression.getText();
 }
 
 /** Whether no code adds an element to a local array in a way that says so, such as `r.push(e)` or `r[r.length] = e`. */

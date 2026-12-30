@@ -16,6 +16,7 @@ import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import {
   aliasing,
+  appends,
   arrayValue,
   countElements,
   makesNewArray,
@@ -357,15 +358,6 @@ function unset(lowering: Lowering, d: ts.VariableDeclaration, id: ts.Identifier,
   const sort = found === 'unknown' ? found : nullable(base, { ...nil, undefined: true });
   scope.set(name, sort);
   return { loc, kind: 'let', name, expr: convert(nothing(undefined, loc), sort, d) };
-}
-
-/** Whether code writes `r[n++] = e` or `r[r.length] = e`, which can add an element to an array. */
-export function appends({ expression, argumentExpression: index }: ts.ElementAccessExpression) {
-  return ts.isPostfixUnaryExpression(index)
-    ? index.operator === ts.SyntaxKind.PlusPlusToken
-    : ts.isPropertyAccessExpression(index) &&
-        index.name.text === 'length' &&
-        index.expression.getText() === expression.getText();
 }
 
 // Returns undefined when `update` is not an assignment, ++ or -- expression.
