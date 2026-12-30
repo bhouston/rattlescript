@@ -367,7 +367,7 @@ function nullableScalar(param: ts.ParameterDeclaration): boolean {
 }
 
 /** A method that reads an array as a sequence of values. */
-function arrayRead({ parent }: ts.PropertyAccessExpression) {
+function arrayRead({ parent }: ts.Expression) {
   return (
     ts.isPropertyAccessExpression(parent) &&
     ts.isCallExpression(parent.parent) &&
@@ -376,6 +376,18 @@ function arrayRead({ parent }: ts.PropertyAccessExpression) {
       parent.name.text,
     )
   );
+}
+
+/** The uses of the `const` that an expression gives its value, as in `const xs = this.xs`. */
+function localUses({ parent }: ts.Expression, method: Callable, checker: ts.TypeChecker): ts.Identifier[] {
+  if (!ts.isVariableDeclaration(parent) || !(parent.parent.flags & ts.NodeFlags.Const)) return [];
+  const local = checker.getSymbolAtLocation(parent.name);
+  const found: ts.Identifier[] = [];
+  some(method.body!, (node) => {
+    if (ts.isIdentifier(node) && node !== parent.name && checker.getSymbolAtLocation(node) === local) found.push(node);
+    return false;
+  });
+  return found;
 }
 
 /** Keep just plain scalars. Nothing checks numeric refinements on stores through another reference. */
@@ -392,6 +404,9 @@ function storedScalars(declared: ts.TypeNode, number: 'number' | 'float64') {
   if (item?.kind === ts.SyntaxKind.BooleanKeyword) return arrayOf('boolean');
   if (item?.kind === ts.SyntaxKind.BigIntKeyword) return arrayOf('bigint');
 }
+
+/** Whether a type is `number[]` or another such array, of which only the length is on the heap. */
+const isScalarArray = (type?: ts.TypeNode) => !!type && !numberElement(type) && !!storedScalars(type, 'float64');
 
 /** The arrays that stand for an array of plain objects. */
 const arrayInputs = ({ name, sort }: NonNullable<Fn['records']>[number]): Param[] =>
@@ -1280,7 +1295,7 @@ function lowerWith(
       // Use the existing read-only parameter model when a method reads the contents as an array.
       // Leave fixed-width indexed reads and writes to the heap model.
       if (
-        !nodes.some(arrayRead) &&
+        !nodes.some((node) => arrayRead(node) || localUses(node, declaration, checker).some(arrayRead)) &&
         !(
           nodes.some(({ parent }) => ts.isReturnStatement(parent)) &&
           arraySort(returnType(declaration), checker, policy)
@@ -2023,7 +2038,9 @@ function lowerWith(
             : ((Object.keys(layouts) as (keyof typeof layouts)[]).find((kind) => layouts[kind].has(path + '.' + key)) ??
               (widths.has(path + '.' + key) ? 'array' : undefined) ??
               // A field that the code reads through holds an object.
-              (through && !(type && !methods.fieldTypeNode(type, key) && methods.arrayField(type, key))
+              ((through && !(type && !methods.fieldTypeNode(type, key) && methods.arrayField(type, key))) ||
+              // The local then leads to the length, as the field does.
+              (type && ts.isVariableDeclaration(node.parent) && isScalarArray(methods.fieldTypeNode(type, key)))
                 ? 'owner'
                 : undefined));
         // The capacity and the length are integers.
