@@ -2662,7 +2662,7 @@ export function lower(
           );
     if (use.node !== node) names.set(use.node as ts.PropertyAccessExpression, name);
   }
-  const writes = new ObjectWrites(sources, checker, names);
+  const writes = new ObjectWrites(sources, checker, names, projected);
   // With `contractsOnly`, the functions with a contract and all that they name, directly or not. The others are code that
   // this check does not read, like one that it cannot, so no proof can depend on them.
   const wanted = new Set<string>();
