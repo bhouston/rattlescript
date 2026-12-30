@@ -52,6 +52,8 @@ These local checks cannot establish that the tokenizer calls the closing test at
 
 For delays between zero and one day with a scale of 1,000, `secondsToMillis` stays between zero and 86,400,000 and maps 2.5 to 2,500. For integer counts between zero and one million, [`scriptIndex`](https://github.com/bhouston/nodemon/blob/verifyscript-contracts/lib/config/command.js) places the script after all executable arguments plus the requested offset. If the position is absent or null, the offset is zero. The check does not model the subsequent array splice.
 
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 12 of the 14 contracts allow only one result for each permitted input. Another 2 allow more than one result for some input.
+
 ## Watch rules and process launch
 
 The [configuration checks](https://github.com/bhouston/nodemon/blob/verifyscript-contracts/lib/config/exec.js) cover the default extension list, JSON inclusion, CoffeeScript extensions and the decision to drop a script argument after filename substitution. Watcher checks cover recursive directory patterns, ignore prefixes, extension lists and the depth and length tie breakers for ordinary rules. The [fork decision](https://github.com/bhouston/nodemon/blob/verifyscript-contracts/lib/monitor/run.js) excludes explicit spawn requests, local binaries, options and the inspector, and requires Node 5 or later. The argument formatter leaves nonempty strings without spaces unquoted.

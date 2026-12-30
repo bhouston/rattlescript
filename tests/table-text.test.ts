@@ -127,3 +127,38 @@ test('first fixed-width match across a choice of literal templates', async () =>
   expect(report.verified).toEqual(['format']);
   expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
 });
+
+test('#2300 keeps a claim that only joins the guarded text', async () => {
+  const file = join(dir, '2300.js');
+  const code = (sep: string) => `/**
+ * @param {string} str
+ * @param {int} size
+ * @param {int} secondary
+ * @param {string} sep
+ * @returns {string}
+ * @requires size >= 0 && secondary >= 0 && size <= 1000000000 && secondary <= 1000000000
+ * @ensures digits: implies(sep === '${sep}', result === str)
+ */
+export function groupDigits(str, size, secondary, sep) {
+  const i = str.length - size;
+  if (size === 0 || i <= 0) return str;
+  const next = secondary || size;
+  let k = i % next || next;
+  let res = str.slice(0, k);
+  /**
+   * @invariant 0 < k && k <= i
+   * @invariant (i - k) % next === 0
+   * @invariant res.length >= k
+   * @invariant implies(sep === '${sep}', res === str.slice(0, k))
+   * @decreases i - k
+   */
+  for (; k < i; k += next) res += sep + str.slice(k, k + next);
+  return res + sep + str.slice(i);
+}`;
+  writeFileSync(file, code(''));
+  expect(await verify([file], { isolated: true })).toMatchObject({ verified: ['groupDigits'], diagnostics: [] });
+  writeFileSync(file, code('x'));
+  const wrong = await verify([file], { isolated: true });
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.diagnostics.length).toBeGreaterThan(0);
+});

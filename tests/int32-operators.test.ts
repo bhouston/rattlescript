@@ -460,3 +460,28 @@ test.each([false, true])('booleans compare as 0 and 1, isolated: %s', async (iso
     '/** @param {boolean[]} xs\n * @returns {boolean}\n * @ensures true */\nexport function g(xs) { return false > xs[0]; }';
   expect(await messages(read, { isolated })).toEqual(['Array index out of bounds']);
 });
+
+test('a 32-bit result divided by a power of two compares with a literal by its bits', async () => {
+  const scramble = `let t = x;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;`;
+  const f = (requires: string, claim: string, body: string) =>
+    fn('f', { x: 'number', y: 'number' }, `@returns {number}\n * @requires ${requires}\n * @ensures ${claim}`, body);
+  const signed = 'return (Math.imul(x, y) ^ y) / 4294967296;';
+  for (const [requires, claim, body] of [
+    ['Number.isSafeInteger(x)', 'result >= 0 && result < 1', scramble],
+    ['true', 'result >= -0.5 && 0.5 > result && result !== 1', signed],
+    // The literal is scaled, so its own bits say nothing.
+    ['(x >>> 0) / 4 < (1 | 0)', 'result < 4', 'return x >>> 0;'],
+  ] as const)
+    expect(await check(f(requires, claim, body)), claim).toMatchObject({ verified: ['f'], diagnostics: [] });
+  for (const [requires, claim, body] of [
+    ['Number.isSafeInteger(x)', 'result < 0.75', scramble],
+    ['Number.isSafeInteger(x)', 'result > 0', scramble],
+    ['true', 'result > -0.5', signed],
+    ['true', 'result >= 0', signed],
+    ['(x >>> 0) / 4 < (1 | 0)', 'result < 3', 'return x >>> 0;'],
+  ] as const)
+    expect(await messages(f(requires, claim, body)), claim).toEqual(['Postcondition failed']);
+});
