@@ -1,5 +1,13 @@
 import ts from 'typescript';
-import { changed, changedParameter, changers, fieldChanges, placeValue, type FieldChange } from './field-types.js';
+import {
+  calculates,
+  changed,
+  changedParameter,
+  changers,
+  fieldChanges,
+  placeValue,
+  type FieldChange,
+} from './field-types.js';
 import { classesOf, classStandIns, misplaced, parameterAt, typeAt } from './class-types.js';
 import { hasContractTag } from './contract-expression.js';
 import { classInvariants, contractClass, isStaticMember, Methods } from './methods.js';
@@ -994,8 +1002,7 @@ export function outsideStores(
       if (apart || !contractClass(topLevel(node))) return false;
       // Without a type of its own, the field has no range.
       if (!type || (ts.isPropertyDeclaration(node) && !node.initializer)) return true;
-      const operator = ts.isBinaryExpression(node.parent) && node.parent.operatorToken.kind;
-      if (operator && operator !== ts.SyntaxKind.EqualsToken) return false;
+      if (calculates(node)) return false;
       const value = placeValue(change);
       return !!value && valueFits(value, type);
     });

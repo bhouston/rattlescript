@@ -526,6 +526,39 @@ test.each([
   expect(messages).toEqual(inLine('\\d+ of main\\.ts'));
 });
 
+// `++` and the arithmetic operators store a number, a bigint or a text. A cast hides that from TypeScript.
+test.each<[string, string[], string[]]>([
+  [
+    "string = 'a'",
+    [
+      '(l as any).f++',
+      '--(l as any).f',
+      "(l as any)['f']++",
+      '(<any>l).f -= 1',
+      '(l as any).f **= 2',
+      '(l as unknown as { f: number }).f++',
+      '(l.f as any)++',
+      '(l.f as any) = 1',
+    ],
+    ["(l as any).f += 'b'", "(l.f as any) = 'b'"],
+  ],
+  ['boolean = true', ['(l as any).f++', '(l as any).f += true', '(l as any).f |= 1'], ['(l as any).f &&= false']],
+  ['number = 0', ["(l as any).f += 'b'"], ['(l as any).f++', '(l as any).f -= 1', '(l as any).f += l.f']],
+  ['bigint = 0n', ["(l as any).f += 'b'"], ['(l as any).f++', '(l as any).f += 2n']],
+])('compares the result of an operator behind a cast with the field f: %s', async (type, wrongStores, valid) => {
+  const name = type.split(' ')[0]!;
+  const code = `export class L {\n  f: ${type};\n  /** @ensures result === true */\n  read(): boolean { return typeof this.f === '${name}'; }\n}\n`;
+  const stores = async (store: string) => {
+    const other = `import { L } from './main.js';\nexport function s(l: L): void { ${store}; }\n`;
+    return run({ 'main.ts': `import './b.js';\n${code}`, 'b.ts': other });
+  };
+  for (const store of wrongStores)
+    expect((await stores(store)).messages.join(), store).toMatch(
+      /^Field f is given a value of another type in line 2 of b\.ts: Type .* is not assignable to type /,
+    );
+  for (const store of valid) expect((await stores(store)).verified, store).toEqual(['L.read']);
+});
+
 // A subclass is read with the classes, so the message is that of a JavaScript file.
 test.each([
   [
