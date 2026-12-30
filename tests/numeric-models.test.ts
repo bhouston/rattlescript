@@ -371,3 +371,26 @@ export function fraction(): string { return String(0.5); }`);
     'Number to string conversion requires a safe integer',
   ]);
 });
+
+test('node-prewarm selects the seconds format before the rounded minute boundary', { timeout: 120_000 }, async () => {
+  const source = `/**
+ * @requires Number.isFinite(seconds) && seconds >= 0 && seconds <= 2147483.647
+ * @ensures seconds >= 1 || result.endsWith('ms')
+ * @ensures seconds < 1 || Math.round(seconds) >= 60 || result === seconds.toFixed(seconds < 10 ? 1 : 0) + 's'
+ * @ensures result.endsWith('s') || result.endsWith('m')
+ */
+export function formatDuration(seconds: number): string {
+  if (seconds < 1) {
+    return \`\${Math.round(seconds * 1000)}ms\`;
+  }
+  const rounded = Math.round(seconds);
+  if (rounded < 60) {
+    return \`\${seconds.toFixed(seconds < 10 ? 1 : 0)}s\`;
+  }
+
+  const minutes = Math.floor(rounded / 60).toFixed(0);
+  const remainingSeconds = Math.round(seconds) % 60;
+  return remainingSeconds > 0 ? \`\${minutes}m \${remainingSeconds.toFixed(0)}s\` : \`\${minutes}m\`;
+}`;
+  expect(await check(source)).toMatchObject({ verified: ['formatDuration'], diagnostics: [] });
+});

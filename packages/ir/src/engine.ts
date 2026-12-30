@@ -3620,7 +3620,8 @@ class Execution {
           }
           const root = fp.rootLowerBound(e.op, a.z, b.z);
           if (root) return bool(root);
-          const rounded = fp.sharedEquality(e.op, a, b) ?? fp.compare(e.op, a.z, b.z);
+          const rounded =
+            fp.roundedComparison(e.op, a, b) ?? fp.sharedEquality(e.op, a, b) ?? fp.compare(e.op, a.z, b.z);
           if (rounded) {
             const [counter, limit] = leftPart ? [a, b] : [b, a];
             const loop =
@@ -4082,6 +4083,7 @@ class Execution {
             ...fp.floating(value),
             scaledUnit: fp.roundUnit(e.method as 'floor' | 'ceil' | 'trunc' | 'round' | 'sign', terms[0]),
           };
+          if (e.method === 'round') result.roundedFrom = args[0];
           if (e.method === 'floor' && terms[0].floor) result.whole = terms[0].floor;
           if (e.method === 'floor' && terms[0].product) result.floorProduct = terms[0].product;
           return result;

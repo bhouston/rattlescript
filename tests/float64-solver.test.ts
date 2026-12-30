@@ -8,6 +8,7 @@ import {
   booleanContradiction,
   classify,
   floating,
+  roundedComparison,
   promote,
   promoted,
   withinError,
@@ -214,4 +215,30 @@ test('only the value of a converted integer gives that integer back', async () =
   expect([x, x.neg(), promote(n).neg(), ctx.Float.val(1, ctx.Float.sort64())].map(promoted)).toEqual(
     Array(4).fill(undefined),
   );
+});
+
+test('round comparisons use exact half-integer boundaries in both directions', async () => {
+  const ctx = await getContext();
+  const fp = (n: number) => ctx.Float.val(n, ctx.Float.sort64());
+  const rounded = (n: number) => ({ ...floating(fp(Math.round(n))), roundedFrom: fp(n) });
+  const comparisons = {
+    '<': (a: number, b: number) => a < b,
+    '<=': (a: number, b: number) => a <= b,
+    '>': (a: number, b: number) => a > b,
+    '>=': (a: number, b: number) => a >= b,
+  };
+  const goals: Bool[] = [];
+  for (const x of [-Infinity, -1.5000000000000002, -1.5, -0.5, -0, 0.49999999999999994, 0.5, 59.5, Infinity, NaN]) {
+    const n = Math.round(x);
+    for (const k of [-1, 0, 60]) {
+      for (const [op, compare] of Object.entries(comparisons)) {
+        const left = roundedComparison(op, rounded(x), floating(fp(k)))!;
+        const right = roundedComparison(op, floating(fp(k)), rounded(x))!;
+        goals.push(compare(n, k) ? left : left.not(), compare(k, n) ? right : right.not());
+      }
+    }
+  }
+  expect(ctx.isTrue(await ctx.simplify(ctx.And(...goals)))).toBe(true);
+  for (const bound of [0.5, 2 ** 52, -(2 ** 52), Number.MAX_VALUE])
+    expect(roundedComparison('<', rounded(0.5), floating(fp(bound)))).toBeUndefined();
 });
