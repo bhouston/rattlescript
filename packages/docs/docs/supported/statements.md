@@ -203,6 +203,8 @@ export function positive(x: number): number {
 - The local is `undefined` until its first assignment. Each use that needs a value proves that there is one, so this also covers `let y!: number`. If the value can be missing, the check reports `y can be undefined`.
 - Without a declared type, the values that the function assigns to the local decide its type. They must fit together, such as numbers and `null`. For others, declare the type, as in `let y: number | string`.
 - In a function, `let y, w; y = w = 3;` sets both locals. A chain evaluates the right side once and checks each assignment from right to left. Each target must be a scalar local declared without an initial value.
+- In a function, `[y, w] = [w, y]` and `({ y, x: w } = { y: w, x: y })` evaluate every value before storing any. Both sides must be literals with the same positions or named properties in the same order. Use plain scalar targets declared without initializers.
+- Both arms of an `if` can declare `var y;` in separate blocks when all uses stay inside those blocks and neither declaration runs in a loop.
 - A logical assignment to such a local evaluates the right side only when needed. `y ??= 4` keeps zero, `y ||= 4` replaces it, and `y &&= 4` writes only if the previous value was truthy.
 
 **Limits.**

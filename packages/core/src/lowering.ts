@@ -564,6 +564,52 @@ export class Lowering {
     ts.forEachChild(node, (child) => this.scan(child));
   }
 
+  /** Match a plain literal to a pattern without invoking getters or evaluating computed keys. */
+  literalStores(update: ts.BinaryExpression) {
+    if (update.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
+    const { left, right } = update;
+    const pairs: { target: ts.Identifier; value: ts.Expression }[] = [];
+    if (
+      ts.isArrayLiteralExpression(left) &&
+      ts.isArrayLiteralExpression(right) &&
+      left.elements.length === right.elements.length
+    ) {
+      for (const [i, target] of left.elements.entries()) {
+        const value = right.elements[i]!;
+        if (!ts.isIdentifier(target) || ts.isSpreadElement(value) || ts.isOmittedExpression(value)) return;
+        pairs.push({ target, value });
+      }
+    } else if (
+      ts.isObjectLiteralExpression(left) &&
+      ts.isObjectLiteralExpression(right) &&
+      left.properties.length === right.properties.length
+    ) {
+      const seen = new Set<string>();
+      for (const [i, part] of left.properties.entries()) {
+        const field = right.properties[i]!;
+        if (
+          !ts.isPropertyAssignment(field) ||
+          !ts.isIdentifier(field.name) ||
+          field.name.text === '__proto__' ||
+          seen.has(field.name.text) ||
+          !part.name ||
+          !ts.isIdentifier(part.name) ||
+          field.name.text !== part.name.text
+        )
+          return;
+        seen.add(field.name.text);
+        const target = ts.isPropertyAssignment(part)
+          ? part.initializer
+          : ts.isShorthandPropertyAssignment(part) && !part.objectAssignmentInitializer
+            ? part.name
+            : undefined;
+        if (!target || !ts.isIdentifier(target)) return;
+        pairs.push({ target, value: field.initializer });
+      }
+    }
+    return pairs.length ? pairs : undefined;
+  }
+
   /** The values that the function assigns to a local with `=`. */
   assigned(local: ts.Symbol): ts.Expression[] {
     const values: ts.Expression[] = [];
@@ -580,6 +626,9 @@ export class Lowering {
         this.checker.getSymbolAtLocation(node.left) === local
       )
         values.push(node.right);
+      else if (ts.isBinaryExpression(node))
+        for (const { target, value } of this.literalStores(node) ?? [])
+          if (valueSymbol(target, this.checker) === local) values.push(value);
       ts.forEachChild(node, visit);
     };
     visit(this.declaration);
