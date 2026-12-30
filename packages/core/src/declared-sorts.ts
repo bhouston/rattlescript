@@ -1,12 +1,11 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
-import { arrayOf, isNullable, nullable, sortParts } from './ir.js';
-import type { ArraySort, CollectionSort, Kind, Nullable, Param, Scalar, Shape, Sort } from './ir.js';
+import type { ArraySort, CollectionSort, Kind, Nullable, Param, Scalar, Shape, Sort } from '@verifyscript/ir';
+import { arrayOf, isNullable, nullable, sortParts, numericRefinement, numericSort } from '@verifyscript/ir';
 import { generatedType, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { resolveSymbol, type CheckedFunction } from './module-scope.js';
 import { memberKey, returnsOnly } from './module-writes.js';
 import { packFile, platformFile } from './library.js';
-import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { parameterType, resultType } from './signature-types.js';
 import { refinement } from './syntax.js';
 import { dateHint, fail, location } from './unsupported.js';

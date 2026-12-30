@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { getContext } from '../packages/core/src/engine.js';
-import { parseMatch, parseRegex, regexTerm } from '../packages/core/src/regex.js';
-import { stringLiteral } from '../packages/core/src/terms.js';
+import { getContext } from '../packages/ir/src/engine.js';
+import { parseMatch, parseRegex, regexTerm } from '../packages/ir/src/regex.js';
+import { stringLiteral } from '../packages/ir/src/terms.js';
 import { compile, verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-regex-'));

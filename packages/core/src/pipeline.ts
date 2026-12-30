@@ -1,11 +1,26 @@
 import type { ClauseInventory } from './clause-coverage.js';
-import { validQueryLimit } from './verified-es.js';
+import {
+  type ProofTape,
+  type ProofPass,
+  type ProofGoal,
+  type Review,
+  type ContractSummary,
+  validQueryLimit,
+  dependencies,
+  mayThrow,
+  solve,
+  declaredName,
+  displayName,
+  statements as allStatements,
+  type Diagnostic,
+  type Fn,
+  type Location,
+  type ProofDiagnostic,
+} from '@verifyscript/ir';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
 import { hasContractTag, trustedBodies } from './contract-expression.js';
 import { declarationIndex, collectAssumptions, numericAssumptions, type Assumptions } from './assumptions.js';
-import type { ProofTape } from './certificates.js';
-import type { ProofPass } from './incremental.js';
 import { aliasProblem } from './project.js';
 import { libraryImports, type LibraryImports } from './library-imports.js';
 import {
@@ -32,8 +47,6 @@ import { Inexpressible } from './contract-docs.js';
 import { emit, emitSources } from './emit.js';
 import { methodReplay } from './method-replay.js';
 import { regressionCase, replayPath, replayPlan } from './regression.js';
-import type { ProofGoal } from './answer.js';
-import { dependencies, mayThrow, solve } from './engine.js';
 import { classInvariants, contractClass } from './methods.js';
 import { schemaNames } from './schemas.js';
 import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
@@ -44,19 +57,9 @@ import { indirectStores, outsideStores } from './outside-stores.js';
 import { namedWrites } from './module-writes.js';
 import { mayDerive, memberPlace, unrelatedObjects, type Overrider } from './patches.js';
 import { otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
-import type { Review } from './review.js';
-import {
-  declaredName,
-  displayName,
-  statements as allStatements,
-  type Diagnostic,
-  type Fn,
-  type Location,
-  type ProofDiagnostic,
-} from './ir.js';
 import { boundArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
 import { findJsx, location } from './unsupported.js';
-import type { CompileOptions, CompileReport, ContractSummary, Evidence, Options, Output } from './verify.js';
+import type { CompileOptions, CompileReport, Evidence, Options, Output } from './verify.js';
 
 /** Extra results that an entry point asks for. {@link analyze} adds to the lists that are present. */
 interface Collectors {

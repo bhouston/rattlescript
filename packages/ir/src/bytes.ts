@@ -1,5 +1,5 @@
 import type { Arith, Bool, Context } from 'z3-solver';
-import type { ReadMethod } from './library.js';
+import type { ReadMethod } from './ir.js';
 
 function assemble(digits: Arith[]) {
   return digits.reduce((acc, byte) => acc.mul(256).add(byte));

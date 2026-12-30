@@ -1,7 +1,7 @@
 import { shrinkReplay } from './replay-shrink.js';
-import type { Diagnostic, Report } from './ir.js';
+import type { Diagnostic, Report } from '@verifyscript/ir';
+import { renderInputs } from '@verifyscript/ir';
 import { analyze } from './pipeline.js';
-import { renderInputs } from './replay-arrays.js';
 import type { replayPlan } from './regression.js';
 import type { Options } from './verify.js';
 

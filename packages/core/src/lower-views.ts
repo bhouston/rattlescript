@@ -2,7 +2,7 @@
 // views can share storage, so each element has an address on one line of 64-bit cells: the hidden start of the view
 // plus the index. Views of different buffers have separate places on that line.
 import ts from 'typescript';
-import type { Expr, HeapField } from './ir.js';
+import type { Expr, HeapField } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { marker, type Lowering, type Mode } from './lowering.js';
 import type { Typed } from './scalar.js';

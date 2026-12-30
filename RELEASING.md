@@ -1,16 +1,16 @@
 # Releasing VerifyScript
 
-Merging to `main` runs CI. A maintainer starts a release manually. The public packages `@verifyscript/core`, `verifyscript` and `@verifyscript/typescript-plugin` share a version. The workspace root, `@verifyscript/docs` and `@verifyscript/three` stay private.
+Merging to `main` runs CI. A maintainer starts a release manually. The public packages `@verifyscript/ir`, `@verifyscript/core`, `verifyscript` and `@verifyscript/typescript-plugin` share a version. The workspace root, `@verifyscript/docs` and `@verifyscript/three` stay private.
 
 ## Before the first release
 
-Confirm ownership of the `@verifyscript` npm scope and publishing access for each package. If npm requires an existing package before trusted publishing can be configured, bootstrap each package at a version below the first planned release, core first. See the [pnpm release plugin’s setup instructions](https://github.com/anolilab/semantic-release/tree/main/packages/semantic-release-pnpm).
+Confirm ownership of the `@verifyscript` npm scope and publishing access for each package. If npm requires an existing package before trusted publishing can be configured, bootstrap each package at a version below its first planned release, in the order `@verifyscript/ir`, `@verifyscript/core`, `verifyscript`, `@verifyscript/typescript-plugin`. A new package needs this before the release that adds it. See the [pnpm release plugin’s setup instructions](https://github.com/anolilab/semantic-release/tree/main/packages/semantic-release-pnpm).
 
-Configure [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) for each package. Use GitHub Actions, owner `bhouston`, repository `verifyscript`, workflow `release.yml` and environment `npm`. Configure the GitHub `npm` environment for releases from `main`. The workflow uses OIDC and needs no stored npm token.
+Configure [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) for each package. Use GitHub Actions, owner `bhouston`, repository `verifyscript`, workflow `release.yml` and environment `npm`. `npm trust github <package> --file release.yml --repo bhouston/verifyscript --env npm --allow-publish` does this from a terminal, and `npm trust list <package>` shows the result. Configure the GitHub `npm` environment for releases from `main`. The workflow uses OIDC and needs no stored npm token.
 
 ## Validate and publish
 
-Run `pnpm test:release` to check version selection and publish order. Run `pnpm package:check` to build, pack and install the library, the CLI and the TypeScript plugin in a temporary project. Neither command publishes.
+Run `pnpm test:release` to check version selection and publish order. Run `pnpm package:check` to build, pack and install the intermediate language, the library, the CLI and the TypeScript plugin in a temporary project. Neither command publishes.
 
 ```sh
 gh workflow run release.yml --ref main -f dry_run=true
@@ -22,6 +22,6 @@ Review the preview, including the proposed version. Every release currently incr
 gh workflow run release.yml --ref main
 ```
 
-The workflow reruns CI and checks that `main` still points to the selected commit. It publishes core first, then the CLI and the TypeScript plugin with an exact dependency on the matching core version. GitHub receives a version tag, release notes and the tarballs. The source manifests retain development versions.
+The workflow reruns CI and checks that `main` still points to the selected commit. It publishes `@verifyscript/ir` first, then core, then the CLI and the TypeScript plugin. Each has an exact dependency on the matching version of the one before it: core on `@verifyscript/ir`, the CLI and the plugin on core. GitHub receives a version tag, release notes and the tarballs. The source manifests retain development versions.
 
 A successful release calls the Pages workflow with the new tag. The site uses the tag version in the generated CLI reference. To publish documentation changes between releases, dispatch `pages.yml` on `main`; the CLI reference then shows the latest version on npm. Dry runs and runs without a new release skip deployment. To retry Pages alone, dispatch `pages.yml` on the release tag.

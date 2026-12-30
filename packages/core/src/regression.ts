@@ -1,8 +1,8 @@
-import { replayArrays, replayWitnesses, type ReplayInput } from './replay-arrays.js';
-import { dirname, relative, sep, isAbsolute } from 'node:path';
-import ts from 'typescript';
-import { mayThrow } from './engine.js';
 import {
+  replayArrays,
+  replayWitnesses,
+  type ReplayInput,
+  mayThrow,
   declaredName,
   elementSort,
   isArray,
@@ -17,7 +17,9 @@ import {
   type Fn,
   type Param,
   type Sort,
-} from './ir.js';
+} from '@verifyscript/ir';
+import { dirname, relative, sep, isAbsolute } from 'node:path';
+import ts from 'typescript';
 
 // Substitute concrete literals so parameter names cannot shadow the test harness.
 function render(expr: Expr, bindings: Map<string, string>, depth?: number): string | undefined {

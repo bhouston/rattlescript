@@ -1,4 +1,4 @@
-import { nextState, validSeed } from './verified-sampling.js';
+import { nextState, validSeed } from '@verifyscript/ir';
 
 /**
  * A trusted async property. Register all tasks synchronously with distinct labels,

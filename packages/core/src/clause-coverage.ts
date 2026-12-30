@@ -1,25 +1,18 @@
 import { resolve } from 'node:path';
 import ts from 'typescript';
 import { declarationFile } from './extensions.js';
-import { byPlace, type Location, type ProofDiagnostic } from './ir.js';
+import {
+  byPlace,
+  clauseKinds,
+  type ClauseGoal,
+  type ClauseKind,
+  type ClauseVerdict,
+  type Location,
+  type ProofDiagnostic,
+} from '@verifyscript/ir';
+export type { ClauseVerdict } from '@verifyscript/ir';
 import { withoutExamples } from './jsdoc.js';
 import { parse } from './syntax.js';
-
-const kinds = ['requires', 'ensures', 'invariant', 'decreases', 'assert'] as const;
-/** Annotation kinds inventoried from implementation sources. */
-type Kind = (typeof kinds)[number];
-/** Outcome of a generated proof obligation or an absent check. */
-export type ClauseVerdict = 'proved' | 'refuted' | 'inconclusive' | 'unsupported' | 'unchecked' | 'unreachable';
-
-/** One check of a source clause, including repeated checks at distinct exits or loop back edges. */
-export interface ClauseGoal extends Location {
-  /** Source annotation keyword. */
-  kind: Kind;
-  /** Count reserved before a postcondition splits into checks for separate returns. */
-  expected: number;
-  /** The outcome of this check. */
-  status: ClauseVerdict;
-}
 
 /** One source annotation. The exclusive end and the start use one-based coordinates. */
 export interface ClauseCoverage extends Location {
@@ -30,7 +23,7 @@ export interface ClauseCoverage extends Location {
   /** Declaration name, qualified by the containing class for a method. */
   name: string;
   /** Source annotation keyword. */
-  kind: Kind;
+  kind: ClauseKind;
   /** Label from a named postcondition. */
   clause?: string;
   /** Combined outcome of all checks, or the role of a precondition or trusted contract. */
@@ -104,7 +97,7 @@ function inventory(file: string, input: string): Entry[] {
       trusted = tags.some((tag) => tag.tagName.text === 'trusted');
     }
     const add = (kind: string, annotation: ts.Node, clause?: string) => {
-      if (!kinds.some((key) => key === kind)) return;
+      if (!clauseKinds.some((key) => key === kind)) return;
       const start = position(annotation.getStart());
       const end = position(annotation.end);
       entries.push({
@@ -116,7 +109,7 @@ function inventory(file: string, input: string): Entry[] {
           endLine: end.line,
           endColumn: end.column,
           name,
-          kind: kind as Kind,
+          kind: kind as ClauseKind,
           ...(clause && { clause }),
           status: 'unchecked',
           branches: [],

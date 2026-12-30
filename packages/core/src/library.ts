@@ -1,26 +1,22 @@
-import { validIntegerBounds } from './verified-es.js';
+import {
+  type Sort,
+  type Range,
+  type ReadMethod,
+  validIntegerBounds,
+  integerDomain,
+  numericSort,
+  type ExternalMethod,
+} from '@verifyscript/ir';
 import { withinDomain, validReadWidth, validEncodingWidth } from './verified-ranges.js';
 import { knownNumericType, packType } from './jsdoc-numeric.js';
-import { integerDomain, numericSort } from './numeric-refinement.js';
 import { matchesEncodingRange } from './verified-arithmetic.js';
 import { rangePair } from './numeric-limits.js';
 import { builtIn, declarationFile, implementationFile } from './extensions.js';
-import { externalMethod, type ExternalMethod } from './external.js';
-import type { Sort } from './ir.js';
+import { externalMethod } from './external.js';
 import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
-export interface Range {
-  min: number;
-  max: number;
-}
-export interface ReadMethod extends Range {
-  width: number;
-  encoding?: 'le' | 'be' | 'view';
-  lengthField?: 'byteLength';
-  littleEndian?: boolean;
-}
 export interface Library {
   /** The pack that declares the type. */
   file: string;

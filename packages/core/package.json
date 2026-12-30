@@ -52,10 +52,8 @@
     "tsc": "tsc --noEmit"
   },
   "dependencies": {
-    "@eslint-community/regexpp": "^4.12.4",
-    "refa": "^0.12.1",
-    "typescript": "~6.0.3",
-    "z3-solver": "^5.5.0"
+    "@verifyscript/ir": "workspace:*",
+    "typescript": "~6.0.3"
   },
   "engines": {
     "node": ">=22.12"

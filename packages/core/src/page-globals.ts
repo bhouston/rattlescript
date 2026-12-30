@@ -6,10 +6,19 @@ import ts from 'typescript';
 import { arrayUnion } from './records.js';
 import { isAny, nilOf, scalarUnion, type Policy } from './declared-sorts.js';
 import { declaredNames, isEntryCall } from './entry-value.js';
-import { children, expressions, isArray, isCollection, statements, type Expr, type Param, type Stmt } from './ir.js';
+import {
+  children,
+  expressions,
+  isArray,
+  isCollection,
+  statements,
+  type Expr,
+  type Param,
+  type Stmt,
+  numericRefinement,
+} from '@verifyscript/ir';
 import { packFile, platformFile, platformGlobal } from './library.js';
 import { convert, generated, type Lowering, type ObjectForms, type Signature } from './lowering.js';
-import { numericRefinement } from './numeric-refinement.js';
 import { assignments } from './patches.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { reviewContracts, verify, type ContractSummary } from '../packages/core/src/verify.js';
-import { contractStrength, reviewFunction } from '../packages/core/src/review.js';
+import { contractStrength, reviewFunction } from '../packages/ir/src/review.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-review-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

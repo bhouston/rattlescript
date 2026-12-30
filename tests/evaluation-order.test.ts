@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { describe, expect, test } from 'vitest';
 import { canRunFirst } from '../packages/core/src/evaluation-order.js';
-import type { Expr } from '../packages/core/src/ir.js';
+import type { Expr } from '../packages/ir/src/ir.js';
 
 /** Move the part `P` of a statement, which reads `#part`, before the statement. `L` marks a part to its left. */
 function movable(text: string, value: (loc: Expr['loc']) => Expr, tree: (at: Tools) => Expr): boolean {

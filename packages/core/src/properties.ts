@@ -1,6 +1,6 @@
 import { jsdocNumericName } from './jsdoc-numeric.js';
 import ts from 'typescript';
-import type { Location, ProofReport } from './ir.js';
+import type { Location, ProofReport } from '@verifyscript/ir';
 import { typescriptFile } from './extensions.js';
 import { location } from './unsupported.js';
 

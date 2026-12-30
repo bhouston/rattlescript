@@ -11,7 +11,7 @@ import {
   plain,
   refuseEnum,
 } from './declared-sorts.js';
-import { nullable, sortParts } from './ir.js';
+import { nullable, sortParts } from '@verifyscript/ir';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { isAsync } from './lower-await.js';

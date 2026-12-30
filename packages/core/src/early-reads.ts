@@ -5,7 +5,7 @@ import { nameOf } from './patches.js';
 import { unwrap } from './constant-tables.js';
 import { hasContractTag } from './contract-expression.js';
 import { nilOf } from './declared-sorts.js';
-import type { Diagnostic } from './ir.js';
+import type { Diagnostic } from '@verifyscript/ir';
 import { platformFile } from './library.js';
 import { classInvariants, isStaticMember } from './methods.js';
 import { isPattern, memberKey, wrapper } from './module-writes.js';

@@ -1,5 +1,33 @@
 import ts from 'typescript';
-import type { TrustedDeclaration } from './assumptions.js';
+import type {
+  TrustedDeclaration,
+  Expr,
+  Location,
+  Fn,
+  Nullable,
+  Param,
+  Presence,
+  Scalar,
+  Shape,
+  Sort,
+  Stmt,
+  When,
+} from '@verifyscript/ir';
+import {
+  arrayName,
+  collectionParts,
+  declaredName,
+  elementSort,
+  isArray,
+  isCollection,
+  isGeneric,
+  isNullable,
+  presenceOf,
+  arrayIn,
+  sortParts,
+  numericRefinement,
+  whenThere,
+} from '@verifyscript/ir';
 import {
   arrayType,
   declared,
@@ -17,28 +45,13 @@ import {
   scalarAnnotation,
   type Policy,
 } from './declared-sorts.js';
-import {
-  arrayName,
-  collectionParts,
-  declaredName,
-  elementSort,
-  isArray,
-  isCollection,
-  isGeneric,
-  isNullable,
-  presenceOf,
-  arrayIn,
-  sortParts,
-} from './ir.js';
-import type { Expr, Location, Fn, Nullable, Param, Presence, Scalar, Shape, Sort, Stmt, When } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile, type Libraries } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { implementation, resolveSymbol, valueSymbol, type CheckedFunction, type Constants } from './module-scope.js';
-import { numericRefinement } from './numeric-refinement.js';
 import { canBe, checked, onlyIf, present, wherePresent } from './tagged-unions.js';
 import { isAccess } from './module-writes.js';
-import { bindings, parameterKey, presentType, whenThere } from './records.js';
+import { bindings, parameterKey, presentType } from './records.js';
 import { booleanOrLiterals, listedValues } from './string-tokens.js';
 import { convert as convertScalar, truth, type ObjectType, type Typed } from './scalar.js';
 import { parameterType } from './signature-types.js';

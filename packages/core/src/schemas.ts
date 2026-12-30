@@ -1,25 +1,20 @@
 import { basename } from 'node:path';
 import ts from 'typescript';
-import type { TrustedDeclaration } from './assumptions.js';
-import { isDate, arrayType, literalText, nilOf, type Policy } from './declared-sorts.js';
-import { isNullable, nullable, presenceOf } from './ir.js';
-import type { Expr, Location, Nullable, Param, Scalar, Shape, Sort } from './ir.js';
-import { schemaConst } from './schema-calls.js';
-import { resolveSymbol } from './module-scope.js';
-import { predicate } from './numeric-refinement.js';
+import type { TrustedDeclaration, Expr, Location, Nullable, Param, Scalar, Shape, Sort } from '@verifyscript/ir';
 import {
+  isNullable,
+  nullable,
+  presenceOf,
+  predicate,
   arrayInputs,
   arraysOf,
-  explain,
   inputsOf,
-  maybeElement,
-  maybeOf,
-  mixedElement,
-  presentType,
-  reasonOf,
-  refuseKey,
   whenThere,
-} from './records.js';
+} from '@verifyscript/ir';
+import { isDate, arrayType, literalText, nilOf, type Policy } from './declared-sorts.js';
+import { schemaConst } from './schema-calls.js';
+import { resolveSymbol } from './module-scope.js';
+import { explain, maybeElement, maybeOf, mixedElement, presentType, reasonOf, refuseKey } from './records.js';
 import { ifPresent } from './tagged-unions.js';
 import {
   type Condition,

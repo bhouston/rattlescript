@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import ts from 'typescript';
 import { contractTag } from './contract-expression.js';
 import { declarationFile } from './extensions.js';
-import type { Diagnostic, ProofDiagnostic } from './ir.js';
+import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
 import { analyze } from './pipeline.js';
 import type { Options } from './verify.js';
 import { isVoidZero } from './scopes.js';

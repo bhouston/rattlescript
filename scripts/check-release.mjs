@@ -25,7 +25,7 @@ test('publish the public packages in dependency order from main', () => {
   const roots = config.plugins
     .filter((plugin) => plugin[0] === '@anolilab/semantic-release-pnpm')
     .map(([, options]) => options.pkgRoot);
-  assert.deepEqual(roots, ['packages/core', 'packages/cli', 'packages/typescript-plugin']);
+  assert.deepEqual(roots, ['packages/ir', 'packages/core', 'packages/cli', 'packages/typescript-plugin']);
   for (const path of ['.', 'packages/docs', ...roots]) {
     const pkg = JSON.parse(readFileSync(path + '/package.json', 'utf8'));
     if (roots.includes(path)) {

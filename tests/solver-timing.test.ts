@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test, vi } from 'vitest';
 import type { Solver } from 'z3-solver';
-import { getContext } from '../packages/core/src/engine.js';
-import { limitSolver, resourceCount } from '../packages/core/src/solver-limits.js';
+import { getContext } from '../packages/ir/src/engine.js';
+import { limitSolver, resourceCount } from '../packages/ir/src/solver-limits.js';
 import {
   createVerificationSession,
   verify,
@@ -12,8 +12,8 @@ import {
   type Options,
   type QueryTiming,
 } from '../packages/core/src/verify.js';
-import { resourceDelta } from '../packages/core/src/verified-resources.js';
-import { sharedContext } from './shared-context.js';
+import { resourceDelta } from '../packages/ir/src/verified-resources.js';
+import { sharedContext } from '../packages/ir/tests/shared-context.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'verifyscript-limits-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));

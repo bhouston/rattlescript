@@ -16,10 +16,10 @@ import {
   possibleUnderflow,
   validLoopCount,
   validMatrixIndex,
-} from '../packages/core/src/verified-es.js';
+} from '../packages/ir/src/verified-es.js';
 
 test('checks the core helpers and their trusted ES intrinsics', async () => {
-  const report = await verifyWithEvidence(['packages/core/src/verified-es.js'], {
+  const report = await verifyWithEvidence(['packages/ir/src/verified-es.js'], {
     approvedContracts: ['es'],
     numericMode: 'float64',
   });

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import type { Bool, FP } from 'z3-solver';
-import { getContext } from '../packages/core/src/engine.js';
+import { getContext } from '../packages/ir/src/engine.js';
 import {
   booleanContradiction,
   classify,
@@ -12,8 +12,8 @@ import {
   promoted,
   withinError,
   zeroTest,
-} from '../packages/core/src/float64.js';
-import { resourceCount, resourceLimits } from '../packages/core/src/solver-limits.js';
+} from '../packages/ir/src/float64.js';
+import { resourceCount, resourceLimits } from '../packages/ir/src/solver-limits.js';
 import { verify } from '../packages/core/src/verify.js';
 
 test('propositional relaxation preserves shared atoms across both conditional branches', async () => {

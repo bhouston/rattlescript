@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { arrayName, byPlace, children, type Expr } from './ir.js';
+import { arrayName, byPlace, children, type Expr } from '@verifyscript/ir';
 import { location } from './unsupported.js';
 
 /**

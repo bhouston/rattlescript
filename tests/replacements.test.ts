@@ -2,10 +2,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { getContext } from '../packages/core/src/engine.js';
+import { getContext } from '../packages/ir/src/engine.js';
 import { compile, verify } from '../packages/core/src/index.js';
-import { replacedMatches } from '../packages/core/src/string-functions.js';
-import { stringLiteral } from '../packages/core/src/terms.js';
+import { replacedMatches } from '../packages/ir/src/string-functions.js';
+import { stringLiteral } from '../packages/ir/src/terms.js';
 
 // replace and replaceAll whose result is not modeled exactly: the replacement is not a literal or has a `$`, or each
 // match of a regular expression is replaced that matches several texts.

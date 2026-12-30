@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import type { Expr, Stmt } from './ir.js';
+import type { Expr, Stmt } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { executable, type Lowering } from './lowering.js';
 import { typeofSwitch } from './lower-unknown.js';

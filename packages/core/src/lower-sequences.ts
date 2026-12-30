@@ -1,7 +1,7 @@
 // Fields that hold an array of flat records, which a contract declares with `writableRanges` or
 // `boundedSequence`. A method can append records to such an array, remove the first one and set the length.
 import ts from 'typescript';
-import type { Expr, HeapField, Stmt } from './ir.js';
+import type { Expr, HeapField, Stmt } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { marker, type Lowering, type Mode } from './lowering.js';
 import { hasMethodCall } from './methods.js';

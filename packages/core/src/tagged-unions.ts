@@ -14,8 +14,9 @@ import {
   type Sort,
   type Param,
   type When,
-} from './ir.js';
-import { listed, predicate } from './numeric-refinement.js';
+  listed,
+  predicate,
+} from '@verifyscript/ir';
 import {
   elementFields,
   elementShape,
@@ -28,7 +29,6 @@ import {
   type Reading,
 } from './records.js';
 import { numeric } from './scalar.js';
-import { quote } from './strings.js';
 import { fail } from './unsupported.js';
 
 // A parameter such as `{ kind: 'square'; side: bigint } | { kind: 'none' }` has an input for each field of each member.
@@ -263,19 +263,6 @@ export const tagValues = ({ sort, values }: When) =>
     : listed(values)!
         .map((value) => (typeof value === 'bigint' ? value + 'n' : JSON.stringify(value)))
         .join(' or ');
-
-/** Whether the tag has one of the values, given the tag as a counterexample shows it. */
-export const shows = ({ sort, values }: When, tag: string) =>
-  isNullable(sort)
-    ? tag !== 'null' && tag !== 'undefined'
-    : // An array is the only object in its union. See `arrayUnion`.
-      sort === 'unknown'
-      ? tag.startsWith('object ')
-      : listed(values)!.some(
-          (value) =>
-            (typeof value === 'string' ? quote(value.split('').map((c) => c.charCodeAt(0))) : String(value)) === tag,
-        ) ||
-        (tag === '-0' && listed(values)!.includes(0));
 
 /** The text for the name of a field, without that of an array which has none in the source. */
 export const shown = (name: string) => withIndexes(sourceNames(name).replace(/^#[^.]*\./, ''));

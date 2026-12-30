@@ -11,12 +11,6 @@ import {
   type Sort,
   type Stmt,
   type StringMethod,
-} from './ir.js';
-import type { Scope } from './loop-inference.js';
-import { convert, executable, narrowTo, once, type Lowering, type Mode } from './lowering.js';
-import { optionalPath } from './lower-records.js';
-import { namedConstant, regexOf, valueSymbol } from './module-scope.js';
-import {
   countDelimiter,
   coversSet,
   exactMatch,
@@ -25,9 +19,14 @@ import {
   parseMatch,
   parseRegex,
   type Match,
-} from './regex.js';
+  maxRepeat,
+  overlaps,
+} from '@verifyscript/ir';
+import type { Scope } from './loop-inference.js';
+import { convert, executable, narrowTo, once, type Lowering, type Mode } from './lowering.js';
+import { optionalPath } from './lower-records.js';
+import { namedConstant, regexOf, valueSymbol } from './module-scope.js';
 import { namesOf } from './scopes.js';
-import { maxRepeat, overlaps } from './strings.js';
 import { numeric, toText, untested, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 

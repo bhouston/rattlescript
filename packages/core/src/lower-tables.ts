@@ -2,13 +2,13 @@ import ts from 'typescript';
 import { builtIn } from './extensions.js';
 import { tableOf, unwrap, type Table } from './constant-tables.js';
 import { bindDefault, namedFields } from './generic-fields.js';
-import { nullable, sortParts, type Expr, type Shape, type Sort, type Stmt } from './ir.js';
+import { nullable, sortParts, type Expr, type Shape, type Sort, type Stmt, isPair } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { sameValueZero } from './lower-arrays.js';
 import { boundField, fieldOf, hasObject, readField, recordPath } from './lower-records.js';
 import { convert, executable, once, plainName, type Lowering, type Mode } from './lowering.js';
 import { constantTable, importedArray, isModuleValue, moduleValue, resolveSymbol } from './module-scope.js';
-import { isPair, propertyKey as fieldKey } from './records.js';
+import { propertyKey as fieldKey } from './records.js';
 import { common, numeric, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 

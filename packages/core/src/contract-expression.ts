@@ -1,4 +1,4 @@
-import { normalizeClause } from './verified-es.js';
+import { normalizeClause } from '@verifyscript/ir';
 import { clauseSyntax, type ClauseSyntax } from './clause-syntax.js';
 import ts from 'typescript';
 import { bindingName } from './jsdoc-numeric.js';

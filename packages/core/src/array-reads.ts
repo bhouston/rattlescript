@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { arrayType } from './declared-sorts.js';
 import { unwrapped } from './field-types.js';
-import type { Fn } from './ir.js';
+import type { Fn } from '@verifyscript/ir';
 import { platformGlobal } from './library.js';
 import type { CheckedFunction } from './module-scope.js';
 import { parameterType } from './signature-types.js';

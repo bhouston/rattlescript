@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import type { Scope } from './loop-inference.js';
-import type { Stmt } from './ir.js';
+import type { Stmt } from '@verifyscript/ir';
 import { convert, executable, type Lowering } from './lowering.js';
 import { fail, jsxUnsupported, location } from './unsupported.js';
 

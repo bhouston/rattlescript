@@ -6,7 +6,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for project setup and the contribution wo
 
 - The architecture is documented on the site, in [packages/docs/docs/internals](packages/docs/docs/internals/index.md). Update it in the same pull request as a change to the pipeline, the intermediate language, the engine, proof replay, certificates, what is trusted or the role of a module.
 - Edit the page that covers the change: the [overview](packages/docs/docs/internals/index.md) for the design and its reasons, [the pipeline in code](packages/docs/docs/internals/pipeline.md) for the steps and their functions, the [source map](packages/docs/docs/internals/source-map.md) for modules, and [change the verifier](packages/docs/docs/internals/changing-the-verifier.md) for contributor steps.
-- List each new, renamed or removed file in `packages/core/src` in the source map. `tests/source-map.test.ts` checks this. No test checks the descriptions, so read the affected ones again.
+- List each new, renamed or removed file in `packages/core/src` and `packages/ir/src` in the source map. `tests/source-map.test.ts` checks this. No test checks the descriptions, so read the affected ones again.
 
 ## Maintaining the case studies
 

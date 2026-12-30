@@ -11,11 +11,36 @@ import {
   withIndexes,
   type Expr,
   type Fn,
+  type Location,
   type ProofDiagnostic,
   type Scalar,
   type Stmt,
 } from './ir.js';
-import type { ContractSummary } from './verify.js';
+
+export interface NumericAssumptions {
+  /** Effective numeric policy for this function. */
+  numericMode: 'mixed' | 'float64' | 'safe-integer';
+  /** Interpretation of an unqualified number in this function. */
+  defaultNumber: 'float64' | 'safe-integer';
+}
+
+/** Source clauses for a successful check. Counts are independent of solver queries and return paths. */
+export interface ContractSummary extends Location, NumericAssumptions {
+  /** Display name, qualified for isolated methods. */
+  name: string;
+  /** Explicit requires clauses, excluding parameter refinements. */
+  preconditions: number;
+  /** Explicit ensures clauses, including literal true. */
+  postconditions: number;
+  /** How many postconditions consist of literal true. */
+  trivialPostconditions: number;
+  /** Return type predicates checked separately from explicit clauses. */
+  returnRefinements: number;
+  /** Applicable built-in obligations passed. */
+  safetyChecksPassed: true;
+  /** Whether the strict policy applies to this declaration. */
+  requiresPostcondition: boolean;
+}
 
 /** One candidate replacement considered by {@link reviewContracts}. */
 export interface ReviewCase {

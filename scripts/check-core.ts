@@ -6,19 +6,19 @@ import { replayFeasibility, witnesses, type Witness } from './replay-feasibility
 
 const certificatePolicy: Options = { numericMode: 'safe-integer', approvedContracts: [], requireCertificates: true };
 const modules: Record<string, Options> = {
-  'core/src/verified-sampling.js': { numericMode: 'mixed', approvedContracts: ['es'] },
+  'ir/src/verified-sampling.js': { numericMode: 'mixed', approvedContracts: ['es'] },
   'cli/src/verified-exploration.js': { numericMode: 'mixed', approvedContracts: ['es'] },
-  'core/src/verified-clock.js': {
+  'ir/src/verified-clock.js': {
     numericMode: 'mixed',
     compilerOptions: { types: ['node'] },
     approvedContracts: ['node', 'es'],
   },
   'core/src/verified-arithmetic.js': certificatePolicy,
-  'core/src/verified-certificates.js': certificatePolicy,
-  'core/src/verified-es.js': { numericMode: 'float64', approvedContracts: ['es'] },
+  'ir/src/verified-certificates.js': certificatePolicy,
+  'ir/src/verified-es.js': { numericMode: 'float64', approvedContracts: ['es'] },
   'core/src/verified-runtime.ts': { numericMode: 'mixed', approvedContracts: ['es'] },
   'core/src/verified-rounding.js': { numericMode: 'mixed', approvedContracts: ['es'] },
-  'core/src/verified-resources.js': { numericMode: 'safe-integer', approvedContracts: [] },
+  'ir/src/verified-resources.js': { numericMode: 'safe-integer', approvedContracts: [] },
   'core/src/verified-ranges.js': certificatePolicy,
 };
 
@@ -37,7 +37,7 @@ const proofs: {
   checks: { linear: number; replayedSat: number; solverOnly: number };
   certified: boolean;
 }[] = [];
-for (const pkg of ['core', 'cli']) {
+for (const pkg of ['ir', 'core', 'cli']) {
   let declarations = 0;
   for (const path of readdirSync('packages/' + pkg + '/src', { recursive: true, encoding: 'utf8' }).toSorted()) {
     if (!/\.[jt]s$/.test(path) || path.endsWith('.d.ts')) continue;
@@ -135,7 +135,7 @@ const totalDeclarations = Object.values(inventory).reduce((sum, n) => sum + n, 0
 const coverage = totalDeclarations ? Math.floor((10000 * proofs.length) / totalDeclarations) / 100 : 0;
 const summary = [
   '### VerifyScript self-verification',
-  `- Verified ${proofs.length} of ${totalDeclarations} core and CLI declarations (${coverage}%)`,
+  `- Verified ${proofs.length} of ${totalDeclarations} IR, core and CLI declarations (${coverage}%)`,
   ...Object.entries(inventory).map(
     ([pkg, declarations]) =>
       '- ' +

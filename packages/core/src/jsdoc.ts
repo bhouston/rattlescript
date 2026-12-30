@@ -30,12 +30,12 @@ import { typescriptFile } from './extensions.js';
 import { declaredNames, entryDeclaration, snapshotCall } from './entry-value.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { isolate } from './isolated.js';
-import type { Diagnostic } from './ir.js';
+import type { Diagnostic } from '@verifyscript/ir';
+import { errorChecks } from '@verifyscript/ir';
 import { boundNames } from './jsdoc-numeric.js';
 import { isAsync, isGenerator, promised, yielded } from './lower-await.js';
 import type { MethodSources } from './method-source.js';
 import { classInvariants } from './methods.js';
-import { errorChecks } from './error-budget.js';
 import { sequenceRelations } from './lower-sequences.js';
 import { viewRelations } from './lower-views.js';
 import { boundArrow, implementation, overloaded } from './module-scope.js';

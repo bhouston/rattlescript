@@ -1,6 +1,6 @@
 import { packErrors, platforms } from './platforms.js';
-import { getContext } from '../packages/core/src/engine.js';
-import { decode } from '../packages/core/src/bytes.js';
+import { getContext } from '../packages/ir/src/engine.js';
+import { decode } from '../packages/ir/src/bytes.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

@@ -1,20 +1,20 @@
-import { possibleUnderflow, possibleCancellation } from './verified-es.js';
-import { predicate, rank, type BoundContract } from './error-budget.js';
-export type { BoundContract } from './error-budget.js';
+import {
+  boundPredicate,
+  corners,
+  hull,
+  operations,
+  possibleCancellation,
+  possibleUnderflow,
+  rank,
+  type Binary64Range,
+  type BoundContract,
+} from '@verifyscript/ir';
+export type { Binary64Range, BoundContract } from '@verifyscript/ir';
 import ts from 'typescript';
 import { singleExpression } from './contract-expression.js';
 
 /** A single input or a closed interval of binary64 values. */
 export type Binary64Domain = number | readonly [number, number];
-/** Enclosure of possible results including a separate NaN flag. */
-export interface Binary64Range {
-  /** Both endpoints are NaN if no ordered value is possible. */
-  min: number;
-  /** Upper endpoint of the ordered results. */
-  max: number;
-  /** Whether the result can be NaN. */
-  mayNaN: boolean;
-}
 /** Potential source of numerical error. */
 export type NumericHazard = 'overflow' | 'underflow' | 'cancellation' | 'division-by-zero';
 /** Result of checking a binary64 expression against a bound. */
@@ -25,18 +25,6 @@ export interface BoundResult {
   range: Binary64Range;
   /** Numerical hazards the analysis could not rule out. */
   possible: NumericHazard[];
-}
-
-const tiny = Number.MIN_VALUE;
-
-const largest = Number.MAX_VALUE;
-export function hull(values: number[]): Binary64Range {
-  const ordered = values.filter((x) => !Number.isNaN(x));
-  return {
-    min: ordered.length ? Math.min(...ordered) : NaN,
-    max: ordered.length ? Math.max(...ordered) : NaN,
-    mayNaN: ordered.length !== values.length,
-  };
 }
 
 function domain(input: Binary64Domain) {
@@ -54,35 +42,13 @@ function domain(input: Binary64Domain) {
   return hull([...input]);
 }
 
-// On each rectangle of fixed sign and class (infinity, nonzero finite,
-// signed zero, NaN), the rounded basic operations are monotone in each
-// operand or constant. Include both finite neighbors of each discontinuity.
-export function corners({ min, max: upper, mayNaN }: Binary64Range) {
-  if (Number.isNaN(min)) return [NaN];
-  const values = [min];
-  if (!Object.is(min, upper)) {
-    for (const v of [-largest, -tiny, -0, 0, tiny, largest])
-      if (rank(min) < rank(v) && rank(v) < rank(upper)) values.push(v);
-    values.push(upper);
-  }
-  if (mayNaN) values.push(NaN);
-  return values;
-}
-
-export const operations = new Map<string, (x: number, y: number) => number>([
-  ['+', (x, y) => x + y],
-  ['-', (x, y) => x - y],
-  ['*', (x, y) => x * y],
-  ['/', (x, y) => x / y],
-]);
-
 /** A separate proof for the given expression and domains. Does not execute source or add solver premises. */
 export function verifyBounds(
   expression: string,
   domains: Record<string, Binary64Domain>,
   contract: BoundContract,
 ): BoundResult {
-  const accept = predicate(contract);
+  const accept = boundPredicate(contract);
   const variables = new Map(Object.entries(domains).map(([name, input]) => [name, domain(input)]));
   if (variables.has('Math') || variables.has('Number')) throw new Error('Reserved intrinsic name');
   const source = ts.createSourceFile('bounds.js', '(' + expression + ')', ts.ScriptTarget.ES2022, true);

@@ -1,0 +1,52 @@
+{
+  "name": "@verifyscript/ir",
+  "version": "0.1.0",
+  "description": "Intermediate language of VerifyScript and the engine that checks it with Z3.",
+  "keywords": [
+    "formal-verification",
+    "intermediate-language",
+    "smt",
+    "symbolic-execution",
+    "verifier",
+    "verifyscript",
+    "z3"
+  ],
+  "homepage": "https://verifyscript.org/",
+  "bugs": {
+    "url": "https://github.com/bhouston/verifyscript/issues"
+  },
+  "license": "MIT",
+  "author": "Ben Houston",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bhouston/verifyscript.git",
+    "directory": "packages/ir"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "build": "tsc",
+    "tsc": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@eslint-community/regexpp": "^4.12.4",
+    "refa": "^0.12.1",
+    "z3-solver": "^5.5.0"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

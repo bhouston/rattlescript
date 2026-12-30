@@ -27,13 +27,14 @@ import {
   identities,
   isArray,
   isCollection,
+  isNullable,
   presenceOf,
   sortParts,
   sourceNames,
   unionOf,
   withIndexes,
 } from './ir.js';
-import { isPair } from './records.js';
+import { isPair } from './shapes.js';
 import type {
   ArraySort,
   Diagnostic,
@@ -52,8 +53,8 @@ import { suggestWhole } from './number-types.js';
 import { simplestModel, type Special } from './simplest-model.js';
 import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTimeoutMs } from './solver-limits.js';
 import { resourceDelta } from './verified-resources.js';
-import { showString } from './strings.js';
-import { shows } from './tagged-unions.js';
+import { quote, showString } from './strings.js';
+import { listed } from './numeric-refinement.js';
 import {
   bool,
   isDate,
@@ -66,9 +67,20 @@ import {
   type UnknownTerm,
 } from './terms.js';
 import { queryDuration, sampleClock } from './verified-clock.js';
-import type { Settings } from './settings.js';
-import type { ClauseGoal } from './clause-coverage.js';
-import type { QueryTiming } from './verify.js';
+import type { ClauseGoal, EngineSettings, QueryTiming } from './settings.js';
+
+/** Whether the tag has one of the values, given the tag as a counterexample shows it. */
+const shows = ({ sort, values }: When, tag: string) =>
+  isNullable(sort)
+    ? tag !== 'null' && tag !== 'undefined'
+    : // An array is the only object in its union. See `arrayUnion`.
+      sort === 'unknown'
+      ? tag.startsWith('object ')
+      : listed(values)!.some(
+          (value) =>
+            (typeof value === 'string' ? quote(value.split('').map((c) => c.charCodeAt(0))) : String(value)) === tag,
+        ) ||
+        (tag === '-0' && listed(values)!.includes(0));
 
 /** One successful query recorded by {@link verifyWithEvidence}. */
 export interface GoalEvidence extends Location {
@@ -347,7 +359,7 @@ export class Answering {
   constructor(
     private ctx: Context,
     private problem: Problem,
-    private options: Partial<Settings>,
+    private options: Partial<EngineSettings>,
     private houdini = false,
   ) {
     if (problem.heap) this.problem = withHeap(problem, problem.heap);

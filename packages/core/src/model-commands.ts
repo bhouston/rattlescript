@@ -1,4 +1,4 @@
-import { nextState, validSeed } from './verified-sampling.js';
+import { nextState, validSeed } from '@verifyscript/ir';
 
 /** A trusted synchronous comparison between a model and an implementation. */
 export interface CommandModel<M, R> {

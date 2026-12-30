@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import ts from 'typescript';
 import { afterAll, describe, expect, test } from 'vitest';
-import { solve } from '../packages/core/src/engine.js';
-import type { Expr, Fn, Stmt } from '../packages/core/src/ir.js';
+import { solve } from '../packages/ir/src/engine.js';
+import type { Expr, Fn, Stmt } from '../packages/ir/src/ir.js';
 import type { MethodFields } from '../packages/core/src/field-access.js';
 import { contractFiles, loadLibraries } from '../packages/core/src/library.js';
 import { lowerMethod } from '../packages/core/src/method-lowering.js';
@@ -508,7 +508,7 @@ describe('the engine rejects IR that no lowering produces', () => {
   const statement = (stmt: Stmt) => [fn({ body: [stmt, { kind: 'return', expr: yes, loc }] })];
   const local = (expr: Expr) => statement({ kind: 'const', name: 'v', expr, loc });
   test.each<[string, Fn[], string]>([
-    ['a field of a number', local(read(one, 'x')), 'Expected an object'],
+    ['a field of a number', local(read(one, 'x')), 'Expected object for an object, got float64'],
     ['an unknown field', local(read(self, 'y')), 'Unknown field y'],
     [
       'an order of objects',
@@ -518,7 +518,7 @@ describe('the engine rejects IR that no lowering produces', () => {
     [
       'a write of another sort',
       statement({ kind: 'write', object: self, field: 'x', value: yes, loc }),
-      'Incorrect write of x',
+      'Expected float64 for the field x, got boolean',
     ],
     [
       'null in a function',
@@ -541,7 +541,7 @@ describe('the engine rejects IR that no lowering produces', () => {
   ])('%s', async (_, functions, message) => {
     const { verified, diagnostics } = await solve(functions, settings);
     expect(verified).not.toContain('f');
-    expect(diagnostics).toMatchObject([{ message }]);
+    expect(diagnostics).toMatchObject([{ message: expect.stringContaining(message) }]);
   });
 
   const binary = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc });

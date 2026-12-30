@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { getContext } from '../packages/core/src/engine.js';
-import { floating, roundUnit, scaleUnit, unitImplies, type FloatTerm } from '../packages/core/src/float64.js';
+import { getContext } from '../packages/ir/src/engine.js';
+import { floating, roundUnit, scaleUnit, unitImplies, type FloatTerm } from '../packages/ir/src/float64.js';
 import { verifyWithEvidence, verify, type Options } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-scaled-unit-'));

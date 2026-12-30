@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
-import { numericSample } from '../packages/core/src/numeric-samples.js';
-import type { Expr, Fn } from '../packages/core/src/ir.js';
+import { numericSample } from '../packages/ir/src/numeric-samples.js';
+import type { Expr, Fn } from '../packages/ir/src/ir.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'numeric-samples-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));

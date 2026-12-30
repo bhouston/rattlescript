@@ -1,7 +1,7 @@
 import { isEntryDeclaration } from './entry-value.js';
 import ts from 'typescript';
 import { bodyTags, clauseCalls, confusedLimit, limitName, operations, trustedBody } from './contract-expression.js';
-import { errorChecks } from './error-budget.js';
+import { errorChecks } from '@verifyscript/ir';
 import { bindingName, unnamedType } from './jsdoc-numeric.js';
 import { bindingOf, bindingsOf, isFileVar, isGlobal, namesOf } from './scopes.js';
 import { fail, replacesNames, Unsupported } from './unsupported.js';

@@ -32,9 +32,9 @@ jobs:
           args: --safe-integer --approved-contracts none --require-certificates
           files: |
             packages/core/src/verified-arithmetic.js
-            packages/core/src/verified-certificates.js
+            packages/ir/src/verified-certificates.js
             packages/core/src/verified-ranges.js
-      # The badge includes the entire core and CLI inventory, beyond the selected helpers.
+      # The badge includes the entire inventory of the IR, core and CLI, beyond the selected helpers.
       - name: Verify all self-check contracts and measure declaration coverage
         id: inventory
         run: pnpm exec tsx scripts/check-core.ts

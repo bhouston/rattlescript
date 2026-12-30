@@ -1,4 +1,4 @@
-import { integerInRange } from './verified-es.js';
+import { integerInRange, integerDomain } from '@verifyscript/ir';
 import type { MethodSources, Misfit } from './method-source.js';
 import { derivedClasses } from './patches.js';
 import { hasBase, superCall } from './subclasses.js';
@@ -65,7 +65,6 @@ import {
 } from './extensions.js';
 import { nullableDomain } from './null-guard.js';
 import { visitAll } from './untrusted.js';
-import { integerDomain } from './numeric-refinement.js';
 import { isEnumValue } from './refused-features.js';
 import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
