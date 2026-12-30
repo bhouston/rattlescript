@@ -705,6 +705,40 @@ export function put(s: Size): void { (s as any).width = ${value}; }
   expect((await store('2')).verified).toEqual(['claim']);
 });
 
+test('counts a new object that a spread can leave without a member for a function', async () => {
+  const store = (code: string, type = 'Size') =>
+    run({
+      'main.ts': `import './b.js';
+export interface Size { width: number }
+/** @ensures result === true */
+export function claim(s: ${type}): boolean { return typeof s.width === 'number'; }
+`,
+      'b.ts': `import type { Size } from './main.js';
+export class Box { size: Size = { width: 1 }; }
+export function make(x: Partial<Size>, s: Size, b: Box, take: (s: Size) => void): void { ${code}; }
+`,
+    });
+  for (const code of [
+    'take({ width: 1, ...x })',
+    'take({ ...s, ...x })',
+    'take(Object.assign({}, s, x))',
+    'const c = Object.assign({}, s, x); take(c)',
+    'const c = { ...s, ...x }; take(c)',
+    'let c: Size; c = Object.assign({}, s, x); take(c)',
+    'b.size = { ...b.size, ...x }',
+    'take(1 > 0 ? { ...s, ...x } : s)',
+  ])
+    for (const type of ['Size', '{ width: number }'])
+      expect((await store(code, type)).verified, `${code} ${type}`).toEqual([]);
+  for (const code of [
+    'take({ ...x, width: 1 })',
+    'take({ ...x, ...s })',
+    'take({ ...s, ...x, width: x.width ?? s.width })',
+    'const c: Partial<Size> = { ...s, ...x }; take({ ...c, width: 2 })',
+  ])
+    expect((await store(code)).verified, code).toEqual(['claim']);
+});
+
 test('counts a store to a generic object for a function with a type parameter', async () => {
   const store = (declared: string, change: string) =>
     run({

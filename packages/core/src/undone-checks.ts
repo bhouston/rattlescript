@@ -85,7 +85,7 @@ const isThis = (node: ts.Node) => node.kind === ts.SyntaxKind.ThisKeyword;
  * The members of a new object that a spread or `Object.assign` can give `undefined`, although their type does not say so,
  * each with the reason. For `{ ...options, ...patch }` with `patch: Partial<Options>`, TypeScript takes the type in `options`.
  */
-function lostMembers(object: ts.Expression, checker: ts.TypeChecker) {
+export function lostMembers(object: ts.Expression, checker: ts.TypeChecker) {
   const found = new Map<string, string>();
   const parts = ts.isObjectLiteralExpression(object)
     ? object.properties.map((p) => (ts.isSpreadAssignment(p) ? p.expression : p))

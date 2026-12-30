@@ -30,7 +30,16 @@ import { anyArguments, changes, keyOf, outsideStores } from './outside-stores.js
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
 import { testedCast } from './tested-casts.js';
-import { element, hiddenIn, lostMember, typeErrors, unsetField, unsetNames, wrongCopy } from './undone-checks.js';
+import {
+  element,
+  hiddenIn,
+  lostMember,
+  lostMembers,
+  typeErrors,
+  unsetField,
+  unsetNames,
+  wrongCopy,
+} from './undone-checks.js';
 import type { Location } from '@verifyscript/ir';
 
 /**
@@ -171,6 +180,12 @@ function lineOf(source: ts.SourceFile, offset: number, original: (loc: Location)
  * has to have the members of the shape, except for one of a type parameter.
  */
 function mayFit(object: FieldChange['object'], shape: ts.Type, checker: ts.TypeChecker, declared = false): boolean {
+  if (ts.isClassLike(object) && object.typeParameters) return true;
+  return mayFitType(checker.getTypeAtLocation(object), shape, checker, declared);
+}
+
+/** The same for the type of an object. */
+function mayFitType(given: ts.Type, shape: ts.Type, checker: ts.TypeChecker, declared: boolean): boolean {
   const reference = 'objectFlags' in shape && (shape as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference;
   const own = reference ? checker.getTypeArguments(shape as ts.TypeReference) : [];
   const args = [...(shape.aliasTypeArguments ?? []), ...own];
@@ -184,9 +199,9 @@ function mayFit(object: FieldChange['object'], shape: ts.Type, checker: ts.TypeC
     return checker.isTypeAssignableTo(type, shape) || (!exact && checker.isTypeAssignableTo(shape, type));
   };
   // The type of a literal itself allows no other members, but TypeScript accepts its object with them from a variable.
-  const type = checker.getWidenedType(checker.getTypeAtLocation(object));
+  const type = checker.getWidenedType(given);
   const exact = declared && !(type.flags & ts.TypeFlags.TypeParameter);
-  return (ts.isClassLike(object) && !!object.typeParameters) || fits(checker.getBaseConstraintOfType(type) ?? type);
+  return fits(checker.getBaseConstraintOfType(type) ?? type);
 }
 
 /** The array or the element that a change such as `(l.xs as any)[0] = 1` is to, and its keys in the field. */
@@ -729,6 +744,21 @@ export function wrongStores(
       return checker.getTypeArguments(type as ts.TypeReference).flatMap((one) => literals(one, seen));
     return literal ? [type] : [];
   };
+  /** The new objects of a file in which a spread or `Object.assign` can leave a member without a value of its type. */
+  const spreads = (source: ts.SourceFile) => {
+    const found: { node: ts.Expression; types: ts.Type[]; lost: Map<string, string> }[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isObjectLiteralExpression(node) || ts.isCallExpression(node)) {
+        const lost = lostMembers(node, checker);
+        const types = [checker.getTypeAtLocation(node), checker.getContextualType(node) ?? []].flat();
+        if (lost.size) found.push({ node, types, lost });
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    return found;
+  };
+  let incomplete: ReturnType<typeof spreads> | undefined;
   /** An accessor of an object that can have a type which declares the member as data, from a literal or a definition. */
   const accessorIn = (key: string, fits: (object: FieldChange['object']) => boolean) => {
     const mayStand = (object: ts.Expression) => {
@@ -919,6 +949,16 @@ export function wrongStores(
         const place = placeOf(source, node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
+    // A function gets a new object also without a store. A method compares it with the field that holds it.
+    if (asked && target && !checker.isTypeAssignableTo(checker.getUndefinedType(), target)) {
+      incomplete ??= all.flatMap(({ source }) => spreads(source));
+      for (const { node, types, lost } of incomplete) {
+        const message = lost.get(key);
+        if (!message || !types.some((type) => mayFitType(type, literal!, checker, true))) continue;
+        const place = placeOf(node.getSourceFile(), node.getStart());
+        return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
+      }
+    }
     for (const type of target ? literals(target, seen) : [])
       for (const { name: member } of checker.getPropertiesOfType(type)) {
         if (path && member !== path[0]) continue;
