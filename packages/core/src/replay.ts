@@ -91,8 +91,9 @@ function observe(subject) {
 }
 try {
   const module = await import(${JSON.stringify(pathToFileURL(file).href)});
-  const subject = module[${JSON.stringify(plan.name)}];
+  const subject = ${JSON.stringify(plan.path)}.reduce((value, key) => value?.[key], module);
   if (typeof subject !== 'function') throw new Error('Missing function export');
+  if (${plan.path[0] === 'default'} && subject.name !== ${JSON.stringify(plan.name)}) throw new Error('The module exports another function');
   writeFileSync(3, JSON.stringify(observe(subject)));
 } catch (error) {
   writeFileSync(3, JSON.stringify({ status: 'error', reason: String(error) }));
