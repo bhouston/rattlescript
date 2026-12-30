@@ -1408,9 +1408,13 @@ export declare class Money {
   each(f: (n: number) => void): void;
 }
 export interface Counter { next(): number; readonly count: number }
+export declare class Tally { readonly count: number; next(): number; reset(): void; any<T>(): T }
 `;
   const run = (code: string, options: Options = {}) =>
-    check({ 'acme/index.d.ts': types, 'main.ts': `import type { Counter, Money } from 'acme';\n${code}` }, options);
+    check(
+      { 'acme/index.d.ts': types, 'main.ts': `import type { Counter, Money, Tally } from 'acme';\n${code}` },
+      options,
+    );
 
   test('gives a method result with a type only', async () => {
     const report = await run(`/** @ensures implies(digits === 0, result) */
@@ -1420,23 +1424,37 @@ export function show(value: Money, places: number): string { value.reset(); retu
 /** @ensures result >= 0 */
 export function tip(value: Money): number { const t = value.tip(); return t !== null && t >= 0 ? t : 0; }
 /** @ensures implies(digits === 0, result) */
-export function calls(value: Money, digits: number): boolean { return fits(value, digits); }`);
-    expect(report).toMatchObject({ verified: ['fits', 'show', 'tip', 'calls'], messages: [] });
+export function calls(value: Money, digits: number): boolean { return fits(value, digits); }
+/** @ensures implies(max === 0, result) */
+export function below(t: Tally, max: number): boolean { t.reset(); return max === 0 || t.next() < max; }
+/** @ensures implies(max === 0, result) */
+export function passes(t: Tally, max: number): boolean { return below(t, max); }
+/** @ensures Object.is(result, t.count) */
+export function field(t: Tally): number { return t.count; }`);
+    expect(report).toMatchObject({
+      verified: ['fits', 'show', 'tip', 'calls', 'below', 'passes', 'field'],
+      messages: [],
+    });
   });
 
   test.each([
     ['value: Money', 'value.digits() >= 0', 'Postcondition failed'],
     ['value: Money', 'value.digits() === value.digits()', 'Postcondition failed'],
-    ['value: Money, xs: number[]', 'xs.length >= 0', 'can change this object'],
-    ['value: Money, o: { x: number }', 'o.x === o.x', 'can change this object'],
-    ['value: Money, d: Date', 'd === d', 'can change this object'],
-    ['value: Money', 'value.cents === value.cents', 'only its methods can be used'],
+    ['value: Money, xs: number[]', 'value.digits() < 0 || xs.length >= 0', 'can change this object'],
+    ['value: Money, o: { x: number }', 'value.digits() < 0 || o.x === o.x', 'can change this object'],
+    ['value: Money, d: Date', 'value.digits() < 0 || d === d', 'can change this object'],
+    ['value: Money', 'value.digits() < 0 || value.cents === value.cents', 'only its methods can be used'],
+    ['t: Tally', 't.next() < 0 || t.count === t.count', 'only its methods can be used'],
+    ['t: Tally, value: Money', 'value.digits() < 0 || t.count === t.count', 'can change this object'],
+    ['t: Tally, value: Money', 'resets(value) && t.count === t.count', 'can change this object'],
+    ['t: Tally', "typeof t.any<number>() === 'number'", 'has type parameters of its own'],
     ['value: Money', 'value.plus(1).digits() >= 0', 'Unsupported expression'],
     ['value: Money | null', 'value === null', 'found Money'],
     ['c: Counter', 'c.next() > c.next()', 'whose behavior is unknown'],
   ])('proves nothing else: (%s) %s', async (params, value, message) => {
-    const report = await run(`/** @ensures result */\nexport function f(${params}): boolean { return ${value}; }`);
-    expect(report.verified).toEqual([]);
+    const report = await run(`function resets(value: Money): boolean { value.reset(); return true; }
+/** @ensures result */\nexport function f(${params}): boolean { return ${value}; }`);
+    expect(report.verified).not.toContain('f');
     expect(report.messages.join()).toContain(message);
   });
 

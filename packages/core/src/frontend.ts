@@ -3155,6 +3155,17 @@ export function lower(
           if (library && isAsync(node))
             fail(param, `Other code can change ${id} while an async function waits. Pass the values that it needs`);
           if (library?.intrinsics) fail(param, 'Static intrinsic objects cannot be parameters');
+          const described =
+            external || trusted || library ? undefined : packageParameter(param, node, checker, approves);
+          if (described) {
+            firstOrder(param, 'Objects of a class of a package');
+            if (isAsync(node))
+              fail(param, `Other code can change ${id} while an async function waits. Pass the values that it needs`);
+            if (float64 && !numericPolicy.mixed)
+              fail(param, 'Library object parameters are unsupported in float64 mode');
+            objects.set(id, described);
+            continue;
+          }
           const keys = () => readKeys(param.name, checker);
           const part = library || dated || trusted ? undefined : schemaPart(type, checker, numericPolicy);
           const ofSchema = typeof part?.sort === 'string' ? undefined : part?.sort;
@@ -3282,16 +3293,6 @@ export function lower(
                 { name: id, sort: 'unknown', refinement: either.kinds },
                 { name: arrayIn(id), sort: either.sort, when: whenThere(id, 'unknown') },
               );
-              continue;
-            }
-            const described = external || trusted ? undefined : packageParameter(param, node, checker, approves);
-            if (described) {
-              firstOrder(param, 'Objects of a class of a package');
-              if (isAsync(node))
-                fail(param, `Other code can change ${id} while an async function waits. Pass the values that it needs`);
-              if (float64 && !numericPolicy.mixed)
-                fail(param, 'Library object parameters are unsupported in float64 mode');
-              objects.set(id, described);
               continue;
             }
             if (type && given.flags & ts.TypeFlags.Object) refuseOtherSchema(type, checker);

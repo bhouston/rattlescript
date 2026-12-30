@@ -168,23 +168,54 @@ function packageObject(type: ts.Type): Library | undefined {
   };
 }
 
-/** The parameter of a checked function whose type is a class of a package without contracts. */
+/** Whether a function calls a method of a parameter, itself or through a function that it passes the parameter to. */
+function callsMethod(
+  param: ts.ParameterDeclaration,
+  checker: ts.TypeChecker,
+  seen = new Set<ts.ParameterDeclaration>(),
+): boolean {
+  if (seen.has(param) || !ts.isIdentifier(param.name)) return false;
+  seen.add(param);
+  const symbol = checker.getSymbolAtLocation(param.name);
+  const isParam = (node: ts.Expression) => ts.isIdentifier(node) && checker.getSymbolAtLocation(node) === symbol;
+  const visit = (node: ts.Node): boolean => {
+    if (ts.isCallExpression(node)) {
+      const { expression: callee } = node;
+      if (ts.isPropertyAccessExpression(callee) && isParam(callee.expression))
+        if ((checker.getSymbolAtLocation(callee.name)?.flags ?? 0) & ts.SymbolFlags.Method) return true;
+      const parameters = checker.getResolvedSignature(node)?.declaration?.parameters;
+      const passed = node.arguments.some((arg, i) => {
+        const to = isParam(arg) ? parameters?.[i] : undefined;
+        return !!to && ts.isParameter(to) && callsMethod(to, checker, seen);
+      });
+      if (passed) return true;
+    }
+    return !!ts.forEachChild(node, visit);
+  };
+  return visit(param.parent);
+}
+
+/**
+ * The parameter of a checked function whose type is a class of a package without contracts, if a method of it is called.
+ * Any other one is read as a record, whose fields do not change.
+ */
 export function packageParameter(
   param: ts.ParameterDeclaration,
   fn: ts.FunctionLikeDeclaration,
   checker: ts.TypeChecker,
   approves: (name: string) => boolean,
 ) {
-  const object = packageObject(checker.getTypeAtLocation(param));
+  const opaque = (p: ts.ParameterDeclaration) => {
+    const found = packageObject(checker.getTypeAtLocation(p));
+    return found && callsMethod(p, checker) ? found : undefined;
+  };
+  const object = opaque(param);
   if (!object) return;
   const from = packageName(object.file)!;
   if (!approves(from) && !approves(object.file))
     fail(param, `Cannot use ${object.unknown}: the types of ${from} are not approved`);
   // Nothing says what its methods change. They cannot reach a primitive value or an object that the function makes.
-  const changed = fn.parameters.find((p) => {
-    const type = checker.getTypeAtLocation(p);
-    return p !== param && !primitive(type) && !packageObject(type);
-  });
+  const changed = fn.parameters.find((p) => p !== param && !primitive(checker.getTypeAtLocation(p)) && !opaque(p));
   if (changed)
     fail(
       changed,
@@ -210,6 +241,9 @@ function packageCall(
   const at = signature?.declaration;
   if (!at || !(ts.isMethodDeclaration(at) || ts.isMethodSignature(at)))
     return fail(call, `Expected a method that the package declares, found ${name}`);
+  // The caller chooses the type arguments, so the package does not declare what they say about the result.
+  if (at.typeParameters)
+    fail(call, `${name} has type parameters of its own, so its declaration does not give the type of its result`);
   const result = checker.getReturnTypeOfSignature(signature);
   const sort = result.flags & ts.TypeFlags.Void ? 'void' : scalarSort(result, checker);
   if (!sort)

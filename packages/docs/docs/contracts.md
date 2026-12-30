@@ -163,9 +163,10 @@ export function fits(value: Decimal, digits: number): boolean {
 
 VerifyScript trusts only the type of the result, and that the method does not run forever. Each call can give another value and can throw. Nothing says what a method changes, so these limits apply:
 
-- The other parameters are numbers, strings, booleans, bigints or more such objects. For another object or array, pass the values that the function needs.
-- A method takes only such scalars, and gives one, `null` or nothing. The result can have the type `number | null`, but not `any` or `undefined`.
-- The fields of the object, a chain such as `value.plus(1).precision()`, and a parameter that can be `null` or `undefined` are unsupported. So are async functions and class methods.
+- The other parameters are numbers, strings, booleans, bigints or more objects whose methods the function calls. For another object or array, pass the values that the function needs.
+- A method takes only such scalars, and gives one, `null` or nothing. The result can have the type `number | null`, but not `any` or `undefined`. A method with type parameters of its own, such as `get<T>(): T`, is unsupported, because the caller chooses the type of the result.
+- A function that calls a method cannot read the fields of the object. A function that calls none can read them, as those of any object.
+- A chain such as `value.plus(1).precision()` and a parameter that can be `null` or `undefined` are unsupported. So are async functions and class methods.
 - A contract cannot call the methods.
 
 ### Your own code is not trusted
