@@ -537,7 +537,7 @@ export function f(): bigint { return half(next); }`,
       ).messages;
     expect(await run('export interface T { readonly a: bigint }')).toEqual([]);
     expect(await run('export type T = number')).toEqual([]);
-    expect((await run('export type T = object')).join()).toContain('Expected bigint, number, boolean or string');
+    expect((await run('export type T = symbol')).join()).toContain('Expected bigint, number, boolean or string');
   });
 
   test('calls from class methods and isolated functions', async () => {
