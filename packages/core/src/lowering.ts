@@ -1160,13 +1160,13 @@ export class Lowering {
       isAny(type) &&
       ts.isElementAccessExpression(node) &&
       ts.isIdentifier(node.expression) &&
-      this.allocated.has(this.irName(node.expression)) &&
+      this.allocated.has(this.nameOf(node.expression)) &&
       ts.isBinaryExpression(node.parent) &&
       node.parent.right === node &&
       node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
       ts.isElementAccessExpression(node.parent.left) &&
       ts.isIdentifier(node.parent.left.expression) &&
-      this.allocated.has(this.irName(node.parent.left.expression))
+      this.allocated.has(this.nameOf(node.parent.left.expression))
     )
       return value;
     // TypeScript accepts it for a type such as 0 | 1, but no sort does.
