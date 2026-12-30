@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, expect, test } from 'vitest';
+import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-isolated-imports-'));
@@ -605,4 +605,64 @@ ${f('wrong', 'number', 'return 1;', '2')}`,
       'Postcondition failed',
     ]),
   );
+});
+
+describe('imported texts and booleans (#2121)', () => {
+  const texts = `export const greeting = 'hello';
+export const mark = \`a$'\\n\`;
+export const on = true;
+export let changing = 'hello';
+export const joined = 'hel' + 'lo';
+export const cast = /** @type {any} */ ('hello');`;
+  const run = (ensures: string, value: string, type = 'string') =>
+    check({
+      'texts.js': texts,
+      'main.js': `import { greeting, mark, on, changing, joined, cast } from './texts.js';
+/** @param {string} name
+ * @returns {${type}}
+ * @ensures ${ensures} */
+export function f(name) { return ${value}; }`,
+    });
+
+  test.each<[string, string, string?]>([
+    ['result.length === name.length + 5', 'greeting + name'],
+    ["result === 'hello'", 'greeting'],
+    ["result === `a$'\\n`", 'mark'],
+    ['result', 'on', 'boolean'],
+  ])('%s: %s', async (ensures, value, type) => {
+    expect(await run(ensures, value, type)).toMatchObject({ verified: ['f'], diagnostics: [] });
+  });
+
+  test.each([
+    ['result.length === name.length + 4', 'greeting + name', 'string', 'Postcondition failed'],
+    ['!result', 'on', 'boolean', 'Postcondition failed'],
+    ["result === 'hello'", 'changing', 'string', 'Mutable numeric import changing'],
+    ["result === 'hello'", 'joined', 'string', 'Expected a closed numeric import, or one'],
+    ["result === 'hello'", 'cast', 'string', 'Expected a closed numeric import, or one'],
+    ['true', 'greeting', 'number', "Type 'string' is not assignable to type 'number'"],
+  ])('refuses %s: %s', async (ensures, value, type, message) => {
+    const { verified, diagnostics } = await run(ensures, value, type);
+    expect(verified).toEqual([]);
+    expect(diagnostics.map((d) => d.message)).toEqual([expect.stringContaining(message)]);
+  });
+
+  test('a field with a number does not take an imported text', async () => {
+    const box = (body: string, ensures = 'true') => ({
+      'texts.js': texts,
+      'main.js': `import { greeting } from './texts.js';
+export class Box {
+  constructor() {
+    /** @type {number} */
+    this.n = 0;
+    /** @type {string} */
+    this.s = '';
+  }
+  /** @ensures ${ensures} */
+  set() { ${body} }
+}`,
+    });
+    expect(await check(box('this.s = greeting;', "this.s === 'hello'"))).toMatchObject({ verified: ['Box.set'] });
+    expect((await check(box('this.s = greeting;', "this.s === 'hell'"))).verified).toEqual([]);
+    expect((await check(box('this.n = greeting;'))).verified).toEqual([]);
+  });
 });
