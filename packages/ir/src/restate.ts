@@ -209,7 +209,24 @@ export function restate(ctx: Context, formulas: Bool[]): Restated | undefined {
     }
   }
 
+  /**
+   * `k / x` as an infinity, for a literal k. `1 / x === -Infinity` is the usual test for -0. It says only that x has
+   * that sign and is small enough, so it needs no bits of a quotient.
+   */
+  function overflow(quotient: FP, value: number | undefined): Bool | undefined {
+    if (value === undefined || Number.isFinite(value) || Number.isNaN(value)) return;
+    if (kindOf(quotient) !== Op.Z3_OP_FPA_DIV || !nearest(quotient)) return;
+    const [k, x] = [fp.constant(quotient.arg(1) as FP), quotient.arg(2) as FP];
+    if (!k || !Number.isFinite(k)) return;
+    const negative = k > 0 !== value > 0;
+    const most = mostToOverflow(Math.abs(k));
+    const small = fp.compare(negative ? '>=' : '<=', x, ctx.Float.val(negative ? -most : most, ctx.Float.sort64()))!;
+    return (visit(negative ? x.isNegative() : x.isPositive()) as Bool).and(visit(small) as Bool);
+  }
+
   function equal(a: FP, b: FP): Bool | undefined {
+    const infinite = overflow(a, literalOf(b)) ?? overflow(b, literalOf(a));
+    if (infinite) return infinite;
     const [left, right] = [wholeOf(a), wholeOf(b)];
     if (left && right) return where(left.z.eq(right.z).and(left.minus.eq(right.minus)), left, right);
     const [whole, other] = left ? [left, b] : [right, a];
@@ -226,7 +243,7 @@ export function restate(ctx: Context, formulas: Bool[]): Restated | undefined {
     if (!isDouble(a) || !a.eqIdentity(second.arg(0)) || !b.eqIdentity(second.arg(1)) || a.eqIdentity(b)) return;
     const [left, right] = [wholeOf(a), wholeOf(b)];
     if (left && right) return where(left.z.eq(right.z), left, right);
-    const [x, value] = [fp.constant(a), fp.constant(b)];
+    const [x, value] = [literalOf(a), literalOf(b)];
     // Z3 replaces a term that is equal to a literal. Only 0 is `===` to another value, and NaN to none.
     if (x !== undefined || value !== undefined) return x || value ? (visit(a.eq(b)) as Bool) : undefined;
     if (!finite(a) && !finite(b)) return;
@@ -297,6 +314,31 @@ export function restate(ctx: Context, formulas: Bool[]): Restated | undefined {
     if (error instanceof TooLarge) return;
     throw error;
   }
+}
+
+/** A literal, or a quotient of two such as `-(1 / 0)`. */
+function literalOf(t: FP): number | undefined {
+  const value = fp.constant(t);
+  if (value !== undefined) return value;
+  const kind = kindOf(t);
+  if (kind === Op.Z3_OP_FPA_NEG) {
+    const inner = literalOf(t.arg(0) as FP);
+    return inner === undefined ? undefined : -inner;
+  }
+  if (kind !== Op.Z3_OP_FPA_DIV || !isDouble(t) || !nearest(t)) return;
+  const [a, b] = [fp.constant(t.arg(1) as FP), fp.constant(t.arg(2) as FP)];
+  return a === undefined || b === undefined ? undefined : a / b;
+}
+
+/** The largest x for which `k / x` is Infinity, for a positive k. That of a very small k is 0. */
+function mostToOverflow(k: number): number {
+  let [most, above] = [0n, top];
+  while (above - most > 1n) {
+    const middle = (most + above) / 2n;
+    if (k / valueAt(middle) === Infinity) most = middle;
+    else above = middle;
+  }
+  return valueAt(most);
 }
 
 /** The bits of Infinity, which are also its place in the order of the float64 values from 0 on. */
@@ -438,8 +480,8 @@ const maxCompared = 12;
  * place outside the range is NaN too. That only adds models with several NaN, so `unsat` is a proof.
  *
  * With `abstract`, for an attempt that can only prove, each other operation becomes a fresh function of its operands. The
- * actual operation is one of these functions, and the facts about rounding are true for it. A part of the formulas
- * without such a form is left out.
+ * actual operation is one of these functions, and the facts about rounding are true for it. An array with changed
+ * elements becomes the array of their places with the same changes. A part of the formulas without such a form is left out.
  */
 export function ordered(ctx: Context, formulas: Bool[], abstract = false): Ordered | undefined {
   class Calculates extends Error {}
@@ -457,8 +499,22 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
     ctx.And(isNumber(a), isNumber(b), compareInts(op, plain(a), plain(b)));
   const mirror = (a: Arith) => ctx.Int.val(-1).sub(a);
 
+  const arrays = new Map<number, Z3Expr>();
+  let changed = false;
+  /** The places of the elements. */
   function array(t: Z3Expr): Z3Expr {
-    if (kindOf(t) !== Op.Z3_OP_UNINTERPRETED || t.numArgs()) throw new Calculates();
+    let result = arrays.get(t.id());
+    if (!result) arrays.set(t.id(), (result = changedArray(t)));
+    return result;
+  }
+  function changedArray(t: Z3Expr): Z3Expr {
+    const kind = kindOf(t);
+    if (abstract && (kind === Op.Z3_OP_STORE || kind === Op.Z3_OP_ITE)) {
+      changed = true;
+      if (kind === Op.Z3_OP_ITE) return ctx.If(visit(t.arg(0)) as Bool, array(t.arg(1)), array(t.arg(2)));
+      return (array(t.arg(0)) as SMTArray).store(visit(t.arg(1)) as Arith, visit(t.arg(2)) as Arith);
+    }
+    if (kind !== Op.Z3_OP_UNINTERPRETED || t.numArgs()) throw new Calculates();
     return ctx.Const('#places ' + String(t.decl().name()), ctx.Array.sort(int, int));
   }
   /** Whether an array has float64 elements at integer positions. */
@@ -623,7 +679,7 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
         throw error;
       }
     });
-    return functions.size ? { formulas: [...translated, ...facts(split)], places } : undefined;
+    return functions.size || changed ? { formulas: [...translated, ...facts(split)], places } : undefined;
   } catch (error) {
     if (error instanceof Calculates || error instanceof TooLarge) return;
     throw error;
@@ -664,6 +720,13 @@ export function onlyFloats(formulas: Bool[]): boolean {
   };
   return useFloats(formulas) && !!termsOf(formulas)?.every(allowed);
 }
+
+/** Whether an unknown function gets an argument that is calculated from a square root. */
+export const rootInCall = (formulas: Bool[]): boolean =>
+  formulas.some((formula) => formula.sexpr().includes('(fp.sqrt ')) &&
+  !!termsOf(formulas)?.some(
+    (t) => kindOf(t) === Op.Z3_OP_UNINTERPRETED && t.numArgs() > 0 && t.sexpr().includes('(fp.sqrt '),
+  );
 
 /**
  * Formulas that are only about float64 values and bits, with an unknown value for each call of an unknown function. Z3
