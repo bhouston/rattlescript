@@ -76,6 +76,37 @@ function mayFit(
   };
 }
 
+/**
+ * Whether a place has, or gets, an object literal that only leaves out fields which can be undefined. The JavaScript
+ * form of an interface cannot say that a field is optional. Another object can have such a field with any value, which
+ * its type does not show, so its error stays.
+ */
+function leavesOutUndefined(source: ts.SourceFile, start: number, end: number, checker: ts.TypeChecker): boolean {
+  const at = (node: ts.Node) => node.getStart() === start && node.end === end;
+  const visit = (node: ts.Node): ts.Expression | undefined => {
+    if (node.pos > start || node.end < end) return;
+    if (ts.isObjectLiteralExpression(node) && at(node)) return node;
+    // TypeScript reports a missing field at the target.
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && at(node.left))
+      return node.right;
+    if (ts.isPropertyDeclaration(node) && at(node.name)) return node.initializer;
+    return ts.forEachChild(node, visit);
+  };
+  const literal = visit(source);
+  if (!literal || !ts.isObjectLiteralExpression(literal)) return false;
+  const type = checker.getContextualType(literal);
+  if (!type || type.isUnion() || literal.properties.some((p) => !p.name || ts.isComputedPropertyName(p.name)))
+    return false;
+  const given = checker.getTypeAtLocation(literal);
+  return checker.getPropertiesOfType(type).every((field) => {
+    const declared = checker.getTypeOfSymbolAtLocation(field, literal);
+    const own = given.getProperty(field.name);
+    return own
+      ? checker.isTypeAssignableTo(checker.getTypeOfSymbolAtLocation(own, literal), declared)
+      : declared.isUnion() && declared.types.some(({ flags }) => flags & ts.TypeFlags.Undefined);
+  });
+}
+
 /** What does not fit where the code of a file stores it: its type errors that say so, and each {@link hiddenMisfits}. */
 export function misfitsOf(
   source: ts.SourceFile,
@@ -91,6 +122,7 @@ export function misfitsOf(
   const errors = diagnostics.flatMap(({ code, start, length, messageText }) => {
     if (!misfitCodes.has(code) || start === undefined) return [];
     const end = start + length!;
+    if (leavesOutUndefined(source, start, end, checker)) return [];
     const message = typeof messageText === 'string' ? messageText : messageText.messageText;
     return { start, end, message, ...mayFit(source, start, end, checker) };
   });

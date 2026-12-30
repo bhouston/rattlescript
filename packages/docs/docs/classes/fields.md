@@ -242,7 +242,7 @@ If the elements are numbers, strings, booleans or bigints, the contract can also
 
 A method can also remove the last element with `pop()` as a statement. The length then is one less, or still `0` if the array was empty. To use the element, read it first, as in `const last = this.scores[this.scores.length - 1]`.
 
-The numbers in a pushed object literal must fit the declared types of its fields, such as `uint8`. An object of another type needs the same numeric types in its own fields.
+The numbers in a pushed object literal must fit the declared types of its fields, such as `uint8`. The literal can leave out an optional field. An object of another type needs the same numeric types in its own fields, and has to declare the optional ones too.
 
 **Limits.**
 
