@@ -546,6 +546,29 @@ const quiet = new Set<Expr['kind']>([
   'store',
 ]);
 
+// Each disjunct supplies an exact value under which to check the same
+// consequent. Keep the guard, including any other conjuncts, in each case.
+function specializeText(guard: Bool, claim: Bool): Bool | undefined {
+  const { ctx } = guard;
+  let remaining = 8;
+  const specialize = (condition: Bool): Bool | undefined => {
+    if (--remaining < 0) return;
+    if (ctx.isOr(condition)) {
+      const parts = (condition.children() as Bool[]).map(specialize);
+      if (parts.every((part): part is Bool => !!part)) return ctx.And(...parts);
+      return;
+    }
+    const terms = ctx.isAnd(condition) ? (condition.children() as Bool[]) : [condition];
+    for (const term of terms) {
+      if (!ctx.isEq(term)) continue;
+      const [key, value] = term.children();
+      if (ctx.isString(key) && ctx.isConst(key) && ctx.isString(value) && constantText(value) !== undefined)
+        return condition.implies(ctx.substitute(claim, [key, value]) as Bool);
+    }
+  };
+  return specialize(guard);
+}
+
 /**
  * The test with each condition of the path replaced by its value. The result of a return is then the same term
  * as the branch of `@ensures result === (test ? a : b)` that belongs to it, however hard the arithmetic is.
@@ -3480,6 +3503,10 @@ class Execution {
             const term = env.get(guard.left.name);
             const value = floatingLiteral(guard.right);
             if (term?.sort === 'float64' && (value === 0 || value === 1)) right = fp.specialize(right, term.z, value);
+          }
+          if (e.op === '||' && this.inClause && this.ctx.isNot(left)) {
+            const specialized = specializeText(left.children()[0] as Bool, right);
+            if (specialized) right = specialized;
           }
           const both = [...(known ?? []), ...(apart(other)[side] ?? [])];
           return bool(e.op === '&&' ? left.and(right) : left.or(right), both.length ? { [side]: both } : undefined);
