@@ -468,7 +468,7 @@ export function split(x: number) { return x < 0 ? ([x, 1] as const) : ([x, 0] as
 /** @ensures ${post} */
 export function f(x: number): number { const [a, b] = split(x); return b; }
 /** @ensures Object.is(result, x) */
-export function g(x: number): number { return split(x)[0]; }`;
+export function g(x: number): number { const [a] = split(x); return a; }`;
   expect((await verify([save(code('result === 0 || result === 1'))])).verified).toEqual(['split', 'g']);
   expect((await verify([save(code('Object.is(result, split(x)[1]) || true'))])).verified).not.toContain('f');
 });
