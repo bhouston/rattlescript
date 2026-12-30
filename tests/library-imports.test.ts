@@ -1458,6 +1458,22 @@ export function field(t: Tally): number { return t.count; }`);
     expect(report.messages.join()).toContain(message);
   });
 
+  test('its methods can change the page', async () => {
+    const f = (name: string, params: string, body: string) =>
+      `/** @ensures result */\nexport function ${name}(${params}): boolean { ${body} }\n`;
+    const code =
+      f('same', 'w: Widget', "const old = w.matches('.on'); w.toggle(); return old === w.matches('.on');") +
+      f('called', 'w: Widget', "const old = w.matches('.on'); flips(w); return old === w.matches('.on');") +
+      f('kept', 'w: Widget', "const old = w.matches('.on'); return old === w.matches('.on');") +
+      'function flips(w: Widget): boolean { w.toggle(); return true; }\n';
+    const report = await check({
+      'acme/index.d.ts': 'export declare class Widget extends HTMLElement { toggle(): void }',
+      'main.ts': `/// <reference lib="dom" />\nimport type { Widget } from 'acme';\n${code}`,
+    });
+    expect(report.verified).toContain('kept');
+    for (const name of ['same', 'called']) expect(report.verified).not.toContain(name);
+  });
+
   test('a contract cannot call a method, and a method cannot take a function', async () => {
     const contract =
       '/** @ensures result === value.digits() */\nexport function f(value: Money): number { return value.digits(); }';

@@ -257,28 +257,31 @@ function packageCall(
       fail(arg, `Pass only scalars to ${name}, because no contract says what it changes`);
     return lowering.expression(arg, scope, executable);
   });
+  const spec: ExternalMethod = {
+    name,
+    params: args.map((arg, i) => ({ name: 'arg' + i, sort: arg.sort })),
+    fields: new Set(),
+    float64: sort.startsWith('float'),
+    sort,
+    requires: [],
+    ensures: [],
+    throws: true,
+    declaration: {
+      package: packageName(at.getSourceFile().fileName),
+      name,
+      declaration: at.getText(),
+      ...location(at),
+    },
+  };
+  // Its code can change every element of the page, also this one.
+  lowering.pageWrites.add(spec);
   return {
     kind: 'external',
     loc: location(call),
     receiver,
     args: args.map(({ expr }) => expr),
     guard: [],
-    spec: {
-      name,
-      params: args.map((arg, i) => ({ name: 'arg' + i, sort: arg.sort })),
-      fields: new Set(),
-      float64: sort.startsWith('float'),
-      sort,
-      requires: [],
-      ensures: [],
-      throws: true,
-      declaration: {
-        package: packageName(at.getSourceFile().fileName),
-        name,
-        declaration: at.getText(),
-        ...location(at),
-      },
-    },
+    spec,
   };
 }
 
