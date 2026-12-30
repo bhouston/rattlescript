@@ -610,6 +610,11 @@ function lowerWith(
 
   /** The type of a field, which can also be a map. A parameter with such a type is a value of its own. */
   function fieldType(node: ts.TypeNode | undefined): Declared | undefined {
+    if (node && nullableDomain(node)?.null && !canBeUndefined(node)) {
+      const presentType = present(node);
+      const record = presentType && ts.isTypeLiteralNode(presentType) && classFieldType(presentType, true);
+      if (record && typeof record === 'object') return { sort: 'object', known: true, nullable: true, type: record };
+    }
     const declared = declaredType(node);
     const type = !declared && node && present(node);
     if (!type || canBeUndefined(node)) return declared;
@@ -2238,6 +2243,13 @@ function lowerWith(
       const object = lowering.expression(node.expression, scope, mode);
       const type = object.object?.type;
       const getter = type && methods.accessor(type, node.name.text, true);
+      if (!getter && type?.record && nullableDomain(type.record.get(node.name.text))) {
+        const read = nullableField(object, node.name.text, node, mode);
+        if (read?.declared && read.domain.numeric) {
+          const sort = nullableSort(read.declared.sort, read.domain);
+          return any({ sort, expr: scalarValue(read, sort) });
+        }
+      }
       if (!getter) return;
       const overrides = methods.overriding(methods.resolve(type), getter);
       if (overrides.length) return any(readAny(lowering, node, mode, object, getter, overrides));
@@ -2381,7 +2393,7 @@ function lowerWith(
     /** The state of `object.key` if its declaration or a precondition says that it can be null or undefined. */
     function nullableField(object: Typed, key: string, node: ts.Node, mode: Mode, kind: Access['kind'] = 'read') {
       const { type, path } = object.object ?? {};
-      if (!type || type.record || type.element) return;
+      if (!type || type.element) return;
       const annotation = methods.fieldTypeNode(type, key);
       const stated = !annotation && views.nulls.has(path + '.' + key);
       const domain: NullableDomain | undefined = stated ? { null: true, undefined: false } : nullableDomain(annotation);
@@ -3450,6 +3462,29 @@ function lowerWith(
         return [{ kind: 'return', expr: self.expr, loc }];
       if (missing && ts.isReturnStatement(node)) {
         const { expression: value } = node;
+        if (value && scalarResult && missing.text === true && ts.isConditionalExpression(value)) {
+          const test = truth(
+            lowering.expression(value.condition, scope, {}, { condition: true }),
+            value.condition,
+            fail,
+          );
+          const arm = (branch: ts.Expression) => {
+            const from = nullish(lowering, branch, scope, {});
+            if (from) {
+              if (from.domain && from.domain.text !== true) return fail(branch, 'Expected a string or missing text');
+              held(from, missing, 'The result', branch);
+              return scalarValue(from, result!.sort);
+            }
+            return convert(lowering.expression(branch, scope, {}), result!.sort, branch);
+          };
+          return [
+            {
+              kind: 'return',
+              expr: { kind: 'conditional', test, yes: arm(value.whenTrue), else: arm(value.whenFalse), loc },
+              loc,
+            },
+          ];
+        }
         const from: Nullish | undefined = value
           ? nullish(lowering, value, scope, {})
           : { kind: { kind: 'literal', value: 1n, loc } };
