@@ -49,6 +49,8 @@ For longer strings the comparisons are lexicographic. It is up to the caller to 
 
 We scanned the production tree and probed 95 unannotated declarations and class methods in isolation. Eleven checked functions existed before the study. Seven extract decisions from larger functions. The constructor calls in `functions/compare.js` rely on the CommonJS `SemVer` import, and full range expansion depends on shared regex tables and mutable caches. The ten selected test files for the version classes, comparison, differences, truncation, subsets, identifiers and whitespace all passed.
 
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 15 of the 18 contracts allow only one result for each permitted input, and 4 of these repeat the body of the function. Another 3 allow more than one result for some input.
+
 ## Run it yourself
 
 From the root of the [node-semver study branch](https://github.com/bhouston/node-semver/tree/verifyscript-contracts), run the VerifyScript CLI.

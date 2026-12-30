@@ -43,6 +43,8 @@ For `toFiniteNumber` the fork stores the coerced value in a local because an ass
 
 The [query encoder](https://github.com/bhouston/axios/blob/verifyscript-contracts/lib/helpers/buildURL.js) preserves the empty string. A stronger contract for a single space produces an abstract model with two plus signs. Running the reduced example gives one plus sign ([#1500](https://github.com/bhouston/verifyscript/issues/1500)). The truthiness guard in `isReactNativeBlob` also blocks a record contract ([#1496](https://github.com/bhouston/verifyscript/issues/1496)).
 
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 13 of the 33 contracts allow only one result for each permitted input, and 2 of these repeat the body of the function. Another 18 allow more than one result for some input. The review gives no answer for the other 2.
+
 ## Run it yourself
 
 From the [Axios study branch](https://github.com/bhouston/axios/tree/verifyscript-contracts), run the [full verification command](https://github.com/bhouston/axios/blob/verifyscript-contracts/VERIFYSCRIPT.md) with the VerifyScript CLI on your path. To check the example alone, run `vsc check --isolated lib/utils.js`.

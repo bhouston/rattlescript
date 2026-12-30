@@ -50,3 +50,5 @@ pnpm verify
 ## Limits to further coverage
 
 The DOM and WebGPU declarations disagree about the type of `maxStorageBuffersInVertexStage`. Adding a contract that relates the rectangle returned by [`getBoundingClientRect()`](https://github.com/bhouston/verifyscript/issues/1417) to the canvas dimensions exposes that conflict and prevents verification of both dimension getters. The regression test covers cleanup when unmapping throws.
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 1 of the 5 contracts allows only one result for each permitted input. The review gives no answer for the other 4.

@@ -75,3 +75,5 @@ pnpm verify
 ## Limits to further coverage
 
 The proofs check which `toFixed` call supplies the text. VerifyScript can prove [exact digits for constants](../strings.md#convert-integers-to-strings), while the digits for [symbolic inputs](https://github.com/bhouston/verifyscript/issues/1410) remain unspecified. A direct call to `net.createConnection` still needs a model of asynchronous effects. The [Node contract pack](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/node/README.md#functions-that-you-import) lets `fs.existsSync` return either boolean on each call. A later read can fail even if the path existed. The cache scan still needs directory enumeration, metadata and a proof that recursive traversal terminates.
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 5 of the 8 contracts allow only one result for each permitted input. Another 2 allow more than one result for some input. The review gives no answer for the last one.

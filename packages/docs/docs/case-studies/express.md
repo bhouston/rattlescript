@@ -45,6 +45,8 @@ We scanned every production function and probed eleven unannotated declarations 
 
 For `forwardedHost`, the study checks length bounds. The [prefix property](https://github.com/bhouston/verifyscript/blob/main/tests/query-strings.test.ts) also follows when the input has a comma. Taking the substring before it and trimming only the end preserves a prefix, even when the first field is empty. Trimming the start would lose the leading space in `" host,proxy"`.
 
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 10 of the 15 contracts allow only one result for each permitted input, and 2 of these repeat the body of the function. Another 5 allow more than one result for some input.
+
 ## Run it yourself
 
 From the root of the [Express study branch](https://github.com/bhouston/express/tree/verifyscript-contracts), run the VerifyScript CLI.

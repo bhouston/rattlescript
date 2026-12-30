@@ -7,7 +7,8 @@ description: Instructions for a coding agent that sets up VerifyScript in an exi
 These are instructions for a coding agent. To use them, open your project and give your agent this prompt:
 
 ```text
-Set up VerifyScript in this project and start verifying it. Follow https://verifyscript.org/docs/agent-setup
+Use this guide to set up VerifyScript in this project:
+https://verifyscript.org/docs/agent-setup
 ```
 
 The rest of this page is written for the agent.
