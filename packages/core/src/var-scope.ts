@@ -118,6 +118,19 @@ function checkVar(d: ts.VariableDeclaration, within: ts.Node, checker: ts.TypeCh
   }
 }
 
+/** A stable array binding can use the same IR as a const. Element writes have separate checks. */
+export function checkArrayBinding(d: ts.VariableDeclaration) {
+  if (d.parent.flags & ts.NodeFlags.Const) return;
+  const name = d.name;
+  if (
+    !ts.isIdentifier(name) ||
+    namesOf(d.getSourceFile())
+      .get(name.text)
+      ?.some((use) => assigned(use) && bindingsOf(use).includes(name))
+  )
+    fail(d, 'Array locals must be const or never assigned again');
+}
+
 /** Check each `var` of a function, so that lowering can treat it like `let`. */
 export function checkVars(fn: ts.FunctionLikeDeclaration, checker: ts.TypeChecker) {
   const visit = (node: ts.Node): void => {
