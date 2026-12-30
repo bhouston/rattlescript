@@ -325,3 +325,57 @@ test.each([
   expect((await check(corrected, {})).verified).toEqual(['size', 'head', 'zero', 'f']);
   expect(evaluate(corrected, 'f').f!()).toBe(true);
 });
+
+const exists = `/** @param {readonly number[]} xs\n * @returns {boolean}\n * @ensures result === xs.includes(1) */
+export function named(xs) { if (xs.indexOf) return xs.indexOf(1) > -1; return false; }
+/** @param {number[]} xs\n * @returns {boolean}\n * @ensures result === xs.includes(1) */
+export function typed(xs) { return typeof xs.indexOf === 'function' ? xs.indexOf(1) > -1 : false; }
+/** @param {string} s\n * @param {bigint} a\n * @returns {bigint}\n * @ensures result === a */
+export function others(s, a) { return !Array.isArray || typeof s.trim === 'undefined' ? 0n : a; }
+`;
+test.each(modes)('a built-in method exists with options %j', async (options) => {
+  const report = await check(exists, options);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['named', 'typed', 'others']);
+});
+
+test('only a method that the language declares on a present value is known to exist', async () => {
+  const report = await check(
+    `declare global {
+  interface Array<T> { shiny?: () => T }
+  interface ReadonlyArray<T> { shiny?: () => T }
+}
+/** @ensures result === 1 */
+export function wrong(): number { return !Array.isArray ? 1 : 0; }
+/** @ensures result === 1 */
+export function length(xs: readonly number[]): number { return xs.length ? 1 : 0; }
+/** @ensures result === 1 */
+export function shadowed(Array: { isArray?: number }): number { return Array.isArray ? 1 : 0; }
+/** @ensures result === 1 */
+export function own(o: { indexOf?: number }): number { return o.indexOf ? 1 : 0; }
+/** @ensures result === 1 */
+export function optional(xs: readonly number[]): number { return !xs.shiny ? 0 : 1; }
+/** @ensures result === 1 */
+export function missing(xs: readonly number[] | null): number { return xs === null ? 1 : !xs.indexOf ? 0 : 1; }
+/** @ensures result === 1 */
+export function late(): number { let xs!: readonly number[]; return !xs.indexOf ? 0 : 1; }
+/** @ensures result === 1 */
+export function plain(o: { a: number }): number { return !o.hasOwnProperty ? 0 : 1; }
+/** @ensures true */
+export function kept(xs: readonly number[]): unknown { return xs.indexOf || 1; }`,
+    {},
+    'ts',
+  );
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    'Unsupported array property',
+    'Unsupported array property',
+    'Unsupported array property',
+    'hasOwnProperty belongs to a built-in object, so reading it can run a getter',
+    'Unsupported array property',
+    'Postcondition failed',
+    'Postcondition failed',
+    'Postcondition failed',
+    'Postcondition failed',
+  ]);
+});
