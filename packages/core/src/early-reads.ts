@@ -183,6 +183,9 @@ function tested(node: ts.Node): boolean {
     return ts.isExpressionStatement(chain.parent) || tested(chain);
   }
   if (ts.isTypeOfExpression(parent)) return true;
+  // These do nothing without a timer.
+  if (ts.isCallExpression(parent) && ts.isIdentifier(parent.expression) && parent.arguments[0] === node)
+    return /^clear(Timeout|Interval)$/.test(parent.expression.text) && isGlobal(parent.expression);
   if (ts.isPrefixUnaryExpression(parent)) return parent.operator === ExclamationToken;
   if (ts.isIfStatement(parent) || ts.isWhileStatement(parent) || ts.isDoStatement(parent))
     return parent.expression === node;
@@ -204,6 +207,15 @@ function tested(node: ts.Node): boolean {
   if (kind === ts.SyntaxKind.BarBarEqualsToken || kind === ts.SyntaxKind.QuestionQuestionEqualsToken)
     return parent.left === node;
   return (kind === BarBarToken || kind === QuestionQuestionToken) && (parent.left === node || tested(parent));
+}
+
+/** Whether a statement always waits, as in `await e;`, `const r = await e;` and `r = await e;`. */
+function waits(node: ts.Node): boolean {
+  const isAwait = (given: ts.Expression | undefined) => !!given && ts.isAwaitExpression(unwrap(given));
+  if (ts.isVariableStatement(node)) return node.declarationList.declarations.some((d) => isAwait(d.initializer));
+  if (!ts.isExpressionStatement(node)) return false;
+  const e = unwrap(node.expression);
+  return isAwait(ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.EqualsToken ? e.right : e);
 }
 
 /** A literal initial value and bound can settle the first test without simulating the loop. */
@@ -699,11 +711,12 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
     ts.forEachChild(node, visit);
     if (!ts.isClassLike(node)) return;
     const chain = lineage(node, checker);
-    const {
-      early = walk(node, chain, checker, files, true).early,
-      unset: keys,
-      members,
-    } = walk(node, chain, checker, files);
+    const first = walk(node, chain, checker, files);
+    const { unset: keys, members } = first;
+    const early =
+      first.early ??
+      (first.waited ? walk(node, chain, checker, files, false, keys).early : undefined) ??
+      walk(node, chain, checker, files, true, keys).early;
     if (members && ts.isSourceFile(node.parent)) indexed.set(idOf(node.parent.fileName, node.name?.text, ''), members);
     for (const [key, message] of keys)
       for (const at of chain) {
@@ -819,6 +832,7 @@ function missingMembers(
  * The first read of a field of a new object of a class that may not be set yet, and the fields that `new` can leave,
  * each with a message. The first walk follows only names and calls that are sure. A `wide` one also follows what can
  * happen, such as each value that a variable can have. Only its early read counts, so it can only reject more.
+ * After an `await`, only the fields in `late` count as set: those that `new` can leave. Without `late`, all do.
  */
 function walk(
   cls: ts.ClassLikeDeclaration,
@@ -826,7 +840,9 @@ function walk(
   checker: ts.TypeChecker,
   files: Iterable<ts.SourceFile>,
   wide = false,
-): { early?: EarlyRead; unset: Map<string, string>; members?: Set<string> } {
+  late?: ReadonlyMap<string, string>,
+): { early?: EarlyRead; unset: Map<string, string>; members?: Set<string>; waited: boolean } {
+  let waited = false;
   const fields = new Set<string>();
   const promised = new Set<string>();
   /** Fields without a type that get a value which can be undefined, such as an optional parameter. */
@@ -910,7 +926,7 @@ function walk(
   }
   const adds = merged && instance && checker.getIndexInfosOfType(instance).length;
   const members = adds ? new Set(checker.getPropertiesOfType(instance).map(fieldName)) : undefined;
-  if (!fields.size) return { unset: new Map(), ...(members && { members }) };
+  if (!fields.size) return { unset: new Map(), waited, ...(members && { members }) };
 
   let found: EarlyRead | undefined;
   let set: Fields = new Set();
@@ -2220,6 +2236,14 @@ function walk(
 
   function visit(node: ts.Node, self: boolean): void {
     if (found || !set) return;
+    if (waits(node)) {
+      ts.forEachChild(node, (child) => visit(child, self));
+      waited = true;
+      // A constructor can have thrown before it set its last fields. The proofs that read any other field that is
+      // missing are refused through `unset`. A variable can still hold a missing value.
+      for (const key of late?.keys() ?? fields) if (fields.has(key)) set?.add(key);
+      return;
+    }
     if (ts.isIdentifier(node) || node.kind === ts.SyntaxKind.ThisKeyword) {
       const symbol = ts.isIdentifier(node) && names.size + held.size ? symbolOf(node) : undefined;
       if (symbol && held.has(symbol)) read(node, symbol);
@@ -2500,6 +2524,7 @@ function walk(
   return {
     ...(found && { early: found }),
     ...(members && { members }),
+    waited,
     unset: new Map([...[...left].map((key): [string, string] => [key, message(key)]), ...unclear]),
   };
 }
