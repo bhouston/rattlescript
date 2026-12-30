@@ -191,7 +191,7 @@ For a safe integer and a literal radix of 2 or 16, `radixText` uses integer divi
 
 For a global replacement with a delimited capture, `capturePattern` checks that neither delimiter can appear in the captured run. `replaceCapture` returns the input when there is no match. A match covering the input uniquely determines the capture and the result. Other matches produce an abstract result, independent of the model for callbacks that preserve the whole match.
 
-For an explicit `String(x)` of a binary64 value the engine selects exact decimal digits for safe integers and a nonempty function of the input otherwise. For `parseInt` in radix ten, `Execution.external` relates the result to up to eight safe decimal digit strings from the function, guarded by equality to the argument.
+For an explicit `String(x)` of a binary64 value the engine selects exact decimal digits for safe integers and a nonempty function of the input otherwise. When `endsWith` tests a single decimal digit at the end of an integer string, `stringOperation` compares it to the magnitude modulo ten. For `parseInt` in radix ten or sixteen, `Execution.external` relates the result to up to eight digit strings per radix from the function. The digits must represent a safe integer, and both the text and the radix must match.
 
 For `startsWith` and `endsWith`, the engine can use the count of a repeated literal at the corresponding end of a concatenation. Enough copies prove the test immediately. With fewer copies, the solver checks the whole concatenation because the next piece may complete the prefix or suffix.
 
