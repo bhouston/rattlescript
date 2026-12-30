@@ -950,6 +950,44 @@ export function moduleSpecifier(node: ts.Node) {
 export const importsOne = (node: ts.Node): node is ts.ImportSpecifier | ts.ImportClause =>
   ts.isImportSpecifier(node) || ts.isImportClause(node);
 
+/**
+ * The text of a file with a named import for each member of a namespace import that the code uses: `m.f` becomes `m_f`,
+ * which has the same length, and `import { f as m_f }` goes to the end. `names` leads from these names to the written
+ * ones. A name that the file has already is left alone. Undefined without such a use.
+ */
+export function namedNamespaces(source: ts.SourceFile): { text: string; names: Map<string, string> } | undefined {
+  const names = new Map<string, string>();
+  let { text } = source;
+  let imports = '';
+  function visit(node: ts.Node) {
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.getText() === node.expression.text + '.' + node.name.text
+    ) {
+      const from = bindingOf(node.expression)?.parent;
+      const alias = node.getText().replace('.', '_');
+      const module = from && ts.isNamespaceImport(from) && moduleSpecifier(from.parent.parent);
+      // `a.b_c` and `a_b.c` would have the same name.
+      const free = !source.text.includes(alias) && (names.get(alias) ?? node.getText()) === node.getText();
+      if (module && relativePath(module.text) && free) {
+        if (!names.has(alias))
+          imports += `\nimport { ${node.name.text} as ${alias} } from ${JSON.stringify(module.text)};`;
+        names.set(alias, node.getText());
+        text = text.slice(0, node.getStart()) + alias + text.slice(node.end);
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  if (
+    source.statements.some(
+      (s) => ts.isImportDeclaration(s) && s.importClause?.namedBindings?.kind === ts.SyntaxKind.NamespaceImport,
+    )
+  )
+    visit(source);
+  return names.size ? { text: text + imports + '\n', names } : undefined;
+}
+
 /** Whether an import or re-export names only types, so that it loads nothing. `verbatim` is `verbatimModuleSyntax`. */
 export function loadsNothing(node: ts.Node, verbatim: boolean) {
   const all = (names: ts.NodeArray<ts.ImportSpecifier | ts.ExportSpecifier>) =>
