@@ -255,6 +255,7 @@ import {
   loadsNothing,
   moduleValue,
   namedConstant,
+  mathBinding,
   resolveSymbol,
   typeImport,
   unstableArrow,
@@ -741,6 +742,11 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const matched = matchRead(lowering, node, scope);
   if (matched) return matched;
   const loc = location(node);
+  const math = mathBinding(node, checker, constants);
+  if (math && float64 && Object.hasOwn(Math, math.method)) {
+    const value = Math[math.method as keyof Math];
+    if (typeof value === 'number') return { sort: 'float64', expr: { kind: 'literal', loc, floating: true, value } };
+  }
   const named = namedConstant(node, checker, constants);
   if (named) {
     wholeTable(lowering, node);
@@ -2857,7 +2863,9 @@ export function lower(
         const array = (written: ts.TypeNode | undefined, plain?: 'parameter') => {
           const type = presentType(written, checker);
           return (
-            !!arraySort(type, checker, float64Policy, plain) ||
+            // A fresh array result may be mutable too. Keep the shape test
+            // for arrays of objects specific to parameters.
+            !!arraySort(type, checker, float64Policy, 'parameter') ||
             (!!plain && !!elementsShape(type, checker, float64Policy)) ||
             (!!written && !!arrayUnion(written, checker.getTypeFromTypeNode(written), checker, float64Policy))
           );
