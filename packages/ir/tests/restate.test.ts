@@ -2,7 +2,16 @@ import { beforeAll, describe, expect, test } from 'vitest';
 import type { Arith, Bool, Context, Expr, FP } from 'z3-solver';
 import { getContext } from '../src/engine.js';
 import * as fp from '../src/float64.js';
-import { onlyFloats, ordered, placeOf, restate, simpleValues, valueAt, withoutFloats } from '../src/restate.js';
+import {
+  onlyFloats,
+  ordered,
+  placeOf,
+  restate,
+  simpleValues,
+  valueAt,
+  withoutCalls,
+  withoutFloats,
+} from '../src/restate.js';
 import { safe } from '../src/terms.js';
 
 // The rules replace what Z3 calculates bit by bit, so Z3 itself is the reference here: each formula has to have the same
@@ -283,6 +292,47 @@ test('a query about float64 values alone has no integers, arrays, functions or q
   expect(onlyFloats([x.lt(y), c, x.toIEEEBV().uge(1n)])).toBe(true);
   for (const formula of [c, i.lt(1), (f.call(x) as FP).lt(1), ctx.ForAll([i], x.lt(y)), fp.promote(i).lt(1)])
     expect(onlyFloats([formula as Bool]), formula.sexpr()).toBe(false);
+});
+
+test('a safe float64 compares with a literal without its integer', async () => {
+  const n = ctx.ToInt(x.toReal());
+  const cut = ctx.If(safe(n), n, ctx.Int.val(0)) as Arith;
+  const test = fp.classify('isSafeInteger', fp.floating(x));
+  for (const k of [0, 7, -1, 2 ** 53 - 1])
+    for (const [exact, plain] of [
+      [cut.le(k), fp.compare('<=', x, float(k))!],
+      [ctx.Int.val(k).lt(cut), fp.compare('<', float(k), x)!],
+      [cut.eq(k), fp.compare('===', x, float(k))!],
+    ] as const)
+      for (const other of [plain, c]) {
+        const formula = ctx.If(test, exact, other) as Bool;
+        const [result] = restate(ctx, [formula])!.formulas;
+        expect(result!.sexpr()).not.toContain('to_int');
+        // The value of an integer that is made from NaN or an infinity is open, and the test excludes both.
+        const rows = doubles
+          .filter((a) => Number.isFinite(a))
+          .map((a): Values => [
+            [x, float(a)],
+            [c, ctx.Bool.val(false)],
+          ]);
+        await agree(rows.map((row) => [formula, row, result!, row]));
+      }
+  // Another test or an integer that is not the one of x says nothing.
+  expect(restate(ctx, [ctx.If(c, cut.le(7), x.le(float(7))) as Bool])).toBeUndefined();
+  expect(restate(ctx, [ctx.If(test, i.le(7), x.le(float(7))) as Bool])).toBeUndefined();
+});
+
+test('without calls, each result of an unknown function is unknown', () => {
+  const sort = ctx.Float.sort64();
+  const f = ctx.Function.declare('f', sort, sort);
+  const same = withoutCalls(ctx, [(f.call(x) as FP).lt(f.call(x) as FP)])!;
+  expect(same[0]!.sexpr()).not.toContain('(f ');
+  const [a, b] = same[0]!.children();
+  expect(a!.eqIdentity(b!)).toBe(true);
+  // A quantifier or an integer keeps the form.
+  expect(withoutCalls(ctx, [ctx.ForAll([x], (f.call(x) as FP).lt(y))])).toBeUndefined();
+  expect(withoutCalls(ctx, [(f.call(x) as FP).lt(y), i.lt(j)])).toBeUndefined();
+  expect(withoutCalls(ctx, [x.lt(y)])).toBeUndefined();
 });
 
 test('without floats, each term about one is unknown', async () => {

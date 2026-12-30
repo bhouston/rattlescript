@@ -544,10 +544,18 @@ export function constantPower(node: ts.Expression, checker: ts.TypeChecker, cons
   return Number.isSafeInteger(value) ? value : undefined;
 }
 
+/** The exponent of a power of 2, unless it is a constant for which the power is not known exactly. */
+export function exponentOfTwo(node: ts.Expression, checker: ts.TypeChecker, constants: Constants) {
+  const [base, exponent] = powerOperands(node, checker) ?? [];
+  if (!base || !exponent || integer(base, checker, constants) !== 2) return;
+  const known = integer(exponent, checker, constants);
+  return known === undefined || (known >= 0 && known <= 1023) ? exponent : undefined;
+}
+
 /** Say which power in an initializer has no known value. */
 export function inexactPower(node: ts.Node, checker: ts.TypeChecker, constants: Constants): string | undefined {
   if (powerOperands(node, checker) && constantPower(node as ts.Expression, checker, constants) === undefined)
-    return `${node.getText()} is unsupported. A power works only on integer constants of type number, with a result that is a safe integer, or in a function with the exponent 2. Write the value or a product instead`;
+    return `${node.getText()} is unsupported. A power works only on integer constants of type number, with a result that is a safe integer, or in a function with the base 2 or the exponent 2. Write the value or a product instead`;
   return ts.forEachChild(node, (child) => inexactPower(child, checker, constants));
 }
 

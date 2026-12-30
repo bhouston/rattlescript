@@ -157,6 +157,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **A bounded spread.** For `Math.max(0, ...xs)`, `mathCall` in `lower-math.ts` stores the array separately from the fixed arguments on the `math` expression. `Execution` evaluates the fixed arguments and then the array once. It asks whether the total can exceed nine and folds up to that limit with the ordinary maximum operation. Each slot beyond the array length repeats the first argument, preserving NaN and the sign of zero.
 
+**Powers of two.** `exponentOfTwo` in `module-scope.ts` finds `2 ** x` and `Math.pow(2, x)`. For a whole `x` from 0 to 1,023, `powerOfTwo` in `float64.ts` writes `x` into the exponent bits of the result. That trusts the engine to return a power that binary64 can represent, as for a power of constants. Any other result is a function of `x` with the bounds of the `Math.pow` contract.
+
 **Exceptions.** A `throw` ends the path without a result.
 
 - The caller may assume the guarantees only after the call. `inOrder` keeps the checks before a call from relying on them.
@@ -215,9 +217,9 @@ The solver does not connect a suffix with the slice of the same length. For a st
 
 1. Simple values, such as 1 or 0, for the float64 inputs, the integers that become a float64 and the strings. These can only find a counterexample or an input for the preconditions.
 2. An unknown value for each term that is calculated from a float. This can only establish a proof, for a goal that does not depend on the floats.
-3. The same claims in terms that Z3 decides without a circuit. Comparisons of converted integers become comparisons of integers, `a - b >= 0` becomes `a >= b` with the cases for NaN and infinity, and a square root is negative for no input.
+3. The same claims in terms that Z3 decides without a circuit. Comparisons of converted integers become comparisons of integers, the comparison of a safe float64 with a literal needs no conversion to an integer, `a - b >= 0` becomes `a >= b` with the cases for NaN and infinity, and a square root is negative for no input.
 4. If only the order of the float64 values is left, an integer for each value: its place in that order. The values of a model are then tried on the original query.
-5. For a query that is only about float64 values and bits, a new solver translates the whole query once. This attempt gets the same step limit as the main query. For example, bounding a duration multiplied by a scale can take over eight million steps in isolation.
+5. For a query that is only about float64 values and bits, a new solver translates the whole query once. This attempt gets the same step limit as the main query. For example, bounding a duration multiplied by a scale can take over eight million steps in isolation. If the easier form of item 3 has only float64 values, bits and calls of unknown functions, such as `x ** 2`, an unknown value replaces each call. That form gets a smaller limit and can only establish a proof.
 
 Only then does the main query get all its steps, in a solver that has seen none of these forms. Like the rest of the encoding, the rules in `restate.ts` are trusted. Its tests compare each rule with the values that Z3 calculates for the original formula. `--require-certificates` does not use them.
 

@@ -5,6 +5,7 @@ import {
   type Context,
   type Expr as Z3Expr,
   type FP,
+  type IntNum,
   type SMTArray,
 } from 'z3-solver';
 import * as fp from './float64.js';
@@ -32,6 +33,13 @@ const comparisons = new Map<Op, Comparison>([
   [Op.Z3_OP_FPA_GT, '>'],
   [Op.Z3_OP_FPA_GE, '>='],
 ]);
+const integerComparisons = new Map<Op, Comparison | '==='>([
+  [Op.Z3_OP_LT, '<'],
+  [Op.Z3_OP_LE, '<='],
+  [Op.Z3_OP_GT, '>'],
+  [Op.Z3_OP_GE, '>='],
+  [Op.Z3_OP_EQ, '==='],
+]);
 const mirrored: Record<Comparison, Comparison> = { '<': '>', '<=': '>=', '>': '<', '>=': '<=' };
 
 const kindOf = (t: Z3Expr): Op | undefined => (t.ctx.isApp(t) ? t.decl().kind() : undefined);
@@ -39,6 +47,16 @@ const isDouble = (t: Z3Expr): t is FP => t.ctx.isFP(t) && t.sort.ebits() === 11;
 const nearest = (t: Z3Expr) => t.arg(0).eqIdentity(t.ctx.FloatRM.RNE());
 const compareInts = (op: Comparison, a: Arith, b: Arith): Bool =>
   op === '<' ? a.lt(b) : op === '<=' ? a.le(b) : op === '>' ? a.gt(b) : a.ge(b);
+
+/** The float64 x of `project(x)` in the engine: the integer part of x if that is safe, and otherwise 0. */
+function cutInteger(t: Z3Expr): { x: FP } | undefined {
+  if (kindOf(t) !== Op.Z3_OP_ITE || !t.ctx.isInt(t)) return;
+  const [test, n, other] = t.children() as [Bool, Arith, Arith];
+  if (kindOf(n) !== Op.Z3_OP_TO_INT || !test.eqIdentity(safe(n)) || !t.ctx.isIntVal(other)) return;
+  const real = n.arg(0);
+  if (kindOf(real) !== Op.Z3_OP_FPA_TO_REAL || !isDouble(real.arg(0))) return;
+  return { x: real.arg(0) as FP };
+}
 
 /** The same quantifier with a changed body, or the term itself. Each variable is a new constant in the meantime. */
 function underBinder(t: Z3Expr, change: (body: Bool) => Bool): Z3Expr {
@@ -213,8 +231,27 @@ export function restate(ctx: Context, formulas: Bool[]): Restated | undefined {
     return (visit(a.eq(b)) as Bool).or((visit(a.isZero()) as Bool).and(visit(b.isZero()) as Bool));
   }
 
+  /**
+   * The engine compares the integer of a float64 with a safe literal where a test says that it is one, and the float64
+   * elsewhere. Both are the comparison of the float64 there, which needs no conversion to an integer.
+   */
+  function projected(t: Z3Expr): Bool | undefined {
+    const [test, exact, other] = t.children() as [Bool, Bool, Bool];
+    const op = integerComparisons.get(kindOf(exact)!);
+    if (!op) return;
+    const literal = [0, 1].find((i) => ctx.isIntVal(exact.arg(i)));
+    if (literal === undefined) return;
+    const { x } = cutInteger(exact.arg(1 - literal)) ?? {};
+    const value = Number((exact.arg(literal) as IntNum).value());
+    if (!x || !Number.isSafeInteger(value) || !fp.classify('isSafeInteger', fp.floating(x)).eqIdentity(test)) return;
+    const k = ctx.Float.val(value, ctx.Float.sort64());
+    const same = (literal ? fp.compare(op, x, k) : fp.compare(op, k, x))!;
+    return (same.eqIdentity(other) ? visit(same) : ctx.If(visit(test) as Bool, visit(same), visit(other))) as Bool;
+  }
+
   function atom(t: Z3Expr): Bool | undefined {
     const kind = kindOf(t)!;
+    if (kind === Op.Z3_OP_ITE && ctx.isBool(t)) return projected(t);
     const op = comparisons.get(kind);
     if (op) return compare(op, t.arg(0) as FP, t.arg(1) as FP);
     if (kind === Op.Z3_OP_AND) return strictEquality(t);
@@ -437,6 +474,20 @@ export function onlyFloats(formulas: Bool[]): boolean {
     return ctx.isFP(t) || ctx.isBool(t) || ctx.isBitVec(t) || ctx.isFPRM(t);
   };
   return useFloats(formulas) && !!termsOf(formulas)?.every(allowed);
+}
+
+/**
+ * Formulas that are only about float64 values and bits, with an unknown value for each call of an unknown function. Z3
+ * translates them at once. That only adds models, so `unsat` is a proof.
+ */
+export function withoutCalls(ctx: Context, formulas: Bool[]): Bool[] | undefined {
+  const calls = termsOf(formulas)?.filter(
+    (t) => isDouble(t) && kindOf(t) === Op.Z3_OP_UNINTERPRETED && t.numArgs() > 0,
+  );
+  if (!calls?.length) return;
+  const unknown = calls.map((call): [Z3Expr, Z3Expr] => [call, ctx.FreshConst(call.sort, '#call')]);
+  const plain = formulas.map((formula) => ctx.substitute(formula, ...unknown) as Bool);
+  return onlyFloats(plain) ? plain : undefined;
 }
 
 /**
