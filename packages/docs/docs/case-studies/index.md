@@ -4,7 +4,7 @@ title: Case studies
 
 # Case studies
 
-The 35 studies below cover **2,201 verified functions and methods**, and each one describes the bugs found, the contracts and the remaining limits.
+The 35 studies below cover **2,202 verified functions and methods**, and each one describes the bugs found, the contracts and the remaining limits.
 
 **Upstream CI** means the project checks contracts on pull requests. A **study branch** lives on our fork.
 
@@ -31,7 +31,7 @@ The 35 studies below cover **2,201 verified functions and methods**, and each on
 | [jest-gpu](jest-gpu.md)                       | [Upstream CI](https://github.com/bhouston/jest-gpu)                                 |                        5 of 26 | Failed unmapping leaked a staging buffer.                                                                |
 | [Koa](koa.md)                                 | [Study branch](https://github.com/bhouston/koa/tree/verifyscript-contracts)         |                      13 of 174 | No bugs found.                                                                                           |
 | [lodash](lodash.md)                           | [Study branch](https://github.com/bhouston/lodash/tree/rattlescript-contracts)      |                     108 of 478 | `lastIndexOf` returned an out-of-bounds index.                                                           |
-| [node-prewarm](node-prewarm.md)               | [Upstream CI](https://github.com/bhouston/node-prewarm)                             |                        7 of 18 | The probe could use the wrong port or hang past the listen timeout.                                      |
+| [node-prewarm](node-prewarm.md)               | [Upstream CI](https://github.com/bhouston/node-prewarm)                             |                        8 of 19 | The probe could use the wrong port or hang past the listen timeout.                                      |
 | [node-semver](node-semver.md)                 | [Study branch](https://github.com/bhouston/node-semver/tree/verifyscript-contracts) |                      18 of 141 | Distinct large numeric prerelease identifiers compared equal.                                            |
 | [nodemon](nodemon.md)                         | [Study branch](https://github.com/bhouston/nodemon/tree/verifyscript-contracts)     |                      14 of 200 | Quoted words swallowed CLI options and identical ignore rules sorted before themselves.                  |
 | [PixiJS](pixijs.md)                           | [Study branch](https://github.com/bhouston/pixijs/tree/rattlescript-contracts)      |                   105 of 2,763 | Empty rectangles passed containment checks and query strings changed asset formats.                      |
@@ -48,7 +48,7 @@ The 35 studies below cover **2,201 verified functions and methods**, and each on
 
 ## How much the contracts rule out
 
-A proof says that a function meets its contract. It does not say whether the contract would catch a wrong result. [`vsc check --review`](../ai-agents.md#review-the-contract) measures that for 33 of the projects: **1,275 verified: 467 exact (172 repeat the body), 544 loose, 25 inconclusive, 239 unsupported**.
+A proof says that a function meets its contract. It does not say whether the contract would catch a wrong result. [`vsc check --review`](../ai-agents.md#review-the-contract) measures that for 33 of the projects: **1,276 verified: 468 exact (172 repeat the body), 544 loose, 25 inconclusive, 239 unsupported**.
 
 - An **exact** contract allows only one result for each permitted input. It can still state the wrong rule, and one that repeats the body also repeats its mistakes.
 - A **loose** contract allows two results for some input. That can be deliberate.
@@ -77,7 +77,7 @@ A proof says that a function meets its contract. It does not say whether the con
 | jest-gpu            |        5 |     1 |                         0 |     0 |            1 |           3 |
 | Koa                 |       13 |     9 |                         4 |     4 |            0 |           0 |
 | lodash              |      108 |    42 |                        12 |    44 |            2 |          20 |
-| node-prewarm        |        7 |     4 |                         0 |     2 |            1 |           0 |
+| node-prewarm        |        8 |     5 |                         0 |     2 |            1 |           0 |
 | node-semver         |       18 |    15 |                         4 |     3 |            0 |           0 |
 | nodemon             |       14 |    12 |                         0 |     2 |            0 |           0 |
 | PixiJS              |      105 |    12 |                         3 |    11 |            1 |          81 |
@@ -97,7 +97,8 @@ The [study run](https://github.com/bhouston/verifyscript/actions/runs/5261852964
 The [study runner](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) pins the source revisions and commands for 33 projects. The [Study coverage run](https://github.com/bhouston/verifyscript/actions/runs/52608270666) provides a JSON artifact for each project.
 
 - For the 15 forks on `verifyscript-contracts`, `fork.json` records the checks on the branch. The runner counts function bodies in the listed production paths, including arrows, callbacks and methods. Some forks extract helpers from larger functions. Their reports explain what changed.
-- For the other 18 projects, compare `baseline.json` and `expanded.json` to see the effect of the additional contracts.
+- For node-prewarm, `upstream.json` records the eight checked contracts in the project itself.
+- For the other 17 projects, compare `baseline.json` and `expanded.json` to see the effect of the additional contracts.
 - The [Three.js study](threejs.md#run-it-yourself) checks its full inventory separately. [VerifyScript](verifyscript.md#run-it-yourself) checks its own core and CLI helpers with `pnpm check:core`.
 
 Each explicitly contracted function counts once. We exclude unannotated helpers that the CLI verifies while checking a caller. Each proof covers the stated properties for inputs that meet its preconditions. Reports distinguish bugs observed in runtime examples from failures of a proof.
