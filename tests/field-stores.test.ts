@@ -1927,6 +1927,109 @@ wide.value = 'bad';
   expect(calls.length).toBeLessThan(5);
 });
 
+const makePoint = `/** @ensures Object.is(result.x, x) */
+export function makePoint(x: number, y: number): { x: number; y: number } {
+  return { x, y };
+}`;
+
+test.each([
+  ['Number.isFinite(x) && Number.isFinite(y)', true],
+  ['Number.isFinite(y) && Number.isFinite(x)', true],
+  ['Number.isSafeInteger(x) && Number.isSafeInteger(y)', true],
+  ['Number.isFinite(x) || Number.isFinite(y)', false],
+  ['Number.isFinite(y)', false],
+  ['!Number.isFinite(x)', false],
+  ['isFinite(x as number)', false],
+])('a cast in a point literal after %s (#3392)', async (condition, safe) => {
+  const helper = `export function point(params: Record<string, unknown>): { x: number; y: number } | null {
+    const { x, y } = params;
+    return ${condition} ? { x: x as number, y: y as number } : null;
+  }`;
+  const { verified, messages } = await run({ 'make.ts': makePoint, 'point.ts': helper }, ['make.ts', 'point.ts']);
+  if (safe) expect(verified, messages.join('\n')).toContain('makePoint');
+  else expect(messages).toContainEqual(expect.stringContaining('The cast to number hides it'));
+});
+
+const pointReader = `/** @ensures result === true */
+export function read(p: { x: number; y: number }) { return typeof p.x === "number"; }`;
+
+test.each([
+  'return Number.isFinite(params.x) ? { x: params.x as number, y: 0 } : null;',
+  'let { x } = params; return Number.isFinite(x) && (x = "not a number") ? { x: x as number, y: 0 } : null;',
+  'const { x } = params; const Number = { isFinite: (_: unknown) => true }; return Number.isFinite(x) ? { x: x as number, y: 0 } : null;',
+  'const { x } = params; return Number.isFinite(x) ? null : { x: x as number, y: 0 };',
+  'const { x, y } = params; return Number.isFinite(y) ? { x: x as number, y: y as number } : null;',
+])('unsafe point input still reaches the reader (#3392): %s', async (body) => {
+  const helper = `export function point(params: Record<string, unknown>): { x: number; y: number } | null {
+    ${body}
+  }`;
+  const { verified, messages } = await run({ 'read.ts': pointReader, 'point.ts': helper }, ['read.ts', 'point.ts']);
+  expect(verified).not.toContain('read');
+  expect(messages).toContainEqual(expect.stringContaining('Field x is given a value of another type'));
+});
+
+test.each(['', 'Number.isFinite = () => true;', 'Object.assign(Number, { isFinite: () => true });'])(
+  'a finite guard requires the built-in function to be intact (#3392): %s',
+  async (write) => {
+    const helper = `export function point(params: Record<string, unknown>): { x: number; y: number } | null {
+      const { x } = params;
+      return Number.isFinite(x) ? { x: x as number, y: 0 } : null;
+    }`;
+    const files = { 'read.ts': pointReader, 'point.ts': helper, 'patch.ts': write };
+    const result = await run(files, Object.keys(files));
+    expect(result.verified.includes('read')).toBe(!write);
+  },
+);
+
+const scheduleReader = `/** @ensures result === true */
+export function read(r: { everySeconds: number }) { return typeof r.everySeconds === "number"; }`;
+
+test.each([
+  ['!Number.isSafeInteger(everySeconds) || (everySeconds as number) < 60 || !Number.isSafeInteger(interval)', true],
+  ['!Number.isSafeInteger(interval) || !Number.isSafeInteger(everySeconds)', true],
+  ['!Number.isSafeInteger(interval)', false],
+  ['!Number.isSafeInteger(everySeconds) && (everySeconds as number) < 60', false],
+  ['Number.isSafeInteger(everySeconds)', false],
+  ['!Number.isFinite(everySeconds)', true],
+  ['!Number.isSafeInteger(everySeconds) || false', true],
+])('a scheduling interval after a throwing guard: %s', async (condition, safe) => {
+  const helper = `export function decode(value: Record<string, unknown>): { everySeconds: number } {
+    const everySeconds = value['everySeconds'];
+    const interval = typeof everySeconds === 'number' ? everySeconds * 1000 : Number.NaN;
+    if (${condition}) { throw new Error("invalid"); }
+    return Object.freeze({ everySeconds: everySeconds as number });
+  }`;
+  const files = { 'read.ts': scheduleReader, 'decode.ts': helper };
+  const result = await run(files, Object.keys(files));
+  expect(result.verified.includes('read'), result.messages.join('\n')).toBe(safe);
+  if (!safe) expect(result.messages).toContainEqual(expect.stringContaining('The cast to number hides it'));
+});
+
+test.each([
+  ['const everySeconds = value.seconds;', 'void 0;', ''],
+  ['let everySeconds = value.seconds;', 'throw new Error();', ''],
+  ['const everySeconds = value.seconds;', 'throw new Error();', 'Number.isSafeInteger = () => true;'],
+  [
+    'const everySeconds = value.seconds;',
+    'throw new Error();',
+    'Object.assign(Number, { isSafeInteger: () => true });',
+  ],
+  [
+    'const everySeconds = value.seconds; const Number = { isSafeInteger: (_: unknown) => true };',
+    'throw new Error();',
+    '',
+  ],
+])('a scheduling interval requires an immutable value and a reliable guard: %s %s %s', async (setup, action, patch) => {
+  const helper = `export function decode(value: Record<string, unknown>): { everySeconds: number } {
+    ${setup}
+    if (!Number.isSafeInteger(everySeconds)) { ${action} }
+    return Object.freeze({ everySeconds: everySeconds as number });
+  }`;
+  const files = { 'read.ts': scheduleReader, 'decode.ts': helper, 'patch.ts': patch };
+  const result = await run(files, Object.keys(files));
+  expect(result.verified).not.toContain('read');
+});
+
 test.each([
   ["req.header('Content-Type')", '', true],
   ["req.header('')", '', false],
