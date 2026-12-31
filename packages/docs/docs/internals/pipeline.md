@@ -200,6 +200,8 @@ For a rest parameter of records, `lower-calls.ts` forms the same columns as an a
 
 For a generic rest parameter, `instantiation` in `lower-calls.ts` infers the element sort from each remaining argument and named spread. It keeps the lowered scalar arguments for `joined` or the IR element list so each argument is lowered once.
 
+For a tagged template, `taggedCall` in `lower-calls.ts` gives `functionCall` the template and its values as arguments. The template becomes an array of literals, and only scalars are accepted as values.
+
 **Properties of a global.** For `window.gtag`, `pageSignature` in [page-globals.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/page-globals.ts) gives the function one more input, a reference to `window` that can be absent. [heap.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/heap.ts) holds its properties, each with the sort `unknown`. The declared type, or `undefined`, is a fact at entry and an obligation at each write. No statement of the body may run code that is not lowered, because that could change a property.
 
 **Argument forwarding.** `pageSignature` recognizes a strict, parameterless function whose sole action is `window.queue.push(arguments)`. It records the ordinary-array assumption as `nativeQueuePush`. Missing globals, absent queues and maximum-length arrays take exceptional paths. For normal returns, `forms` keeps the queue identity and computes its new length from the entry length. The appended slot and the native arguments object share a reference, a count and the same unknown value at each observed literal index. A missing argument remains unconstrained. No other use of the queue elements or escape of the arguments object is modeled.

@@ -238,7 +238,7 @@ import {
   unnamed,
 } from './record-results.js';
 import { doLoop, forLoop, forOf, measure, whileLoop } from './lower-loops.js';
-import { functionCall, isSnapshot, rangedParameters, unlikeEntry } from './lower-calls.js';
+import { functionCall, isSnapshot, rangedParameters, taggedCall, unlikeEntry } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, moduleVariable, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
@@ -1197,6 +1197,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   if (ts.isCallExpression(node) && (member || ts.isIdentifier(node.expression)) && !node.questionDotToken)
     return functionCall(lowering, node, scope, mode, use);
+  if (ts.isTaggedTemplateExpression(node)) return taggedCall(lowering, node, scope, mode, use);
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && !ts.isOptionalChain(node)) {
     const made = strip(node.expression.expression);
     const method = node.expression.name.text;

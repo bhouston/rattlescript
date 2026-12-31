@@ -1067,6 +1067,12 @@ export function arrayType(
     return name === 'Readonly'
       ? frozen(argument)
       : { type, element: elementNode(argument), readonly: name === 'ReadonlyArray' };
+  if (name === 'TemplateStringsArray') {
+    // The texts of a tagged template: an interface that extends ReadonlyArray<string>.
+    const own = checker.getSymbolAtLocation((type as ts.TypeReferenceNode).typeName)?.declarations?.find(builtIn);
+    const base = own && ts.isInterfaceDeclaration(own) && own.heritageClauses?.[0]?.types[0]?.typeArguments?.[0];
+    if (base) return { type, element: base, readonly: true };
+  }
   // In a comment of a .js file, `Array` alone is an array of any.
   if (
     name === 'Array' &&

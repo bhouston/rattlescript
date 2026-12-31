@@ -16,6 +16,7 @@ sidebar_label: Functions and parameters
 | Parameter defaults               | Partial     | [Constant expressions](#parameter-defaults) that can read earlier parameters.                                                                                                                                                                    |
 | Overload signatures              | Partial     | The [implementation](#overloads) is checked, and its contract applies to every call.                                                                                                                                                             |
 | Rest parameters                  | Partial     | [Arrays of scalars](#rest-parameters) in top-level functions, as in `...xs: number[]`.                                                                                                                                                           |
+| Tagged templates                 | Partial     | [A function of the project as the tag](#tagged-templates), with scalar values.                                                                                                                                                                   |
 | Function parameters              | Partial     | Functions without effects that the contract names with [`@pure`](#function-parameters), in top-level functions. A call can [pass one](#functions-as-arguments).                                                                                  |
 | Closures and nested functions    | Partial     | [Functions inside functions](#functions-inside-functions) read the variables around them. Not as a result or a stored value.                                                                                                                     |
 | `Math`                           | Partial     | `min`, `max`, `abs`, `sign`, `floor`, `ceil`, `trunc` and `round`. Also others, such as `sqrt`, `sin`, `pow` and `random`.                                                                                                                       |
@@ -334,6 +335,26 @@ export function pick(a: bigint, b: bigint): bigint {
 - Unsupported: a spread argument that supplies a fixed parameter, elements that are arrays, mixtures of record spreads and literals, and a change of the array, as in `xs.push(1)`.
 - Unsupported places: a function inside a function, a function of a package, a function that [changes an object](../vts/records.md#change-a-record) and the type of a [function parameter](#function-parameters).
 - A function with a rest parameter cannot be [passed](#functions-as-arguments) to another one.
+
+## Tagged templates
+
+A template can have a checked function as its tag. That is a call with the texts between the values as the first argument, followed by the values.
+
+```ts
+/** @ensures result === (texts[0] ?? '') + value + (texts[1] ?? '') */
+function wrap(texts: TemplateStringsArray, value: string): string {
+  return (texts[0] ?? '') + value + (texts[1] ?? '');
+}
+
+/** @ensures result === '<' + name + '>' */
+export function tag(name: string): string {
+  return wrap`<${name}>`;
+}
+```
+
+- The first parameter has the type `TemplateStringsArray` or `readonly string[]`. The caller knows its length and its texts.
+- The other parameters are scalars, or a [rest parameter](#rest-parameters) of scalars.
+- Unsupported: `texts.raw`, a member as the tag such as `String.raw`, a tag with [overloads](#overloads), a template in a contract or as a statement of its own, and escapes other than `\n`, `\x41`, `\u0041` and the like. A tag gets `undefined` for the text with an invalid escape.
 
 ## Overloads
 

@@ -4,6 +4,7 @@ import type {
   ExternalMethod,
   TrustedDeclaration,
   Expr,
+  Kind,
   Location,
   Fn,
   Nullable,
@@ -57,7 +58,7 @@ import { platformFile, type Libraries } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { implementation, resolveSymbol, valueSymbol, type CheckedFunction, type Constants } from './module-scope.js';
 import { canBe, checked, onlyIf, present, wherePresent } from './tagged-unions.js';
-import { isAccess } from './module-writes.js';
+import { isAccess, unwrap } from './module-writes.js';
 import { bindings, parameterKey, presentType } from './records.js';
 import { booleanOrLiterals, listedValues } from './string-tokens.js';
 import { convert as convertScalar, truth, type ObjectType, type Typed } from './scalar.js';
@@ -174,10 +175,21 @@ function isGetter(name: ts.Node, checker: ts.TypeChecker): boolean {
   );
 }
 
+/**
+ * The kinds of an expression. The type of `xs[i] ?? ''` leaves out the string if that of `xs[i]` leaves out undefined.
+ */
+function kindsOf(node: ts.Expression, checker: ts.TypeChecker): Kind[] | undefined {
+  const value = unwrap(node);
+  const all = allKinds(checker.getTypeAtLocation(node));
+  if (!ts.isBinaryExpression(value) || value.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken) return all;
+  const other = kindsOf(value.right, checker);
+  return all && other && [...new Set([...all, ...other])];
+}
+
 /** Whether a call runs in a node, outside the statements in it. Each step of `for...of` calls an iterator. */
 export function hasCall(node: ts.Node, checker: ts.TypeChecker): boolean {
   if (ts.isCallExpression(node) || ts.isNewExpression(node)) return !(ts.isCallExpression(node) && generated(node));
-  if (ts.isForOfStatement(node) || ts.isObjectBindingPattern(node)) return true;
+  if (ts.isForOfStatement(node) || ts.isObjectBindingPattern(node) || ts.isTaggedTemplateExpression(node)) return true;
   // A Proxy can run code or throw.
   if (node.kind === ts.SyntaxKind.InstanceOfKeyword) return true;
   if (ts.isPropertyAccessExpression(node) && isGetter(node.name, checker)) return true;
@@ -1258,7 +1270,7 @@ export class Lowering {
     // A call that gives an array or a record has to stay a call. The statement around it has the proof.
     if (use.array || use.bind || use.statement) for (const one of needed) this.unproved.set(one.when.tag, one);
     else value.expr = this.proving(needed, value.expr);
-    if (value.sort === 'unknown') value.kinds = allKinds(this.checker.getTypeAtLocation(node));
+    if (value.sort === 'unknown') value.kinds = kindsOf(node, this.checker);
     if (!this.nullable || use.statement || use.array || this.proofContext(mode)) return value;
     // The checker does not know the default of a parameter in another file, or a getter there.
     if (node.getSourceFile() !== this.declaration.getSourceFile()) return value;
