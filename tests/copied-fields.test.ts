@@ -201,7 +201,7 @@ export class B extends A {
     ['xs', 'const [x] = this.xs; this.n = x!;'],
     ['xs', '[this.n] = this.xs as [number];'],
     ['xs', 'this.xs.forEach((x) => { this.n = x; });'],
-    ['xs', 'this.n = this.xs.at(0)!;'],
+    ['xs', 'this.n = this.xs.at(0) ?? 0;'],
     ['xs', 'this.n = this.xs.slice()[0]!;'],
     ['xs', 'this.n = this.xs.map((x) => x)[0]!;'],
     ['xs', 'this.n = this.xs.reduce((a, b) => b, 0);'],
@@ -231,7 +231,7 @@ export class B extends A {
     ['a', 'this.n = this.a.x?.v ?? 0;'],
     ['a', 'const { x: { v } = { v: 1 } } = this.a; this.n = v;'],
     ['xs', "this.d['a'] = this.xs[0]!; this.n = this.d['a']!;", 'd: Record<string, number> = {};'],
-    ['added', 'this.n = this.xs.at(-1)!;'],
+    ['added', 'this.n = this.xs.at(-1) ?? 0;'],
     ['added', 'for (const x of this.xs) this.n = x;'],
     ['os', 'this.n = this.os[0]!.v;'],
     ['os', 'for (const { v } of this.os) this.n = v;'],
@@ -243,6 +243,21 @@ export class B extends A {
       'function first(...args: number[]): number { args.shift(); return args[0]!; }',
     ],
   ];
+  test.each([0, -1])('an unchecked at(%i) can return undefined before a copy (#2270)', async (index) => {
+    const result = await check(
+      `export class L {
+      xs: number[] = [];
+      n: number = 0;
+      up(): void { this.n = this.xs.at(${index})!; }
+      /** @ensures result === true */
+      claim(): boolean { return typeof this.n === 'number'; }
+    }`,
+      'ts',
+    );
+    expect(result.verified).not.toContain('L.claim');
+    expect(result.diagnostics.map((d) => d.message).join()).toMatch(/assertion .* hides a possible undefined/);
+  });
+
   // These give a number, whatever the elements and the members are.
   const others: typeof reads = [
     ['xs', 'this.n = this.xs.length;'],

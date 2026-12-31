@@ -1022,7 +1022,7 @@ export function wrongStores(
       if (value) {
         add(place.node, object, checker.getTypeAtLocation(value));
         const [hidden] = hiddenIn(place.node, value, target, { checker, unset, passed: passed() });
-        const problem = path.length ? undefined : (hidden?.message ?? pickedMismatch(value, target, path)?.message);
+        const problem = (path.length ? undefined : hidden?.message) ?? pickedMismatch(value, target, path)?.message;
         const copy = problem ?? copyIn(place.node, path);
         if (copy) found.push({ node: place.node, object, message: copy });
       } else if (ts.isGetAccessor(place.node)) add(place.node, object, checker.getTypeAtLocation(place.node));
@@ -1167,7 +1167,7 @@ export function wrongStores(
       (part) =>
         checker.getPropertyOfType(part, key) ??
         part.getStringIndexType() ??
-        (part.isStringLiteral() && part.value === key),
+        ((part.flags & ts.TypeFlags.String) !== 0 || (part.isStringLiteral() && part.value === key)),
     );
   const reflecting = memo((key: string) =>
     [...files, ...apart].filter(
@@ -1509,7 +1509,15 @@ export function wrongStores(
         return;
       const lost = membersOf(node, checker, [node]);
       if (!lost.size) return;
-      const types = [checker.getTypeAtLocation(node), checker.getContextualType(node) ?? []].flat();
+      // A typed local exposes its declared shape. A later spread can replace an optional member.
+      const contextual = checker.getContextualType(node);
+      const types =
+        contextual &&
+        ts.isVariableDeclaration(node.parent) &&
+        node.parent.type &&
+        !(contextual.flags & ts.TypeFlags.Any)
+          ? [contextual]
+          : [checker.getTypeAtLocation(node), contextual ?? []].flat();
       found.push({ node, types, lost });
     });
     return found;
@@ -1875,7 +1883,16 @@ export function wrongStores(
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
     // A copy of a member, such as a length, has no element in it.
-    const found = property && target && (!from?.length || from[0] === element) ? shared(property, target) : undefined;
+    // A store of { v: 'a', w: 1 } breaks a numeric v but still supplies a numeric w.
+    const reads = from?.[0] === element && from.length > 1 ? from.slice(1) : undefined;
+    const found =
+      property && target && (!from?.length || from[0] === element)
+        ? shared(
+            property,
+            target,
+            reads ? (value, item) => !!mismatchAt(checker.getTypeAtLocation(unwrap(value)), item, reads) : undefined,
+          )
+        : undefined;
     if (found) return sharedProblem(key, found);
     // A function gets a new object also without a store. A method compares it with the field that holds it.
     if (asked && target) {
@@ -2066,6 +2083,7 @@ export function wrongStores(
   let inner: WrongStore | undefined;
   return (given, key, isStatic = false, checking) => {
     if (!run) (run = follow())();
+    let subject: Parameters<typeof judge>[0];
     // A method's inline parameter belongs to a second parse. Get its type from the original program.
     if ('kind' in given && ts.isParameter(given)) {
       const path = resolve(given.getSourceFile().fileName);
@@ -2088,12 +2106,12 @@ export function wrongStores(
       const parameterName = given.name.getText();
       const parameter = original?.parameters.find((p) => p.name.getText() === parameterName);
       if (!parameter) return;
-      given = checker.getTypeAtLocation(parameter);
-    }
-    let found = judge(given, key, isStatic, undefined, undefined, undefined, false, checking);
+      subject = checker.getTypeAtLocation(parameter);
+    } else subject = given;
+    let found = judge(subject, key, isStatic, undefined, undefined, undefined, false, checking);
     while (asked.length) {
       run();
-      found = judge(given, key, isStatic, undefined, undefined, undefined, false, checking);
+      found = judge(subject, key, isStatic, undefined, undefined, undefined, false, checking);
     }
     if (found || !withoutNullChecks) return found;
     inner ??= wrongStores(withoutNullChecks(), files, written, original, generated, apart, () => undefined);

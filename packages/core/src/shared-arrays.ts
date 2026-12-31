@@ -581,7 +581,8 @@ export function sharedArrays(
   };
   // Index each store once. A large project can ask about hundreds of fields.
   let byPlace: Map<Place, ElementStore[]> | undefined;
-  const findStore = (field: ts.Symbol, target: ts.Type) => {
+  type AffectsRead = (value: ts.Expression, element: ts.Type) => boolean;
+  const findStore = (field: ts.Symbol, target: ts.Type, affectsRead?: AffectsRead) => {
     const wanted = { own: collectionsOf(target, checker), inner: innerCollections(target, checker) };
     if (!wanted.own.length && !wanted.inner.length) return;
     if (!byPlace) {
@@ -620,7 +621,14 @@ export function sharedArrays(
               // TypeScript checks a store under the same type. An array of `T` gets values of the types that code gives `T`.
               if (stored.every((type) => !isAnyType(type) && fits(type, element))) continue;
               const wrong = misfit(element);
-              if (wrong) return { store: node, element, message: wrong.message };
+              if (!wrong) continue;
+              if (
+                affectsRead &&
+                store.values?.length &&
+                store.values.every((value) => ts.isObjectLiteralExpression(value) && !affectsRead(value, element))
+              )
+                continue;
+              return { store: node, element, message: wrong.message };
             }
           }
         }
@@ -629,7 +637,8 @@ export function sharedArrays(
   };
   const results = new Map<ts.Symbol, Map<ts.Type, ReturnType<typeof findStore>>>();
   /** Why an array in a field of the type `target` can get a value of another type, with the store. */
-  return (field: ts.Symbol, target: ts.Type) => {
+  return (field: ts.Symbol, target: ts.Type, affectsRead?: AffectsRead) => {
+    if (affectsRead) return findStore(field, target, affectsRead);
     const known = results.get(field) ?? new Map<ts.Type, ReturnType<typeof findStore>>();
     results.set(field, known);
     if (!known.has(target)) known.set(target, findStore(field, target));
