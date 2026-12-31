@@ -755,7 +755,7 @@ describe.each([false, true])('code that the check cannot follow, isolated: %s', 
         ).replace('/** @type {number} */ a', '/** @type {number} */ a, /** @type {(n: number) => void} */ f'),
         { isolated },
       );
-    const good = await run('obj.y = 0;');
+    const good = await run('const alias = /** @type {any} */ (obj); alias.uid || (alias.uid = String(1));');
     expect(good.verified, JSON.stringify(good.diagnostics)).toContain('C.read');
     const bad = await run('saved = obj;');
     expect(bad.verified).not.toContain('C.read');
