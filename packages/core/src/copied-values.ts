@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { checksOf } from './checked-values.js';
 import { modifies } from './field-types.js';
 import { platformFile } from './library.js';
 import { isAccess, isPattern, literalKey, memberKey, storing, unwrap, wrapper } from './module-writes.js';
@@ -292,10 +293,10 @@ export function copiedValues(
   const inDictionary = (type: ts.Type, name: string) =>
     !checker.getPropertyOfType(type, name) && !!type.getStringIndexType();
   /** Why a path of members reads `undefined` from a value, because a copy of the members of another one can put it there. */
-  const lost = (node: ts.Expression, [name, ...rest]: readonly string[]) => {
+  const lost = (node: ts.Expression, [name, ...rest]: readonly string[], isDefined: boolean) => {
     if (name === undefined || rest.length) return;
     const found = lostMembers(node, checker).get(name);
-    if (found) return `${found.message}, ${placeOf(node)}`;
+    if (found && !(isDefined && found.unset)) return `${found.message}, ${placeOf(node)}`;
     const d = ts.isIdentifier(node) ? declarationOf(node, checker) : undefined;
     for (const { value, at, members } of (d && flows.get(d)) ?? []) {
       if (!members || at.length) continue;
@@ -304,7 +305,8 @@ export function copiedValues(
         return member && checker.getTypeOfSymbol(member);
       };
       const lost = undefinedMembers(value, typeOf(node), declared, checker).find((one) => one.name === name);
-      if (lost) return `${lost.node.getText()} can have ${lost.what} in its member ${name} ${placeOf(value)}`;
+      if (lost && !(isDefined && lost.unset))
+        return `${lost.node.getText()} can have ${lost.what} in its member ${name} ${placeOf(value)}`;
     }
   };
   /** Whether the code between a value and the place that gets it replaces `undefined`, as in `value ?? 1` and `value + 1`. */
@@ -489,7 +491,16 @@ export function copiedValues(
     /** With `isElement`, only the elements of the array that the path reads count. */
     return (value: ts.Expression, from: readonly string[] = [], isElement = false): string | undefined => {
       if (!canCopy(value, from)) return;
-      const reads: { read: Read; isDefined: boolean }[] = [{ read: [value, from], isDefined: false }];
+      // A spread can leave a member undefined when the destination allows it or never reads it.
+      let destination = checker.getContextualType(value);
+      let allowsMissing = false;
+      for (const name of from) {
+        if (!destination) break;
+        const member = checker.getPropertyOfType(destination, name);
+        destination = member ? checker.getTypeOfSymbol(member) : destination.getStringIndexType();
+        allowsMissing = !destination || checker.isTypeAssignableTo(checker.getUndefinedType(), destination);
+      }
+      const reads: { read: Read; isDefined: boolean }[] = [{ read: [value, from], isDefined: allowsMissing }];
       let to: ts.Type | undefined = typeOf(value);
       for (const name of from) {
         const member: ts.Symbol | undefined = to && checker.getPropertyOfType(to, name);
@@ -509,10 +520,14 @@ export function copiedValues(
         // An object is no number or text itself, and its members are read by a path.
         if (!path.length && ts.isObjectLiteralExpression(node) && goal && partsOf(goal).every((p) => p.flags & nothing))
           continue;
-        const found = inObject(node, path, goal) ?? (ts.isExpression(node) && !isDefined && lost(node, path));
+        const found = inObject(node, path, goal) ?? (ts.isExpression(node) && lost(node, path, isDefined));
         if (found) return found;
+        const checked = ts.isIdentifier(node) && path.length <= 1 && checksOf(node)?.(path[0]);
         for (const next of sourcesOf(node, path))
-          reads.push({ read: next, isDefined: isDefined || (!path.length && replacesMissing(node, next[0])) });
+          reads.push({
+            read: next,
+            isDefined: isDefined || !!checked || (!path.length && replacesMissing(node, next[0])),
+          });
       }
       for (const id of visited) clean.add(id);
     };

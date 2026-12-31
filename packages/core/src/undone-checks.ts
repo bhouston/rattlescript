@@ -95,22 +95,17 @@ export function lostMembers(object: ts.Expression, checker: ts.TypeChecker, open
     : reflected(object) === 'assign'
       ? (object as ts.CallExpression).arguments
       : [];
-  const own = parts.length ? checker.getTypeAtLocation(object) : undefined;
-  const place = own && (checker.getContextualType(object) ?? own);
-  const isAny = (type: ts.Type) => !!(type.flags & ts.TypeFlags.Any);
-  const canBeUnset = (type: ts.Type) => !isAny(type) && checker.isTypeAssignableTo(checker.getUndefinedType(), type);
+  if (!parts.length) return found;
+  const own = checker.getTypeAtLocation(object);
+  const place = checker.getContextualType(object) ?? own;
   /** The type that the object says its member has. A pattern such as `const { size } = object` says nothing. */
   const declared = (name: string) => {
-    const [first, second] = [place!, own!].map((type) => {
+    const [first, second] = [place, own].map((type) => {
       const member = checker.getPropertyOfType(checker.getNonNullableType(type), name);
       return member && checker.getTypeOfSymbol(member);
     });
     return !first || isAny(first) ? second : first;
   };
-  // In the type of `test ? { size: 1 } : {}`, TypeScript adds `size?: undefined` to the second literal.
-  const isAdded = (member: ts.Symbol) =>
-    checker.getTypeOfSymbol(member) === checker.getUndefinedType() &&
-    !!member.declarations?.some((d) => ts.isObjectLiteralElementLike(d));
   const replaced = new Set<string>();
   const add = (value: ts.Expression, before: readonly ts.Node[]) => {
     let node = value;
@@ -121,39 +116,15 @@ export function lostMembers(object: ts.Expression, checker: ts.TypeChecker, open
       add(node.whenFalse, before);
       return;
     }
-    const lose = (name: string, what = 'undefined', unset = true) => {
-      const to = declared(name);
-      if (!to || isAny(to) || replaced.has(name) || found.has(name)) return;
-      if (what === 'undefined' && canBeUnset(to)) return;
-      const way = what === 'undefined' ? wayOut(node, name, before, checker) : `Write the member ${name} after it`;
-      found.set(name, { name, unset, message: `${node.getText()} can have ${what} in its member ${name}. ${way}` });
-    };
     // The value can have lost a member itself, as in `{ ...copy }` after `const copy = { ...options, ...patch }`.
     for (const loss of losses(node, [], checker, open)) {
       const to = loss.name !== undefined && !replaced.has(loss.name) && declared(loss.name);
-      if (to && !isAny(to) && !(loss.unset && canBeUnset(to))) found.set(loss.name!, loss);
+      if (to && !isAny(to) && !(loss.unset && canBeUnset(to, checker))) found.set(loss.name!, loss);
     }
-    const given = checker.getTypeAtLocation(node);
-    for (const part of given.isUnion() ? given.types : [given]) {
-      for (const member of checker.getPropertiesOfType(part)) {
-        if (isAdded(member)) continue;
-        const values = checker.getTypeOfSymbol(member);
-        // With `exactOptionalPropertyTypes`, a member that can be left out has no `undefined` in its type.
-        const unset = (values.isUnion() ? values.types : [values]).includes(checker.getUndefinedType());
-        if (unset || (member.flags & ts.SymbolFlags.Optional && isAny(values))) lose(member.name);
-      }
-      // TypeScript does not compare the values of a `Record<string, T>` with the members before it.
-      const values = checker.getIndexTypeOfType(part, ts.IndexKind.String);
-      if (!values || isAny(values)) continue;
-      for (const { name } of checker.getPropertiesOfType(own!)) {
-        const to = !checker.getPropertyOfType(part, name) && declared(name);
-        if (to && !checker.isTypeAssignableTo(values, to))
-          lose(
-            name,
-            canBeUnset(values) ? 'undefined' : `a value of type ${checker.typeToString(values)}`,
-            checker.isTypeAssignableTo(checker.getNonNullableType(values), to),
-          );
-      }
+    for (const { name, what, unset } of undefinedMembers(node, own, declared, checker)) {
+      if (replaced.has(name) || found.has(name)) continue;
+      const way = what === 'undefined' ? wayOut(node, name, before, checker) : `Write the member ${name} after it`;
+      found.set(name, { name, unset, message: `${node.getText()} can have ${what} in its member ${name}. ${way}` });
     }
   };
   for (const [i, part] of [...parts.entries()].reverse()) {
@@ -162,7 +133,7 @@ export function lostMembers(object: ts.Expression, checker: ts.TypeChecker, open
     const names = ts.isExpression(part)
       ? checker
           .getPropertiesOfType(checker.getTypeAtLocation(part))
-          .filter((m) => !(m.flags & ts.SymbolFlags.Optional) && !canBeUnset(checker.getTypeOfSymbol(m)))
+          .filter((m) => !(m.flags & ts.SymbolFlags.Optional) && !canBeUnset(checker.getTypeOfSymbol(m), checker))
           .map(({ name }) => name)
       : [memberKey(part.name!) ?? []].flat();
     for (const name of names) replaced.add(name);
@@ -180,14 +151,15 @@ export function undefinedMembers(
   own: ts.Type,
   declared: (name: string) => ts.Type | undefined,
   checker: ts.TypeChecker,
-): { name: string; what: string; node: ts.Expression }[] {
-  const node = unwrap(value);
+): { name: string; what: string; node: ts.Expression; unset: boolean }[] {
+  let node = value;
+  while (wrapper(node) && !ts.isAssertionExpression(node) && !commentType(node)) node = node.expression;
   if (ts.isConditionalExpression(node))
     return [node.whenTrue, node.whenFalse].flatMap((one) => undefinedMembers(one, own, declared, checker));
-  const found: { name: string; what: string; node: ts.Expression }[] = [];
-  const lose = (name: string, what = 'undefined') => {
+  const found: { name: string; what: string; node: ts.Expression; unset: boolean }[] = [];
+  const lose = (name: string, what = 'undefined', unset = true) => {
     const to = declared(name);
-    if (to && !isAny(to) && !(what === 'undefined' && canBeUnset(to, checker))) found.push({ name, what, node });
+    if (to && !isAny(to) && !(what === 'undefined' && canBeUnset(to, checker))) found.push({ name, what, node, unset });
   };
   // In the type of `test ? { size: 1 } : {}`, TypeScript adds `size?: undefined` to the second literal.
   const isAdded = (member: ts.Symbol) =>
@@ -208,7 +180,11 @@ export function undefinedMembers(
     for (const { name } of checker.getPropertiesOfType(own)) {
       const to = !checker.getPropertyOfType(part, name) && declared(name);
       if (to && !checker.isTypeAssignableTo(values, to))
-        lose(name, canBeUnset(values, checker) ? 'undefined' : `a value of type ${checker.typeToString(values)}`);
+        lose(
+          name,
+          canBeUnset(values, checker) ? 'undefined' : `a value of type ${checker.typeToString(values)}`,
+          checker.isTypeAssignableTo(checker.getNonNullableType(values), to),
+        );
     }
   }
   return found;
