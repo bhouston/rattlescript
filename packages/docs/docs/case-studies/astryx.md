@@ -7,6 +7,19 @@ sidebar_label: Astryx
 
 [Astryx](https://github.com/meta/astryx) is a design system with React components, charts and a Markdown renderer. We verified contracts on **188 of 2,470 functions and methods** in the code for charts, dates, tables, Markdown and similar calculations. We found 11 bugs. For example, while a Markdown text streams in, everything after `a[0]` disappears from the line, and a list item that starts with `*` shows an extra star at its end.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/astryx.git
+cd astryx
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+If you install without scripts, run `pnpm generate:i18n-runtime` before the check. It writes the message files that the code imports.
+
+The check verifies 188 functions. The command reports 189, because it also checks a function without a contract that one of them calls. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                  | Affected                                              |
@@ -214,16 +227,3 @@ The branch rewrites some code so that VerifyScript can check it:
 - `joinPieces` writes out `||=`, two parameters are called `parsed` in place of `result`, and some calculated values get a name.
 
 We ran the 8,651 tests of the project for these folders. 8,552 pass before and after these changes. The same 99 fail in both runs, because the `Temporal` object of Node.js 26.3 does not support every calendar yet. The branch also checks functions with generated inputs, which are samples and not a proof. Eleven of these properties fail, one for each bug above.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/astryx.git
-cd astryx
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-If you install without scripts, run `pnpm generate:i18n-runtime` before the check. It writes the message files that the code imports.
-
-The check verifies 188 functions. The command reports 189, because it also checks a function without a contract that one of them calls. Last checked with VerifyScript 0.0.24.

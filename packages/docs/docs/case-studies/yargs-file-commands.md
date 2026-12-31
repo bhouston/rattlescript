@@ -7,6 +7,17 @@ sidebar_label: yargs-file-commands
 
 [yargs-file-commands](https://github.com/bhouston/yargs-file-commands) builds a yargs command-line interface from a directory of files, where files define commands and subdirectories group them. We verified contracts on **5 of 25 functions** and found that hidden files and test fixtures became commands and that array exports lost their handlers.
 
+## Run it yourself
+
+```sh
+git clone https://github.com/bhouston/yargs-file-commands.git
+cd yargs-file-commands
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 5 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                 | Affected       |
@@ -71,14 +82,3 @@ The [study contracts](https://github.com/bhouston/yargs-file-commands/tree/main/
 The total counts the functions in `packages/yargs-file-commands/src`, including six functions of the command files in `src/lib/fixtures`. It leaves out callbacks and functions inside other functions.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 3 of the 5 contracts allow only one result for each permitted input, and 1 of these repeats the body of the function. The review gives no answer for the other 2.
-
-## Run it yourself
-
-```sh
-git clone https://github.com/bhouston/yargs-file-commands.git
-cd yargs-file-commands
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 5 functions. Last checked with VerifyScript 0.0.24.

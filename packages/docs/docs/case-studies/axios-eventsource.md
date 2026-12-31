@@ -7,6 +7,17 @@ sidebar_label: axios-eventsource
 
 [axios-eventsource](https://github.com/bhouston/axios-eventsource) reconnects an HTTP client when a stream of server-sent events ends, tracking the last event ID and the wait before each reconnect. We verified contracts on **7 of 30 functions** and found that reconnect delays, event IDs, abort listeners and authentication were mishandled.
 
+## Run it yourself
+
+```sh
+git clone https://github.com/bhouston/axios-eventsource.git
+cd axios-eventsource
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 7 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                              | Affected           |
@@ -148,14 +159,3 @@ We checked five [additional study contracts](https://github.com/bhouston/axios-e
 The total counts the functions, methods and accessors in `packages/axios-eventsource/src`. It leaves out constructors, callbacks and functions inside other functions.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 3 of the 7 contracts allow only one result for each permitted input. One more allows more than one result for some input. The review gives no answer for the other 3.
-
-## Run it yourself
-
-```sh
-git clone https://github.com/bhouston/axios-eventsource.git
-cd axios-eventsource
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 7 functions. Last checked with VerifyScript 0.0.24.

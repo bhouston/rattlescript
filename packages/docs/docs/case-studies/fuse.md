@@ -7,6 +7,17 @@ sidebar_label: Fuse.js
 
 [Fuse.js](https://github.com/krisk/Fuse) is a fuzzy search library for lists of texts and objects. We verified contracts on **49 of 261 functions and methods** and found that highlighted ranges are shifted after characters such as `İ` and `ß`, and that some invalid weights and operators are not recognized.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/Fuse.git
+cd Fuse
+npm ci
+npm run verify
+```
+
+The check verifies 49 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                         | Affected                    |
@@ -145,14 +156,3 @@ Reading an entry gives back both numbers, for each term number and each count th
 - Two contracts name limits that callers can exceed. `isAllowedWeight` requires a finite weight, and `isKnownOperator` requires a name that starts with `$`. Without them, the check reports the counterexamples described above.
 - Some calculations are functions of their own, so that they can have a contract. The project's 692 tests pass before and after these changes.
 - The study covers the folder `src`.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/Fuse.git
-cd Fuse
-npm ci
-npm run verify
-```
-
-The check verifies 49 functions. Last checked with VerifyScript 0.0.24.

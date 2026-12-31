@@ -165,3 +165,42 @@ export function index(i, n) { return i; }`,
   expect(Number(result)).toBeGreaterThan(Number(b));
   expect(stdout).toContain('index  no failure in 5000 inputs');
 });
+
+test('implication guards both kinds of clauses and reports the original failing claim', () => {
+  writeFileSync(
+    join(dir, 'implies.ts'),
+    `/** @ensures implies(count === 0, result === 1) */
+export function next(count: number) { return count + 1 }
+ /** @requires implies(p !== undefined, p.x === 0)
+  * @ensures implies(p !== undefined, implies(old(p.x) === 0, p.x === 1)) */
+export function update(p?: { x:number }) { if (p) p.x++ }
+ /** @ensures implies(count === 0, result === 1) */
+export function wrong(count: number) { return count }
+ /** @ensures implies(true) */
+export function malformed() { return true }`,
+  );
+  const { status, stdout } = run('implies.ts', '--json');
+  expect(status).toBe(1);
+  expect(JSON.parse(stdout)).toMatchObject({
+    results: [
+      { name: 'next', status: 'complete' },
+      { name: 'update', status: 'complete' },
+      { name: 'wrong', status: 'failed' },
+      { name: 'malformed', status: 'skipped' },
+    ],
+  });
+  expect(stdout).toContain('implies(count === 0, result === 1)');
+});
+
+test('uses sums, absolute values and constant factors to limit nested record fields', () => {
+  writeFileSync(
+    join(dir, 'field.ts'),
+    `
+  /** @requires 0.91 < p.x && Math.abs(p.x) < 0.92
+   * @requires p.y.z > 9.07 && p.x + p.y.z <= 10
+   * @requires p.y.z <= 2 * t && t < 4.55
+   * @ensures result */
+  export function check(p:{x:number,y:{z:number}}, t:number){return true}`,
+  );
+  expect(run('field.ts')).toMatchObject({ status: 0, stdout: expect.stringContaining('no failure in 12 inputs') });
+});

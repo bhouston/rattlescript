@@ -7,6 +7,17 @@ sidebar_label: Luxon
 
 [Luxon](https://github.com/moment/luxon) is a library for dates, times, durations and time zones in JavaScript. We verified contracts on **74 of 586 functions and methods** and found that `DateTime.utc` changes the options of its caller, that relative times lose a hundredth, and that normalized durations can mix signs.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/luxon.git
+cd luxon
+npm ci
+npm run verify
+```
+
+The check verifies 74 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                           | Affected                                                                                                           |
@@ -157,14 +168,3 @@ We tried every function in `src`. The contracts cover leap years, month lengths,
 Many verified functions are calculations that the branch moves out of a larger function, such as [`quarterOf`](https://github.com/bhouston/luxon/blob/verifyscript-contracts/src/datetime.js). The public functions call them. The project has 1,222 tests. Before and after these changes, 1,213 pass and the same 9 fail, because they expect other `Intl` output than the installed Node.js version gives.
 
 Most contracts state part of the behavior, such as a range, a sign or a length. Dates cover the years that JavaScript supports, or a smaller range that the contract names. The data and rules of time zones come from `Intl` and are not verified. The contract for a bug often looks at the calculation alone. We called the original function with an input for each one.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/luxon.git
-cd luxon
-npm ci
-npm run verify
-```
-
-The check verifies 74 functions. Last checked with VerifyScript 0.0.24.

@@ -1047,6 +1047,7 @@ export function functionArgument(
   const parameter = to.name.getText();
   const { checker, declaration, fn: caller } = lowering;
   if (!arg) return fail(declaration, `Pass a function for ${parameter}`);
+  if (type.alternatives) fail(arg, 'Passing a callback that takes a union of type parameters is unsupported');
   if (type.promise || type.void || type.params.some((sort) => isArray(sort) || isCollection(sort)))
     fail(
       arg,
@@ -1063,7 +1064,8 @@ export function functionArgument(
         `The parameter ${name} can only be passed on if the contract names it with @pure and its type is the type of the parameter ${parameter} of ${calleeOf(arg)}`,
       );
     // A type parameter is that of this function here, so only its callers know what it is.
-    for (const [at, p] of (checker.getTypeAtLocation(param).getCallSignatures()[0]?.parameters ?? []).entries())
+    const supplied = checker.getTypeAtLocation(param).getCallSignatures()[0]?.parameters ?? [];
+    for (const [at, p] of supplied.slice(0, type.params.length).entries())
       refuseNarrow(lowering, arg, type, to, { at, name: p.name, type: checker.getTypeOfSymbol(p) });
     return { parameter: name };
   }
