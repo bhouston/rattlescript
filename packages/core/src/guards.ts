@@ -173,6 +173,11 @@ function predicate(e: Expr): string | undefined {
       if (e.method === 'split().length') return `${receiver}.split(${args[0]}).length`;
       return `${receiver}.${e.method}(${args.join(', ')})`;
     }
+    case 'parts': {
+      const [text, separator, limit] = [e.operand, e.separator, e.limit].map((x) => x && predicate(x));
+      if (!text || !separator || (e.limit && !limit)) return;
+      return `${text}.split(${e.regex ?? separator}${limit ? ', ' + limit : ''})`;
+    }
     case 'iterate': {
       // Call the intrinsic, never a method an argument could override.
       const body = predicate(e.body);

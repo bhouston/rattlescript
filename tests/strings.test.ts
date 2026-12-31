@@ -329,7 +329,10 @@ test('counterexamples print escaped JS string literals', async () => {
 test.each([
   ['s.codePointAt(0) === 0 ? s : s', 'String method codePointAt is unsupported'],
   ["s.localeCompare('a') === 0 ? s : s", 'String method localeCompare is unsupported'],
-  ['s.split(/(ab|c)/)[0]!', 'Unsupported regular expression /(ab|c)/: a group'],
+  [
+    's.split(/(ab|c)/)[0]!',
+    'Unsupported regular expression /(ab|c)/: a capturing group in split, which adds its text to the parts. Use (?:...)',
+  ],
   ['s.length.toString(1)', 'Expected a number and a literal radix from 2 to 36 for toString'],
   ['s.slice()', 'Invalid argument count for String method slice'],
   ['s.trim?.()', 'Optional chaining on a method is unsupported'],

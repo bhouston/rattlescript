@@ -549,7 +549,9 @@ export function iterate(
       };
     } else {
       const parts = splitArray(lowering, part, inside, innerMode);
-      if (parts?.expr.kind !== 'parts' || !parts.expr.separator || parts.expr.regex) return fail(part, message);
+      if (parts?.expr.kind !== 'parts' || parts.expr.regex || parts.expr.limit) return fail(part, message);
+      const { separator } = parts.expr;
+      if (separator.kind !== 'literal' || !separator.value) return fail(part, message);
       result = parts.sort;
       chunk = { ...parts.expr, operand: check({ sort: 'string', expr: parts.expr.operand }).expr };
     }

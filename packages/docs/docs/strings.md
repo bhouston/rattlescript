@@ -62,7 +62,7 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 | `s.padStart(n, "c")`, `s.padEnd(n, "c")`         | Pads to `n` code units with one code unit, a space by default. A longer string is unchanged.                                                                                          |
 | `/pattern/.test(s)`                              | Membership in a regular language. No `g` or `y` flag. See [regular expressions](#regular-expressions).                                                                                |
 | `s.replace(/pattern/, "literal")`                | The first match changes. Single-unit alternatives such as `(y\|e)` work with literal replacements without `$`. See [replace and split](#replace-and-split-with-a-regular-expression). |
-| `s.split(/pattern/)[k]`                          | Read like a split with a string. The same patterns as `replace`, without `^`, `$` or alternatives.                                                                                    |
+| `s.split(/pattern/)[k]`                          | Read like a split with a string. See [the patterns](#split-with-a-regular-expression).                                                                                                |
 | `s.search(/pattern/)`                            | The index of the first match, or `-1`. See [search and match](#search-and-match).                                                                                                     |
 | `s.match(/pattern/) !== null`                    | The same as `/pattern/.test(s)`. See [search and match](#search-and-match).                                                                                                           |
 | `const it = s.matchAll(/pattern/g)`              | `it.next()` gives the matches in order. See [read each match](#read-each-match).                                                                                                      |
@@ -70,10 +70,11 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 **Details**
 
 - Numeric arguments must be safe integers. A helper can calculate one in a `number` parameter or result, such as a position limited to `0..s.length`. Its contract must say when it returns its argument, for example `implies(low <= x && x <= high, result === x)`, and the caller must require `Number.isSafeInteger(x)`.
-- The separator of `split` must be a string literal or a [regular expression](#replace-and-split-with-a-regular-expression). The filler of `padStart` and `padEnd` must be a string literal of one code unit. A top-level `const` whose text VerifyScript can calculate, such as `'-' + '-'`, counts as a literal.
+- The separator of `split` is any string or a [regular expression](#split-with-a-regular-expression). The filler of `padStart` and `padEnd` must be a string literal of one code unit. A top-level `const` whose text VerifyScript can calculate, such as `'-' + '-'`, counts as a literal.
 - Iterate with an index `while` loop or a [counted `for` loop](vts/loops.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
 - Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat` and `localeCompare`. `x?.toString()` is rejected too.
-- Inside a quantifier or an array callback, these report `String method X is unsupported in a quantifier or an array callback`: `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `normalize`, `padStart`, `padEnd`, the `length` of a split, `repeat` with a count that is not a literal, and `replace`, `split` and `search` with a character class or quantifier in a regular expression.
+- Inside a quantifier or an array callback, these report `String method X is unsupported in a quantifier or an array callback`: `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `normalize`, `padStart`, `padEnd`, `repeat` with a count that is not a literal, and `replace`, `split` and `search` with a character class or quantifier in a regular expression.
+- A quantifier or an array callback can read only `s.split("text")[k]` from a split, with a string literal as the separator, a literal index and no limit.
 - Checked exports guard string parameters with `typeof x === "string"` and evaluate string preconditions at runtime.
 
 ## Guard a part that can be missing
@@ -129,16 +130,17 @@ export function fileName(path: string): string {
 }
 ```
 
-| Read                                 | Value                                                                                        |
-| ------------------------------------ | -------------------------------------------------------------------------------------------- |
-| `parts[k]`, `parts.at(k)`            | The part at a literal index from 0 to 8, or `undefined`.                                     |
-| `parts.length`                       | The number of parts, which is at least 1 unless the separator is `''`.                       |
-| `parts.at(-1)`, `s.split('/').pop()` | The last part. Matches of the separator must not be able to overlap, as those of `'aa'` can. |
-| `s.split('/').shift()`               | The first part.                                                                              |
+| Read                                 | Value                                                                                            |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `parts[k]`, `parts.at(k)`            | The part at a literal index from 0 to 8, or `undefined`.                                         |
+| `parts.length`                       | The number of parts, which is at least 1 unless the separator is `''`.                           |
+| `parts.at(-1)`, `s.split('/').pop()` | The last part. If matches of the separator can overlap, see [what is known](#limits-of-a-split). |
+| `s.split('/').shift()`               | The first part.                                                                                  |
 
 - After `const p = s.split(',')`, a guard such as `p.length > 3` proves that `p[3]` exists.
 - `const [name, value = ''] = line.split('=')` reads the parts one by one. A name without a default can be `undefined`, except the first one. The pattern takes no `...rest`. Use `slice` for that.
-- An empty separator gives the code units, so `''.split('')` has no parts.
+- An empty separator gives the code units, so `''.split('')` has no parts. A separator that is a parameter can be empty, so `s.split(separator)[0]` can be `undefined` unless the contract says `separator !== ''`.
+- `s.split(',', n)` keeps the first `n` parts. The limit is an integer, and JavaScript takes it modulo 2<sup>32</sup>, so 0 gives no parts and -1 gives all of them.
 
 ### Use the whole array
 
@@ -158,12 +160,22 @@ export function firstName(path: string): string {
 }
 ```
 
-Give the array a name first, except in `for (const word of line.split(' '))`, a `return`, a spread and a chain that is returned or stored in a `const`, such as `return line.split(',').filter((part) => part !== '')`.
+An index, `length`, `join` and the searches of an array need no name for it, also in a contract:
+
+```ts
+/** @ensures result === path.split('.').includes('constructor') */
+export function isUnsafe(path: string): boolean {
+  const parts = path.split('.');
+  return parts.includes('constructor');
+}
+```
+
+For another use, give the array a name first, except in `for (const word of line.split(' '))`, a `return`, a spread and a chain that is returned or stored in a `const`, such as `return line.split(',').filter((part) => part !== '')`.
 
 Of a part at a variable index, VerifyScript knows that:
 
-- it occurs in the string, and does not contain the separator. For a regular expression this needs a single character class, as in `/[\\/]/` or `/\s+/`.
-- it is the same as the read with a literal index for the first three parts, and as the last part where the table has it.
+- it occurs in the string, and has no match of the separator.
+- it is the same as the read with a literal index for the first three parts, and as the last part unless matches of the separator can overlap.
 
 ### Take parts off with shift
 
@@ -199,14 +211,16 @@ export function dirname(path: string): string {
 
 Leave out the test for `'/'`, as in `result === path.slice(0, path.lastIndexOf('/'))`, and the checker reports a path without one.
 
-This works without a `slice`, and for `slice(from, to)` with literal positions: `from` is 0 to 8, and `to` is 0 to 8 or -1. With -1, matches of the separator must not be able to overlap. With another separator, after `map` or `filter`, or for a split with a regular expression, only the facts about [`join` of any array](vts/collections.md#search-copy-and-join-arrays) are known.
+This works without a `slice`, and for `slice(from, to)` with literal positions: `from` is 0 to 8, and `to` is 0 to 8 or -1. With -1, matches of the separator must not be able to overlap.
+`join` with another separator replaces each match, so `s.split('/').join('-')` is the same as `s.replaceAll('/', '-')`. The separator of the split must be a string literal that is not empty, and the array must be the whole split. The other separator can be any string, and a `$` in it has no special meaning. After `slice`, `map` or `filter`, or for a split with a limit or a regular expression, only the facts about [`join` of any array](vts/collections.md#search-copy-and-join-arrays) are known.
 
 ### Limits of a split
 
 - The count of parts is exact for a string separator, and for a regular expression such as `/\r?\n/` whose matches consume exactly one occurrence of a single delimiter. Other regular expressions generally connect the length to only the first three matches.
 - For a literal string and one character set repeated one or more times, a direct expression such as `'a,b,c,d'.split(/[,]+/).length` computes the full count.
 - VerifyScript does not know how the parts add up to the string. A failed contract about parts beyond those above can show an impossible model.
-- A limit argument and a separator that is not a literal are unsupported. For the first parts, use `slice(0, n)` on the array.
+- If two matches of the separator can overlap, as those of `'aa'` in `'aaa'` can, VerifyScript knows of the last part only that it ends the string and has no match. The same holds for a separator that is a variable, and for a regular expression whose matches do not all end with a character that is a match by itself, such as `/,\s*/`.
+- The precondition of a function cannot search in a split, as in `s.split(',').includes('a')`, because VerifyScript finds no string that satisfies it.
 
 ## Regular expressions
 
@@ -448,7 +462,7 @@ A match starts as far to the left as it can, and each quantifier takes as much a
 - With `^`, a single variable-length part followed by a required delimiter outside its character class. The rest must have fixed length. For example, `name.replace(/^@[^/]+\//, '')` strips an npm scope up to and including the first slash.
 - With `$`, a single part as in `/\/+$/`, a fixed length as in `/\.js$/`, or a first part that no later part can match and that is one character or can repeat without a limit, as in `/\.[^.]*$/` and `/a+b+$/`. With both `^` and `$`, any sequence of parts.
 
-`split` needs such a pattern, without capturing groups. For `replace`, the result is also exact for these forms:
+`split` takes these patterns without `^` and `$`, and [others](#split-with-a-regular-expression). For `replace`, the result is also exact for these forms:
 
 - Alternatives of which all but the last start with `^`, without the `g` flag, as in `/^0\.?0*|\./`. Each alternative is a pattern from the list above.
 - Single characters as alternatives, as in `/a|b/`, which is the same as `/[ab]/`.
@@ -467,7 +481,7 @@ For a pattern with a word boundary, a lookahead, a lookbehind, a backreference o
 
 A `$&` or `$1` in the literal gives the text of the match or the group. The text is exact if the match is, and if the group and the parts before it have a fixed length, as in `s.replace(/([ab])(c)/, '$2$1')`.
 
-The `i`, `s` and `u` flags work as in `test`, but with `u` a class such as `[^a]` has no exact match. `split` ignores the `g` flag, and takes no `^` or `$`. Its last part needs a pattern that is one character class, as in `/[\\/]/` or `/\s+/`.
+The `i`, `s` and `u` flags work as in `test`, but with `u` a class such as `[^a]` has no exact match.
 
 With the `g` flag, `replace` and `replaceAll` change every match. The result is exact for a pattern that matches a single text, as in `s.replace(/_/g, '-')`. With a string literal without `$`, it is also exact for one alternative at the start and one at the end, as in `s.replace(/^\/+|\/+$/g, '')`, if neither can match an empty string. For other patterns it is an unknown string, of which [some facts](#computed-replacements) are known. If the replacement is a string literal, there are more:
 
@@ -483,6 +497,19 @@ export function slug(title: string): string {
 ```
 
 A contract that needs more, such as `!result.includes('--')` for this function, fails.
+
+### Split with a regular expression
+
+`split` takes the patterns above that have no `^` or `$`, and also alternatives, lazy quantifiers and groups with a quantifier. No match can be empty. Word boundaries, lookaheads, lookbehinds, backreferences and, with the `u` flag, classes such as `[^a]` are unsupported, and a capturing group is unsupported because JavaScript adds its text to the parts. Write `(?:...)` instead. The `g` flag changes nothing.
+
+```ts
+/** @ensures !result.includes('\n') && !result.includes('\r') && text.startsWith(result) */
+export function firstLine(text: string): string {
+  return text.split(/\r\n|\n|\r/)[0];
+}
+```
+
+The parts are exact if each match starts and ends with a character that is a match by itself, as in `/\r\n|\n|\r/` and `/,|;/`. For other alternatives, such as `/and|or/`, VerifyScript knows that no part has a match, but not which of several matches separates the parts. A failed contract can then show an impossible model.
 
 ## Computed replacements
 

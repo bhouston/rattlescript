@@ -29,7 +29,6 @@ export {
   type Match,
   containsParts,
   countDelimiter,
-  coversSet,
   exactMatch,
   fixedText,
   literalParts,
@@ -48,6 +47,7 @@ export {
   matchBounds,
   parseRegex,
   plainText,
+  parseSeparator,
 } from './regex.js';
 export {
   type ReplayInput,
