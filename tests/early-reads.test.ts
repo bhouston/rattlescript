@@ -2964,3 +2964,54 @@ export class P ${base} {
     expect((await run(body, open)).verified).toContain('P.get');
   });
 });
+
+test.each([
+  ['const caps = { y: 1 };', 'const', true],
+  ['const caps = { y: 1, x: 2 };', 'const', false],
+  ['const caps = { y: 1 }; Object.assign(caps, { x: 2 });', 'const', false],
+  ['export const caps = { y: 1 };', 'const', false],
+  ['const caps = { y: 1, __proto__: { x: 2 } };', 'const', false],
+  ['const caps = { y: 1 };', 'let', false],
+])('checks a constructor read under a %s table and %s loop key', async (table, declaration, safe) => {
+  const code = js(
+    `this.y = 0; for (${declaration} key in caps) {
+    ${declaration === 'let' ? "key = 'x';" : ''}
+    this.y = /** @type {any} */ (this)[key];
+  } this.x = a;`,
+    '',
+    table,
+  );
+  const result = await check(code);
+  if (safe) expect(result.verified, JSON.stringify(result.diagnostics)).toContain('C.read');
+  else
+    expect(
+      result.diagnostics.some((d) => early.test(d.message)),
+      JSON.stringify(result.diagnostics),
+    ).toBe(true);
+});
+
+test.each([
+  ['this.start(); f();', true],
+  ['const other = this.start(); f(other);', false],
+  ['f(this.start());', false],
+  ['this.start(); f(this.start());', false],
+])('checks which method results can reach an unknown function in %s', async (body, safe) => {
+  const code = js(`this.y = 0; ${body} this.x = a;`, 'start() { return this; }').replace(
+    '/** @type {number} */ a',
+    '/** @type {number} */ a, /** @type {(c?: C) => void} */ f',
+  );
+  const { verified, diagnostics } = await check(code);
+  if (safe) expect(verified, JSON.stringify(diagnostics)).toContain('C.read');
+  else expect(diagnostics.map((d) => d.message).join()).toMatch(possible);
+});
+
+test('a for-in table key can run a getter before its field is set', async () => {
+  const result = await check(
+    js(
+      'this.y = 0; for (const k in caps) this.y = /** @type {any} */ (this)[k]; this.x = a;',
+      'get value() { return this.x; }',
+      'const caps = { value: 1 };',
+    ),
+  );
+  expect(result.diagnostics.map((d) => d.message).join()).toMatch(early);
+});
