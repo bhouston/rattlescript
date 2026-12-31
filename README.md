@@ -76,20 +76,12 @@ VerifyScript runs locally on Node.js 22.12 or later. It checks a [subset of Java
 
 Read more about [why to use formal verification](https://verifyscript.org/docs/formal-verification) and how to [use it with AI agents](https://verifyscript.org/docs/ai-agents).
 
-## What it can check
-
-VerifyScript checks a subset of JavaScript and TypeScript: functions, classes and async code that use numbers, bigints, booleans, strings, records, arrays, `Map` and `Set`. Built-in checks cover array bounds, safe integer overflow and `bigint` division by zero, even without a contract.
-
-Calls to libraries without contracts are not supported, and neither are some combinations of shared writes and `await`. A check that exhausts the solver’s budget fails as inconclusive.
-
-[Supported JavaScript](https://verifyscript.org/docs/supported) has the full list, and the [comparisons](https://verifyscript.org/docs/comparisons) set VerifyScript beside other verifiers and fast-check.
-
 ## Packages and contributing
 
 | Package                                                         | Use it to                                                                    | Guide                                                |
 | --------------------------------------------------------------- | ---------------------------------------------------------------------------- | ---------------------------------------------------- |
 | [`verifyscript`](packages/cli)                                  | Check files in a terminal or CI                                              | [CLI reference](https://verifyscript.org/docs/cli)   |
-| [`@verifyscript/core`](packages/core)                           | Call `verify` and `compile` from Node.js                                     | [API guide](https://verifyscript.org/docs/api)       |
+| [`@verifyscript/core`](packages/core)                           | Call `verify` from Node.js                                                   | [API guide](https://verifyscript.org/docs/api)       |
 | [`@verifyscript/typescript-plugin`](packages/typescript-plugin) | See failed contracts as you edit                                             | [Editor setup](https://verifyscript.org/docs/editor) |
 | [`@verifyscript/ir`](packages/ir)                               | Build on the intermediate language and its engine. Any release can change it | [Overview](https://verifyscript.org/docs/internals)  |
 

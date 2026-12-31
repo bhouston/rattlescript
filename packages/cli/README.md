@@ -83,8 +83,6 @@ The [CLI reference](https://verifyscript.org/docs/cli) lists every command and o
 
 The exit code is 0 when everything passes, 1 for a failed, unsupported or inconclusive check, and 2 for a usage or configuration error.
 
-Calls to libraries without contracts and some combinations of shared writes and `await` are not supported. Read [what is supported](https://verifyscript.org/docs/supported) before starting on a large file.
-
 ## Configuration
 
 To share settings between developers, agents and CI, save them as `verify.config.js` next to `package.json`. A TypeScript project can use `verify.config.ts`.
