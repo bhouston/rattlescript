@@ -2,7 +2,7 @@ import { returnedRows, rowBody, rowReads } from './row-results.js';
 import { bucketBody, bucketShape, bucketReads } from './bucket-results.js';
 import { checkJsxResult, jsxFactory, returnedJsx } from './lower-jsx.js';
 import { isAssignment, withAssignments, withUpdates } from './lower-updates.js';
-import { checkArrayReads, methodTest, namesInput, returnsInput } from './array-reads.js';
+import { checkArrayReads, lengthInput, methodTest, namesInput, returnsInput } from './array-reads.js';
 import type {
   Wider,
   CallbackContract,
@@ -3111,6 +3111,7 @@ export function lower(
                     return (
                       // String lengths and positions are integer indices too.
                       (forceMixed === 'results' && type?.kind === ts.SyntaxKind.StringKeyword) ||
+                      lengthInput(p, checker) ||
                       array(type, 'parameter') ||
                       numericRows(type) ||
                       !!rowShape(present, checker, float64Policy) ||
@@ -3286,6 +3287,12 @@ export function lower(
           const dated = hasDate(given);
           if (dated && external)
             fail(param, 'it takes a Date, and its declaration does not show that it leaves the Date unchanged');
+          if (!external && !trusted && !isAsync(node) && numericPolicy.mixed && lengthInput(param, checker)) {
+            const sort: Shape = [];
+            records.push({ name: id, sort, array: true });
+            params.push(...arrayInputs(id, { sort }));
+            continue;
+          }
           const bytes =
             !external && !trusted && !isAsync(node) && numericPolicy.mixed ? byteInput(param, checker) : undefined;
           if (bytes) {

@@ -324,7 +324,7 @@ test.each([
     'return 0;',
     'A union of scalar types with undefined cannot have a default',
   ],
-  ['xs: readonly (string | number)[]', 'number', 'return xs.length;', 'found an array'],
+  ['xs: readonly (string | number)[]', 'number', "return typeof xs[0] === 'number' ? 1 : 0;", 'found an array'],
   [
     'm: ReadonlyMap<string, string | number>',
     'number',
