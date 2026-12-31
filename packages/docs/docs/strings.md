@@ -419,7 +419,7 @@ export function names(text: string): string[] {
 ```
 
 - There is a match exactly if `/pattern/.test(s)`. Each one is a part of the text that the pattern matches. The first three are exact for the patterns whose match [`replace`](#replace-and-split-with-a-regular-expression) knows exactly, without `^` and `$`.
-- The pattern can be each one that `test` takes. `matchAll` needs a literal in the call.
+- The pattern can be each one that `test` takes, except one with a [large Unicode property](#unicode-properties). `matchAll` needs a literal in the call.
 - In the loop, read `m[0]`, the groups and the named groups as in [search and match](#search-and-match). The head can have a pattern, as in `for (const [whole, name] of ...)`. `m.index` is unsupported.
 - Copy the matches with `const all = [...s.matchAll(/pattern/g)]` or `Array.from`. Of the copy, code can read `all.length` and `all[i][0]`, and visit it with `for...of`. In `all[i][1]`, the group needs a fixed distance to the start or the end of the match.
 - The array of `match` cannot change. Copy it with `slice` first.

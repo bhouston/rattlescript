@@ -433,8 +433,10 @@ const matchForm =
 const searchForm = 'search needs one argument, which is a regular expression literal or a constant that holds one';
 
 test('rejected patterns are reported at the literal', async () => {
-  const result = await check(`export function f(s: string): boolean { return /(?<n>a)b/.test(s) || /a/g.test(s); }`);
-  expect(result.messages).toEqual(['Unsupported regular expression /(?<n>a)b/: named groups and modifiers']);
+  const result = await check(
+    `export function f(s: string): boolean { return /(?:(?!a).)*b/.test(s) || /a/g.test(s); }`,
+  );
+  expect(result.messages).toEqual(['Unsupported regular expression /(?:(?!a).)*b/: an assertion in a repeated group']);
 });
 
 test.each([
@@ -443,7 +445,10 @@ test.each([
   ['Boolean(s.match(/a/))', matchForm],
   ["(s.match(/a/) || s) === 'b'", matchForm],
   ['s.match(/a/y) === null', 'Unsupported regular expression /a/y: the y flag makes test() stateful'],
-  ['s.match(/(?<n>a)b/) === null', 'Unsupported regular expression /(?<n>a)b/: named groups and modifiers'],
+  [
+    's.match(/(?:(?!a).)*b/) === null',
+    'Unsupported regular expression /(?:(?!a).)*b/: an assertion in a repeated group',
+  ],
   ["s.search('a.') === 0", searchForm],
   ['s.search(/a/y) === 0', 'Unsupported regular expression /a/y: the y flag makes test() stateful'],
   ['s.search(/(?:\\ba)*/) === 0', 'Unsupported regular expression /(?:\\ba)*/: an assertion in a repeated group'],
