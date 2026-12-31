@@ -94,3 +94,26 @@ test('strict store checking is opt-in through check and its config', () => {
   expect(check()).toEqual(strict);
   expect(check('--no-strict-stores')).toEqual(check('--no-config'));
 }, 60000);
+
+test('checked frames accept a proved call through both the config and the CLI', () => {
+  const { write, run } = fixture();
+  write(
+    'point.js',
+    `export class Point {
+      x = 1;
+      /** @reads none
+       * @writes this.x
+       * @ensures Object.is(this.x, 0) */
+      clear() { this.x = 0; }
+      /** @ensures this.x === 0 */
+      run() { this.clear(); }
+    }`,
+  );
+  const config = defineConfig({ isolated: true, files: ['point.js'], json: true, checkedFrames: true });
+  write('verify.config.js', 'export default ' + JSON.stringify(config));
+  const checked = JSON.parse(run('check').stdout);
+  expect(checked).toMatchObject({ verified: ['Point.clear', 'Point.run'], diagnostics: [] });
+  expect(
+    JSON.parse(run('check', '--no-config', '--isolated', '--checked-frames', '--json', 'point.js').stdout),
+  ).toEqual(checked);
+}, 60000);

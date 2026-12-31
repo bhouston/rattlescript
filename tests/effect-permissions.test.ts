@@ -102,3 +102,44 @@ test.each(['float64', 'safe-integer'] as const)(
     ]);
   },
 );
+
+const frameSource = `class Point {
+  x=0;
+  y=0;
+  /** @reads none
+   * @writes this.x
+   * @ensures Object.is(this.x, 0)
+   */
+  clear(){ this.x=0; }
+  /** @ensures this.x === 0 */
+  run(){ this.clear(); }
+}`;
+test('checked frames require a current proof even when only the callee body changes', async () => {
+  const session = createVerificationSession();
+  const opts = { ...options, checkedFrames: true };
+  expect((await session.verify(write(frameSource), options)).diagnostics).toEqual([]);
+  expect((await session.verify(write(frameSource), opts)).reused).toBe(0);
+  expect((await session.verify(write(frameSource), opts)).reused).toBe(2);
+  for (const [change, reason] of [
+    ['this.x=1;', 'Postcondition failed'],
+    ['this.y=1; this.x=0;', 'Undeclared write of this.y'],
+    ['this.x=this.y; this.x=0;', 'Undeclared read of this.y'],
+  ]) {
+    const report = await session.verify(write(frameSource.replace('this.x=0;', change)), opts);
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics.map((d) => d.message)).toEqual([
+      expect.stringContaining(reason),
+      'Unverified callee Point.clear',
+    ]);
+  }
+});
+test('checked frames retain preservation checks even for a restored write', async () => {
+  const code = frameSource
+    .replace('this.x=0;', 'this.x=1; this.x=0;')
+    .replace(
+      '/** @ensures this.x === 0 */',
+      '/** @requires this.x === 0\n   * @preserves this.x\n   * @ensures this.x === 0 */',
+    );
+  const report = await verifyWithAssumptions(write(code), { ...options, checkedFrames: true });
+  expect(report.diagnostics).toMatchObject([{ message: 'Cannot prove the preservation of this.x' }]);
+});

@@ -1,0 +1,27 @@
+# Reusing checked method contracts
+
+Keep expanding ordinary calls by default. [Pilot #2494](https://github.com/bhouston/verifyscript/issues/2494) tested whether callers can use the verified postcondition and keep facts about fields outside the write set. A method that sets `x` to zero but promises only `x >= 0` illustrates the cost. A caller that needs zero can get an abstract counterexample even though the implementation always writes zero. See [the regression tests](../../tests/checked-frames.test.ts).
+
+## Measurements
+
+The [permission scan](https://github.com/bhouston/verifyscript/actions/runs/52893612465) found no `@reads` in 62 study checkouts. Omitting the tag permits unrestricted reads on ordinary methods. Lack of use tells us about eligibility under the pilot, but gives no estimate of the value of restricting reads.
+
+Run [the repeated-call experiment](../../studies/latency/README.md#checked-field-permissions) to exercise the feature. On Node 26.3, all nine ordinary proofs survived across 16 sites. Solver attempts fell from 42 to 26 and resource units from 164 to 52. Median elapsed time was 427 ms with expansion and 438 ms with summaries. Peak process RSS was 369 and 378 MiB respectively. Machine load can vary. Strict stores refused both before solving.
+
+For each slice below, use the study revision, 12 million solver resource units and 60 seconds per query. Compare `checkedFrames` off and on separately in each store mode. No call selected a summary. The counts were identical in each pair.
+
+| Input                                       | Ordinary proofs | Attempts | Resource units | Strict proofs |
+| ------------------------------------------- | --------------: | -------: | -------------: | ------------: |
+| PlayCanvas Vec3, Ray, Plane and BoundingBox |              39 |    1,069 |      1,926,385 |             0 |
+| OpenLayers TileRange                        |               9 |      195 |        221,039 |             0 |
+| PixiJS Point                                |               4 |       14 |            786 |             0 |
+
+These are slices, so the strict audit sees fewer sources than in the [full study](https://github.com/bhouston/verifyscript/actions/runs/52889197013). For JavaScript use isolated verification. PlayCanvas uses engine revision `301342f7660f46b1aea81d457672fdadef9bc3a9` with `src/core/math/vec3.js` and `src/core/shape/{ray,plane,bounding-box}.js`. Across three runs ordinary median elapsed time was 15.37 and 16.72 seconds, with peak RSS around 583 and 594 MiB. Both strict runs produced 53 diagnostics per trial. These timings describe fallback only. OpenLayers uses `src/ol/TileRange.js` at `c58d842086f2444fb32f49fcd9d8687f8de0efaf`. PixiJS uses `src/maths/point/Point.ts` with PointData and PointLike at `307fbe79d5ceca701cf44f30b374a668b1810ee0`, local core types and an empty `PixiMixins.Point` interface.
+
+## What explicit reads buy
+
+In a temporary copy of Vec3 alone, add `@reads rhs.x, rhs.y, rhs.z` to `copy`, then add `@writes this.x, this.y, this.z`. Both versions kept all 29 proofs, 738 attempts and 1,854,492 resource units. Restricting reads to `rhs.x` caught the read of `rhs.y`. Six calls in the four files above would still need support for cross-file calls, nested receivers and returning the receiver.
+
+Use explicit reads when a new dependency should require review. For ordinary implementation details, investigate inferring conservative effects and checking any declared limits. Unknown effects must keep the existing fallback. A read list alone cannot guarantee that a field stays unchanged through aliases or justify relaxing the source audit.
+
+A second test used PlayCanvas `src/scene/immediate/line-writer.js` as the isolated input with its Color dependency available. Adding `@reads color.r, color.g, color.b, color.a` to `setColor` preserved all three proofs and 45 attempts. Adding `@writes this._r, this._g, this._b, this._a` also preserved them. The Color argument belongs to another class and prevents selection. As a separate mutation, insert `const cursor = this._cursor;` at method entry. All three proofs still pass without a read limit. With the color-only read list the verifier reports an undeclared read and withholds the proofs of both `setColor` and its caller `reset`. This tests a dependency change even though the output stayed the same.
