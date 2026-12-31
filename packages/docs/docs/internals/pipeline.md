@@ -388,6 +388,8 @@ For a function with result type `any` that always returns an empty object litera
 
 **Type tests in preconditions.** For an unknown value, `requiredSort` in `lower-unknown.ts` uses a direct `typeof` equality or a conjunction of such tests to choose a scalar conversion. The engine checks the runtime tag at each use. A reassignment can invalidate the test. A call to `toString()` on a value of type `any` can use the checked string conversion.
 
+**Exhaustive branches.** For a string passed to the built-in `String`, `Lowering.expression` uses the actual lowered value even when TypeScript narrows it to `never`. It still checks the branch and the call.
+
 **Type names in templates.** `typeTest` in `lower-unknown.ts` binds the operand of `typeof` once and selects the text with the same tag tests as a comparison. Objects and `null` both give `'object'`.
 
 **Generic type tests.** `tested` in `lower-unknown.ts` gives `typeof` and `Array.isArray` the unknown view of a generic value. The engine uses `anyValue` in `terms.ts` so repeated tests preserve the same tag and identity. A narrowed array length uses `lengthOf`. A relational comparison between generic operands in `scalar.ts` emits a checked conversion to string for each operand. Both obligations must hold where the comparison runs.
