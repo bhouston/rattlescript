@@ -4946,7 +4946,7 @@
   "engine": {
     "upstream": "playcanvas/engine",
     "base": "c76b6ff5c608484d46be0047803697ef97634b68",
-    "ref": "301342f7660f46b1aea81d457672fdadef9bc3a9",
+    "ref": "efcba5a1738ee3db8d5d17dab76d689adc5872fe",
     "args": [
       "--isolated",
       "src/core/array-utils.js",

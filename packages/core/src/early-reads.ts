@@ -2136,6 +2136,7 @@ function walk(
     } else if (!target) visit(callee, self);
     for (const arg of args) if (!isFunctionValue(arg)) look(arg, self);
     if (!set) return;
+    if (ts.isCallExpression(node) && binds.has(node)) leaked = true;
     // An argument can expose the object during evaluation, as in callback(this.start()).
     if (wide && !leakedBeforeCall && leaked) outside(node, self);
     const values = passed(args, self, typeof target === 'object' ? [target, ...(target.also ?? [])] : []);
@@ -2398,6 +2399,7 @@ function walk(
     const symbol = p && ts.isIdentifier(p.name) && !p.dotDotDotToken && checker.getSymbolAtLocation(p.name);
     return !!symbol && isFixed(symbol, checker) && !/\barguments\b/.test(target.code.body.getText());
   }
+  const binds = new Set<ts.CallExpression>();
   const noted = new Set<ts.Node>();
   /** Note the uses of the object in a statement or an initial value, and the functions there that use it. */
   function noteUses(node: ts.Node, self: boolean, code?: ts.Node) {
@@ -2423,7 +2425,29 @@ function walk(
     }
     if (isObjectName(node, self)) {
       if (code) capturing.add(code);
-      if (!keeps(node)) leaked = true;
+      if (!keeps(node)) {
+        // Looking up the method and its bind property precedes giving bind the receiver.
+        const call = node.parent;
+        if (
+          !code &&
+          node.kind === ts.SyntaxKind.ThisKeyword &&
+          ts.isCallExpression(call) &&
+          call.arguments.length === 1 &&
+          call.arguments[0] === node &&
+          ts.isPropertyAccessExpression(call.expression) &&
+          call.expression.name.text === 'bind' &&
+          ts.isPropertyAccessExpression(call.expression.expression) &&
+          call.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          ts.isBinaryExpression(call.parent) &&
+          call.parent.right === call &&
+          ts.isPropertyAccessExpression(call.parent.left) &&
+          call.parent.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          call.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          ts.isExpressionStatement(call.parent.parent)
+        )
+          binds.add(call);
+        else leaked = true;
+      }
       return;
     }
     if (ts.isPropertyAccessExpression(node)) return noteUses(node.expression, self, code);
