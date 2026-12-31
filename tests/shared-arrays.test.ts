@@ -280,6 +280,8 @@ test.each<[string, string, string]>([
 test.each([
   ['Record<string, number>', '{ k: 1 }', 'w["k"] = VALUE;', 'this.xs["k"]!'],
   ['Map<string, number>', 'new Map([["k", 1]])', 'w.set("k", VALUE);', 'this.xs.get("k")!'],
+  ['Map<string, number[]>', 'new Map([["k", [1]]])', 'w.get("k")![0] = VALUE;', 'this.xs.get("k")![0]!'],
+  ['Map<string, number[][]>', 'new Map([["k", [[1]]]])', 'w.get("k")![0]![0] = VALUE;', 'this.xs.get("k")![0]![0]!'],
   ['Record<string, number[]>', '{ k: [1] }', 'w["k"]![0] = VALUE;', 'this.xs["k"]![0]!'],
 ])('a wider %s', async (type, start, assignment, read) => {
   const wider = type.replace('number', '(number | string)');
