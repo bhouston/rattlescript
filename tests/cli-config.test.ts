@@ -162,6 +162,9 @@ test('store identity refines strict stores through config and CLI', () => {
   const check = (...args: string[]) => JSON.parse(run('check', ...args).stdout);
   expect(check()).toMatchObject({ verified: ['Counter.ok'], diagnostics: [] });
   expect(check('--no-store-identity').verified).toEqual([]);
+  write('verify.config.js', 'export default ' + JSON.stringify({ ...config, storeIdentity: false }));
+  expect(check().verified).toEqual([]);
+  expect(check('--store-identity').verified).toEqual(['Counter.ok']);
   expect(
     check('--no-config', '--isolated', '--strict-stores', '--store-identity', '--json', 'local.js').verified,
   ).toEqual(['Counter.ok']);
