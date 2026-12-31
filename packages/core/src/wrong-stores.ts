@@ -1031,6 +1031,18 @@ export function wrongStores(
     if (ts.isForInStatement(parent)) return [checker.getStringType()];
     if (ts.isForOfStatement(parent)) return members([checker.getTypeAtLocation(parent.expression)]);
     if (modifies(parent)) {
+      // Arithmetic assignment stores the result. A missing numeric operand
+      // converts to NaN (or zero for bitwise operations). Mixing with bigint
+      // throws before the write. Addition may also concatenate strings.
+      const op = calculates(node);
+      if (
+        op &&
+        op !== '+=' &&
+        partsOf(checker.getTypeAtLocation(unwrap(parent.right))).every(
+          (part) => part.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.Undefined),
+        )
+      )
+        return [checker.getNumberType()];
       const given = [checker.getTypeAtLocation(parent.right)];
       if (!isPattern(parent)) return given;
       // The right side is only a default.
