@@ -1,4 +1,7 @@
+import { leaves } from './shapes.js';
 import {
+  type Shape,
+  type Sort,
   arrayName,
   children,
   elementName,
@@ -74,7 +77,7 @@ export interface ContractStrength {
    * unsupported that the review does not cover the function.
    */
   status: 'none' | 'loose' | 'exact' | 'inconclusive' | 'unsupported';
-  /** An `@ensures` clause has the form `result === E`, where `E` matches the returned expression. */
+  /** A clause repeats the returned expression, or equalities repeat every field of a record literal. */
   restated: boolean;
   /** Number of preconditions. An exact contract can still permit very few inputs. */
   preconditions: number;
@@ -180,16 +183,103 @@ export async function reviewFunction(
 
 const maxChanges = 20;
 
-/**
- * Report whether the contract determines the result, whatever the body does. `covered` is false for a function whose
- * outcome is more than the returned value, such as one that can throw.
- */
+type Component = { name: string; sort: Sort; refinement?: string };
+
+// A single record result can be stored as one array per field, each with
+// one element. Compare its values, never the identities of the objects.
+function components(fn: Fn): Component[] | undefined {
+  if (fn.arrayResult || fn.void || fn.spec || fn.lemma || fn.decreases || fn.missing) return;
+  if (fn.recordResult || fn.object) {
+    if (fn.recordResult?.array || fn.recordResult?.optional || fn.object?.kinds) return;
+    const shape = (fn.recordResult ?? fn.object)!.sort;
+    const simple = (fields: Shape): boolean =>
+      fields.every(
+        (field) =>
+          !field.array &&
+          !field.nil &&
+          !field.when &&
+          !field.cases &&
+          !field.indexed &&
+          !field.row &&
+          (typeof field.sort === 'string' ? field.sort !== 'object' : simple(field.sort)),
+      );
+    if (!simple(shape)) return;
+    const inputs = leaves('', shape);
+    return fn.object?.nil ? [{ name: '', sort: fn.sort }, ...inputs] : inputs;
+  }
+  if (fn.fields) {
+    if (fn.fields.some((field) => field.payload || field.sort === 'object')) return;
+    return fn.fields.map((field) => ({ ...field, name: '.' + field.name }));
+  }
+  return [{ name: '', sort: fn.sort }];
+}
+
+function equalComponent({ name, sort }: Component, loc: Location): Expr {
+  const left: Expr = { kind: 'var', name: '#first' + name, loc };
+  const right: Expr = { kind: 'var', name: '#second' + name, loc };
+  const compare = (op: string): Expr => ({ kind: 'binary', op, left, right, loc });
+  const { base } = sortParts(sort);
+  // Two NaNs are the same result, and so are both zeros.
+  const plain = base !== 'unknown' && !isGeneric(base) && !base?.startsWith('float');
+  return plain ? compare('===') : { kind: 'binary', op: '||', left: compare('is'), right: compare('==='), loc };
+}
+
+function project(e: Expr, from: string, to: string): Expr {
+  if (e.kind === 'var' && (e.name === from || e.name.startsWith(from + '.')))
+    return { ...e, name: to + e.name.slice(from.length) };
+  if (e.kind === 'index' && e.name.startsWith(from + '[].') && e.index.kind === 'literal' && e.index.value === 0)
+    return { kind: 'var', name: to + e.name.slice(from.length + 2), loc: e.loc };
+  return mapChildren(e, (child) => project(child, from, to));
+}
+
+function witnessValue(input: Record<string, string>, prefix: string, parts: Component[]) {
+  const fields: string[] = [];
+  const scalar = input[prefix];
+  for (const { name } of parts) {
+    const key = prefix + name;
+    if (name) fields.push(name.slice(1) + ': ' + input[key]);
+    delete input[key];
+  }
+  return !fields.length || scalar === 'null' || scalar === 'undefined' ? scalar! : '{ ' + fields.join(', ') + ' }';
+}
+
+// A literal record can be lowered to singleton arrays followed by a
+// selection of the only row. Look through those projections to compare
+// the source expression for every field with its own equality.
+function restatesFields(fn: Fn, parts: Component[]) {
+  if (fn.object?.nil) return false;
+  const last = fn.body.at(-1);
+  if (last?.kind !== 'return' || !last.fields) return false;
+  const values = new Map<string, Expr>();
+  for (const s of fn.body.slice(0, -1)) {
+    if (s.kind === 'assert') continue;
+    if (s.kind !== 'const') return false;
+    values.set(s.name, s.expr);
+  }
+  const fields = last.fields;
+  const ensures = fn.ensures.map((post) => ({ ...post, expr: project(post.expr, post.result, post.result) }));
+  return parts.every(({ name }, i) => {
+    let value = fields.at(i);
+    if (fn.recordResult && value?.kind === 'array') {
+      let row = values.get(value.name);
+      if (row?.kind === 'pick') row = values.get(row.name);
+      value = row?.kind === 'elements' && row.values.length === 1 ? row.values[0] : undefined;
+    }
+    if (!value) return false;
+    for (const [key, expr] of [...values].toReversed())
+      value = { kind: 'binding', name: key, value: expr, body: value, loc: expr.loc };
+    return restates({ ...fn, ensures: ensures.map((post) => ({ ...post, result: post.result + name })) }, value);
+  });
+}
+
+/** Check the uniqueness of a normal return value, independently of whether a call can throw. */
 export async function contractStrength(
   fn: Fn,
   summary: ContractSummary,
   covered: boolean,
   check: Check,
   changes = false,
+  mayThrow = false,
 ): Promise<{ strength: ContractStrength; cases: ReviewCase[] }> {
   const { file, name, preconditions } = summary;
   const returned = covered && hasScalarResult(fn) ? returnedValue(fn.body) : undefined;
@@ -197,27 +287,48 @@ export async function contractStrength(
   // The body of a specification is its meaning.
   if (!fn.spec && !fn.lemma && summary.postconditions === summary.trivialPostconditions) return { strength, cases: [] };
   // A contract of a function that writes also describes the state after it, which has no second value here.
-  if (!covered || !hasScalarResult(fn) || fn.heap || fn.promise || fn.sort === 'object') {
+  const parts = components(fn);
+  if (!covered || !parts?.length || fn.heap || fn.promise || fn.sort === 'object') {
     strength.status = 'unsupported';
     return { strength, cases: [] };
   }
+  if (fn.fields || fn.recordResult) strength.restated = restatesFields(fn, parts);
   const { loc } = fn;
   const names = ['#first', '#second'] as const;
-  const [left, right] = names.map((own): Expr => ({ kind: 'var', name: own, loc })) as [Expr, Expr];
-  const compare = (op: string): Expr => ({ kind: 'binary', op, left, right, loc });
-  const { base } = sortParts(fn.sort);
-  // Two NaNs are the same result, and so are both zeros.
-  const plain = base !== 'unknown' && !isGeneric(base) && !base?.startsWith('float');
-  const equal: Expr = plain
-    ? compare('===')
-    : { kind: 'binary', op: '||', left: compare('is'), right: compare('==='), loc };
+  const conjunction = (left: Expr, right: Expr): Expr => ({ kind: 'binary', op: '&&', left, right, loc });
+  let equal = parts.map((part) => equalComponent(part, loc)).reduce(conjunction);
+  if (fn.object?.nil) {
+    // The boolean that represents a present object carries no data. Ignore
+    // all its fields when missing and distinguish null from undefined.
+    const absent = (own: string): Expr => ({
+      kind: 'binary',
+      op: '==',
+      left: { kind: 'var', name: own, loc },
+      right: { kind: 'literal', value: null, loc },
+      loc,
+    });
+    const fields = parts.slice(1).map((part) => equalComponent(part, loc));
+    equal = {
+      kind: 'conditional',
+      test: absent(names[0]),
+      yes: equalComponent(parts[0]!, loc),
+      else: conjunction(
+        { kind: 'unary', op: '!', operand: absent(names[1]), loc },
+        fields.length ? fields.reduce(conjunction) : { kind: 'literal', value: true, loc },
+      ),
+      loc,
+    };
+  }
   const failure = await check(
     {
       ...fn,
-      params: [...fn.params, ...names.map((own) => ({ name: own, sort: fn.sort }))],
+      fields: undefined,
+      recordResult: undefined,
+      object: undefined,
+      params: [...fn.params, ...names.flatMap((own) => parts.map((part) => ({ ...part, name: own + part.name })))],
       requires: [
         ...fn.requires,
-        ...names.flatMap((own) => fn.ensures.map(({ result, expr }) => rename(expr, result, own))),
+        ...names.flatMap((own) => fn.ensures.map(({ result, expr }) => project(expr, result, own))),
       ],
       ensures: [{ result: '#same', expr: equal }],
       sort: 'boolean',
@@ -227,15 +338,16 @@ export async function contractStrength(
   );
   if (!failure) strength.status = 'exact';
   else if (failure.counterexample && failure.kind === 'postcondition') {
-    const { '#first': first, '#second': second, $result: _, ...input } = failure.counterexample;
+    const { $result: _, ...input } = failure.counterexample;
+    const results: [string, string] = [witnessValue(input, names[0], parts), witnessValue(input, names[1], parts)];
     strength.status = 'loose';
-    strength.witness = { input, results: [first!, second!], ...(failure.abstract && { abstract: true }) };
+    strength.witness = { input, results, ...(failure.abstract && { abstract: true }) };
   } else {
     strength.status = failure.kind ? 'inconclusive' : 'unsupported';
     strength.reason = failure.message;
   }
   const open = strength.status === 'loose' || strength.status === 'inconclusive';
-  if (!changes || !open || !returned) return { strength, cases: [] };
+  if (!changes || !open || !returned || mayThrow) return { strength, cases: [] };
   // ponytail: the first 20 changes in source order. Choose a sample if later parts of long bodies matter.
   const cases = await reviewFunction(fn, check, [...changed(returned, fn)].slice(0, maxChanges));
   strength.changes = { rejected: 0, allowed: 0, equivalent: 0, inconclusive: 0 };
@@ -262,6 +374,9 @@ function returnedValue([s, ...rest]: Stmt[]): Expr | undefined {
       return body && { kind: 'binding', name: s.name, value: s.expr, body, loc: s.loc };
     }
     case 'if': {
+      // A throwing guard does not contribute a return value.
+      if (s.yes.at(-1)?.kind === 'throw' && !returns(s.yes)) return returnedValue([...s.else, ...rest]);
+      if (s.else.at(-1)?.kind === 'throw' && !returns(s.else)) return returnedValue([...s.yes, ...rest]);
       // Without a return in either branch, the rest would be there twice.
       if (!returns(s.yes) && !returns(s.else)) return;
       const yes = returnedValue([...s.yes, ...(returns(s.yes) ? [] : rest)]);
