@@ -228,7 +228,7 @@ As in JavaScript, the pattern matches UTF-16 code units, and without anchors it 
 
 **Supported patterns**
 
-- Literal characters, the escapes `\t \n \v \f \r \0 \xHH \uHHHH`, escaped syntax characters, `\d \D \w \W \s \S` and `.`, which excludes `\n`, `\r`, U+2028 and U+2029.
+- Literal characters, also `]`, `{` and `}` without a backslash, the escapes `\t \n \v \f \r \0 \xHH \uHHHH`, escaped syntax characters, `\d \D \w \W \s \S` and `.`, which excludes `\n`, `\r`, U+2028 and U+2029.
 - Character classes with ranges and negation. A negated class such as `[^a]` matches any other code unit, including a lone surrogate.
 - Groups `(...)` and `(?:...)`, and alternation.
 - The greedy or lazy quantifiers `*`, `+`, `?`, `{m}`, `{m,}` and `{m,n}` with counts up to 1000.
@@ -247,7 +247,7 @@ As in JavaScript, the pattern matches UTF-16 code units, and without anchors it 
 Everything else reports `Unsupported regular expression`:
 
 - The `g` and `y` flags on `test`, which make it depend on `lastIndex`, and the `u`, `v` and `d` flags.
-- Lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, and Annex B forms such as a literal `{` or `]`.
+- Lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, an escape of a character that needs none, as in `\q`, and a range with a class at its end, as in `[\d-z]`.
 - An anchor or a lookahead in a group that can repeat, as in `/(?:(?!--).)*/`.
 - A regular expression in a local variable, unless the code [only tests it](#choose-between-regular-expressions), `exec` and the properties of a regular expression other than [`source`](#name-a-regular-expression).
 

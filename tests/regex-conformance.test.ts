@@ -42,6 +42,7 @@ const rows: [RegExp, string[], Operation[], string?][] = [
   [/a+b+$/, ['aabb'], membership],
   [/a+b+$/, ['aabb'], ['replace'], 'a match at the end that can start in several places'],
   [/a*/, ['a'], ['split[0]'], 'a pattern that can match an empty string'],
+  [/]/, ['a]b', '['], [...membership, 'replace', 'split[0]', 'split[1]']],
   [/,|;/, ['a;b'], ['split[0]'], 'alternatives'],
   [/\ba/, ['a'], membership, 'word boundaries'],
   [/^.$/u, ['😀'], membership, 'the u flag'],
