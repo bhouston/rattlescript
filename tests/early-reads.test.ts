@@ -2964,3 +2964,62 @@ export class P ${base} {
     expect((await run(body, open)).verified).toContain('P.get');
   });
 });
+
+describe('a guard on an omitted base constructor argument', () => {
+  const run = (parameter = 'values', args = '', before = '', otherwise = '', outer = '') =>
+    check(`
+${outer}
+class Base {
+  constructor(${parameter}) {
+    ${before}
+    if (values !== undefined) this.inspect();
+    ${otherwise}
+  }
+}
+export class Child extends Base {
+  constructor() { super(${args}); this.x = 1; }
+  inspect() { this.y = this.x; }
+  /** @returns {number}
+   * @ensures typeof result === 'number' */
+  read() { return this.x; }
+}`);
+  test('checks escapes only in reachable branches of the base', async () => {
+    const source = (args: string) => `
+class Base {
+  constructor(values) {
+    if (values !== undefined) values.publish(this);
+  }
+}
+export class Child extends Base {
+  constructor(callbacks) { super(${args}); this.x = 1; }
+  /** @returns {number}
+   * @ensures typeof result === 'number' */
+  read() { return this.x; }
+}`;
+    const good = await check(source(''));
+    expect(good.verified, JSON.stringify(good.diagnostics)).toContain('Child.read');
+    const bad = await check(source('callbacks'));
+    expect(bad.verified).not.toContain('Child.read');
+    expect(bad.diagnostics.map((d) => d.message).join()).toMatch(possible);
+  });
+  test('skips the unreachable callback in the base', async () => {
+    const { verified, diagnostics } = await run();
+    expect(verified, JSON.stringify(diagnostics)).toContain('Child.read');
+  });
+  test.each([
+    ['an argument', 'values', '1'],
+    ['a spread', 'values', '...[1]'],
+    ['a default', 'values = 1'],
+    ['a rest parameter', '...values'],
+    ['an assignment', 'values', '', 'values = 1;'],
+    ['a destructuring assignment', 'values', '', '({values} = {values: 1});'],
+    ['a shadowed undefined', 'values', '', '', '', 'const undefined = 1;'],
+    ['a hoisted function', 'values', '', 'reset();', 'function reset() { values = 1; }'],
+    ['another default', 'values, second = (values = 1)'],
+    ['the else branch', 'values', '', '', 'else this.inspect();'],
+  ])('still checks the callback with %s', async (...[, parameter, args, before, otherwise, outer]) => {
+    const { verified, diagnostics } = await run(parameter, args, before, otherwise, outer);
+    expect(verified).not.toContain('Child.read');
+    expect(diagnostics.map((d) => d.message).join()).toMatch(early);
+  });
+});
