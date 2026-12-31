@@ -228,7 +228,8 @@ This search needs only its contract. `while (++i < n) body` is checked as `i = i
 - `i++` and `i--` have the value before the update, which requires an integer or a `bigint` counter.
 - `while (n--)` runs until `n` was zero, and `while (n-- && ok)` also stops when `ok` is false. Such a loop is accepted only for an integer that starts at zero or above, so a function that takes any `n` needs `@requires n >= 0`. Every other condition must be a boolean.
 - Bounds and progress are inferred for `++i < limit`, `i++ < limit`, `--i >= 0`, `i-- > 0` and `i--`, alone or before `&&`. Other conditions need annotations.
-- Elsewhere, only an [index](#update-a-counter-in-an-index) can have a `++` or `--` that is used as a value. The right side of `&&`, `||` or a comparison, the branches of `?:`, the condition of a `for` loop and contracts cannot. Update the variable in its own statement.
+- A boolean variable can choose between two leading updates, as in `while (fromRight ? index-- : ++index < array.length)`. Only the selected branch updates the counter. Write invariants and a measure for the state after the update.
+- Elsewhere, only an [index](#update-a-counter-in-an-index) can have a `++` or `--` that is used as a value. The right side of `&&`, `||` or a comparison, the condition of a `for` loop and contracts cannot. Update the variable in its own statement.
 
 ## Update a counter in an index
 

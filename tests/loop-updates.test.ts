@@ -419,6 +419,41 @@ test('a method cannot update a field or text in a condition', async () => {
   }
 });
 
+test('a boolean chooses the direction of the update in a while condition', async () => {
+  const source = `/**
+ * @param {readonly number[]} array
+ * @param {boolean} fromRight
+ * @returns {number}
+ * @ensures target: result === -1 || array[result] === 0
+ */
+export function findZero(array, fromRight) {
+  let index = fromRight ? array.length : -1;
+  /**
+   * @invariant -1 <= index && index <= array.length
+   * @decreases fromRight ? index : array.length - index
+   */
+  while (fromRight ? index-- : ++index < array.length) {
+    if (array[index] === 0) return index;
+  }
+  return -1;
+}`;
+  expect(await check(source)).toMatchObject({ verified: ['findZero'], diagnostics: [] });
+  const reversed = source
+    .replace('fromRight ? index-- : ++index < array.length', 'fromRight ? ++index < array.length : index--')
+    .replace('fromRight ? array.length : -1', 'fromRight ? -1 : array.length')
+    .replace('fromRight ? index : array.length - index', 'fromRight ? array.length - index : index');
+  expect(await check(reversed)).toMatchObject({ verified: ['findZero'], diagnostics: [] });
+  await rejects(
+    source.replace('fromRight ? array.length : -1', 'fromRight ? array.length : -2'),
+    'Array index out of bounds',
+  );
+  const failure = await rejects(
+    source.replace('result === -1 || array[result] === 0', 'result !== -1'),
+    'Postcondition failed',
+  );
+  expect(failure).toMatchObject({ line: 5, clause: 'target', counterexample: { $result: '-1' } });
+});
+
 test('the emitted module keeps the loop', async () => {
   const file = join(dir, 'emit.vts');
   writeFileSync(

@@ -200,6 +200,8 @@ For an unannotated string local assigned in a loop, `lower-loops.ts` proposes me
 
 A record parameter can contain an untouched array of records. `object-array-writes.ts` tracks these arrays across the functions sharing a heap and rejects a scalar array in that heap because an empty array could have both types. `ObjectWrites.field` refuses reads and writes of the array itself.
 
+In a `while` test such as `backwards ? i-- : ++i < xs.length`, `chosenStep` lowers the updates to an `if` before the first test and on every back edge. The test chooses the corresponding condition using the same boolean variable. The two numeric updates cannot change it. The engine tries the bounds `backwards ? i < xs.length : 0 <= i` by induction.
+
 A conditional `for` update lowers to an `if` in the loop tail, including on `continue` paths. For opposite strict comparisons of the same integer locals, `directional` proposes a distance to the limit, bounds on the index and a relation to a counter. For a sum over an array, `linear` proposes that the sum retains its entry value when the array is empty. The engine checks termination and drops any guess it cannot prove.
 
 For `let item = first` with a record parameter, `createdLocal` in `record-results.ts` gives the local its own single-element array. `moveLocal` replaces the stored fields on reassignment. A `const` bound to the earlier value keeps its original fields. Functions that can write through an object parameter still require a `const` alias.
