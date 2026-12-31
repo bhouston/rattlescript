@@ -211,13 +211,15 @@ const featureDocs = {
   'Tagged union parameters': '/docs/supported/values#pass-a-tagged-union',
   'Generic functions': '/docs/supported/generics',
   'Closures and function parameters': '/docs/supported/functions#functions-as-arguments',
-  'Writes to object parameters': '/docs/supported/arrays#swap-two-elements',
-  Classes: '/docs/classes',
+  'Writes to object parameters': '/docs/vts/records#change-a-record',
+  Classes: '/docs/classes#check-a-class-in-an-ordinary-module',
   await: '/docs/supported/async#promises-and-await',
 };
 
 const issue = (number, label) => [`${label} #${number}`, `https://github.com/bhouston/verifyscript/issues/${number}`];
 const openIssues = {
+  'Writes to object parameters': issue(3108, 'Unrelated writes'),
+  Classes: issue(3110, 'Sharing partially initialized instances'),
   'Proofs checked without the solver': issue(503, 'Rounded arithmetic'),
   'Arrays of objects': issue(1628, 'Element writes in loops'),
   'Closures and function parameters': issue(491, 'Writes to captured variables'),
