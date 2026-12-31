@@ -126,6 +126,29 @@ test('expand once after a weak summary, publishing only the final counts and pro
   expect(retries).toBe(2);
 });
 
+test('expand when a weak summary hides a later precondition, retaining real failures (#3068)', async () => {
+  const source = point(
+    inferred.replace('Object.is(this.x, 0)', 'this.x >= 0') +
+      `
+  /** @requires this.x === 0
+   * @ensures this.x === 1 */
+  bump(){this.x=1;}`,
+    '@ensures this.x === 1',
+    'this.clear(); this.bump();',
+  );
+  let retries = 0;
+  const options = { isolated: true, onFrameRetry: () => retries++ };
+  const ok = await check(source, options);
+  expect(ok.diagnostics).toEqual([]);
+  expect(ok.verified).toContain('Point.run');
+  expect(retries).toBe(1);
+  const broken = await check(source.replace('this.x=0;', 'this.x=2;'), options);
+  expect(broken.verified).not.toContain('Point.run');
+  expect(broken.diagnostics).toMatchObject([{ message: 'Precondition failed calling Point.bump' }]);
+  expect(broken.diagnostics[0]?.abstract).toBeFalsy();
+  expect(retries).toBe(2);
+});
+
 test('an independent failure does not suppress expansion of a weak contract', async () => {
   const source = point(leaf.replace('Object.is(this.x, 0)', 'this.x>=0'), '@ensures this.x===0').replace(
     'y=0;',

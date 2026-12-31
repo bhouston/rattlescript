@@ -120,7 +120,7 @@ export interface Options {
     readsSource: 'declared' | 'inferred';
     writesSource: 'declared' | 'inferred';
   }) => void;
-  /** A plain check will expand once to validate an abstract postcondition failure. */
+  /** A plain check will expand once to validate an abstract counterexample. */
   onFrameRetry?: () => void;
   /** Verify only JSDoc annotated JavaScript functions and instance methods. */
   isolated?: boolean;
@@ -186,7 +186,7 @@ async function checkWithFrames(paths: string[], config: Options, session?: { pas
     },
   };
   const first = await analyze(paths, false, options, session);
-  if (selections > 0 && first.diagnostics.some((d) => d.abstract && d.message === 'Postcondition failed')) {
+  if (selections > 0 && first.diagnostics.some((d) => d.abstract)) {
     onFrameRetry?.();
     if (session) session.pass = new ProofPass();
     return analyze(

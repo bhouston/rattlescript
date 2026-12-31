@@ -445,7 +445,7 @@ For what this means to a user, see [what you still have to trust](../verificatio
 
 ### Retrying abstract method failures
 
-With checked frames enabled, plain `verify` and incremental verification in `verify.ts` retry the entire input once with expansion if a summary was selected and at least one diagnostic is an abstract postcondition failure. The retry uses the same store audit and solver limits and a fresh proof cache. The final report, counts and summaries come from one pass. Summary and progress callbacks wait for the decision. Query callbacks include work from both attempts, and `onFrameRetry` signals the second pass. Specialized collectors such as evidence, certificates, tests and clause coverage retain their single pass and default to expansion. Explicitly enabling summaries there can still produce abstract failures.
+With checked frames enabled, plain `verify` and incremental verification in `verify.ts` retry the entire input once with expansion if a summary was selected and at least one diagnostic is an abstract counterexample. The retry uses the same store audit and solver limits and a fresh proof cache. The final report, counts and summaries come from one pass. Summary and progress callbacks wait for the decision. Query callbacks include work from both attempts, and `onFrameRetry` signals the second pass. Specialized collectors such as evidence, certificates, tests and clause coverage retain their single pass and default to expansion. Explicitly enabling summaries there can still produce abstract failures.
 
 ### JavaScript bindings and isolated checks
 

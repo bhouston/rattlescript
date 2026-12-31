@@ -1,6 +1,6 @@
 # Reusing checked method contracts
 
-Ordinary checks and verification sessions use checked contracts by default for eligible calls. Pass `--no-checked-frames` to expand them. [Pilot #2494](https://github.com/bhouston/verifyscript/issues/2494) tested whether callers can use the verified postcondition and keep facts about fields outside the write set. A method that sets `x` to zero but promises only `x >= 0` illustrates the cost. A caller that needs zero can get an abstract counterexample even though the implementation always writes zero. When a summary was selected and an abstract postcondition failure occurs, plain verification and incremental sessions retry once with expansion. See [the regression tests](../../tests/checked-frames.test.ts).
+Ordinary checks and verification sessions use checked contracts by default for eligible calls. Pass `--no-checked-frames` to expand them. [Pilot #2494](https://github.com/bhouston/verifyscript/issues/2494) tested whether callers can use the verified postcondition and keep facts about fields outside the write set. A method that sets `x` to zero but promises only `x >= 0` illustrates the cost. A caller that needs zero can get an abstract counterexample even though the implementation always writes zero. When a summary was selected and an abstract counterexample occurs, plain verification and incremental sessions retry once with expansion. See [the regression tests](../../tests/checked-frames.test.ts).
 
 ## Inferring simple effects
 
