@@ -4,17 +4,18 @@ title: Case studies
 
 # Case studies
 
-We used VerifyScript to find **408 bugs in 54 of 64 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
+We used VerifyScript to find **411 bugs in 55 of 65 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
 
 We count a mistake once, even if it affects several functions. We reproduce each bug through the original project’s public API. We list suspected bugs separately and exclude them from the totals.
 
 ## Open source case studies
 
-We checked forks of 51 open-source projects. We found **374 bugs affecting 616 functions and methods** in 43 of them. Some bugs require unusual inputs or extreme values.
+We checked forks of 52 open-source projects. We found **377 bugs affecting 621 functions and methods** in 44 of them. Some bugs require unusual inputs or extreme values.
 
 | Project                                   | Bugs | Functions affected | What we found                                                                                                                                           |
 | ----------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [Anime.js](animejs.md)                    |   12 |                 16 | Random numbers could leave their range, reversing did not turn many endless animations around, and a documented loop value ended an animation at once.  |
+| [Archify](archify.md)                     |    3 |                  5 | The label of a connector with two points sits near the start instead of the middle, so a valid diagram is rejected.                                     |
 | [Axios](axios.md)                         |    0 |                  0 | No bugs found.                                                                                                                                          |
 | [Chart.js](chartjs.md)                    |   10 |                  8 | Hidden slices moved to other data, the hover mode `index` missed points on a reversed axis, and areas in horizontal charts filled to the wrong side.    |
 | [chroma.js](chromajs.md)                  |    2 |                  6 | Mixing two ordinary colors in `hsv` or `hcg` could throw an error.                                                                                      |

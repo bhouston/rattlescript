@@ -18,6 +18,7 @@ module.exports = {
           link: { type: 'doc', id: 'case-studies/index' },
           items: [
             'case-studies/animejs',
+            'case-studies/archify',
             'case-studies/axios',
             'case-studies/axios-eventsource',
             'case-studies/chartjs',
