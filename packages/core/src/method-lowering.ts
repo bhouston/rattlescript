@@ -907,7 +907,23 @@ function lowerWith(
     if (declared?.elements) declared.elements.file = node.getSourceFile();
     const text = element.getText();
     if (numeric) elementTypes.add(text);
-    const scalar = !!numeric || scalars.has(element.kind);
+    // The copy includes contract clauses as statements. Check every use before admitting a generic array.
+    const generic =
+      !!param &&
+      readonly &&
+      ts.isMethodDeclaration(declaration) &&
+      ts.isClassDeclaration(declaration.parent) &&
+      !!declaration.parent.typeParameters?.length &&
+      !!(checker.getTypeFromTypeNode(element).flags & ts.TypeFlags.TypeParameter) &&
+      !!declaration.body &&
+      !some(
+        declaration.body,
+        (n) =>
+          ts.isIdentifier(n) &&
+          n.text === param.name.getText() &&
+          !(ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n && n.parent.name.text === 'length'),
+      );
+    const scalar = !!numeric || scalars.has(element.kind) || generic;
     const named = namedType(element);
     const objects =
       named && methods.hasNoForm(named)

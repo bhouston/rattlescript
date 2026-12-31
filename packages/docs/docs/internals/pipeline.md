@@ -429,6 +429,8 @@ At a call to a synchronous method with a rest parameter, `call` lowers the fixed
 
 The program of the run does not exist yet at that point, so [method-source.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/method-source.ts) makes one for each file, with the contracts as calls in the bodies and without the imports of the file. Nobody reports its type errors, so a type from its checker may select a form but never prove anything. An error that says that a stored value does not fit its field rejects the methods that read the field.
 
+For a readonly array of a type parameter in a generic class, `annotated` in `method-lowering.ts` accepts length reads. It checks uses in the copy of the method that includes the contracts, so a clause cannot rely on an element that the method itself never reads.
+
 For a class field with a numeric inline record type, `checkRecordRange` in `methods.ts` checks the literal initializers and possible stores to each narrow numeric property before the method can rely on its range. The check uses property names across files because a plain record may have aliases.
 
 A TypeScript method that returns fresh object literals can name an imported alias as the result type. `freshResult` in `ts-classes.ts` asks TypeScript for the required scalar fields and gives them to the inline record checker. This includes a shape inferred from a schema. It gives no facts about schema validation or parsing.

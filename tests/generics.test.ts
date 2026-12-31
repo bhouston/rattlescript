@@ -739,3 +739,19 @@ test('angle bracket casts cannot promise a generic string result to callers', as
   expect(verified).toEqual(['mirror']);
   expect(messages).toEqual([expect.stringContaining(provesNothing)]);
 });
+
+test('a generic class can read the length of an array of its type parameter', async () => {
+  const source = `export class Tokens<T> {
+    /** @ensures count: result === tokens.length */
+    count(tokens: readonly T[]): number { return tokens.length; }
+  }`;
+  expect(await check(source)).toMatchObject({ verified: ['Tokens.count'], messages: [] });
+  expect((await check(source.replace('return tokens.length;', 'return tokens[0] ? 1 : 0;'))).messages[0]).toContain(
+    'Arrays of T are unsupported here',
+  );
+  expect((await check(source.replace('===', '!=='))).diagnostics[0]).toMatchObject({
+    clause: 'count',
+    message: expect.stringMatching(/^Postcondition failed/),
+    counterexample: expect.any(Object),
+  });
+});
