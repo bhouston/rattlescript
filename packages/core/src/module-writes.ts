@@ -255,6 +255,9 @@ function builtinReceiver(given: ts.Expression) {
   if (name && intrinsics.has(name.text) && !['undefined', 'NaN', 'Infinity'].includes(name.text)) return name;
 }
 
+// A write through a constant alias of globalThis changes the named global, just like a direct write.
+const globalReceiver = (object: ts.Expression) => globalObject(object) || globalObject(constantValue(object));
+
 /**
  * The name of the built-in in `Math`, `Array.prototype` or `window.Math.max`. In `g.Math.max` it counts too, because
  * `g` can be a module that exports the built-in. A new value for `g.Math` itself only changes `g`.
@@ -264,8 +267,9 @@ function builtin(given: ts.Expression, member = false): ts.MemberName | ts.Liter
   if (ts.isIdentifier(node)) return intrinsics.has(node.text) ? node : member ? builtinReceiver(node) : undefined;
   if (!isAccess(node)) return;
   const key = accessKey(node);
-  if (key && intrinsics.has(key.text) && (member || globalObject(node.expression))) return key;
-  return globalObject(node.expression) ? undefined : builtin(node.expression, true);
+  const global = key ? globalReceiver(node.expression) : globalObject(node.expression);
+  if (key && intrinsics.has(key.text) && (member || global)) return key;
+  return global ? undefined : builtin(node.expression, true);
 }
 
 /**
@@ -999,7 +1003,7 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     else if (isPlainValue(value) && key !== 'prototype' && isNewObject(object)) put(writes.added, key, object);
     else put(writes.foreign, key, object);
     // `window.one = one` keeps the function.
-    if (!globalObject(object) || (value && value !== 'unseen' && value.getText() === key)) return;
+    if (!globalReceiver(object) || (value && value !== 'unseen' && value.getText() === key)) return;
     writes.globals.set(key, object);
     const replaces = (node: ts.Statement) => ts.isFunctionDeclaration(node) && node.name?.text === key;
     if (!ts.isExternalModule(file) && file.statements.some(replaces)) writes.moduleBindings.add(key);
@@ -1082,7 +1086,7 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     const receiver = name === 'apply' ? key : name === 'construct' ? value : undefined;
     if (receiver) refuse(builtinReceiver(receiver));
     const change = (key: string | undefined, value?: Stored, accessor = false, source?: ts.Expression) => {
-      if (!globalObject(object)) refuse(builtin(object, true));
+      if (!globalReceiver(object)) refuse(builtin(object, true));
       else if (key === undefined || intrinsics.has(key)) reject(object, replaced(key ?? object.getText()));
       if (key === undefined) return unknownNames(object, accessor, source);
       if (name !== 'assign' || !isNewObject(object)) property(key, object, value);
