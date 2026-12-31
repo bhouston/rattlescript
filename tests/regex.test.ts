@@ -112,6 +112,11 @@ const patterns = [
   /^[^\s]$/i,
   /^a$/m,
   /^a$|^b/m,
+  // Punctuation without a backslash. A formatter must not add one.
+  /a]/,
+  /^[^]]$/,
+  /a{,2}/,
+  /^{a}$/,
   /(ab|a)(c|bcd)(d*)$/,
   /^(?:a|ab)(?:c|bcd)$/,
   /^(a*)*b$/,
@@ -224,6 +229,9 @@ test('regex membership agrees with RegExp.prototype.test on random and boundary 
     '\u017f',
     ' \u00a0\u2028\ufeff\u3000',
     'a\nb\n',
+    'a]',
+    'a{,2}',
+    '{a}',
   ];
   for (let i = 0; i < 80; i++) inputs.push(next());
   for (const pattern of patterns) {
@@ -354,8 +362,6 @@ test.each([
   ['/(?<x>a)$b/', 'Unsupported regular expression /(?<x>a)$b/: named groups and modifiers'],
   ['/\\bx/', 'Unsupported regular expression /\\bx/: word boundaries'],
   ['/\\p{L}/', 'Unsupported regular expression /\\p{L}/: the escape \\p'],
-  ['/a{,2}/', 'Unsupported regular expression /a{,2}/: an unescaped {'],
-  ['/a]/', 'Unsupported regular expression /a]/: an unescaped ]'],
   ['/\\012/', 'Unsupported regular expression /\\012/: the escape \\0'],
   ['/\\u{41}/', 'Unsupported regular expression /\\u{41}/: the escape \\u{41}'],
   ['/[\\d-z]/', 'Unsupported regular expression /[\\d-z]/: a range with a class escape'],

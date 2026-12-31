@@ -224,11 +224,11 @@ Import `requires` and `ensures` from `@verifyscript/core` to check this function
 
 As in JavaScript, the pattern matches UTF-16 code units, and without anchors it succeeds if any substring matches, so `/[0-9]+/.test(s)` does not imply `/^[0-9]+$/.test(s)`.
 
-`test`, `match` and `search` take every pattern listed below. `replace` and `split` take [fewer](#replace-and-split-with-a-regular-expression).
+`test`, `match`, `search` and `replace` take every pattern listed below. `split` takes fewer, and the result of `replace` is [exact](#replace-and-split-with-a-regular-expression) for the same ones.
 
 **Supported patterns**
 
-- Literal characters, the escapes `\t \n \v \f \r \0 \xHH \uHHHH`, escaped syntax characters, `\d \D \w \W \s \S` and `.`, which excludes `\n`, `\r`, U+2028 and U+2029.
+- Literal characters, also `]`, `{` and `}` without a backslash, the escapes `\t \n \v \f \r \0 \xHH \uHHHH`, escaped syntax characters, `\d \D \w \W \s \S` and `.`, which excludes `\n`, `\r`, U+2028 and U+2029.
 - Character classes with ranges and negation. A negated class such as `[^a]` matches any other code unit, including a lone surrogate.
 - Groups `(...)` and `(?:...)`, and alternation.
 - The greedy or lazy quantifiers `*`, `+`, `?`, `{m}`, `{m,}` and `{m,n}` with counts up to 1000.
@@ -247,7 +247,7 @@ As in JavaScript, the pattern matches UTF-16 code units, and without anchors it 
 Everything else reports `Unsupported regular expression`:
 
 - The `g` and `y` flags on `test`, which make it depend on `lastIndex`, and the `u`, `v` and `d` flags.
-- Lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, and Annex B forms such as a literal `{` or `]`.
+- Lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, an escape of a character that needs none, as in `\q`, and a range with a class at its end, as in `[\d-z]`.
 - An anchor or a lookahead in a group that can repeat, as in `/(?:(?!--).)*/`.
 - A regular expression in a local variable, unless the code [only tests it](#choose-between-regular-expressions), `exec` and the properties of a regular expression other than [`source`](#name-a-regular-expression).
 
@@ -392,20 +392,29 @@ export function fileName(path: string): string {
 }
 ```
 
-A match starts as far to the left as it can, and each quantifier takes as much as it can. VerifyScript models this exactly, so it accepts only patterns where the choice is clear:
+A match starts as far to the left as it can, and each quantifier takes as much as it can. VerifyScript models this exactly for patterns where the choice is clear. `split` accepts only these:
 
 - Characters and classes, each with a greedy quantifier or none.
 - Without `$`, one optional part such as `\s*`, then a part of fixed length, then optional parts, as in `/\s*,\s*/`, `/\s+/` and `/\r?\n/`. The first optional part must not match the character after it. After `^`, all parts can be optional.
 - With `^`, a single variable-length part followed by a required delimiter outside its character class. The rest must have fixed length. For example, `name.replace(/^@[^/]+\//, '')` strips an npm scope up to and including the first slash.
 - With `$`, a single part as in `/\/+$/`, a fixed length as in `/\.js$/`, or a first character that no later part matches, as in `/\.[^.]*$/`. With both `^` and `$`, any sequence of parts.
 
-`replace` takes two more forms:
+The result of `replace` is also exact for these forms:
 
 - Alternatives of which all but the last start with `^`, without the `g` flag, as in `/^0\.?0*|\./`. Each alternative is a pattern from the list above.
 - Single characters as alternatives, as in `/a|b/`, which is the same as `/[ab]/`.
 - With a string literal as the replacement, any pattern whose match and groups have a [known place](#search-and-match). The replacement can use `$1` to `$9`, `$&` and `$$`. So `s.replace(/^"(.+)"$/, '$1')` removes the quotes around a text.
 
-For other alternatives, such as `/ab|c/`, the result is an unknown string, of which [some facts](#computed-replacements) are known. If the replacement is a string literal without `$`, its length is known too, up to the difference between the shortest and the longest match.
+For any other pattern, such as `/ab|c/`, `/<.*?>/`, `/(^|&)a/` or `/^a/m`, the result of `replace` is an unknown string, of which [some facts](#computed-replacements) are known:
+
+```ts
+/** @ensures pem.includes('-') || result === pem */
+export function withoutHeader(pem: string): string {
+  return pem.replace(/-+BEGIN.*?-+/, '');
+}
+```
+
+If the replacement is a string literal without `$`, the length is known too, up to the difference between the shortest and the longest match. For a pattern with a lookahead, a backreference or an anchor between other parts, the length of a match counts as unknown.
 
 The `i` and `s` flags work as in `test`. `split` ignores the `g` flag, and takes no `^` or `$`. Its last part needs a pattern that is one character class, as in `/[\\/]/` or `/\s+/`.
 
@@ -438,8 +447,8 @@ export function wrapAnsi(open: string, close: string, text: string): string {
 The same holds for `replaceAll` with a pattern that is empty or not a string literal, and for a [regular expression with the `g` flag](#replace-and-split-with-a-regular-expression) that matches more than one text. VerifyScript then knows only that:
 
 - without a match, the result is the string itself. An empty pattern always has a match.
-- `replace` changes only the first match, and a replacement without `$` is put there as it is. For [alternatives](#replace-and-split-with-a-regular-expression) that can start in several places, only the length is known.
-- `replaceAll` does not make the string shorter if the pattern is a string and the replacement is at least as long and has no `$`, or if the replacement is a function that keeps the whole match.
+- `replace` changes only the first match, and a replacement without `$` is put there as it is. For a [regular expression](#replace-and-split-with-a-regular-expression) whose match is not exact, only the length is known.
+- `replaceAll` does not make the string shorter if the pattern is a string and the replacement is at least as long and has no `$`, or if the replacement is a function that keeps the whole match. `replace` with such a function adds at least the length of its other texts, and exactly that if it uses the match once.
 - the same call gives the same result.
 
 A replacement function such as `(match) => open + match + close` can surround the whole match with string literals or variables. A global pattern can also capture a single run between two one-character delimiters outside the run. Use the second parameter once, as in `text.replace(/&(\d+);/g, (match, digits) => '<' + digits + '>')`. For `"&123;"` this gives `"<123>"`. If no match occurs the input stays unchanged. Where matches cover only part of the string, the proof leaves the result unspecified. A failed contract shows a solver model that may be impossible, because the text of the result is unknown.

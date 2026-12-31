@@ -15,7 +15,6 @@ import {
   type StringMethod,
   capturePattern,
   groupPlaces,
-  hasAlternatives,
   replacementPattern,
   startAlternative,
   type Place,
@@ -117,7 +116,7 @@ function patternOf(
         ? replacementPattern(original)
         : original;
     // Less is known of the result than for a match that is exact.
-    if (replaces && hasAlternatives(regex)) return { text: regex, regex };
+    if (replaces && !exactMatch(regex)) return { text: regex, regex };
     const match = parseMatch(regex);
     const value = fixedText(match);
     return value === undefined ? { text: regex, regex, match } : { text: value };

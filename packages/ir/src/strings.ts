@@ -101,6 +101,13 @@ export function exactReplacement(method: StringMethod, args: Operand[], regex?: 
   return method === 'replace' ? !regex || !!exactMatch(regex) : !regex && !!pattern;
 }
 
+/** A callback for the first match keeps each use of it, of which there is at least one, and adds the other texts. */
+function keepMatch(args: StringTerm[], found: Bool, result: Seq, lemma: (fact: Bool) => void) {
+  if (args.length < 4) return;
+  const length = args.slice(2).reduce((sum: Arith, { z }) => sum.add(z.length()), args[0]!.z.length());
+  lemma(found.implies(args.length === 4 ? result.length().eq(length) : result.length().ge(length)));
+}
+
 /** The result of a replacement whose text is unknown, and what is known of it. */
 function unknownText(
   ctx: Context,
@@ -113,6 +120,7 @@ function unknownText(
   const found = regex ? ctx.InRe(s, regexTerm(ctx, parseRegex(regex))) : s.contains(pattern);
   const result = replaced(ctx, global ? 'replaceAll' : 'replaceFirst', args, regex);
   const literal = args.length > 3 ? undefined : constant(value);
+  if (!global) keepMatch(args, found, result, lemma);
   if (regex && literal !== undefined && !literal.includes('$'))
     for (const fact of replacedMatches(s, result, literal, regex, global)) lemma(found.implies(fact));
   return ctx.If(found, result, s);
@@ -361,9 +369,13 @@ export function stringOperation(
           if (templates) return str(templates);
         }
         const { found, before, after } = firstMatch(ctx, s, regex, define);
-        return str(before.concat(ctx.If(found, value, ctx.String.val(''))).concat(after));
+        const result = before.concat(ctx.If(found, value, ctx.String.val(''))).concat(after);
+        keepMatch(args as StringTerm[], found, result, lemma);
+        return str(result);
       }
-      return str(s.replace(text(1), value));
+      const result = s.replace(text(1), value);
+      keepMatch(args as StringTerm[], s.contains(text(1)), result, lemma);
+      return str(result);
     }
     case 'replaceCapture': {
       const found = ctx.InRe(s, regexTerm(ctx, parseRegex(regex!)));

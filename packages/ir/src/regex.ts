@@ -57,10 +57,7 @@ function lower(literal: string): Pattern {
   let lazy = false;
 
   function check({ raw, start }: AST.Character, inClass: boolean) {
-    if (!raw.startsWith('\\')) {
-      if (!inClass && '{}]'.includes(raw)) refuse('an unescaped ' + raw);
-      return;
-    }
+    if (!raw.startsWith('\\')) return;
     if (raw === '\\0' && /\d/.test(source.charAt(start + 2))) refuse('the escape \\0');
     if (/^\\(?:[tnvfr0^$\\.*+?()[\]{}|/-]|x[\da-fA-F]{2}|u[\da-fA-F]{4})$/.test(raw) || (inClass && raw === '\\b'))
       return;
@@ -348,9 +345,6 @@ function widthOf(regex: Regex): number | undefined {
   const [min, max] = lengthsOf(regex);
   return min === max ? min : undefined;
 }
-
-/** Whether a pattern has alternatives at its top level, of which the first match can be any. */
-export const hasAlternatives = (literal: string): boolean => parsed(literal).branches.length > 1;
 
 /**
  * What holds for each match of a pattern, also of one with alternatives: the fewest and the most units, and the units
