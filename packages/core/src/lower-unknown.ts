@@ -343,7 +343,8 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
     const type = checker.getTypeAtLocation(node);
     // Indexed integer reads still carry their bounds checks. A plain number assertion
     // needs no conversion from an exact integer or a rounded float.
-    if ((value.sort === 'number' || value.sort === 'float32') && type.flags & ts.TypeFlags.Number) return value;
+    if ((value.sort === 'number' || value.sort === 'float32') && node.type.kind === ts.SyntaxKind.NumberKeyword)
+      return value;
     if (value.sort === 'string' && castResult(node, checker)) return value;
     // After a test, `x as number` states what the checker knows already.
     const same = value.sort === knownSort(type);
