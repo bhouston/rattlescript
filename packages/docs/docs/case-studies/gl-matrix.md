@@ -5,7 +5,7 @@ sidebar_label: glMatrix
 
 # Verifying glMatrix with VerifyScript
 
-[glMatrix](https://github.com/toji/gl-matrix) supplies vector and matrix arithmetic for graphics. We verified **38 of 306 functions and methods**.
+[glMatrix](https://github.com/toji/gl-matrix) supplies vector and matrix arithmetic for graphics. We verified **237 of 306 functions and methods**.
 
 ## Bugs found
 
@@ -61,19 +61,48 @@ Eight `exactEquals` functions compare every coordinate using strict equality. Th
 
 The coordinate bounds differ by operation. The 2D length and squared distance checks and the 3D and 4D distance checks use integers from −1,000 to 1,000. They prove nonnegativity and zero at the origin or on equal vectors. For 3D and 4D length and squared distance, the contracts cover coordinates of zero or one. The study contracts do not cover arbitrary finite binary64 coordinates.
 
-The determinant checks cover the zero and identity cases. For 3×3 and 4×4 matrices the inputs are diagonal, with integer entries between −5 and 5. The nine string formatters preserve their layout label and closing parenthesis for safe integer entries. The [common utilities](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/src/common.js) check conversion of zero, the sign of positive angles and acceptance of equal operands by the tolerance test.
+The determinant checks cover the zero and identity cases. For 3×3 and 4×4 matrices the inputs are diagonal, with integer entries between −5 and 5. The nine string formatters preserve their layout label and closing parenthesis for safe integer entries. The Frobenius norms of finite matrices are nonnegative, and the norm of the zero matrix is zero.
 
-## Limits to further coverage
+The [common utilities](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/src/common.js) check conversion of zero, the sign of positive angles and acceptance of equal operands by the tolerance test. The symmetric rounding helper keeps the sign of its argument, and keeps whole numbers up to 1,000. The tolerant `equals` functions for vectors, matrices and quaternions never accept `NaN`.
 
-We examined the exports across all ten implementation modules. The isolated checker cannot resolve the shared comparison helper in imported modules. Frobenius norm checks exceeded solver limits, and the symmetric rounding helper needs a fractional remainder ([#1425](https://github.com/bhouston/verifyscript/issues/1425)).
+### Functions that write to an output array
 
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 11 of the 38 contracts allow only one result for each permitted input, and 8 of these repeat the body of the function. Another 27 allow more than one result for some input.
+Most functions of glMatrix write to an output parameter and return it. The contracts of 180 of them check that all writes are in bounds and that the function returns the array it received. For 169 of these functions, the contracts also state values of the result:
 
-## Supplementary checks of 135 output routines
+- Each slot of a matrix product is the sum for its row and column. Each slot of a transpose is the input value from before any writes, also when the input is the output.
+- Additions, scalings, copies and interpolations match their formula for each coordinate. The interpolation checks cover the actual binary64 expression, which can miss its mathematical endpoint.
+- For some rotations, translations and projections, the contracts state only the result for an angle of zero, a zero vector or the identity, or only the constant and copied slots.
 
-Most of the production functions write to an output parameter and return it. For [ordinary dense arrays](../supported/arrays.md), a JSDoc or TypeScript contract can check in-bounds writes and the identity of the returned array. The [study script](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/verification/writes.mjs) reads all nine vector, quaternion and matrix modules. It copies the statements before the final `return out` into typed functions that return nothing. These 135 checks are **excluded from the verified function count**.
+## Why coverage stops here
 
-The checks cover dense ordinary arrays with explicit lengths. For example, the matrix multiplication contract derives each output slot from the row and column of the original inputs. The transpose contracts compare each destination with the corresponding input value before any writes. For some transformations, only the constant entries and copied coordinates have postconditions. The script omits the return statement, so these checks leave the returned reference unverified. They also exclude shared backing buffers and Float32 rounding. The interpolation checks cover the actual binary64 expression, which can miss its mathematical endpoint.
+glMatrix lets callers choose the class of new arrays and the source of random numbers. Both are in module variables, and support for them would extend coverage the most. The other large group is functions such as the matrix inversions, which return the output array or `null`.
+
+The table lists all 69 functions that are not verified. Some have more than one blocker, and the table counts them once.
+
+| Limitation                                                                                                                                                | Functions | Example           | Issue                                                                                                                                                                                       |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Module variables that callers can change: the class of new arrays in `new ARRAY_TYPE(3)`, the source of random numbers and the default order of rotations | 35        | `vec3.create`     | [#2447](https://github.com/bhouston/verifyscript/issues/2447), [#2967](https://github.com/bhouston/verifyscript/issues/2967), [#3007](https://github.com/bhouston/verifyscript/issues/3007) |
+| Functions inside another function, and functions that are called at once at the top level of a file                                                       | 12        | `quat.rotationTo` | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                 |
+| A function that changes an array parameter and returns this array or `null`, or a list of its array parameters                                            | 8         | `mat4.invert`     | [#3008](https://github.com/bhouston/verifyscript/issues/3008)                                                                                                                               |
+| Calls of an imported function through a constant, as in `export const dot = vec4.dot`                                                                     | 5         | `quat2.normalize` | [#3009](https://github.com/bhouston/verifyscript/issues/3009)                                                                                                                               |
+| Bounds for lengths, angles and unit vectors in three and four dimensions, where the solver gives no answer                                                | 4         | `mat4.lookAt`     | [#3010](https://github.com/bhouston/verifyscript/issues/3010)                                                                                                                               |
+| A function with the same name as a parameter that another function of the file assigns                                                                    | 3         | `vec3.scale`      | [#3011](https://github.com/bhouston/verifyscript/issues/3011)                                                                                                                               |
+| A chained assignment to the elements of an array, as in `out[0] = out[1] = 0`                                                                             | 1         | `vec2.cross`      | [#2409](https://github.com/bhouston/verifyscript/issues/2409)                                                                                                                               |
+| The result of a call with an array parameter, in a function that changes an array                                                                         | 1         | `vec3.slerp`      | [#3012](https://github.com/bhouston/verifyscript/issues/3012)                                                                                                                               |
+
+Other limitations made us change code or narrow a claim:
+
+- A temporary array that starts as `[]` needs a type comment ([#2681](https://github.com/bhouston/verifyscript/issues/2681)). In `rotateX`, `rotateY` and `rotateZ` of vec3 we declare the two arrays in separate statements for this reason.
+- The upper bound of a 2D angle is 4, because the proofs do not know that `Math.acos` returns at most `Math.PI` ([#2530](https://github.com/bhouston/verifyscript/issues/2530)).
+- The contract of the symmetric rounding helper says nothing about halves such as −2.5, because the remainder of a division by 0.5 is not known ([#3013](https://github.com/bhouston/verifyscript/issues/3013)).
+
+## Scope
+
+The contracts describe [ordinary dense arrays](../supported/arrays.md) of exact length. They exclude the rounding of `Float32Array` and views that share a buffer. We examined the exports of all ten implementation modules. An alias such as `sub` for `subtract` adds nothing to the count.
+
+A [study script](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/verification/writes.mjs) also copies the statements before the final `return out` of 135 routines into typed functions that return nothing, and checks the writes there. These copies are **excluded from the verified function count**. They include the three vector `scale` functions.
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 11 of the 237 contracts allow only one result for each permitted input, and 8 of these repeat the body of the function. Another 45 allow more than one result for some input. The review gives no answer for the other 181.
 
 ## Run it yourself
 
@@ -84,4 +113,4 @@ npm ci
 npm run verify
 ```
 
-The check verifies 38 functions and the 135 output routines. Last checked with VerifyScript 0.0.24.
+The check verifies 237 functions and the 135 output routines. Last checked with VerifyScript 0.0.24.
