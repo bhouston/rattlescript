@@ -705,6 +705,15 @@ export class ObjectWrites {
         fail(node, 'Return an array parameter with the same unrefined element type');
       reference = { shape: [], dense };
       sort = 'object';
+    } else if (
+      !async &&
+      !this.recursive.has(node) &&
+      annotation &&
+      isObject(result, checker) &&
+      !checker.isTupleType(result)
+    ) {
+      reference = { shape: this.shape(annotation, result, annotation, policy) };
+      sort = 'object';
     } else if (!returnsVoid) {
       try {
         sort = scalarSort(result, node, annotation, checker, policy, false);
@@ -1655,8 +1664,17 @@ export class ObjectWrites {
         if (ts.isReturnStatement(node) && node.expression && !lowering.returnsVoid && !isAsync(lowering.declaration)) {
           const assignment = unwrap(node.expression);
           if (lowering.fn.sort === 'object') {
+            const output = lowering.methods?.result as Reference;
+            if (!output.dense && !output.view) {
+              const input = ts.isIdentifier(assignment) && checker.getSymbolAtLocation(assignment)?.valueDeclaration;
+              if (!input || !ts.isParameter(input) || input.parent !== lowering.declaration)
+                return fail(assignment, 'Return an object parameter directly');
+              const { value, shape } = object(lowering, assignment, scope, {});
+              checkFields(assignment, shape, output.shape);
+              return [{ kind: 'return', expr: value.expr, loc: location(node) }];
+            }
             const kind = newViewOf(assignment, checker);
-            const wanted = (lowering.methods?.result as Reference | undefined)?.view;
+            const wanted = output.view;
             if (kind && kind === wanted) {
               const name = '#new' + this.temporaries++;
               const loc = location(node);
