@@ -248,3 +248,27 @@ export function plain(b: { x: bigint }): bigint { return b.x; }`,
     { name: 'plain', level: 'core', reasons: [] },
   ]);
 });
+
+test('reports internal regular expression models without looking for a pack declaration', async () => {
+  const file = join(dir, 'pattern-models.ts');
+  writeFileSync(
+    file,
+    `/** @ensures result === null || text.includes(result) */
+export function first(text: string, pattern: RegExp): string | null {
+  const match = text.match(pattern);
+  return match ? match[0] : null;
+}
+/** @ensures result === null || text.includes(result) */
+export function caller(text: string): string | null { return first(text, /a+/g); }
+`,
+  );
+  const report = await verifyWithAssumptions([file], { proofLevels: true });
+  expect(report.diagnostics).toEqual([]);
+  expect(report.proofLevels?.find((item) => item.name === 'caller')).toMatchObject({
+    level: 'conditional',
+    reasons: expect.arrayContaining(['contract of RegExp', 'contract of String.match']),
+  });
+  expect(report.assumptions.find((item) => item.name === 'first')?.trusted).toContainEqual(
+    expect.objectContaining({ name: 'String.match', file, declaration: expect.stringContaining('substrings') }),
+  );
+});

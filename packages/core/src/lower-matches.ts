@@ -196,6 +196,18 @@ const someValue = (
   receiver: '',
   spec: {
     name,
+    declaration: {
+      ...loc,
+      name,
+      declaration:
+        name === 'RegExp'
+          ? 'A regular expression literal or successful construction produces a RegExp.'
+          : name === 'RegExp.test'
+            ? 'Testing a pattern returns a boolean or throws.'
+            : name === 'String.match'
+              ? 'A match and each defined capture are substrings of the input. Matching can fail or throw.'
+              : 'Replacement returns a string or throws. Removing matches cannot increase the length.',
+    },
     params: args.map((_, i) => ({ name: ['text', 'replacement'][i]!, sort: 'string' })),
     fields: new Set(),
     float64: true,
