@@ -469,7 +469,7 @@ export function assertText(x: unknown): asserts x is string {
 - For a value of type `unknown` or `any`, a predicate like `x is Point`, `x is string[]` or `x is Map<string, number>` requires facts about fields or elements that the checker cannot prove. It reports the predicate as unsupported.
 - With any other type, such as `x is 0 | 1`, or `x is int` where the parameter is not an `int`, the check reports `The checker cannot prove that the value has this type`. Return a `boolean` there.
 - The parameter cannot have a default. A class method cannot have a type predicate and a contract. Use a scalar parameter for `asserts x`.
-- A class that stores a value after a guard that was refused or not checked, such as a method or a callback of `filter`, can still verify ([#2294](https://github.com/bhouston/verifyscript/issues/2294)).
+- For a field write after a guard, the checker looks at the type before narrowing. It recognizes direct primitive checks such as `typeof x === "number"` and checks the input to callbacks such as `filter` and `find`. It can miss a write through an alias it cannot trace. If a safe store is refused, test the value directly before storing it.
 - A predicate of a function inside another function is not proved. The check proves the narrowed type where the value is used.
 - TypeScript infers a predicate from a body such as `x !== null`. The check takes such a predicate as it is.
 
