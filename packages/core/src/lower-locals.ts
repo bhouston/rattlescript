@@ -8,6 +8,7 @@ import {
   isArray,
   isCollection,
   isGeneric,
+  isPair,
   isNullable,
   nullable,
   sortParts,
@@ -61,6 +62,7 @@ import {
   missingLocal,
   moveLocal,
   objectLocal,
+  objectNamed,
   unnamed,
 } from './record-results.js';
 import { patternLocal, splitLocal, splitPattern } from './lower-strings.js';
@@ -479,6 +481,34 @@ export function assign(
   if (!assignment && !step) return;
   const left = target ?? (assignment ? assignment.left : step!.operand);
   if (!saved && assignment && ts.isExpressionStatement(node)) {
+    const call = unwrap(assignment.right);
+    if (
+      ts.isArrayLiteralExpression(left) &&
+      assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isCallExpression(call)
+    ) {
+      const result = lowering.signatureOf(call.expression)?.fn.object;
+      if (result && !result.nil && isPair(result.sort) && !lowering.chains(call)) {
+        const name = lowering.freshCallbackBinding();
+        const { expr } = lowering.expression(call, scope, executable, { bind: name });
+        objectNamed(lowering, name, result, scope);
+        const made: Stmt[] = [{ kind: 'const', name, expr, loc: location(call) }];
+        for (const [i, item] of left.elements.entries()) {
+          if (ts.isOmittedExpression(item)) continue;
+          const field = result.sort.at(i);
+          if (!ts.isIdentifier(item) || !field || field.array || typeof field.sort !== 'string' || field.when)
+            return fail(item, 'Assign scalar tuple elements to plain local names');
+          const part: Typed = {
+            sort: field.sort,
+            expr: { kind: 'var', name: name + '.' + field.name, loc: location(item) },
+          };
+          const writes = assign(lowering, assignment, node, scope, part, item)!;
+          for (const write of writes) write.calls = true;
+          made.push(...writes);
+        }
+        return made;
+      }
+    }
     const pairs = lowering.literalStores(assignment);
     if (
       pairs?.every(({ target }) => {
