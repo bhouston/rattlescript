@@ -257,12 +257,24 @@ export function scalarUnion(
   const called = dates && (type.isUnion() ? type.types : [type]).some(isFunction);
   let object = false;
   let regex = false;
+  let bytes = false;
   for (const t of type.isUnion() ? type.types : [type]) {
     if (t.flags & (Null | Undefined | Void) || (dated && isDate(t)) || (array && isArray(t))) continue;
     if (called && isFunction(t)) continue;
     if (t === held) continue;
     if (dates && t.flags & ts.TypeFlags.NonPrimitive) {
       object = true;
+      continue;
+    }
+    if (
+      dates &&
+      type.isUnion() &&
+      type.types.length === 2 &&
+      type.types.some((x) => x.flags & ts.TypeFlags.String) &&
+      t.getSymbol()?.name === 'Uint8Array' &&
+      t.getSymbol()?.declarations?.every((d) => platformFile(d.getSourceFile()) || packFile(d.getSourceFile()))
+    ) {
+      bytes = true;
       continue;
     }
     if (dates && isRegExp(t)) {
@@ -277,7 +289,13 @@ export function scalarUnion(
     kinds.add(kind);
     found.add(text);
   }
-  if (held ? !kinds.size : arrays ? !array || !kinds.size : kinds.size < 2 && !dated && !called && !object && !regex)
+  if (
+    held
+      ? !kinds.size
+      : arrays
+        ? !array || !kinds.size
+        : kinds.size < 2 && !dated && !called && !object && !regex && !bytes
+  )
     return;
   if (found.has('true') && found.has('false')) for (const value of ['true', 'false']) found.delete(value);
   // TypeScript has no type for all booleans, only the union of both values.
@@ -290,6 +308,7 @@ export function scalarUnion(
     ...(called ? ['Function'] : []),
     ...(object || held ? ['object'] : []),
     ...(regex ? ['RegExp'] : []),
+    ...(bytes ? ['Uint8Array'] : []),
     ...values,
     ...(nil.null ? ['null'] : []),
     ...(nil.undefined ? ['undefined'] : []),
