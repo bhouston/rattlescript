@@ -56,6 +56,7 @@ export async function configArguments(args: string[]): Promise<Settings> {
   const { config, sharedOptions } = await read(file);
   const path = (name: string) => relative(process.cwd(), resolve(dirname(file), name)) || '.';
   const { project, files, export: target, ...flags } = config;
+  if (flags.allowWeak) flags.allowWeak = flags.allowWeak.map(path);
   const configured = target?.type === 'lean' ? 'export-lean' : target ? 'export-tla' : undefined;
   if (configured && !commands.includes(argv[0])) argv.unshift(configured);
   const command = commands.includes(argv[0]) ? argv[0] : 'check';

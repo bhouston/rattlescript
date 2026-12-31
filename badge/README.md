@@ -58,3 +58,23 @@ For a public repository, replace `OWNER` and `REPO` in this README link. GitHub 
 ```
 
 The image appears after the first successful publication and may be cached for a few minutes. For private repositories, keep the result in the job summary unless you have an image host accessible to the intended readers.
+
+## Show the share of exact contracts
+
+The review counts an exact contract as independent if it finds no repetition of the body. The share uses all verified functions as the denominator, even those outside the review’s scope. With no verified functions it is zero.
+
+Use a revision of the check action with the `independent-share` output and a CLI release that supports it. The original pin above predates these outputs. Add `args: --review` to the check step and expose another job output alongside `coverage` in the verify job.
+
+```yaml
+independent-share: ${{ steps.check.outputs.independent-share }}
+```
+
+Add this step after the coverage badge in the badge job. The two files can be linked separately from the README.
+
+```yaml
+- uses: bhouston/verifyscript/badge@012841c9b778c5d84c0585630c656b2440f3af0f
+  with:
+    coverage: ${{ needs.verify.outputs.independent-share }}
+    label: exact independent
+    file: strength.svg
+```

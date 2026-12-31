@@ -206,7 +206,14 @@ export function strengthCounts(strength: ContractStrength[]) {
     counts.inconclusive && counts.inconclusive + ' inconclusive',
     counts.unsupported && counts.unsupported + ' unsupported',
   ];
-  return { counts, text: `${strength.length} verified: ${text.filter(Boolean).join(', ') || 'none'}` };
+  const independent = counts.exact - restated;
+  const share = strength.length ? Math.floor((10000 * independent) / strength.length) / 100 : 0;
+  return {
+    counts,
+    independent,
+    share,
+    text: `${strength.length} verified: ${text.filter(Boolean).join(', ') || 'none'}\n${independent} exact without repeating the body (${share}%)`,
+  };
 }
 
 function strengthLabel({ status, restated, changes }: ContractStrength) {

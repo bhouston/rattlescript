@@ -119,6 +119,7 @@ $ npm run verify -- --review pages.js
     items = 0, perPage = 1 allows both 0 and 1
     return items is allowed
 1 verified: 1 loose
+0 exact without repeating the body (0%)
 1 verified, 0 diagnostics
 ```
 
@@ -148,6 +149,7 @@ $ npm run verify -- --review pages.js
 ✓ pageCount   exact
   2 preconditions, 2 postconditions, 0 return refinements, built-in checks passed, number defaults to float64
 1 verified: 1 exact
+1 exact without repeating the body (100%)
 1 verified, 0 diagnostics
 ```
 
@@ -247,7 +249,7 @@ The action writes a job summary and these outputs, which you read as `${{ steps.
 | `trusted`  | Functions whose contracts were assumed                                                        |
 | `coverage` | 100 × verified / (checked + trusted + skipped), or zero for an empty scope                    |
 
-With `--review` in `args`, the summary also shows [how much the contracts rule out](ai-agents.md#review-the-contract), and the outputs `exact`, `loose`, `none`, `inconclusive` and `unsupported` count the verified functions with each status.
+With `--review` in `args`, the summary also shows [how much the contracts rule out](ai-agents.md#review-the-contract), and the outputs `exact`, `loose`, `none`, `inconclusive` and `unsupported` count the verified functions with each status. The `independent` output counts exact contracts where the review found no repetition of the body. The `independent-share` output gives that count as a percentage of all verified functions, including those outside the review’s scope. It is zero if none verified. Use an action revision with these outputs as well as a CLI release that supports them.
 
 Details:
 

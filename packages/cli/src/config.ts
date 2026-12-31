@@ -54,6 +54,8 @@ export const schema = z
     assumptions: flag,
     review: flag,
     reviewChanges: flag,
+    requireStrength: flag,
+    allowWeak: z.array(text).optional(),
     clauseCoverage: flag,
     requireClauseCoverage: flag,
     watch: flag,

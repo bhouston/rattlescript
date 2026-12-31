@@ -29,6 +29,12 @@ outputs:
   coverage:
     description: Verified percentage of the selected scope
     value: ${{ steps.check.outputs.coverage }}
+  independent:
+    description: Verified functions with an exact contract that does not repeat the body. Needs --review.
+    value: ${{ steps.check.outputs.independent }}
+  independent-share:
+    description: Percentage of verified functions with an exact contract that does not repeat the body. Needs --review.
+    value: ${{ steps.check.outputs.independent-share }}
   exact:
     description: Verified contracts that allow only one result for each input. This and the next four need --review in args.
     value: ${{ steps.check.outputs.exact }}
