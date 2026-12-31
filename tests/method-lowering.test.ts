@@ -3310,3 +3310,30 @@ describe('arrays and collections in a method that uses objects', () => {
     await expect(check(aliased, 'Counter.read')).rejects.toThrow('in a method with a readonly array');
   });
 });
+
+test('checked frames specialize a direct SameValue guarantee, leaving weaker guarantees abstract', () => {
+  const text = `class Point {
+  x=0;
+  /** @param {Point} rhs
+   * @ensures Object.is(this.x, old(rhs.x)) */
+  copy(rhs){ this.x=rhs.x; }
+  /** @param {Point} rhs
+   * @ensures Object.is(this.x, old(rhs.x)) */
+  run(rhs){ this.copy(rhs); }
+}`;
+  const inspect = (body: string) => {
+    const file = ts.createSourceFile('model.js', body, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+    const withFrames = Object.assign(new MethodSources(options, host, read, () => libs), { frames: {} });
+    const summary = lowerMethod(file, 'Point.run', withFrames).functions.find((fn) => fn.callFrame);
+    const store = summary?.body.find((stmt) => stmt.kind === 'write');
+    expect(store).toBeDefined();
+    return store?.value;
+  };
+  expect(inspect(text)).toMatchObject({ kind: 'field', object: { kind: 'var', name: 'rhs' }, field: 'x', entry: true });
+  const setter = text
+    .replaceAll('@param {Point}', '@param {number}')
+    .replaceAll('old(rhs.x)', 'rhs')
+    .replace('this.x=rhs.x;', 'this.x=rhs;');
+  expect(inspect(setter)).toMatchObject({ kind: 'var', name: 'rhs' });
+  expect(inspect(text.replace('Object.is(this.x, old(rhs.x))', 'this.x === old(rhs.x)'))).toBeUndefined();
+});

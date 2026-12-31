@@ -1,6 +1,6 @@
 # Reusing checked method contracts
 
-Keep expanding ordinary calls by default. [Pilot #2494](https://github.com/bhouston/verifyscript/issues/2494) tested whether callers can use the verified postcondition and keep facts about fields outside the write set. A method that sets `x` to zero but promises only `x >= 0` illustrates the cost. A caller that needs zero can get an abstract counterexample even though the implementation always writes zero. See [the regression tests](../../tests/checked-frames.test.ts).
+Keep expanding ordinary calls by default. [Pilot #2494](https://github.com/bhouston/verifyscript/issues/2494) tested whether callers can use the verified postcondition and keep facts about fields outside the write set. A method that sets `x` to zero but promises only `x >= 0` illustrates the cost. A caller that needs zero can get an abstract counterexample even though the implementation always writes zero. When a summary was selected and all failures are abstract postcondition failures, plain verification and incremental sessions retry once with expansion. See [the regression tests](../../tests/checked-frames.test.ts).
 
 ## Inferring simple effects
 
@@ -8,13 +8,25 @@ Keep expanding ordinary calls by default. [Pilot #2494](https://github.com/bhous
 
 For the PlayCanvas revision below, verify only `src/scene/immediate/line-writer.js` with `isolated: true`, keeping its Color dependency available. The unchanged `reset` call to `setColor` at line 80 selected a summary. Both runs proved `reset`, `setColor` and the `filled` getter. Solver attempts fell from 45 to 34 and resource units from 851 to 68. With strict stores both runs refused the slice before solving. This is evidence of reduced solver work at one site. It gives no wall-time estimate.
 
+## Calls across isolated JavaScript inputs
+
+[Experiment #2513](https://github.com/bhouston/verifyscript/issues/2513) uses the same PlayCanvas revision, four input files, query limits and isolated verification settings as the explicit experiment below. Run each setting in a fresh Node process with exactly those inputs. Compare sorted `verified` names and count unique `onCheckedFrame` locations, since lowering can revisit a file.
+
+Six calls to `Vec3.copy` selected a summary, two each in Ray, Plane and BoundingBox. One more call in Plane used the contract of `Vec3.set`. Expansion and summaries proved exactly the same 39 methods with no diagnostics. Attempts rose from 1,069 to 1,526 and resource units from 1,926,385 to 2,065,393. One paired run took 26.26 seconds with expansion and 43.38 seconds with summaries on a busy machine. Both the extra solver work and the sensitivity to machine load warrant keeping the feature opt-in.
+
+### Reusing exact values and non-null facts
+
+[Experiment #2515](https://github.com/bhouston/verifyscript/issues/2515) uses exact floating-point copy guarantees and avoids a null check when its negation is already an unconditional fact in the same query stream. Measure with `check --json --study-metrics --isolated` on those four files, alternating runs with and without `--checked-frames`. Check the selected sites, proof names, diagnostics and retries before comparing cost.
+
+Three pairs of fresh Node 26.3 processes on the optimized branch selected seven sites and kept the same 39 verified names with zero diagnostics. The median time fell from 18.092 to 10.721 seconds, peak RSS from 585.6 to 569.9 MiB, attempts from 1,069 to 302 and resource units from 1,926,385 to 1,775,966. These times describe one slice. Compare other programs before changing the default.
+
 ## Measurements with explicit permissions
 
 The [permission scan](https://github.com/bhouston/verifyscript/actions/runs/52893612465) found no `@reads` in 62 study checkouts. Omitting the tag permits unrestricted reads on ordinary methods. Lack of use tells us about eligibility under the pilot, but gives no estimate of the value of restricting reads.
 
 Run [the repeated-call experiment](../../studies/latency/README.md#checked-field-permissions) to exercise the feature. On Node 26.3, all nine ordinary proofs survived across 16 sites. Solver attempts fell from 42 to 26 and resource units from 164 to 52. Median elapsed time was 427 ms with expansion and 438 ms with summaries. Peak process RSS was 369 and 378 MiB respectively. Machine load can vary. Strict stores refused both before solving.
 
-For each slice below, use the study revision, 12 million solver resource units and 60 seconds per query. Compare `checkedFrames` off and on separately in each store mode. No call selected a summary. The counts were identical in each pair.
+The following table records the original explicit-only pilot. For each slice below, use the study revision, 12 million solver resource units and 60 seconds per query. Compare `checkedFrames` off and on separately in each store mode. No call selected a summary. The counts were identical in each pair.
 
 | Input                                       | Ordinary proofs | Attempts | Resource units | Strict proofs |
 | ------------------------------------------- | --------------: | -------: | -------------: | ------------: |

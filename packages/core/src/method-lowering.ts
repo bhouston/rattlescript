@@ -1407,14 +1407,15 @@ function lowerWith(
     );
   }
 
-  // Opt in only for direct calls from a checked method to a synchronous leaf in the same file.
+  // Opt in only for direct calls from a checked method to a synchronous leaf with its own proof input.
   // The separate body proof runs checkAccess. The summary must name the very same data fields,
   // without dispatch through a getter or a path whose intermediate object might be replaced.
   function frameLeaf(target: ts.MethodDeclaration, receiver: ClassRef): Frame | undefined {
     if (
       !clausesOf(target, 'ensures').length ||
       !target.body ||
-      target.getSourceFile() !== source ||
+      (target.getSourceFile() !== source &&
+        (sources.generated || !sources.inputs.includes(resolve(target.getSourceFile().fileName)))) ||
       isAsync(target) ||
       isStaticMember(target) ||
       trustedBody(target) ||
@@ -2251,16 +2252,49 @@ function lowerWith(
         const [root, ...keys] = path.split('.');
         accesses.push({ root: [root, ...keys.slice(0, -1)].join('.'), key: keys.at(-1)!, kind: 'read' });
       }
+      // A proved SameValue equality to an input or an entry field determines the exact
+      // float64 value, including NaN and signed zero. Only use these equalities when every
+      // write is on the receiver, so an alias cannot overwrite a different declared path.
+      function exact(key: string): Expr | undefined {
+        if (!fn.callFrame || fn.requires.length || !fn.callFrame.writes.every((path) => path.startsWith('this.')))
+          return;
+        for (const { expr } of fn.ensures) {
+          if (expr.kind !== 'binary' || expr.op !== 'is') continue;
+          const { left, right } = expr;
+          if (
+            left.kind !== 'field' ||
+            left.field !== key ||
+            left.entry ||
+            left.index ||
+            left.object.kind !== 'var' ||
+            left.object.name !== 'this'
+          )
+            continue;
+          if (right.kind === 'var' && fn.params.some((p) => p.name === right.name && p.sort === 'float64'))
+            return right;
+          if (
+            right.kind === 'field' &&
+            right.entry &&
+            !right.index &&
+            right.object.kind === 'var' &&
+            right.field === key
+          ) {
+            const owner = right.object.name;
+            if (fn.params.some((param) => param.sort === 'object' && param.name === owner)) return right;
+          }
+        }
+      }
       const changes = (lists.writes ?? []).flatMap((path, i): Stmt[] => {
         if (trusted && !/^this\.\w+$/.test(path)) fail(method, 'Expected a direct receiver field in @writes');
         const { object, key, declared } = named(path, 'writes');
         if (declared.sort === 'object') unsupported(`${path} is no number, string or boolean, so it is unsupported`);
         const { loc } = object.expr;
         accesses.push({ root: object.object?.path, key, kind: 'write', type: object.object?.type });
+        const value = declared.sort === 'float64' && exact(key);
         return [
           // An override can leave the field alone, so it needs a value before the call.
           { kind: 'const', name: '#before' + i, expr: load(object, key, declared, loc).expr, loc },
-          { kind: 'write', object: object.expr, field: key, loc },
+          { kind: 'write', object: object.expr, field: key, loc, ...(value && { value }) },
         ];
       });
       if (fn.sort !== 'object') return changes;
@@ -3502,10 +3536,24 @@ function lowerWith(
       if (overrides.length && ts.isFunctionDeclaration(root)) fail(node, 'A subclass overrides ' + name);
       // Like a local getter, an ordinary summary needs a proof of the target even without overrides.
       // Select it before lowering the contract so old(...) refers to this call's entry heap.
-      const frameInput = (expr: ts.Expression) =>
+      const frameRoot = (expr: ts.Expression) =>
         expr.kind === ts.SyntaxKind.ThisKeyword ||
         (ts.isIdentifier(expr) &&
           declaration.parameters.some((p) => checker.getSymbolAtLocation(expr)?.valueDeclaration === p));
+      // Limit nested arguments and receivers to a single ordinary data read, with the
+      // evaluated reference passed to the call. A getter could change earlier arguments.
+      const frameInput = (expr: ts.Expression) => {
+        if (frameRoot(expr)) return true;
+        if (
+          !ts.isPropertyAccessExpression(expr) ||
+          expr.questionDotToken ||
+          !ts.isIdentifier(expr.name) ||
+          !frameRoot(expr.expression)
+        )
+          return false;
+        const holder = ts.isIdentifier(expr.expression) ? objects.get(lowering.irName(expr.expression)) : self.object;
+        return !!holder?.type && methods.dataField(holder.type, expr.name.text);
+      };
       const frame =
         sources.frames &&
         !overrides.length &&

@@ -209,3 +209,41 @@ test('checked frames keep nested calls on the existing path', async () => {
   );
   expect((await framed(source, 0)).diagnostics).toEqual([]);
 });
+
+const transfer = `/** @param {Point} source
+   * @ensures Object.is(this.x, old(source.x))
+   */
+  clear(source) { this.x = source.x; }`;
+
+test('checked frames use the entry heap for each copy, including aliases and signed zero', async () => {
+  const code = point(transfer, '@ensures Object.is(this.x, old(b.x))', 'this.clear(b); b.clear(this);');
+  expect((await framed(code, 2)).diagnostics).toEqual([]);
+  const fresh = point(transfer, '@ensures b.x === 7', 'this.clear(b); this.x = 7; b.clear(this);');
+  expect((await framed(fresh, 2)).diagnostics).toEqual([]);
+  const self = point(transfer, '@ensures Object.is(this.x, old(this.x))', 'this.clear(this);');
+  expect((await framed(self)).diagnostics).toEqual([]);
+  // Adding zero changes -0 into +0, and replacing the value with zero also loses NaN.
+  for (const [input, expr] of [
+    ['Object.is(b.x, -0)', 'this.x + 0'],
+    ['Number.isNaN(b.x)', '0'],
+  ]) {
+    const wrong = point(
+      transfer,
+      '@requires ' + input + '\n   * @ensures Object.is(' + expr + ',old(b.x))',
+      'this.clear(b);',
+    );
+    expect((await framed(wrong)).diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+  }
+});
+
+test('checked frames still reject a dereference of a nullable receiver', async () => {
+  const source = point(transfer, '@ensures true', 'b.clear(this);').replace(
+    '@param {Point} b',
+    '@param {Point|null} b',
+  );
+  const r = await framed(source);
+  expect(r.verified).toEqual(['Point.clear']);
+  expect(r.diagnostics).toMatchObject([{ message: 'b can be null' }]);
+  const guarded = source.replace('@ensures true', '@requires b !== null\n   * @ensures true');
+  expect((await framed(guarded)).diagnostics).toEqual([]);
+});
