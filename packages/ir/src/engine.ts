@@ -7280,7 +7280,9 @@ async function solveAlone(
     tape,
     unsupported,
     wider,
+    onProgress,
   }: {
+    onProgress?: (name: string, status: 'checking' | 'failed' | 'verified') => void;
     policy?: (fn: Fn) => string | undefined;
     tape?: ProofTape;
     pass?: ProofPass;
@@ -7476,7 +7478,11 @@ async function solveAlone(
   const verified = new Set<Fn[]>();
   const holds = (name: string) => verified.has(groups.get(name)!);
   const shown = (name: string) => declaredName(displayName(name, options));
+  // A method can lose its proof when an additional override contract fails.
+  const deferred = onProgress && new Set(functions.flatMap((fn) => (fn.overrides ? [fn.overrides] : [])));
   groups: for (const members of ordered) {
+    const visible = onProgress && members.filter((fn) => !fn.trusted && !fn.expanded && !fn.linked && !fn.overrides);
+    visible?.forEach((fn) => onProgress!(fn.name, 'checking'));
     const inputs: Proof[] = [];
     try {
       for (const fn of members) {
@@ -7665,6 +7671,10 @@ async function solveAlone(
     } catch (error) {
       if (!(error instanceof Unsupported)) throw error;
       report.diagnostics.push({ ...error.loc, message: error.message });
+    } finally {
+      visible?.forEach(({ name }) => {
+        if (!deferred!.has(name)) onProgress!(name, verified.has(members) ? 'verified' : 'failed');
+      });
     }
   }
   // The report has the method, and not each contract that it keeps.
@@ -7673,6 +7683,7 @@ async function solveAlone(
   );
   const kept = new Set(functions.flatMap(({ name, overrides }) => (overrides ? name : [])));
   report.verified = report.verified.filter((name) => !kept.has(name) && !broken.includes(name));
+  deferred?.forEach((name) => onProgress!(name, report.verified.includes(name) ? 'verified' : 'failed'));
   if (review) {
     const raises = mayThrow(functions.filter((fn) => !fn.trusted));
     const reported = new Set(report.verified);
