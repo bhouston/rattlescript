@@ -7730,11 +7730,7 @@ async function solveAlone(
       if (fn.trusted || fn.linked) continue;
       // Projected methods can encode writes as synthetic return values.
       // An alternative body would have to throw on the same inputs.
-      const covered =
-        !fn.relies &&
-        !fn.overrides &&
-        !raises.has(fn.name) &&
-        !(options.methodNames && declaredName(fn.name).includes('$'));
+      const covered = !fn.relies && !fn.overrides && !(options.methodNames && declaredName(fn.name).includes('$'));
       limits = limited.has(fn.name) ? limited : undefined;
       const check = async (variant: Fn, uniqueness = false) => {
         try {
@@ -7748,9 +7744,17 @@ async function solveAlone(
           return { ...error.loc, message: error.message };
         }
       };
-      if (covered && !report.diagnostics.length) review.cases.push(...(await reviewFunction(fn, check)));
+      if (covered && !raises.has(fn.name) && !report.diagnostics.length)
+        review.cases.push(...(await reviewFunction(fn, check)));
       if (!reported.has(fn.name)) continue;
-      const { strength, cases } = await contractStrength(fn, review.summarize(fn), covered, check, review.changes);
+      const { strength, cases } = await contractStrength(
+        fn,
+        review.summarize(fn),
+        covered,
+        check,
+        review.changes,
+        raises.has(fn.name),
+      );
       review.strength.push(strength);
       review.cases.push(...cases);
     }
