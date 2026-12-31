@@ -461,6 +461,8 @@ Grouping files for a call can introduce nullable parameters in unrelated methods
 
 **Classes in ordinary modules** take a second pass. The first pass skips them. Then `analyze` calls `checkClasses`, which runs the same stages with isolated checking on the files that contain contract classes. `classInputs` chooses those files, and `classesAsJavaScript` converts TypeScript classes to JavaScript with JSDoc types. `checkClasses` maps the results back to the TypeScript source.
 
+**Tagged parameters of methods.** In `classInputs`, `ClassProjection.tagged` recovers the original TypeScript parameter by its source offset. `taggedShape` checks the fields and their stores with the original checker. A synchronous method can use a tagged record of scalar fields as separate inputs, with each conditional field guarded by the tag. The method checker rejects writes that can change those inputs. `linkedCall` forwards them to a verified helper only for a parameter of the same shape. A switch on the tag or a literal union parameter uses `switchStatement` as in an ordinary function.
+
 ## Where a mistake can cause a false proof
 
 VerifyScript has no verified backend and no proof that its translation is correct. A bug in any of these can produce a wrong "verified":
