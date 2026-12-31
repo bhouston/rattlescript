@@ -218,6 +218,102 @@ function argumentsFor(name: ts.Identifier): ts.Expression[] | undefined {
   return found;
 }
 
+/** A fresh list passed only to this helper and populated only with push. */
+function localItems(arg: ts.Expression, args: ts.Expression[], checker: ts.TypeChecker) {
+  if (ts.isArrayLiteralExpression(arg)) return arg.elements;
+  const declaration = constantBinding(arg, checker)?.declaration;
+  if (!declaration?.initializer || !ts.isArrayLiteralExpression(declaration.initializer)) return;
+  const name = declaration.name;
+  if (!ts.isIdentifier(name) || !ts.findAncestor(declaration, ts.isFunctionLike)) return;
+  const items = [...declaration.initializer.elements];
+  for (const use of namesOf(arg.getSourceFile()).get(name.text) ?? []) {
+    if (use === name || args.includes(use) || bindingOf(use) !== name) continue;
+    const access = use.parent;
+    if (!ts.isPropertyAccessExpression(access) || access.expression !== use || access.name.text !== 'push') return;
+    const call = access.parent;
+    if (!ts.isCallExpression(call) || call.expression !== access) return;
+    items.push(...call.arguments);
+  }
+  return items;
+}
+
+/** Receivers taken from fresh records in a local helper's only use of its list parameter. */
+function loopReceivers(object: ts.Expression, index: ts.Expression, key: string, checker: ts.TypeChecker) {
+  if (!ts.isIdentifier(object)) return;
+  const part = checker.getSymbolAtLocation(object)?.valueDeclaration;
+  if (
+    !part ||
+    !ts.isBindingElement(part) ||
+    part.initializer ||
+    part.dotDotDotToken ||
+    !ts.isObjectBindingPattern(part.parent)
+  )
+    return;
+  const field = part.propertyName ?? part.name;
+  const variable = part.parent.parent;
+  if (!ts.isIdentifier(field) || !ts.isVariableDeclaration(variable)) return;
+  const list = variable.parent;
+  if (!ts.isVariableDeclarationList(list) || !(list.flags & ts.NodeFlags.Const)) return;
+  const loop = list.parent;
+  if (!ts.isForOfStatement(loop)) return;
+  let input = loop.expression;
+  if (
+    ts.isCallExpression(input) &&
+    ts.isPropertyAccessExpression(input.expression) &&
+    input.expression.name.text === 'toReversed' &&
+    !input.arguments.length
+  )
+    input = input.expression.expression;
+  if (!ts.isIdentifier(input)) return;
+  const parameter = bindingOf(input);
+  if (
+    !parameter ||
+    !ts.isParameter(parameter.parent) ||
+    parameter.parent.name !== parameter ||
+    !ts.isArrowFunction(parameter.parent.parent)
+  )
+    return;
+  // A push, an alias, or passing the parameter on can introduce other receivers.
+  const uses = namesOf(loop.getSourceFile()).get(parameter.text) ?? [];
+  if (uses.some((use) => use !== parameter && use !== input && bindingOf(use) === parameter)) return;
+  const args = argumentsFor(parameter);
+  if (!args?.length) return;
+  const sibling = checker.getSymbolAtLocation(index)?.valueDeclaration;
+  const k =
+    sibling &&
+    ts.isBindingElement(sibling) &&
+    sibling.parent === part.parent &&
+    !sibling.initializer &&
+    !sibling.dotDotDotToken
+      ? (sibling.propertyName ?? sibling.name)
+      : undefined;
+  const receivers: ts.Expression[] = [];
+  for (const arg of args) {
+    const items = localItems(arg, args, checker);
+    if (!items) return;
+    for (const item of items) {
+      if (!ts.isObjectLiteralExpression(item)) return;
+      const values = new Map<string, ts.Expression>();
+      for (const prop of item.properties) {
+        if (
+          !(ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) ||
+          ts.isComputedPropertyName(prop.name)
+        )
+          return;
+        values.set(prop.name.text, ts.isPropertyAssignment(prop) ? prop.initializer : prop.name);
+      }
+      const at = k && ts.isIdentifier(k) && values.get(k.text);
+      if (at && ts.isStringLiteralLike(at) && at.text !== key) continue;
+      const value = values.get(field.text);
+      if (!value) return;
+      const name = ts.isIdentifier(value) && bindingOf(value);
+      const initial = name && constantBinding(name, checker)?.declaration.initializer;
+      receivers.push(unwrap(initial || value));
+    }
+  }
+  return receivers;
+}
+
 /** A fresh dictionary copied in the next statement can only contribute its own literal keys. */
 function omitsKey(call: ts.CallExpression, from: ts.Expression, key: string, checker: ts.TypeChecker) {
   const [target, patch] = call.arguments;
@@ -1898,6 +1994,10 @@ export function wrongStores(
         if (dynamic && (path || isUnread(object))) continue;
         if (!mayBe(object, dynamic) || !isExact(object) || (isApart.has(source) && !elsewhere!.holds(object, cls)))
           continue;
+        if (dynamic && cls && ts.isCallExpression(node) && reflected(node) === 'deleteProperty') {
+          const receivers = loopReceivers(object, node.arguments[1]!, key, checker);
+          if (receivers && receivers.every((receiver) => !isAny(receiver) && !mayBe(receiver))) continue;
+        }
         const place = placeOf(source, node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
