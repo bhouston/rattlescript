@@ -490,7 +490,7 @@ describe('a method that writes to a browser object', () => {
     expect(await check(right.replace('$', claim))).toEqual({ verified: ['C.f'], messages: [] });
     expect(await check(wrong)).toEqual({ verified: [], messages: [stale] });
   });
-  const drawing = "document.createElement('canvas').getContext('2d')!";
+  const drawing = "document.createElement('canvas').getContext('2d') ?? { lineWidth: 0 }";
   /** A class with a field of the type `Line`, whose method claims what it wrote. */
   const lines = async (members: string, claim = 'this.line.lineWidth === -1', rest = '') => {
     const file = join(dir, `line${++id}.ts`);
@@ -508,6 +508,14 @@ ${rest}
     const { verified, diagnostics } = await verify([file], { compilerOptions: dom });
     return { verified, messages: diagnostics.map((d) => d.message) };
   };
+  test('a canvas without a drawing context can leave the field null', async () => {
+    const { verified, messages } = await lines(
+      "line: Line = document.createElement('canvas').getContext('2d')!;",
+      'true',
+    );
+    expect(verified).not.toContain('Pen.draw');
+    expect(messages.join()).toContain('hides a possible null');
+  });
   test.each([
     ['a type that only TypeScript infers', `line: Line; constructor() { this.line = ${drawing}; }`, ''],
     ['the value of a declaration', `line: Line = ${drawing};`, ''],

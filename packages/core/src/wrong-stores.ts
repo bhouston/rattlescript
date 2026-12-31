@@ -112,6 +112,7 @@ function mayHold(
   return holds(checker.getBaseConstraintOfType(type) ?? type);
 }
 
+const mayDefineAccessor = new WeakSet<ts.SourceFile>();
 const reflectCalls = new WeakMap<ts.SourceFile, ts.CallExpression[]>();
 /** The calls of functions such as `Object.assign` and `Reflect.set` in a file. */
 function reflections(source: ts.SourceFile) {
@@ -119,7 +120,16 @@ function reflections(source: ts.SourceFile) {
   if (calls) return calls;
   reflectCalls.set(source, (calls = []));
   const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && reflected(node)) calls.push(node);
+    if (ts.isCallExpression(node)) {
+      const name = reflected(node);
+      if (name) calls.push(node);
+      if (
+        name === 'defineProperty' ||
+        name === 'defineProperties' ||
+        (isAccess(node.expression) && /^__define[GS]etter__$/.test(keyOf(node.expression) ?? ''))
+      )
+        mayDefineAccessor.add(source);
+    }
     ts.forEachChild(node, visit);
   };
   visit(source);
@@ -1259,7 +1269,14 @@ export function wrongStores(
       if (known && key !== (type && type.isStringLiteral() ? type.value : memberKey(name))) return false;
       return mayStand(object);
     });
-    return found?.name ?? sources.flatMap((file) => namedWrites(file).accessors.get(key) ?? []).find(mayStand);
+    if (found) return found.name;
+    for (const file of sources) {
+      // Ordinary assignments cannot define accessors. Avoid reporting unrelated changes to built-ins here.
+      reflections(file);
+      if (!mayDefineAccessor.has(file)) continue;
+      const accessor = namedWrites(file).accessors.get(key)?.find(mayStand);
+      if (accessor) return accessor;
+    }
   };
   const judge = (
     given: Exclude<Parameters<WrongStore>[0], ts.ParameterDeclaration>,
