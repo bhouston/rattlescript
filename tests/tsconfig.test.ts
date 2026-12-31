@@ -1706,3 +1706,16 @@ test.each([
   expect(report.verified).not.toContain('hasDrive');
   expect(report.diagnostics.map((d) => d.message).join()).toContain('The method match may be replaced');
 });
+
+test('a literal package import checks the local implementation', async () => {
+  const run = (implementation: string, entry = './id.ts') =>
+    check({
+      'package.json': JSON.stringify({ type: 'module', imports: { '#id': entry } }),
+      'a.ts': use('#id'),
+      'id.ts': implementation,
+      'tsconfig.json': config({ moduleResolution: 'nodenext' }, { files: ['a.ts'] }),
+    });
+  expect(await run(id1)).toEqual({ verified: ['f', 'id'], messages: [] });
+  expect((await run(id1.replace('return x', 'return 0'))).messages.join()).toContain('Postcondition failed');
+  expect((await run(id1, './id.js')).messages.join()).toContain('this is the package being checked');
+});
