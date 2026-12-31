@@ -262,6 +262,10 @@ export function some<T>(xs: readonly T[], test: (x: T, i: number) => boolean): b
 - Literal types such as `0 | 1` are not assumed for a result. Test the value before you rely on it.
 - Unsupported: optional and rest parameters, a parameter that can be `undefined`, values that can be `null`, overloads, a type alias with type parameters, `test.call(...)`, passing a parameter with `@pure` on to an array method, methods of classes, and `.vts` files.
 
+### A callback on a fallback object
+
+Freezing a default object does not restrict the callback on an object supplied by the caller. If the callback always returns the same value for the same arguments without changing anything, pass it as a separate parameter and name it with `@pure`. Choose the default before calling the checked function.
+
 ## Functions as arguments
 
 A checked function can pass a function to a function that takes one, if VerifyScript can see that the argument changes nothing, always returns and gives the same result for the same arguments.

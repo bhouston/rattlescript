@@ -58,7 +58,7 @@ import { builtIn } from './extensions.js';
 import { platformFile, platformGlobal } from './library.js';
 import { asDeclared } from './property-origin.js';
 import { valueSymbol } from './module-scope.js';
-import { arrayKeys, literalKey } from './read-keys.js';
+import { arrayKeys, literalKey, readKeys } from './read-keys.js';
 import { either, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -742,6 +742,25 @@ export function recordValue(
   if (asks) return { ...asks, whole: true };
   if (optional) return fail(node, optionalScalar);
   if (isPair(sort)) return fail(node, pairUses);
+  const choice = node.parent;
+  if (
+    ts.isBinaryExpression(choice) &&
+    choice.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+    choice.left === node &&
+    ts.isVariableDeclaration(choice.parent)
+  ) {
+    const { checker } = lowering;
+    const keys = readKeys(choice.parent.name, checker);
+    const member = checker
+      .getNonNullableType(checker.getTypeAtLocation(node))
+      .getProperties()
+      .find((prop) => keys.has(prop.name) && checker.getTypeOfSymbol(prop).getCallSignatures().length);
+    if (member)
+      return fail(
+        node,
+        `A fallback object does not show that ${member.name} always returns the same value for the same arguments without changing anything. Pass it as a separate function parameter with @pure ${member.name} if callers guarantee this`,
+      );
+  }
   return fail(
     node,
     index || path.array
