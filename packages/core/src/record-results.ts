@@ -113,7 +113,8 @@ import { numeric, type Typed } from './scalar.js';
 import { parameterType, resultType } from './signature-types.js';
 import { canBe, elementsShape, taggedShape, withUnions } from './tagged-unions.js';
 import { primitive } from './class-types.js';
-import { unwrap } from './constant-tables.js';
+import { frozenValue, unwrap } from './constant-tables.js';
+import { closed, namedConstant } from './module-scope.js';
 import { fail, literalResult, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 import { parsed } from './schema-parses.js';
@@ -147,38 +148,58 @@ export function recordResult(
   while (ts.isParenthesizedTypeNode(element)) element = element.type;
   const given = schemaElement(element, checker, policy);
   if (given) return { ...given, made: true, ...(optional && { optional }) };
-  // An object made from scalar parameters at the return cannot be an object modified elsewhere.
-  let parametersOnly = true;
-  const scalarResult = returnsLiterals(node, (literal) =>
-    literal.properties.every((field) => {
-      if (!(ts.isPropertyAssignment(field) || ts.isShorthandPropertyAssignment(field)) || !ts.isIdentifier(field.name))
-        return false;
-      const value = ts.isPropertyAssignment(field) ? strip(field.initializer) : field.name;
-      const expected = checker.getPropertyOfType(result, field.name.text);
-      if (!expected) return false;
-      const actual = checker.getTypeAtLocation(value);
-      if (!(actual.flags & primitive) || !checker.isTypeAssignableTo(actual, checker.getTypeOfSymbol(expected)))
-        return false;
-      const declaration = ts.isIdentifier(value) && checker.getSymbolAtLocation(value)?.valueDeclaration;
-      if (!declaration || !ts.isParameter(declaration) || declaration.parent !== node) parametersOnly = false;
-      return true;
-    }),
-  );
-  const freshResult = scalarResult ? (parametersOnly ? 'inputs' : 'expressions') : undefined;
+  const freshResult = freshScalars(node, result, checker);
   const shape =
     taggedShape(element, checker, policy) ??
     objectShape(element, checker, policy, { ...withUnions(checker, policy), freshResult });
   return shape && { sort: elementFields(shape, element), ...(optional && { optional }) };
 }
 
+function freshScalars(
+  node: ts.SignatureDeclaration,
+  result: ts.Type,
+  checker: ts.TypeChecker,
+  nullableResult = false,
+): 'inputs' | 'expressions' | undefined {
+  // An object made from scalar parameters at the return cannot be an object modified elsewhere.
+  let parametersOnly = true;
+  const scalarResult = returnsLiterals(
+    node,
+    (literal) =>
+      literal.properties.every((field) => {
+        if (
+          !(ts.isPropertyAssignment(field) || ts.isShorthandPropertyAssignment(field)) ||
+          !ts.isIdentifier(field.name)
+        )
+          return false;
+        const value = ts.isPropertyAssignment(field) ? strip(field.initializer) : field.name;
+        const expected = checker.getPropertyOfType(result, field.name.text);
+        if (!expected) return false;
+        const actual = checker.getTypeAtLocation(value);
+        if (!(actual.flags & primitive) || !checker.isTypeAssignableTo(actual, checker.getTypeOfSymbol(expected)))
+          return false;
+        const declaration = ts.isIdentifier(value) && checker.getSymbolAtLocation(value)?.valueDeclaration;
+        if (!declaration || !ts.isParameter(declaration) || declaration.parent !== node) parametersOnly = false;
+        return true;
+      }),
+    nullableResult,
+  );
+  return scalarResult ? (parametersOnly && !nullableResult ? 'inputs' : 'expressions') : undefined;
+}
+
 /** Whether every return of a function gives an object literal. */
 export function returnsLiterals(
   node: ts.SignatureDeclaration,
   accepts?: (value: ts.ObjectLiteralExpression) => boolean,
+  nullableResult = false,
 ): boolean {
   const { body } = node as ts.FunctionLikeDeclaration;
-  const literal = (value?: ts.Expression) => {
+  const literal = (value?: ts.Expression): boolean => {
     const expression = value && strip(value);
+    if (nullableResult && expression) {
+      if (expression.kind === ts.SyntaxKind.NullKeyword) return true;
+      if (ts.isConditionalExpression(expression)) return literal(expression.whenTrue) && literal(expression.whenFalse);
+    }
     return !!expression && ts.isObjectLiteralExpression(expression) && (!accepts || accepts(expression));
   };
   const other = (part: ts.Node): boolean =>
@@ -260,7 +281,9 @@ export function objectResult(
   const nil = nilOf(whole);
   const missing = nil.null || nil.undefined;
   const own = missing ? presentType(type, checker) : type;
-  const reads = { ...reading(), ...withUnions(checker, policy) };
+  const freshResult =
+    nil.null && own ? freshScalars(node, checker.getNonNullableType(whole), checker, true) : undefined;
+  const reads = { ...reading(), ...withUnions(checker, policy), freshResult };
   const either = objectUnion(type, checker, policy, reads);
   if (either) return either;
   // A union has several present members, so presentType cannot select one.
@@ -330,6 +353,11 @@ export function objectNamed(
     if (field.when?.tag === presenceOf(array)) lowering.admit(array, field.when.sort as Nullable, scope);
   }
   return { name, sort, ...(nil && { nil }) };
+}
+
+function singleRecord(lowering: Lowering, call: ts.CallExpression) {
+  const result = lowering.signatureOf(call.expression)?.fn.recordResult;
+  return !!result && !result.array && !result.optional && !lowering.chains(call);
 }
 
 /** A name for the object that a call gives in `f(x) ?? y` or `f(x) && y`, which run the call first. */
@@ -1239,13 +1267,16 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
       return;
     }
     if (ts.isOptionalChain(node)) return visit(node.expression);
-    // An object argument must be evaluated once before the caller reads any
+    // An object argument or the receiver of a field read must be evaluated once before the caller reads any
     // of its fields. checkEarly verifies that no earlier obligation moves.
     if (
       ts.isCallExpression(node) &&
-      ts.isCallExpression(node.parent) &&
-      node.parent.arguments.includes(node) &&
-      lowering.signatureOf(node.parent.expression) &&
+      ((ts.isCallExpression(node.parent) &&
+        node.parent.arguments.includes(node) &&
+        lowering.signatureOf(node.parent.expression)) ||
+        (ts.isPropertyAccessExpression(node.parent) &&
+          node.parent.expression === node &&
+          singleRecord(lowering, node))) &&
       !lowering.parts.has(node)
     ) {
       const callee = lowering.signatureOf(node.expression)?.fn;
@@ -1279,7 +1310,24 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
     if (whole) nameArray(given);
     return before;
   }
-  if (!whole && !lowering.methods) visit(given);
+  if (!whole && !lowering.methods) {
+    // In a returned literal made entirely of calls, bind the calls in source order.
+    // A mixed literal could have earlier checks that must run before a later call.
+    const literal = strip(given);
+    const fields = ts.isReturnStatement(given.parent) && ts.isObjectLiteralExpression(literal) && literal.properties;
+    if (
+      fields &&
+      fields.every(
+        (p): p is ts.PropertyAssignment =>
+          ts.isPropertyAssignment(p) &&
+          ts.isIdentifier(p.name) &&
+          ts.isCallExpression(p.initializer) &&
+          singleRecord(lowering, p.initializer),
+      )
+    ) {
+      for (const field of fields) before.push(...nameLeft(lowering, field.initializer, scope));
+    } else visit(given);
+  }
   const after = lower();
   checkEarly(early, given.parent, [...statements(after)].flatMap(expressions));
   return [...before, ...after];
@@ -1340,7 +1388,18 @@ export function createdLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
       return movingLocal(lowering, d as typeof d & { name: ts.Identifier }, symbol, path, value?.made ?? [], scope);
     // An object, or null or undefined, that is no element of an array gets an array of its own.
     const own = path?.index ? undefined : declaredObjects(lowering, d);
-    if (own && maybeOf(own.sort)) {
+    const binding = ts.isIdentifier(init) && checker.getSymbolAtLocation(init)?.valueDeclaration;
+    const parameter =
+      !lowering.methods &&
+      path &&
+      !path.array &&
+      !path.nil &&
+      typeof path.sort !== 'string' &&
+      binding &&
+      ts.isParameter(binding) &&
+      binding.parent === lowering.declaration;
+    if (parameter || (own && maybeOf(own.sort))) {
+      if (parameter) checkFields(checker, init, checker.getTypeAtLocation(d.name));
       const before = value?.made ?? [];
       const first = listed(
         lowering,
@@ -1666,6 +1725,22 @@ function returnedFields(
   return [...made, { kind: 'return', loc, expr: { kind: 'literal', value: 1, loc }, fields }];
 }
 
+/** A frozen literal in the same module keeps its scalar fields across calls. */
+function frozenResult(lowering: Lowering, node: ts.Expression) {
+  const { checker, constants } = lowering;
+  const d = ts.isIdentifier(node) && namedConstant(node, checker, constants);
+  if (!d || !d.initializer || d.getSourceFile() !== node.getSourceFile()) return;
+  const value = frozenValue(d.initializer);
+  if (!value?.frozen || !ts.isObjectLiteralExpression(value.node)) return;
+  if (
+    value.node.properties.every(
+      (field) =>
+        ts.isPropertyAssignment(field) && ts.isIdentifier(field.name) && closed(field.initializer, checker, constants),
+    )
+  )
+    return value.node;
+}
+
 /** Return an element of an array of records, or an array of them. */
 export function returnedRecords(
   lowering: Lowering,
@@ -1703,7 +1778,12 @@ export function returnedRecords(
   const type = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(lowering.declaration)!);
   const element = result.array ? checker.getIndexTypeOfType(type, ts.IndexKind.Number) : type;
   const declared = { sort: result.sort, ...(element && { type: element }) };
-  const value = lowering.parts.has(node) ? undefined : created(lowering, node, name, scope, declared);
+  const frozen = !result.array && frozenResult(lowering, node);
+  const value = lowering.parts.has(node)
+    ? undefined
+    : frozen
+      ? created(lowering, frozen, name, new Map(), declared)
+      : created(lowering, node, name, scope, declared);
   const made = value?.made ?? [];
   let path = value?.path ?? recordPath(lowering, node, scope, executable);
   // `return p` for an object that can be undefined gives it, or no element.

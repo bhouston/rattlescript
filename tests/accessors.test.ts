@@ -913,3 +913,19 @@ test('a setter can state a primitive input contract with @type', async () => {
   const parameter = lamp.replace('@type {number}\n     *', '@type {string}\n     * @param {number} value\n     *');
   expect(await check(parameter)).toEqual({ verified: ['Lamp.set.brightness'], diagnostics: [] });
 });
+
+test.each(['true', 'false'])('infers a boolean field initialized to %s from literal stores', async (initial) => {
+  const source = `export class Flag {
+    dirty = ${initial};
+    /** @ensures this.dirty === false */
+    clear() { this.dirty = false; }
+  }`;
+  expect(await check(source)).toEqual({ verified: ['Flag.clear'], diagnostics: [] });
+  expect(await failure(source.replace('=== false', '=== true'))).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: expect.any(Object),
+  });
+  expect((await failure(source.replace('this.dirty = false', 'this.dirty = 1')))?.message).toContain(
+    'which is not a number',
+  );
+});

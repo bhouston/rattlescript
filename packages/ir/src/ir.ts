@@ -206,6 +206,8 @@ export interface Param {
   set?: true;
   /** The array can be a typed array, which can have more elements than an ordinary one. */
   typed?: true;
+  /** Runtime family of a required array parameter represented by a heap reference. */
+  arrayKind?: 'ordinary' | 'view';
   /** The class of an object, if the class has invariants. */
   class?: string;
   /** The null object stands for this value of a parameter of a method. */

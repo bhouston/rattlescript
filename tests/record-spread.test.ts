@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
+import { expectProofPair } from './proof-pair.js';
 import { verify } from '../packages/core/src/verify.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'float-ranges-'));
@@ -68,4 +69,29 @@ test('merges optional fields over defaults (#1946)', async () => {
   expect(
     await messages('true', 'const m = { a: 1, ...options }; return m.a;', 'options: Record<string, number>'),
   ).not.toBe('');
+});
+
+const readingProgram = `
+type Reading = { id: string; meta: { source: string; proof?: string } }
+/**
+ * @ensures result.id === id
+ * @ensures target: implies(proof === 'yes', result.meta.proof === 'yes')
+ * @ensures implies(proof === '', result.meta.proof === undefined)
+ */
+export function reading(id: string, proof: string | undefined): Reading {
+  return { id, meta: { source: 'cli', ...(proof ? { proof } : {}) } }
+}`;
+test('a nested conditional spread adds a field only on the selected branch', async () => {
+  await expectProofPair({
+    source: readingProgram,
+    name: 'reading',
+    property: "implies(proof === 'yes', result.meta.proof === 'yes')",
+    replacement: "implies(proof === 'yes', result.meta.proof === undefined)",
+    witness: { proof: '"yes"' },
+  });
+});
+
+test('a conditional spread cannot silently overwrite an existing field', async () => {
+  const result = await check(readingProgram.replace('...(', "proof: 'default', ...("));
+  expect(result.map((d) => d.message).join()).toMatch(/Spread, methods and computed names/);
 });
