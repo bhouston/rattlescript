@@ -22,6 +22,7 @@ import {
   convert,
   declaredFunction,
   generated,
+  isUndefined,
   marker,
   type Lowering,
   type Mode,
@@ -38,6 +39,8 @@ import {
   scalarSort,
   type Policy,
 } from './declared-sorts.js';
+import { unionMembers } from './field-types.js';
+import { checked } from './tagged-unions.js';
 import { iterate } from './lower-arrays.js';
 import { arrayChange, arrayFields, declareArray, moveElements, readArray, writeArray } from './object-array-writes.js';
 import { plainInstances } from './class-fields.js';
@@ -598,18 +601,29 @@ export class ObjectWrites {
         params.push({ name: id, sort: 'object' });
         continue;
       }
-      if (isObject(type, checker)) {
-        const annotation = param.type ?? commentType(param);
+      const declared = param.type ?? commentType(param);
+      const members =
+        type.isUnion() && type.types.some((t) => t.flags & ts.TypeFlags.Undefined) && declared
+          ? unionMembers(declared)
+          : [];
+      const present =
+        members.length === 2 && members.includes('undefined')
+          ? members.find((part) => typeof part !== 'string')
+          : undefined;
+      const record = present ? checker.getTypeFromTypeNode(present) : type;
+      if (isObject(record, checker)) {
+        const annotation = present ?? declared;
         if (schemaPart(annotation, checker, policy))
           fail(
             param,
             'A parameter with the type of a schema has rules that a write could break. Return the new value and validate it with the schema',
           );
-        const shape = this.shape(param, type, annotation, policy);
-        known.set(id, { shape, path: id } as Reference);
+        const shape = this.shape(param, record, annotation, policy);
+        const nil = present ? 'undefined' : undefined;
+        known.set(id, { shape, path: id, nil } as Reference);
         if (async) this.checkShared(param, shape);
         sharedArrays ||= hasArrays(shape);
-        params.push({ name: id, sort: 'object' });
+        params.push({ name: id, sort: 'object', nullable: nil });
         continue;
       }
       let sort: Param['sort'];
@@ -916,6 +930,26 @@ export class ObjectWrites {
         return refers(lowering, node.expression, scope);
       const entry = entryOf(node);
       return !!entry && refers(lowering, entry, scope);
+    };
+
+    // The null heap reference represents undefined only for these parameters. Require a
+    // presence proof on every other use, including arguments passed to a required parameter.
+    const optionalReference = (lowering: Lowering, node: ts.Expression, scope: Scope) => {
+      const id = unwrap(node);
+      if (!ts.isIdentifier(id)) return;
+      const name = lowering.irName(id);
+      const object = known.get(name);
+      if (scope.get(name) !== 'object' || object?.nil !== 'undefined') return;
+      const loc = location(node);
+      const value: Expr = { kind: 'var', name, loc };
+      const compare = (op: '===' | '!=='): Expr => ({
+        kind: 'binary',
+        op,
+        left: value,
+        right: { kind: 'null', loc },
+        loc,
+      });
+      return { value, compare, object, loc };
     };
 
     /** Whether an expression is an object that can change, and not a value that is read from one. */
@@ -1596,6 +1630,36 @@ export class ObjectWrites {
       nullable: true,
       refers,
       expression: (lowering, node, scope, mode) => {
+        if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
+          const found = optionalReference(lowering, node.operand, scope);
+          if (found) return { sort: 'boolean', expr: found.compare('===') };
+        }
+        if (ts.isBinaryExpression(node)) {
+          const op = node.operatorToken.getText();
+          if (op === '===' || op === '!==') {
+            const parameter = isUndefined(lowering, node.right, scope)
+              ? node.left
+              : isUndefined(lowering, node.left, scope)
+                ? node.right
+                : undefined;
+            const found = parameter && optionalReference(lowering, parameter, scope);
+            if (found) return { sort: 'boolean', expr: found.compare(op) };
+          }
+        }
+        if (ts.isIdentifier(node)) {
+          const found = optionalReference(lowering, node, scope);
+          if (found) {
+            const { value, compare, loc } = found;
+            const expr = checked(
+              lowering.freshCallbackBinding(),
+              value,
+              compare('!=='),
+              node.text + ' can be undefined',
+              loc,
+            );
+            return { sort: 'object', object: found.object, expr };
+          }
+        }
         const entry = entryOf(node);
         if (entry) {
           if (!mode.post) fail(node, 'old() is available only in @ensures');
