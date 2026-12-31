@@ -41,10 +41,28 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 11 functions. Last checked with VerifyScript 0.0.21.
+The check verifies 11 functions. The project uses VerifyScript 0.0.21. We last checked it with 0.0.24, with the same result.
 
-## Limits to further coverage
+## Why coverage stops here
 
-The fallback hash and schema validation remain outside these contracts. The Markdown helpers `code` and `fenced` spread the lengths of all backtick runs into `Math.max`. The contracts require at most eight UTF-16 code units, which bounds the arguments of [the spread](../supported/arrays.md#spread-into-mathmin-and-mathmax), and the verifier can prove that the delimiters surround the input. The helpers accept longer strings too. Their callers would need to establish a bound, or the helpers could compute the maximum in a loop. These conditional proofs are excluded from the count.
+Almost every function reads the OpenCLI document. The type of each part of it combines named fields with extension fields such as `x-owner`, written as an intersection (`&`), which VerifyScript does not accept in these places. Support for intersections alone would not finish the job: many of these functions also add to a list of errors while they read lists of objects, or read optional fields and unions.
+
+The table lists all 38 functions that are not verified. Some have more than one blocker, and the table counts them once. The total covers `packages/core/src` without the functions inside other functions.
+
+| Limitation                                                                                                  | Functions | Example                | Issue                                                                                                                                                                                       |
+| ----------------------------------------------------------------------------------------------------------- | --------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A part of the document whose type is an intersection, as a parameter, a list element, a default or a result | 24        | `renderUsage`          | [#2197](https://github.com/bhouston/verifyscript/issues/2197), [#2285](https://github.com/bhouston/verifyscript/issues/2285), [#2978](https://github.com/bhouston/verifyscript/issues/2978) |
+| No limitation: VerifyScript can check these functions, and they have no contract yet                        | 4         | `escapeCell`           | None                                                                                                                                                                                        |
+| Dictionaries and lists of unknown values                                                                    | 3         | `mergeObjects`         | [#2619](https://github.com/bhouston/verifyscript/issues/2619), [#2620](https://github.com/bhouston/verifyscript/issues/2620), [#2756](https://github.com/bhouston/verifyscript/issues/2756) |
+| The validator that the package `ajv` builds, which has no contract                                          | 2         | `validate`             | [By design](../contracts.md#contracts-of-packages)                                                                                                                                          |
+| `createHash` of `node:crypto`, which needs a function with `@trusted`                                       | 1         | `commandRoute`         | [By design](../contracts.md#trust-a-function-of-your-own)                                                                                                                                   |
+| A symbol as a result, beside a text                                                                         | 1         | `parseOutArg`          | [#2979](https://github.com/bhouston/verifyscript/issues/2979)                                                                                                                               |
+| A function as a parameter of an async function                                                              | 1         | `handleOpenCliRequest` | [#2598](https://github.com/bhouston/verifyscript/issues/2598)                                                                                                                               |
+| A list of lists of unknown values as a parameter                                                            | 1         | `table`                | [#2980](https://github.com/bhouston/verifyscript/issues/2980)                                                                                                                               |
+| `some` on a list that is written in place                                                                   | 1         | `commandInvocation`    | [#2784](https://github.com/bhouston/verifyscript/issues/2784)                                                                                                                               |
+
+## Scope
+
+The fallback hash of a route and the validation against the schema are outside the contracts.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that all 11 contracts allow more than one result for some input.
