@@ -654,6 +654,17 @@ function inspectProgram(
   const fields = new Set(walked?.early.values());
   // An augmentation changes the types of other files, so every proof may depend on it. A field without a value does not
   // make a type wrong: it only matters where a name leads to its class.
+  // A named module can add a property whose users lead to the augmented interface.
+  const addedProperties = (type: ts.Node) =>
+    ts.isInterfaceDeclaration(type) &&
+    !type.heritageClauses &&
+    !type.typeParameters &&
+    type.members.every(
+      (member) =>
+        ts.isPropertySignature(member) &&
+        ts.isIdentifier(member.name) &&
+        program.getTypeChecker().getSymbolAtLocation(member.name)?.declarations?.length === 1,
+    );
   const stops: ts.Node[] = [];
   for (const [node, distrust] of untrusted)
     if (
@@ -661,7 +672,13 @@ function inspectProgram(
       (ts.isStringLiteral(node.name) || node.flags & ts.NodeFlags.GlobalAugmentation) &&
       !node.getSourceFile().isDeclarationFile &&
       // Code that needs a variable or an alias names it. Only an interface can change a type without a name.
-      (!distrust.last || innerTypes(node).some((type) => ts.isInterfaceDeclaration(type) && untrusted.has(type)))
+      (!distrust.last ||
+        innerTypes(node).some(
+          (type) =>
+            ts.isInterfaceDeclaration(type) &&
+            untrusted.has(type) &&
+            !(ts.isStringLiteral(node.name) && addedProperties(type)),
+        ))
     ) {
       const problem = distrust(node.name.getText(), node);
       if (fields.has(problem)) continue;
