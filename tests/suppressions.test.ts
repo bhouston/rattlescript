@@ -1397,3 +1397,23 @@ export function make(b: Of): Of { ${body} }`;
   );
   expect(result.verified, result.problems.join()).toEqual(holds ? ['L.bad'] : []);
 });
+
+test.each(['fresh', 'return', 'external', 'export'])('private dictionary builder %s', async (kind) => {
+  const source = `interface Options { filename?: string }
+  type Table<T = number> = Record<string, [T]>;
+  ${kind === 'export' ? 'export' : ''} const fill = <T>(table: Table<T>, key: string) => {
+    table[key] = [0] as unknown as [T];
+    if (!key) fill(table, 'filename');
+  };
+  export function build(input: Table) {
+    const t: Table = Object.create(null);
+    fill(${kind === 'external' ? 'input' : 't'}, 'filename');
+    for (const key of Object.keys(t)) { const [item] = t[key]; }
+    ${kind === 'return' ? 'return t;' : ''}
+  }
+  /** @ensures result >= 0 */
+  export function lengthOf(o: Options) { return o.filename ? o.filename.length : 0; }`;
+  const { verified, problems } = await check({ 'a.ts': source });
+  expect(verified, JSON.stringify(problems)).toEqual(kind === 'fresh' ? ['lengthOf'] : []);
+  if (kind !== 'fresh') expect(problems.join()).toContain('Field filename');
+});
