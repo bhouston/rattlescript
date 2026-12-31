@@ -3873,6 +3873,13 @@ class Execution {
     if (--this.remaining < 0) throw new Unsupported(loc, 'Inlining budget exceeded');
     const evaluate = (x: Expr, guard = path) => this.expr(x, env, guard);
     switch (e.kind) {
+      case 'symbol':
+        return {
+          sort: 'unknown',
+          tag: this.ctx.Int.val(tags.indexOf('symbol')),
+          views: {},
+          identity: this.ctx.Int.const('#symbol:' + e.id),
+        };
       case 'literal':
         if (e.value === null || e.value === undefined)
           return {

@@ -898,6 +898,20 @@ export function* declarations(file: ts.SourceFile) {
   }
 }
 
+export function symbolConstant(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
+  const call = d.initializer;
+  return (
+    ts.isIdentifier(d.name) &&
+    call &&
+    ts.isCallExpression(call) &&
+    ts.isIdentifier(call.expression) &&
+    call.expression.text === 'Symbol' &&
+    globalObject(call.expression, checker) &&
+    call.arguments.every(ts.isStringLiteral) &&
+    !!(checker.getTypeAtLocation(d).flags & ts.TypeFlags.UniqueESSymbol)
+  );
+}
+
 /** Add the constants of a statement whose value is known, and give `unknown` the other declarations. */
 export function constant(
   node: ts.VariableStatement,
@@ -935,6 +949,7 @@ export function constant(
       unknown(d, 'Only top-level const declarations are supported');
     else if (!kind && varProblem(d, checker)) unknown(d, varProblem(d, checker)!);
     else if (lost) unknown(d, lost);
+    else if (kind === ts.NodeFlags.Const && !type && symbolConstant(d, checker)) constants.add(d);
     else if (regex) {
       const problem = regexProblem(d, regex, checker, running, closedImports);
       if (problem) unknown(d, problem);

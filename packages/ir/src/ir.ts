@@ -265,6 +265,7 @@ export interface ExternalCall {
  */
 export type Guard = string[];
 export type Expr = { loc: Location } & (
+  | { kind: 'symbol'; id: string; binding: string }
   | ExternalCall
   | {
       kind: 'literal';
@@ -433,6 +434,7 @@ export type Expr = { loc: Location } & (
  */
 export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
   switch (e.kind) {
+    case 'symbol':
     case 'literal':
     case 'var':
     case 'length':

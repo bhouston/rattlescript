@@ -287,6 +287,7 @@ import {
   loadsNothing,
   moduleValue,
   namedConstant,
+  symbolConstant,
   mathBinding,
   resolveSymbol,
   typeImport,
@@ -802,6 +803,18 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   const named = namedConstant(node, checker, constants);
   if (named) {
+    if (symbolConstant(named, checker)) {
+      if (named.getSourceFile() !== node.getSourceFile()) fail(node, 'Use a symbol constant in its own module');
+      return {
+        sort: 'unknown',
+        expr: {
+          kind: 'symbol',
+          binding: named.name.getText(),
+          id: named.getSourceFile().fileName + ':' + named.pos,
+          loc,
+        },
+      };
+    }
     wholeTable(lowering, node);
     return lowering.expression(named.initializer!, new Map(), mode);
   }
@@ -2339,6 +2352,12 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
             !fn.arrayResult &&
             !fn.recordResult &&
             !(signature.stringOrArray && scalarUnion(resultType, undefined, false, true) === 'string|Array') &&
+            !(
+              fn.sort === 'unknown' &&
+              resultType === returnType(lowering.declaration, checker) &&
+              resultType.isUnion() &&
+              resultType.types.some((t) => t.flags & ts.TypeFlags.UniqueESSymbol)
+            ) &&
             !(resultType.flags & ts.TypeFlags.Unknown)
           ) {
             const [given, own] = [
@@ -3531,7 +3550,14 @@ export function lower(
         const unionResult =
           plain && !external && !givesPromise(node) ? arrayUnion(written, result, checker, numericPolicy) : undefined;
         const stringOrArray = unionResult?.kinds === 'string|Array' ? unionResult.sort : undefined;
-        const whole = identityResult || !!stringOrArray || !!scalarUnion(result, undefined, true);
+        const sentinel =
+          plain &&
+          result.isUnion() &&
+          result.types.some((t) => t.flags & ts.TypeFlags.UniqueESSymbol) &&
+          result.types.every(
+            (t) => t.flags & (ts.TypeFlags.UniqueESSymbol | ts.TypeFlags.String | ts.TypeFlags.Undefined),
+          );
+        const whole = sentinel || identityResult || !!stringOrArray || !!scalarUnion(result, undefined, true);
         const object = plain && !whole ? objectResult(node, checker, numericPolicy) : undefined;
         // With 'results', a claim about the array changes the mode.
         const refused = float64 && !numericPolicy.mixed && !uncallable && !trusted;
@@ -3675,7 +3701,7 @@ export function lower(
               ? 'number'
               : returnsVoid || fields
                 ? (object?.nil ?? 'boolean')
-                : stringOrArray
+                : sentinel || stringOrArray
                   ? 'unknown'
                   : scalarSort(result, node, written, checker, numericPolicy, !external && !proofOnly(node));
         const fresh = !external && freshTag(node);
@@ -4172,6 +4198,14 @@ export function lower(
       if (text && !isModule(declaration.getSourceFile(), checker))
         fail(declaration, `${declaredName(fn.name)} ${mayReplace(text)}`);
       const parts = readParts(declaration);
+      if (unknown || replaced.has('Symbol')) {
+        const check = (node: ts.Node): void => {
+          const d = ts.isIdentifier(node) && namedConstant(node, checker, constants);
+          if (d && symbolConstant(d, checker)) fail(node, 'Other code may replace Symbol');
+          ts.forEachChild(node, check);
+        };
+        parts.forEach(check);
+      }
       const find = (names?: ReadonlySet<string>) => {
         for (const part of parts) {
           const found = builtinUse(part, checker, constants, names, isKept);
