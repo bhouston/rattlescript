@@ -37,6 +37,7 @@ import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { frozenValue } from './constant-tables.js';
 import { namedConstant, resolveSymbol, valueSymbol } from './module-scope.js';
+import { constantTexts } from './lower-tables.js';
 import {
   convert,
   nothing,
@@ -926,11 +927,16 @@ export function count(lowering: Lowering, node: ts.Expression, scope: Scope, mod
   return { sort: 'number', expr: { kind: 'count', array, loc: location(node) } };
 }
 
+const isList = (checker: ts.TypeChecker, node: ts.Expression) => {
+  const type = checker.getTypeAtLocation(node);
+  return checker.isArrayType(type) || checker.isTupleType(type);
+};
+
 /** `xs.join(separator)` for an array of strings. */
 export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
   const { expression: object, name } = node.expression;
-  if (name.text !== 'join' || !lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(object))) return;
+  if (name.text !== 'join' || !isList(lowering.checker, object)) return;
   const [separator, extra] = node.arguments;
   if (ts.isOptionalChain(node) || node.typeArguments || extra || (separator && ts.isSpreadElement(separator)))
     fail(node, 'Expected join(separator) with at most one argument');
@@ -946,7 +952,7 @@ export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode
 
 /** The text of an array of numbers, strings, booleans or bigints in a template or `String(x)`: its elements with commas between them. */
 export function listText(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Expr | undefined {
-  if (!lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(node))) return;
+  if (!isList(lowering.checker, node)) return;
   const array = joinable(lowering, node, node, scope, mode, listForm);
   if (!array) return;
   if (!['number', 'float64', 'string', 'boolean', 'bigint'].includes(elementSort(array.sort) as string))
@@ -977,6 +983,8 @@ function joinable(
   mode: Mode,
   message: string,
 ) {
+  const texts = constantTexts(lowering, node, mode);
+  if (texts) return { sort: 'string[]' as const, expr: texts };
   const source = receiver(lowering, node, scope, mode);
   const own = source && scope.get(source.name);
   if (source && !source.records && isArray(own))

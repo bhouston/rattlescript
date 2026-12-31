@@ -262,12 +262,12 @@ export function escapeChar(char: string): string {
 }
 ```
 
-| Table                             | Reads                                                 |
-| --------------------------------- | ----------------------------------------------------- |
-| `new Set([10, 13])`               | `T.has(x)`                                            |
-| `new Map([['a', 1], ['b', 2]])`   | `T.has(k)` and `T.get(k)`                             |
-| `{ small: 1, large: 2 }`          | `T.small`, `T[k]`, `k in T` and `Object.hasOwn(T, k)` |
-| `[2, 3, 5]`, also with `as const` | `T.includes(x)`, `T[i]` and `T.length`                |
+| Table                             | Reads                                                             |
+| --------------------------------- | ----------------------------------------------------------------- |
+| `new Set([10, 13])`               | `T.has(x)`                                                        |
+| `new Map([['a', 1], ['b', 2]])`   | `T.has(k)` and `T.get(k)`                                         |
+| `{ small: 1, large: 2 }`          | `T.small`, `T[k]`, `k in T` and `Object.hasOwn(T, k)`             |
+| `[2, 3, 5]`, also with `as const` | `T.includes(x)`, `T[i]`, `T.length` and, for strings, `T.join(s)` |
 
 - TypeScript says that `SIZES[name]` is a `number`, but it is `undefined` for a missing key. Compare it, write `SIZES[k] ?? 0`, or prove that the key is there.
 - A parameter `k: 'small' | 'large'` or `k: keyof typeof T` [has one of the listed values](values.md#literal-types), so the key is there. For a parameter of type `string`, write `@requires Object.hasOwn(SIZES, k)`.
