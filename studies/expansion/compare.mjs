@@ -23,6 +23,8 @@ function run(command, params, from = cwd) {
 }
 
 if (manager === 'npm') run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']);
+else if (manager?.startsWith('bun@'))
+  run('npx', ['--yes', manager, 'install', '--frozen-lockfile', '--ignore-scripts']);
 else if (manager?.startsWith('yarn@1.'))
   run('npx', ['--yes', manager, 'install', '--frozen-lockfile', '--ignore-scripts']);
 else if (manager?.startsWith('yarn@'))
