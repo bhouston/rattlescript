@@ -158,6 +158,7 @@ export const r = isSize(a) ? claim(a) : true;`,
   {
     issue: 2220,
     reader: 'wide',
+    existingReason: /Field width is given a value of another type/,
     source: `export class L { width: number = 1; }
 /** @ensures result === true */
 export function wide(l: L): boolean { return typeof l.width !== 'string'; }
