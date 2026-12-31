@@ -274,12 +274,15 @@ test.each([
   ['a+?', 'a lazy quantifier'],
   ['[ab]+c?$', 'a match at the end that can start in several places'],
   ['a{21}', 'a match of more than 20 characters'],
-  ['a\\b', 'word boundaries'],
+  ['a\\b', 'backreferences, lookahead, lookbehind, word boundaries and anchors inside the pattern'],
+  ['(?<=a)b', 'backreferences, lookahead, lookbehind, word boundaries and anchors inside the pattern'],
 ])('rejects /%s/', (pattern, message) => {
   expect(() => parseMatch(`/${pattern}/`)).toThrow(message);
 });
 test('rejects flags that change where a match can be', () => {
-  for (const flag of ['m', 'g', 'y', 'u', 'v']) expect(() => parseMatch(`/^a/${flag}`)).toThrow(`the ${flag} flag`);
+  for (const flag of ['m', 'g', 'y', 'v']) expect(() => parseMatch(`/^a/${flag}`)).toThrow(`the ${flag} flag`);
+  expect(parseMatch('/^a/u').runs).toHaveLength(1);
+  expect(() => parseMatch('/^[^a]/u')).toThrow('a set such as . or [^a] with the u flag');
 });
 
 const root = mkdtempSync(join(tmpdir(), 'verifyscript-regex-'));

@@ -68,6 +68,10 @@ const yes = [
   ['/-[a-z]/.test(s) || result === s', "return s.replace(/-(?=[a-z])/g, '');"],
   ['result.length <= s.length', "return s.replace(/-(?=[a-z])/g, '');"],
   [`/^["']/.test(s) || result === s`, String.raw`return s.replace(/^(["'])(.+)\1$/, '$2');`],
+  ["s.includes('foo') || result === s", String.raw`return s.replace(/\bfoo\b/g, 'bar');`],
+  [`s.includes('"') || result === s`, String.raw`return s.replace(/(?<!\\)"/g, '\\"');`],
+  ['/^[a-z]*$/.test(s) ? result === s : true', String.raw`return s.replace(/[^\p{ASCII}]+/gu, '-');`],
+  ["!result.includes('a')", "return s.replace(/a+/gu, '');"],
   // The same call gives the same text.
   ['result === s.replaceAll(t, v)', 'return s.replaceAll(t, v);'],
   ['result === s.replaceAll(/a/g, (x) => t + x + v)', 'return s.replaceAll(/a/g, (m) => t + (m + v));'],
@@ -114,6 +118,9 @@ const wrong = [
   ['result === s', "return s.replace(/(^|&)[^&]+/g, '$1x');"],
   ['result === s', String.raw`return s.replace(/^(["'])(.+)\1$/, '$2');`],
   ["!result.includes('a')", "return s.replace(/b*?|a/g, '');"],
+  ["!result.includes('foo')", String.raw`return s.replace(/\bfoo\b/g, '');`],
+  [`!result.includes('"')`, String.raw`return s.replace(/(?<!\\)"/g, '');`],
+  ['result === s', "return s.replace(/[^a]/gu, '-');"],
 ] as const;
 test('rejects contracts that some replacement breaks, and marks the counterexample', async () => {
   const report = await check(wrong.map(print).join(''));
@@ -135,7 +142,7 @@ test.each([
   ["return s.replaceAll('a', (m = v) => v + m);", form],
   ["const n = s.length; return s.replaceAll('a', (m) => m + n);", 'Expected string, got'],
   ["const r = s.replaceAll('a', (m) => m + later); const later = ''; return r;", "unsupported variable 'later'"],
-  ['return s.replaceAll(/a|b\\b/g, v);', 'word boundaries'],
+  ['return s.replaceAll(/a|(?:b\\b)*/g, v);', 'an assertion in a repeated group'],
   ['return s.replaceAll(/a+/, v);', 'replaceAll throws a TypeError without the g flag'],
 ])('rejects %s', async (body, message) => {
   const report = await check(print(['true', body]));

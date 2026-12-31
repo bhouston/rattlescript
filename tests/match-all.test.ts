@@ -135,7 +135,10 @@ test.each([
   ['const it = value.matchAll(/a+?/g);' + done, 'a lazy quantifier'],
   ['const it = value.matchAll(/a|b/g);' + done, 'alternatives'],
   ['const it = value.matchAll(/(a)/g);' + done, 'a group'],
-  ['const it = value.matchAll(/\\ba/g);' + done, 'word boundaries'],
+  [
+    'const it = value.matchAll(/\\ba/g);' + done,
+    'backreferences, lookahead, lookbehind, word boundaries and anchors inside the pattern',
+  ],
   ["const it = value.matchAll(new RegExp('a', 'g'));" + done, 'needs a regular expression literal in the call'],
   [
     'const re = /a/g; re.lastIndex = 1; const it = value.matchAll(re);' + done,
