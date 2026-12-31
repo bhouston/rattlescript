@@ -3464,7 +3464,14 @@ export function lower(
           const dated = hasDate(given);
           if (dated && external)
             fail(param, 'it takes a Date, and its declaration does not show that it leaves the Date unchanged');
-          if (!external && !trusted && !isAsync(node) && numericPolicy.mixed && lengthInput(param, checker)) {
+          const length = !external && !trusted && !isAsync(node) && numericPolicy.mixed && lengthInput(param, checker);
+          if (length) {
+            if (length === 'string|Array') {
+              firstOrder(param, 'Parameters that can be a string or an array');
+              fixed(param, 'A parameter that can be a string or an array');
+              params.push({ name: id, sort: 'unknown', refinement: length });
+              continue;
+            }
             const sort: Shape = [];
             records.push({ name: id, sort, array: true });
             params.push(...arrayInputs(id, { sort }));

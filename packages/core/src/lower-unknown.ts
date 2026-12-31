@@ -332,7 +332,11 @@ export function unknownRead(lowering: Lowering, node: ts.Expression, scope: Scop
   if (lowering.unionArray(object)) return;
   const { expr: operand, sort } = lowering.expression(node.expression, scope, mode);
   if (sort !== 'unknown') return;
-  const array = lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(node.expression));
+  const type = lowering.checker.getTypeAtLocation(node.expression);
+  // The engine bounds the length only under the runtime array tag. A string keeps its UTF-16 length.
+  const array =
+    lowering.checker.isArrayType(type) ||
+    (length && type.isUnion() && type.types.some((t) => lowering.checker.isArrayType(t)));
   if (element) {
     if (!array) return;
     // A method can change an array that another value holds too.
