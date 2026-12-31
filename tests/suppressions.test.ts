@@ -971,3 +971,343 @@ test.each([
         .verified,
     ).toEqual([]);
 });
+
+// Code outside the project calls the exported functions, so no name connects them with the class.
+const hiddenNumber = 'export ' + wrong;
+const boxes = 'export interface Box { x: number }\nexport interface Pair<T> { x: T }\n';
+const other = 'export class Other { n: number = 0; }\n';
+const isOther = 'function is(u: unknown): u is Other { return true; }\n';
+const pick = 'function pick<T, K extends keyof T>(o: T, k: K): T[K] { return o[k]; }\n';
+const give = 'function give(o: Other, x: number): void { o.n = x; }\n';
+const put = (params: string, code: string, before = '') =>
+  `${before}export function put(${params}): void { ${code} }\n`;
+const use = (params: string, code: string) => `export function use(l: L, ${params}): void { ${code} }\n`;
+test.each<[string, string, string]>([
+  [
+    'an array cast to a list of records',
+    counted,
+    put('l: L, k: string', '([l] as unknown as Record<string, number>[])[0]![k] = build();'),
+  ],
+  [
+    'a parameter cast to a record',
+    counted,
+    put('o: unknown, k: string', '(o as Record<string, number>)[k] = build();'),
+  ],
+  [
+    'a record that another function gets from a cast',
+    counted,
+    put(
+      'o: object, k: string',
+      'fill(o as Record<string, number>, k, build());',
+      'function fill(r: Record<string, number>, k: string, x: number): void { r[k] = x; }\n',
+    ),
+  ],
+  ['a calculated name in an object of the type any', open, put('o: any, k: string', 'o[k] = build();')],
+  ['a type with the same field', open, put('o: { n: number }', 'o.n = build();')],
+  ['a class with the same field', open, other + put('o: Other', 'o.n = build();')],
+  ['Object.assign', open, put('o: object', 'const p = { n: build() }; Object.assign(o, p);')],
+  ['Reflect.set', open, put('o: object, k: string', 'Reflect.set(o, k, build());')],
+  ['a cast to another class', counted, other + put('u: unknown', '(u as Other).n = build();')],
+  ['a type guard', counted, other + isOther + put('u: unknown', 'if (is(u)) u.n = build();')],
+  [
+    'a function that gets the object from a cast',
+    counted,
+    other + give + put('u: unknown', 'give(u as Other, build());'),
+  ],
+  [
+    'a list cast to a list of another class',
+    counted,
+    other + put('l: L', '([l] as unknown as Other[])[0]!.n = build();'),
+  ],
+  [
+    'an object cast to one with another class',
+    counted,
+    other + put('l: L', '({ l } as unknown as { l: Other }).l.n = build();'),
+  ],
+  [
+    'JSON.parse with a function',
+    counted,
+    other + put('l: L', "const o: Other = JSON.parse('1', () => l); o.n = build();"),
+  ],
+  ['a cast to never', counted, other + give + put('l: L', 'give(l as never, build());')],
+  [
+    'a method from a generic function',
+    counted,
+    pick + put('l: L', "const o = { n: build(), bad: pick(l, 'bad') }; o.bad();"),
+  ],
+  ['Reflect.get', counted, put('l: L', "const o = { n: build(), bad: Reflect.get(l, 'bad') }; o.bad();")],
+  [
+    'Reflect.construct',
+    counted,
+    put('l: L', '(Reflect.construct(K, [], L) as L).bad();', 'class K { n: number = build(); }\n'),
+  ],
+  ['a prototype in a literal', open, put('l: L', '({ __proto__: l, n: build() } as unknown as L).bad();')],
+  ['__proto__', counted, put('l: L', 'const o: any = { n: build() }; o.__proto__ = l; o.bad();')],
+  ['a method in a returned object', open, 'export function make(l: L) { return { n: build(), bad: l.bad }; }\n'],
+  ['a field of an interface', open, boxes + put('b: Box', 'b.x = build();') + use('b: Box', 'l.n = b.x;')],
+  [
+    'a field of a generic interface',
+    open,
+    boxes + put('b: Pair<number>', 'b.x = build();') + use('b: Pair<number>', 'l.n = b.x;'),
+  ],
+  ['a pattern', open, boxes + put('b: Box', 'b.x = build();') + use('{ x }: Box', 'l.n = x;')],
+  [
+    'fields of two interfaces',
+    open,
+    boxes +
+      'export interface Next { y: number }\nexport function mid(b: Box, c: Next): void { c.y = b.x; }\n' +
+      put('b: Box', 'b.x = build();') +
+      use('c: Next', 'l.n = c.y;'),
+  ],
+  ['an element of an array', open, put('b: number[]', 'b.push(build());') + use('b: number[]', 'l.n = b[0]!;')],
+  [
+    'a Map',
+    open,
+    put('b: Map<string, number>', "b.set('a', build());") + use('b: Map<string, number>', "l.n = b.get('a')!;"),
+  ],
+  [
+    'a record',
+    open,
+    put('b: Record<string, number>, k: string', 'b[k] = build();') + use('b: Record<string, number>', "l.n = b['a']!;"),
+  ],
+])('a hidden error reaches an object that only outside code connects with a class: %s', async (_, cls, code) => {
+  const files = { 'a.ts': cls, 'b.ts': im + hiddenNumber + code };
+  for (const contractsOnly of [false, true])
+    expect((await check(files, { contractsOnly })).verified).not.toContain('L.bad');
+});
+
+test.each<[string, string, string]>([
+  ['a field that no class has', counted, boxes + put('b: Box', 'b.x = build();')],
+  [
+    'a field that code only prints',
+    open,
+    boxes + put('b: Box', 'b.x = build();') + 'export const show = (b: Box): string => `${b.x}`;\n',
+  ],
+  ['a new dictionary', counted, 'const all: Record<string, number> = {};\n' + put('k: string', 'all[k] = build();')],
+  [
+    'a parsed dictionary',
+    counted,
+    "const all = JSON.parse('{}') as Record<string, number>;\n" + put('k: string', 'all[k] = build();'),
+  ],
+  [
+    'a dictionary beside a cast to one with other values',
+    counted,
+    'export const texts = (u: unknown): Record<string, string> => u as Record<string, string>;\n' +
+      'const all: Record<string, number> = {};\n' +
+      put('k: string', 'all[k] = build();'),
+  ],
+  ['a field of another class', counted, 'export class M { x: number = 0; load(): void { this.x = build(); } }\n'],
+  [
+    'elements of another type',
+    open,
+    put('b: string[]', 'const own: number[] = []; own.push(build());') + use('b: number[]', 'l.n = b[0]!;'),
+  ],
+  [
+    'a value of its own',
+    open,
+    'export const start = { n: 0 };\n' + put('b: { n: number }', 'if (build() > 0) b.n = 1;'),
+  ],
+])('a hidden error does not reach a class through %s', async (_, cls, code) => {
+  expect((await check({ 'a.ts': cls, 'b.ts': im + hiddenNumber + code }, { contractsOnly: true })).verified).toEqual([
+    'L.bad',
+  ]);
+});
+
+// The class has a field of the same name, but of another type, or the code makes an object that is none of the class.
+test.each([
+  ['a text in an object', 'export function info(): { value: string } { return { value: label() }; }'],
+  [
+    'a text under a calculated key',
+    'export function info(k: string): Record<string, string> { return { [k]: label() }; }',
+  ],
+  [
+    'a number beside a text',
+    'export function info(o: { value: number }): { name: string; value: number } {\n  return { name: label(), value: o.value };\n}',
+  ],
+  ['a text in a field of an interface', 'export function info(o: { value: string }): void { o.value = label(); }'],
+  ['a text in a list', 'export function info(b: string[]): void { b.push(label()); }'],
+])('a hidden error leaves a class with a number of the same name: %s', async (_, code) => {
+  const files = {
+    'a.ts': `export class L {
+  value: number = 0;
+  set(v: number): void { this.value = v; }
+  /** @ensures result === true */
+  bad(): boolean { return typeof this.value === 'number'; }
+}
+`,
+    'b.ts': `function label(): string {\n  // @ts-ignore\n  return window.appName;\n}\n${code}\n`,
+  };
+  expect((await check(files, { contractsOnly: true })).verified).toEqual(['L.bad']);
+});
+
+test.each([
+  ['a cast to the class', 'export const info = (l: L): boolean => ({ n: label(), bad: l.bad } as unknown as L).bad();'],
+  [
+    'a spread',
+    'export const info = (l: L): boolean => {\n  const p = { n: label() };\n  return { ...p, bad: l.bad }.bad();\n};',
+  ],
+])('a text reaches a class through an object with its method: %s', async (_, code) => {
+  const text = 'function label(): number {\n  // @ts-ignore\n  return window.appName;\n}\n';
+  expect((await check({ 'a.ts': open, 'b.ts': im + text + code }, { contractsOnly: true })).verified).toEqual([]);
+});
+
+test.each<[string, string, string, boolean]>([
+  ['an interface', 'export interface Box { x: number }', "(b as any).x = 'a';", false],
+  ['a type', 'export type Box = { x: number };', "(b as any).x = 'a';", false],
+  ['a generic interface', 'interface Of<T> { x: T }\nexport type Box = Of<number>;', "(b as any).x = 'a';", false],
+  ['a cast value', 'export interface Box { x: number }', "b.x = 'a' as unknown as number;", false],
+  ['a number', 'export interface Box { x: number }', '(b as any).x = 2;', true],
+  [
+    'a number in a generic interface',
+    'interface Of<T> { x: T }\nexport type Box = Of<number>;',
+    '(b as any).x = 2;',
+    true,
+  ],
+])('a cast hides a wrong value in a field of %s that a class copies', async (_, type, store, holds) => {
+  const cls = `import type { Box } from './b.js';\n${closed('n: number = 0;', 'copy(b: Box): void { this.n = b.x; }')}`;
+  const { verified } = await check(
+    { 'a.ts': cls, 'b.ts': `${type}\nexport function put(b: Box): void { ${store} }\n` },
+    { contractsOnly: true },
+  );
+  expect(verified).toEqual(holds ? ['L.bad'] : []);
+});
+
+test.each<[string, string, boolean]>([
+  ['a call', 'l.set(build());', false],
+  ['a variable', 'const v = build(); l.set(v);', false],
+  ['a name in a string', "l['set'](build());", false],
+  ['a setter', 'l.to = build();', false],
+  ['another function', 'via(l, build());', false],
+  ['a hidden error in the call', "// @ts-ignore\n l.set('x');", false],
+  ['a hidden call without the argument', '// @ts-ignore\n l.set();', false],
+  ['a spread', 'l.set(...[build()]);', false],
+  ['a callback', '[build()].forEach((v) => l.set(v));', false],
+  ['a callback of a variable', 'const all = [1, build()]; all.forEach((v) => l.set(v));', false],
+  ['a callback with numbers', '[1, 2].forEach((v) => l.set(v)); if (build() > 0) l.set(2);', true],
+  ['a number', 'l.set(1); if (build() > 0) l.set(2);', true],
+])('an isolated check finds what a method stores: %s', async (_, code, holds) => {
+  const number = '/** @param {number} x\n * @returns {void} */\n';
+  const source = `/** @returns {number} */
+function build() {
+  // @ts-ignore
+  return 'x';
+}
+export class L {
+  /** @type {number} */ n = 0;
+${number}set(x) { this.n = x; }
+/** @param {number} x */
+set to(x) { this.n = x; }
+/** @returns {boolean}
+ * @ensures result === true */
+bad() { return typeof this.n === 'number'; }
+}
+/** @param {L} l
+ * @param {number} x
+ * @returns {void} */
+function via(l, x) { l.set(x); }
+/** @param {L} l
+ * @returns {void} */
+export function go(l) { ${code} }
+`;
+  expect((await check({ 'a.js': source }, { isolated: true })).verified).toEqual(holds ? ['L.bad'] : []);
+});
+
+// The code throws if it reads a member of a missing object, so the field gets no wrong value.
+test.each([
+  ['o.size', true],
+  ['o?.size', false],
+  ['o && o.size', false],
+])('an isolated check of a value from an object that can be missing: %s', async (value, holds) => {
+  const source = `/** @type {Map<string, { size: number }>} */
+const all = new Map();
+/** @returns {{ size: number }} */
+function find() {
+  // @ts-ignore
+  return all.get('a');
+}
+export class L {
+  /** @type {number} */ n = 0;
+  /** @param {number} x
+   * @returns {void} */
+  set(x) { this.n = x; }
+  /** @returns {boolean}
+   * @ensures result === true */
+  bad() { return typeof this.n === 'number'; }
+}
+/** @param {L} l
+ * @param {{ size: number }} o
+ * @returns {void} */
+function use(l, o) { l.set(${value}); }
+/** @param {L} l
+ * @returns {void} */
+export function go(l) { use(l, find()); }
+`;
+  expect((await check({ 'a.js': source }, { isolated: true })).verified).toEqual(holds ? ['L.bad'] : []);
+});
+
+test('a checked method that gives a setter a text reports the call, and stops the other readers of the field', async () => {
+  const source = `export class A {
+  /** @type {number} */ x = 0;
+  /** @param {number} x */
+  set(x) { this.x = x; }
+  /** @ensures true */
+  load() { this.set('a'); return this.x; }
+  /** @returns {boolean}
+   * @ensures result === true */
+  bad() { return typeof this.x === 'number'; }
+}
+`;
+  const { verified, problems } = await check({ 'a.js': source }, { isolated: true });
+  expect(verified).toEqual([]);
+  expect(problems[0]).toMatch(/^a\.js:6 (?!Field x)/);
+  expect(problems[1]).toMatch(
+    /^a\.js:9 Field x is given a value of another type in line 4 from a call in line 6: Argument /,
+  );
+  expect((await check({ 'a.js': source })).verified).toEqual([]);
+  const other =
+    "import { A } from './a.js';\n/** @param {A} a\n * @returns {number}\n * @ensures typeof result === 'number' */\nexport function read(a) { return a.x; }\n";
+  expect((await check({ 'a.js': source, 'b.js': other })).verified).toEqual([]);
+  expect((await check({ 'a.js': source, 'b.js': other }, { isolated: true })).verified).toEqual([]);
+});
+
+// Two exported functions can share a value even when their names never occur together in the project.
+const outsideCalls: [string, string, string][] = [
+  ["A getter in a literal", "export function make(): Box { return { get x() { return build(); } }; }\nexport function use(l: L, b: Box): void { l.n = b.x; }", "const l = new L(); use(l, make()); l.bad()"],
+  ["A method in a literal", "export function make(): F { return { f() { return build(); } }; }\nexport function use(l: L, b: F): void { l.n = b.f(); }", "const l = new L(); use(l, make()); l.bad()"],
+  ["A function that is stored", "export function put(b: F): void { b.f = () => build(); }\nexport function use(l: L, b: F): void { l.n = b.f(); }", "const l = new L(); const b = { f: () => 1 }; put(b); use(l, b); l.bad()"],
+  ["A variable that two closures share", "export function make(): F & { set(): void } { let v = 0; return { set: () => { v = build(); }, f: () => v }; }\nexport function use(l: L, b: F): void { l.n = b.f(); }", "const l = new L(); const b = make(); b.set(); use(l, b); l.bad()"],
+  ["A getter of a class", "class G implements Box { get x(): number { return build(); } }\nexport function make(): Box { return new G(); }\nexport function use(l: L, b: Box): void { l.n = b.x; }", "const l = new L(); use(l, make()); l.bad()"],
+  ["An argument of a constructor", "class G implements Box { x: number; constructor(x: number) { this.x = x; } }\nexport function make(): Box { return new G(build()); }\nexport function use(l: L, b: Box): void { l.n = b.x; }", "const l = new L(); use(l, make()); l.bad()"],
+  ["A new array", "export function make(): number[] { return [build()]; }\nexport function use(l: L, b: number[]): void { l.n = b[0]!; }", "const l = new L(); use(l, make()); l.bad()"],
+  ["The result of map", "export function make(): number[] { return [1].map(() => build()); }\nexport function use(l: L, b: number[]): void { l.n = b[0]!; }", "const l = new L(); use(l, make()); l.bad()"],
+  ["A new Map", "export function make(): Map<string, number> { return new Map([['a', build()]]); }\nexport function use(l: L, b: Map<string, number>): void { l.n = b.get('a')!; }", "const l = new L(); use(l, make()); l.bad()"],
+  ["A generator", "export function* make(): Generator<number> { yield build(); }\nexport function use(l: L, b: Iterable<number>): void { for (const v of b) l.n = v; }", "const l = new L(); use(l, make()); l.bad()"],
+  ["An argument of a callback", "export function each(f: (v: number) => void): void { f(build()); }\nexport function use(l: L): (v: number) => void { return (v) => { l.n = v; }; }", "const l = new L(); each(use(l)); l.bad()"],
+  ["A list of callbacks", "export function fire(fs: ((v: number) => void)[]): void { for (const f of fs) f(build()); }\nexport function use(l: L, fs: ((v: number) => void)[]): void { fs.push((v) => { l.n = v; }); }", "const l = new L(); const fs = []; use(l, fs); fire(fs); l.bad()"],
+  ["A symbol as the key", "export const S: unique symbol = Symbol();\nexport interface K { [S]: number }\nexport function put(b: K): void { b[S] = build(); }\nexport function use(l: L, b: K): void { l.n = b[S]; }", "const l = new L(); const b = { [S]: 0 }; put(b); use(l, b); l.bad()"],
+  ["The result of an exported function", "export function make(): number { return build(); }\nexport function use(l: L, x: number): void { l.n = x; }", "const l = new L(); use(l, make()); l.bad()"],
+  ["A method that an interface calls", "export function put(b: { to(v: number): void }): void { b.to(build()); }", "const l = new L(); put(l); l.bad()"],
+];
+test.each(outsideCalls)('a hidden value passed by outside code through %s', async (_, code) => {
+  const frame = `import type { L } from './a.js';
+${boxes}export interface F { f: () => number }
+`;
+  const cls = closed('n: number = 0;', 'to(v: number): void { this.n = v; }');
+  const run = (start: string) => check({ 'a.ts': cls, 'b.ts': frame + start + code }, { contractsOnly: true });
+  const good = code.replace('get x() { return build(); }', 'x: build()');
+  expect((await check({'a.ts': cls, 'b.ts': frame + 'function build(): number { return 1; }' + good}, {contractsOnly: true})).verified).toContain('L.bad');
+  expect((await run(wrong)).verified).not.toContain('L.bad');
+});
+
+test.each([
+  ["const o: any = { x: 'a' }; return o;", false],
+  ["const o: any = { x: 1 }; return o;", true],
+  ["wide(b); return b;", false],
+] as const)('an interface returned by another file: %s', async (body, holds) => {
+  const cls = 'export interface Of { x: number }\n' + closed('n: number = 0;', 'copy(b: Of): void { this.n = b.x; }');
+  const other = `import type { Of } from './a.js';
+${body.includes('wide') ? "function wide(b: { x: number | string }): void { b.x = 'a'; }" : ''}
+export function make(b: Of): Of { ${body} }`;
+  const result = await check({ 'a.ts': cls, 'b.ts': other }, dir => ({ contractsOnly: true, otherFiles: [join(dir, 'b.ts')] }), ['a.ts']);
+  expect(result.verified, result.problems.join()).toEqual(holds ? ['L.bad'] : []);
+});
