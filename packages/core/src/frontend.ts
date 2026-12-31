@@ -3326,7 +3326,7 @@ export function lower(
                 : (ofSchema ??
                   arrayLikeShape(type, checker, numericPolicy) ??
                   pairShape(type, checker, numericPolicy) ??
-                  taggedShape(type, checker, numericPolicy) ??
+                  taggedShape(type, checker, numericPolicy, false, undefined, true) ??
                   recordShape(type, checker, numericPolicy, {
                     ...reading(keys),
                     arrays: true,

@@ -266,7 +266,8 @@ export function optionalPath(
   if (key === undefined && checker.isArrayType(checker.getTypeAtLocation(node.expression)))
     return fail(node, innerArray);
   if (key === undefined || typeof parent.sort === 'string') return fail(node, 'Read record fields by name, as in p.x');
-  const field = parent.sort.find((f) => f.name === key);
+  const matching = parent.sort.filter((f) => f.name === key);
+  const field = matching.length > 1 && isObject(checker.getTypeAtLocation(node)) ? matching[1] : matching[0];
   // An array of scalars has a name like any other. See `Lowering.irName`.
   if (field?.array && !(stored && (field.when ?? field.nil ?? whenOf(parent)))) {
     if (typeof field.sort === 'string') return;
@@ -1585,7 +1586,11 @@ export function recordArgument(
   const project = (source: RecordPath, want: Shape): Expr[] =>
     withInput(want).flatMap(({ name, sort, nil, when, array }) => {
       if (typeof sort === 'string' && !array) return [scalar(source, name, sort, when)];
-      const field = typeof source.sort === 'string' ? undefined : source.sort.find((f) => f.name === name);
+      const field =
+        typeof source.sort === 'string'
+          ? undefined
+          : (source.sort.find((f) => f.name === name && typeof f.sort === 'object') ??
+            source.sort.find((f) => f.name === name));
       const tag = when && scalar(source, when.tag, when.sort);
       if (tag && typeof field?.sort !== 'object') return unused(name, sort, when, tag, nil);
       if (array) {
@@ -1738,10 +1743,14 @@ export function recordArgument(
   const given = pair ? pairValues(arg) : dataFields(arg as ts.ObjectLiteralExpression);
   if (pair && !pairs && given.length !== all.length) fail(arg, otherLength);
   const values = new Map<string, Expr[]>();
+  const selected = new Map<string, Shape[number]>();
   if (pairs) values.set('length', [{ kind: 'literal', value: given.length, loc }]);
   for (const [name, part] of given) {
     const value = armOf(lowering, part);
-    const field = shape.find((f) => f.name === name);
+    const matching = shape.filter((f) => f.name === name);
+    const field =
+      matching.length > 1 && isObject(lowering.checker.getTypeAtLocation(value)) ? matching[1] : matching[0];
+    if (field && matching.length > 1) selected.set(name, field);
     // The default also replaces undefined.
     if (element(name)?.initializer && isUndefined(lowering, value, scope)) continue;
     if (!field) {
@@ -1759,8 +1768,9 @@ export function recordArgument(
             : recordArgument(lowering, value, field.sort, scope, mode, element(name)?.name, unread),
     );
   }
-  return shape.flatMap(({ name, sort, nil, optional, when, array }) => {
-    const given = values.get(name);
+  return shape.flatMap((field) => {
+    const { name, sort, nil, optional, when, array } = field;
+    const given = selected.has(name) && selected.get(name) !== field ? undefined : values.get(name);
     if (given) return given;
     if (optional && array)
       return noArray(

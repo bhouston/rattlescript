@@ -172,6 +172,8 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 **A scalar or an array.** For a parameter `c: string | readonly string[]`, `arrayUnion` in [records.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/records.ts) gives the function two inputs: `c` with the sort `unknown`, and an array that exists only if `c` is one. `typeof`, `Array.isArray` and comparisons use the first. Where TypeScript has narrowed `c` to the array, reads use the second, and the engine must prove that `c` is an array there. The narrowing selects the input and proves nothing.
 
+**Fields with two shapes.** For a tagged parameter where `z` is a scalar in one member and a required record in another, `taggedShape` can supply both `z` and its record leaves such as `z.q`. Each has its own tag condition. TypeScript selects the input for a read and the verifier checks the corresponding tag. A literal argument supplies one shape and has to prove the other one inactive.
+
 **A scalar or an object.** For a parameter `r: { min: number } | number`, `objectUnion` gives the entry in `Fn.records` the presence `unknown` instead of `boolean|undefined`. The first input `r` is then the whole value with the sort `unknown`, and `object` in its refinement stands for the object, which can also be a function with these fields. The inputs for the fields, such as `r.min`, follow, and `whenObject` says that a read of one needs `r` to be an object. A result has the same parts, with `Fn.object`.
 
 For an array local declared without an initializer, `undefinedLocal` uses `missingLocal` to store its elements and a separate presence flag. The flag starts as undefined even when the declared type omits it. Reading the array requires a proof of presence.

@@ -972,3 +972,25 @@ export function wrong(s: { z?: bigint }, n: bigint): bigint {
 }`),
   ).toEqual({ verified: [], messages: ['Use a literal or a constant as the default of a scalar field'] });
 });
+
+test('a scalar and an object can share a field name in disjoint cases', async () => {
+  const source = `type Mixed = {kind:'a'; z:bigint} | {kind:'b';z:{q:bigint}};
+ /** @ensures result === (s.kind === 'a' ? s.z : s.z.q) */
+ function read(s:Mixed):bigint { return s.kind==='a'?s.z:s.z.q; }
+ /** @ensures result === 5n */
+ export function sum():bigint {return read({kind:'a',z:2n})+read({kind:'b',z:{q:3n}});}`;
+  expect(await check(source)).toEqual({ verified: ['read', 'sum'], messages: [] });
+  expect(await check(source.replace('=== 5n', '=== 6n'))).toEqual({
+    verified: ['read'],
+    messages: ['Postcondition failed'],
+  });
+});
+
+test('a type assertion cannot select the object half of a mixed field', async () => {
+  const source = `type Mixed = {kind:'a'; z:bigint} | {kind:'b';z:{q:bigint}};
+ /** @ensures true */
+ export function read(s:Mixed):bigint { return (s as {kind:'b';z:{q:bigint}}).z.q; }`;
+  const report = await check(source);
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join()).toContain('Unsupported expression: PropertyAccessExpression');
+});
