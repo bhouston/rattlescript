@@ -1771,3 +1771,52 @@ export const setup = (): void => {
   if (!accepts) expect(result.diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining('Field width'));
   expect(result.verified.includes('Canvas.get.clientWidth'), JSON.stringify(result)).toBe(accepts);
 });
+
+test.each([
+  ['const props: Props = {}; props.at = s; Object.assign(props, s);', 's', true],
+  ['const props: Props = s;', 's', false],
+  ['const props: Props = {}; const alias = Object.assign(props, s);', 'alias', false],
+])('distinguishes a copy from an alias in %s', async (setup, argument, safe) => {
+  const result = await run({
+    'main.ts': `type Point = { x: number; y: number };
+type Props = { x?: unknown; y?: unknown; at?: Point };
+/** @ensures result === true */
+export function claim(p: Point): boolean { return typeof p.x === 'number'; }
+export function change(s: Point, input: { x?: unknown }) {
+  ${setup}
+  Object.assign(props, input);
+  return claim(${argument});
+}
+`,
+  });
+  if (safe) expect(result.verified, JSON.stringify(result.messages)).toContain('claim');
+  else {
+    expect(result.verified).not.toContain('claim');
+    expect(result.messages.join()).toContain('Field x');
+  }
+});
+
+test('checks a fresh literal result independently of other objects made with a spread', async () => {
+  const result = await run({
+    'main.ts': `type Point = { x: number; y: number };
+/** @ensures Object.is(result.x, v) && Object.is(result.y, v) */
+export const create = (v: number): Point => ({ x: v, y: v });
+export function other(s: Point, input: Partial<Point>) {
+  const props = { ...s, ...input };
+  return props;
+}
+`,
+  });
+  expect(result.verified, JSON.stringify(result.messages)).toContain('create');
+});
+
+test('checks a cast in a literal returned directly', async () => {
+  const result = await run({
+    'main.ts': `type Point = { x: number; y: number };
+/** @ensures typeof result.x === 'number' */
+export const create = (v: number): Point => ({ x: 'wrong' as any, y: v });
+`,
+  });
+  expect(result.verified).not.toContain('create');
+  expect(result.messages.join()).toContain('Field x');
+});

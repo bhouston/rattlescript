@@ -377,9 +377,10 @@ export type Place = { from: number; to?: number };
 /**
  * Where a match and its groups are, if each match that the pattern allows has them there, or undefined. The match has
  * the index 0. The place of a group follows from what has a fixed width between it and `^` or `$`. A group inside
- * another element has no place, because it may not take part in the match.
+ * another element has no place, because it may not take part in the match. Record top-level groups that
+ * consume at least one code unit in `nonempty`, even when their exact place is unknown.
  */
-export function groupPlaces(literal: string): (Place | undefined)[] | undefined {
+export function groupPlaces(literal: string, nonempty?: Set<number>): (Place | undefined)[] | undefined {
   const { branches, multiline } = parsed(literal);
   const [branch, ...others] = branches;
   if (multiline || !branch || others.length) return;
@@ -403,8 +404,9 @@ export function groupPlaces(literal: string): (Place | undefined)[] | undefined 
   };
   return [
     place(0, items.length),
-    ...groups.map((group) => {
+    ...groups.map((group, i) => {
       const index = elements.indexOf(group);
+      if (index >= 0 && lengthsOf(items[index]!)[0] > 0) nonempty?.add(i + 1);
       return index < 0 ? undefined : place(index, 1);
     }),
   ];

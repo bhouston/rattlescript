@@ -5722,6 +5722,7 @@
     "upstream": "needle-tools/gltf-progressive",
     "base": "4d423859641a275d322318b0164bc6dce48d36a4",
     "ref": "1d89b5161c5405dd1157fa0435b762e7e5884b36",
+    "manager": "npm",
     "args": [],
     "roots": ["src"],
     "total": 194,
@@ -6049,6 +6050,7 @@
     "upstream": "excalidraw/excalidraw",
     "base": "65d0ecd9010eb5aaba3e504ca7c5bf851e36489e",
     "ref": "d5d44f08826a030a5c63f360de07013c59f4be5f",
+    "manager": "pnpm@11.28.12",
     "args": ["-p", "verifyscript.tsconfig.json"],
     "roots": [
       "packages/common/src",
@@ -6747,6 +6749,7 @@
     "upstream": "anomalyco/opencode",
     "base": "2b34d4677210aa91a4b4f31daaba3750199a4de0",
     "ref": "16d0497c1fe63c2d67e3986d41b5d29cada8d044",
+    "manager": "bun@1.4.4",
     "args": [],
     "roots": [
       "packages/util/src",
@@ -6980,6 +6983,7 @@
     "upstream": "deepseek-ai/deepseek-harness",
     "base": "c66d0951286d8351e85186dc50d660ae2703ba4c",
     "ref": "75d89770c5b504a5e318e0fb8ea2b69889121ecf",
+    "manager": "pnpm@11.28.5",
     "args": [],
     "roots": ["packages/schedule", "packages/util", "packages/fs"],
     "total": 1265,
@@ -7249,6 +7253,7 @@
     "upstream": "stablyai/orca",
     "base": "abbf5ea7d4aac172188b4686f74877dcb8f4c021",
     "ref": "afc58b818535f1ee32e3abf04f837ccbb39a0dcd",
+    "manager": "pnpm@12.18.0",
     "args": [],
     "roots": [
       "src/shared/agent-usage",

@@ -1608,7 +1608,15 @@ export class Methods {
   narrowerField(node: ts.AccessExpression, key: string, type: ts.TypeNode | ClassRef | undefined) {
     if (type && ('kind' in type ? this.namesClass(unionMembers(type)) : typeof this.kindOfName(type) === 'object'))
       return;
-    const member = type && this.memberType(type, key);
+    let member = type && this.memberType(type, key);
+    // The generated structural class records optional fields as unions with undefined.
+    if (!member && type && !('kind' in type) && this.checked?.generated) {
+      const cls = this.known(() => this.classDeclaration(type));
+      if (cls && ts.getJSDocTags(cls).some((tag) => tag.tagName.text === 'structural')) {
+        const declared = this.ownTypeNode(cls, key);
+        if (declared) member = { type: declared, optional: false };
+      }
+    }
     const given = member && [...unionMembers(member.type), ...(member.optional ? (['undefined'] as const) : [])];
     const { parent } = node;
     const value =

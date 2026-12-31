@@ -3930,12 +3930,37 @@ export function lower(
   // the prototype of a function or a class of the project, unless code gives that one another prototype, nor on a
   // constant with an object literal. For any other object, neither its type nor `new` is a proof: TypeScript accepts a
   // Set for a class with only some of its members, and a constructor can return one.
-  const mayBeBuiltin = (given: ts.Expression) => {
+  let exposedRegex: boolean | undefined;
+  const mayBeBuiltin = (given: ts.Expression, key: string) => {
     const object = unwrap(given);
     const code = ts.isPropertyAccessExpression(object) && object.name.text === 'prototype' && codeOf(object.expression);
     if (code)
       return (ts.isClassLike(code) && !!code.heritageClauses) || prototypes.some((other) => !other || other === code);
     const declared = ts.isIdentifier(object) && resolveSymbol(object, checker)?.valueDeclaration;
+    // RegExp.prototype is not callable. An assignment to an unchanged callable parameter
+    // cannot patch its test method unless code passes the prototype under a wrong type.
+    if (
+      key === 'test' &&
+      ts.isIdentifier(given) &&
+      declared &&
+      ts.isParameter(declared) &&
+      declared.type &&
+      !declared.initializer &&
+      checker.getTypeFromTypeNode(declared.type).getCallSignatures().length
+    ) {
+      const writes = written.get(given.getSourceFile());
+      exposedRegex ??= [...all].some((file) => {
+        const ids = namesOf(file);
+        return (
+          ids.has('getPrototypeOf') ||
+          ids.has('__proto__') ||
+          ids
+            .get('RegExp')
+            ?.some((id) => !ts.isTypeNode(id.parent) && !(ts.isNewExpression(id.parent) && id.parent.expression === id))
+        );
+      });
+      if (!exposedRegex && writes && !(writes instanceof Unsupported) && !writes.bindings.has(given.text)) return false;
+    }
     return !(
       declared &&
       ts.isVariableDeclaration(declared) &&
@@ -3983,7 +4008,7 @@ export function lower(
     [...written.values()].flatMap((writes) =>
       writes instanceof Unsupported
         ? []
-        : [...writes.foreign].filter(([, to]) => to.some(mayBeBuiltin)).map(([key]) => key),
+        : [...writes.foreign].filter(([key, to]) => to.some((object) => mayBeBuiltin(object, key))).map(([key]) => key),
     ),
   );
   for (const name of foreignNames) replaced.add(name);
@@ -4000,7 +4025,9 @@ export function lower(
     writes instanceof Unsupported
       ? []
       : (['foreign', 'redefined'] as const).flatMap((kind) =>
-          [...writes[kind]].flatMap(([key, to]) => to.filter(mayBeBuiltin).map((object) => ({ key, object, kind }))),
+          [...writes[kind]].flatMap(([key, to]) =>
+            to.filter((object) => mayBeBuiltin(object, key)).map((object) => ({ key, object, kind })),
+          ),
         ),
   );
   // The check of a class reads its own file, so look for the writes of the others here.
