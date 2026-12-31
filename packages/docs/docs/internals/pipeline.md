@@ -645,6 +645,8 @@ Grouping files for a call can introduce nullable parameters in unrelated methods
 
 **Tagged parameters of methods.** In `classInputs`, `ClassProjection.tagged` recovers the original TypeScript parameter by its source offset. `taggedShape` checks the fields and their stores with the original checker. A synchronous method can use a tagged record of scalar fields as separate inputs, with each conditional field guarded by the tag. The method checker rejects writes that can change those inputs. `linkedCall` forwards them to a verified helper only for a parameter of the same shape. A switch on the tag or a literal union parameter uses `switchStatement` as in an ordinary function.
 
+`staticCaller` in `ts-classes.ts` selects a TypeScript function with no parameters and a postcondition that returns a scalar from an imported contract class. The return can read a field of the object a static factory creates. The loader keeps the original caller even in a file with no class. Its JavaScript projection imports the class so the method checker can track the constructed object through the call and field read.
+
 `classCaller` in `ts-classes.ts` selects a synchronous function with a postcondition and one parameter of a local contract class with a string type parameter. A direct method call on that parameter needs the method checker to see the same heap. The projection retains the caller and widens references to the class type parameter to its string constraint. In `isolated.ts` the method checker checks the call against its preconditions and follows writes to the receiver. Other module functions stay in the ordinary pass.
 
 ## Where a mistake can cause a false proof
@@ -696,6 +698,8 @@ A type error in a projection stops only the functions that it belongs to and the
 For a lemma used only in comments, the projection keeps a named import from a relative JavaScript file if `MethodSources.lemmaExports` finds its declaration. The import connects the projected files for checking. The imported proof must succeed, and each use must meet the lemma's preconditions.
 
 For a function parameter that names a type through JSDoc `@import`, `Methods.importedRecord` loads the relative script and looks up a single matching `@typedef`. An inline numeric record there uses the same heap and accessor checks as a record written on the parameter.
+
+`objectFunctions` selects a function that directly calls a static method of a class imported from a relative script. `staticOwner` checks the binding again, and `staticChange` guards the call against replacement before the method checker runs its body. When that body throws a new error, `inheritedError` allows plain static methods on the subclass because they never run during construction.
 
 For a direct throw of an imported error, `Methods.importedError` checks the original module for a stable, empty subclass of the global `Error`. The projection keeps that class under its imported name. The ordinary throw checker still checks the message and constructor.
 

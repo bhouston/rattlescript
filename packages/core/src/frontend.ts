@@ -75,7 +75,7 @@ import { calledParameter, functionType, parameterCall } from './function-paramet
 import { genericField, resultField, projectedIdentity } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
-import { classCaller } from './ts-classes.js';
+import { classCaller, staticCaller } from './ts-classes.js';
 import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
 import { classStandIns, standInForClass } from './class-types.js';
 import {
@@ -1421,8 +1421,7 @@ function standardError(node: ts.Expression, checker: ts.TypeChecker) {
   );
 }
 
-// Only an empty, undecorated subclass has the inherited constructor and
-// no field initializers or other application code to run on the throw path.
+// Plain static methods do not change the inherited constructor or run on the throw path.
 function inheritedError(node: ts.Identifier, checker: ts.TypeChecker) {
   const call = node.parent;
   if (!ts.isNewExpression(call) || call.expression !== node || !ts.isThrowStatement(call.parent)) return;
@@ -1433,7 +1432,13 @@ function inheritedError(node: ts.Identifier, checker: ts.TypeChecker) {
     !cls.name ||
     !ts.isSourceFile(cls.parent) ||
     cls.parent.isDeclarationFile ||
-    cls.members.length ||
+    cls.members.some(
+      (m) =>
+        !ts.isMethodDeclaration(m) ||
+        !ts.isIdentifier(m.name) ||
+        !m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) ||
+        ts.getDecorators(m)?.length,
+    ) ||
     ts.getDecorators(cls)?.length ||
     cls.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)
   )
@@ -3205,7 +3210,12 @@ export function lower(
           return fail(node, unsupportedStatement(node, isNative(file)));
         }
         if (!external) checkOverloads(node, checker);
-        if (!external && !isNative(file) && ts.isFunctionDeclaration(node) && classCaller(node)) {
+        if (
+          !external &&
+          !isNative(file) &&
+          ts.isFunctionDeclaration(node) &&
+          (classCaller(node) || staticCaller(node, checker))
+        ) {
           classes = true;
           unread.add(file);
           return;
