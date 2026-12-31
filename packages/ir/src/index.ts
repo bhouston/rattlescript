@@ -38,6 +38,8 @@ export {
   startAlternative,
   endAlternatives,
   hasGroups,
+  groupPatterns,
+  wholeMatch,
   templateParts,
   fixedReplacement,
   type Place,

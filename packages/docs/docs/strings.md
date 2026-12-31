@@ -375,7 +375,7 @@ export function firstMatch(text: string, pattern: RegExp): string | null {
 ```
 
 - Store the result of `text.match(pattern)` or `pattern.exec(text)` in a `const`. Use it as a condition, compare it with `null`, or read `match[0]`, `match[1]` or `match?.[1]`. Each other element than the first is a part of the text or `undefined`, so write `match[1] ?? ''`. The `index` and `length` are unsupported.
-- `pattern.test(text)` is an unknown boolean. `text.replace(pattern, by)` and `text.replaceAll(pattern, by)` give an unknown string, which is not longer than `text` if `by` is `''`. The replacement cannot be a function.
+- `pattern.test(text)` is an unknown boolean. `text.replace(pattern, by)` and `text.replaceAll(pattern, by)` give an unknown string, which is not longer than `text` if `by` is `''`. A [function as the replacement](#replacement-functions) can take only the match.
 - Two calls with the same pattern can have different answers, because a call with the `g` or `y` flag changes `lastIndex`. So these calls are unsupported in contracts and callbacks.
 - Each of these calls can throw, as with a frozen pattern that has the `g` flag.
 - `pattern.source` is an unknown text that is not empty, `pattern.flags` an unknown text, and `pattern.global` and the like unknown booleans. They stay the same for one pattern, also in contracts. Its `lastIndex`, and `split`, `search` and `matchAll` with it, are unsupported.
@@ -487,10 +487,49 @@ The same holds for `replaceAll` with a pattern that is empty or not a string lit
 
 - without a match, the result is the string itself. An empty pattern always has a match.
 - `replace` changes only the first match, and a replacement without `$` is put there as it is. The text before and after the match stays. For a pattern whose match is not known exactly, that match can be any part of the string that the pattern matches.
-- `replaceAll` does not make the string shorter if the pattern is a string and the replacement is at least as long and has no `$`, or if the replacement is a function that keeps the whole match. `replace` with such a function adds at least the length of its other texts, and exactly that if it uses the match once.
+- `replaceAll` does not make the string shorter if the pattern is a string and the replacement is at least as long and has no `$`, or if the replacement has the form `(match) => open + match + close`. `replace` with such a function adds at least the length of its other texts, and exactly that if it uses the match once.
 - the same call gives the same result.
 
-A replacement function such as `(match) => open + match + close` can surround the whole match with string literals or variables. A global pattern can also capture a single run between two one-character delimiters outside the run. Use the second parameter once, as in `text.replace(/&(\d+);/g, (match, digits) => '<' + digits + '>')`. For `"&123;"` this gives `"<123>"`. If no match occurs the input stays unchanged. Where matches cover only part of the string, the proof leaves the result unspecified. A failed contract shows a solver model that may be impossible, because the text of the result is unknown.
+A failed contract shows a solver model that may be impossible, because the text of the result is unknown.
+
+### Replacement functions
+
+The replacement can be a function, written in the call or with a name:
+
+```ts
+const spell = (character: string) => (character === '|' ? 'bar' : 'backslash');
+
+/** @ensures label !== '' || result === ''
+ * @ensures implies(label === '|', result === 'bar') */
+export const formatLabel = (label: string) => label.replace(/[|\\]/g, spell);
+
+/** @ensures !result.includes('a') */
+export const withoutA = (value: string) => value.replace(/a/g, (match) => match.toUpperCase());
+```
+
+- The checker checks the body once, for a match and groups of which only what the pattern says is known. It checks preconditions of called functions there too.
+- The parameters are the match and the groups. A group that is not in every match can be `undefined`. The parameters after them, which are the index of the match and the whole string, are unsupported.
+- Without a match, the result is the string itself.
+- The result is exact for a pattern without the `g` flag whose match is exact, and for a pattern with a single text and a function that calls only methods of strings.
+- For another pattern with the `g` flag, the text is unknown, except that a match that is as short as it can be and covers the whole string gives the text of the function. If the function has the form `(match) => open + match + close`, the result is also at least as long as the string.
+- A function whose body has statements is unsupported inside a method. A contract, an assertion, the test of a loop, an array callback and an optional chain such as `s?.replace` take only the form `(match) => open + match + close`, or the same with one captured run between two delimiters, as in `text.replace(/&(\d+);/g, (match, digits) => '<' + digits + '>')`.
+
+A function with a body in braces can change variables outside it. It then works like a loop with one step for each match:
+
+```ts
+/** @ensures result >= 0
+ * @ensures path.includes('{') || result === 0 */
+export function countParts(path: string): number {
+  let count = 0;
+  path.replace(/\{\w+\}/g, (match) => {
+    count++;
+    return match;
+  });
+  return count;
+}
+```
+
+The number of matches is unknown, but at most one more than the length of the string. The checker looks for invariants as it does for a loop. After the call, the text of the result is known only if there is no match. Write such a function in the call, and let the call be what the statement evaluates first, outside `try`.
 
 ## Upper and lower case
 

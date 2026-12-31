@@ -14,7 +14,15 @@ import {
 } from '@verifyscript/ir';
 import { isRegExp } from './declared-sorts.js';
 import type { Scope } from './loop-inference.js';
-import { constantRegExp, isMatchAll, matchAllPattern, parsed, stringType, textAt } from './lower-strings.js';
+import {
+  constantRegExp,
+  constantResult,
+  isMatchAll,
+  matchAllPattern,
+  parsed,
+  stringType,
+  textAt,
+} from './lower-strings.js';
 import { convert, executable, narrowTo, nothing, once, type Lowering, type Mode } from './lowering.js';
 import { namedConstant, regexOf, valueSymbol } from './module-scope.js';
 import { isAccess } from './module-writes.js';
@@ -54,7 +62,7 @@ const firstReads =
   'Use the result of match only as a condition, in a comparison with null, or as m[0], m[1] or m?.[1] with the number of a group';
 
 /** The text and the pattern of a call with a pattern of the type RegExp, of which only the type is known. */
-function patternCall(lowering: Lowering, node: ts.Expression) {
+export function patternCall(lowering: Lowering, node: ts.Expression) {
   const { checker, constants, patterns } = lowering;
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
   const { name, expression: receiver } = node.expression;
@@ -80,7 +88,7 @@ function patternCall(lowering: Lowering, node: ts.Expression) {
 }
 
 /** Code that runs, where each evaluation of a pattern can have another answer. */
-const runs = ({ fn }: Lowering, mode: Mode) =>
+export const runs = ({ fn }: Lowering, mode: Mode) =>
   !mode.inContract && !mode.inCallback && !mode.quantified && !mode.inAssertion && !fn.spec && !fn.lemma;
 
 /**
@@ -181,14 +189,14 @@ const partOfText = (loc: Location): Expr => {
 const notPattern = 'The pattern may not be a RegExp here';
 
 /** `body` after the value of a pattern, which has to be a RegExp. */
-const withPattern = (lowering: Lowering, value: Expr, loc: Location, body: Expr): Expr => {
+export const withPattern = (lowering: Lowering, value: Expr, loc: Location, body: Expr): Expr => {
   const name = lowering.freshCallbackBinding();
   const expr = predicate('RegExp', { kind: 'var', name, loc }, 'unknown')!;
   return { kind: 'binding', name, value, check: { expr, message: notPattern }, body, loc };
 };
 
 /** A new value of a sort at each evaluation, of which only `ensures` is known. It is about `result` and the strings `text`, … */
-const someValue = (
+export const someValue = (
   name: string,
   sort: Sort,
   loc: Location,
@@ -313,14 +321,13 @@ function patternResult(lowering: Lowering, node: ts.Expression, scope: Scope, mo
   if (!call) return;
   const { method, text, pattern, others, plain } = call;
   if (method === 'match' || method === 'exec') return fail(node, firstForm);
-  const [replacement] = others;
+  const [given] = others;
+  const replacement = given && (constantResult(given) ?? given);
   const test = method === 'test';
   if (!runs(lowering, mode) && ts.isNewExpression(unwrap(pattern))) return;
   if (!plain || others.length !== (test ? 0 : 1)) return fail(node, patternUse);
   if (!runs(lowering, mode))
     return fail(node, 'A pattern of the type RegExp can only be used in code that runs, outside callbacks');
-  if (replacement && ts.isFunctionLike(replacement))
-    return fail(replacement, 'With a pattern of the type RegExp, the replacement must be a string');
   const loc = location(node);
   const operand = (of: ts.Expression): Typed => ({
     sort: 'string',

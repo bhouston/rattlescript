@@ -61,6 +61,9 @@ export type StringMethod =
   | 'replaceAll'
   // A global replacement callback surrounding a single capture with args[1] and args[2].
   | 'replaceCapture'
+  // The same with the text that a callback gives, in which a `$` has no meaning. A pattern of `replaceAllBy` is a text.
+  | 'replaceBy'
+  | 'replaceAllBy'
   // args[2] is the literal index of the part that is read, or -1 for the last one.
   | 'split'
   // The number of parts.
@@ -79,8 +82,9 @@ export type StringMethod =
   | 'normalize'
   | 'test'
   | 'search'
-  // The text of the first match of a pattern without ^ and $ that is never empty, or '' without a match, and the text
-  // after it, which is '' without a match. Only `it.next()` of a `matchAll` has them.
+  // The text of the first match of a pattern, or '' without a match, and the text after it, which is '' without a match.
+  // `it.next()` of a `matchAll` has both, for a pattern without ^ and $ that is never empty. A callback of `replace` has
+  // the first one, also for a pattern whose match is not known exactly.
   | 'match'
   | 'afterMatch'
   // String(x) of a number or bigint; args[0] is the number.

@@ -428,6 +428,13 @@ export function stringOperation(
       keepMatch(args as StringTerm[], s.contains(text(1)), result, lemma);
       return str(result);
     }
+    case 'replaceBy': {
+      if (!regex) return str(s.replace(text(1), text(2)));
+      const exact = exactMatch(regex) && firstMatch(ctx, s, regex, define);
+      const found = exact ? exact.found : ctx.InRe(s, regexTerm(ctx, parseRegex(regex)));
+      const { before, after } = exact ?? aroundFirst(ctx, s, regex, found, lemma);
+      return str(ctx.If(found, before.concat(text(2)).concat(after), s));
+    }
     case 'replaceCapture': {
       const found = ctx.InRe(s, regexTerm(ctx, parseRegex(regex!)));
       const whole = ctx.InRe(s, regexTerm(ctx, capturePattern(regex!)!));
@@ -437,10 +444,11 @@ export function stringOperation(
       const other = replaced(ctx, method, args as StringTerm[], regex);
       return str(ctx.If(found, ctx.If(whole, exact, other), s));
     }
-    case 'replaceAll': {
+    case 'replaceAll':
+    case 'replaceAllBy': {
       // §22.1.3.20
       const [pattern, value] = [text(1), text(2)];
-      if (!exactReplacement(method, args, regex))
+      if (method === 'replaceAll' && !exactReplacement(method, args, regex))
         return str(unknownText(ctx, args as StringTerm[], regex, true, lemma));
       const result = s.replaceAll(pattern, value);
       // A single code unit absent after an earlier replacement can only come from the new text.
@@ -456,7 +464,8 @@ export function stringOperation(
         );
       }
       lemma(pattern.length().eq(1).and(value.contains(pattern).not()).implies(result.contains(pattern).not()));
-      if (apart(pattern.asString(), value.asString())) lemma(result.contains(pattern).not());
+      if (constant(value) !== undefined && apart(pattern.asString(), value.asString()))
+        lemma(result.contains(pattern).not());
       lemma(s.contains(pattern).or(result.eq(s)));
       lemma(pattern.length().neq(value.length()).or(result.length().eq(n)));
       return str(result);
@@ -558,8 +567,11 @@ export function stringOperation(
       const { found, before } = firstMatch(ctx, s, regex!, define);
       return num(ctx.If(found, before.length(), ctx.Int.val(-1)));
     }
-    case 'match':
-      return str(firstMatch(ctx, s, regex!, define).match);
+    case 'match': {
+      if (exactMatch(regex!)) return str(firstMatch(ctx, s, regex!, define).match);
+      const found = ctx.InRe(s, regexTerm(ctx, parseRegex(regex!)));
+      return str(ctx.If(found, aroundFirst(ctx, s, regex!, found, lemma).match, ctx.String.val('')));
+    }
     case 'afterMatch':
       return str(firstMatch(ctx, s, regex!, define).after);
     case 'toFixed':
