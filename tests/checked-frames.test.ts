@@ -6,6 +6,9 @@ const leaf = `/** @reads none
    * @ensures Object.is(this.x, 0)
    */
   clear(){ this.x=0; }`;
+const inferred = `/** @ensures Object.is(this.x, 0) */
+  clear(){ this.x=0; }`;
+
 const point = (
   change = leaf,
   clause = '@ensures Object.is(b.y,old(b.y))',
@@ -54,7 +57,7 @@ test('checked frames allow the same object in both write paths', async () => {
 });
 
 test('checked frames apply preconditions at the call site', async () => {
-  const guarded = leaf.replace('@reads none', '@requires this.x === 1\n   * @reads none');
+  const guarded = inferred.replace('@ensures', '@requires this.x === 1\n   * @ensures');
   const source = point(guarded, '@ensures this.x===0', 'this.x=1;this.clear();');
   expect((await framed(source)).diagnostics).toEqual([]);
   expect((await framed(source.replace('this.x=1', 'this.x=0'))).diagnostics).toMatchObject([
@@ -62,9 +65,9 @@ test('checked frames apply preconditions at the call site', async () => {
   ]);
 });
 
-test('checked frames leave unannotated effects and conditional returns on expansion', async () => {
+test('checked frames leave calls without guarantees and conditional returns on expansion', async () => {
   for (const body of [
-    leaf.replace('@reads none', ''),
+    'clear(){ this.x=0; }',
     leaf
       .replace('this.x=0;', 'if(this.x===0)return;this.x=0;')
       .replace('@reads none', '@reads this.x')
@@ -102,4 +105,63 @@ test('checked frames identify the original TypeScript call', async () => {
 test('checked frames resolve calls on a parameter', async () => {
   const source = point(leaf, '@ensures b.x===0', 'b.clear();');
   expect((await framed(source)).diagnostics).toEqual([]);
+});
+
+test('checked frames infer both effects for assignments with a verified postcondition', async () => {
+  const source = point(inferred, '@ensures Object.is(b.y,old(b.y))');
+  expect((await framed(source)).diagnostics).toEqual([]);
+  const broken = source.replace('b.y,old(b.y)', 'b.x,old(b.x)');
+  const report = await framed(broken);
+  expect(report.diagnostics).toMatchObject([
+    { message: 'Postcondition failed', counterexample: { 'alias.this.b': 'true' } },
+  ]);
+});
+
+test('checked frames accept a discarded fluent return only with a proved receiver identity', async () => {
+  const fluent = inferred
+    .replace('/** @ensures', '/** @returns {Point}\n   * @ensures result === this\n   * @ensures')
+    .replace('this.x=0;', 'this.x=0;return this;');
+  const source = point(fluent, '@ensures this.x===0');
+  expect((await framed(source)).diagnostics).toEqual([]);
+  expect((await framed(source.replace('@ensures result === this', ''), 0)).diagnostics).toEqual([]);
+});
+
+test('checked frames infer reads from a second class with constructor fields', async () => {
+  const source = `class Color {
+      constructor() {
+        /** @type {number} */
+        this.r=1;
+      }
+    }
+    export class Point {
+      x=0;
+      /** @param {Color} color
+       * @ensures Object.is(this.x, color.r) */
+      clear(color) { this.x=color.r; }
+      /** @param {Color} c
+       * @ensures Object.is(this.x, c.r) */
+      run(c) { this.clear(c); }
+    }`;
+  expect((await framed(source)).diagnostics).toEqual([]);
+  for (const [tag, message] of [
+    ['@reads none', 'Undeclared read of color.r'],
+    ['@writes none', 'Undeclared write of this.x'],
+  ]) {
+    const wrong = source.replace('@param {Color} color', '@param {Color} color\n       * ' + tag);
+    const report = await framed(wrong);
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining(message));
+  }
+  const wrongCaller = source.replace('@param {Color} c\n', '@param {Color} c\n       * @reads none\n');
+  expect((await framed(wrongCaller)).diagnostics).toMatchObject([
+    { message: expect.stringContaining('Undeclared read of c.r') },
+  ]);
+});
+
+test('checked frames keep nested calls on the existing path', async () => {
+  const source = point(inferred.replace('this.x=0;', 'this.helper();'), '@ensures this.x===0').replace(
+    'y=0;',
+    'y=0;\n  helper(){ this.x=0; }',
+  );
+  expect((await framed(source, 0)).diagnostics).toEqual([]);
 });

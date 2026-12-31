@@ -2,7 +2,13 @@
 
 Keep expanding ordinary calls by default. [Pilot #2494](https://github.com/bhouston/verifyscript/issues/2494) tested whether callers can use the verified postcondition and keep facts about fields outside the write set. A method that sets `x` to zero but promises only `x >= 0` illustrates the cost. A caller that needs zero can get an abstract counterexample even though the implementation always writes zero. See [the regression tests](../../tests/checked-frames.test.ts).
 
-## Measurements
+## Inferring simple effects
+
+[Experiment #2503](https://github.com/bhouston/verifyscript/issues/2503) infers missing read and write lists from direct field assignments. The method checker independently records accesses in the verified body. The engine compares them before using the proposed frame. This lets a project opt in without adding effect tags to every method. Explicit tags still catch unexpected dependencies.
+
+For the PlayCanvas revision below, verify only `src/scene/immediate/line-writer.js` with `isolated: true`, keeping its Color dependency available. The unchanged `reset` call to `setColor` at line 80 selected a summary. Both runs proved `reset`, `setColor` and the `filled` getter. Solver attempts fell from 45 to 34 and resource units from 851 to 68. With strict stores both runs refused the slice before solving. This is evidence of reduced solver work at one site. It gives no wall-time estimate.
+
+## Measurements with explicit permissions
 
 The [permission scan](https://github.com/bhouston/verifyscript/actions/runs/52893612465) found no `@reads` in 62 study checkouts. Omitting the tag permits unrestricted reads on ordinary methods. Lack of use tells us about eligibility under the pilot, but gives no estimate of the value of restricting reads.
 
@@ -22,6 +28,6 @@ These are slices, so the strict audit sees fewer sources than in the [full study
 
 In a temporary copy of Vec3 alone, add `@reads rhs.x, rhs.y, rhs.z` to `copy`, then add `@writes this.x, this.y, this.z`. Both versions kept all 29 proofs, 738 attempts and 1,854,492 resource units. Restricting reads to `rhs.x` caught the read of `rhs.y`. Six calls in the four files above would still need support for cross-file calls, nested receivers and returning the receiver.
 
-Use explicit reads when a new dependency should require review. For ordinary implementation details, investigate inferring conservative effects and checking any declared limits. Unknown effects must keep the existing fallback. A read list alone cannot guarantee that a field stays unchanged through aliases or justify relaxing the source audit.
+Use explicit reads when a new dependency should require review. For ordinary implementation details, the experiment infers conservative effects and checks declared limits. Unknown effects must keep the existing fallback. A read list alone cannot guarantee that a field stays unchanged through aliases or justify relaxing the source audit.
 
-A second test used PlayCanvas `src/scene/immediate/line-writer.js` as the isolated input with its Color dependency available. Adding `@reads color.r, color.g, color.b, color.a` to `setColor` preserved all three proofs and 45 attempts. Adding `@writes this._r, this._g, this._b, this._a` also preserved them. The Color argument belongs to another class and prevents selection. As a separate mutation, insert `const cursor = this._cursor;` at method entry. All three proofs still pass without a read limit. With the color-only read list the verifier reports an undeclared read and withholds the proofs of both `setColor` and its caller `reset`. This tests a dependency change even though the output stayed the same.
+A second test used PlayCanvas `src/scene/immediate/line-writer.js` as the isolated input with its Color dependency available. Adding `@reads color.r, color.g, color.b, color.a` to `setColor` preserved all three proofs and 45 attempts. Adding `@writes this._r, this._g, this._b, this._a` also preserved them. In the explicit-only pilot the Color argument belonged to another class and prevented selection. As a separate mutation, insert `const cursor = this._cursor;` at method entry. All three proofs still pass without a read limit. With the color-only read list the verifier reports an undeclared read and withholds the proofs of both `setColor` and its caller `reset`. This tests a dependency change even though the output stayed the same.

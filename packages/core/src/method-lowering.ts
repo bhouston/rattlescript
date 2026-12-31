@@ -657,9 +657,12 @@ function lowerWith(
     /** The names of the parameters that a constructor only keeps. See `keptIn`. */
     kept: Set<string>;
   }
-  /** Only the contract is lowered: for a call that can run an override, or to check one, which is `runs`. */
-  type Part = { overrides: Overridable[] } | { runs: Overridable };
-  const same = (a: Part | undefined, b: Part | undefined) => (a && 'overrides' in a) === (b && 'overrides' in b);
+  type Frame = NonNullable<Fn['callFrame']>;
+  /** A checked frame, a call that can run an override, or a proof of an override (`runs`). */
+  type Part = { overrides: Overridable[]; frame?: Frame } | { runs: Overridable };
+  const same = (a: Part | undefined, b: Part | undefined) =>
+    (a && 'overrides' in a) === (b && 'overrides' in b) &&
+    !!(a && 'overrides' in a && a.frame) === !!(b && 'overrides' in b && b.frame);
   const lowered: Body[] = [];
   const active = new Set<ts.Node>();
   /** Every class in use that has invariants, by its name in the clauses. */
@@ -1407,26 +1410,22 @@ function lowerWith(
   // Opt in only for direct calls from a checked method to a synchronous leaf in the same file.
   // The separate body proof runs checkAccess. The summary must name the very same data fields,
   // without dispatch through a getter or a path whose intermediate object might be replaced.
-  function frameLeaf(target: ts.MethodDeclaration, receiver: ClassRef): boolean {
-    const reads = permissionOf(target, 'reads');
-    const writes = permissionOf(target, 'writes');
+  function frameLeaf(target: ts.MethodDeclaration, receiver: ClassRef): Frame | undefined {
     if (
-      !reads ||
-      !writes ||
       !clausesOf(target, 'ensures').length ||
       !target.body ||
       target.getSourceFile() !== source ||
       isAsync(target) ||
       isStaticMember(target) ||
       trustedBody(target) ||
-      !isVoid(target) ||
+      target.asteriskToken ||
       ts.getJSDocTags(target).some(notificationTag)
     )
-      return false;
+      return;
     const cls = methods.resolve(receiver);
     if (target.parent !== cls || cls.heritageClauses?.length || cls.typeParameters || classInvariants(cls).length)
-      return false;
-    const roots = new Set(['this']);
+      return;
+    const roots = new Map([['this', receiver]]);
     const inputs = new Set<string>();
     for (const param of target.parameters) {
       if (
@@ -1436,28 +1435,44 @@ function lowerWith(
         param.questionToken ||
         canBeOmitted(param)
       )
-        return false;
+        return;
       const annotation = commentType(param);
-      if (!annotation) return false;
+      if (!annotation) return;
       if (scalars.has(annotation.kind)) inputs.add(param.name.text);
-      else if (annotation.getText() === cls.name?.text) roots.add(param.name.text);
-      else return false;
+      else {
+        const type = namedType(annotation);
+        if (!type || type.element || type.generic || type.hidden) return;
+        const owner = methods.classDeclaration(type);
+        if (!owner || owner.heritageClauses || owner.typeParameters || classInvariants(owner).length) return;
+        roots.set(param.name.text, type);
+      }
     }
     const direct = (path: string) => {
       const [owner, key, ...extra] = path.split('.');
-      if (!roots.has(owner) || !key || extra.length) return false;
-      const slot = cls.members.find(
-        (m) => ts.isPropertyDeclaration(m) && ts.isIdentifier(m.name) && m.name.text === key,
-      );
-      if (!slot || !ts.isPropertyDeclaration(slot) || isStaticMember(slot) || slot.questionToken) return false;
-      const annotation = commentType(slot);
-      return annotation ? scalars.has(annotation.kind) : !!slot.initializer && ts.isNumericLiteral(slot.initializer);
+      const type = roots.get(owner);
+      if (!type || !key || extra.length || !methods.dataField(type, key)) return false;
+      const slot = methods
+        .resolve(type)
+        .members.find((m) => ts.isPropertyDeclaration(m) && ts.isIdentifier(m.name) && m.name.text === key);
+      if (slot && (!ts.isPropertyDeclaration(slot) || slot.questionToken)) return false;
+      const annotation = methods.fieldTypeNode(type, key);
+      return annotation ? scalars.has(annotation.kind) : !!slot?.initializer && ts.isNumericLiteral(slot.initializer);
     };
-    if (![...reads, ...writes].every(direct)) return false;
+    const reads = new Set<string>();
+    const writes = new Set<string>();
+    const access = (expr: ts.PropertyAccessExpression, paths: Set<string>) => {
+      if (!ts.isIdentifier(expr.name) || expr.questionDotToken) return false;
+      const root = expr.expression;
+      if (root.kind !== ts.SyntaxKind.ThisKeyword && !ts.isIdentifier(root)) return false;
+      const path = (ts.isIdentifier(root) ? root.text : 'this') + '.' + expr.name.text;
+      if (!direct(path)) return false;
+      paths.add(path);
+      return true;
+    };
     // Only simple stores. No getter calls, callbacks, exceptional exits, loops or captured objects.
     const scalar = (expr: ts.Expression): boolean => {
       if (ts.isIdentifier(expr)) return inputs.has(expr.text);
-      if (ts.isPropertyAccessExpression(expr)) return direct(expr.getText());
+      if (ts.isPropertyAccessExpression(expr)) return access(expr, reads);
       if (ts.isParenthesizedExpression(expr)) return scalar(expr.expression);
       if (ts.isBinaryExpression(expr))
         return /^(\+|-|\*)$/.test(expr.operatorToken.getText()) && scalar(expr.left) && scalar(expr.right);
@@ -1469,15 +1484,31 @@ function lowerWith(
         expr.kind === ts.SyntaxKind.FalseKeyword
       );
     };
-    return target.body.statements.every(
-      (stmt) =>
-        ts.isExpressionStatement(stmt) &&
-        ts.isBinaryExpression(stmt.expression) &&
-        stmt.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-        ts.isPropertyAccessExpression(stmt.expression.left) &&
-        direct(stmt.expression.left.getText()) &&
-        scalar(stmt.expression.right),
-    );
+    const statements = target.body.statements;
+    const last = statements.at(-1);
+    const fluent = last && ts.isReturnStatement(last) && last.expression?.kind === ts.SyntaxKind.ThisKeyword;
+    if (fluent) {
+      if (!clausesOf(target, 'ensures').some((text) => /^result\s*===\s*this$/.test(text))) return;
+    } else if (!isVoid(target)) return;
+    for (const stmt of statements) {
+      if (fluent && stmt === last) break;
+      if (
+        !ts.isExpressionStatement(stmt) ||
+        !ts.isBinaryExpression(stmt.expression) ||
+        stmt.expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+        !ts.isPropertyAccessExpression(stmt.expression.left) ||
+        !access(stmt.expression.left, writes) ||
+        !scalar(stmt.expression.right)
+      )
+        return;
+    }
+    // Declared permissions are checked against the implementation in its own proof. Never
+    // narrow an explicit list here, even when the current body uses only a subset.
+    const frame = {
+      reads: permissionOf(target, 'reads') ?? [...reads],
+      writes: permissionOf(target, 'writes') ?? [...writes],
+    };
+    if (frame.reads.every(direct) && frame.writes.every(direct)) return frame;
   }
 
   function lowerCallable(
@@ -1910,6 +1941,7 @@ function lowerWith(
       ...(result?.nullable && { nullable: true }),
       ...(part &&
         'overrides' in part && {
+          ...(part.frame && { callFrame: part.frame }),
           relies: [proofKey(method), ...part.overrides.map((override) => proofKey(override, method))],
         }),
     };
@@ -2198,7 +2230,7 @@ function lowerWith(
       return { sort: value.sort, expr: { kind: 'conditional', test, yes: value.expr, else: other, loc } };
     }
 
-    /** For an override or a trusted method, only the fields in `@writes` change. */
+    /** Only the fields in the checked frame or explicit `@writes` can change at a summary call. */
     function contractEffects(): Stmt[] {
       const unsupported = (what: string) =>
         fail(
@@ -2207,7 +2239,10 @@ function lowerWith(
         );
       if (views.views.size || layout) unsupported('A Float64Array is unsupported');
       if (arrayResult || missing) unsupported('This result type is unsupported');
-      const lists = { reads: permissionOf(method, 'reads'), writes: permissionOf(method, 'writes') };
+      const lists = (part && 'overrides' in part && part.frame) || {
+        reads: permissionOf(method, 'reads'),
+        writes: permissionOf(method, 'writes'),
+      };
       // Without a list, the overrides can read anything.
       if (!lists.reads) accesses.push({ key: 'any field', kind: 'read' });
       for (const path of lists.reads ?? []) {
@@ -3488,7 +3523,7 @@ function lowerWith(
         node.parent.parent === declaration.body &&
         node.arguments.every((arg) => frameInput(arg) || ts.isLiteralExpression(arg)) &&
         frameLeaf(target, cls);
-      const part = overrides.length || frame ? { overrides } : undefined;
+      const part = frame ? { overrides, frame } : overrides.length ? { overrides } : undefined;
       const before = lowered.find((body) => body.method === target && same(body.part, part));
       // Each class can declare the fields of an inherited method in its own way.
       if (before && ts.isMethodDeclaration(target) && !methods.sameType(before.type, cls))
@@ -4740,6 +4775,21 @@ function lowerWith(
       fail(copy, 'The text of an array may be replaced: code that is not checked writes to join or toString');
   }
   const used = accessed.get(checked)!;
+  // The two lowerings are independent. A summary is usable only if it covers the accesses
+  // recorded here by the ordinary body checker, including writes that restore the old value.
+  if (sources.frames && !base && ts.isMethodDeclaration(root) && !checked.trusted) {
+    const observed: Frame = { reads: [], writes: [] };
+    if (
+      used.every(
+        ({ root: path, element: cell, array }) =>
+          path && !path.includes('.') && !path.startsWith('#') && !cell && !array,
+      )
+    ) {
+      for (const { root: path, key, kind } of used)
+        observed[kind === 'read' ? 'reads' : 'writes'].push(path + '.' + key);
+      checked.fieldEffects = observed;
+    }
+  }
   // An object that is not one of a class can be an array.
   const setsLength = used.some(({ key, kind, type }) => kind === 'write' && sizesArray(key, type));
   const others = unknownObjects(used, root);
