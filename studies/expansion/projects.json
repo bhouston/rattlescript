@@ -186,7 +186,7 @@
   "color.js": {
     "upstream": "color-js/color.js",
     "base": "f70892151238c0c3f34113b363ed088711ee6900",
-    "ref": "c350d74df2509c5f647ee9fd2aac27aced090ede",
+    "ref": "9eb3026345010dac19c464a7d6bb5640bf11da05",
     "args": [],
     "roots": ["src"],
     "total": 388,
@@ -3331,7 +3331,7 @@
   "fflate": {
     "upstream": "101arrowz/fflate",
     "base": "cdd3dcc97a2441145b8195fdf11119e9275e95c4",
-    "ref": "fbcf72545d85d12995bfdd9080ac091d408ffa9f",
+    "ref": "4b358f5365f60cfe36b01d377c54b04f6c69bf03",
     "manager": "npm",
     "args": ["-p", "verifyscript.tsconfig.json"],
     "roots": ["src"],
@@ -4946,7 +4946,7 @@
   "engine": {
     "upstream": "playcanvas/engine",
     "base": "c76b6ff5c608484d46be0047803697ef97634b68",
-    "ref": "301342f7660f46b1aea81d457672fdadef9bc3a9",
+    "ref": "efcba5a1738ee3db8d5d17dab76d689adc5872fe",
     "args": [
       "--isolated",
       "src/core/array-utils.js",
@@ -5590,6 +5590,7 @@
   },
   "motion": {
     "upstream": "motiondivision/motion",
+    "manager": "yarn@3.6.4",
     "base": "395f3e3dc02bc2b40b31b22e9759925fefe49359",
     "ref": "2d606ab2290f0722d99ec90692e5b5aa338e9201",
     "args": ["-p", "verifyscript.tsconfig.json"],
@@ -7089,6 +7090,7 @@
   },
   "OpenSpec": {
     "upstream": "Fission-AI/OpenSpec",
+    "manager": "pnpm@10.34.5",
     "base": "7c853de78c51fc31a2728296f38eae754b9798d5",
     "ref": "88fdb9a1deea42cc02b7cb7c0c51663340f72eb4",
     "args": [],

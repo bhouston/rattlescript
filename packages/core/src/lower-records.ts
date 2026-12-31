@@ -109,6 +109,9 @@ export const unbound = 'Bind a call that returns objects of an array directly to
 
 const unboundObject = 'Bind a call that returns an object directly to a const, or return it';
 
+const unboundResult = ({ object, recordResult }: Fn) =>
+  object || (recordResult && !recordResult.array && !recordResult.optional) ? unboundObject : unbound;
+
 const optionalScalar =
   'The object behind ?. has no name here. Test the object before it first, or read a scalar field, as in item?.price';
 
@@ -230,7 +233,7 @@ export function optionalPath(
   if (!parent) {
     const object = ts.isNonNullExpression(node.expression) ? node.expression.expression : node.expression;
     const made = ts.isCallExpression(object) ? lowering.signatureOf(object.expression)?.fn : undefined;
-    if (made?.recordResult || made?.object) fail(object, made.object ? unboundObject : unbound);
+    if (made?.recordResult || made?.object) fail(object, unboundResult(made));
     return;
   }
   const { name, array } = parent;
@@ -1193,6 +1196,24 @@ export function mergedLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
   return made;
 }
 
+/** A map callback can copy its element or a field of that element before replacing fields. */
+function mappedSpread(node: ts.ObjectLiteralExpression) {
+  const spread = node.properties[0];
+  if (!spread || !ts.isSpreadAssignment(spread)) return;
+  let body: ts.Node = node;
+  while (ts.isPropertyAssignment(body.parent)) body = body.parent.parent;
+  while (ts.isParenthesizedExpression(body.parent)) body = body.parent;
+  const arrow = body.parent;
+  if (!ts.isArrowFunction(arrow) || arrow.body !== body || !ts.isCallExpression(arrow.parent)) return;
+  const call = arrow.parent.expression;
+  if (!ts.isPropertyAccessExpression(call) || call.name.text !== 'map') return;
+  let root = spread.expression;
+  while (ts.isPropertyAccessExpression(root) && !root.questionDotToken) root = root.expression;
+  if (!arrow.parameters.length) return;
+  const parameter = arrow.parameters[0]!.name;
+  if (ts.isIdentifier(parameter) && ts.isIdentifier(root) && root.text === parameter.text) return spread;
+}
+
 const returnedSpread = (node: ts.ObjectLiteralExpression) =>
   ts.isReturnStatement(node.parent) && node.properties.some(ts.isSpreadAssignment);
 const namedField = (p: ts.ObjectLiteralElementLike): [name: string, value: ts.Expression] => {
@@ -1206,6 +1227,28 @@ const namedField = (p: ts.ObjectLiteralElementLike): [name: string, value: ts.Ex
   return [p.name.text, ts.isPropertyAssignment(p) ? p.initializer : p.name];
 };
 export const dataFields = (literal: ts.ObjectLiteralExpression) => literal.properties.map(namedField);
+
+/** A nested literal may add one optional field on the true arm of a conditional. */
+function conditionalField(node: ts.ObjectLiteralExpression) {
+  if (!ts.isPropertyAssignment(node.parent)) return;
+  const spreads = node.properties.filter(ts.isSpreadAssignment);
+  if (spreads.length !== 1) return;
+  const choice = strip(spreads[0]!.expression);
+  if (!ts.isConditionalExpression(choice)) return;
+  const yes = strip(choice.whenTrue);
+  const no = strip(choice.whenFalse);
+  if (
+    !ts.isObjectLiteralExpression(yes) ||
+    yes.properties.length !== 1 ||
+    !ts.isObjectLiteralExpression(no) ||
+    no.properties.length
+  )
+    return;
+  const added = namedField(yes.properties[0]!);
+  const fields = node.properties.map((p) => (ts.isSpreadAssignment(p) ? added : namedField(p)));
+  if (fields.some((field) => field !== added && field[0] === added[0])) return;
+  return { value: added[1], test: choice.condition, fields };
+}
 
 /** The values in a new array with a fixed length, by index. */
 export const pairValues = (literal: ts.ArrayLiteralExpression) =>
@@ -1326,9 +1369,10 @@ export function checkFields(
     // An object that fits some members of a union has the tag of one of them, so the others are never read.
     const members = objects(want);
     const fitting = members.filter((to) => checker.isTypeAssignableTo(given, to));
-    const explicit = returnedSpread(node)
-      ? node.properties.filter((p) => !ts.isSpreadAssignment(p)).map(namedField)
-      : dataFields(node);
+    const explicit =
+      returnedSpread(node) || mappedSpread(node)
+        ? node.properties.filter((p) => !ts.isSpreadAssignment(p)).map(namedField)
+        : (conditionalField(node)?.fields ?? dataFields(node));
     for (const [name, value] of explicit)
       for (const to of fitting.length ? fitting : members) {
         const field = checker.getPropertyOfType(to, name);
@@ -1651,7 +1695,7 @@ export function recordArgument(
   );
   if (arms) return arms;
   const made = ts.isCallExpression(arg) && lowering.signatureOf(arg.expression)?.fn;
-  if (made && (made.object || made.recordResult)) fail(arg, made.object ? unboundObject : unbound);
+  if (made && (made.object || made.recordResult)) fail(arg, unboundResult(made));
   const local = isPair(all) && lowering.isName(arg) && !lowering.isSet(arg) ? lowering.irName(arg) : '';
   const elements = scope.get(local);
   if (isArray(elements)) {
@@ -1735,13 +1779,58 @@ export function recordArgument(
     }
     return shape.map((f) => values.get(f.name)!);
   }
-  const given = pair ? pairValues(arg) : dataFields(arg as ts.ObjectLiteralExpression);
+  const conditional = ts.isObjectLiteralExpression(arg) ? conditionalField(arg) : undefined;
+  const spread = ts.isObjectLiteralExpression(arg) && mappedSpread(arg);
+  const given = pair
+    ? pairValues(arg)
+    : spread
+      ? (arg as ts.ObjectLiteralExpression).properties.slice(1).map(namedField)
+      : (conditional?.fields ?? dataFields(arg as ts.ObjectLiteralExpression));
   if (pair && !pairs && given.length !== all.length) fail(arg, otherLength);
   const values = new Map<string, Expr[]>();
+  if (spread) {
+    const copied = recordPath(lowering, spread.expression, scope, mode);
+    if (!copied || !copied.index || copied.array || copied.nil || copied.when || typeof copied.sort === 'string')
+      fail(spread, 'Spread a required object of the mapped element');
+    lowering.fn.spread = location(spread);
+    for (const field of shape) {
+      if (given.some(([key]) => key === field.name)) continue;
+      const original = copied.sort.find((f) => f.name === field.name);
+      if (
+        !original ||
+        original.optional ||
+        original.when ||
+        original.array ||
+        original.indexed ||
+        original.nil ||
+        field.optional ||
+        field.when ||
+        field.array ||
+        field.nil ||
+        typeof field.sort !== 'string'
+      )
+        fail(spread, 'Only required scalar fields can be copied from a mapped element');
+      values.set(field.name, [scalar(copied, field.name, field.sort)]);
+    }
+  }
   if (pairs) values.set('length', [{ kind: 'literal', value: given.length, loc }]);
   for (const [name, part] of given) {
     const value = armOf(lowering, part);
     const field = shape.find((f) => f.name === name);
+    if (conditional && part === conditional.value) {
+      if (!field?.optional || typeof field.sort !== 'string' || field.array || field.when || element(name)?.initializer)
+        fail(part, 'A conditional spread needs an optional scalar field');
+      values.set(name, [
+        {
+          kind: 'conditional',
+          test: lowering.condition(conditional.test, scope, mode),
+          yes: convert(lowering.expression(part, scope, mode), field.sort, part),
+          else: convert(absent, field.sort, part),
+          loc: location(part),
+        },
+      ]);
+      continue;
+    }
     // The default also replaces undefined.
     if (element(name)?.initializer && isUndefined(lowering, value, scope)) continue;
     if (!field) {

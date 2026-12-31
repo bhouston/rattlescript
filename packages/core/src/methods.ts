@@ -3788,6 +3788,8 @@ export function misfitOf(
     follow(giver);
   };
   const follow = (inner: ts.Node): void => {
+    // In `{ chars: existingChars }`, chars names a property, even if a local shares the name.
+    if (ts.isIdentifier(inner) && ts.isBindingElement(inner.parent) && inner.parent.propertyName === inner) return;
     const binding = ts.isIdentifier(inner) && bindingOf(inner);
     if (binding)
       for (const use of namesOf(inner.getSourceFile()).get(inner.text)!)
@@ -3903,6 +3905,26 @@ function argumentsFor(
       (ts.isElementAccessExpression(callee) && called === undefined) ||
       (callee.kind === ts.SyntaxKind.SuperKeyword && ts.isConstructorDeclaration(fn));
     if (!fits) return [];
+    // Two local callbacks can have the same spelling. A direct call of another constant arrow cannot call this one.
+    if (
+      ts.isVariableDeclaration(owner) &&
+      owner.initializer === fn &&
+      ts.isArrowFunction(fn) &&
+      ts.isIdentifier(callee)
+    ) {
+      const other = bindingOf(callee)?.parent;
+      if (
+        other &&
+        other !== owner &&
+        ts.isVariableDeclaration(other) &&
+        ts.isIdentifier(other.name) &&
+        ts.isVariableDeclarationList(other.parent) &&
+        other.parent.flags & ts.NodeFlags.Const &&
+        other.initializer &&
+        ts.isArrowFunction(other.initializer)
+      )
+        return [];
+    }
     // A computed call such as callbacks[key]() cannot invoke a class constructor.
     if (ts.isConstructorDeclaration(fn) && ts.isCallExpression(call) && callee.kind !== ts.SyntaxKind.SuperKeyword)
       return [];
