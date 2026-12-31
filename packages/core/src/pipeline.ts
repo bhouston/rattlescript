@@ -920,6 +920,18 @@ async function checkGroup(
   };
 }
 
+function proofLevel(item: Assumptions): NonNullable<CompileReport['proofLevels']>[number] {
+  const { name, file, line, column } = item;
+  const reasons: string[] = [];
+  if (item.scope === 'isolated') reasons.push('isolated declarations and field types hold at runtime');
+  if (item.closedRegexImports) reasons.push('all regular expression imports are known');
+  if (item.smallAngleTrig) reasons.push('trigonometric accuracy of ' + item.smallAngleTrig.implementation);
+  if (item.nativeQueuePush) reasons.push(item.nativeQueuePush + ' uses native push');
+  for (const declaration of item.trusted)
+    reasons.push('contract of ' + declaration.name + (declaration.package ? ' from ' + declaration.package : ''));
+  return { name, file, line, column, level: reasons.length ? 'conditional' : 'core', reasons };
+}
+
 // List the inputs and goals of each proof at their positions in the original source.
 function describeProofs(
   { verified, signatures, goals }: GroupResult,
@@ -1117,7 +1129,7 @@ async function checkProgram(
     });
   }
   if (pass && !classes) pass.declarations = loaded.declarationFiles;
-  const trusted = describe && declarationIndex(loaded.contracts);
+  const trusted = (describe || config.proofLevels) && declarationIndex(loaded.contracts);
   const verbatim = !!config.compilerOptions?.verbatimModuleSyntax;
   const {
     groups: connected,
@@ -1864,6 +1876,7 @@ export async function analyze(
   tests?.cases.push(...found.cases);
   tests?.reasons.push(...found.reasons);
   const stopped = typeErrors.length ? { typeErrors } : {};
+  const levels = config.proofLevels ? [...found.assumptions] : undefined;
   const tags = found.tagWarnings;
   if (!checked) return { verified, diagnostics, ...stopped, ...(tags.length && { warnings: tags }), outputs: [] };
   const { loaded } = checked;
@@ -1894,6 +1907,7 @@ export async function analyze(
       checked,
       kinds,
     );
+    levels?.push(...methods.assumptions);
     assumptions?.push(...methods.assumptions);
     evidence?.push(...methods.evidence);
     tests?.cases.push(...methods.cases);
@@ -1934,6 +1948,7 @@ export async function analyze(
   if (built) diagnostics.push(...built.diagnostics);
   return {
     verified,
+    ...(levels && { proofLevels: levels.map(proofLevel) }),
     ...(trusted.length && { trusted }),
     diagnostics,
     ...(throws.length && { mayThrow: throws }),

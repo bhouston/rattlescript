@@ -15,6 +15,17 @@ Keep four limits in mind.
 
 Keep regression tests that run the code you ship against independently chosen expected results. For example, a test that expects `discount(100n, 100n)` to return `0n` catches a full-price charge even if someone removes the [clause covering that case](jsdoc.md#check-a-discount).
 
+## Proof levels
+
+`vsc check` groups successful proofs by the assumptions they use. Both levels rely on the verifier, its model of JavaScript, the numeric mode and the input conditions above. A core proof can still have a weak contract.
+
+- **Core** covers module proofs with none of the extra premises below.
+- **Verified under assumptions** covers isolated checks, including the class pass that relies on field types. It also covers a proof that depends on a trusted declaration directly or through a callee. This includes `@trusted`, package contracts and built-in packs such as ES. A native global queue, a closed set of regular expression imports or a special trigonometric accuracy assumption also puts a proof in this group.
+
+The text report lists the extra premises by function. In `--json`, `proofLevels` follows the order of `verified` and gives each declaration's location, `level` (`core` or `conditional`) and `reasons`. Library callers can request the same list with `{ proofLevels: true }`. Use `--assumptions` for the underlying declarations.
+
+Run `vsc check --require-core` in CI to fail on either a conditional proof or a trusted declaration, even an unused one. As with a regular check, choose `--all` to include uncontracted functions in project mode.
+
 ## How checking works
 
 VerifyScript reads your code with the TypeScript compiler in strict mode. It follows each branch of a function with symbols in place of values, and asks the Z3 solver whether any permitted input breaks a contract or a built-in check. If the solver finds one, you get it as a [counterexample](diagnostics.md).

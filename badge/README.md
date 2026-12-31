@@ -58,3 +58,27 @@ For a public repository, replace `OWNER` and `REPO` in this README link. GitHub 
 ```
 
 The image appears after the first successful publication and may be cached for a few minutes. For private repositories, keep the result in the job summary unless you have an image host accessible to the intended readers.
+
+## Show proof levels separately
+
+Use a revision of the check action and CLI that supports [proof levels](../packages/docs/docs/verification.md#proof-levels). Add two outputs to the verify job.
+
+```yaml
+core: ${{ steps.check.outputs.core-coverage }}
+conditional: ${{ steps.check.outputs.conditional-coverage }}
+```
+
+Publish each percentage in its own file in the badge job. Both use the same denominator as verified coverage. Each percentage is rounded down independently to two decimal places.
+
+```yaml
+- uses: bhouston/verifyscript/badge@main
+  with:
+    label: core
+    file: core.svg
+    coverage: ${{ needs.verify.outputs.core }}
+- uses: bhouston/verifyscript/badge@main
+  with:
+    label: under assumptions
+    file: conditional.svg
+    coverage: ${{ needs.verify.outputs.conditional }}
+```

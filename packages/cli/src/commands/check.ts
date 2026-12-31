@@ -34,6 +34,11 @@ export const command = defineCommand({
       parser,
       'JavaScript, TypeScript or .vts files, or globs such as "src/**/*.ts". Without files, check the project of the nearest tsconfig.json',
     ).options({
+      'require-core': {
+        type: 'boolean',
+        conflicts: ['init-proof', 'watch'],
+        describe: 'Fail if a proof needs extra assumptions or a declaration is trusted',
+      },
       'init-proof': {
         type: 'string',
         requiresArg: true,
@@ -148,6 +153,7 @@ export const command = defineCommand({
     } as const),
   async handler(args) {
     const { options, summaries } = verificationOptions(args);
+    options.proofLevels = true;
     options.isolated = args.isolated;
     options.strictStores = args.strictStores;
     options.closedRegexImports = args.closedRegexImports;
@@ -192,7 +198,7 @@ export const command = defineCommand({
     const project = load();
     const { files, compilerOptions, skipped } = project;
     Object.assign(options, { compilerOptions, otherFiles: skipped });
-    const rest = { summaries, ...leftOut(project), ...nullChecks(compilerOptions) };
+    const rest = { requireCore: args.requireCore, summaries, ...leftOut(project), ...nullChecks(compilerOptions) };
     if (args.initProof !== undefined || args.proof !== undefined) {
       if (args.files.length !== 1 || files.length !== 1)
         throw new Error('Provide one TypeScript file for the loop proof');
@@ -294,13 +300,26 @@ function reportCoverage(report: Report & Partial<ReviewReport>, checked: number,
   const percent = total ? (100 * verified) / total : 0;
   const coverage = total ? Math.floor((10000 * verified) / total) / 100 : 0;
   const summary = `${verified} verified, ${trusted} trusted, ${checked} checked, ${skipped} skipped. Verified coverage ${coverage}% (minimum ${minimum}%).`;
-  console.log(summary);
+  const conditional = report.proofLevels?.filter((p) => p.level === 'conditional').length ?? 0;
+  const core = verified - conditional;
+  const share = (n: number) => (total ? Math.floor((10000 * n) / total) / 100 : 0);
+  const split =
+    core +
+    ' core (' +
+    share(core) +
+    '%), ' +
+    conditional +
+    ' verified under assumptions (' +
+    share(conditional) +
+    '%).';
+  console.log(summary, split);
   const strength = report.strength && strengthCounts(report.strength);
   const { GITHUB_OUTPUT, GITHUB_STEP_SUMMARY } = process.env;
   if (GITHUB_OUTPUT)
     appendFileSync(
       GITHUB_OUTPUT,
-      `verified=${verified}\ntrusted=${trusted}\nchecked=${checked}\ncoverage=${coverage}\n` +
+      `core=${core}\nconditional=${conditional}\ncore-coverage=${share(core)}\nconditional-coverage=${share(conditional)}\n` +
+        `verified=${verified}\ntrusted=${trusted}\nchecked=${checked}\ncoverage=${coverage}\n` +
         (strength
           ? Object.entries(strength.counts)
               .map(([status, n]) => `${status}=${n}\n`)
@@ -308,7 +327,10 @@ function reportCoverage(report: Report & Partial<ReviewReport>, checked: number,
           : ''),
     );
   if (GITHUB_STEP_SUMMARY)
-    appendFileSync(GITHUB_STEP_SUMMARY, `## VerifyScript\n\n${summary}\n${strength ? `\n${strength.text}\n` : ''}`);
+    appendFileSync(
+      GITHUB_STEP_SUMMARY,
+      `## VerifyScript\n\n${summary} ${split}\n${strength ? `\n${strength.text}\n` : ''}`,
+    );
   if (percent < minimum) {
     console.error(`::error::Verified coverage ${coverage}% is below the required ${minimum}%`);
     process.exitCode = 1;
