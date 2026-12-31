@@ -1201,3 +1201,19 @@ export function field(o: { v: O }): number { return typeof o.v === 'number' ? 1 
     'Checked exports cannot check a value that can be a scalar or an object',
   );
 });
+
+test('a JavaScript number or array result can return its input by name', async () => {
+  const code = (claim: string) => `/**
+ * @param {number[]} a
+ * @returns {number | number[]}
+ * @ensures ${claim}
+ */
+export function flatten(a) {
+  return a.length === 0 ? 0 : a;
+}`;
+  expect(await check(code('a.length !== 0 || result === 0'), 'js')).toEqual({ verified: ['flatten'], messages: [] });
+  expect(await check(code('result === 0'), 'js')).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  expect((await check(code('true').replace('return a.length', 'a.push(1); return a.length'), 'js')).verified).toEqual(
+    [],
+  );
+});

@@ -245,7 +245,7 @@ export function checkArrayReads(
   declaration: CheckedFunction | ts.MethodDeclaration | ts.AccessorDeclaration | ts.ConstructorDeclaration,
   checker: ts.TypeChecker,
   functions: ReadonlyMap<ts.Node, string>,
-  { params, arrayResult, missing, promise, heap }: Fn,
+  { params, arrayResult, sharesInput, missing, promise, heap }: Fn,
 ) {
   for (const param of declaration.parameters) {
     const element = plainElement(param, checker);
@@ -281,7 +281,7 @@ export function checkArrayReads(
       if (written(node)) changed(node);
       if (ts.isForOfStatement(use) && use.expression === node) return;
       if (ts.isTemplateSpan(use)) return;
-      if (arrayResult && !missing && !promise && !heap && isReturned(node, declaration)) return;
+      if ((arrayResult || sharesInput) && !missing && !promise && !heap && isReturned(node, declaration)) return;
       if (tested(node) || isArrayTest(use, checker)) return;
       if (ts.isSpreadElement(use) && ts.isArrayLiteralExpression(use.parent)) return;
       if (
