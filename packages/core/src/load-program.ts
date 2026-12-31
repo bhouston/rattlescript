@@ -532,11 +532,13 @@ function rewriteProgram(
   const isolatedGlobals = () => {
     const methods = ['log', 'info', 'warn', 'error', 'debug'].map((method) => method + '(...args: unknown[]): void;');
     const page = [...methodSources.page].flatMap((name) =>
-      timerFunctions.includes(name)
-        ? `declare function ${name}(id?: number): void;`
-        : hasPage
-          ? `declare var ${name}: Window['${name}'];`
-          : [],
+      name === '__DEV__'
+        ? 'declare const __DEV__: boolean;'
+        : timerFunctions.includes(name)
+          ? `declare function ${name}(id?: number): void;`
+          : hasPage
+            ? `declare var ${name}: Window['${name}'];`
+            : [],
     );
     const text = ['declare var console: { ' + methods.join(' ') + ' };', ...page].join('\n');
     return ts.createSourceFile(globalsLib, text, ts.ScriptTarget.ES2022, true);

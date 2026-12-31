@@ -1234,7 +1234,7 @@ function project(
   // The projection leaves out a `const screen = ...` that it cannot copy, which must not become the screen of the page.
   if (!classesOnly) {
     const names = namesOf(ts.createSourceFile(source.fileName, parsed.text, ts.ScriptTarget.ES2022, true));
-    for (const name of [...pageObjects, ...timerFunctions]) {
+    for (const name of [...pageObjects, ...timerFunctions, '__DEV__']) {
       const isUse = (id: ts.Identifier) => !(ts.isPropertyAccessExpression(id.parent) && id.parent.name === id);
       if (!names.get(name)?.some((id) => isUse(id) && isGlobal(id))) continue;
       const own = namesOf(source)
@@ -1243,7 +1243,9 @@ function project(
       if (own)
         return error(
           own.getStart(),
-          `Isolated mode leaves out the declaration of ${name}. Rename it, because a page has ${timerFunctions.includes(name) ? 'a function' : 'an object'} of this name`,
+          name === '__DEV__'
+            ? 'Isolated mode leaves out this declaration of __DEV__. Rename it to distinguish it from the build flag'
+            : `Isolated mode leaves out the declaration of ${name}. Rename it, because a page has ${timerFunctions.includes(name) ? 'a function' : 'an object'} of this name`,
         );
       methodSources.page.add(name);
     }
