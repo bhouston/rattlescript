@@ -1,24 +1,11 @@
 import type { Fn } from '@verifyscript/ir';
 import { basename } from 'node:path';
 import ts from 'typescript';
-import { localStores } from './store-identity.js';
+import { literal, localStores, type Scalar } from './store-identity.js';
 import { location } from './unsupported.js';
 
 // A field name is shared by all possible aliases, including objects seen through a structural type. Do not use
 // TypeScript to exclude an alias here: it might be precisely the type that an unchecked operation has broken.
-type Scalar = 'number' | 'string' | 'bigint' | 'boolean';
-function literal(node: ts.Expression): Scalar | undefined {
-  if (ts.isNumericLiteral(node)) return 'number';
-  if (ts.isStringLiteralLike(node)) return 'string';
-  if (ts.isBigIntLiteral(node)) return 'bigint';
-  if (node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword) return 'boolean';
-  if (ts.isParenthesizedExpression(node)) return literal(node.expression);
-  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken) {
-    const sort = literal(node.operand);
-    if (sort === 'number' || sort === 'bigint') return sort;
-  }
-}
-
 function index(files: readonly ts.SourceFile[], identity: boolean) {
   const local = new Set<ts.Node>();
   type Problem = { node: ts.Node; reason: string };
@@ -77,7 +64,7 @@ function index(files: readonly ts.SourceFile[], identity: boolean) {
       } else if (ts.isDeleteExpression(node)) assignment(node.expression);
       else if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
         // A direct call on scalar constants cannot give the callee a reference to an existing object.
-        if (!ts.isIdentifier(node.expression) || node.arguments?.some((arg) => !literal(arg)))
+        if (!local.has(node) && (!ts.isIdentifier(node.expression) || node.arguments?.some((arg) => !literal(arg))))
           refuse(node, 'call with an untracked receiver or argument');
       } else if (
         !ts.isIdentifier(node) &&

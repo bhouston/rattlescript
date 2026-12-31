@@ -91,7 +91,19 @@ vsc check -p tsconfig.json --strict-stores
 
 The second command enables an experimental check. You can also set `strictStores: true` in the configuration file or pass it to `verify`. A `Strict stores` diagnostic means the checker could not justify the field assumption. The program might still be correct. Inspect the reported code and the affected declarations before changing the program.
 
-If an unrelated temporary object causes a refusal, try `--strict-stores --store-identity` or set both `strictStores` and `storeIdentity` to `true`. For example, in a function with `const tmp = { x: 0 }; const alias = tmp; alias.x = value;`, the write cannot change a caller’s `point.x`. The experiment checks all uses of the local object. Passing it to another function, returning it, capturing it or writing a new key keeps the ordinary strict check. Writes to `this.x` and parameter fields still count.
+If an unrelated temporary object causes a refusal, try `--strict-stores --store-identity` or set both `strictStores` and `storeIdentity` to `true`. For example, in a function with `const tmp = { x: 0 }; const alias = tmp; alias.x = value;`, the write cannot change a caller’s `point.x`. The experiment checks all uses of the local object. Returning it, capturing it or writing a new key keeps the ordinary strict check. Writes to `this.x` and caller-supplied parameters still count.
+
+A local helper can also initialize the temporary object. For example, these statements can appear together in a function body.
+
+```js
+const tmp = { x: 0 };
+const init = (p, value) => {
+  p.x = value;
+};
+init(tmp, 1);
+```
+
+Every use of `init` must be a direct call like this one, with a confined first argument and scalar literals for the rest. The helper may only assign existing data fields from scalar values. An additional call such as `init(point, 1)` on a parameter or returning `init` restores the ordinary audit for all its calls.
 
 Both options are off by default. `storeIdentity` alone has no effect. Neither option inserts runtime guards or checks code outside the supplied program. The other assumptions above still apply.
 
