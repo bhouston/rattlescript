@@ -128,3 +128,36 @@ test('checked frames accept a proved call through both the config and the CLI', 
     JSON.parse(run('check', '--no-config', '--isolated', '--checked-frames', '--json', 'point.js').stdout),
   ).toEqual(checked);
 }, 60000);
+
+test('store identity refines strict stores through config and CLI', () => {
+  const { write, run } = fixture();
+  write(
+    'local.js',
+    `
+    export class Counter {
+      x = 0;
+      /** @ensures result === true */
+      ok() { return typeof this.x === 'number'; }
+    }
+    export function work(value) {
+      const tmp = { x: 0 };
+      const alias = tmp;
+      alias.x = value;
+    }
+  `,
+  );
+  const config = defineConfig({
+    isolated: true,
+    files: ['local.js'],
+    json: true,
+    strictStores: true,
+    storeIdentity: true,
+  });
+  write('verify.config.js', 'export default ' + JSON.stringify(config));
+  const check = (...args: string[]) => JSON.parse(run('check', ...args).stdout);
+  expect(check()).toMatchObject({ verified: ['Counter.ok'], diagnostics: [] });
+  expect(check('--no-store-identity').verified).toEqual([]);
+  expect(
+    check('--no-config', '--isolated', '--strict-stores', '--store-identity', '--json', 'local.js').verified,
+  ).toEqual(['Counter.ok']);
+}, 60000);

@@ -1,6 +1,7 @@
 import type { Fn } from '@verifyscript/ir';
 import { basename } from 'node:path';
 import ts from 'typescript';
+import { localStores } from './store-identity.js';
 import { location } from './unsupported.js';
 
 // A field name is shared by all possible aliases, including objects seen through a structural type. Do not use
@@ -18,7 +19,8 @@ function literal(node: ts.Expression): Scalar | undefined {
   }
 }
 
-function index(files: readonly ts.SourceFile[]) {
+function index(files: readonly ts.SourceFile[], identity: boolean) {
+  const local = new Set<ts.Node>();
   type Problem = { node: ts.Node; reason: string };
   const uncertain = new Map<string, Problem>();
   const values = new Map<string, Map<Scalar, ts.Node>>();
@@ -28,6 +30,7 @@ function index(files: readonly ts.SourceFile[]) {
     else if (!uncertain.has(key)) uncertain.set(key, { node, reason });
   };
   const store = (key: ts.PropertyName, value?: ts.Expression) => {
+    if (local.has(key)) return;
     if (!ts.isIdentifier(key) && !ts.isStringLiteral(key) && !ts.isPrivateIdentifier(key))
       return refuse(key, 'computed field');
     const sort = value && literal(value);
@@ -45,6 +48,8 @@ function index(files: readonly ts.SourceFile[]) {
   // passing an object to unknown code. A new expression kind has to be classified before a proof can use it.
   const visit = (node: ts.Node): void => {
     if (ts.isTypeNode(node)) return;
+    if (identity && ts.isBlock(node) && ts.isFunctionLike(node.parent))
+      for (const key of localStores(node)) local.add(key);
     if (ts.isPropertyDeclaration(node) || ts.isPropertyAssignment(node)) store(node.name, node.initializer);
     else if (
       ts.isShorthandPropertyAssignment(node) ||
@@ -113,7 +118,7 @@ function index(files: readonly ts.SourceFile[]) {
 }
 
 /** An extra proof condition evaluated before solving, shared by the ordinary and method passes. */
-export function strictStores(files: () => readonly ts.SourceFile[]) {
+export function strictStores(files: () => readonly ts.SourceFile[], identity = false) {
   let check: ReturnType<typeof index> | undefined;
   return (fn: Fn) => {
     const fields = [...(fn.heap ?? [])];
@@ -126,7 +131,7 @@ export function strictStores(files: () => readonly ts.SourceFile[]) {
     }
     for (const { name, sort } of fields) {
       if (sort === 'object' || name.startsWith('#')) return 'Strict stores: indirect field. Cannot track ' + name;
-      const problem = (check ??= index(files()))(name, sort);
+      const problem = (check ??= index(files(), identity))(name, sort);
       if (!problem) continue;
       const { file, line, column } = location(problem.node);
       return (

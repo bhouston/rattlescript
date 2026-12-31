@@ -90,3 +90,56 @@ test('an isolated projection keeps the stores in unannotated code', async () => 
   expect(result.verified).toEqual([]);
   expect(result.diagnostics.map((d) => d.message).join('\n')).toContain('Strict stores: computed or indirect write');
 });
+
+test('store identity isolates only a fresh allocation and all of its immutable aliases', async () => {
+  const reader = source('identity.ts', counter);
+  const writer = (tail: string) =>
+    source(
+      'local.ts',
+      `
+    export function work(value: any) {
+      const tmp = { x: value };
+      const first = tmp, second = first;
+      second.x = value;
+      ${tail}
+    }`,
+    );
+  const session = createVerificationSession();
+  const check = async (storeIdentity: boolean, strictStores = true) =>
+    (await session.verify([reader], { strictStores, storeIdentity, otherFiles: [join(dir, 'local.ts')] })).verified;
+  writer('return tmp.x;');
+  expect(await check(false)).toEqual([]);
+  expect(await check(true)).toEqual(['Counter.ok']);
+  expect(await check(false)).toEqual([]);
+  expect(await check(true)).toEqual(['Counter.ok']);
+  writer('return first;');
+  expect(await check(true)).toEqual([]);
+  expect(await check(true, false)).toEqual(['Counter.ok']);
+  writer('return tmp.x;');
+  expect(await check(true)).toEqual(['Counter.ok']);
+});
+
+test('isolated JavaScript keeps unsafe parameter effects separate from confined stores', async () => {
+  const session = createVerificationSession();
+  const check = async (target: string) => {
+    const file = source(
+      'local.js',
+      `
+      export class Counter {
+        constructor() { this.x = 0; }
+        /** @returns {boolean}
+         * @ensures result === true */
+        ok() { return typeof this.x === 'number'; }
+      }
+      export function f(point, value) {
+        const tmp = { x: 0 };
+        tmp.x = value;
+        tmp.x = (${target}.x = value);
+      }
+    `,
+    );
+    return (await session.verify([file], { isolated: true, strictStores: true, storeIdentity: true })).verified;
+  };
+  expect(await check('tmp')).toContain('Counter.ok');
+  expect(await check('point')).not.toContain('Counter.ok');
+});

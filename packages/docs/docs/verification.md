@@ -91,7 +91,9 @@ vsc check -p tsconfig.json --strict-stores
 
 The second command enables an experimental check. You can also set `strictStores: true` in the configuration file or pass it to `verify`. A `Strict stores` diagnostic means the checker could not justify the field assumption. The program might still be correct. Inspect the reported code and the affected declarations before changing the program.
 
-The option is off by default. It does not insert runtime guards or check code outside the supplied program. The other assumptions above still apply.
+If an unrelated temporary object causes a refusal, try `--strict-stores --store-identity` or set both `strictStores` and `storeIdentity` to `true`. For example, in a function with `const tmp = { x: 0 }; const alias = tmp; alias.x = value;`, the write cannot change a caller’s `point.x`. The experiment checks all uses of the local object. Passing it to another function, returning it, capturing it or writing a new key keeps the ordinary strict check. Writes to `this.x` and parameter fields still count.
+
+Both options are off by default. `storeIdentity` alone has no effect. Neither option inserts runtime guards or checks code outside the supplied program. The other assumptions above still apply.
 
 ## An example from Three.js
 
