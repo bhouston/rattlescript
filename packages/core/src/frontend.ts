@@ -62,6 +62,7 @@ import {
   recordFields,
   presentType,
   recordShape,
+  presentRecordShape,
   recordValues,
   rowShape,
   valueShape,
@@ -3377,7 +3378,7 @@ export function lower(
               ? (nullableSchema(array, checker, numericPolicy) ??
                 arrayLikeShape(array, checker, numericPolicy) ??
                 pairShape(array, checker, numericPolicy) ??
-                recordShape(array, checker, numericPolicy, {
+                presentRecordShape(array, checker, numericPolicy, {
                   ...reading(keys),
                   arrays: true,
                   ...withUnions(checker, numericPolicy),
