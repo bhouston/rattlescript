@@ -73,3 +73,29 @@ test('negating an optional object guards the following field read', async () => 
     witness: { anchor: 'undefined' },
   });
 });
+
+test('a writer can use a helper that guards a possibly absent object', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'optional-helper-'));
+  try {
+    const file = join(dir, 'guard.ts');
+    writeFileSync(
+      file,
+      `${point}
+    /** @ensures implies(label === undefined, !result) */
+    function overlaps(label: Point | undefined, bounds: Point): boolean {
+      if (!label) return false;
+      return label.x === bounds.x;
+    }
+    /** @ensures target.y === 1 */
+    export function mark(target: Point, other: Point): void {
+      target.y = 1;
+      overlaps(other, target);
+    }`,
+    );
+    const report = await verify([file]);
+    expect(report.diagnostics).toEqual([]);
+    expect(report.verified).toEqual(expect.arrayContaining(['overlaps', 'mark']));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
