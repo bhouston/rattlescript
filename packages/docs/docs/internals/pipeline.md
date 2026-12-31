@@ -292,6 +292,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **Counter steps.** `counterStep` in `linear-invariants.ts` computes the largest advance when every path moves in the same direction. Guard inference uses it to bound overshoot. Only a fixed advance can generate an exact step relation. The engine checks progress and the proposed bounds on every path.
 
+**Untagged record arguments.** When a parameter accepts several record types, `mixed` in `tagged-unions.ts` leaves fields missing from a member optional and unconstrained. If a named argument omits such a field in its declaration, `recordArgument` in `lower-records.ts` supplies an arbitrary value. Structural typing allows the field to be present at runtime. Shared fields still come from the argument.
+
 **Exact array sums.** For a contract with a zero seed and a callback that just adds the next element, `reduce` in `lower-arrays.ts` sets the count to the array length. Loop inference substitutes the current index for that length. `Execution.prefix` gives the empty prefix its seed and relates each nonempty prefix to its predecessor using bigint or rounded float64 addition. The engine checks this relation as a candidate invariant for the loop. It assumes no associativity.
 
 **Repeated attempts.** `solveAlone` can check one function more than once:
