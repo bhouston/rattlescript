@@ -197,11 +197,24 @@ export function f(items, i, k) { return items[i][k]; }`;
   expect(await check(elements(''))).toEqual({ verified: [], messages: ['Array index out of bounds'] });
 });
 
+test('a finite key on a dictionary can select a missing entry', async () => {
+  const file = join(dir, 'finite-dictionary-key.ts');
+  writeFileSync(
+    file,
+    `
+export function required(p: Record<string, number>, k: 'x' | 'y'): number { return p[k]; }
+/** @ensures Object.is(result, p[k]) */
+export function maybe(p: Record<string, number>, k: 'x' | 'y'): number | undefined { return p[k]; }`,
+  );
+  const { verified, diagnostics } = await verify([file]);
+  expect(verified).toEqual(['maybe']);
+  expect(diagnostics).toMatchObject([{ message: 'p[k] can be undefined', counterexample: expect.any(Object) }]);
+});
+
 test('a key that can name no known field is refused', async () => {
   const file = join(dir, 'unknown-key.ts');
   for (const [parameters, message] of [
     ['p: { x: number; y: number }, k: string', /TS7053|The key must name a field/],
-    ["p: Record<string, number>, k: 'x' | 'y'", 'Read record fields by name'],
     ["p: { x: { a: number }; y: { a: number } }, k: 'x' | 'y'", 'Read record fields by name'],
   ] as const) {
     writeFileSync(file, `export function f(${parameters}): unknown { return p[k]; }`);

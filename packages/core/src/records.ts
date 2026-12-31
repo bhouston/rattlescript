@@ -449,7 +449,8 @@ function utilityMembers(type: ts.TypeReferenceNode, name: string, checker: ts.Ty
   if (!record) {
     // A finite Pick can leave all the index signatures of an intersection behind.
     // Require an explicit, unambiguous origin for every selected property.
-    if (name !== 'Pick' || !checker.getTypeFromTypeNode(type.typeArguments![0]!).isIntersection()) return;
+    const argument = checker.getTypeFromTypeNode(type.typeArguments![0]!);
+    if (name !== 'Pick' || !(argument.isIntersection() || argument.flags & ts.TypeFlags.TypeParameter)) return;
     const fields = checker.getPropertiesOfType(whole);
     if (
       !fields.length ||
@@ -462,7 +463,17 @@ function utilityMembers(type: ts.TypeReferenceNode, name: string, checker: ts.Ty
       )
     )
       return;
-    return foundMembers(type, whole, [type], checker);
+    const selected = foundMembers(type, whole, [type], checker);
+    if (argument.flags & ts.TypeFlags.TypeParameter) {
+      // T[K] can be narrower at a call. Use only the scalar upper bound
+      // declared by the constraint, retaining its written numeric type.
+      for (const member of selected.list) {
+        const bound = member.type && checker.getBaseConstraintOfType(member.type);
+        if (!bound || !knownSort(bound) || !plain(bound)) return;
+        member.type = bound;
+      }
+    }
+    return selected;
   }
   const made = new Map(checker.getPropertiesOfType(whole).map((f) => [f.name, f]));
   const list = record.list.flatMap((member): Member[] => {
@@ -1750,4 +1761,65 @@ export const maybeOf = (shape: Shape) =>
 /** Whether a record parameter contains a Map or Set. */
 export function collectionFields(shape: readonly Pick<Shape[number], 'collection' | 'sort'>[]): boolean {
   return shape.some((field) => !!field.collection || (typeof field.sort !== 'string' && collectionFields(field.sort)));
+}
+
+/** A const alias of a parameter, cast through unknown to a list of optional properties. */
+export function extraCast(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
+  const cast = d.initializer;
+  if (
+    !cast ||
+    !ts.isAsExpression(cast) ||
+    !ts.isTypeLiteralNode(cast.type) ||
+    !ts.isAsExpression(cast.expression) ||
+    cast.expression.type.kind !== ts.SyntaxKind.UnknownKeyword ||
+    !ts.isIdentifier(cast.expression.expression) ||
+    d.type ||
+    !ts.isIdentifier(d.name) ||
+    !ts.isVariableDeclarationList(d.parent) ||
+    !(d.parent.flags & ts.NodeFlags.Const)
+  )
+    return;
+  const source = cast.expression.expression;
+  const param = checker.getSymbolAtLocation(source)?.valueDeclaration;
+  if (
+    !param ||
+    !ts.isParameter(param) ||
+    !ts.isFunctionDeclaration(param.parent) ||
+    !param.parent.body ||
+    d.parent.parent.parent !== param.parent.body
+  )
+    return;
+  const names: string[] = [];
+  for (const member of cast.type.members) {
+    if (
+      !ts.isPropertySignature(member) ||
+      !ts.isIdentifier(member.name) ||
+      !member.questionToken ||
+      member.name.text in Object.prototype
+    )
+      return;
+    names.push(member.name.text);
+  }
+  if (names.length) return { source, param, names };
+}
+
+/** The cast promises nothing about a field outside the parameter type. Read the same arbitrary value through every alias. */
+export function extraFields(param: ts.ParameterDeclaration, shape: Shape, checker: ts.TypeChecker) {
+  const fn = param.parent;
+  if (!ts.isFunctionDeclaration(fn) || !fn.body || !ts.isIdentifier(param.name)) return;
+  const type = checker.getTypeAtLocation(param);
+  if (type.isUnionOrIntersection() || type.isClass() || type.getStringIndexType()) return;
+  for (const statement of fn.body.statements) {
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const d of statement.declarationList.declarations) {
+      const cast = extraCast(d, checker);
+      if (cast?.param !== param) continue;
+      for (const name of cast.names) {
+        if (type.getProperty(name) || shape.some((f) => f.name === name)) continue;
+        const problem = shapeStore(type, name, checker);
+        if (problem) unsupported(d, problem);
+        shape.push({ name, sort: 'unknown', optional: true });
+      }
+    }
+  }
 }
