@@ -67,6 +67,7 @@ module.exports = {
             'case-studies/openlayers',
             'case-studies/openspec',
             'case-studies/orca',
+            'case-studies/pi',
             'case-studies/pixijs',
             'case-studies/playcanvas',
             'case-studies/pretext',
