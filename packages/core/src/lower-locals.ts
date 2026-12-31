@@ -595,7 +595,7 @@ export function assign(
   if (lowering.nullable && storedTypeof(left, checker))
     fail(left, 'A local that keeps typeof cannot be assigned again');
   const binding = localDeclaration(left, checker);
-  const parameter = binding && ts.isBindingElement(binding) ? ts.walkUpBindingElementsAndPatterns(binding) : binding;
+  const owner = binding && ts.isBindingElement(binding) ? ts.walkUpBindingElementsAndPatterns(binding) : binding;
   const name = lowering.irName(left);
   let sort = scope.get(name);
   if (mutable.has(name)) fail(left, 'A mutable local array cannot be reassigned. Use push or r[i] = e');
@@ -623,10 +623,10 @@ export function assign(
     isArray(sort) ||
     !binding ||
     // Postconditions read parameters at entry, so reassigning one is a plain local update.
-    (!(ts.isParameter(parameter!) && parameter.parent === declaration) &&
-      (!ts.isVariableDeclaration(binding) ||
-        !ts.isVariableDeclarationList(binding.parent) ||
-        !!(binding.parent.flags & ts.NodeFlags.Const)))
+    (!(ts.isParameter(owner!) && owner.parent === declaration) &&
+      (!ts.isVariableDeclaration(owner!) ||
+        !ts.isVariableDeclarationList(owner.parent) ||
+        !!(owner.parent.flags & ts.NodeFlags.Const)))
   )
     fail(left, unsupportedStyle(left, lowering.checker) ?? 'Assignment only supported for let locals and parameters');
   let expr: Expr;
