@@ -22,6 +22,13 @@ function run(command, params, from = cwd) {
   if (child.status !== 0) throw child.error ?? new Error(command + ' failed');
 }
 
+function applyPatch(file) {
+  run('patch', ['--batch', '--forward', '--fuzz=0', '-p1', '-i', join(here, name, file)]);
+}
+
+// JSR repackaged deno_graph 0.86.9. Keep pnpm's frozen install and registry checks for both comparisons.
+if (name === 'date-fns') applyPatch('lockfile.patch');
+
 if (manager === 'npm') run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']);
 else if (manager?.startsWith('bun@'))
   run('npx', ['--yes', manager, 'install', '--frozen-lockfile', '--ignore-scripts']);
@@ -43,7 +50,9 @@ for (const { source: input, output } of strip ?? []) {
 
 mkdirSync('study-results', { recursive: true });
 function verify(label, params = args, executable = cli) {
-  const result = spawnSync(process.execPath, [executable, 'check', '--json', ...params], {
+  // These whole-project checks exhaust the default 4 GiB heap on Linux runners.
+  const nodeArgs = name === 'hono' || name === 'react-three-fiber' ? ['--max-old-space-size=8192'] : [];
+  const result = spawnSync(process.execPath, [...nodeArgs, executable, 'check', '--json', ...params], {
     cwd,
     encoding: 'utf8',
     maxBuffer: 50 * 1024 * 1024,
@@ -58,7 +67,7 @@ function verify(label, params = args, executable = cli) {
 }
 
 function expand() {
-  run('patch', ['--batch', '--forward', '--fuzz=0', '-p1', '-i', join(here, name, 'expanded.patch')]);
+  applyPatch('expanded.patch');
 }
 
 if (mode === '--frames' || mode === '--identity') {
