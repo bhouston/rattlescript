@@ -872,9 +872,8 @@ export interface Fn {
   /** The functions inside this one whose bodies have statements, one for each call. They are `expanded`. */
   locals?: Fn[];
   /**
-   * The contract of a method that subclasses override, for a call that can run any of them. It is `expanded`, and the
-   * body only gives new values to the fields in `@writes`. These are the names of the proofs that it needs: that of the
-   * method, and one for each override.
+   * A method summary needs a proof for the method and each possible override. Its `expanded` body gives
+   * new values to the fields listed in `@writes` or inferred for a direct call with a checked frame.
    */
   relies?: string[];
   /**
@@ -886,7 +885,11 @@ export interface Fn {
   someObject?: { class?: string };
   /** A proof that this method keeps the contract of one that it overrides. The report has only the method. */
   overrides?: string;
-  /** Why no call can use the contract of the method, but only its body: it writes a field that no `@writes` lists. */
+  /** The direct fields accessed by the independently lowered method body, when all paths are known. */
+  fieldEffects?: { reads: string[]; writes: string[] };
+  /** The field permissions used by a direct summary. The engine compares these against the proved body. */
+  callFrame?: Fn['fieldEffects'];
+  /** Why a call with dynamic dispatch cannot rely on this contract. */
   unlisted?: string;
   /** The messages for `requires`, if the calls of an override are checked. */
   asks?: string[];

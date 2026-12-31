@@ -107,7 +107,7 @@ In `packages/ir/src/engine.ts`, start at `solve` near the end, then read `build`
 
 **Unions of scalars.** A type such as `string | number` or `boolean | 'auto'` has the sort `unknown` too, and its `refinement` lists the members. A field of an object can hold a union of booleans and string literals (`booleanOrLiterals` in `string-tokens.ts`).
 
-**Checked frames.** `method-source.ts` carries the experimental option to `method-lowering.ts`, which selects eligible calls and records their proof dependencies. `pipeline.ts` maps reported call sites back to the TypeScript source. The existing call logic in `engine.ts` applies the declared writes.
+**Checked frames.** `method-source.ts` carries the experimental option to `method-lowering.ts`, which selects eligible calls and records their proof dependencies. `pipeline.ts` maps reported call sites back to the TypeScript source. `engine.ts` checks that the proposed frame covers the separately proved method’s field accesses before applying its writes.
 
 **Implicit reads.** For unary plus on a simple class instance, `methods.ts` checks the dispatch of `valueOf` and rules out custom primitive conversion hooks. `method-lowering.ts` uses the checked contract for a direct numeric field return. When a getter and every override return a string literal, a hidden string field records a stable but unknown value for each receiver. This lets contracts repeat a read without choosing the base implementation.
 
