@@ -26,6 +26,14 @@ const cannotRead = (reason: string) => ({
 
 // Each function has a contract that holds and one that does not.
 test.each([
+  [
+    'a generic array',
+    'type List<T> = (xs: readonly T[]) => number;',
+    'List<bigint>',
+    '(xs) => xs.length',
+    'result === xs.length',
+    'result > xs.length',
+  ],
   ['a function type', '', '(x: bigint) => bigint', '(x) => x', 'result === x', 'result > x'],
   ['an alias', 'type F = (x: bigint) => bigint;', 'F', '(y) => y', 'result === y', 'result > y'],
   ['an interface', 'interface F { (x: bigint): bigint }', 'F', '(x) => x', 'result === x', 'result > x'],
@@ -105,6 +113,30 @@ test.each([
   const library = before.includes('LIB') ? 'export type F = (x: bigint) => bigint;' : undefined;
   expect(await check(code(right), 'ts', library)).toEqual(ok(...(type === 'typeof g' ? ['g', 'f'] : ['f'])));
   expect((await check(code(wrong), 'ts', library)).messages).toEqual(['Postcondition failed']);
+});
+
+test.each([
+  [
+    'overloads',
+    `interface GetName { (first: string): string; (first: string, last: string): string }
+/** @ensures short: implies(last === undefined, result === first) */
+export const f: GetName = (first: string, last?: string): string => (last === undefined ? first : first + ' ' + last)`,
+    "f('a')",
+  ],
+  [
+    'a rest parameter',
+    `type Merge = (...paths: string[]) => string
+/** @ensures short: implies(base === undefined, result === '')
+ * @ensures provided: implies(base !== undefined, result === base) */
+export const f: Merge = (base?: string, ...rest: string[]): string => base ?? ''`,
+    "f('a', 'b', 'c')",
+  ],
+])('an explicitly typed implementation of %s', async (_, code, call) => {
+  expect(await check(code)).toEqual(ok('f'));
+  expect((await check(code.replace('result ===', 'result !=='))).messages).toEqual(['Postcondition failed']);
+  expect(
+    await check(code + `\n/** @ensures result === 'a' */\nexport function g(): string { return ${call}; }`),
+  ).toEqual(ok('f', 'g'));
 });
 
 test('calls use the contract', async () => {
@@ -278,7 +310,7 @@ test.each([
   // TypeScript accepts any function here.
   ['an assertion', '(x: unknown) => asserts x is string', '(x) => {}', 'its result is a type predicate'],
   ['a rest parameter', '(...xs: bigint[]) => bigint', '(x, y) => y', 'its rest parameter covers x'],
-  ['a type in a generic type', 'List<bigint>', '(xs) => xs.length', 'it does not write the type of xs out'],
+  ['a nested array', 'List<bigint>', '(xs) => xs.length', 'it does not write the type of xs out'],
   ['a void result', '(x: bigint) => void', '(x) => x', 'its result is void, but the function returns a value'],
   // The parameter of a method can take less than the type says.
   [
@@ -288,7 +320,7 @@ test.each([
     'it lets callers pass a value to x that the function does not take',
   ],
 ])('%s', async (_, type, arrow, reason) => {
-  const before = 'type List<T> = (xs: readonly T[]) => number;\n';
+  const before = 'type List<T> = (xs: readonly T[][]) => number;\n';
   expect(await check(`${before}export const f: ${type} = ${arrow};`)).toEqual(cannotRead(reason));
 });
 
@@ -357,4 +389,13 @@ test('inside a function, the types stay on the function', async () => {
     expect(await check(code('', '(k: bigint): bigint'))).toEqual(ok('g'));
     expect((await check(code(': (k: bigint) => bigint', '(k)'))).verified).toEqual([]);
   }
+});
+
+test('a generic alias instantiates an array of records', async () => {
+  const code = `type Interpolate<T> = (items: ReadonlyArray<T>, t: number) => ReadonlyArray<T>;
+interface Item { readonly x: number }
+/** @ensures same: result.length === items.length */
+export const keep: Interpolate<Item> = (items, t) => (t === 0 ? items : items.slice());`;
+  expect(await check(code)).toEqual(ok('keep'));
+  expect((await check(code.replace('length ===', 'length !=='))).messages).toEqual(['Postcondition failed']);
 });

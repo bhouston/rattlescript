@@ -834,6 +834,22 @@ function lowerWith(
       }
     }
     if (!node) return;
+    // Readonly changes the type of a reference without copying the returned instance.
+    if (!param && ts.isTypeReferenceNode(node) && node.typeArguments?.length === 1) {
+      const wrapper = namedType(node);
+      const inner = node.typeArguments[0]!;
+      const instance = namedType(inner);
+      if (
+        wrapper &&
+        globalName(wrapper) === 'Readonly' &&
+        instance &&
+        !instance.generic &&
+        !instance.element &&
+        methods.classDeclaration(instance)
+      ) {
+        return { declared: declaredType(inner), supported: true, problem: undefined };
+      }
+    }
     const atOnce = () => {
       const { declaration, checker } = withContract(sources, method);
       return runsAtOnce(declaration, checker);

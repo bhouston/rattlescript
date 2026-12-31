@@ -159,7 +159,7 @@ test('a contract belongs to the implementation, whose result type it uses', asyn
   });
   expect(await check(`${overloads}/** @ensures result === 1 */\n${own('')}`)).toEqual({
     verified: [],
-    messages: ['Declare the result type of the implementation. The overloads do not say what it returns'],
+    messages: ['Postcondition failed'],
   });
   expect((await check(`${overloads}/** @ensures Object.is(result, n) */\n${own(': number')}`)).verified).toEqual(['g']);
 });
@@ -289,4 +289,13 @@ export function size<T>(values: ArrayLike<T> | null): number {
 }`;
   expect((await check(source + callers)).verified).toEqual(['toList']);
   expect((await check(callers.replace('!isList(values)', 'values === null'))).verified).toEqual(['toList', 'size']);
+});
+
+test('the inferred result of the implementation can differ from the last overload', async () => {
+  const code = `export function twice(value: number): number;
+export function twice(value: string): string;
+/** @ensures same: typeof result === typeof value */
+export function twice(value: number | string) { return value; }`;
+  expect(await check(code)).toEqual({ verified: ['twice'], messages: [] });
+  expect(await check(code.replace('===', '!=='))).toEqual({ verified: [], messages: ['Postcondition failed'] });
 });
