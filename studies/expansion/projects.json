@@ -7478,6 +7478,8 @@
     "upstream": "KnowifyLab/Understand-Anything",
     "base": "c52a8315e7e6df3c56cac6313a3d3dd9cbd7900a",
     "ref": "971c4156a847385c733d2bd504cbd7c7714bf653",
+    "manager": "pnpm@10.6.2",
+    "setup": ["prepare"],
     "args": [],
     "roots": [
       "understand-anything-plugin/packages/core/src",
