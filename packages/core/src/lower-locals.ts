@@ -171,28 +171,24 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (!ghost && !note && flags === ts.NodeFlags.Const && ts.isArrayBindingPattern(d.name) && d.initializer) {
       const call = unwrap(d.initializer);
       const result = ts.isCallExpression(call) && lowering.signatureOf(call.expression)?.fn;
-      if (result && result.arrayResult && !result.missing && !result.rows) {
+      const named = ts.isIdentifier(call) && checker.isArrayType(checker.getTypeAtLocation(call));
+      if (named || (result && result.arrayResult && !result.missing && !result.rows)) {
         const before: Stmt[] = [];
-        const array = arrayValue(
-          lowering,
-          call,
-          scope,
-          executable,
-          undefined,
-          false,
-          chained(lowering, scope, before),
-        )!;
+        const array = arrayValue(lowering, call, scope, executable, undefined, false, chained(lowering, scope, before));
+        if (!array) return fail(call, 'Expected a dense array of scalar values');
         const name = lowering.freshCallbackBinding();
         before.push({ kind: 'const', name, expr: array.expr, loc: location(call) });
         for (const [i, item] of d.name.elements.entries()) {
           if (ts.isOmittedExpression(item)) continue;
-          if (item.initializer || item.dotDotDotToken || !ts.isIdentifier(item.name))
-            return fail(item, 'A pattern for an array result needs plain names without defaults or rest');
+          if (item.initializer || !ts.isIdentifier(item.name))
+            return fail(item, 'A pattern for an array needs plain names without defaults');
           const local = lowering.introduce(item.name, scope, true);
-          scope.set(local, elementSort(array.sort));
           const loc = location(item);
           const index: Expr = { kind: 'literal', value: i, loc };
-          before.push({ kind: 'const', name: local, loc, calls: true, expr: { kind: 'index', name, index, loc } });
+          const rest = !!item.dotDotDotToken;
+          scope.set(local, rest ? array.sort : elementSort(array.sort));
+          const expr: Expr = rest ? { kind: 'slice', name, from: index, loc } : { kind: 'index', name, index, loc };
+          before.push({ kind: 'const', name: local, loc, calls: true, expr });
         }
         return before;
       }
