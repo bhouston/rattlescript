@@ -247,3 +247,36 @@ test('an array of class instances keeps the types of their fields (#1918)', asyn
     messages: expect.arrayContaining([expect.stringContaining('p.x is changed here, which can break the type')]),
   });
 });
+
+test('a swap through a matching TypeScript interface keeps the field type (#3114)', async () => {
+  const report = await check(
+    `export interface XY { x: number }
+     export class Point implements XY {
+       x: number = 0;
+       /** @ensures Object.is(that.x, old(this.x)) && Object.is(this.x, old(that.x)) */
+       swap(that: XY) {
+         const x = this.x;
+         this.x = that.x;
+         that.x = x;
+       }
+     }`,
+    { numericMode: 'float64' },
+    'ts',
+  );
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toContain('Point.swap');
+});
+
+test('an optional interface member still permits a write that breaks a class field (#3114)', async () => {
+  const report = await check(
+    `export interface XY { x?: number }
+     export class Point {
+       x: number = 0;
+       /** @ensures true */
+       clear(that: XY) { that.x = undefined; }
+     }`,
+    { numericMode: 'float64' },
+    'ts',
+  );
+  expect(report.diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining('can break the type number'));
+});
