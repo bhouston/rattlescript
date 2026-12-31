@@ -32,6 +32,7 @@ import {
 } from './int32.js';
 import {
   anyValue,
+  unknownOf,
   bool,
   hasTag,
   lifted,
@@ -1336,12 +1337,25 @@ class Execution {
   /** The result of a parameter that is a function. It has no assumptions, so that a quantifier can have one. */
   private apply(
     { name, sort, loc, args: given, fresh }: Extract<Expr, { kind: 'apply' }>,
-    args: Term[],
+    args: (Term | UnknownTerm)[],
     component = '',
-  ): Term {
+  ): Term | UnknownTerm {
     // Nothing links two reads of a promise: an object with a `then` of its own can give another value each time.
     const read = fresh ? ` await ${this.fresh++}` : '';
     const inputs = args.flatMap((arg, i) => {
+      if (arg.sort === 'unknown') {
+        // Keep every possible payload, including object and symbol identity.
+        // Unused views may differ, which can only distinguish more applications.
+        const { Int, Bool } = this.ctx;
+        return [
+          arg.tag,
+          arg.identity ?? Int.val(0),
+          arg.views.boolean?.z ?? Bool.val(false),
+          arg.views.number?.z ?? this.ctx.Float.val(0, this.ctx.Float.sort64()),
+          arg.views.bigint?.z ?? Int.val(0),
+          arg.views.string?.z ?? stringLiteral(this.ctx, ''),
+        ];
+      }
       // A position such as `i` in `test(xs[i], i)` stays an integer, because the solver cannot search for a binary64 one.
       const { value } = given[i] as { value?: number };
       const literal = Number.isSafeInteger(value) && ({ sort: 'number', z: this.ctx.Int.val(value!) } as const);
@@ -1365,6 +1379,7 @@ class Execution {
         result,
       ).call(...inputs);
     const { Int, Bool, Float, String } = this.ctx;
+    if (sort === 'unknown') return unknownOf(this.ctx, (part, result) => call(part + ' ', result));
     if (isGeneric(sort)) return { sort: 'generic', type: sort, z: call('', Int.sort()) as Arith };
     if (sort === 'bigint') return { sort, z: call('', Int.sort()) as Arith };
     if (sort === 'boolean') return bool(call('', Bool.sort()) as Bool);
@@ -5212,10 +5227,11 @@ class Execution {
         return { sort: 'bigint', z: apply.call(...args) as Arith };
       }
       case 'apply': {
-        const args = e.args.map((x): Term => {
-          const value = e.name.startsWith('#RegExp.') ? this.anyExpr(x, env, path) : evaluate(x);
-          if (value.sort !== 'unknown') return value as Term;
-          // A property such as the source belongs to the object.
+        const args = e.args.map((x): Term | UnknownTerm => {
+          const value = this.anyExpr(x, env, path);
+          if (value.sort === 'nullable') throw new Unsupported(x.loc, 'Expected a value, not null or undefined');
+          // RegExp properties depend only on object identity. Callback arguments retain all primitive views.
+          if (value.sort !== 'unknown' || !e.name.startsWith('#RegExp.')) return value;
           return { sort: 'bigint', z: value.identity ?? this.ctx.Int.const('#identity' + this.fresh++) };
         });
         // Each optional field has two stable functions of the same receiver. Evaluate the receiver only once.
@@ -5225,8 +5241,8 @@ class Execution {
             sort: 'nullable',
             type: e.sort,
             null: this.ctx.Bool.val(false),
-            undefined: missing.z as Bool,
-            value: this.apply({ ...e, sort: sortParts(e.sort).base! }, args),
+            undefined: (missing as Term).z as Bool,
+            value: this.apply({ ...e, sort: sortParts(e.sort).base! }, args) as Term,
           };
         }
         const given = this.passed(e);
@@ -5240,8 +5256,8 @@ class Execution {
             sort: 'nullable',
             type: call.sort,
             null: this.ctx.Bool.val(false),
-            undefined: this.apply(predicate, args, 'missing ').z as Bool,
-            value: this.apply(predicate, args),
+            undefined: (this.apply(predicate, args, 'missing ') as Term).z as Bool,
+            value: this.apply(predicate, args) as Term,
           };
         }
         return this.apply(call, args);

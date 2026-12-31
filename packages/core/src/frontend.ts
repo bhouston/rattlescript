@@ -162,7 +162,7 @@ import {
 import { forgetPage } from './page-state.js';
 import { matchRead, matchReads, patternArgument } from './lower-matches.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
-import { lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
+import { dictionaryPresence, lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
 import { mathConstant } from './numeric-limits.js';
 import { isGlobal, namesOf } from './scopes.js';
 import {
@@ -3358,6 +3358,11 @@ export function lower(
             firstOrder(param, 'Function parameters');
             continue;
           }
+          if (!external && !trusted && dictionaryPresence(param, checker)) {
+            firstOrder(param, 'Dictionary unions');
+            params.push({ name: id, sort: 'unknown' });
+            continue;
+          }
           if (!trusted && !external && !param.questionToken && !param.initializer) {
             const value = checker.getTypeAtLocation(param);
             const symbol = value.getSymbol();
@@ -3595,8 +3600,10 @@ export function lower(
               external || trusted
                 ? undefined
                 : objectUnion(type, checker, numericPolicy, {
+                    omitted,
                     ...reading(keys),
                     ...withUnions(checker, numericPolicy),
+                    besideFunction: !omitted && !param.initializer,
                   });
             if (held) {
               const what = 'A parameter that can be a scalar or an object';
