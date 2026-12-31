@@ -534,3 +534,22 @@ export function size(x: number): number { return Math.abs(Number.isFinite(x) ? x
   expect(report.verified).not.toContain('size');
   expect(report.messages.join()).toMatch(message);
 });
+
+test('the URL of the current module is an unknown string', async () => {
+  const run = (claim: string, extra = '') =>
+    check(
+      {
+        'src/a.ts': `${extra}
+/** @ensures ${claim} */
+export function isThisFile(url: string): boolean {
+  return url !== '' && import.meta.url === url;
+}`,
+      },
+      { lib: ['esnext', 'dom'] },
+    );
+  expect(await run("url !== '' || !result")).toMatchObject({ verified: ['isThisFile'], messages: [] });
+  expect((await run('!result')).messages.join()).toContain('Postcondition failed');
+  expect((await run('!result', 'export const meta = import.meta;')).messages.join()).toContain(
+    'module can change import.meta',
+  );
+});
