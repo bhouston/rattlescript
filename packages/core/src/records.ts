@@ -30,6 +30,7 @@ import {
   scalarAnnotation,
   canBeFalse,
   scalarUnion,
+  scalarSort,
   takesScalar,
   type Policy,
 } from './declared-sorts.js';
@@ -870,6 +871,18 @@ function recordField(
   const sort = numericSort(numericType);
   if (sort) return { name, sort: admit(sort), ...refined(numericType), ...mark };
   const whole = member.type ?? checker.getTypeFromTypeNode(propType);
+  if (
+    whole.flags & ts.TypeFlags.TypeParameter &&
+    !whole.getConstraint() &&
+    !optional &&
+    !indexed &&
+    !defaulted &&
+    !policy.changes &&
+    !policy.method &&
+    !reading?.all
+  ) {
+    return { name, sort: scalarSort(whole, prop, written, checker, policy) };
+  }
   // A package function could change an object in the field, or call a function there. A field that the function does not
   // read has no input, so that a caller can pass a value of any type there. In an object that can change, a field has one
   // type in all functions, and a write could end what a test has found.
