@@ -4573,6 +4573,39 @@ export function run(room: Room): boolean {
 const plainTypes = 'type B = { a: number }; type Tree = { v: number; b: B };';
 const interfaces = 'interface B { a: number } interface Tree { v: number; b: B }';
 const storedGetters: [store: string, members: string, outside?: string][] = [
+  [
+    'a named literal passed through any',
+    't: Tree = { v: 1, b: w };',
+    "const o = { get a() { return 'x' + Math.random(); } }; const w: any = o;",
+  ],
+  [
+    'a named literal returned through any',
+    't: Tree = { v: 1, b: make() };',
+    "const o = { get a() { return 'x' + Math.random(); } }; function make(): any { return o; }",
+  ],
+  [
+    'a named literal in an argument of type any',
+    't: Tree = { v: 1, b: pass(o) };',
+    "const o = { get a() { return 'x' + Math.random(); } }; function pass(x: any): B { return x; }",
+  ],
+  [
+    'nested calls to Object.assign with written types',
+    't: { b: { a: number; c: number } } = { b: Object.assign<{a: number}, {c: number}>(Object.assign<{a: number; unit: string}, {e: number}>(M, {e: 1}), {c: 1}) };',
+  ],
+  [
+    'Object.assign after a logical operator',
+    't: { b: { a: number; c: number } } = { b: Object.assign<{a: number; unit: string}, {c: number}>(true && M, {c: 1}) };',
+  ],
+  [
+    'a mapped result of a merge',
+    't: { b: { a: number; c: number } } = { b: merge(M, {c: 1}) };',
+    'function merge<X extends object, Y>(x: X, y: Y): { [K in keyof (X & Y)]: (X & Y)[K] } { return Object.assign(x, y); }',
+  ],
+  [
+    'a named prototype',
+    't: Tree = { v: 1, b: w };',
+    "const o = { get a() { return 'x' + Math.random(); } }; const w: any = {}; w.__proto__ = o;",
+  ],
   ['a field initializer', 't: Tree = { v: 1, b: G };'],
   ['a constructor', 't: Tree; constructor() { this.t = { v: 1, b: G }; }'],
   ['a method', 't: Tree = { v: 1, b: { a: 1 } }; set(): void { this.t.b = G; }'],
@@ -4857,6 +4890,11 @@ test.each(
       ['Object.defineProperty', "Object.defineProperty({ a: 1 }, 'a', { get: () => Math.random() })"],
       ['Object.defineProperties', 'Object.defineProperties({ a: 1 }, { a: { get: () => Math.random() } })'],
       ['Object.create', 'Object.create(null, { a: { get: () => Math.random() } })'],
+      [
+        'a chain of constant keys',
+        'Object.defineProperty({ a: 1 }, key, { get: () => Math.random() })',
+        "const k = 'a'; const key = k;",
+      ],
       ['a constant key', 'Object.defineProperty({ a: 1 }, key, { get: () => Math.random() })', "const key = 'a';"],
       ['constant descriptors', 'Object.create(null, members)', 'const members = { a: { get: () => Math.random() } };'],
       [
@@ -4880,4 +4918,24 @@ export class C {
   const run = async (text: string) => (await check({ name: '', isolated: true, source: withGetter(text) })).verified;
   expect(await run(source(value, before))).toEqual([]);
   expect(await run(source('{ a: 1 }', 'export const x = { b: 1, get c() { return 1; } };'))).toEqual(['C.f']);
+});
+
+test.each([
+  ['Object.defineProperty({ a: 1 }, k, { get: () => Math.random() })', "export const k = 'a';", false],
+  ['Object.defineProperty({ a: 1 }, k, { value: 2 })', "export const k = 'a';", true],
+  ['Object.defineProperty({ a: 1 }, k, { get: () => Math.random() })', "export const k = 'other';", true],
+  [
+    'Object.defineProperty({ a: 1 }, k.a, { get: () => Math.random() })',
+    "export const k = { a: 'a' } as const;",
+    false,
+  ],
+  ['Object.defineProperties({ a: 1 }, k)', 'export const k = { a: { get: () => Math.random() } };', false],
+  ['Object.create(null, { ...k })', 'export const k = { a: { get: () => Math.random() } };', false],
+  ['Object.create(null, { ...k })', 'export const k = { a: { value: 1 } };', true],
+] as const)('checks a descriptor or key from another file: %s %s', async (value, extra, valid) => {
+  const source =
+    `import { k } from './key.js';
+` + readsTwice(plainTypes, `t: Tree = { v: 1, b: ${value} };`);
+  const { verified } = await check({ name: '', ext: 'ts', source, extra: { 'key.ts': extra } });
+  expect(verified.toSorted()).toEqual(valid ? ['C.f', 'read'] : []);
 });
