@@ -170,6 +170,16 @@ export function decimal(ctx: Context, x: Arith): Seq {
   return ctx.If(x.lt(0), ctx.String.val('-').concat(ctx.String.fromInt(x.neg())), ctx.String.fromInt(x));
 }
 
+/** The length of {@link decimal} for a safe integer. Z3 needs long to find it. */
+export function decimalLength(ctx: Context, x: Arith): Arith {
+  const size = ctx.If(x.lt(0), x.neg(), x);
+  const digits = Array.from({ length: 15 }, (_, n) => 15 - n).reduceRight<Arith>(
+    (rest, n) => ctx.If(size.ge(10 ** n), ctx.Int.val(n + 1), rest),
+    ctx.Int.val(1),
+  );
+  return ctx.If(x.lt(0), digits.add(1), digits);
+}
+
 const num = (z: Arith): Result => ({ sort: 'number', z });
 const str = (z: Seq): Result => ({ sort: 'string', z });
 

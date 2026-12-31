@@ -37,7 +37,7 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 | `===`, `!==`, `<`, `<=`, `>`, `>=`                       | Equality and code-unit order, so `"a" < "B"` is false. `==` and `!=` between two strings mean `===` and `!==`.                                                                        |
 | `a + b`, `s += t`, `` `x${s}` ``                         | Concatenation. A number, bigint or boolean operand or template part is converted with `String(x)`.                                                                                    |
 | `String.fromCharCode(n)`                                 | One UTF-16 code unit with value `n` modulo 65536 for an integer argument.                                                                                                             |
-| `String(x)`, `x.toString()`                              | Exact decimal for a safe integer or bigint, or `true`/`false`. See [conversion](#convert-integers-to-strings).                                                                        |
+| `String(x)`, `x.toString()`                              | Exact decimal for a safe integer or bigint, or `true`/`false`. See [conversion](#convert-numbers-to-strings).                                                                         |
 | `x.constructor.name`                                     | `'String'`, `'Number'`, `'BigInt'` or `'Boolean'` if `x` names a value of that one type. Any other value is an error.                                                                 |
 | `s.length`                                               | The number of UTF-16 code units. `"😀".length` is 2.                                                                                                                                  |
 | `s[i]`                                                   | The code unit at `i`. You must prove `0 <= i && i < s.length`, since JavaScript returns `undefined` otherwise.                                                                        |
@@ -704,9 +704,9 @@ VerifyScript knows these facts about a result `r`:
 
 The Unicode tables of the engine decide everything else. A normal form can be shorter or longer than `s`, and a string that is not ASCII can have an ASCII one.
 
-## Convert integers to strings
+## Convert numbers to strings
 
-`String(n)`, `n.toString()`, `` `${n}` ``, `s + n` and `n + s` are exact when `n` is a safe integer or a bigint.
+`String(n)`, `n.toString()`, `` `${n}` ``, `s + n` and `n + s` take every number. They are exact when `n` is a safe integer or a bigint.
 
 ```ts
 export function label(n: int): string {
@@ -718,13 +718,14 @@ export function label(n: int): string {
 
 - The result is the decimal digits with a leading `-` for negatives. `-0` prints as `"0"`, and a bigint has no `n` suffix.
 - `String(s)` of a string is `s`. A boolean converts to `"true"` or `"false"`.
-- A plain `number` may hold `0.5`, `1e21` or `NaN`, which print with fractions, exponents or letters. `String(n)` of such a number gives nonempty text that agrees across calls on the same value. Implicit conversion and `n.toString()` report `Number to string conversion requires a safe integer` unless the checker proves `Number.isSafeInteger(n)`, for example from a precondition, or the number comes directly from `Number(s)`.
+- `String(x)` and a template take a value that can be `null` or `undefined`, which has the text `"null"` or `"undefined"`.
+- A plain `number` may hold `0.5`, `1e21` or `NaN`, which print with fractions, exponents or letters. The text is exact for `NaN`, the infinities and a number that the program compares `n` with, as in `n === 1.5`. The text of any other number has 1 to 25 characters and agrees across calls on the same value. It starts with `-` exactly when the number is negative. Its first part in `String(n).split('.')` is a whole number with an exponent or without one, and `Number(String(n))` is `n`, or 0 for `-0`.
 - On an `int`, or a number that the program tests with `Number.isSafeInteger(n)`, `n.toString(radix)` prints exact digits in the given base. The radix must be a literal from 2 to 36. Letters are lowercase. For example, `(-31).toString(16)` is `"-1f"`. Different integers have different texts in the same base. NaN, the infinities and the minus sign are exact too. JavaScript leaves the digits of a fraction and of a number beyond the safe integers to the engine. So for any other number, the checker knows only that they are not empty, and the text of each safe integer that the program compares the number with. So a contract can say that `Math.random().toString(36)` is not empty.
-- `toString()` on an object or on a value that can be `null` or `undefined` is unsupported. Check for null and undefined first.
+- `toString()` on an object or on a value that can be `null` or `undefined` is unsupported, because `null` and `undefined` have no methods. Check for them first.
 - `n.toFixed()` and `n.toFixed(digits)` produce a nonempty string, even for NaN or infinity. For constant inputs and precision the checker uses the host’s binary64 formatting, so it can prove `(1.25).toFixed(1) === "1.3"`. The text is also exact where the number and the precision each equal a constant. The constants come from the choices that a value has, as in `x.toFixed(short ? 0 : 1)`, and from comparisons with `===`, `!==`, `Object.is` or `switch` in the code and the contracts, as in `@requires x === 1.25`. The checker uses at most 8 constants for each. For other values, and inside quantifiers and array callbacks, the digits remain unspecified. The checker verifies that the precision is from 0 to 100 after truncating toward zero. An omitted precision or NaN means zero.
-- `n.toExponential(digits)` and `n.toPrecision(digits)` work in the same way. The digits must be from 0 to 100 for `toExponential` and from 1 to 100 for `toPrecision`, so NaN is out of range for `toPrecision`. You can omit them. For NaN and the infinities the text is exact, and JavaScript does not look at the digits.
-- `Number(s)`, also written `+s`, is 0 if `s` is empty or has only white space. For a string that the function or its contract names, with at most 20 digits, it is the number that JavaScript reads. Any other string gives an unknown number, which can be NaN.
-- `Number(s).toString()` and `String(Number(s))` print a number that JavaScript read from a string `s`. The text is exact for NaN, the infinities, zero and a constant `s` with at most 20 digits, and nonempty for every other number. So a contract can say that `Number(n.toPrecision(4)).toString()` is not empty.
+- `n.toExponential(digits)` and `n.toPrecision(digits)` work in the same way. For a finite number, `toExponential` gives exactly one `e`, with a sign and digits after it, and a `-` in front exactly when the number is negative. The digits must be from 0 to 100 for `toExponential` and from 1 to 100 for `toPrecision`, so NaN is out of range for `toPrecision`. You can omit them. For NaN and the infinities the text is exact, and JavaScript does not look at the digits.
+- `Number(s)`, also written `+s`, is 0 if `s` is empty or has only white space. For a string that the function or its contract names, with at most 20 digits, it is the number that JavaScript reads. Any other string gives an unknown number, which can be NaN. Equal strings give the same number, and a string with the form of a decimal number does not give NaN.
+- `Number(s).toString()` and `String(Number(s))` print a number that JavaScript read from a string `s`. The text is exact for a constant `s` with at most 20 digits. For example, a contract can say that `Number(n.toPrecision(4)).toString()` is not empty.
 
 ## Decode a URI component
 

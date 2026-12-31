@@ -67,7 +67,7 @@ The event loop and the network remain outside this proof. The tests use a fake m
 
 Most of the other functions start a process, wait for a socket, read the cache directory or parse the command line. Contracts for these functions of Node.js would extend coverage the most. The [Node contract pack](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/node/README.md#functions-that-you-import) lets `fs.existsSync` return either boolean on each call, because a later read can fail even if the path existed. The scan of the cache also needs a proof that the recursion ends.
 
-The proofs of the formatters check which `toFixed` call supplies the text. VerifyScript can prove [exact digits for constants](../strings.md#convert-integers-to-strings), while the digits for other inputs, and even their number, remain unspecified ([#2949](https://github.com/bhouston/verifyscript/issues/2949)).
+The proofs of the formatters check which `toFixed` call supplies the text. VerifyScript can prove [exact digits for constants](../strings.md#convert-numbers-to-strings), while the digits for other inputs, and even their number, remain unspecified ([#2949](https://github.com/bhouston/verifyscript/issues/2949)).
 
 The table lists all 11 functions that are not verified. Some have more than one blocker, and the table counts them once.
 
