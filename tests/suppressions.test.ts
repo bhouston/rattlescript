@@ -1381,6 +1381,8 @@ test('a hidden number cannot reach a string parameter through an outside caller'
 
 test.each([
   ["const o: any = { x: 'a' }; return o;", false],
+  ["const o: any = b.x ? { x: 1 } : { x: 'a' }; return o;", false],
+  ['const o: any = b.x ? { x: 1 } : { x: 2 }; return o;', true],
   ['const o: any = { x: 1 }; return o;', true],
   ['wide(b); return b;', false],
 ] as const)('an interface returned by another file: %s', async (body, holds) => {

@@ -700,7 +700,8 @@ export function wrongStores(
   /** The object under a cast, also if a constant of the type `any` holds it. */
   const origin = (object: ts.Expression): ts.Expression => {
     const node = unwrap(object);
-    const from = isAny(node) ? constantBinding(node, checker)?.declaration.initializer : undefined;
+    const initial = constantBinding(node, checker)?.declaration.initializer;
+    const from = isAny(node) || initial?.kind === ts.SyntaxKind.ThisKeyword ? initial : undefined;
     return from ? origin(from) : node;
   };
   /** The types of the values that an assignment, a pattern, the head of a loop or `delete` gives a place, if they are known. */
@@ -968,7 +969,9 @@ export function wrongStores(
       )
         return [];
       // The members of an array and of a function are not those of a new object.
-      if (part.getNumberIndexType() ?? part.getCallSignatures()[0]) return [];
+      const item = part.getNumberIndexType();
+      if (item && checker.isArrayType(part)) return membersOf(item, depth - 1);
+      if (item ?? part.getCallSignatures()[0]) return [];
       return checker
         .getPropertiesOfType(part)
         .filter(({ declarations }) => declarations?.some((d) => !d.getSourceFile().isDeclarationFile))
@@ -1030,6 +1033,9 @@ export function wrongStores(
             )
               add(call, object, checker.getTypeAtLocation(p.initializer), target, true);
           for (const from of copied) {
+            const loss = !known && lostMember(from, [key], checker);
+            if (loss && !checker.isTypeAssignableTo(checker.getUndefinedType(), target))
+              found.push({ node: call, object, message: loss });
             const type = checker.getTypeAtLocation(from);
             for (const part of type.isUnion() ? type.types : [type]) {
               const index = part.getStringIndexType();
@@ -1376,15 +1382,16 @@ export function wrongStores(
       for (const source of [...files, ...apart])
         visitAll(source, (node) => {
           if (!ts.isReturnStatement(node) || !node.expression || !isAny(node.expression)) return;
-          const expression = literalOf(node.expression);
-          const type = expression && checker.getContextualType(node.expression);
-          if (!expression || !type || type.flags & ts.TypeFlags.Any) return;
-          const actual = checker.getTypeAtLocation(expression);
-          if (checker.isTypeAssignableTo(actual, type)) return;
-          for (const member of checker.getPropertiesOfType(type)) {
-            const values = returned!.get(member.name) ?? [];
-            values.push({ expression, type, actual });
-            returned!.set(member.name, values);
+          const type = checker.getContextualType(node.expression);
+          if (!type || type.flags & ts.TypeFlags.Any) return;
+          for (const expression of literalsOf(node.expression)) {
+            const actual = checker.getTypeAtLocation(expression);
+            if (checker.isTypeAssignableTo(actual, type)) continue;
+            for (const member of checker.getPropertiesOfType(type)) {
+              const values = returned!.get(member.name) ?? [];
+              values.push({ expression, type, actual });
+              returned!.set(member.name, values);
+            }
           }
         });
     }
@@ -1773,6 +1780,14 @@ export function wrongStores(
           dynamic)
           ? hiddenMismatch(store, wanted!)
           : undefined;
+      // A constant alias of this may declare the field with optional members that the class requires.
+      const aliasLoss =
+        value &&
+        target &&
+        replaces(store.node) &&
+        ts.isIdentifier(store.object) &&
+        origin(store.object).kind === ts.SyntaxKind.ThisKeyword &&
+        lostMember(value, [], checker, target);
       const misfit =
         from?.[0] === element && value && target && isRight(value, target)
           ? undefined
@@ -1780,6 +1795,7 @@ export function wrongStores(
             override ??
             hidden ??
             (value && target && replaces(store.node) ? uncheckedMember(value, target) : undefined) ??
+            (aliasLoss ? { message: aliasLoss } : undefined) ??
             (hiding(store)
               ? { message: `${placeValue(store)!.getText()} hides that the value is missing` }
               : undefined));

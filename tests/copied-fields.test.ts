@@ -596,6 +596,8 @@ export class P {
     ['a generic function', 'this.options = id({ ...this.options, ...x });', undefined, 'const id = <T>(t: T): T => t;'],
     ['a default of a parameter', 'this.options = o;'],
     ['a Record', store, 'Record<string, number | undefined>'],
+    ['a matching template key', store, '{ [k: `s${string}`]: number | undefined }'],
+    ['an object without a declared shape', store, 'object'],
     ['a member of type any', store, '{ size?: any }'],
   ])('a spread that gives undefined through %s is refused', async (_, body, type?: string, code?: string) => {
     const { verified, diagnostics } = await check(spreads(body, type, code), 'ts');
@@ -605,6 +607,7 @@ export class P {
 
   test.each([
     ['a value after it', 'this.options = { ...this.options, ...x, size: x.size ?? this.options.size };'],
+    ['a disjoint template key', store, '{ [k: `a${string}`]: number | undefined }'],
     ['a value after a Record', store.replace(' };', ', size: x.size ?? 1 };'), 'Record<string, number | undefined>'],
     ['a value after an interface', store.replace(' };', ', size: x.size ?? 1 };'), 'I'],
     ['a value in Object.assign', 'this.options = Object.assign({}, this.options, x, { size: x.size ?? 1 });'],
@@ -1122,4 +1125,62 @@ export class L {
       expect(messages).toContain('Field m');
     }
   });
+});
+
+test.each([
+  'let w: { size?: number }; this.options = w = V;',
+  'let w: { size?: number }; this.take(w = V);',
+  'let w: { size?: number }; const c = (w = V); this.n = c.size;',
+  'let d: Opt = { size: 1 }; d = V; const g = () => d.size; this.n = g();',
+  "const c = V; for (const k of ['size'] as const) this.n = c[k];",
+  'const c = V; this.options = c!;',
+  'const c = V; this.options = c ?? this.options;',
+  'const c = V; Object.assign(this.options, c);',
+  "this.rec['a'] = V; this.options = this.rec['a']!;",
+  'this.list[0] = V; this.n = this.list[0]!.size;',
+  'this.list = [...this.list, V]; this.options = this.list[0]!;',
+  'const c = { size: 1 }; this.options = c; Object.assign(c, x);',
+  'this.options = structuredClone(V);',
+  'let o: Opt | undefined; o ??= V; this.options = o;',
+  'let o; o = V; this.n = o.size;',
+  'const { ...r } = V; this.options = r;',
+  'const p: H = this; p.options = V;',
+  'const c = V; const p: K = this; p.options = c;',
+  'try { throw V; } catch (e: any) { this.options = e; }',
+  "const m = new Map([['a', V]]); this.n = m.get('a')!.size;",
+  'for (const v of Object.values(V)) this.n = v;',
+  'for (const [,v] of Object.entries(V)) this.n = v;',
+  'this.options = merge({ size: 1 }, x);',
+  'this.options = combine({ size: 1 }, x);',
+  'this.options = extend({ size: 1 }, x);',
+])('indirect spread (#2168): %s', async (body) => {
+  const program = (good: boolean) => `type Opt = { size: number };
+interface H { options: { size?: number } }
+class K { options: { size?: number } = {}; }
+function merge<T extends object>(a: T, b: Partial<T>): T { return { ...a, ...b }; }
+function combine<T extends object>(a: T, b: Partial<T>): T { return Object.assign({}, a, b); }
+function extend<T, U>(a: T, b: U): T & U { return { ...a, ...b }; }
+export class P {
+  options: Opt = { size: 1 };
+  n: number = 0;
+  rec: Record<string, Opt> = {};
+  list: Opt[] = [];
+  take(o: Opt): void { this.options = o; }
+  part(x: ${good ? 'Opt' : 'Partial<Opt>'}): void { ${body.replace(/\bV\b/, '{ ...this.options, ...x }')} }
+  /** @ensures result === true */
+  ok(): boolean { return typeof this.options.size === 'number' && typeof this.n === 'number'; }
+}`;
+  expect((await check(program(false), 'ts')).verified).not.toContain('P.ok');
+  expect((await check(program(true), 'ts')).verified).toContain('P.ok');
+});
+
+test('an unset field copied through an array (#2168)', async () => {
+  const program = (field: string) => `export class P {
+  ${field} y: number = 0; l: number[] = [];
+  copy(): void { this.l.push(this.x); this.y = this.l[0]!; }
+  /** @ensures result === true */
+  ok(): boolean { return typeof this.y === 'number'; }
+}`;
+  expect((await check(program('x!: number;'), 'ts')).verified).not.toContain('P.ok');
+  expect((await check(program('x: number = 1;'), 'ts')).verified).toContain('P.ok');
 });
