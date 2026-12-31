@@ -446,6 +446,8 @@ For `Array.from(s.matchAll(/a+/g), m => m[0].length)`, `mappedMatchLengths` chec
 
 **Text or bytes.** `scalarUnion` recognizes `string | Uint8Array` using the platform and contract declarations. `oneOf` in `numeric-refinement.ts` describes the byte alternative as a typed view with a nonnegative numeric length that fails `Array.isArray`. It assumes ordinary platform views with their standard prototype and length. The existing `lengthOf` expression reads the length of either alternative. For a generic choice `string | T` where `T extends Uint8Array`, `listed` keeps the result opaque because the input sort for `T` carries no view invariant.
 
+**Raw templates.** `text` in `lower-strings.ts` checks that the tag resolves to the built-in `String.raw`. It reads the original text of each template segment, normalizes physical line endings to LF and lowers substitutions in source order.
+
 **The text of an array.** `listText` lowers an array in a template or in `String(x)` to a `joined` expression. For strings this uses the model of `join`. For numbers, booleans and bigints it is an unknown text for each length and content, and empty for no elements. The source does not name the methods that JavaScript calls here. The expression is therefore marked `implicit`, and a function that has one is refused if other code may replace `join` or `toString`.
 
 **Mixed union fields.** For a union parameter in a function without writes, `recordField` in `records.ts` can keep an outer field of type `any[] | null` or `unknown[] | null` as an unknown value. A field of type `any` on another member then shares that input. Testing for null needs no model of the elements.
