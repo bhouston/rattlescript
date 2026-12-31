@@ -150,6 +150,8 @@ For a chain such as `a.child.x = b.y = f()`, `store` in `object-writes.ts` saves
 
 When a function changes an object, `object-writes.ts` accepts scalar literal defaults. The body and its contracts see the parameter after defaulting. At an expanded call, an omitted argument or a literal `undefined` supplies the default. The caller still evaluates each explicit argument in order.
 
+For a statement such as `state.count ??= initial()`, `store` in `object-writes.ts` saves the owner and tests whether the field is null or undefined. The branch for a missing value contains the call, any range checks and the write. A zero or false value skips all three.
+
 A tuple parameter of such a function is an object in the heap with the fields `0`, `1` and so on. `declare` in `object-writes.ts` refuses a function that has both such a parameter and another array, because the elements of the two would be in different heap fields. A write at a calculated index writes every one of these fields, and all but the one at the index keep their value.
 
 For a parameter of type `Point | undefined` in a function that changes an object, `object-writes.ts` uses the same heap as for a required `Point`. The null reference represents `undefined`. Strict comparisons with `undefined` test that reference. Other uses must prove the object is present, including reads through a TypeScript non-null assertion. When present, the object may alias the target of a write.

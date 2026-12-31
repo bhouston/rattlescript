@@ -1573,8 +1573,13 @@ export class ObjectWrites {
         before.push({ kind: 'const', name: '#awaited' + id, expr: value.expr, loc }, ...afterWait(lowering, loc));
         lowering.updates.set(from, { sort: value.sort, expr: name('#awaited') });
       }
+      const nullish =
+        ts.isBinaryExpression(update) && update.operatorToken.kind === ts.SyntaxKind.QuestionQuestionEqualsToken;
       let stored: Typed;
-      if (ts.isBinaryExpression(update) && update.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      if (nullish) {
+        if (field.shape || place) fail(target, 'Use ??= on a named scalar field');
+        stored = { sort: field.sort, expr: lowering.expected(from, scope, {}, field.sort) };
+      } else if (ts.isBinaryExpression(update) && update.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
         if (field.shape) {
           const supplied = object(lowering, from, scope, {});
           checkFields(from, supplied.shape, field.shape);
@@ -1637,7 +1642,6 @@ export class ObjectWrites {
         ];
       };
       const writes: Stmt[] = [
-        ...before,
         { kind: 'const', name: '#stored' + id, expr: stored.expr, loc },
         ...(place
           ? shape.flatMap(({ name: own, refinement }, i) => write(own, refinement, isAt(name('#at'), i)))
@@ -1651,7 +1655,18 @@ export class ObjectWrites {
         if (returning === true) writes.push({ kind: 'return', expr, loc });
         else writes.push({ kind: 'const', name: returning.name, expr, loc });
       }
-      return writes;
+      if (nullish) {
+        // Only the owner and field read run unconditionally. Keep calls and range checks inside the branch.
+        const test: Expr = {
+          kind: 'binary',
+          op: '==',
+          loc,
+          left: { kind: 'field', object: name('#owner'), field: key, loc },
+          right: { kind: 'literal', value: null, loc },
+        };
+        return [...before, { kind: 'if', test, yes: writes, else: [], loc }];
+      }
+      return [...before, ...writes];
     };
 
     return {
