@@ -886,3 +886,20 @@ export function sameKey<T, U>(a: T, b: U, mapper: (value: T | U) => number): boo
     ).verified,
   ).toEqual([]);
 });
+
+test('a checked caller cannot treat a generic key read as pure', async () => {
+  const { verified, messages } = await check(`
+    /** @ensures true */
+    export function read<T extends object>(o: T, key: keyof T): T[keyof T] { return o[key]; }
+    /** @ensures result */
+    export function same<T extends { x: number, y: number }>(o: T): boolean {
+      const before = o.x;
+      const value = read(o, 'y');
+      return Object.is(before, o.x);
+    }
+  `);
+  expect(verified).toEqual(['read']);
+  expect(messages).toEqual([
+    'A generic key can select a getter with unknown effects. Pass the lookup result as a parameter',
+  ]);
+});

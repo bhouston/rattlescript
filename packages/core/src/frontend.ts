@@ -3939,6 +3939,7 @@ export function lower(
           policy: numericPolicy,
           returnsVoid,
           ...(uncallable && { uncallable }),
+          ...(lookup && { indexedRead: lookup.read }),
           ...(factory && { jsxFactory: factory }),
           ...(scalarOrArray && { scalarOrArray }),
           ...(trusted && { trusted }),
