@@ -432,3 +432,44 @@ describe('explore-aliases runtime exploration', () => {
     expect(f.check(before, roots)).toBe(false);
   });
 });
+
+test('checked frames preserve unrelated fields and respect receiver aliases', async () => {
+  const source = `export class Point {
+  x=0;
+  y=0;
+  /** @reads none
+   * @writes this.x
+   * @ensures Object.is(this.x, 0) */
+  clear(){ this.x=0; }
+  /** @param {Point} b
+   * @requires b.x === 1
+   * @ensures Object.is(b.x,old(b.x)) */
+  run(b){ this.clear(); }
+}`;
+  const verifyCall = async (code: string) => {
+    const calls: string[] = [];
+    const report = await check(code, {
+      isolated: true,
+      checkedFrames: true,
+      onCheckedFrame: (site) => calls.push(site.callee),
+    });
+    expect(calls).toEqual(['Point.clear']);
+    return report;
+  };
+  for (const valid of [
+    source.replace('b.x,old(b.x)', 'b.y,old(b.y)'),
+    source.replace('@ensures Object.is(b.x', '@requires this !== b\n   * @ensures Object.is(b.x'),
+  ]) {
+    expect((await verifyCall(valid)).diagnostics).toEqual([]);
+  }
+  const report = await verifyCall(source);
+  expect(report.verified).toEqual(['Point.clear']);
+  expect(report.diagnostics).toMatchObject([
+    { message: 'Postcondition failed', counterexample: { 'alias.this.b': 'true', 'b.x': '1' } },
+  ]);
+  const { Point } = evaluate(source, 'Point');
+  const p = new Point();
+  p.x = 1;
+  p.run(p);
+  expect(p.x).toBe(0);
+});

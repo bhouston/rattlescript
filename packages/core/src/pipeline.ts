@@ -1555,7 +1555,8 @@ async function checkClasses(
   };
   const offset = collectors.clauses?.goals.length ?? 0;
   // The caller gets each summary at once and not in the result, so give it its place here.
-  const { onSummary } = config;
+  const { onSummary, onCheckedFrame } = config;
+  if (onCheckedFrame) config.onCheckedFrame = (site) => onCheckedFrame(locate(site));
   if (onSummary) config.onSummary = (summary) => onSummary(locate(summary));
   const result = await checkProgram(classes.roots, config, collectors, {
     contractHelper(file, name) {

@@ -1404,6 +1404,82 @@ function lowerWith(
     );
   }
 
+  // Opt in only for direct calls from a checked method to a synchronous leaf in the same file.
+  // The separate body proof runs checkAccess. The summary must name the very same data fields,
+  // without dispatch through a getter or a path whose intermediate object might be replaced.
+  function frameLeaf(target: ts.MethodDeclaration, receiver: ClassRef): boolean {
+    const reads = permissionOf(target, 'reads');
+    const writes = permissionOf(target, 'writes');
+    if (
+      !reads ||
+      !writes ||
+      !clausesOf(target, 'ensures').length ||
+      !target.body ||
+      target.getSourceFile() !== source ||
+      isAsync(target) ||
+      isStaticMember(target) ||
+      trustedBody(target) ||
+      !isVoid(target) ||
+      ts.getJSDocTags(target).some(notificationTag)
+    )
+      return false;
+    const cls = methods.resolve(receiver);
+    if (target.parent !== cls || cls.heritageClauses?.length || cls.typeParameters || classInvariants(cls).length)
+      return false;
+    const roots = new Set(['this']);
+    const inputs = new Set<string>();
+    for (const param of target.parameters) {
+      if (
+        !ts.isIdentifier(param.name) ||
+        param.initializer ||
+        param.dotDotDotToken ||
+        param.questionToken ||
+        canBeOmitted(param)
+      )
+        return false;
+      const annotation = commentType(param);
+      if (!annotation) return false;
+      if (scalars.has(annotation.kind)) inputs.add(param.name.text);
+      else if (annotation.getText() === cls.name?.text) roots.add(param.name.text);
+      else return false;
+    }
+    const direct = (path: string) => {
+      const [owner, key, ...extra] = path.split('.');
+      if (!roots.has(owner) || !key || extra.length) return false;
+      const slot = cls.members.find(
+        (m) => ts.isPropertyDeclaration(m) && ts.isIdentifier(m.name) && m.name.text === key,
+      );
+      if (!slot || !ts.isPropertyDeclaration(slot) || isStaticMember(slot) || slot.questionToken) return false;
+      const annotation = commentType(slot);
+      return annotation ? scalars.has(annotation.kind) : !!slot.initializer && ts.isNumericLiteral(slot.initializer);
+    };
+    if (![...reads, ...writes].every(direct)) return false;
+    // Only simple stores. No getter calls, callbacks, exceptional exits, loops or captured objects.
+    const scalar = (expr: ts.Expression): boolean => {
+      if (ts.isIdentifier(expr)) return inputs.has(expr.text);
+      if (ts.isPropertyAccessExpression(expr)) return direct(expr.getText());
+      if (ts.isParenthesizedExpression(expr)) return scalar(expr.expression);
+      if (ts.isBinaryExpression(expr))
+        return /^(\+|-|\*)$/.test(expr.operatorToken.getText()) && scalar(expr.left) && scalar(expr.right);
+      return (
+        ts.isNumericLiteral(expr) ||
+        ts.isStringLiteralLike(expr) ||
+        ts.isBigIntLiteral(expr) ||
+        expr.kind === ts.SyntaxKind.TrueKeyword ||
+        expr.kind === ts.SyntaxKind.FalseKeyword
+      );
+    };
+    return target.body.statements.every(
+      (stmt) =>
+        ts.isExpressionStatement(stmt) &&
+        ts.isBinaryExpression(stmt.expression) &&
+        stmt.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isPropertyAccessExpression(stmt.expression.left) &&
+        direct(stmt.expression.left.getText()) &&
+        scalar(stmt.expression.right),
+    );
+  }
+
   function lowerCallable(
     type: ClassRef,
     method: Callable,
@@ -3389,7 +3465,30 @@ function lowerWith(
           ? methods.overriding(methods.resolve(cls), target)
           : [];
       if (overrides.length && ts.isFunctionDeclaration(root)) fail(node, 'A subclass overrides ' + name);
-      const part = overrides.length ? { overrides } : undefined;
+      // Like a local getter, an ordinary summary needs a proof of the target even without overrides.
+      // Select it before lowering the contract so old(...) refers to this call's entry heap.
+      const frameInput = (expr: ts.Expression) =>
+        expr.kind === ts.SyntaxKind.ThisKeyword ||
+        (ts.isIdentifier(expr) &&
+          declaration.parameters.some((p) => checker.getSymbolAtLocation(expr)?.valueDeclaration === p));
+      const frame =
+        sources.frames &&
+        !overrides.length &&
+        !owner &&
+        !base &&
+        method === root &&
+        ts.isMethodDeclaration(root) &&
+        !isAsync(root) &&
+        !isStaticMember(root) &&
+        ts.isMethodDeclaration(target) &&
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(callee) &&
+        frameInput(callee.expression) &&
+        ts.isExpressionStatement(node.parent) &&
+        node.parent.parent === declaration.body &&
+        node.arguments.every((arg) => frameInput(arg) || ts.isLiteralExpression(arg)) &&
+        frameLeaf(target, cls);
+      const part = overrides.length || frame ? { overrides } : undefined;
       const before = lowered.find((body) => body.method === target && same(body.part, part));
       // Each class can declare the fields of an inherited method in its own way.
       if (before && ts.isMethodDeclaration(target) && !methods.sameType(before.type, cls))
@@ -3445,6 +3544,7 @@ function lowerWith(
         part ? undefined : sizes,
         part,
       );
+      if (frame) sources.frames.onCheckedFrame?.({ ...location(node), file: source.fileName, callee: labelOf(target) });
       if (!outer) active.delete(target);
       const body = entry.fn;
       if (rest < 0 && (supplied?.length ?? 0) > args.length) fail(node, 'Unexpected argument of ' + name);
