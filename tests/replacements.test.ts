@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { getContext } from '../packages/ir/src/engine.js';
 import { compile, verify } from '../packages/core/src/index.js';
+import { removedUnit } from '../packages/ir/src/regex.js';
 import { replacedMatches } from '../packages/ir/src/string-functions.js';
 import { stringLiteral } from '../packages/ir/src/terms.js';
 
@@ -214,3 +215,17 @@ test('agrees with Node.js on random inputs', async () => {
   expect(report.verified).toEqual(right);
   expect(right.length).toBeGreaterThan(10);
 }, 300_000);
+
+test('global replacement excludes a character from all retained split parts (#3133)', async () => {
+  const code = String.raw`
+/** @ensures result.every((line) => !line.includes('\r')) */
+export function lines(s: string, keep: boolean): readonly string[] {
+  const normalized = s.replace(/\r\n?/g, '\n').split('\n');
+  return normalized.filter((line) => keep || line.length > 0);
+}`;
+  expect((await check(code)).messages).toEqual([]);
+  expect(removedUnit('/\\r\\n?/', '\n')).toBe('\r');
+  expect(removedUnit('/\\r\\n/', '\n')).toBeUndefined();
+  expect(removedUnit('/\\r\\n?/', '\r')).toBeUndefined();
+  expect(removedUnit('/^\\r\\n?/', '\n')).toBeUndefined();
+});

@@ -86,6 +86,16 @@ function moduleTable(
   constants: Constants,
   files?: ReadonlySet<ts.SourceFile>,
 ): Table | string | undefined {
+  if (d.initializer && ts.isIdentifier(d.initializer)) {
+    const source = namedConstant(d.initializer, checker, constants);
+    if (!source || source.getSourceFile() !== d.getSourceFile() || source.end > d.pos) return;
+    const table = moduleTable(source, checker, constants, files);
+    return typeof table === 'object' &&
+      table.kind === 'object' &&
+      table.entries.every(({ value }) => closed(value, checker, constants))
+      ? table
+      : undefined;
+  }
   const numericKey = (key: ts.Expression) => {
     let value = unwrap(key);
     if (ts.isIdentifier(value)) {
@@ -216,6 +226,7 @@ function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker:
                 value.elements.every((e) => closed(e, checker, constants))))),
         (value) => inexactPower(value, checker, constants),
         (key) => keyNames(key, checker),
+        table.kind === 'object' && table.entries.every(({ value }) => closed(value, checker, constants)),
       );
 }
 

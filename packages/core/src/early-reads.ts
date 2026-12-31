@@ -12,7 +12,7 @@ import { classInvariants, isStaticMember } from './methods.js';
 import { instanceClass, isPattern, literalKey, memberKey, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { reachedCode, type FieldRead } from './reached-code.js';
-import { isGlobal, isVoidZero } from './scopes.js';
+import { isGlobal, isVoidZero, namesOf } from './scopes.js';
 import { location } from './unsupported.js';
 import { commentReturnType, commentType } from './syntax.js';
 
@@ -647,6 +647,71 @@ function isFixed(symbol: ts.Symbol, checker: ts.TypeChecker): boolean {
   const values = [d.initializer, ...writes.map(({ value }) => value)].filter((value) => value && !isNil(value));
   if (values.length < 2 && (!values[0] || values[0] === d.initializer || isFunctionValue(values[0]))) return true;
   return values.every((value) => givesThis(value!, checker));
+}
+
+/** Literal keys passed to a local arrow that is only called directly, as in createRT(name, 'texturePositions'). */
+function localKeys(node: ts.Node, checker: ts.TypeChecker) {
+  if (!ts.isElementAccessExpression(node) || !ts.isIdentifier(node.argumentExpression)) return;
+  const key = node.argumentExpression;
+  const param = checker.getSymbolAtLocation(key)?.valueDeclaration;
+  if (!param || !ts.isParameter(param) || !ts.isIdentifier(param.name) || param.initializer || param.dotDotDotToken)
+    return;
+  const fn = param.parent;
+  if (!ts.isArrowFunction(fn) || ts.findAncestor(node, ts.isFunctionLike) !== fn) return;
+  const decl = fn.parent;
+  if (!ts.isVariableDeclaration(decl) || decl.initializer !== fn || !ts.isIdentifier(decl.name)) return;
+  const list = decl.parent;
+  if (
+    !ts.isVariableDeclarationList(list) ||
+    !(list.flags & ts.NodeFlags.Const) ||
+    !ts.isVariableStatement(list.parent) ||
+    !ts.isBlock(list.parent.parent)
+  )
+    return;
+  const names = namesOf(node.getSourceFile());
+  if (names.has('eval')) return;
+  // Restrict every use to a subscript. Even a destructuring reassignment would invalidate the keys.
+  for (const use of names.get(key.text) ?? []) {
+    if (use === param.name || use.pos < fn.pos || use.end > fn.end) continue;
+    if (!ts.isElementAccessExpression(use.parent) || use.parent.argumentExpression !== use) return;
+  }
+  const index = fn.parameters.indexOf(param);
+  const keys = new Set<string>();
+  for (const use of names.get(decl.name.text) ?? []) {
+    if (use === decl.name) continue;
+    const call = use.parent;
+    if (!ts.isCallExpression(call) || call.expression !== use || call.arguments.some(ts.isSpreadElement)) return;
+    const arg = call.arguments[index];
+    if (!arg || !ts.isStringLiteral(arg)) return;
+    keys.add(arg.text);
+  }
+  return keys.size ? keys : undefined;
+}
+
+/** A wrapper factory with no executable work except creating a closure. */
+function returnsClosure(code: Code) {
+  if (
+    !ts.isFunctionDeclaration(code) ||
+    code.asteriskToken ||
+    ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async ||
+    code.parameters.some((p) => !ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken)
+  )
+    return false;
+  const statements = code.body.statements;
+  const last = statements.at(-1);
+  return (
+    !!last &&
+    ts.isReturnStatement(last) &&
+    !!last.expression &&
+    (ts.isArrowFunction(last.expression) || ts.isFunctionExpression(last.expression)) &&
+    statements
+      .slice(0, -1)
+      .every(
+        (s) =>
+          ts.isVariableStatement(s) &&
+          s.declarationList.declarations.every((d) => ts.isIdentifier(d.name) && !d.initializer),
+      )
+  );
 }
 
 /** Whether a variable is a parameter or got its value from one, so that a function made in another call has another. */
@@ -2136,6 +2201,7 @@ function walk(
     } else if (!target) visit(callee, self);
     for (const arg of args) if (!isFunctionValue(arg)) look(arg, self);
     if (!set) return;
+    if (ts.isCallExpression(node) && binds.has(node)) leaked = true;
     // An argument can expose the object during evaluation, as in callback(this.start()).
     if (wide && !leakedBeforeCall && leaked) outside(node, self);
     const values = passed(args, self, typeof target === 'object' ? [target, ...(target.also ?? [])] : []);
@@ -2361,7 +2427,12 @@ function walk(
   /** Whether a use of the object gives it to no other code, so that the walk still knows each name for it. */
   function keeps(node: ts.Node): boolean {
     const { parent } = node;
+    // Binding the argument does not pass it on. The walk visits the defaults and body separately.
+    if (ts.isParameter(parent) && parent.name === node) return true;
     if (wrapper(parent)) return keeps(parent);
+    // An unknown key on a helper argument can run a getter, even when the argument has type any.
+    if (ts.isElementAccessExpression(parent) && node.kind !== ts.SyntaxKind.ThisKeyword && keyOf(parent) === undefined)
+      return false;
     if (isAccess(parent)) return parent.expression === node;
     if (ts.isVariableDeclaration(parent)) {
       const symbol = ts.isIdentifier(parent.name) && checker.getSymbolAtLocation(parent.name);
@@ -2398,6 +2469,8 @@ function walk(
     const symbol = p && ts.isIdentifier(p.name) && !p.dotDotDotToken && checker.getSymbolAtLocation(p.name);
     return !!symbol && isFixed(symbol, checker) && !/\barguments\b/.test(target.code.body.getText());
   }
+  const deferred = new Set<ts.ConditionalExpression>();
+  const binds = new Set<ts.CallExpression>();
   const noted = new Set<ts.Node>();
   /** Note the uses of the object in a statement or an initial value, and the functions there that use it. */
   function noteUses(node: ts.Node, self: boolean, code?: ts.Node) {
@@ -2423,7 +2496,45 @@ function walk(
     }
     if (isObjectName(node, self)) {
       if (code) capturing.add(code);
-      if (!keeps(node)) leaked = true;
+      // In this.x = test ? this : f(), the store cannot expose this to f(). Keep the exposure for the
+      // assignment itself (including setters) and all subsequent calls. Never defer a closure capture.
+      const choice = node.parent;
+      if (
+        !code &&
+        node.kind === ts.SyntaxKind.ThisKeyword &&
+        ts.isConditionalExpression(choice) &&
+        choice.condition !== node &&
+        ts.isBinaryExpression(choice.parent) &&
+        choice.parent.right === choice &&
+        choice.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isExpressionStatement(choice.parent.parent) &&
+        ts.isPropertyAccessExpression(choice.parent.left) &&
+        choice.parent.left.expression.kind === ts.SyntaxKind.ThisKeyword
+      )
+        deferred.add(choice);
+      else if (!keeps(node)) {
+        // Looking up the method and its bind property precedes giving bind the receiver.
+        const call = node.parent;
+        if (
+          !code &&
+          node.kind === ts.SyntaxKind.ThisKeyword &&
+          ts.isCallExpression(call) &&
+          call.arguments.length === 1 &&
+          call.arguments[0] === node &&
+          ts.isPropertyAccessExpression(call.expression) &&
+          call.expression.name.text === 'bind' &&
+          ts.isPropertyAccessExpression(call.expression.expression) &&
+          call.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          ts.isBinaryExpression(call.parent) &&
+          call.parent.right === call &&
+          ts.isPropertyAccessExpression(call.parent.left) &&
+          call.parent.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          call.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          ts.isExpressionStatement(call.parent.parent)
+        )
+          binds.add(call);
+        else leaked = true;
+      }
       return;
     }
     if (ts.isPropertyAccessExpression(node)) return noteUses(node.expression, self, code);
@@ -2479,6 +2590,20 @@ function walk(
     const unset = unseen();
     if (!unset.length) return;
     const of = isAccess(node) ? node.expression : undefined;
+    const callee = ts.isCallExpression(node) ? certain(calleeOf(node, self), node.expression, self) : undefined;
+    const exact = typeof callee === 'object' && !callee.weak;
+    // Calls of the returned closure still see the callback in capturing. Argument expressions are visited separately.
+    if (
+      exact &&
+      !callee.also &&
+      !callee.bound &&
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.arguments.length === 1 &&
+      ts.isArrowFunction(node.arguments[0]!) &&
+      returnsClosure(callee.code)
+    )
+      return;
     const { code, reads, unknown, given } = reached().step(node);
     if (!caught && (ts.isThrowStatement(node) || reached().canThrow(code))) {
       const { file, line } = location(node);
@@ -2497,8 +2622,6 @@ function walk(
         if (own && one.key !== undefined) continue;
         expose(node, readsMissing(one, unset));
       }
-    const callee = ts.isCallExpression(node) ? certain(calleeOf(node, self), node.expression, self) : undefined;
-    const exact = typeof callee === 'object' && !callee.weak;
     const followed = new Set<ts.Node>(
       typeof callee === 'object' ? [callee.code, ...(callee.also ?? []).map((one) => one.code)] : [],
     );
@@ -2632,8 +2755,12 @@ function walk(
         else if (key !== undefined) through(node.expression, self, () => get(node, key));
         else if (wide)
           for (const { node: at, key: name } of reached!().step(node).reads) {
-            if (name === undefined) readAll(at);
-            else maybe(() => get(at, name, from));
+            if (name !== undefined) maybe(() => get(at, name, from));
+            else {
+              const keys = at === node && localKeys(node, checker);
+              if (!keys) readAll(at);
+              else for (const field of keys) maybe(() => get(at, field, from));
+            }
           }
       }
     } else if (ts.isBinaryExpression(node)) {
@@ -2710,13 +2837,21 @@ function walk(
       next(test);
       if (skippedBySuper(node, test)) return next(no);
       const before = copy(set);
+      // At the top level of a constructor only one arm can run. Retain either leak after the join.
+      const separate =
+        ts.isIfStatement(node) && ts.isBlock(node.parent) && ts.isConstructorDeclaration(node.parent.parent);
+      const previous = leaked;
       assume(test!, true, self);
       next(yes);
+      const thenLeak = leaked;
+      if (separate) leaked = previous;
       const after = set;
       set = before;
       assume(test!, false, self);
       next(no);
       set = both(after, set);
+      leaked ||= thenLeak;
+      if (ts.isConditionalExpression(node) && deferred.has(node)) leaked = true;
     } else if (ts.isIterationStatement(node, false)) {
       if (ts.isDoStatement(node)) loop(() => ts.forEachChild(node, next), true);
       else if (ts.isForStatement(node)) {
