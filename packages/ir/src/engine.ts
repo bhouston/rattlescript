@@ -1626,8 +1626,11 @@ class Execution {
   private readonly unitSamples = new Set<number>();
   /** Whether a safe integer in a `number` parameter can be an integer for the solver too, and whether one is. */
   readonly integers = { allowed: true, used: false };
-  /** Whether to state what the digits and the sign of a text say about its number, and whether some text has one. */
-  readonly digits = { allowed: false, used: false };
+  /**
+   * Whether to state what the digits and the sign of a text say about its number, and whether some text has one. A number
+   * is `printed` where a text is made from it.
+   */
+  readonly digits = { allowed: false, used: false, printed: false };
   /** The function that the queries are about. */
   private checking!: Fn;
   /** An integer that the assumption determines for the value of a term. */
@@ -2579,7 +2582,8 @@ class Execution {
     const { z } = x;
     const value = fp.constant(z);
     if (value !== undefined) return { sort: 'string', z: stringLiteral(ctx, String(value)) };
-    this.fresh++;
+    // Otherwise `hosted` corrects the text in a model, which makes a counterexample concrete.
+    if (this.quantifierDepth) this.fresh++;
     const any = ctx.Function.declare('#text', z.sort, ctx.String.sort()).call(z) as Seq;
     const zero = ctx.String.val('0');
     let text = this.special(z, ctx.If(z.isZero().or(any.length().le(0)), zero, any) as Seq);
@@ -2595,10 +2599,10 @@ class Execution {
     const assumption = { assume: ctx.Bool.val(true) };
     this.queries.push(assumption);
     this.formatted.push({ print: (known) => String(known), args: [x], text, assumption });
-    // Many proofs need only the facts about the text.
-    this.relaxed.push([text, ctx.String.const('#text' + text.id())]);
-    this.digits.used = true;
+    this.digits.printed = true;
     if (this.digits.allowed) {
+      // Many proofs need only the facts about the text.
+      this.relaxed.push([text, ctx.String.const('#text' + text.id())]);
       const digits = (sign: string) =>
         ctx.InRe(any, regexTerm(ctx, parseRegex(`/^${sign}${decimalText}$/`))).and(any.neq(ctx.String.val(sign + '0')));
       const finite = fp.classify('isFinite', x);
@@ -5257,7 +5261,7 @@ class Execution {
           const digits = only!.sort === 'number' && this.longest.get(text.id())?.most !== Infinity;
           this.longest.set(text.id(), { z: text, most: digits ? maxDigits : Infinity });
           if (digits) lemma(path.implies(text.length().le(maxDigits)));
-          if (digits) this.digits.used = true;
+          if (digits) this.digits.printed = true;
           if (digits && this.digits.allowed) counted(only!.z as Arith, text);
         }
         if (['encodeURIComponent', 'decodeURIComponent', 'quote', 'replaceCapture'].includes(e.method)) this.fresh++;
@@ -7431,6 +7435,8 @@ async function solveAlone(
   // What the digits of a text say needs strings, integers and binary64 values in one proof. See `either`.
   let digits = false;
   let parses = false;
+  // The text of a number has its right digits in every counterexample, so more facts about it only help a proof.
+  let prints = false;
   const execute = async (
     fn: Fn,
     settings: Partial<EngineSettings>,
@@ -7470,7 +7476,7 @@ async function solveAlone(
         problem.queries.flatMap((q) => ('coverage' in q && q.coverage ? [q.coverage.goal] : [])),
       );
       ({ used } = execution.integers);
-      parses = execution.digits.used;
+      ({ used: parses, printed: prints } = execution.digits);
       readsLength ||= execution.readsLength;
       // Such a goal can be false only for a string that is too long for Z3 to make one, and the proof that knows the
       // limit of a length follows anyway.
@@ -7514,7 +7520,7 @@ async function solveAlone(
   // where the proof fails otherwise.
   const either: typeof eitherNumber = async (run, body) => {
     const first = await eitherNumber(run, body);
-    if (!first || !parses || certify || (first.counterexample && !first.abstract)) return first;
+    if (!first || certify || !(first.counterexample ? first.abstract && parses : parses || prints)) return first;
     digits = true;
     try {
       const second = await eitherNumber(run, body);
