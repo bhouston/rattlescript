@@ -34,7 +34,7 @@ import { bindingOf, bindingsOf, namesOf } from './scopes.js';
 import { assigned } from './untrusted.js';
 import { isNative, proofOnly, commentType } from './syntax.js';
 import { contractTag, marker } from './contract-expression.js';
-import { enumUnsupported, fail, namespaceUnsupported } from './unsupported.js';
+import { enumUnsupported, fail, namespaceUnsupported, Unsupported } from './unsupported.js';
 import { shownName } from './object-methods.js';
 import { contains, isModule, letProblem, numberVariable, varProblem } from './var-scope.js';
 
@@ -1074,8 +1074,15 @@ export function constant(
         typeof table === 'object' &&
         table.fill &&
         (running ?? [d.getSourceFile()]).some((file) => {
-          const writes = namedWrites(file);
-          return writes.properties.has('push') || writes.globals.has('String') || writes.bindings.has('String');
+          try {
+            const writes = namedWrites(file);
+            return writes.properties.has('push') || writes.globals.has('String') || writes.bindings.has('String');
+          } catch (error) {
+            // A replacement can abort the write scan. Refuse the table here
+            // and let the ordinary diagnostic pass report the unsupported code.
+            if (error instanceof Unsupported) return true;
+            throw error;
+          }
         })
       ) {
         unknown(d, 'The initialization loop may call a replacement for push or String');

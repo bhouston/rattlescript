@@ -37,6 +37,8 @@ export function subject(): string { return digits[1]; }`,
 });
 
 test.each([
+  'Array.prototype.push = function () { return 0; };\n' + setup,
+  "globalThis.String = (() => 'changed') as any;\n" + setup,
   setup + "\ndigits.push('another');",
   setup.replace('i < 10', 'i < 257'),
   setup.replace('String(i)', 'String(i+1)'),
@@ -53,7 +55,8 @@ test.each([
 export function subject(): string { return digits[0]; }`,
     );
     const report = await verify([file]);
-    expect(report.diagnostics.map((d) => d.message).join(' ')).toMatch(/whose contents are unknown/);
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics.map((d) => d.message).join(' ')).toMatch(/whose (contents are|value is) unknown/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
