@@ -44,7 +44,7 @@ import { anyArguments, canName, changes, keyOf, outsideStores } from './outside-
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
 import { sharedArrays } from './shared-arrays.js';
-import { testedCast } from './tested-casts.js';
+import { beforeGuard, testedCast } from './tested-casts.js';
 import {
   element,
   heldArray,
@@ -416,6 +416,15 @@ export function wrongStores(
     if (types) types.add(target);
     else seen.set(value, new Set([target]));
     const among = (one: ts.Expression, type = target) => pickedMismatch(one, type, path, seen);
+    const before = beforeGuard(value, checker);
+    if (before) {
+      const possible = before.flags & ts.TypeFlags.Any ? checker.getUnknownType() : before;
+      const problem = mismatchAt(possible, target, path);
+      if (problem)
+        return {
+          message: problem.message + '. The store relies on an unchecked type guard. Test the value directly instead',
+        };
+    }
     if (ts.isNonNullExpression(value) && hidesNil(value, target, checker))
       return { message: `${value.getText()} hides that the value is missing` };
     if (ts.isAssertionExpression(value) || castType(value)) {

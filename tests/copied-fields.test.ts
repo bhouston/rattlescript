@@ -543,6 +543,39 @@ export class P {
     }
   });
 
+  test.each([
+    ['v: number | string', 'if (this.isNum(v)) this.xs.push(v);'],
+    ['v: number | string', 'if (!this.isText(v)) this.xs[0] = v;'],
+    ['v: number | string', 'const g = { is(x: unknown): x is number { return true; } }; if (g.is(v)) this.xs[0] = v;'],
+    ['v: unknown, g: { is(x: unknown): x is number }', 'if (g.is(v)) this.xs[0] = v;'],
+    ['v: (number | string)[]', 'this.xs = v.filter((x): x is number => x !== 0);'],
+    ['v: (number | string)[]', 'if (v.every((x): x is number => x !== 0)) this.xs = v;'],
+    ['v: (number | string)[]', 'this.xs[0] = v.find((x): x is number => x !== 0)!;'],
+    ['v: unknown', 'if (this.isOf<number>(v)) this.xs.push(v);'],
+    [
+      'v: number | string',
+      'function isNum(x: number | string): x is number { return x !== 0; } if (isNum(v)) this.xs.push(v);',
+    ],
+    ['v: unknown, isNum: (x: unknown) => x is number', 'if (isNum(v)) this.xs.push(v);'],
+    ['v: unknown, ensure: (x: unknown) => asserts x is number', 'ensure(v); this.xs.push(v);'],
+    ['a: { x: number | string; valid(): this is { x: number } }', 'if (a.valid()) this.xs.push(a.x);'],
+    ['a: { valid(): this is {} }', 'if (!a.valid()) this.xs.push(a);'],
+  ])('checks an unchecked guard before a store in %s, %s', async (given, body) => {
+    const fields = `xs: number[] = [];
+      isNum(x: number | string): x is number { return x !== 0; }
+      isText(x: number | string): x is string { return x === 'b'; }
+      isOf<T>(x: unknown): x is T { return true; }`;
+    expect(await claims(given, body, fields)).toBe(false);
+  });
+
+  test('accepts direct primitive tests and guards whose bodies match the predicate', async () => {
+    const fields = `xs: number[] = []; isNum(x: number | string): x is number { return typeof x === 'number'; }`;
+    expect(await claims('v: number | string', 'if (this.isNum(v)) this.xs.push(v);', fields)).toBe(true);
+    expect(
+      await claims('v: (number | string)[]', "this.xs = v.filter((x): x is number => typeof x === 'number');"),
+    ).toBe(true);
+  });
+
   test('a cast is right after a test of the first element that replaces every other array', async () => {
     const form = (change: [from: string, to: string] = ['', ''], start = 'v') =>
       `let flat = ${start}; if (typeof flat[0] !== 'number') { const p: number[] = []; for (let i = 0; i < flat.length; i++) { p.push((flat[i] as Q).x); } flat = p; } this.xs = flat as number[];`.replace(
