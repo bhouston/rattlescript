@@ -13,6 +13,28 @@ async function check(code: string, ext = 'ts', isolated = false) {
   const { verified, diagnostics } = await verify([path], { isolated });
   return { verified, messages: diagnostics.map((d) => d.message).join('\n') };
 }
+test('a pure predicate may return undefined', async () => {
+  const code = `/**
+ * @param {number} value
+ * @param {(value: number) => boolean | undefined} predicate
+ * @returns {boolean}
+ * @pure predicate
+ * @ensures result === true || result === false
+ */
+export function test(value, predicate) {
+  return !!predicate(value);
+}`;
+  const run = (post: string) => check(code.replace('result === true || result === false', post), 'js');
+  expect(await check(code, 'js')).toEqual({ verified: ['test'], messages: '' });
+  expect(await run('result === (predicate(value) === true)')).toEqual({ verified: ['test'], messages: '' });
+  expect(await run('predicate(value) === predicate(value)')).toEqual({ verified: ['test'], messages: '' });
+  expect(await run('predicate(value) !== undefined')).toEqual({ verified: [], messages: 'Postcondition failed' });
+  expect(await run('result === (predicate(value) !== false)')).toEqual({
+    verified: [],
+    messages: 'Postcondition failed',
+  });
+});
+
 const int = "import type { int, uint8 } from '@verifyscript/core';\n";
 
 test.each([
