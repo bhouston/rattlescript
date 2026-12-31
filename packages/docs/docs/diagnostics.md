@@ -313,7 +313,8 @@ You can also put `requireStrength: true` and `allowWeak: ['src/search.ts#findNon
 - Static methods without heap state are reviewed like free functions. The review checks return values only. It never executes application code.
 - For a function that [may throw](supported/statements.md#functions-that-throw), `exact` means that the contract determines the result whenever the function returns. It says nothing about which inputs throw. The review skips replacement bodies in this case.
 - For a record with scalar fields, the solver compares all field values together. Two objects with the same values count as one result. It can compare nested records and distinguish a missing result from a present one. For a direct record literal, the review checks if equalities repeat every field. It skips replacement bodies for records.
-- Arrays, records with array fields or conditional fields, functions without a result, functions that change an object, functions with a recursion measure, async functions, instance methods, specifications and lemmas are `unsupported`.
+- For fixed-length tuples of scalars, the review compares corresponding elements and shows both tuples when the contract is loose.
+- Variable-length arrays, records with array fields or conditional fields, functions without a result, functions that change an object, functions with a recursion measure, async functions, instance methods, specifications and lemmas are `unsupported`.
 - Use `--review` separately from `build` and `--gen-tests`. It does not change the normal verification exit code.
 - `--json` or `reviewContracts(paths, options)` from `@verifyscript/core` lists the status, example and preconditions of each function in `strength`. It lists every replacement in `review`: `allowed` (with a model where results differ, which may be abstract), `equivalent` (equality proved), `rejected` (the candidate failed verification) or `inconclusive`. The CLI shows allowed and inconclusive cases.
 
