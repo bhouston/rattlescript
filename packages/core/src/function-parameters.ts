@@ -16,7 +16,45 @@ import { pureParameters } from './module-writes.js';
 import { parameterName, type Lowering, type Mode } from './lowering.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
+import { assigned } from './untrusted.js';
+import { namesOf } from './scopes.js';
+import { valueSymbol } from './module-scope.js';
 import { commentType } from './syntax.js';
+
+/** The data half of a callable intersection, if the parameter only supplies fields. */
+export function functionFields(param: ts.ParameterDeclaration, type: ts.TypeNode | undefined, checker: ts.TypeChecker) {
+  if (!type || !ts.isIntersectionTypeNode(type) || type.types.length !== 2 || !ts.isIdentifier(param.name)) return;
+  const fields = type.types.find(ts.isTypeLiteralNode);
+  const other = type.types.find((part) => part !== fields);
+  if (!fields || !other || !ts.isFunctionTypeNode(ts.isParenthesizedTypeNode(other) ? other.type : other)) return;
+  const keys = new Set<string>();
+  for (const field of fields.members) {
+    if (
+      !ts.isPropertySignature(field) ||
+      !ts.isIdentifier(field.name) ||
+      field.questionToken ||
+      !field.type ||
+      field.name.text in Function.prototype ||
+      field.name.text === 'prototype'
+    )
+      return;
+    keys.add(field.name.text);
+  }
+  const symbol = checker.getSymbolAtLocation(param.name);
+  for (const id of namesOf(param.getSourceFile()).get(param.name.text) ?? []) {
+    if (id === param.name || valueSymbol(id, checker) !== symbol) continue;
+    const read = id.parent;
+    if (
+      !ts.isPropertyAccessExpression(read) ||
+      read.expression !== id ||
+      !keys.has(read.name.text) ||
+      assigned(read) ||
+      ts.isDeleteExpression(read.parent)
+    )
+      return;
+  }
+  return fields;
+}
 
 /** The declaration of the type of a parameter that is a function, as in `test: (x: number) => boolean`. */
 function functionDeclaration(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
