@@ -2,10 +2,10 @@ import ts from 'typescript';
 import {
   classProblem,
   fieldProblem,
-  interfaceStore,
   isClassField,
   memberName,
   missingMember,
+  shapeStore,
   type ClassField,
 } from './class-fields.js';
 import {
@@ -77,6 +77,8 @@ interface Member {
   readonly: boolean;
   /** The type that TypeScript finds. It can be another one than the declaration gives, as in a generic interface. */
   type?: ts.Type;
+  /** The object type that TypeScript finds the member in, with its type arguments. */
+  whole?: ts.Type;
   /** The types that lead to the member. One of them can have type arguments. */
   from?: ts.TypeNode[];
   /** Whether another type can have changed the declared type, which TypeScript does not show for one such as uint8. */
@@ -417,6 +419,7 @@ function utilityMembers(type: ts.TypeReferenceNode, name: string, checker: ts.Ty
         optional: !!(field.flags & ts.SymbolFlags.Optional),
         readonly: member.readonly || name === 'Readonly',
         type: checker.getTypeOfSymbol(field),
+        whole,
         from: member.from ?? [type],
         changed: member.changed,
         problem: member.problem,
@@ -455,6 +458,7 @@ function foundMembers(owner: ts.Node, type: ts.Type, from: ts.TypeNode[], checke
         // A mapped type can take readonly away. Its properties have no declaration of the value.
         readonly: !!property.valueDeclaration && declaredMember(node).readonly,
         type: checker.getTypeOfSymbol(property),
+        whole: type,
         from,
         changed: !asDeclared(property, checker),
         problem,
@@ -833,8 +837,10 @@ function recordField(
   if (!indexed && (!id || !ts.isIdentifier(id) || id.text === '__proto__'))
     return unsupported(prop, 'Expected a plain field name other than __proto__');
   const name = indexed?.name ?? (id as ts.Identifier).text;
-  if (ts.isPropertySignature(prop) && ts.isInterfaceDeclaration(prop.parent)) {
-    const wrong = interfaceStore(prop.parent, name, checker);
+  if (isData(prop) && !isClassField(prop)) {
+    const { parent } = prop;
+    const own = ts.isJSDocTypeLiteral(parent) ? checker.getTypeFromTypeNode(parent) : checker.getTypeAtLocation(parent);
+    const wrong = shapeStore(given.whole ?? own, name, checker);
     if (wrong) unsupported(prop, wrong);
   }
   const missing = missingMember(prop, checker);

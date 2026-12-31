@@ -849,7 +849,7 @@ function lowerWith(
       const type = classFieldType(node);
       if (!type || typeof type === 'string' || !type.record) return;
       // Use the ordinary object heap so the argument can alias the receiver.
-      for (const key of type.record.keys()) methods.checkRecordField(key);
+      for (const key of type.record.keys()) methods.checkRecordField(key, param);
       const declared: Declared = { sort: 'object', type };
       return { declared, supported: true, problem: undefined };
     }

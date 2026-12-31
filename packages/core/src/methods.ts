@@ -2407,7 +2407,9 @@ export class Methods {
   }
 
   /** A structural argument can be any object, including an object literal. */
-  checkRecordField(key: string) {
+  checkRecordField(key: string, parameter?: ts.ParameterDeclaration) {
+    const problem = parameter && this.checked?.wrongStore?.(parameter, key);
+    if (problem) throw new Error(problem);
     this.accessor(undefined, key);
     function visit(node: ts.Node) {
       if (ts.isAccessor(node) && couldBe(node.name, key)) throw new Error(key + ' may be an accessor');

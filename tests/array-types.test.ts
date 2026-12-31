@@ -499,7 +499,7 @@ class P { x: number = 0; q: Q | null = null; get(): number { return this.x; } }
     expect(messages).toContainEqual(expect.stringContaining(message));
   });
 
-  test('a store with ! is trusted, as TypeScript does', async () => {
+  test('a non-null assertion cannot justify storing a nullable field', async () => {
     const code = (members: string) => `class Q { z: number = 0; }
 export class A {
   g: Q | null = null;
@@ -513,7 +513,8 @@ export class A {
       'set(): void { const g = this.g!; this.f = g; }',
       'get() { return this.g!; }\n  set(): void { this.f = this.get(); }',
     ])
-      expect((await check(code(members))).verified).toEqual(['A.m']);
+      expect((await check(code(members))).verified, members).not.toContain('A.m');
+    expect((await check(code('set(): void { this.f = this.g ?? new Q(); }'))).verified).toContain('A.m');
     expect((await check(code('set(): void { this.f = this.g; }'))).verified).toEqual([]);
   });
 

@@ -7,7 +7,7 @@ import { builtIn, typescriptFile } from './extensions.js';
 import { changed, changers } from './field-types.js';
 import { platformFile } from './library.js';
 import { memberKey, reflected, storing, unwrap, wrapper } from './module-writes.js';
-import { derivedClasses, mayDerive } from './patches.js';
+import { constructorOf, derivedClasses, mayDerive } from './patches.js';
 import { commentReturnType, commentType } from './syntax.js';
 import { anything, givesVoid, readSymbol, runsItself, takesAnything, tested, usesVoid } from './void-results.js';
 
@@ -54,7 +54,7 @@ const nameSymbol = (name: ts.Identifier, checker: ts.TypeChecker) =>
     : checker.getSymbolAtLocation(name);
 
 /** A property that a literal supplies, also when a pattern reads it. */
-function literalProperty(value: ts.Expression, checker: ts.TypeChecker) {
+export function literalProperty(value: ts.Expression, checker: ts.TypeChecker) {
   const property = fieldRead(value, checker)?.symbol?.valueDeclaration;
   if (property && ts.isPropertyAssignment(property)) return property.initializer;
   if (property && ts.isShorthandPropertyAssignment(property)) return property.name;
@@ -240,7 +240,7 @@ type Members = ReturnType<typeof lostMembers>;
 const known = new WeakMap<ts.TypeChecker, Map<ts.Expression, { members: Members; within: ts.Expression[] }>>();
 /** The values at which a cycle ended {@link losses}. */
 let ends = new Set<ts.Expression>();
-function membersOf(object: ts.Expression, checker: ts.TypeChecker, open: readonly ts.Expression[]): Members {
+export function membersOf(object: ts.Expression, checker: ts.TypeChecker, open: readonly ts.Expression[]): Members {
   const all = known.get(checker) ?? new Map<ts.Expression, { members: Members; within: ts.Expression[] }>();
   known.set(checker, all);
   let found = all.get(object);
@@ -387,7 +387,7 @@ function returnedArgument(call: ts.CallExpression, checker: ts.TypeChecker) {
 }
 
 /** The array of which an expression reads an element: `xs[i]`, or `n` after `const [n] = xs` or in `for (const n of xs)`. */
-function heldArray(value: ts.Expression, checker: ts.TypeChecker) {
+export function heldArray(value: ts.Expression, checker: ts.TypeChecker) {
   const access = ts.isNonNullExpression(value) ? value.expression : value;
   if (ts.isElementAccessExpression(access)) {
     const { expression: list, argumentExpression: index } = access;
@@ -639,6 +639,61 @@ function items(value: ts.Expression, checker: ts.TypeChecker) {
   return list && ts.isArrayLiteralExpression(list) ? list.elements : undefined;
 }
 
+/** Whether a non-null assertion hides a missing value on its way to a field. */
+function assertedMissing(
+  read: ts.NonNullExpression,
+  value: ts.Expression,
+  checker: ts.TypeChecker,
+  target?: ts.Type,
+): string | undefined {
+  let source = read.expression;
+  while (ts.isParenthesizedExpression(source) || ts.isNonNullExpression(source)) source = source.expression;
+  // Early-read checks already cover the initial placeholder before a constructor replaces it.
+  const field = value.parent;
+  if (
+    ts.isIdentifier(source) &&
+    source.text === 'undefined' &&
+    ts.isPropertyDeclaration(field) &&
+    field.initializer === value &&
+    !(ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Static) &&
+    ts.isIdentifier(field.name) &&
+    setsField(constructorOf(field.parent)?.body, field.name.text)
+  )
+    return;
+  // Trust indexed elements and the standard Map.get. Other methods named get still need a check.
+  if (ts.isElementAccessExpression(source) && !ts.isStringLiteralLike(source.argumentExpression)) return;
+  if (ts.isCallExpression(source)) {
+    const declaration = checker.getResolvedSignature(source)?.declaration;
+    if (
+      declaration &&
+      ts.isMethodSignature(declaration) &&
+      memberKey(declaration.name) === 'get' &&
+      ts.isInterfaceDeclaration(declaration.parent) &&
+      ['Map', 'ReadonlyMap', 'WeakMap'].includes(declaration.parent.name.text) &&
+      builtIn(declaration)
+    )
+      return;
+  } else if (
+    !ts.isIdentifier(source) &&
+    !ts.isPropertyAccessExpression(source) &&
+    !ts.isElementAccessExpression(source)
+  )
+    return;
+  // TypeScript has already narrowed the operand if a test before the assertion ruled out null or undefined.
+  const type = checker.getTypeAtLocation(source);
+  const parts = type.isUnion() ? type.types : [type];
+  const to = target ?? checker.getContextualType(value);
+  for (const part of parts) {
+    if (!(part.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined)) || (to && checker.isTypeAssignableTo(part, to)))
+      continue;
+    // Follow the value without the left side of a default, or the initializer of a checked local.
+    const stops = (name: ts.Identifier) =>
+      part.flags & ts.TypeFlags.Undefined ? !!checksOf(name)?.(undefined) : tested(name, checker);
+    if (sources(value, checker, undefined, false, undefined, stops).includes(read))
+      return `The assertion ${read.getText()} hides a possible ${checker.typeToString(part)}. Check the value or give a default`;
+  }
+}
+
 /** Why a value can be undefined because it comes from a field without a value. */
 function unsetSource(
   value: ts.Expression,
@@ -673,6 +728,10 @@ function unsetSource(
         const nested = unsetSource(inside, context, checker.getContextualType(inside), seen);
         if (nested) return nested;
       }
+    if (context.wrong && ts.isNonNullExpression(read)) {
+      const message = assertedMissing(read, value, checker, target);
+      if (message) return message;
+    }
     const access = ts.isNonNullExpression(read) ? read.expression : read;
     if (ts.isElementAccessExpression(access) && ts.isNumericLiteral(access.argumentExpression)) {
       const index = Number(access.argumentExpression.text);

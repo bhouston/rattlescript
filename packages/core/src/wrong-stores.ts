@@ -7,6 +7,7 @@ import type { UnsetField } from './early-reads.js';
 import { copiedValues, givenTo, type Given } from './copied-values.js';
 import {
   calculates,
+  castType,
   changed,
   fieldChanges,
   heldField,
@@ -38,6 +39,7 @@ import {
   memberKey,
   namedWrites,
   reflected,
+  returnsOnly,
   unwrap,
   wrapper,
 } from './module-writes.js';
@@ -45,11 +47,15 @@ import type { MethodSources, Misfit } from './method-source.js';
 import { anyArguments, canName, changes, keyOf, outsideStores } from './outside-stores.js';
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
-import { testedCast } from './tested-casts.js';
+import { sharedArrays } from './shared-arrays.js';
+import { beforeGuard, testedCast } from './tested-casts.js';
 import {
   element,
+  heldArray,
   hiddenIn,
+  literalProperty,
   lostMember,
+  membersOf,
   missingCopies,
   optional,
   type ReadPath,
@@ -62,11 +68,11 @@ import { visitAll } from './untrusted.js';
 import type { Location } from '@verifyscript/ir';
 
 /**
- * The problem of a field that some code gives a value of another type, for a class of the second pass or the name of an
- * interface. Without a field, that of the invariants of the class.
+ * The problem of a field that some code gives a value of another type, for a class of the second pass, the name of an
+ * interface or an object type. Without a field, that of the invariants of the class.
  */
 export type WrongStore = (
-  type: ts.ClassDeclaration | ts.InterfaceDeclaration | ClassRef,
+  type: ts.ClassDeclaration | ts.Type | ClassRef | ts.ParameterDeclaration,
   key?: string,
   isStatic?: boolean,
   /** The member of the class whose check asks. */
@@ -112,6 +118,7 @@ function mayHold(
   return holds(checker.getBaseConstraintOfType(type) ?? type);
 }
 
+const mayDefineAccessor = new WeakSet<ts.SourceFile>();
 const reflectCalls = new WeakMap<ts.SourceFile, ts.CallExpression[]>();
 /** The calls of functions such as `Object.assign` and `Reflect.set` in a file. */
 function reflections(source: ts.SourceFile) {
@@ -119,7 +126,16 @@ function reflections(source: ts.SourceFile) {
   if (calls) return calls;
   reflectCalls.set(source, (calls = []));
   const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && reflected(node)) calls.push(node);
+    if (ts.isCallExpression(node)) {
+      const name = reflected(node);
+      if (name) calls.push(node);
+      if (
+        name === 'defineProperty' ||
+        name === 'defineProperties' ||
+        (isAccess(node.expression) && /^__define[GS]etter__$/.test(keyOf(node.expression) ?? ''))
+      )
+        mayDefineAccessor.add(source);
+    }
     ts.forEachChild(node, visit);
   };
   visit(source);
@@ -232,17 +248,34 @@ function lineOf(source: ts.SourceFile, offset: number, original: (loc: Location)
   return original({ file: source.fileName, line: line + 1, column: character + 1 });
 }
 
-/** Whether the object of a store may be one that the code uses as `shape`, which is no class. */
-function mayFit(object: FieldChange['object'], shape: ts.Type, checker: ts.TypeChecker): boolean {
+/**
+ * Whether the object of a store may be one that the code uses as `shape`, which is no class. With `declared`, its type
+ * has to have the members of the shape, except for one of a type parameter.
+ */
+function mayFit(object: FieldChange['object'], shape: ts.Type, checker: ts.TypeChecker, declared = false): boolean {
+  if (ts.isClassLike(object) && object.typeParameters) return true;
+  return mayFitType(checker.getTypeAtLocation(object), shape, checker, declared);
+}
+
+/** The same for the type of an object. */
+function mayFitType(given: ts.Type, shape: ts.Type, checker: ts.TypeChecker, declared: boolean): boolean {
+  const reference = 'objectFlags' in shape && (shape as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference;
+  const own = reference ? checker.getTypeArguments(shape as ts.TypeReference) : [];
+  const args = [...(shape.aliasTypeArguments ?? []), ...own];
+  const open = !!shape.symbol && args.some(({ flags }) => flags & ts.TypeFlags.TypeParameter);
   const fits = (type: ts.Type): boolean => {
     if (type.isUnion()) return type.types.some(fits);
-    if (type.flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive)) return true;
+    if (type.flags & ts.TypeFlags.IndexedAccess && !checker.getBaseConstraintOfType(type)) return true;
+    if (type.flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive)) return !exact;
     if (!(type.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection))) return false;
-    return checker.isTypeAssignableTo(type, shape) || checker.isTypeAssignableTo(shape, type);
+    // A parameter `b: Box<T>` of a function with the type parameter T can get a Box<number>.
+    if (open && type.symbol === shape.symbol) return true;
+    return checker.isTypeAssignableTo(type, shape) || (!exact && checker.isTypeAssignableTo(shape, type));
   };
   // The type of a literal itself allows no other members, but TypeScript accepts its object with them from a variable.
-  const type = checker.getWidenedType(checker.getTypeAtLocation(object));
-  return (ts.isClassLike(object) && !!object.typeParameters) || fits(checker.getBaseConstraintOfType(type) ?? type);
+  const type = checker.getWidenedType(given);
+  const exact = declared && !(type.flags & ts.TypeFlags.TypeParameter);
+  return fits(checker.getBaseConstraintOfType(type) ?? type);
 }
 
 const isDeclared = (type: ts.Type, checker: ts.TypeChecker) =>
@@ -443,33 +476,65 @@ export function wrongStores(
   const isRight = (value: ts.Expression, target: ts.Type) =>
     testedCast(value, checker) && checker.isTypeAssignableTo(checker.getTypeAtLocation(value), target);
   const inElement = (path: ReadPath) => (path[0] === element ? path.slice(1) : path);
+  /** The first parameter of the callback to `xs.forEach` takes its value from `xs`. */
+  const callbackArray = (parameter: ts.Node | false | undefined) => {
+    if (!parameter || !ts.isParameter(parameter)) return;
+    const fn = parameter.parent;
+    if (!(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || fn.parameters[0] !== parameter) return;
+    const call = fn.parent;
+    if (
+      ts.isCallExpression(call) &&
+      call.arguments[0] === fn &&
+      ts.isPropertyAccessExpression(call.expression) &&
+      call.expression.name.text === 'forEach'
+    )
+      return call.expression.expression;
+  };
   /**
-   * The problem of a cast that picks some types of a union, in a value that the code stores: in an element, a branch, a
-   * spread or a variable. `path` is what a copy reads from the value.
+   * Find casts that hide a wrong value anywhere in a stored literal. `path` is what a copy reads from the value.
+   * One local can supply several members, each of which needs its own comparison with the type of the member.
    */
   const pickedMismatch = (
     value: ts.Expression,
     target: ts.Type,
     path: ReadPath = [],
-    seen = new Set<ts.Node>(),
+    seen = new Map<ts.Expression, Map<ts.Type, Set<string>>>(),
   ): { message: string } | undefined => {
-    if (seen.has(value)) return;
-    seen.add(value);
-    const among = (...values: ts.Expression[]) => {
-      for (const one of values) {
-        const found = pickedMismatch(one, target, path, seen);
-        if (found) return found;
-      }
-    };
-    if (ts.isAssertionExpression(value)) {
+    // Share visits to the same key across repeated spreads so that two copies of
+    // each preceding value take linear work. Each key needs its own comparison.
+    const types = seen.get(value) ?? new Map<ts.Type, Set<string>>();
+    const paths = types.get(target) ?? new Set<string>();
+    const keyPath = JSON.stringify(path);
+    if (paths.has(keyPath)) return;
+    paths.add(keyPath);
+    types.set(target, paths);
+    seen.set(value, types);
+    const among = (one: ts.Expression, type = target) => pickedMismatch(one, type, path, seen);
+    const before = beforeGuard(value, checker);
+    if (before) {
+      const possible = before.flags & ts.TypeFlags.Any ? checker.getUnknownType() : before;
+      const problem = mismatchAt(possible, target, path);
+      if (problem)
+        return {
+          message: problem.message + '. The store relies on an unchecked type guard. Test the value directly instead',
+        };
+    }
+    if (ts.isNonNullExpression(value) && hidesNil(value, target, checker))
+      return { message: `${value.getText()} hides that the value is missing` };
+    if (ts.isAssertionExpression(value) || castType(value)) {
       const from = unwrap(value);
       const [given, chosen] = [from, value].map((at) => checker.getNonNullableType(checker.getTypeAtLocation(at)));
       const parts = partsOf(given!);
       const picks = parts.length > 1 && partsOf(chosen!).every((part) => parts.includes(part));
-      if (!picks) return among(value.expression);
+      if (!picks) {
+        const type = checker.getTypeAtLocation(from);
+        const found = mismatchAt(type, target, path);
+        if (!found) return among(from);
+        return { message: `${found.message}. The cast to ${checker.typeToString(chosen!)} hides it` };
+      }
       if (isRight(value, target)) return;
       const found = mismatchAt(given!, target, path);
-      if (!found) return;
+      if (!found) return among(from);
       const type = checker.typeToString(chosen!);
       const way = checker.isArrayType(chosen!)
         ? '. Copy the values into a new array instead, with a test of each, as in for (const x of v) p.push(typeof x === "number" ? x : x.x)'
@@ -477,9 +542,13 @@ export function wrongStores(
       return { message: `${found.message}. The cast to ${type} picks a part of a union without a test${way}` };
     }
     if (wrapper(value)) return among(value.expression);
-    if (ts.isConditionalExpression(value)) return among(value.whenTrue, value.whenFalse);
-    if (ts.isBinaryExpression(value) && ['??', '||', '&&'].includes(value.operatorToken.getText()))
-      return among(value.left, value.right);
+    if (ts.isConditionalExpression(value)) return among(value.whenTrue) ?? among(value.whenFalse);
+    if (ts.isBinaryExpression(value) && ['??', '||', '&&'].includes(value.operatorToken.getText())) {
+      // The left side of `??` or `||` cannot store null or undefined.
+      const isAnd = value.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
+      const left = isAnd ? target : checker.getNullableType(target, ts.TypeFlags.Null | ts.TypeFlags.Undefined);
+      return among(value.left, left) ?? among(value.right);
+    }
     if (ts.isArrayLiteralExpression(value)) {
       for (const [i, item] of value.elements.entries()) {
         const spread = ts.isSpreadElement(item);
@@ -490,8 +559,153 @@ export function wrongStores(
       }
       return;
     }
+    if (ts.isObjectLiteralExpression(value)) {
+      for (const member of value.properties) {
+        if (ts.isSpreadAssignment(member)) {
+          // A spread supplies only its own members. Its cast need not supply the other members of the field.
+          const spread = checker.getTypeAtLocation(member.expression);
+          const keys = checker.getPropertiesOfType(spread);
+          if (keys.length && !checker.getIndexInfosOfType(spread).length && !spread.isUnion()) {
+            for (const { name } of keys) {
+              if (path.length && path[0] !== name) continue;
+              const found = pickedMismatch(member.expression, target, path.length ? path : [name], seen);
+              if (found) return found;
+            }
+          } else {
+            const found = among(member.expression, spread);
+            if (found) return found;
+          }
+          continue;
+        }
+        if (!ts.isPropertyAssignment(member) && !ts.isShorthandPropertyAssignment(member)) continue;
+        const item = ts.isPropertyAssignment(member) ? member.initializer : member.name;
+        const key = memberKey(member.name);
+        if (path.length && key !== undefined && path[0] !== key && path[0] !== element) continue;
+        const type = checker.getNonNullableType(target);
+        const common = memberType(type, key);
+        const choices = common ? [common] : partsOf(type).flatMap((part) => memberType(part, key) ?? []);
+        const found = [...new Set(choices)].map((one) => pickedMismatch(item, one, path.slice(1), seen));
+        if (found.length && found.every(Boolean)) return found[0];
+      }
+      return;
+    }
     const variable = ts.isIdentifier(value) && bindingOf(value)?.parent;
-    if (variable && ts.isVariableDeclaration(variable) && variable.initializer) return among(variable.initializer);
+    if (variable && ts.isParameter(variable)) {
+      const initial = variable.initializer && among(variable.initializer);
+      if (initial) return initial;
+      // A directly called method can receive a cast even though its parameter has the right type.
+      const method = variable.parent;
+      if (ts.isMethodDeclaration(method) && ts.isIdentifier(method.name)) {
+        const index = method.parameters.indexOf(variable);
+        for (const name of namesOf(method.getSourceFile()).get(method.name.text) ?? []) {
+          const access = name.parent;
+          if (!ts.isPropertyAccessExpression(access) || access.name !== name) continue;
+          const call = access.parent;
+          if (
+            !ts.isCallExpression(call) ||
+            call.expression !== access ||
+            checker.getResolvedSignature(call)?.declaration !== method
+          )
+            continue;
+          const argument = call.arguments[index];
+          const found = argument && among(argument);
+          if (found) return found;
+        }
+      }
+    }
+    if (ts.isCallExpression(value) || ts.isNewExpression(value)) {
+      const args = value.arguments ?? [];
+      const callee = value.expression;
+      const name = callee.getText();
+      const signature = checker.getResolvedSignature(value)?.declaration;
+      if (
+        signature &&
+        'body' in signature &&
+        signature.body &&
+        !signature.asteriskToken &&
+        !signature.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)
+      ) {
+        if (!ts.isBlock(signature.body)) return among(signature.body);
+        let problem: { message: string } | undefined;
+        returnsOnly(signature.body, (result) => {
+          problem = among(result);
+          return !problem;
+        });
+        if (problem) return problem;
+      }
+      if (checker.isArrayType(target)) {
+        if (name === 'Array.from' && args.length === 1) return among(args[0]!);
+        const method = ts.isPropertyAccessExpression(callee) && callee.name.text;
+        if (
+          method === 'map' &&
+          ts.isPropertyAccessExpression(callee) &&
+          args[0] &&
+          (ts.isArrowFunction(args[0]) || ts.isFunctionExpression(args[0]))
+        ) {
+          const [item] = args[0].parameters;
+          const body = args[0].body;
+          const returnsItem = (result: ts.Expression) =>
+            !!item && ts.isIdentifier(result) && bindingOf(result) === item.name;
+          if (ts.isBlock(body) ? !returnsOnly(body, (result) => !returnsItem(result)) : returnsItem(body))
+            return among(callee.expression);
+        }
+        if (
+          method &&
+          ['slice', 'toSorted', 'toReversed', 'concat'].includes(method) &&
+          ts.isPropertyAccessExpression(callee)
+        ) {
+          const found = among(callee.expression);
+          if (found) return found;
+        }
+        if (name === 'Array.of' || name === 'Array' || method === 'concat') {
+          const item = memberType(target, undefined)!;
+          for (const arg of args) {
+            const spread = ts.isSpreadElement(arg);
+            const list = spread || (method === 'concat' && checker.isArrayType(checker.getTypeAtLocation(arg)));
+            const found = list
+              ? among(spread ? arg.expression : arg)
+              : pickedMismatch(arg, item, inElement(path), seen);
+            if (found) return found;
+          }
+        }
+      }
+    }
+    if (ts.isCallExpression(value) && value.arguments[0] && reflected(value) === 'freeze')
+      return among(value.arguments[0]);
+    if (
+      ts.isBinaryExpression(value) &&
+      [ts.SyntaxKind.CommaToken, ts.SyntaxKind.EqualsToken].includes(value.operatorToken.kind)
+    )
+      return among(value.right);
+    if (variable && ts.isVariableDeclaration(variable) && ts.isIdentifier(variable.name)) {
+      const initial = variable.initializer && among(variable.initializer);
+      if (initial) return initial;
+      for (const assigned of reassigned(variable.name) ?? []) {
+        const found = among(assigned);
+        if (found) return found;
+      }
+    }
+    if (variable && ts.isBindingElement(variable)) {
+      const pattern = variable.parent;
+      if (ts.isObjectBindingPattern(pattern)) {
+        const property = literalProperty(value, checker);
+        if (property) return among(property);
+      } else {
+        const list = pattern.parent.initializer;
+        const item = list && ts.isArrayLiteralExpression(list) && list.elements[pattern.elements.indexOf(variable)];
+        if (item) return among(item);
+      }
+    }
+    // Check the element type of the array before the cast, even when a loop supplies the element.
+    const list = heldArray(value, checker) ?? callbackArray(variable);
+    if (list && choosesPart(list) && !testedCast(list, checker)) {
+      const type = checker.getTypeAtLocation(unwrap(list));
+      for (const part of partsOf(type)) {
+        const item = memberType(part, undefined);
+        const found = item && mismatchAt(item, target, path);
+        if (found) return found;
+      }
+    }
   };
   const isParameter = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.TypeParameter);
   const isAny = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Any);
@@ -576,7 +790,20 @@ export function wrongStores(
     }
     if (!type) return;
     const added = addedValues(node);
+    const pattern = node.parent;
+    if (
+      ts.isArrayLiteralExpression(pattern) &&
+      ts.isExpression(node) &&
+      modifies(pattern.parent) &&
+      pattern.parent.left === pattern &&
+      ts.isArrayLiteralExpression(pattern.parent.right)
+    ) {
+      const item = pattern.parent.right.elements[pattern.elements.indexOf(node)];
+      if (item) return pickedMismatch(item, type, path);
+    }
     const value = added ? undefined : placeValue({ node, object: store.object });
+    // The constructor check judges a missing initial value, which the constructor can replace.
+    if (value && ts.isClassLike(store.object) && hidesNil(value, type, checker)) return;
     if (!added) return value && pickedMismatch(value, type, path);
     const item = memberType(checker.getNonNullableType(type), undefined);
     for (const given of item ? added : []) {
@@ -681,6 +908,9 @@ export function wrongStores(
       (part.isIntersection() ? part.types : [part]).some(({ flags }) => flags & ts.TypeFlags.String),
     );
     if (!isAnyText || otherLoopKeys(index, key, checker)) return false;
+    // An explicit string annotation can widen a constant whose initializer names a single key.
+    const initial = constantBinding(index, checker)?.declaration.initializer;
+    if (initial && ts.isStringLiteralLike(initial)) return initial.text === key;
     const text = textOf(index);
     if (text !== undefined) return text === key;
     const name = ts.isIdentifier(index) ? bindingOf(index) : undefined;
@@ -689,9 +919,23 @@ export function wrongStores(
     seen.add(name);
     return argumentsFor(name)?.some((arg) => canBe(arg, key, seen) || canName(arg, key, checker)) ?? true;
   };
+  /** A cast to a record or a mapped type can hide the object of an unconstrained parameter. */
+  const genericObject = (object: ts.Expression) => {
+    const base = origin(object);
+    const initial = constantBinding(base, checker)?.declaration.initializer;
+    const from = initial ? unwrap(initial) : base;
+    return partsOf(checker.getTypeAtLocation(from)).some(
+      (type) =>
+        !!(type.flags & (ts.TypeFlags.Instantiable | ts.TypeFlags.Unknown)) ||
+        !!(
+          (type as ts.ObjectType).objectFlags & ts.ObjectFlags.Mapped &&
+          type.aliasTypeArguments?.some((t) => t.flags & ts.TypeFlags.Instantiable)
+        ),
+    );
+  };
   /** Whether a store has a calculated key that can be this field. A dictionary has a type for its values. */
   const isCalculated = (index: ts.Expression, object: ts.Expression, key: string) =>
-    !checker.getTypeAtLocation(object).getStringIndexType() && canBe(index, key);
+    canBe(index, key) && (!checker.getTypeAtLocation(object).getStringIndexType() || genericObject(object));
   /** The object in `target[key] = options[key]` that gives the target the member of the same name. */
   const sameKey = ({ node }: Pick<FieldChange, 'node'>): ts.Expression | undefined => {
     const keyOfRead = (read: ts.Node) => {
@@ -751,7 +995,7 @@ export function wrongStores(
    * The members of an object of a type, also in an object in it, each as a path. An object of a class needs none, because the
    * fields of the class are checked themselves.
    */
-  const membersOf = (type: ts.Type, depth = 2): string[][] =>
+  const pathsOf = (type: ts.Type, depth = 2): string[][] =>
     partsOf(checker.getNonNullableType(type)).flatMap((part) => {
       const own = part.isIntersection() ? part.types : [part];
       if (
@@ -761,14 +1005,14 @@ export function wrongStores(
         return [];
       // The members of an array and of a function are not those of a new object.
       const item = part.getNumberIndexType();
-      if (item && checker.isArrayType(part)) return membersOf(item, depth - 1);
+      if (item && checker.isArrayType(part)) return pathsOf(item, depth - 1);
       if (item ?? part.getCallSignatures()[0]) return [];
       return checker
         .getPropertiesOfType(part)
         .filter(({ declarations }) => declarations?.some((d) => !d.getSourceFile().isDeclarationFile))
         .flatMap((member) => [
           [member.name],
-          ...membersOf(checker.getTypeOfSymbol(member), depth - 1).map((path) => [member.name, ...path]),
+          ...pathsOf(checker.getTypeOfSymbol(member), depth - 1).map((path) => [member.name, ...path]),
         ]);
     });
   /** The stores of a value that does not fit by `Object.assign`, `Reflect.set` and the like, with the problem. */
@@ -791,7 +1035,7 @@ export function wrongStores(
       if (value) {
         add(place.node, object, checker.getTypeAtLocation(value));
         const [hidden] = hiddenIn(place.node, value, target, { checker, unset, passed: passed() });
-        const problem = path.length ? undefined : hidden?.message;
+        const problem = (path.length ? undefined : hidden?.message) ?? pickedMismatch(value, target, path)?.message;
         const copy = problem ?? copyIn(place.node, path);
         if (copy) found.push({ node: place.node, object, message: copy });
       } else if (ts.isGetAccessor(place.node)) add(place.node, object, checker.getTypeAtLocation(place.node));
@@ -884,6 +1128,39 @@ export function wrongStores(
     }
     return found.filter(({ object }) => !writtenHere(object, checker));
   };
+  /** The problem of what the code gives an element, or what a call such as `xs.push(1)` adds to an array. */
+  const elementMisfit = (place: ts.Expression, target: ts.Type) => {
+    const values = ts.isElementAccessExpression(place) && replaces(place) ? undefined : addedValues(place);
+    if (!values) return replacedBy(place, placeValue({ node: place, object: place }), target);
+    const added = values.map((value) => {
+      const type = checker.getTypeAtLocation(ts.isSpreadElement(value) ? value.expression : value);
+      return ts.isSpreadElement(value) ? (memberType(type, undefined) ?? checker.getUnknownType()) : type;
+    });
+    return added.map((type) => mismatch(type, target)).find((found) => found);
+  };
+  const shared = sharedArrays([...files, ...apart], checker, elementMisfit);
+  // The copied element can come directly from a parameter, without a field that holds the collection.
+  const copiedElement = (value: ts.Expression) => {
+    let node = unwrap(value);
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'get'
+    ) {
+      node = unwrap(node.expression.expression);
+      if (!['Map', 'ReadonlyMap'].includes(checker.getTypeAtLocation(node).symbol?.name ?? '')) return;
+    } else if (ts.isElementAccessExpression(node)) {
+      do node = unwrap(node.expression);
+      while (ts.isElementAccessExpression(node));
+    } else return;
+    const symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node);
+    return symbol && shared(symbol, checker.getTypeAtLocation(node));
+  };
+  const sharedProblem = (key: string, found: NonNullable<ReturnType<typeof shared>>) => {
+    const place = placeOf(found.store.getSourceFile(), found.store.getStart());
+    const type = checker.typeToString(found.element);
+    return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${found.message}. The collection of ${type} can be the one that this line changes. Give the code there a copy`;
+  };
   // The trace of copies asks about many fields, so what does not depend on the field is looked up once.
   let stores: Map<string | undefined, FieldChange[]> | undefined;
   const misfitsIn = memo(find);
@@ -973,7 +1250,16 @@ export function wrongStores(
       };
       const visit = (node: ts.Node): void => {
         if (ts.isPropertyAccessExpression(node)) add(node.name.text, node);
-        else if (ts.isElementAccessExpression(node)) add(literalKey(node.argumentExpression), node);
+        else if (
+          ts.isCallExpression(node) &&
+          node.arguments[0] &&
+          ['Object.values', 'Object.entries'].includes(node.expression.getText())
+        ) {
+          for (const member of checker.getTypeAtLocation(node.arguments[0]).getProperties()) add(member.name, node);
+        } else if (ts.isCallExpression(node) && node.arguments[1] && reflected(node) === 'get') {
+          const key = literalKey(node.arguments[1]);
+          if (key !== undefined) add(key, node);
+        } else if (ts.isElementAccessExpression(node)) add(literalKey(node.argumentExpression), node);
         else if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent))
           add(node.propertyName ? memberKey(node.propertyName) : node.name.getText(), node.name as ts.Expression);
         // Also the pattern of an assignment, as in `({ parts: x } = p)`.
@@ -986,6 +1272,8 @@ export function wrongStores(
     const computed = (reads.get('') ?? []).filter(
       (node) =>
         !ts.isElementAccessExpression(node) ||
+        isOpen(node) ||
+        !!checker.getTypeAtLocation(node.expression).getStringIndexType() ||
         // An object that `o?.[key]` reads can be undefined.
         checker.getPropertyOfType(
           checker.getApparentType(checker.getNonNullableType(checker.getTypeAtLocation(node.expression))),
@@ -1018,16 +1306,25 @@ export function wrongStores(
       let node = read;
       while (wrapper(node.parent)) casts.push((node = node.parent as ts.Expression));
       if (onlyAsks(node)) return false;
+      // A local can later be narrowed by a guard or a cast. Enumeration hands the dictionary to another expression.
+      if (ts.isCallExpression(read) || (ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name)))
+        return true;
       const generic = (cast: ts.Expression) => isParameter(cast) || isOpen(cast);
       if (casts.some((cast) => !generic(cast) && fits(cast))) return true;
       // Other code can use a value of the type `T` as any object. A read or a change of one of its members cannot.
       const { parent } = node;
       const member = isAccess(parent) && parent.expression === node;
+      // Calling a member gives the dictionary itself to the function as its receiver.
+      if (member && ts.isCallExpression(parent.parent) && parent.parent.expression === parent) return true;
+      if (ts.isReturnStatement(parent)) return true;
       const replaced =
         ts.isBinaryExpression(parent) &&
         parent.left === node &&
         parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
-      return !member && !replaced && casts.some((cast) => generic(cast) && (isOpen(cast) || fits(cast)));
+      // The dictionary may escape through a read of type any, including Reflect.get(p, 'parts').
+      return (
+        !member && !replaced && casts.some((cast) => isAny(cast) || (generic(cast) && (isOpen(cast) || fits(cast))))
+      );
     });
   const isApart = new Set(apart);
   const at = (node: ts.Node) => `${whereOf(node)} by code that is not checked`;
@@ -1214,6 +1511,31 @@ export function wrongStores(
     for (const source of [...files, ...apart]) visitAll(source, visit);
     return found.get(literal) ?? [];
   };
+  /** New objects that can lose a member even though no code writes directly to that member. */
+  const spreads = (source: ts.SourceFile) => {
+    const found: { node: ts.Expression; types: ts.Type[]; lost: ReturnType<typeof membersOf> }[] = [];
+    visitAll(source, (node) => {
+      if (
+        !(ts.isObjectLiteralExpression(node) && node.properties.some(ts.isSpreadAssignment)) &&
+        !(ts.isCallExpression(node) && reflected(node) === 'assign')
+      )
+        return;
+      const lost = membersOf(node, checker, [node]);
+      if (!lost.size) return;
+      // A typed local exposes its declared shape. A later spread can replace an optional member.
+      const contextual = checker.getContextualType(node);
+      const types =
+        contextual &&
+        ts.isVariableDeclaration(node.parent) &&
+        node.parent.type &&
+        !(contextual.flags & ts.TypeFlags.Any)
+          ? [contextual]
+          : [checker.getTypeAtLocation(node), contextual ?? []].flat();
+      found.push({ node, types, lost });
+    });
+    return found;
+  };
+  let incomplete: ReturnType<typeof spreads> | undefined;
   /** Assignments to a descriptor map after its declaration do not change the type of the map. */
   const addedAccessor = (map: ts.Expression, key: string) => {
     if (!ts.isIdentifier(map)) return false;
@@ -1269,8 +1591,14 @@ export function wrongStores(
       if (known && key !== (type && type.isStringLiteral() ? type.value : memberKey(name))) return false;
       return mayStand(object);
     });
-    const named = found?.name ?? sources.flatMap((file) => namedWrites(file).accessors.get(key) ?? []).find(mayStand);
-    if (named) return named;
+    if (found) return found.name;
+    for (const file of sources) {
+      // Ordinary assignments cannot define accessors. Avoid reporting unrelated changes to built-ins here.
+      reflections(file);
+      if (!mayDefineAccessor.has(file)) continue;
+      const accessor = namedWrites(file).accessors.get(key)?.find(mayStand);
+      if (accessor) return accessor;
+    }
     // TypeScript resolves literal keys and descriptor properties even across imports and object spreads.
     for (const source of sources)
       for (const call of reflections(source)) {
@@ -1295,13 +1623,13 @@ export function wrongStores(
       }
   };
   const judge = (
-    given: Parameters<WrongStore>[0],
+    given: Exclude<Parameters<WrongStore>[0], ts.ParameterDeclaration>,
     key: string | undefined,
     isStatic: boolean,
     /** For a copy, the members and the elements that it reads from the field. Only the types of the stores count then. */
     from?: ReadPath,
     /** A type that is written out in a field of the class, as in `size: { width: number }`. The key is then one of its members. */
-    literal?: ts.Type,
+    inner?: ts.Type,
     /** The types that the walk through such members has seen. With a path, each step can need the same type again. */
     seen = new Set<ts.Type>(),
     /** Whether a type that only looks like the one of the object is not enough. */
@@ -1310,12 +1638,19 @@ export function wrongStores(
     asking?: ts.ClassElement,
   ): string | undefined => {
     const path = from?.filter((step) => step !== element);
-    const [file, name] = 'file' in given ? [given.file, given.name] : [given.getSourceFile(), given.name?.text];
-    const source = program.getSourceFile(resolve(written(resolve(file.fileName))));
-    if (!source) return;
+    /** Whether a function asks for the type of an object. */
+    const asked = 'getProperties' in given;
+    const literal = inner ?? (asked ? given : undefined);
+    const [file, name] = asked
+      ? []
+      : 'file' in given
+        ? [given.file, given.name]
+        : [given.getSourceFile(), given.name?.text];
+    const source = file && program.getSourceFile(resolve(written(resolve(file.fileName))));
+    if (!source && !literal) return;
     const cls = literal
       ? undefined
-      : source.statements.find((s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === name);
+      : source!.statements.find((s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === name);
     // `Box<number>` does not fit the declaration `Box<T>`, so the name of the type counts there too.
     const named = !!literal && ofGeneric(literal) && isDeclared(literal, checker);
     const member = !!literal && key !== undefined && checker.getPropertyOfType(literal, key);
@@ -1329,7 +1664,7 @@ export function wrongStores(
         }
       : cls || !name
         ? undefined
-        : shapeOf(source, name);
+        : shapeOf(source!, name);
     if (!cls && !shape) return;
     if (key === undefined) {
       const broken = cls && (outside.breaks(cls) ?? elsewhere?.breaks(cls));
@@ -1348,7 +1683,9 @@ export function wrongStores(
     const ctor = isStatic && cls?.name && checker.getSymbolAtLocation(cls.name);
     const owner = shape?.type ?? (ctor ? checker.getTypeOfSymbol(ctor) : checker.getTypeAtLocation(cls!));
     const property = checker.getPropertyOfType(owner, key);
-    const target = property && checker.getTypeOfSymbol(property);
+    const declared = property && checker.getTypeOfSymbol(property);
+    // A function knows nothing about a field of its own type `T`, except the constraint.
+    const target = declared && asked ? (checker.getBaseConstraintOfType(declared) ?? declared) : declared;
     if (literal && target && !generic)
       for (const { expression, type, actual } of returnedLiterals(key)) {
         if (!checker.isTypeAssignableTo(type, literal)) continue;
@@ -1377,15 +1714,21 @@ export function wrongStores(
       const from = ts.isClassLike(object) ? object : unwrap(object);
       return isParameter(from) && !checker.getTypeAtLocation(from).getConstraint();
     };
+    /** Whether the type of an object is the one that declares the property, also for a type that extends it. */
+    const declares = (object: FieldChange['object']) => {
+      const own = checker.getTypeAtLocation(object).symbol?.declarations;
+      return !!property?.declarations?.some(({ parent }) => own?.some((d) => d === parent));
+    };
     const mayBe = (object: FieldChange['object'], dynamic = false) => {
+      if (
+        dynamic &&
+        !ts.isClassLike(object) &&
+        (genericObject(object) || (freshDictionary(object) && readsAs(object, fits)))
+      )
+        return true;
       const from = ts.isClassLike(object) ? object : origin(object);
-      // A function reading an interface relies on stores through that same declaration.
-      if (!literal && !('file' in given) && ts.isInterfaceDeclaration(given))
-        return (
-          checker.getTypeAtLocation(object).getSymbol() === checker.getSymbolAtLocation(given.name) ||
-          // The object of `(this.parts as any)[name] = 1` with `parts: T` can be of any type that fits T.
-          (dynamic && from !== object && isParameter(from) && shape!.fits(from))
-        );
+      // The object of a wider type, such as one with only optional members, is rarely the one of the parameter.
+      if (asked) return [object, from].some((node) => mayFit(node, literal!, checker, !declares(node)));
       const holds = (one: FieldChange['object']) => (cls ? mayHold(one, cls, subclasses, checker) : shape!.fits(one));
       if (holds(object) || (from !== object && holds(from))) return true;
       // A variable or a parameter of type `any` holds what the code gives it.
@@ -1466,9 +1809,13 @@ export function wrongStores(
         subclasses.includes(member.parent)
           ? mismatch(checker.getTypeAtLocation(member.initializer), target)
           : undefined;
-      const wrong: { message: string; start?: number; passed?: boolean } | undefined =
-        misfitAt(store, asks) ?? (target && !generic ? widerStore(store, key, target) : undefined);
       const value = placeValue(store);
+      // For a function, a value that only other code can make wrong counts under the declaration of the type that it reads.
+      const named = !asked || declares(store.object);
+      const plain = !named && value && target && !mismatch(checker.getTypeAtLocation(unwrap(value)), target);
+      const wrong: { message: string; start?: number; passed?: boolean } | undefined =
+        (plain && !isApart.has(source) ? undefined : misfitAt(store, asks)) ??
+        (target && !generic ? widerStore(store, key, target) : undefined);
       // An object of a generic class says which types its parameters stand for.
       const object = generic && !ts.isClassLike(store.object) ? origin(store.object) : store.object;
       const instance = checker.getPropertyOfType(checker.getNonNullableType(checker.getTypeAtLocation(object)), key);
@@ -1510,12 +1857,14 @@ export function wrongStores(
               ? { message: `${placeValue(store)!.getText()} hides that the value is missing` }
               : undefined));
       // `target[key] = options[key]` gives `target.x` what `options.x` holds.
-      const copy = sameKey(store)
-        ? (copyIn(store.node, []) ?? copyIn(store.node, [key, ...(from ?? [])], true))
-        : copyIn(store.node, from);
+      const copy = !named
+        ? undefined
+        : sameKey(store)
+          ? (copyIn(store.node, []) ?? copyIn(store.node, [key, ...(from ?? [])], true))
+          : copyIn(store.node, from);
       // The error of a value does not say which of its members is wrong. A wrong element can be the one that is copied.
       const read =
-        (target && pickedStore(store, target, from)) ??
+        (target && pickedStore(store, wanted!, from)) ??
         (!path || !misfit
           ? misfit
           : target &&
@@ -1532,7 +1881,11 @@ export function wrongStores(
                   (one) => one.start !== store.node.getStart() && path.at(-1) === memberAt(source, one),
                 ),
               )));
-      if (!read && !copy) continue;
+      if (!read && !copy) {
+        const other = !path?.length && value && copiedElement(value);
+        if (other) return sharedProblem(key, other);
+        continue;
+      }
       const place = placeOf(source, store.node.getStart());
       const call = wrong?.passed ? ` from a call in line ${placeOf(source, wrong.start!).line}` : '';
       const where = `in line ${place.line} of ${basename(place.file)}${call}`;
@@ -1548,6 +1901,30 @@ export function wrongStores(
         const place = placeOf(source, node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
+    // A copy of a member, such as a length, has no element in it.
+    // A store of { v: 'a', w: 1 } breaks a numeric v but still supplies a numeric w.
+    const reads = from?.[0] === element && from.length > 1 ? from.slice(1) : undefined;
+    const found =
+      property && target && (!from?.length || from[0] === element)
+        ? shared(
+            property,
+            target,
+            reads ? (value, item) => !!mismatchAt(checker.getTypeAtLocation(unwrap(value)), item, reads) : undefined,
+          )
+        : undefined;
+    if (found) return sharedProblem(key, found);
+    // A function gets a new object also without a store. A method compares it with the field that holds it.
+    if (asked && target) {
+      incomplete ??= [...files, ...apart].flatMap(spreads);
+      for (const { node, types, lost } of incomplete) {
+        const loss = lost.get(key);
+        if (loss?.unset && checker.isTypeAssignableTo(checker.getUndefinedType(), target)) continue;
+        const message = loss?.message;
+        if (!message || !types.some((type) => mayFitType(type, literal!, checker, true))) continue;
+        const place = placeOf(node.getSourceFile(), node.getStart());
+        return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
+      }
+    }
     for (const type of target ? literals(target, seen) : [])
       for (const { name: member } of checker.getPropertiesOfType(type)) {
         if (path && member !== path[0]) continue;
@@ -1598,7 +1975,7 @@ export function wrongStores(
         ...[
           ...new Map(
             [checker.getTypeAtLocation(one), checker.getContextualType(one)].flatMap((type) =>
-              (type ? membersOf(type) : []).map((from) => [from.join('.'), from] as const),
+              (type ? pathsOf(type) : []).map((from) => [from.join('.'), from] as const),
             ),
           ),
         ].map(([member, from]) => ({ value: one, from, member })),
@@ -1725,10 +2102,35 @@ export function wrongStores(
   let inner: WrongStore | undefined;
   return (given, key, isStatic = false, checking) => {
     if (!run) (run = follow())();
-    let found = judge(given, key, isStatic, undefined, undefined, undefined, false, checking);
+    let subject: Parameters<typeof judge>[0];
+    // A method's inline parameter belongs to a second parse. Get its type from the original program.
+    if ('kind' in given && ts.isParameter(given)) {
+      const path = resolve(given.getSourceFile().fileName);
+      const source = program.getSourceFile(written(path));
+      if (!source) return;
+      const method = given.parent;
+      if (!ts.isMethodDeclaration(method) || !ts.isClassDeclaration(method.parent)) return;
+      const name = method.parent.name?.text;
+      const cls = source.statements.find(
+        (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === name,
+      );
+      const isStaticMethod = (m: ts.MethodDeclaration) => !!(ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static);
+      const original = cls?.members.find(
+        (m): m is ts.MethodDeclaration =>
+          ts.isMethodDeclaration(m) &&
+          !!m.body &&
+          memberKey(m.name) === memberKey(method.name) &&
+          isStaticMethod(m) === isStaticMethod(method),
+      );
+      const parameterName = given.name.getText();
+      const parameter = original?.parameters.find((p) => p.name.getText() === parameterName);
+      if (!parameter) return;
+      subject = checker.getTypeAtLocation(parameter);
+    } else subject = given;
+    let found = judge(subject, key, isStatic, undefined, undefined, undefined, false, checking);
     while (asked.length) {
       run();
-      found = judge(given, key, isStatic, undefined, undefined, undefined, false, checking);
+      found = judge(subject, key, isStatic, undefined, undefined, undefined, false, checking);
     }
     if (found || !withoutNullChecks) return found;
     inner ??= wrongStores(withoutNullChecks(), files, written, original, generated, apart, () => undefined);

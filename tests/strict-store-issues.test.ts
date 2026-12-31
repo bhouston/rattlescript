@@ -89,7 +89,7 @@ export function go(v: N): void { (v as any).set('x'); }`,
   },
   {
     issue: 2168,
-    existingReason: /Field n .*Field xs is given a value of another type/,
+    existingReason: /Field xs is given a value of another type/,
     reader: 'L.bad',
     source: `export class L {
   xs: number[] = [1];
@@ -143,6 +143,7 @@ function put<O, K extends keyof O>(o: O, k: K, name: string): void { (o[k] as an
   {
     issue: 2220,
     reader: 'claim',
+    existingReason: /Field width is given a value of another type/,
     source: `export interface Size { width: number }
 /** @ensures result === true */
 export function claim(s: Size): boolean { return typeof s.width !== 'string'; }
@@ -160,6 +161,7 @@ export const r = isSize(a) ? claim(a) : true;`,
   {
     issue: 2220,
     reader: 'wide',
+    existingReason: /Field width is given a value of another type/,
     source: `export class L { width: number = 1; }
 /** @ensures result === true */
 export function wide(l: L): boolean { return typeof l.width !== 'string'; }

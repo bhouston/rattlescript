@@ -201,7 +201,7 @@ export class B extends A {
     ['xs', 'const [x] = this.xs; this.n = x!;'],
     ['xs', '[this.n] = this.xs as [number];'],
     ['xs', 'this.xs.forEach((x) => { this.n = x; });'],
-    ['xs', 'this.n = this.xs.at(0)!;'],
+    ['xs', 'this.n = this.xs.at(0) ?? 0;'],
     ['xs', 'this.n = this.xs.slice()[0]!;'],
     ['xs', 'this.n = this.xs.map((x) => x)[0]!;'],
     ['xs', 'this.n = this.xs.reduce((a, b) => b, 0);'],
@@ -231,7 +231,7 @@ export class B extends A {
     ['a', 'this.n = this.a.x?.v ?? 0;'],
     ['a', 'const { x: { v } = { v: 1 } } = this.a; this.n = v;'],
     ['xs', "this.d['a'] = this.xs[0]!; this.n = this.d['a']!;", 'd: Record<string, number> = {};'],
-    ['added', 'this.n = this.xs.at(-1)!;'],
+    ['added', 'this.n = this.xs.at(-1) ?? 0;'],
     ['added', 'for (const x of this.xs) this.n = x;'],
     ['os', 'this.n = this.os[0]!.v;'],
     ['os', 'for (const { v } of this.os) this.n = v;'],
@@ -243,6 +243,21 @@ export class B extends A {
       'function first(...args: number[]): number { args.shift(); return args[0]!; }',
     ],
   ];
+  test.each([0, -1])('an unchecked at(%i) can return undefined before a copy (#2270)', async (index) => {
+    const result = await check(
+      `export class L {
+      xs: number[] = [];
+      n: number = 0;
+      up(): void { this.n = this.xs.at(${index})!; }
+      /** @ensures result === true */
+      claim(): boolean { return typeof this.n === 'number'; }
+    }`,
+      'ts',
+    );
+    expect(result.verified).not.toContain('L.claim');
+    expect(result.diagnostics.map((d) => d.message).join()).toMatch(/assertion .* hides a possible undefined/);
+  });
+
   // These give a number, whatever the elements and the members are.
   const others: typeof reads = [
     ['xs', 'this.n = this.xs.length;'],
@@ -812,6 +827,12 @@ export class P {
     ['q: Wrong', 'this.xs = q.v as number[];'],
     ['v: number | string', 'this.xs = [v as number];'],
     ['v: number | string', 'this.xs.push(v as number);'],
+    ['v: string', 'this.xs.push(v as unknown as number);'],
+    [
+      'v: number | string',
+      "let q = v; if (typeof q === 'number') { q = 'a'; this.xs.push(q as unknown as number | string as number); }",
+    ],
+    ["v: number[] = ['1'] as any", 'this.xs = v;'],
     ['v: number | string', 'this.xs[0] = v as number;'],
     ['v: number[] | string[]', 'this.o.xs = v as number[];', 'o: { xs: number[] } = { xs: [] };', 'this.o.xs[0]!'],
     ['v: Q | { x: string }', 'this.o = v as Q;', 'o: Q = { x: 1 };', 'this.o.x'],
@@ -819,6 +840,100 @@ export class P {
     ['v: [number, number] | [string, string]', 'this.xs = v as [number, number];', 'xs: [number, number] = [1, 1];'],
   ])('a cast that picks a part of a union can hide a wrong element: %s, %s', async (...of) => {
     expect(await claims(...of)).toBe(false);
+  });
+
+  test.each([
+    'let w: number[]; w = v as number[]; this.xs = w;',
+    'let w: number[]; this.xs = w = v as number[];',
+    'this.xs = (void 0, v as number[]);',
+    'const { w } = { w: v as number[] }; this.xs = w;',
+    'const [w] = [v as number[]]; this.xs = w!;',
+    'this.xs.push((v as number[])[0]!);',
+    'for (const x of v as number[]) this.xs.push(x);',
+    'this.xs = (v as number[]).slice();',
+    'this.xs = (v as number[]).map(x => x);',
+    'this.xs = (v as number[]).map(x => { return x; });',
+    '(v as number[]).forEach(x => this.xs.push(x));',
+    'Reflect.set(this, "xs", v as number[]);',
+    'Object.assign(this, {xs: v as number[]});',
+    '[this.xs] = [v as number[]];',
+    'this.xs = Array.from(v as number[]);',
+    'this.xs = this.xs.concat(v as number[]);',
+    'this.xs = (() => v as number[])();',
+    'this.xs = (() => { return v as number[]; })();',
+  ])('follows a union cast through a local or an element in %s', async (body) => {
+    expect(await claims('v: number[] | string[]', body)).toBe(false);
+    expect(await claims('v: number[]', body)).toBe(true);
+  });
+
+  test('checks casts in arguments, values of array constructors and JSDoc', async () => {
+    const fields = 'xs: number[] = []; set(w: number[]) { this.xs = w; }';
+    for (const good of [true, false]) {
+      const type = good ? 'number' : 'number | string';
+      const list = good ? 'number[]' : 'number[] | string[]';
+      expect(await claims('v: ' + list, 'this.set(v as number[]);', fields)).toBe(good);
+      expect(await claims('v: ' + type, 'this.xs = Array.of(v as number);')).toBe(good);
+      expect(await claims('v: ' + type, 'this.xs = new Array(v as number, 0);')).toBe(good);
+      const result = await check(`export class P {
+        /** @param {${list}} v */
+        constructor(v) {
+          /** @type {number[]} */
+          this.xs = /** @type {number[]} */ (v);
+          /** @type {number} */
+          this.n = this.xs[0];
+        }
+        /** @returns {boolean}
+         * @ensures result === true */
+        claim() { return typeof this.n === 'number'; }
+      }`);
+      expect(result.verified.includes('P.claim')).toBe(good);
+    }
+  });
+
+  test.each([
+    ['v: number | string', 'if (this.isNum(v)) this.xs.push(v);'],
+    ['v: number | string', 'if (!this.isText(v)) this.xs[0] = v;'],
+    ['v: number | string', 'const g = { is(x: unknown): x is number { return true; } }; if (g.is(v)) this.xs[0] = v;'],
+    ['v: unknown, g: { is(x: unknown): x is number }', 'if (g.is(v)) this.xs[0] = v;'],
+    ['v: (number | string)[]', 'this.xs = v.filter((x): x is number => x !== 0);'],
+    ['v: (number | string)[]', 'if (v.every((x): x is number => x !== 0)) this.xs = v;'],
+    ['v: (number | string)[]', 'this.xs[0] = v.find((x): x is number => x !== 0)!;'],
+    ['v: unknown', 'if (this.isOf<number>(v)) this.xs.push(v);'],
+    [
+      'v: number | string',
+      'function isNum(x: number | string): x is number { return x !== 0; } if (isNum(v)) this.xs.push(v);',
+    ],
+    ['v: unknown, isNum: (x: unknown) => x is number', 'if (isNum(v)) this.xs.push(v);'],
+    ['v: unknown, ensure: (x: unknown) => asserts x is number', 'ensure(v); this.xs.push(v);'],
+    ['a: { x: number | string; valid(): this is { x: number } }', 'if (a.valid()) this.xs.push(a.x);'],
+    ['a: { valid(): this is {} }', 'if (!a.valid()) this.xs.push(a);'],
+  ])('checks an unchecked guard before a store in %s, %s', async (given, body) => {
+    const fields = `xs: number[] = [];
+      isNum(x: number | string): x is number { return x !== 0; }
+      isText(x: number | string): x is string { return x === 'b'; }
+      isOf<T>(x: unknown): x is T { return true; }`;
+    expect(await claims(given, body, fields)).toBe(false);
+  });
+
+  test.each(['out[0] = x;', 'out.push(x);'])(
+    'checks guard callbacks before writes to an alias in %s',
+    async (write) => {
+      const store = (test: string) => `
+      function use(x: number | string, guard: (v: number | string) => v is number, out: number[]) {
+        if (guard(x)) ${write}
+      }
+      use(v, (x): x is number => ${test}, this.xs);`;
+      expect(await claims('v: number | string', store('x !== 0'))).toBe(false);
+      expect(await claims('v: number', store('x !== 0').replaceAll('number | string', 'number'))).toBe(true);
+    },
+  );
+
+  test('accepts direct primitive tests and guards whose bodies match the predicate', async () => {
+    const fields = `xs: number[] = []; isNum(x: number | string): x is number { return typeof x === 'number'; }`;
+    expect(await claims('v: number | string', 'if (this.isNum(v)) this.xs.push(v);', fields)).toBe(true);
+    expect(
+      await claims('v: (number | string)[]', "this.xs = v.filter((x): x is number => typeof x === 'number');"),
+    ).toBe(true);
   });
 
   test('a cast is right after a test of the first element that replaces every other array', async () => {

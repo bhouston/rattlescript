@@ -526,6 +526,61 @@ test.each([
   expect(messages).toEqual(inLine('\\d+ of main\\.ts'));
 });
 
+// A cast in a member of a stored literal, or in the initial value of a field, hides a wrong value like one in the store.
+const plain = '{ id: 1, size: { width: 1 } }';
+test.each([
+  [plain, "this.box = { id: 2, size: { width: '12' } as unknown as Size };", false],
+  [plain, 'this.box = { id: 2, size: {} as Size };', false],
+  [plain, "this.box = { ...({ size: { width: '1' } } as unknown as Box), id: 2 };", false],
+  [plain, 'this.box = { ...({ size: { width: 1 } } as { size: Size }), id: 2 };', true],
+  [plain, 'this.box = { id: 2, size: { width() {} } as unknown as Size };', false],
+  [plain, 'this.box = { id: 2, size: { width: null } as unknown as Size };', false],
+  [plain, 'this.box = { id: 2, size: { width: null! } };', false],
+  [plain, "const size = { width: '1' } as unknown as Size; this.box = { id: 2, size };", false],
+  [plain, "this.box = Object.freeze({ id: 2, size: { width: '1' } as unknown as Size });", false],
+  [plain, "Object.assign(this, { box: { id: 2, size: { width: '1' } as unknown as Size } });", false],
+  [plain, "this.box = { id: 2, size: { width: '12' as any } };", false],
+  [plain, "this.box = { id: 2, size: this.box.id > 1 ? ({ width: '12' } as unknown as Size) : { width: 1 } };", false],
+  [plain, "const size = { width: '12' as any }; this.box = { id: 2, size };", false],
+  ["{ id: 1, size: { width: '12' } as unknown as Size }", '', false],
+  ["{ id: 1, size: '12' } as any", '', false],
+  ['{ id: 1, size: { width: 1 as any } } as Box', 'this.box = { id: 2, size: { width: 2 } as unknown as Size };', true],
+])('judges a cast inside the value of a field: %s %s', async (initial, body, valid) => {
+  const { verified, messages } = await run({
+    'main.ts': `type Size = { width: number };
+type Box = { id: number; size: Size };
+export class Label {
+  box: Box = ${initial};
+  load(): void { ${body} }
+  /** @ensures result === true */
+  claim(): boolean { return typeof this.box.size.width === 'number'; }
+}
+`,
+  });
+  expect(verified).toEqual(valid ? ['Label.claim'] : []);
+  expect(messages.join()).toMatch(valid ? /^$/ : /^Field box.* is given a value of another type in line/);
+});
+
+test.each([
+  ["width: number = '12' as unknown as number;", false],
+  ["width: number = '12' as any;", false],
+  ["width: number = 1; constructor(v: number = 'a' as any) { this.width = v; }", false],
+  ["width: number = 1; load(c: boolean) { this.width = c ? ('a' as any) : 1; }", false],
+  ['width: number = 1; load() { this.width = (undefined as number | undefined) ?? 1; }', true],
+  ['width: number = null as any; constructor() { this.width = 1; }', true],
+  ['width: number = 1 as unknown as number;', true],
+])('checks casts that supply a numeric field: %s', async (body, valid) => {
+  const { verified, messages } = await run({
+    'main.ts': `export class Label {
+      ${body}
+      /** @ensures result === true */
+      claim(): boolean { return typeof this.width === 'number'; }
+    }`,
+  });
+  expect(verified).toEqual(valid ? ['Label.claim'] : []);
+  expect(messages.join()).toMatch(valid ? /^$/ : /^Field width is given a value of another type in line/);
+});
+
 // `++` and the arithmetic operators store a number, a bigint or a text. A cast hides that from TypeScript.
 test.each<[string, string[], string[]]>([
   [
@@ -689,6 +744,150 @@ export class Parts<T> {
   expect((await store('readonly parts = Object.create(null) as T;', ...optional)).verified).toEqual([]);
 });
 
+test.each([
+  ['an interface', 'export interface Size { width: number }', 'Size'],
+  ['a generic interface', 'export interface Box<T> { width: T }', 'Box<number>'],
+  ['an alias', 'export type Size = { width: number };', 'Size'],
+  ['a generic alias', 'export type Box<T> = { width: T };', 'Box<number>'],
+  ['an inline type', '', '{ width: number }'],
+])('counts a store under a cast to the object of a parameter with %s', async (_, declared, type) => {
+  const store = (change: string, given: string = type) =>
+    run({
+      'main.ts': `import './b.js';
+${declared}
+/** @ensures result === true */
+export function claim(s: ${type}): boolean { return typeof s.width === 'number'; }
+export class Reader {
+  /** @ensures result === true */
+  size(s: ${type}): boolean { return typeof s.width === 'number'; }
+}
+`,
+      'b.ts': `import ${declared ? `type { ${type.replace(/<.*/, '')} } from ` : ''}'./main.js';
+export function put(s: ${given}, name: string): void { ${change}; }
+`,
+    });
+
+  for (const change of [
+    "(s as any).width = 'a'",
+    "(s as any)[name] = 'a'",
+    "const t: any = s; t.width = 'a'",
+    "(s as unknown as { width: string }).width = 'a'",
+    "Object.assign(s, { width: 'a' })",
+  ])
+    expect((await store(change)).verified, change).toEqual([]);
+  // The object can be the one of the parameter under another type too.
+  for (const given of [`${type} | undefined`, `${type} & { depth: number }`, '{ width: number; depth: number }'])
+    expect((await store("(s as any).width = 'a'", given)).verified, given).toEqual([]);
+  for (const change of ['s.width = 2', '(s as any).width = 2', "(s as any).other = 'a'"])
+    expect((await store(change)).verified, change).toContain('claim');
+  // A new object without the members of the type is another one.
+  for (const change of ["const o: any = {}; o.width = 'a'", "const o: any = {}; o[name] = 'a'"])
+    expect((await store(change)).verified, change).toContain('claim');
+  expect((await store("const o: any = { width: 1 }; o.width = 'a'")).verified).toEqual([]);
+  for (const given of ['{ width: string }', '{ width: string; name: string }'])
+    expect((await store("(s as any).width = 'a'", given)).verified, given).toContain('claim');
+});
+
+test.each([
+  ["function put<T>(s: T): void { const k: string = 'width'; (s as any)[k] = 'x'; }", false],
+  ["function put<T>(s: T): void { const k: string = 'height'; (s as any)[k] = 'x'; }", true],
+  ["function put<T>(s: T, k: `w${string}`): void { (s as any)[k] = 'x'; }", false],
+  ["function put<T>(s: T, k: `h${string}`): void { (s as any)[k] = 'x'; }", true],
+  ["function put<O, K extends keyof O>(o: O, k: K, name: string): void { (o[k] as any)[name] = 'a'; }", false],
+])('checks calculated stores on a generic receiver: %s', async (put, safe) => {
+  const { verified } = await run({
+    'main.ts': `export interface Size { width: number }
+    /** @ensures result === true */
+    export function claim(s: Size): boolean { return typeof s.width === 'number'; }
+    export ${put}`,
+  });
+  expect(verified).toEqual(safe ? ['claim'] : []);
+});
+
+test('counts a store through a base interface for a function that reads a derived one', async () => {
+  const store = (value: string) =>
+    run({
+      'main.ts': `export interface Size { width: number }
+export interface Big extends Size { depth: number }
+/** @ensures result === true */
+export function claim(b: Big): boolean { return typeof b.width === 'number'; }
+export function put(s: Size): void { (s as any).width = ${value}; }
+`,
+    });
+  expect((await store("'a'")).verified).toEqual([]);
+  expect((await store('2')).verified).toEqual(['claim']);
+});
+
+test('counts a new object that a spread can leave without a member for a function', async () => {
+  const store = (code: string, type = 'Size') =>
+    run({
+      'main.ts': `import './b.js';
+export interface Size { width: number }
+/** @ensures result === true */
+export function claim(s: ${type}): boolean { return typeof s.width === 'number'; }
+`,
+      'b.ts': `import type { Size } from './main.js';
+export class Box { size: Size = { width: 1 }; }
+export function make(x: Partial<Size>, s: Size, b: Box, take: (s: Size) => void): void { ${code}; }
+`,
+    });
+  for (const code of [
+    'take({ width: 1, ...x })',
+    'take({ ...s, ...x })',
+    'take(Object.assign({}, s, x))',
+    'const c = Object.assign({}, s, x); take(c)',
+    'const c = { ...s, ...x }; take(c)',
+    'let c: Size; c = Object.assign({}, s, x); take(c)',
+    'b.size = { ...b.size, ...x }',
+    'take(1 > 0 ? { ...s, ...x } : s)',
+  ])
+    for (const type of ['Size', '{ width: number }'])
+      expect((await store(code, type)).verified, `${code} ${type}`).toEqual([]);
+  for (const code of [
+    'take({ ...x, width: 1 })',
+    'take({ ...x, ...s })',
+    'take({ ...s, ...x, width: x.width ?? s.width })',
+    'const c: Partial<Size> = { ...s, ...x }; take({ ...c, width: 2 })',
+  ])
+    expect((await store(code)).verified, code).toEqual(['claim']);
+});
+
+test('counts a store to a generic object for a function with a type parameter', async () => {
+  const store = (declared: string, change: string) =>
+    run({
+      'main.ts': `${declared}
+/** @ensures result === true */
+export function claim<T>(b: Box<T>): boolean { return typeof b.width === 'number'; }
+export function put(b: Box<string>): void { ${change}; }
+`,
+    });
+  for (const declared of [
+    'export interface Box<T> { width: number; value: T }',
+    'export type Box<T> = { width: number; value: T };',
+  ]) {
+    expect((await store(declared, "(b as any).width = 'a'")).verified, declared).toEqual([]);
+    expect((await store(declared, "b.value = 'a'; b.width = 2")).verified, declared).toContain('claim');
+  }
+});
+
+test.each([
+  ['a typedef', '/** @typedef {{ width: number }} Size */', 'Size'],
+  ['a typedef with properties', '/**\n * @typedef {object} Size\n * @property {number} width\n */', 'Size'],
+  ['an inline type', '', '{ width: number }'],
+])('counts a store under a cast to the object of a parameter with %s in JavaScript', async (_, declared, type) => {
+  const store = (value: string) =>
+    run({
+      'main.js': `${declared}
+/** @param {${type}} s @ensures result === true */
+export function claim(s) { return typeof s.width === 'number'; }
+/** @param {${type}} s */
+export function put(s) { /** @type {any} */ (s).width = ${value}; }
+`,
+    });
+  expect((await store("'a'")).verified).toEqual([]);
+  expect((await store('2')).verified).toEqual(['claim']);
+});
+
 test('counts a calculated key on a new dictionary if code reads the dictionary as an object with the field', async () => {
   const store = (use: string, own = '', other = '') =>
     run({
@@ -728,6 +927,15 @@ ${other}
     expect((await store('Object.keys(p.parts);', own)).verified, own).toEqual(all);
   for (const use of [
     'claim(p.parts);',
+    'const q: any = p; claim(q.parts);',
+    "const q = new Parts<{ a: number }>(); const a = q.parts; const isSize = (x: object): x is Size => 'width' in x; if (isSize(a)) claim(a);",
+    'const q = new Parts<{ a: number }>(); const a: unknown = q.parts; claim(a as Size);',
+    'Object.values(p).every((v) => claim(v));',
+    'Object.entries(p).every(([, v]) => claim(v));',
+    "const at = <O, K extends keyof O>(o: O, k: K): O[K] => o[k]; claim(at(p, 'parts'));",
+    "const o: Record<string, any> = p; const k: string = 'par' + 'ts'; claim(o[k]);",
+    "claim(Reflect.get(p, 'parts'));",
+    "const q = new Parts<any>(); q.put('width'); claim(q.parts);",
     "claim(p['parts']);",
     "const at = (k: 'parts' | 'put') => { const v = p[k]; return typeof v === 'function' || claim(v); }; at('parts');",
     'const { parts } = p; claim(parts);',
@@ -744,6 +952,7 @@ ${other}
   // Other code gets the object under the type `T`, and can use it as any object.
   for (const own of [
     'get(): T { return this.parts; }',
+    'add(name: string, f: (this: Size) => boolean): void { (this.parts as any)[name] = f; } run(): boolean { return (this.parts as any).check(); }',
     'get(): T | null { return this.parts || null; }',
     'get(): T { const { ...q } = this; return q.parts; }',
     'get(): T { const { put, ...q } = this; return q.parts; }',
@@ -754,6 +963,26 @@ ${other}
   ])
     expect((await store('', own)).verified, own).toEqual([]);
   expect((await store('', '', 'export const get = <T>(p: Parts<T>): T => p.parts;')).verified).toEqual([]);
+});
+
+test.each([
+  ['', '', 'p.parts'],
+  ['as { a?: number }', 'get(): unknown { return this.parts; }', 'p.get() as Size'],
+])('a dictionary can reach a class reader after a calculated write %s %s', async (type, getter, argument) => {
+  const written = (value: string) =>
+    run({
+      'main.ts': `export class Size { width: number = 1; }
+    /** @ensures result === true */
+    export function claim(s: Size): boolean { return typeof s.width !== 'string'; }
+    export class Parts {
+      readonly parts = Object.create(null) ${type};
+      put(name: string): void { (this.parts as any)[name] = ${value}; }
+      ${getter}
+    }
+    const p = new Parts(); p.put('width'); claim(${argument});`,
+    });
+  expect((await written("'a'")).verified).not.toContain('claim');
+  expect((await written('1')).verified).toContain('claim');
 });
 
 test('compares the new element of an array behind a cast or in a wider type', async () => {
@@ -1291,3 +1520,58 @@ export function go(b) { b.n = ${n}; }`;
     }
   },
 );
+
+test.each([
+  ['get a() { return n++; }', false],
+  ['a: 1', true],
+] as const)(
+  'a type alias and an inline method parameter check for accessors in the original program: %s',
+  async (member, valid) => {
+    const { verified, messages } = await run({
+      'main.ts': `type B = { a: number };
+    let n = 0;
+    /** @ensures result === true */
+    export function same(b: B): boolean { return Object.is(b.a, b.a); }
+    export class C {
+      /** @ensures result === true */
+      same(b: { a: number }): boolean { return Object.is(b.a, b.a); }
+    }
+    export const lit: B = { ${member} };`,
+    });
+    expect(verified.toSorted()).toEqual(valid ? ['C.same', 'same'] : []);
+    expect(messages.join()).toMatch(valid ? /^$/ : /getter or a setter/);
+  },
+);
+
+test.each([
+  "function put<T>(s: Partial<T>, name: string) { (s as any)[name] = 'a'; }",
+  "function put<T>(s: Readonly<T>, name: string) { (s as any)[name] = 'a'; }",
+  "function put<T, K extends keyof T>(o: T, k: K, name: string) { (o[k] as any)[name] = 'a'; }",
+  "function put<T>(s: T, name: string) { (s as unknown as Record<string, string>)[name] = 'a'; }",
+  "function put<T>(s: T, name: string) { const d = s as { [k: string]: any }; d[name] = 'a'; }",
+  "function put<T>(s: T, name: string) { Reflect.set(s as any, name, 'a'); }",
+  "function put<T>(s: T, name: string) { Object.assign(s as any, { [name]: 'a' }); }",
+  "function put<T>(s: Map<string, T>, name: string) { (s.get('a') as any)[name] = 'a'; }",
+  "function put<T extends { a: unknown }>(s: T, name: string) { (s['a'] as any)[name] = 'a'; }",
+  "function put<T>(s: T, name: string) { const k = `w${name}` as const; (s as any)[k] = 'a'; }",
+])('checks calculated stores through generic objects in %s', async (store) => {
+  const checkStore = (code: string) =>
+    run({
+      'main.ts': `export interface Size { width: number }
+  /** @ensures result === true */
+  export function claim(s: Size): boolean { return typeof s.width === 'number'; }
+  export ${code}`,
+    });
+  expect((await checkStore(store)).verified).toEqual([]);
+  expect(
+    (
+      await checkStore(
+        store
+          .replace('Record<string, string>', 'Record<string, number>')
+          .replace("= 'a';", '= 1;')
+          .replace("name, 'a'", 'name, 1')
+          .replace("[name]: 'a'", '[name]: 1'),
+      )
+    ).verified,
+  ).toEqual(['claim']);
+});
