@@ -65,7 +65,7 @@ checkout.js:8:13  Postcondition failed
 
 `@requires` limits the coupon and the credit to the price, so each is valid alone. Used together, they make the shop owe the customer.
 
-VerifyScript runs locally on Node.js 22.12 or later. It checks a [subset of JavaScript and TypeScript](https://verifyscript.org/docs/supported). JSDoc contracts add no runtime cost.
+VerifyScript checks a [subset of JavaScript and TypeScript](https://verifyscript.org/docs/supported). JSDoc contracts add no runtime cost.
 
 ## Commands
 
