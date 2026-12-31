@@ -198,6 +198,54 @@ export function written(node: ts.Node): ts.Expression | undefined {
     return compoundOperator(node.operator) ? unwrap(node.operand) : undefined;
 }
 
+/** A void writer can use the storage described by a direct record constraint.
+ * No result or other parameter can depend on the caller's narrower type. */
+function writerConstraint(fn: Callable, checker: ts.TypeChecker) {
+  const generic = fn.typeParameters?.length === 1 && fn.typeParameters[0];
+  if (!generic || !generic.constraint || isAsync(fn) || !ts.isBlock(fn.body)) return;
+  const body = fn.body.statements.filter(
+    (s) =>
+      !(
+        ts.isExpressionStatement(s) &&
+        ts.isCallExpression(s.expression) &&
+        marker(checker, s.expression) &&
+        generated(s.expression)
+      ),
+  );
+  if (body.length !== 1) return;
+  const statement = body[0]!;
+  if (
+    !ts.isExpressionStatement(statement) ||
+    !ts.isBinaryExpression(statement.expression) ||
+    statement.expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !ts.isPropertyAccessExpression(statement.expression.left)
+  )
+    return;
+  const { left, right } = statement.expression;
+  if (!ts.isIdentifier(left.expression) || !ts.isIdentifier(right)) return;
+  const signature = checker.getSignatureFromDeclaration(fn);
+  if (!signature || !(checker.getReturnTypeOfSignature(signature).flags & ts.TypeFlags.Void)) return;
+  const [receiver, source] = fn.parameters;
+  if (
+    fn.parameters.length !== 2 ||
+    !receiver ||
+    !source ||
+    !ts.isIdentifier(receiver.name) ||
+    !ts.isIdentifier(source.name) ||
+    checker.getSymbolAtLocation(left.expression)?.valueDeclaration !== receiver ||
+    checker.getSymbolAtLocation(right)?.valueDeclaration !== source ||
+    checker.getTypeAtLocation(receiver) !== checker.getTypeAtLocation(generic) ||
+    !(
+      checker.getTypeAtLocation(source).flags &
+      (ts.TypeFlags.String | ts.TypeFlags.Boolean | ts.TypeFlags.Number | ts.TypeFlags.BigInt)
+    )
+  )
+    return;
+  const type = checker.getTypeFromTypeNode(generic.constraint);
+  if (!isObject(type, checker)) return;
+  return { receiver, type, annotation: generic.constraint };
+}
+
 /** Whether an expression is a parameter of the function, a const for one, or an object in a field of one. */
 function fromParameter(node: ts.Expression, fn: Callable, checker: ts.TypeChecker, depth = 0): boolean {
   const at = unwrap(node);
@@ -213,6 +261,7 @@ function fromParameter(node: ts.Expression, fn: Callable, checker: ts.TypeChecke
     return (
       declaration.parent === fn &&
       (isObject(checker.getTypeAtLocation(declaration), checker) ||
+        (fn.typeParameters && writerConstraint(fn, checker)?.receiver === declaration) ||
         (isAsync(fn) && checker.isArrayType(checker.getTypeAtLocation(declaration))))
     );
   return (
@@ -543,7 +592,8 @@ export class ObjectWrites {
 
   private declare(node: Callable, name: string, policy: Policy, expanded: boolean): Signature {
     const { checker } = this;
-    if (node.typeParameters)
+    const writer = writerConstraint(node, checker);
+    if (node.typeParameters && !writer)
       fail(
         node,
         'A function that takes an object which can change cannot have type parameters. Declare a separate function for each concrete type',
@@ -575,7 +625,8 @@ export class ObjectWrites {
         promises[id] = promise;
         continue;
       }
-      const type = checker.getTypeAtLocation(param);
+      const constrained = writer?.receiver === param ? writer : undefined;
+      const type = constrained?.type ?? checker.getTypeAtLocation(param);
       const item = dictionary(param, checker);
       if (item) {
         if (async) fail(param, 'A dictionary write requires a synchronous function');
@@ -599,7 +650,7 @@ export class ObjectWrites {
         continue;
       }
       if (isObject(type, checker)) {
-        const annotation = param.type ?? commentType(param);
+        const annotation = constrained?.annotation ?? param.type ?? commentType(param);
         if (schemaPart(annotation, checker, policy))
           fail(
             param,

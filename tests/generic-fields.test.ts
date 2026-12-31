@@ -553,3 +553,22 @@ export function used<T extends Reading>(reading: T): number {
   expect((await check(source)).messages).toEqual('');
   expect((await check(source.replace('result === 0', 'result === 1'))).messages).toEqual('Postcondition failed');
 });
+
+test('a generic writer proves its update through the constraint', async () => {
+  const source = `interface Entry { name: string }
+ /** @ensures entry.name === name */
+ export const rename = <T extends Entry>(entry: T, name: string): void => {
+  entry.name = name
+ }`;
+  expect(await check(source)).toMatchObject({ messages: '', verified: ['rename'] });
+  expect((await check(source.replace('===', '!=='))).messages).toContain('Postcondition failed');
+
+  const narrow = await check(
+    source +
+      `
+  /** @ensures e.name === 'fixed' */
+  export function unsafe(e: {name:'fixed'}):void {rename(e,'changed');}`,
+  );
+  expect(narrow.verified).not.toContain('unsafe');
+  expect(narrow.messages).toContain('Field name is given a value of another type');
+});
