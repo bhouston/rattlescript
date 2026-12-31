@@ -741,15 +741,34 @@ export function inexactPower(node: ts.Node, checker: ts.TypeChecker, constants: 
   return ts.forEachChild(node, (child) => inexactPower(child, checker, constants));
 }
 
+// The module containing the literal can come later in the list of input files. Check the declaration
+// itself, since the set of constants is still being built and a literal type alone can be wrong.
+function importedLiteral(node: ts.Identifier, checker: ts.TypeChecker, files: ReadonlySet<ts.SourceFile>) {
+  const d = resolveSymbol(node, checker)?.valueDeclaration;
+  if (!d || !ts.isVariableDeclaration(d) || !d.initializer || !ts.isNumericLiteral(d.initializer)) return false;
+  const source = d.getSourceFile();
+  return (
+    source !== node.getSourceFile() &&
+    files.has(source) &&
+    !source.isDeclarationFile &&
+    ts.isSourceFile(d.parent.parent.parent) &&
+    ts.isIdentifier(d.name) &&
+    (ts.getCombinedNodeFlags(d) & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const &&
+    !(ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Ambient) &&
+    !source.statements.some((s) => moduleSpecifier(s) ?? ts.isImportEqualsDeclaration(s))
+  );
+}
+
 /**
- * `imports` admits imported constants. A module can run before one that it imports, if they import each other.
+ * `imports` admits imported constants in a function. In a module initializer a set of files limits it
+ * to imported numeric literals from modules with no dependencies. A cycle can otherwise read a name too early.
  * `earlier` admits a read of these parameters, and the length or an element of an array, for the default of a later one.
  */
 export function closed(
   node: ts.Expression,
   checker: ts.TypeChecker,
   constants: Constants,
-  imports = false,
+  imports: boolean | ReadonlySet<ts.SourceFile> = false,
   earlier?: readonly ts.Declaration[],
 ): boolean {
   const global = (id: ts.Expression) => globalObject(id, checker);
@@ -813,7 +832,7 @@ export function closed(
     return node.templateSpans.every((span) => closed(span.expression, checker, constants, imports));
   if (ts.isParenthesizedExpression(node)) return recurse(node.expression);
   // Only the default of a parameter can be null.
-  if (imports && node.kind === ts.SyntaxKind.NullKeyword) return true;
+  if (imports === true && node.kind === ts.SyntaxKind.NullKeyword) return true;
   if (ts.isPrefixUnaryExpression(node))
     return (
       (node.operator === ts.SyntaxKind.MinusToken || node.operator === ts.SyntaxKind.ExclamationToken) &&
@@ -847,7 +866,9 @@ export function closed(
       recurse(node.right)
     );
   }
-  if (imports && (namedConstant(node, checker, constants) || constantField(node, checker, constants))) return true;
+  if (imports === true && (namedConstant(node, checker, constants) || constantField(node, checker, constants)))
+    return true;
+  if (typeof imports !== 'boolean' && ts.isIdentifier(node) && importedLiteral(node, checker, imports)) return true;
   if (ts.isIdentifier(node)) {
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
     return (
@@ -1032,7 +1053,7 @@ export function constant(
     }
     const known =
       !!d.initializer &&
-      (closed(d.initializer, checker, constants) ||
+      (closed(d.initializer, checker, constants, files) ||
         constantText(d.initializer, checker, constants, d.pos) !== undefined ||
         (kind === ts.NodeFlags.Const &&
           ts.isPropertyAccessExpression(d.initializer) &&
