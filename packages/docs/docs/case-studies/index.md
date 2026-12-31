@@ -4,13 +4,13 @@ title: Case studies
 
 # Case studies
 
-We used VerifyScript to find **449 bugs in 60 of 70 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
+We used VerifyScript to find **450 bugs in 61 of 70 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
 
 We count a mistake once, even if it affects several functions. We reproduce each bug through the original project’s public API. We list suspected bugs separately and exclude them from the totals.
 
 ## Open source case studies
 
-We checked forks of 57 open-source projects. We found **415 bugs affecting 667 functions and methods** in 49 of them. Some bugs require unusual inputs or extreme values.
+We checked forks of 57 open-source projects. We found **416 bugs affecting 668 functions and methods** in 50 of them. Some bugs require unusual inputs or extreme values.
 
 | Project                                   | Bugs | Functions affected | What we found                                                                                                                                           |
 | ----------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -40,7 +40,7 @@ We checked forks of 57 open-source projects. We found **415 bugs affecting 667 f
 | [gltf-progressive](gltf-progressive.md)   |   19 |                 15 | Textures lost their UV channel when a sharper version loaded, and a mesh could keep its most detailed version when it was far away.                     |
 | [God's Eye View](gods-eye-view.md)        |    2 |                  2 | Two aircraft position messages that do not belong together can give a latitude of 145°.                                                                 |
 | [Hono](hono.md)                           |    0 |                  0 | No bugs found.                                                                                                                                          |
-| [Immer](immer.md)                         |    0 |                  0 | No bugs found.                                                                                                                                          |
+| [Immer](immer.md)                         |    1 |                  1 | With the plugin for array methods, `slice` with a fraction returned empty elements.                                                                     |
 | [jsdiff](jsdiff.md)                       |    5 |                  7 | Patch emails with Windows line endings did not parse, and a patch could add a stray carriage return to a file.                                          |
 | [Koa](koa.md)                             |    0 |                  0 | No bugs found.                                                                                                                                          |
 | [Leaflet](leaflet.md)                     |    4 |                 10 | A duration of 0 still animated the map, and the center of a polygon on one line was off.                                                                |
