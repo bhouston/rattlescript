@@ -400,3 +400,45 @@ test('a missing callee and a reference without a call keep their TypeScript diag
     "5:41 TS2304 Cannot find name 'twice'.",
   ]);
 });
+
+const readOption = `/**
+ * @param {{ exec: string }} options
+ * @param {string} value
+ * @returns {void}
+ * @ensures options.exec === value
+ */
+export function readOption(options, value) {
+  options.exec = value;
+}`;
+const milliseconds = String.raw`/**
+ * @param {string} value
+ * @returns {boolean}
+ * @ensures implies(value === '', !result)
+ */
+export function isMilliseconds(value) {
+  return value.match(/^\d+ms$/) !== null;
+}`;
+
+test('a declared text field named exec leaves regular expression matches intact', async () => {
+  const source = readOption + '\n' + milliseconds;
+  expect(await check(source)).toEqual({ verified: ['readOption', 'isMilliseconds'], problems: [] });
+  const file = join(dir, 'wrong-exec.js');
+  writeFileSync(file, source.replace('!result', 'result'));
+  const wrong = await verify([file], { isolated: true });
+  expect(wrong.diagnostics).toMatchObject([
+    { line: 13, message: 'Postcondition failed', counterexample: { value: '""' } },
+  ]);
+});
+
+test.each([
+  'const p = RegExp.prototype; p.exec = () => null;',
+  'readOption(RegExp.prototype, () => null);',
+  'const alias = readOption; alias(/x/, () => null);',
+  'const proto = Object.getPrototypeOf(/x/);',
+  'readOption(Object.getPrototypeOf(/x/), () => null);',
+  'function patch(options) { options.exec = () => null; }',
+])('a second possible exec write still prevents a match proof with %s', async (extra) => {
+  const result = await check([readOption, extra, milliseconds].join('\n'));
+  expect(result.verified).not.toContain('isMilliseconds');
+  expect(result.problems.join()).toMatch(/The method match may be replaced|This may replace RegExp/);
+});

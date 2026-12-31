@@ -6291,7 +6291,13 @@ class Execution {
     // What the clause says about the inputs at a return would be wrong for the arguments.
     const promises = fn.ensures.filter((post) => !post.exit);
     // A result type alone, such as `-1 | 0 | 1`, says too little about the result, so callers use the body too.
-    const refined = fn.ensures.length > 0 && fn.ensures.every((post) => post.refinement);
+    // A literal true clause on a single record also gives no information about its fields.
+    const record = fn.recordResult && !fn.recordResult.array && !fn.recordResult.optional;
+    const refined =
+      fn.ensures.length > 0 &&
+      fn.ensures.every(
+        (post) => post.refinement || (record && post.expr.kind === 'literal' && post.expr.value === true),
+      );
     // Measured functions keep their induction boundary.
     const inline =
       call &&
@@ -6886,6 +6892,7 @@ class Execution {
     });
     const rounding: string[] = [];
     const lengths = new Map<string, Arith>();
+    const arrayInputs: Record<'ordinary' | 'view', ObjectTerm[]> = { ordinary: [], view: [] };
     const args = fn.params.map(({ name, sort, range, class: type, set, typed, nullable }, i): AnyTerm | Coll => {
       const symbol = 'p' + i;
       if (isMixed(sort)) {
@@ -6894,8 +6901,16 @@ class Execution {
         if (read.has(name) || sortParts(sort).base !== 'float32') narrow(domain);
         return term;
       }
-      if (sort === 'object' && this.heap)
-        return fn.constructs && !i ? this.heap.make() : this.heap.object(name, type, !!nullable);
+      if (sort === 'object' && this.heap) {
+        const object = fn.constructs && !i ? this.heap.make() : this.heap.object(name, type, !!nullable);
+        // Views may share storage with each other. No ordinary array is a view.
+        const { arrayKind } = fn.params[i]!;
+        if (arrayKind && !nullable) {
+          for (const other of arrayInputs[arrayKind === 'view' ? 'ordinary' : 'view']) narrow(object.z.neq(other.z));
+          arrayInputs[arrayKind].push(object);
+        }
+        return object;
+      }
       if (isCollection(sort)) {
         const { coll, facts } = freshCollection(this.ctx, sort, symbol, 'key' + this.fresh++);
         path = path.and(facts);

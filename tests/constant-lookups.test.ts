@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/index.js';
+import { expectProofPair } from './proof-pair.js';
 
 const root = mkdtempSync(join(tmpdir(), 'verifyscript-lookups-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -759,3 +760,49 @@ export function g(k: 'DE') { let key: 'DE' | 'CH' = k; key = k.length === 0 ? 'C
   const method = checks.replace('(s: string) => s.length === 5', 'function (s: string) { return s.length === 5; }');
   expect((await check(call('true', undefined, method))).verified).toEqual([]);
 });
+
+const mimes = `
+const raw = { a: 'text/a', b: 'text/b' } as const;
+type Mimes = Record<string, string>;
+const mimes: Mimes = raw;
+`;
+test('a wider type on a constant alias preserves the actual keys and values', async () => {
+  await expectProofPair({
+    source:
+      mimes +
+      `
+/** @ensures target: implies(ext === 'a', result === 'text/a') */
+export const mimeOf = (ext: string): string => Object.hasOwn(mimes, ext) ? mimes[ext] ?? '' : '';`,
+    name: 'mimeOf',
+    property: "implies(ext === 'a', result === 'text/a')",
+    replacement: "implies(ext === 'a', result === 'text/b')",
+    witness: { ext: '"a"' },
+  });
+});
+
+test('a wider type cannot exclude inherited keys', async () => {
+  const result = await check(
+    mimes +
+      `
+/** @ensures implies(ext === 'a', result === 'text/a') */
+export const mimeOf = (ext: string): string => mimes[ext] ?? '';`,
+  );
+  expect(result.messages.join()).toMatch(/Object\.prototype/);
+});
+
+test.each(["mimes.a = 'bad';", "const more = mimes; more.a = 'bad';", 'export const more = mimes;'])(
+  'an unsafe alias invalidates the original table and its other names: %s',
+  async (use) => {
+    const result = await check(
+      mimes +
+        use +
+        `
+/** @ensures result === 'text/a' */
+export function original(): string { return raw.a; }
+/** @ensures result === 'text/a' */
+export function alias(): string { return mimes.a!; }`,
+    );
+    expect(result.verified).toEqual([]);
+    expect(result.messages.join()).toMatch(/can change it/);
+  },
+);
