@@ -379,7 +379,10 @@ test.each([
   ['(c: Coded): number { return c.code === 2 ? c.list.length : 0; }', 'Record fields must be'],
   ["(s: Shape): bigint { return 'side' in s ? s.side : 0n; }", 's.side can be read only if s.kind is "square"'],
   // The tag cannot change after a test.
-  ["(s: { kind: 'a' | 'b' } | { kind: 'c' }): bigint { s.kind = 'c'; return 0n; }", reads],
+  [
+    "(s: { kind: 'a' | 'b' } | { kind: 'c' }): bigint { s.kind = 'c'; return 0n; }",
+    'Field kind is given a value of another type',
+  ],
   ["(s: Shape): bigint { s = { kind: 'none' }; return 0n; }", reads],
 ])('rejects f%s', async (text, message) => {
   const { verified, messages } = await check(`export function f${text}`);
