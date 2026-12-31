@@ -152,6 +152,12 @@ Nothing says which of the two an engine takes, so the contract must hold for bot
 - The built-in is a function of `Math`, `Number`, `Object`, `Array` or `String` that VerifyScript supports in a call. `??` works in place of `||`.
 - The function is a function expression without `this`, `arguments`, its own name, a default value, a pattern or an optional parameter. Write `||` on the line of the built-in, and the parameters on the line of `function`.
 
+## String properties of a function
+
+A JavaScript module can set a string property on a function with a single assignment such as `colour.black = 'b'`. A synchronous function with string parameters can read its own properties in its body and contract. Calls to `startsWith`, `endsWith` and `includes` on strings are supported.
+
+The proof assumes each property is an own data property with a string value when the function runs. A caller can replace the string between calls, so the contract must hold for every value. Use checked exports to reject a missing property, a getter or a value of another type. To call the function from other checked code, pass the strings as parameters instead.
+
 ## Methods of a constant object
 
 A method in a top-level object literal can have a contract. It is checked like a function with the same body, and a report calls it `Projection.clamp`:
