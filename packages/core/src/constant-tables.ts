@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { commentReturnType } from './syntax.js';
 import { memberKey, reflected, usesEval, wrapper } from './module-writes.js';
 import { bindingsOf, isGlobal, namesOf } from './scopes.js';
 import { assigned } from './untrusted.js';
@@ -34,6 +35,38 @@ export function frozenValue(initializer: ts.Expression) {
   if (reflected(node) !== 'freeze') return { node, frozen: false };
   const { expression, arguments: args } = node as ts.CallExpression;
   return ofObject(expression) && args.length === 1 ? { node: unwrap(args[0]!), frozen: true } : undefined;
+}
+
+// The same method must always give the same function. The inliner uses
+// identity to detect a call back into a function it is already lowering.
+const methods = new WeakMap<ts.MethodDeclaration, ts.ArrowFunction>();
+
+/** A method can use the arrow inliner only if nothing can observe its receiver. */
+function methodArrow(field: ts.MethodDeclaration) {
+  const existing = methods.get(field);
+  if (existing) return existing;
+  const observesCall = (node: ts.Node): boolean =>
+    node.kind === ts.SyntaxKind.ThisKeyword ||
+    node.kind === ts.SyntaxKind.SuperKeyword ||
+    ts.isMetaProperty(node) ||
+    (ts.isIdentifier(node) && (node.text === 'arguments' || node.text === 'eval')) ||
+    !!ts.forEachChild(node, observesCall);
+  if (!field.body || field.modifiers?.length || field.asteriskToken || field.typeParameters || observesCall(field))
+    return;
+  // Keep the parsed parameters, body, positions and bindings. Only the function
+  // node needs to be an expression in the table, like an arrow field.
+  const arrow = ts.factory.createArrowFunction(
+    undefined,
+    undefined,
+    field.parameters,
+    field.type ?? commentReturnType(field),
+    undefined,
+    field.body,
+  );
+  ts.setTextRange(arrow, field);
+  Object.assign(arrow, { parent: field.parent });
+  methods.set(field, arrow);
+  return arrow;
 }
 
 /** The table that an initializer creates, or why its contents are unknown. Any other value is undefined. */
@@ -88,6 +121,10 @@ export function tableOf(
         if (typeof copied === 'string')
           reason ??= `The contents of ${field.expression.getText()} are unknown. ${copied}`;
         return typeof copied === 'object' && copied.kind === 'object' ? copied.entries : undefined;
+      }
+      if (ts.isMethodDeclaration(field) && ts.isIdentifier(field.name) && field.name.text !== '__proto__') {
+        const value = methodArrow(field);
+        return value && [{ name: field.name.text, value }];
       }
       // `__proto__: x` sets the prototype.
       if (!ts.isPropertyAssignment(field)) return;
