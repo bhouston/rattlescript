@@ -744,6 +744,24 @@ describe.each([false, true])('code that the check cannot follow, isolated: %s', 
     expect(good.verified, JSON.stringify(good.diagnostics)).toContain('C.read');
   });
 
+  test('binding a helper parameter only exposes the object through its uses', async () => {
+    const run = (body: string) =>
+      check(
+        js(
+          'init(this); f(a); this.x = a; this.y = a;',
+          '',
+          `/** @type {C} */ let saved;
+       function init(/** @type {C} */ obj) { ${body} }`,
+        ).replace('/** @type {number} */ a', '/** @type {number} */ a, /** @type {(n: number) => void} */ f'),
+        { isolated },
+      );
+    const good = await run('const alias = /** @type {any} */ (obj); alias.uid || (alias.uid = String(1));');
+    expect(good.verified, JSON.stringify(good.diagnostics)).toContain('C.read');
+    const bad = await run('saved = obj;');
+    expect(bad.verified).not.toContain('C.read');
+    expect(bad.diagnostics.map((d) => d.message).join('\n')).toMatch(possible);
+  });
+
   // None of these gives the object to code that can read it early.
   test.each<[name: string, body: string, members?: string, before?: string]>([
     ['a function parameter that gets a number', 'this.y = f(/** @type {any} */ (a)); this.x = a;'],
@@ -3073,4 +3091,73 @@ test('a for-in table key can run a getter before its field is set', async () => 
     ),
   );
   expect(result.diagnostics.map((d) => d.message).join()).toMatch(early);
+});
+
+test.each<[string, boolean, string?]>([
+  ["pick('x')", true],
+  ["pick('y')", false],
+  ["a ? pick('x') : pick('y')", false],
+  ["a ? pick('x') : pick(...['y'])", false],
+  ["[pick][0]('y')", false],
+  ["pick('x')", false, "key = 'y';"],
+])('computed constructor read via %s, safe %s', async (call, safe, change) => {
+  const result = await check(
+    js(`this.x = a;
+    const pick = (key) => { ${change ?? ''} return this[key]; };
+    this.y = ${call};`),
+    { isolated: true },
+  );
+  if (safe) expect(result.verified, JSON.stringify(result.diagnostics)).toContain('C.read');
+  else {
+    expect(result.verified).not.toContain('C.read');
+    expect(result.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+  }
+});
+
+test.each<[string, boolean]>([
+  ['if (a) { this.link = this; } else { this.link = f(); }', true],
+  ['if (a) { this.link = this; } else { this.link = f(); } f();', false],
+  ['this.link = a ? this : f();', true],
+  ['this.link = a ? f() : this;', true],
+  ['this.link = a ? this : f(); f();', false],
+  ['this.link = a ? this : f(this);', false],
+])('conditional self assignment %s', async (body, safe) => {
+  const source = js(body + ' this.y = a;').replace(
+    '/** @type {number} */ a',
+    '/** @type {number} */ a, /** @type {(c?: C) => C} */ f',
+  );
+  const result = await check(source, { isolated: true });
+  if (safe) expect(result.verified, JSON.stringify(result.diagnostics)).toContain('C.read');
+  else expect(result.diagnostics.map((d) => d.message).join()).toMatch(possible);
+});
+
+test.each<[string, string, boolean]>([
+  ['let last;', '', true],
+  ['fn();', '', false],
+  ['let last = fn();', '', false],
+  ['let last;', 'wrapped();', false],
+])('closure factory %s followed by %s', async (prepare, later, safe) => {
+  const source = js(
+    `const wrapped = make(() => { this.y = this.x; }); ${later} this.x = a; if (!a) this.y = a;`,
+    'y = 0;',
+    `function make(fn) { ${prepare} return function () { return fn(); }; }`,
+  );
+  const result = await check(source, { isolated: true });
+  if (safe) expect(result.verified, JSON.stringify(result.diagnostics)).toContain('C.read');
+  else {
+    expect(result.verified).not.toContain('C.read');
+    expect(result.diagnostics.map((d) => d.message).join()).toMatch(/read before/);
+  }
+});
+
+test.each([true, false])('method lookup precedes binding the new object, later callback %s', async (later) => {
+  const source = js(
+    `this.g = this.go.bind(this); ${later ? 'f();' : ''} this.x = a; this.y = a;`,
+    'go() { return this.x; }',
+    `function change(o, key, descriptor) { Object.defineProperty(o, key, descriptor); }
+     function setMethod(o, fn) { o.go = fn; }`,
+  ).replace('/** @type {number} */ a', '/** @type {number} */ a, /** @type {() => void} */ f');
+  const result = await check(source, { isolated: true });
+  if (later) expect(result.diagnostics.map((d) => d.message).join()).toMatch(possible);
+  else expect(result.verified, JSON.stringify(result.diagnostics)).toContain('C.read');
 });
