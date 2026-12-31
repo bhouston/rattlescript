@@ -216,8 +216,8 @@ function onlyReads(id: ts.Identifier, calls: (field: ts.AccessExpression) => boo
 }
 
 /**
- * Whether an expression with a regular expression is only tested: `re.test(s)`, `(a ? re : other).test(s)`, or the value
- * of a const in a function whose uses are only tested. So no other code gets the object.
+ * Whether an expression with a regular expression is only tested: `re.test(s)`, `re.exec(s)`, `(a ? re : other).test(s)`,
+ * or the value of a const in a function whose uses are only tested. So no other code gets the object.
  */
 export function onlyTested(given: ts.Node, seen = new Set<ts.Node>()): boolean {
   let use = given;
@@ -225,7 +225,11 @@ export function onlyTested(given: ts.Node, seen = new Set<ts.Node>()): boolean {
     use = use.parent;
   const { parent } = use;
   if (ts.isPropertyAccessExpression(parent) && parent.expression === use)
-    return parent.name.text === 'test' && ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
+    return (
+      ['test', 'exec'].includes(parent.name.text) &&
+      ts.isCallExpression(parent.parent) &&
+      parent.parent.expression === parent
+    );
   if (!ts.isVariableDeclaration(parent) || !ts.isIdentifier(parent.name) || seen.has(parent)) return false;
   const { name, parent: list } = parent;
   if (!(list.flags & ts.NodeFlags.Const) || !ts.isVariableStatement(list.parent) || ts.isSourceFile(list.parent.parent))

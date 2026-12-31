@@ -7,16 +7,20 @@ import {
   countDelimiter,
   coversSet,
   exactMatch,
+  matchElements,
   removedUnit,
   parseMatch,
   parseRegex,
   regexTerm,
+  templateParts,
   without,
 } from './regex.js';
 import {
+  aroundFirst,
   cased,
   decodedComponent,
   encodedComponent,
+  expandedMatch,
   firstMatch,
   lastPart,
   matchCount,
@@ -102,6 +106,26 @@ export function exactReplacement(method: StringMethod, args: Operand[], regex?: 
   return method === 'replace' ? !regex || !!exactMatch(regex) : !regex && !!pattern;
 }
 
+/** A callback for the first match keeps each use of it, of which there is at least one, and adds the other texts. */
+function keepMatch(args: StringTerm[], found: Bool, result: Seq, lemma: (fact: Bool) => void) {
+  if (args.length < 4) return;
+  const length = args.slice(2).reduce((sum: Arith, { z }) => sum.add(z.length()), args[0]!.z.length());
+  lemma(found.implies(args.length === 4 ? result.length().eq(length) : result.length().ge(length)));
+}
+
+/** What is put in place of a match, or `unknown` if a callback or a `$` gives another text. */
+function replacementOf(ctx: Context, args: StringTerm[], unknown: Seq, regex?: string, match?: () => Seq): Seq {
+  const value = args[2]!.z;
+  if (args.length > 3) return unknown;
+  const literal = constant(value);
+  if (literal === undefined) return ctx.If(value.contains('$'), unknown, value);
+  if (!literal.includes('$')) return value;
+  if (!match) return unknown;
+  const { elements, groups } = regex ? matchElements(regex) : { elements: [], groups: 0 };
+  const parts = templateParts(literal, groups);
+  return (parts && expandedMatch(match(), parts, elements)) ?? unknown;
+}
+
 // A single unit excluded by a global replacement is also absent in every part of its result.
 const excluded = new WeakMap<Seq, Seq>();
 
@@ -115,12 +139,17 @@ function unknownText(
 ): Seq {
   const [s, pattern, value] = args.map(({ z }) => z) as [Seq, Seq, Seq];
   const found = regex ? ctx.InRe(s, regexTerm(ctx, parseRegex(regex))) : s.contains(pattern);
-  const result = replaced(ctx, global ? 'replaceAll' : 'replaceFirst', args, regex);
   const literal = args.length > 3 ? undefined : constant(value);
+  let result = replaced(ctx, global ? 'replaceAll' : 'replaceFirst', args, regex);
+  if (regex && !global) {
+    const { before, match, after } = aroundFirst(ctx, s, regex, found, lemma);
+    result = before.concat(replacementOf(ctx, args, result, regex, () => match)).concat(after);
+  }
+  if (!global) keepMatch(args, found, result, lemma);
   const output = ctx.If(found, result, s);
-  if (regex && literal !== undefined && !literal.includes('$')) {
+  if (regex && literal !== undefined) {
     for (const fact of replacedMatches(s, result, literal, regex, global)) lemma(found.implies(fact));
-    if (global) {
+    if (global && !literal.includes('$')) {
       const absent = removedUnit(regex, literal);
       if (absent !== undefined) excluded.set(output, stringLiteral(ctx, absent));
     }
@@ -375,20 +404,28 @@ export function stringOperation(
     case 'replace': {
       if (regex && !exactMatch(regex)) return str(unknownText(ctx, args as StringTerm[], regex, false, lemma));
       // Only the first occurrence. An empty pattern prepends the replacement, as in JS.
-      let value = text(2);
-      if (!exactReplacement(method, args, regex)) {
-        const unknown = replaced(ctx, method, args as StringTerm[], regex);
-        value = args.length > 3 ? unknown : ctx.If(value.contains('$'), unknown, value);
-      }
+      const unknown = replaced(ctx, method, args as StringTerm[], regex);
+      const value = replacementOf(ctx, args as StringTerm[], unknown, undefined, regex ? undefined : () => text(1));
       if (regex) {
         if (ctx.isApp(s) && s.decl().kind() === Op.Z3_OP_ITE) {
           const templates = replaceTemplates(ctx, s, regex, value);
           if (templates) return str(templates);
         }
-        const { found, before, after } = firstMatch(ctx, s, regex, define);
-        return str(before.concat(ctx.If(found, value, ctx.String.val(''))).concat(after));
+        const first = firstMatch(ctx, s, regex, define);
+        const { found, before, after } = first;
+        const put = replacementOf(ctx, args as StringTerm[], unknown, regex, () => first.match);
+        // The solver finds a counterexample for parts of the match more easily if they are only in one case.
+        if (put !== unknown && put !== value) return str(ctx.If(found, before.concat(put).concat(after), s));
+        const result = before.concat(ctx.If(found, put, ctx.String.val(''))).concat(after);
+        const literal = constant(text(2));
+        if (put === unknown && args.length === 3 && literal !== undefined)
+          for (const fact of replacedMatches(s, result, literal, regex, false)) lemma(found.implies(fact));
+        keepMatch(args as StringTerm[], found, result, lemma);
+        return str(result);
       }
-      return str(s.replace(text(1), value));
+      const result = s.replace(text(1), value);
+      keepMatch(args as StringTerm[], s.contains(text(1)), result, lemma);
+      return str(result);
     }
     case 'replaceCapture': {
       const found = ctx.InRe(s, regexTerm(ctx, parseRegex(regex!)));
