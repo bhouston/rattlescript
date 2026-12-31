@@ -159,6 +159,51 @@ export function predicateClaims(lowering: Lowering, result: string, written: ts.
     if ([...numericNames(signature.type, checker).keys()].some((text) => text !== 'float64' && !written.has(text)))
       fail(at, unproved);
     let test = value && isOne(type, value, checker);
+    // Structural narrowing can be checked field by field if the parameter
+    // already supplies every input. A target must not add any hidden claims.
+    if (!test && signature === declaration && type.flags & ts.TypeFlags.Object && !lowering.policy.changes) {
+      const record = fn.records?.find((r) => r.name === name);
+      const fields = type.getProperties();
+      if (
+        record &&
+        !record.array &&
+        !record.nil &&
+        typeof record.sort !== 'string' &&
+        fields.length &&
+        !checker.getIndexInfosOfType(type).length &&
+        !type.getCallSignatures().length &&
+        !type.getConstructSignatures().length
+      ) {
+        const shape = record.sort;
+        const checks = fields.map((field) => {
+          const prop = field.valueDeclaration;
+          if (
+            !prop ||
+            !ts.isPropertySignature(prop) ||
+            !ts.isIdentifier(prop.name) ||
+            prop.questionToken ||
+            !(ts.getCombinedModifierFlags(prop) & ts.ModifierFlags.Readonly) ||
+            !prop.type ||
+            ![
+              ts.SyntaxKind.NumberKeyword,
+              ts.SyntaxKind.StringKeyword,
+              ts.SyntaxKind.BooleanKeyword,
+              ts.SyntaxKind.BigIntKeyword,
+            ].includes(prop.type.kind)
+          )
+            return;
+          const input = shape.find((f) => f.name === field.name);
+          if (!input || input.array || input.when || input.optional || typeof input.sort !== 'string') return;
+          const expr: Expr = { kind: 'var', name: name + '.' + field.name, loc };
+          return isOne(checker.getTypeOfSymbol(field), convert({ sort: input.sort, expr }, 'unknown', own), checker)
+            ?.yes;
+        });
+        if (checks.every((item) => item !== undefined)) {
+          const matches = every(checks);
+          test = { yes: matches, no: matches };
+        }
+      }
+    }
     // The other types of the parameter decide it if a test tells them from this one, as null does for T | null.
     const [wanted, all] = [members(type), members(given)];
     if (!test && wanted.every((t) => all.includes(t))) {

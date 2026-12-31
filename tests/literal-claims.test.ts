@@ -525,3 +525,22 @@ test.each([
   expect(verified).toEqual([]);
   expect(messages[0]).toContain(message);
 });
+
+test('proves both directions when a predicate narrows a known record field', async () => {
+  const code = `interface Size { readonly width: number }
+/** @ensures same: result === (size.width !== undefined) */
+export function isSize(size: { readonly width: number | undefined }): size is Size {
+  return size.width !== undefined;
+}`;
+  expect(await check(code)).toEqual({ verified: ['isSize'], messages: [] });
+  for (const value of ['true', 'false']) {
+    const wrong = code
+      .replace('result === (size.width !== undefined)', 'true')
+      .replace('return size.width !== undefined', 'return ' + value);
+    expect(await check(wrong)).toEqual({ verified: [], messages: ['Return type invariant failed: size is Size'] });
+  }
+  expect(
+    (await check(code.replace('readonly width: number }', 'readonly width: number; readonly height: number }')))
+      .messages,
+  ).toContain(returnBoolean);
+});

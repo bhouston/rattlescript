@@ -462,6 +462,7 @@ export function assertText(x: unknown): asserts x is string {
 - A filter can satisfy its `@ensures` and still fail the predicate. A check that excludes `NaN` rejects a number. A check that accepts `Object(Symbol())` accepts an object as well as primitive symbols. When callers need those runtime checks, keep the precise condition in `@ensures` and return `boolean`.
 - After `asserts x is T`, `x` has to be a `T`. For a scalar parameter, `asserts x` requires a truthy value on return. The function can throw for other values too.
 - The type can consist of `number`, `string`, `boolean`, `bigint`, `symbol`, `null`, `undefined`, `object`, `{}`, `Function`, literal strings and booleans, `any[]`, and classes of the platform such as `Date`, `Uint8Array` and `Map<any, any>`, for which `instanceof` decides.
+- A predicate can narrow required fields of a record to readonly properties declared as `number`, `string`, `boolean` or `bigint`. For example, `size.width !== undefined` proves `size is { readonly width: number }` when the input field has type `number | undefined`.
 - It can also be any part of the type of the parameter that a test for the other parts tells apart, as in `x is T` for `x: T | null` and `x is Point` for `x: Point | number`.
 
 **Limits.**
