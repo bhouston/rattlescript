@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { stringDefault } from './var-scope.js';
 import { contextField, contextValue } from './callback-context.js';
 import { hasIdentityMap, declared, holdsAny, knownSort, primitive, scalarAnnotation } from './declared-sorts.js';
 import {
@@ -941,6 +942,24 @@ export function functionCall(
   const defaultOf = (i: number): Expr => {
     const sort = sortOf(target.fn.params.find((p) => p.name === inputs[i])!.sort) as Sort;
     const init = defaults[i]!;
+    if (stringDefault(init, checker)) {
+      if (lowering.proofContext(mode) || mode.quantified) fail(init, 'Pass an explicit string in a proof');
+      return {
+        kind: 'external',
+        receiver: '',
+        args: [],
+        loc,
+        spec: {
+          name: '',
+          params: [],
+          float64: lowering.float64,
+          fields: new Set(),
+          sort: 'string',
+          requires: [],
+          ensures: [{ kind: 'literal', value: true, loc }],
+        },
+      };
+    }
     // xs?.length ?? literal. The length is meaningful only on the
     // present branch, with the same presence flag as the actual argument.
     if (

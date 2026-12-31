@@ -319,6 +319,44 @@ function keepsNumber(use: ts.Identifier, own: ts.Node): boolean {
   );
 }
 
+/** A default can bind any string when even unverified writes preserve the runtime type. */
+export function stringDefault(node: ts.Node, checker: ts.TypeChecker): boolean {
+  if (
+    !ts.isIdentifier(node) ||
+    !ts.isParameter(node.parent) ||
+    node.parent.initializer !== node ||
+    node.parent.type?.kind !== ts.SyntaxKind.StringKeyword
+  )
+    return false;
+  const d = checker.getSymbolAtLocation(node)?.valueDeclaration;
+  const file = node.getSourceFile();
+  if (
+    !d ||
+    !ts.isVariableDeclaration(d) ||
+    !ts.isIdentifier(d.name) ||
+    !ts.isVariableStatement(d.parent.parent) ||
+    d.parent.parent.parent !== file ||
+    (d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Let ||
+    isNative(file) ||
+    file.isDeclarationFile ||
+    !emitted(d) ||
+    !isModule(file, checker) ||
+    namesOf(file).has('eval') ||
+    !d.initializer ||
+    !ts.isStringLiteralLike(unwrap(d.initializer))
+  )
+    return false;
+  return writesOf(d.name).every((use) => {
+    const store = storeOf(use);
+    return (
+      !!store &&
+      ts.isBinaryExpression(store) &&
+      store.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isStringLiteralLike(unwrap(store.right))
+    );
+  });
+}
+
 /**
  * Why a function cannot read a top-level `let` that starts with a number, or undefined if each read gives some number.
  * `false` stands for any other declaration.

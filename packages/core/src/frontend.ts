@@ -344,7 +344,7 @@ import type { LibraryImport, LibraryImports, LibraryUse } from './library-import
 import { predicateClaims } from './type-predicates.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import type { browserArguments, BuiltinWrite } from './wrong-stores.js';
-import { checkVars, isModule, numberVariable } from './var-scope.js';
+import { checkVars, isModule, numberVariable, stringDefault } from './var-scope.js';
 import {
   isParse,
   namesType,
@@ -2272,7 +2272,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
       for (const check of checks) check.early = {};
       defaults.push([i, checks]);
       fn.body.push(...checks);
-    }
+    } else if (parameter.initializer && stringDefault(parameter.initializer, checker)) continue;
     // A default of a function that reads the parameters before it. A caller that leaves the argument out gives no value
     // that a requirement could restrict. So the checks of the default are a clause of their own, which comes before
     // each requirement that names its parameter or a later one. Here the requirements are only the types.
@@ -2980,7 +2980,8 @@ export function lower(
         sources.includes(d.getSourceFile()) &&
         isModuleValue(d) &&
         !constants.has(d) &&
-        numberVariable(d, checker) !== undefined
+        numberVariable(d, checker) !== undefined &&
+        !stringDefault(node, checker)
       )
         if (
           !ts.findAncestor(node, ts.isTypeNode) &&
@@ -3416,7 +3417,8 @@ export function lower(
               (external || !unreadParameter(param, checker)) &&
               (objectDefault
                 ? !constantDefault(objectDefault)
-                : !closed(param.initializer, checker, constants, true, earlier) &&
+                : !stringDefault(param.initializer, checker) &&
+                  !closed(param.initializer, checker, constants, true, earlier) &&
                   !defaultCall(param.initializer, checker, earlier))
             )
               fail(
