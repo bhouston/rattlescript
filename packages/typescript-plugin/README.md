@@ -1,9 +1,8 @@
 <p align="center">
   <a href="https://verifyscript.org/" target="_blank" rel="noopener noreferrer">
-    <img alt="VerifyScript logo" src="https://raw.githubusercontent.com/bhouston/verifyscript/main/packages/docs/static/img/logo.svg" height="96">
+    <img alt="VerifyScript" src="https://raw.githubusercontent.com/bhouston/verifyscript/main/packages/docs/static/img/lockup.svg" width="392">
   </a>
 </p>
-<br/>
 <p align="center">
   <a href="https://www.npmjs.com/package/@verifyscript/typescript-plugin"><img src="https://img.shields.io/npm/v/%40verifyscript%2Ftypescript-plugin" alt="npm version"></a>
   <a href="https://www.npmjs.com/package/@verifyscript/typescript-plugin"><img src="https://img.shields.io/npm/dw/%40verifyscript%2Ftypescript-plugin" alt="npm downloads"></a>
