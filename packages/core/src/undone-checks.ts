@@ -95,23 +95,40 @@ const isThis = (node: ts.Node) => node.kind === ts.SyntaxKind.ThisKeyword;
  * The members of a new object that a spread or `Object.assign` can give `undefined`, although their type does not say so,
  * each with the reason. For `{ ...options, ...patch }` with `patch: Partial<Options>`, TypeScript takes the type in `options`.
  */
-export function lostMembers(object: ts.Expression, checker: ts.TypeChecker, open: readonly ts.Expression[] = []) {
+export function lostMembers(
+  object: ts.Expression,
+  checker: ts.TypeChecker,
+  open: readonly ts.Expression[] = [],
+  invocation?: { call: ts.CallExpression; parameters: readonly ts.ParameterDeclaration[] },
+) {
   const found = new Map<string, Loss>();
-  const parts = ts.isObjectLiteralExpression(object)
+  const source = ts.isObjectLiteralExpression(object)
     ? object.properties.map((p) => (ts.isSpreadAssignment(p) ? p.expression : p))
     : reflected(object) === 'assign'
       ? (object as ts.CallExpression).arguments
       : [];
-  if (!parts.length) return found;
-  const own = checker.getTypeAtLocation(object);
-  const place = checker.getContextualType(object) ?? own;
+  if (!source.length) return found;
+  // A generic merge returns the caller's concrete shape even if its implementation only sees type parameters.
+  const parts = invocation
+    ? source.map((part) => {
+        if (!ts.isIdentifier(part)) return part;
+        const parameter = checker.getSymbolAtLocation(part)?.valueDeclaration;
+        const index = invocation.parameters.findIndex((p) => p === parameter);
+        return invocation.call.arguments[index] ?? part;
+      })
+    : source;
+  const own = checker.getTypeAtLocation(invocation?.call ?? object);
+  const place = checker.getContextualType(invocation?.call ?? object) ?? own;
   /** The type that the object says its member has. A pattern such as `const { size } = object` says nothing. */
   const declared = (name: string) => {
     const [first, second] = [place, own].map((type) => {
       const member = checker.getPropertyOfType(checker.getNonNullableType(type), name);
       return member && checker.getTypeOfSymbol(member);
     });
-    return !first || isAny(first) ? second : first;
+    // A wider target does not change the type of an assignment expression, which can be read again.
+    return !first || isAny(first) || (second && canBeUnset(first, checker) && !canBeUnset(second, checker))
+      ? second
+      : first;
   };
   const replaced = new Set<string>();
   const add = (value: ts.Expression, before: readonly ts.Node[]) => {
@@ -181,17 +198,24 @@ export function undefinedMembers(
       const unset = (values.isUnion() ? values.types : [values]).includes(checker.getUndefinedType());
       if (unset || (member.flags & ts.SymbolFlags.Optional && isAny(values))) lose(member.name);
     }
-    // TypeScript does not compare the values of a `Record<string, T>` with the members before it.
-    const values = checker.getIndexTypeOfType(part, ts.IndexKind.String);
-    if (!values || isAny(values)) continue;
+    // An unconstrained object can supply any key, while a template index covers only matching names.
+    const indices = checker.getIndexInfosOfType(part);
+    if (!indices.length && !(part.flags & ts.TypeFlags.NonPrimitive)) continue;
     for (const { name } of checker.getPropertiesOfType(own)) {
       const to = !checker.getPropertyOfType(part, name) && declared(name);
-      if (to && !checker.isTypeAssignableTo(values, to))
-        lose(
-          name,
-          canBeUnset(values, checker) ? 'undefined' : `a value of type ${checker.typeToString(values)}`,
-          checker.isTypeAssignableTo(checker.getNonNullableType(values), to),
-        );
+      if (!to) continue;
+      if (part.flags & ts.TypeFlags.NonPrimitive) lose(name, 'undefined or a value of another type', false);
+      for (const { keyType, type: values } of indices)
+        if (
+          !isAny(values) &&
+          checker.isTypeAssignableTo(checker.getStringLiteralType(name), keyType) &&
+          !checker.isTypeAssignableTo(values, to)
+        )
+          lose(
+            name,
+            canBeUnset(values, checker) ? 'undefined' : `a value of type ${checker.typeToString(values)}`,
+            checker.isTypeAssignableTo(checker.getNonNullableType(values), to),
+          );
     }
   }
   return found;
