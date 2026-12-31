@@ -117,3 +117,14 @@ test('checked frames accept a proved call through both the config and the CLI', 
     JSON.parse(run('check', '--no-config', '--isolated', '--checked-frames', '--json', 'point.js').stdout),
   ).toEqual(checked);
 }, 60000);
+
+test('study metrics are opt-in and distinguish call selection from solver work', () => {
+  const { run } = fixture();
+  const plain = JSON.parse(run('check', '--json', 'discount.js').stdout);
+  expect(plain).not.toHaveProperty('metrics');
+  const result = JSON.parse(run('check', '--json', '--study-metrics', 'discount.js').stdout);
+  expect(result.verified).toEqual(plain.verified);
+  expect(result.metrics.sites).toEqual([]);
+  expect(result.metrics.attempts).toBeGreaterThan(0);
+  expect(result.metrics.peakRSSKiB).toBeGreaterThan(0);
+}, 60000);

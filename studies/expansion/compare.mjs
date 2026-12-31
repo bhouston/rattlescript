@@ -5,10 +5,11 @@ import { stripTypeScriptTypes } from 'node:module';
 import { join, resolve } from 'node:path';
 
 import { checkInventory } from './inventory.mjs';
-import { compareStores } from './strict-stores.mjs';
+import { compareEffects, compareStores } from './strict-stores.mjs';
 
 const [name, directory, mode] = process.argv.slice(2);
-if (mode !== undefined && mode !== '--strict-stores') throw new Error('Unknown study mode ' + mode);
+if (mode !== undefined && !['--strict-stores', '--frames', '--identity'].includes(mode))
+  throw new Error('Unknown study mode ' + mode);
 const here = import.meta.dirname;
 const projects = JSON.parse(readFileSync(join(here, 'projects.json'), 'utf8'));
 if (!Object.hasOwn(projects, name) || !directory) throw new Error('Expected a study name and a disposable checkout');
@@ -58,7 +59,26 @@ function expand() {
   run('patch', ['--batch', '--forward', '--fuzz=0', '-p1', '-i', join(here, name, 'expanded.patch')]);
 }
 
-if (mode === '--strict-stores') {
+if (mode === '--frames' || mode === '--identity') {
+  if (added) expand();
+  const checks = [args, ...moreArgs];
+  const flags = mode === '--identity' ? ['--strict-stores'] : [];
+  const feature = mode === '--identity' ? '--store-identity' : '--checked-frames';
+  const check = (label, options) =>
+    checks.map((params, i) => verify(label + i, ['--study-metrics', ...flags, ...options, ...params]));
+  const comparison = compareEffects(name, cwd, check('before', []), check('after', [feature]));
+  writeFileSync('study-results/effects.json', JSON.stringify({ feature, ...comparison }, null, 2) + '\n');
+  console.log(
+    name,
+    feature,
+    comparison.before.proofs,
+    'before',
+    comparison.after.proofs,
+    'after',
+    comparison.after.sites.length,
+    'sites',
+  );
+} else if (mode === '--strict-stores') {
   if (projects[name].added) expand();
   const checks = [args, ...moreArgs];
   const baseline = checks.map((params, i) => verify('default' + i, params));
