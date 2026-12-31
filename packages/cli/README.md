@@ -19,7 +19,14 @@
 
 Use `vsc` to check JavaScript and TypeScript contracts from your terminal or CI. A counterexample shows which inputs break a contract.
 
-[Playground](https://verifyscript.org/playground) · [Tutorial](https://verifyscript.org/docs/tutorial) · [CLI reference](https://verifyscript.org/docs/cli) · [GitHub](https://github.com/bhouston/verifyscript)
+[Playground](https://verifyscript.org/playground) · [Tutorial](https://verifyscript.org/docs/tutorial) · [Case studies](https://verifyscript.org/docs/case-studies) · [CLI reference](https://verifyscript.org/docs/cli) · [GitHub](https://github.com/bhouston/verifyscript)
+
+Start with one function. To have a coding agent set up VerifyScript, open your project and give it this prompt.
+
+```text
+Use this guide to set up VerifyScript in this project:
+https://verifyscript.org/docs/agent-setup
+```
 
 ## Check your first contract
 
@@ -74,6 +81,14 @@ $ npm run verify -- checkout.js
 
 VerifyScript runs locally on Node.js 22.12 or later. It checks a [subset of JavaScript and TypeScript](https://verifyscript.org/docs/supported). JSDoc contracts add no runtime cost.
 
+## Why formal verification?
+
+- **A test checks one input. A proof covers them all.** State a rule in a contract. VerifyScript proves that it holds for every input you allow, within its [model of JavaScript](https://verifyscript.org/docs/verification), or it gives you the input that breaks it.
+- **AI makes it practical.** Writing contracts by hand was slow and tedious, so few teams did it. Coding agents are excellent at thinking in proofs. Your agent writes the contracts, and VerifyScript checks its work.
+- **It finds the bugs your tests miss.** Formal verification complements unit tests. We added contracts to widely used projects that have test suites of their own, such as lodash, date-fns and Three.js, and found [hundreds of bugs](https://verifyscript.org/docs/case-studies).
+
+Read more about [why to use formal verification](https://verifyscript.org/docs/formal-verification).
+
 ## Commands
 
 Use these in `package.json` scripts. To run one directly in a terminal, put `npx` in front.
@@ -87,6 +102,10 @@ vsc check --watch file.js          # check again whenever a file changes
 vsc check --format github file.js  # also annotate failures in GitHub Actions
 vsc check --json file.js           # print the report as JSON
 vsc check --warn-number-types      # also list the numbers without a type such as int or float64
+vsc check --review file.js         # see whether a contract allows wrong results
+vsc check --clause-coverage file.js # see which promises got a proof
+vsc replay file.js                 # run a counterexample in Node, for code you trust
+vsc suggest --ensures --loops file.js # suggest guarantees and loop invariants
 vsc build file.vts                 # verify a .vts module, then write JavaScript and .d.ts files with its contracts to build/
 vsc build --checked-exports file.js # verify a module, then write a copy to build/ whose exports check their contracts
 ```
@@ -99,7 +118,7 @@ Use `@requires` for what callers must provide and `@ensures` for what the functi
 
 Calls to a package are checked against the JSDoc contracts in its type declarations. `vsc build` writes these contracts for your own modules. See [library contracts](https://verifyscript.org/docs/contracts).
 
-Most async code, most mutation of shared objects and calls to libraries without contracts are not supported. Read [what is supported](https://verifyscript.org/docs/supported) before starting on a large file.
+Calls to libraries without contracts and some combinations of shared writes and `await` are not supported. Read [what is supported](https://verifyscript.org/docs/supported) before starting on a large file.
 
 To call the verifier from Node.js, use [`@verifyscript/core`](https://www.npmjs.com/package/@verifyscript/core).
 
