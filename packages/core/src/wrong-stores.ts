@@ -469,8 +469,7 @@ export function wrongStores(
       return;
     }
     const variable = ts.isIdentifier(value) && bindingOf(value)?.parent;
-    if (variable && ts.isParameter(variable) && variable.initializer)
-      return among(variable.initializer);
+    if (variable && ts.isParameter(variable) && variable.initializer) return among(variable.initializer);
     if (ts.isCallExpression(value) && value.arguments[0] && reflected(value) === 'freeze')
       return among(value.arguments[0]);
     if (
