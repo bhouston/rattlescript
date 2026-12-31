@@ -562,6 +562,15 @@ describe('the engine rejects IR that no lowering produces', () => {
     });
   const caller = (expr: Expr) =>
     fn({ body: [{ kind: 'const', name: 'v', expr: call('g', self), loc }, done], ensures: ensures(expr) });
+  test('checked frames reject a summary that omits a write of the proved method', async () => {
+    const actual = writer({ name: 'actual', expanded: undefined, fieldEffects: { reads: [], writes: ['this.x'] } });
+    const summary = writer({ body: [done], relies: ['actual'], callFrame: { reads: [], writes: [] } });
+    const report = await solve([actual, summary, caller(yes)], settings);
+    expect(report.verified).toContain('actual');
+    expect(report.verified).not.toContain('f');
+    expect(report.diagnostics.map((d) => d.message)).toContain('Cannot confirm the field effects of actual');
+  });
+
   const old: Expr = { kind: 'field', object: self, field: 'x', entry: true, loc };
 
   test('an expanded function with a postcondition still runs at each call', async () => {
@@ -3300,4 +3309,31 @@ describe('arrays and collections in a method that uses objects', () => {
     const aliased = source('readonly number[]', contract, 'this.cells[0] = 9; return xs[0];', 'number');
     await expect(check(aliased, 'Counter.read')).rejects.toThrow('in a method with a readonly array');
   });
+});
+
+test('checked frames specialize a direct SameValue guarantee, leaving weaker guarantees abstract', () => {
+  const text = `class Point {
+  x=0;
+  /** @param {Point} rhs
+   * @ensures Object.is(this.x, old(rhs.x)) */
+  copy(rhs){ this.x=rhs.x; }
+  /** @param {Point} rhs
+   * @ensures Object.is(this.x, old(rhs.x)) */
+  run(rhs){ this.copy(rhs); }
+}`;
+  const inspect = (body: string) => {
+    const file = ts.createSourceFile('model.js', body, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+    const withFrames = Object.assign(new MethodSources(options, host, read, () => libs), { frames: {} });
+    const summary = lowerMethod(file, 'Point.run', withFrames).functions.find((fn) => fn.callFrame);
+    const store = summary?.body.find((stmt) => stmt.kind === 'write');
+    expect(store).toBeDefined();
+    return store?.value;
+  };
+  expect(inspect(text)).toMatchObject({ kind: 'field', object: { kind: 'var', name: 'rhs' }, field: 'x', entry: true });
+  const setter = text
+    .replaceAll('@param {Point}', '@param {number}')
+    .replaceAll('old(rhs.x)', 'rhs')
+    .replace('this.x=rhs.x;', 'this.x=rhs;');
+  expect(inspect(setter)).toMatchObject({ kind: 'var', name: 'rhs' });
+  expect(inspect(text.replace('Object.is(this.x, old(rhs.x))', 'this.x === old(rhs.x)'))).toBeUndefined();
 });

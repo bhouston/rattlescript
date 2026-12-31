@@ -98,7 +98,7 @@ export interface Options {
   closedRegexImports?: boolean;
   /** Experimentally require evidence of understood stores for proofs that depend on fields. */
   strictStores?: boolean;
-  /** Experimentally use proved field effects at calls to simple methods with explicit permissions. */
+  /** Experimentally use proved contracts with inferred or explicit field effects at simple method calls. */
   checkedFrames?: boolean;
   /** A call selected for a checked summary during lowering. A retry can report the same site again. */
   onCheckedFrame?: (call: { file: string; line: number; column: number; callee: string }) => void;
