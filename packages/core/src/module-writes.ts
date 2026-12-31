@@ -226,7 +226,15 @@ export function reflected(node: ts.Node) {
 }
 
 /** The text of a key, also of one in a constant, as in `Object[key]` with `const key = 'assign'`. */
-const constantKey = (key: ts.Expression) => literalKey(constantValue(key));
+function constantKey(key: ts.Expression): string | undefined {
+  let node = constantValue(key);
+  const seen = new Set<ts.Expression>();
+  while (ts.isIdentifier(node) && !seen.has(node)) {
+    seen.add(node);
+    node = constantValue(node);
+  }
+  return literalKey(node);
+}
 
 /** Whether an expression is `Object` or `Reflect`, or one that another module may export. */
 function reflects(expression: ts.Expression) {
