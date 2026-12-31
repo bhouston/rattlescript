@@ -678,7 +678,9 @@ export interface Reading {
   /** Every return makes a new literal from scalar inputs or expressions. Only the latter still need cast checks. */
   freshResult?: 'inputs' | 'expressions';
   open: ts.Node[];
-  budget: { left: number };
+  /** A nullable readonly edge with a finite set of reads below it. */
+  follow?: boolean;
+  budget: { left: number; selected?: boolean };
   /** The keys that the function reads. Without them, a key of an index signature cannot be read. */
   keys?: () => Keys | undefined;
   /** Reject a type with a field that cannot be read. */
@@ -715,7 +717,29 @@ export const recordShape = (
   checker: ts.TypeChecker,
   policy: Policy,
   reading?: Reading,
-): Shape | undefined => type && shapeOf(members(type, checker), type, checker, policy, reading);
+): Shape | undefined => {
+  if (!type) return;
+  const found = members(type, checker);
+  const limit = reading?.budget.left;
+  try {
+    return shapeOf(found, type, checker, policy, reading);
+  } catch (e) {
+    // An imported interface can have thousands of nested fields. Retry only a
+    // top-level input with known reads, keeping the same limit on the projection.
+    if (
+      !(e instanceof Unsupported) ||
+      !reading?.keys ||
+      reading.open.length ||
+      reading.all ||
+      policy.changes ||
+      reading.budget.left >= 0 ||
+      !limit ||
+      !reading.keys()?.size
+    )
+      throw e;
+    return shapeOf(found, type, checker, policy, { ...reading, budget: { left: limit, selected: true } });
+  }
+};
 
 /** Only for callers that already represent absence separately. A generic alias
  * or an indexed access can hide a union with null or undefined inside one node. */
@@ -785,11 +809,11 @@ function shapeOf(
   type: ts.TypeNode,
   checker: ts.TypeChecker,
   policy: Policy,
-  { open, budget, all, keys, arrays, lengths, unions, freshResult }: Reading = reading(),
+  { open, budget, all, keys, arrays, lengths, unions, freshResult, follow }: Reading = reading(),
 ): Shape | undefined {
   if (!found) return;
   const { owner, list } = found;
-  if (open.includes(owner)) unsupported(type, 'Recursive record types are unsupported');
+  if (open.includes(owner) && !(follow && keys?.()?.size)) unsupported(type, 'Recursive record types are unsupported');
   if (!list.length) unsupported(type, 'Expected a record with at least one field');
   const shape: Shape = [];
   let problem: Unsupported | undefined;
@@ -810,6 +834,7 @@ function shapeOf(
       const name = key ?? keyName(member.node)?.getText();
       try {
         const inner = keys && name !== undefined ? () => keys()?.get(name) : undefined;
+        if (budget.selected && keys && !inner?.()) continue;
         // A call has to give a package function its optional fields too. See `packageRecord`.
         const field = recordField(
           member,
@@ -1038,7 +1063,9 @@ function recordField(
           value,
           checker,
           policy,
-          reading && names ? { ...reading, arrays: false } : reading,
+          reading && names
+            ? { ...reading, arrays: false, follow: member.readonly && !indexed && !policy.changes }
+            : reading,
         ));
   if (nested && names) {
     const nil = admit('boolean');
