@@ -486,6 +486,51 @@ async function run(files: Record<string, string>, roots = [Object.keys(files)[0]
   const { verified, diagnostics } = await verify(roots.map((name) => join(folder, name)));
   return { verified, messages: diagnostics.map((d) => d.message).filter((message) => message.startsWith('Field ')) };
 }
+test.each<[string, boolean, string?, string?]>([
+  ['if (m.runs && m.runs.length > 0) use(m, p);', true],
+  ['if (m.runs) return; use(m, p);', true],
+  ['if (m?.runs) return; use(m, p);', false],
+  ['if (m.runs) return; m = measure("b"); use(m, p);', false, 'let'],
+  ['if (m.runs) use(m, p);', false, 'const', 'Metrics | {width: string}'],
+  ['if (flag && m.runs) return; use(m, p);', false],
+  ['if (flag) { if (m.runs) return; } use(m, p);', false],
+  ['later(); if (m.runs) return; function later() { use(m, p); }', false],
+  ['if (m.runs) { const m = measure("b"); use(m, p); }', false],
+  ['use(m, p); if (m.runs) return;', false],
+])(
+  'checks a potentially missing call result using the order of reads in %s',
+  async (body, safe, binding = 'const', shape = 'Metrics') => {
+    const result = await run(
+      {
+        'point.ts': `export class Point {
+  x = 1;
+  /** @ensures typeof result === 'number' */
+  read(): number { return this.x; }
+}`,
+        'stores.ts': `import { Point } from "./point";
+interface Metrics { runs?: number[]; width: number }
+declare const cache: Map<string, ${shape}>;
+function measure(key: string): Metrics;
+function measure(key: string): ${shape} | undefined {
+  if (cache.has(key)) return cache.get(key);
+  return {width: 1};
+}
+function use(m: Metrics, p: Point) { p.x = m?.width; }
+export function split(p: Point, flag: boolean) {
+  ${binding} m = measure("a");
+  ${body}
+}`,
+      },
+      ['point.ts', 'stores.ts'],
+    );
+    if (safe) expect(result.verified, JSON.stringify(result.messages)).toContain('Point.read');
+    else {
+      expect(result.verified).not.toContain('Point.read');
+      expect(result.messages.join()).toContain(shape === 'Metrics' ? 'Metrics | undefined' : 'width: string');
+    }
+  },
+);
+
 const typed = `export class Point {
   x: number = 0;
   y: number = 0;
