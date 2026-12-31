@@ -3571,14 +3571,14 @@ export function lower(
         const list = own && !isAny(own) && checker.isArrayLikeType(own) ? present : undefined;
         const collectionType = plain && !object && !givesPromise(node) ? (present ?? written) : undefined;
         const rows =
-          plain &&
-          written &&
-          ts.isArrayTypeNode(written) &&
-          ts.isArrayTypeNode(written.elementType) &&
-          ts.isFunctionDeclaration(node) &&
-          node.body &&
-          !givesPromise(node)
-            ? arraySort(written.elementType, checker, numericPolicy, 'parameter')
+          plain && ts.isFunctionDeclaration(node) && node.body && !givesPromise(node)
+            ? written
+              ? ts.isArrayTypeNode(written) && ts.isArrayTypeNode(written.elementType)
+                ? arraySort(written.elementType, checker, numericPolicy, 'parameter')
+                : undefined
+              : !external && checker.isArrayType(result) && !result.aliasSymbol
+                ? inferredArray(checker.getTypeArguments(result as ts.TypeReference)[0]!, checker, numericPolicy)
+                : undefined
             : undefined;
         const buckets =
           !present && ts.isFunctionDeclaration(node) && node.body ? bucketShape(collectionType, checker) : undefined;
@@ -3652,10 +3652,10 @@ export function lower(
         const arrayResult =
           factory || uncallable
             ? undefined
-            : plain && !written && !external && !givesPromise(node)
-              ? inferredArray(result, checker, numericPolicy)
-              : rows
-                ? 'number[]'
+            : rows
+              ? 'number[]'
+              : plain && !written && !external && !givesPromise(node)
+                ? inferredArray(result, checker, numericPolicy)
                 : (setResult ?? arraySort(list ?? written, checker, numericPolicy, trusted ? undefined : 'parameter'));
         if (arrayResult && (proofOnly(node) || callback))
           fail(node, 'Array results require an executable first-order function');
