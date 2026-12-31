@@ -407,6 +407,7 @@ For a function parameter or result that admits only `null`, `undefined` or both,
 - The caller may assume the guarantees only after the call. `inOrder` keeps the checks before a call from relying on them.
 - `mayThrow` finds the functions that the report names. A function from a package counts as one that may throw, because its contract does not say that it returns.
 - Inside a `try`, and at the root of a method, `Execution` has a `handler` that collects each path that throws, with its locals and fields. `begin` adds such a path before each statement with a call (`Stmt.calls`) or other work that can fail, and `run` adds those of an expanded method.
+- In a catch that only throws `e instanceof RangeError ? new Error("range") : e`, `conditionalRethrow` checks the built-in constructors and literal message. Both branches throw, so the model needs no value for `e`.
 - `attempt` joins these paths for the `catch` and the `finally` block. At the root of a method, the class invariants must hold on each of them.
 
 **Objects of a package without contracts.** `packageParameter` in `lower-objects.ts` accepts such a parameter as a library object without fields, if the function calls a method of it, itself or through a function that it passes the parameter to, and no other parameter is an object that the methods could change. A parameter without such a call is read as a record. `packageCall` lowers a call of a method to an external call that can throw and has no guarantees, with the declared type as its sort.
