@@ -2,6 +2,7 @@ import { checkArrayBinding } from './var-scope.js';
 import ts from 'typescript';
 import { aliased, allKinds, arraySort, arrayType, nilOf, scalarSort, type Policy } from './declared-sorts.js';
 import { canRunFirst } from './evaluation-order.js';
+import { returnsOnly } from './module-writes.js';
 import { changedParameter } from './field-types.js';
 import { marker } from './contract-expression.js';
 import type { ArraySort, Expr, Fn, Nullable, Shape, Stmt } from '@verifyscript/ir';
@@ -240,6 +241,46 @@ const changeable = (checker: ts.TypeChecker, type: ts.Type, shape: Shape, path =
     return own.symbol.name === 'ReadonlyArray' ? [] : [`${path}.${name}`];
   });
 
+/** The keys tested in postconditions on a union of fresh object literals. No field values are assumed. */
+function literalKeys(node: ts.SignatureDeclaration, type: ts.Type, checker: ts.TypeChecker): ObjectResult | undefined {
+  if (
+    !ts.isFunctionDeclaration(node) ||
+    !node.body ||
+    !type.isUnion() ||
+    !type.types.every((t) => t.flags & ts.TypeFlags.Object)
+  )
+    return;
+  const keys = new Set<string>();
+  function visit(part: ts.Node) {
+    if (
+      ts.isBinaryExpression(part) &&
+      part.operatorToken.kind === ts.SyntaxKind.InKeyword &&
+      ts.isIdentifier(part.right) &&
+      isResult(part.right, checker) &&
+      ts.isStringLiteral(part.left) &&
+      !(part.left.text in Object.prototype)
+    )
+      keys.add(part.left.text);
+    ts.forEachChild(part, visit);
+  }
+  visit(node.body);
+  if (!keys.size) return;
+  const literal = (value: ts.Expression): boolean => {
+    const expr = strip(value);
+    return ts.isConditionalExpression(expr)
+      ? literal(expr.whenTrue) && literal(expr.whenFalse)
+      : ts.isObjectLiteralExpression(expr) &&
+          expr.properties.every(
+            (field) =>
+              (ts.isPropertyAssignment(field) || ts.isShorthandPropertyAssignment(field)) &&
+              ts.isIdentifier(field.name) &&
+              field.name.text !== '__proto__',
+          );
+  };
+  if (!returnsOnly(node.body, literal)) return;
+  return { keys: [...keys], sort: [...keys].map((_, i) => ({ name: '@has' + i, sort: 'boolean' })) };
+}
+
 /**
  * The type of a result that is one object, for a type that admits null, is an array with a fixed length or has an array
  * that the contract of the function reads. Other results are elements of an array, which keep their identity. See
@@ -257,6 +298,8 @@ export function objectResult(
     return pair && { sort: pair };
   }
   const whole = checker.getTypeFromTypeNode(type);
+  const keys = literalKeys(node, whole, checker);
+  if (keys) return keys;
   const nil = nilOf(whole);
   const missing = nil.null || nil.undefined;
   const own = missing ? presentType(type, checker) : type;
@@ -320,7 +363,7 @@ export const resultFields = (object: ObjectResult): NonNullable<Fn['fields']> =>
 export function objectNamed(
   lowering: Lowering,
   name: string,
-  { sort, nil, kinds, made }: ObjectResult,
+  { sort, nil, kinds, made, keys }: ObjectResult,
   scope: Scope,
 ): RecordPath {
   for (const field of objectLeaves(name, { sort, ...(nil && { nil }), ...(kinds && { kinds }) })) {
@@ -329,6 +372,7 @@ export function objectNamed(
     if (made?.includes(array.slice(name.length))) lowering.newArrays.add(field.name);
     if (field.when?.tag === presenceOf(array)) lowering.admit(array, field.when.sort as Nullable, scope);
   }
+  if (keys) return { name, sort: [], literalKeys: keys };
   return { name, sort, ...(nil && { nil }) };
 }
 
@@ -441,6 +485,13 @@ export function returnedObject(lowering: Lowering, value: ts.Expression, scope: 
   if (arms) return [...before, ...arms];
   const loc = location(given);
   const type = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(lowering.declaration)!);
+  if (object.keys) {
+    if (!ts.isObjectLiteralExpression(given)) return fail(given, 'Expected a fresh object literal');
+    const { made } = objectValues(lowering, given, { sort: [] }, scope);
+    const names = new Set(dataFields(given).map(([name]) => name));
+    const fields = object.keys.map((key): Expr => ({ kind: 'literal', value: names.has(key), loc }));
+    return [...made, { kind: 'return', loc, expr: { kind: 'literal', value: true, loc }, fields }];
+  }
   const arrays: Early[] = [];
   const named = namedArrays(lowering, given, object, scope, type, arrays);
   const { made, values } = objectValues(lowering, given, object, scope);

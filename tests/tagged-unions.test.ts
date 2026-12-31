@@ -972,3 +972,34 @@ export function wrong(s: { z?: bigint }, n: bigint): bigint {
 }`),
   ).toEqual({ verified: [], messages: ['Use a literal or a constant as the default of a scalar field'] });
 });
+
+test.each([
+  `/** @ensures implies(name === '', !('name' in result)) */
+    export function nameField(name:string): {name:string} | {} { return name === '' ? {} : {name}; }`,
+  `type Node = { channel:number } | {splitAbove:number; left:Node; right:Node};
+   /** @ensures 'channel' in result */
+   export function leaf(channel:number):Node {return {channel};}`,
+  `interface Mean {readonly mean:number; readonly dates:readonly string[]}
+   /** @ensures (values.length === 0) === ('error' in result) */
+   export function meanOf(values:readonly number[], dates:readonly string[]):Mean | {error:string} {
+     if(values.length===0) return {error:'no values'};
+     return {mean:0, dates};
+   }`,
+])('membership of a fresh union result: %s', async (source) => {
+  const report = await verify([fixture(source)]);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified.length).toBe(1);
+  const wrong = source.replace('@ensures ', '@ensures !(').replace(' */', ') */');
+  expect((await verify([fixture(wrong)])).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: expect.any(Object),
+  });
+});
+
+test('membership of a fresh union result refuses inherited and computed keys', async () => {
+  const source = `/** @ensures !('name' in result) */
+ export function fields(): {name:string} | {} { return {}; }`;
+  const changed = source + "\nObject.defineProperty(Object.prototype,'name',{value:'inherited'});";
+  expect((await verify([fixture(changed)])).verified).toEqual([]);
+  expect((await verify([fixture(source.replace('return {};', "return {['name']:'given'};"))])).verified).toEqual([]);
+});

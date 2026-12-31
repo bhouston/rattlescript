@@ -4157,6 +4157,17 @@ export function lower(
         fail(declaration, textReplacedHere);
       });
   for (const { fn, declaration, uncallable } of signatures.values()) {
+    if (
+      fn.object?.keys &&
+      !unsupported.has(fn.name) &&
+      (fn.object.keys.some((key) => replaced.has(key)) ||
+        [...written.values()].some((w) => w instanceof Unsupported || w.changesPrototype || w.computed.length))
+    ) {
+      attempt(() => {
+        owner = fn.name;
+        fail(declaration, 'The result can inherit a property through a changed prototype');
+      });
+    }
     if ((!replaced.size && !unknown && !assigned.size) || uncallable || unsupported.has(fn.name)) continue;
     if (externals.has(declaration)) continue;
     attempt(() => {
