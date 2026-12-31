@@ -7,6 +7,7 @@ import {
   countDelimiter,
   coversSet,
   exactMatch,
+  removedUnit,
   parseMatch,
   parseRegex,
   regexTerm,
@@ -101,6 +102,9 @@ export function exactReplacement(method: StringMethod, args: Operand[], regex?: 
   return method === 'replace' ? !regex || !!exactMatch(regex) : !regex && !!pattern;
 }
 
+// A single unit excluded by a global replacement is also absent in every part of its result.
+const excluded = new WeakMap<Seq, Seq>();
+
 /** The result of a replacement whose text is unknown, and what is known of it. */
 function unknownText(
   ctx: Context,
@@ -113,9 +117,15 @@ function unknownText(
   const found = regex ? ctx.InRe(s, regexTerm(ctx, parseRegex(regex))) : s.contains(pattern);
   const result = replaced(ctx, global ? 'replaceAll' : 'replaceFirst', args, regex);
   const literal = args.length > 3 ? undefined : constant(value);
-  if (regex && literal !== undefined && !literal.includes('$'))
+  const output = ctx.If(found, result, s);
+  if (regex && literal !== undefined && !literal.includes('$')) {
     for (const fact of replacedMatches(s, result, literal, regex, global)) lemma(found.implies(fact));
-  return ctx.If(found, result, s);
+    if (global) {
+      const absent = removedUnit(regex, literal);
+      if (absent !== undefined) excluded.set(output, stringLiteral(ctx, absent));
+    }
+  }
+  return output;
 }
 
 /** Signed decimal digits. SMT str.from_int returns an empty string for a negative argument. */
@@ -557,6 +567,8 @@ export function splitParts(
   const part = at(k);
   const facts = [s.contains(part), part.length().le(s.length())];
   if (!regex) facts.push(part.contains(text).not());
+  const absent = excluded.get(s);
+  if (absent) facts.push(part.contains(absent).not());
   if (set) facts.push(ctx.InRe(part, regexTerm(ctx, without(set))));
   assume(
     ctx.ForAll(
