@@ -696,32 +696,66 @@ export function copiedValues(
   /** The expressions that give a value, on the way from its origin to a place. */
   const findOrigins = (value: ts.Expression): ts.Expression[] => {
     const found: ts.Expression[] = [];
-    const reads: Read<Keys>[] = [[value, []]];
-    const visited = new Map<ts.Node, Path<Keys>[]>();
-    for (const [given, path] of reads) {
-      const node = ts.isExpression(given) ? unwrap(given) : given;
-      // A whole object follows every source of each member. Only a path that reaches
-      // the empty path contributes an origin. The copy check below observes each step
-      // instead and must still follow every concrete path.
-      const seen = visited.get(node);
-      if (seen?.some((prefix) => prefix.length <= path.length && prefix.every((key, i) => covers(key, path[i]!))))
-        continue;
-      if (seen) seen.push(path);
-      else visited.set(node, [path]);
-      if (!path.length && ts.isExpression(node)) found.push(node);
-      const first = path[0];
-      if (first !== undefined) {
-        const type = typeOf(node);
-        if (typeof first === 'string') {
-          if (path.length > depthOf(type, first)) continue;
-        } else {
-          const keys = first.filter((key) => path.length <= depthOf(type, key));
-          if (!keys.length) continue;
-          reads.push(...sourcesOf<Keys>(node, [keys, ...path.slice(1)], grouped));
+    const whole = new Set<ts.Node>();
+    // Keep paths with different first names apart. A computed first key can cover
+    // several names, so check it too. An empty path covers every member.
+    type Visits = {
+      type: ts.Type;
+      named: Map<string, Path<Keys>[]>;
+      computed: Path<Keys>[];
+      prefixes?: Read<Keys>[];
+    };
+    const visited = new Map<ts.Node, Visits>();
+    let pending: Read<Keys>[] = [[value, []]];
+    while (pending.length) {
+      const reads = pending;
+      pending = [];
+      for (const [given, path] of reads) {
+        if (path.length > maxMemberDepth) continue;
+        const node = ts.isExpression(given) ? unwrap(given) : given;
+        if (whole.has(node)) continue;
+        const first = path[0];
+        if (first === undefined) {
+          whole.add(node);
+          visited.delete(node);
+          if (ts.isExpression(node)) found.push(node);
+          pending.push(...sourcesOf<Keys>(node, path, grouped));
           continue;
         }
+
+        let seen = visited.get(node);
+        if (!seen) {
+          seen = { type: typeOf(node), named: new Map(), computed: [] };
+          visited.set(node, seen);
+        }
+        const coversPath = (prefix: Path<Keys>) =>
+          prefix.length <= path.length && prefix.every((key, i) => covers(key, path[i]!));
+        if (seen.computed.some(coversPath)) continue;
+        let checked = path;
+        if (typeof first === 'string') {
+          if (path.length > depthOf(seen.type, first)) continue;
+          const named = seen.named.get(first);
+          if (named?.some(coversPath)) continue;
+          if (named) named.push(path);
+          else seen.named.set(first, [path]);
+        } else {
+          const keys = first.filter((key) => path.length <= depthOf(seen.type, key));
+          if (!keys.length) continue;
+          seen.computed.push(path);
+          if (keys.length !== first.length) checked = [keys, ...path.slice(1)];
+        }
+
+        // Literals and variable assignments consume path components. Other reads
+        // only prepend names. Resolve those prefixes once per node and search.
+        if (ts.isObjectLiteralExpression(node) || ts.isIdentifier(node)) {
+          pending.push(...sourcesOf<Keys>(node, checked, grouped));
+          continue;
+        }
+        const prefixes = (seen.prefixes ??= sourcesOf<Keys>(node, [], grouped));
+        for (const [next, prefix] of prefixes)
+          if (prefix.length + checked.length <= maxMemberDepth)
+            pending.push([next, prefix.length ? [...prefix, ...checked] : checked]);
       }
-      reads.push(...sourcesOf<Keys>(node, path, grouped));
     }
     return found;
   };
