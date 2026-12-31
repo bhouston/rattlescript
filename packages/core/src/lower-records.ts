@@ -1421,6 +1421,30 @@ export function objectKeys(lowering: Lowering, node: ts.Expression, scope: Scope
       node,
       'Object.keys on an array needs every index to be an enumerable own property and no extra enumerable string keys. The array type alone does not guarantee this. Use length to count elements',
     );
+  if (
+    sort === 'unknown' &&
+    object &&
+    ts.isIdentifier(object) &&
+    !lowering.methods &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === 'keys'
+  ) {
+    const value = lowering.expression(object, scope, mode);
+    if (value.sort === 'unknown') {
+      const name = lowering.freshCallbackBinding();
+      const test = predicate('object', { kind: 'var', name, loc }, 'unknown')!;
+      return keys([
+        {
+          kind: 'binding',
+          name,
+          value: value.expr,
+          check: { expr: test, message: 'The value may not be an object' },
+          body: { kind: 'literal', value: true, loc },
+          loc,
+        },
+      ]);
+    }
+  }
   // Every value but null and undefined has an array of keys.
   if (
     ts.isPropertyAccessExpression(node.expression) &&
