@@ -1790,6 +1790,44 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
         },
       ];
     }
+    if (
+      ts.isPropertyAccessExpression(access) &&
+      ts.isIdentifier(access.expression) &&
+      access.expression.text === 'JSON' &&
+      access.name.text === 'parse' &&
+      platformGlobal(access.expression, checker) &&
+      checker.getSymbolAtLocation(access.name)?.declarations?.every(builtIn) &&
+      !ts.isOptionalChain(call) &&
+      !call.typeArguments &&
+      call.arguments.length === 1 &&
+      !ts.isSpreadElement(call.arguments[0]!)
+    ) {
+      const arg = lowering.expected(call.arguments[0]!, scope, executable, 'string');
+      const name = 'JSON.parse';
+      return [
+        {
+          kind: 'external',
+          receiver: 'JSON',
+          loc,
+          args: [arg],
+          spec: {
+            name,
+            params: [{ name: 'text', sort: 'string' }],
+            fields: new Set(),
+            float64: lowering.float64,
+            sort: 'void',
+            requires: [],
+            ensures: [],
+            throws: true,
+            declaration: {
+              ...loc,
+              name,
+              declaration: 'Parsing text without a reviver can throw and does not change program values.',
+            },
+          },
+        },
+      ];
+    }
     const cancelled = cancelTimer(lowering, call, scope);
     if (cancelled) return cancelled;
     const updated = collectionUpdate(lowering, call, scope);
