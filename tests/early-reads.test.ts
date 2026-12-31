@@ -3074,3 +3074,24 @@ test('a for-in table key can run a getter before its field is set', async () => 
   );
   expect(result.diagnostics.map((d) => d.message).join()).toMatch(early);
 });
+
+test.each<[string, boolean, string?]>([
+  ["pick('x')", true],
+  ["pick('y')", false],
+  ["a ? pick('x') : pick('y')", false],
+  ["a ? pick('x') : pick(...['y'])", false],
+  ["[pick][0]('y')", false],
+  ["pick('x')", false, "key = 'y';"],
+])('computed constructor read via %s, safe %s', async (call, safe, change) => {
+  const result = await check(
+    js(`this.x = a;
+    const pick = (key) => { ${change ?? ''} return this[key]; };
+    this.y = ${call};`),
+    { isolated: true },
+  );
+  if (safe) expect(result.verified, JSON.stringify(result.diagnostics)).toContain('C.read');
+  else {
+    expect(result.verified).not.toContain('C.read');
+    expect(result.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+  }
+});
