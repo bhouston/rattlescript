@@ -1295,6 +1295,29 @@ describe('a field that only a comment names', () => {
   });
 });
 
+test('an erased declaration named Function in a dependency cannot execute text', async () => {
+  const files = {
+    'mark.ts': `import { same } from './types';
+export const unchecked = (text: string) => same(text);
+/** @ensures prefix: result.startsWith(text) */
+export const mark = (text: string) => text.padEnd(text.length + 1, '!');`,
+    'types.ts': `export type Function<Key, Value> = (key: Key) => Value;
+export const same = (text: string) => text;`,
+  };
+  expect((await check(files)).verified).toContain('mark');
+  const failure = await verify(
+    save({ ...files, 'mark.ts': files['mark.ts'].replace('prefix: result', 'prefix: !result') }),
+  );
+  expect(failure.diagnostics).toMatchObject([
+    {
+      line: 3,
+      clause: 'prefix',
+      message: expect.stringMatching(/^Postcondition failed/),
+      counterexample: { text: expect.any(String) },
+    },
+  ]);
+});
+
 test('a subclass of Function runs text', async () => {
   const code =
     "class F extends (Function as any) { constructor() { super('Math.abs = () => -7'); } }\n(new F() as any)();\n";
