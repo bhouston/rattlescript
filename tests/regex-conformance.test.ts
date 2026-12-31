@@ -45,7 +45,7 @@ const rows: [RegExp, string[], Operation[], string?][] = [
   [/,|;/, ['a;b'], ['split[0]'], 'alternatives'],
   [/\ba/, ['a'], membership, 'word boundaries'],
   [/^.$/u, ['😀'], membership, 'the u flag'],
-  [/\r\n?/g, ['\r'], ['normalize'], '#2423'],
+  [/\r\n?/g, ['\r'], ['normalize']],
 ];
 
 const cases = rows.flatMap(([pattern, inputs, kinds, limitation]) =>
@@ -88,22 +88,16 @@ test.each(cases.map((item, index) => ({ ...item, index })))(
       const line = 2 + 2 * index + Number(wrong);
       const issues = report.diagnostics.filter((d) => d.line === line);
       const verified = report.verified.includes('check' + (line - 1));
-      if (limitation && limitation !== '#2423') {
+      if (limitation) {
         expect(issues.map((d) => d.message)).toEqual([`Unsupported regular expression ${pattern}: ${limitation}`]);
         expect(verified).toBe(false);
-      } else if (wrong || limitation === '#2423') {
+      } else if (wrong) {
         expect(issues.map((d) => d.message)).toEqual(['Postcondition failed']);
         expect(verified).toBe(false);
-        const { counterexample, abstract } = issues[0]!;
+        const { counterexample } = issues[0]!;
         expect(counterexample).toMatchObject({ input: expect.any(String), $result: expect.any(String) });
         expect(JSON.parse(counterexample!.input!)).toBe(input);
-        const result = JSON.parse(counterexample!.$result!);
-        if (wrong) expect(result).toBe(value);
-        else {
-          // #2423: the abstract result for a single CR fails to replay in Node.
-          expect(abstract).toBe(true);
-          expect(result).not.toBe(value);
-        }
+        expect(JSON.parse(counterexample!.$result!)).toBe(value);
       } else {
         expect(issues).toEqual([]);
         expect(verified).toBe(true);
