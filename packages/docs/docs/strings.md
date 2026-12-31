@@ -166,7 +166,7 @@ export function fileName(path: string): string {
 - After `const p = s.split(',')`, a guard such as `p.length > 3` proves that `p[3]` exists.
 - `const [name, value = ''] = line.split('=')` reads the parts one by one. A name without a default can be `undefined`, except the first one. The pattern takes no `...rest`. Use `slice` for that.
 - An empty separator gives the code units, so `''.split('')` has no parts. A separator that is a parameter can be empty, so `s.split(separator)[0]` can be `undefined` unless the contract says `separator !== ''`.
-- `s.split(',', n)` keeps the first `n` parts. The limit is an integer, and JavaScript takes it modulo 2<sup>32</sup>, so 0 gives no parts and -1 gives all of them.
+- `s.split(',', n)` keeps the first `n` parts. The limit is any number. JavaScript drops its fraction and takes it modulo 2<sup>32</sup>, so 0, 0.5, `NaN` and `Infinity` give no parts and -1 gives all of them. For a limit that is not a safe integer, VerifyScript knows only that there are at most `n` parts if `n` is not negative.
 
 ### Use the whole array
 
@@ -238,7 +238,7 @@ export function dirname(path: string): string {
 Leave out the test for `'/'`, as in `result === path.slice(0, path.lastIndexOf('/'))`, and the checker reports a path without one.
 
 This works without a `slice`, and for `slice(from, to)` with literal positions: `from` is 0 to 8, and `to` is 0 to 8 or -1. With -1, matches of the separator must not be able to overlap.
-`join` with another separator replaces each match, so `s.split('/').join('-')` is the same as `s.replaceAll('/', '-')`. The separator of the split must be a string literal that is not empty, and the array must be the whole split. The other separator can be any string, and a `$` in it has no special meaning. After `slice`, `map` or `filter`, or for a split with a limit or a regular expression, only the facts about [`join` of any array](vts/collections.md#search-copy-and-join-arrays) are known.
+`join` with another separator replaces each match, so `s.split('/').join('-')` is the same as `s.replaceAll('/', '-')`. The separator of the split must be a string literal that is not empty, and the array must be the whole split. The other separator can be any string, and a `$` in it has no special meaning. After `slice`, `map` or `filter`, or for a split with a limit or a regular expression, only the facts about [`join` of any array](vts/collections.md#search-copy-and-join-arrays) are known. After `slice` and `filter`, the text is also known to be no longer than the string if the other separator is not longer than each match of the first one.
 
 ### Limits of a split
 
@@ -728,7 +728,7 @@ export function label(n: int): string {
 
 ## Decode a URI component
 
-`decodeURIComponent(value)` keeps text without a percent sign unchanged. Other inputs may throw a `URIError`. A normal return has at most the input length. The verifier leaves the decoded characters unspecified when an escape occurs. Use the call in executable code outside callbacks.
+`decodeURIComponent(value)` keeps text without a percent sign unchanged. Other inputs may throw a `URIError`. A normal return has at most the input length. The verifier leaves the decoded characters unspecified when an escape occurs. Use the call in executable code. It can be in a callback, as in `parts.map((part) => decodeURIComponent(part))`.
 
 ## Encode a URI component
 
@@ -745,7 +745,7 @@ export function encode(value) {
 }
 ```
 
-For any other input the percent escapes are not computed. An unpaired surrogate can throw a `URIError`, so these guarantees apply on normal return. Calls inside contracts and callbacks are unsupported.
+For any other input the percent escapes are not computed. An unpaired surrogate can throw a `URIError`, so these guarantees apply on normal return. The callback of an array method can call it, as in `path.split('/').map((part) => encodeURIComponent(part)).join('/')`. There the verifier does not know that the result is at least as long as the input, nor the escape of a single character. Calls inside contracts are unsupported.
 
 ## Turn a value into JSON
 

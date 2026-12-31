@@ -542,7 +542,7 @@ class Validator {
       case 'parts':
         this.expect(e.operand, 'string', scope, 'a text');
         this.expect(e.separator, 'string', scope, 'a separator');
-        if (e.limit) this.expect(e.limit, 'number', scope, 'a limit');
+        if (e.limit && this.expr(e.limit, scope) !== 'float64') this.expect(e.limit, 'number', scope, 'a limit');
         return 'string[]';
       case 'keys':
         all(e.checks);

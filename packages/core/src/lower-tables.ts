@@ -27,7 +27,7 @@ import { commentType } from './syntax.js';
 const supported = {
   Set: 'has(value)',
   Map: 'has(key) and get(key)',
-  array: 'includes(value), length and T[index]',
+  array: 'includes(value), join(separator) for strings, length and T[index]',
   object: 'T.name, T[key], key in T and Object.hasOwn(T, key)',
 };
 
@@ -90,6 +90,15 @@ function namedValue({ entries, value, at }: Found, name: string, node: ts.Node):
   if (own) return value(own.value, own.part);
   if (inherited.includes(name)) fail(node, `${at.getText()} has no field ${name}, so this reads Object.prototype`);
   return { sort: 'undefined', expr: { kind: 'literal', loc: location(node), value: undefined } };
+}
+
+/** The strings of a constant array, or undefined for another expression or for elements that are not all strings. */
+export function constantTexts(lowering: Lowering, node: ts.Expression, mode: Mode): Expr | undefined {
+  const table = tableIn(lowering, node, mode);
+  if (table?.kind !== 'array') return;
+  const values = table.entries.map((entry) => table.value(entry.value, entry.part));
+  if (values.some(({ sort }) => sort !== 'string')) return;
+  return { kind: 'elements', values: values.map(({ expr }) => expr), sort: 'string[]', loc: location(node) };
 }
 
 /** The value of a read of a constant table. It can be undefined if the key may be missing. */

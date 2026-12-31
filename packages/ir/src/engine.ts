@@ -157,7 +157,14 @@ import {
   type Z3_ast_vector,
 } from 'z3-solver';
 import { exactMatch, matchBounds, parseRegex, regexTerm } from './regex.js';
-import { casedTest, literalPattern, matchTest, replacedLengths, type Cased } from './string-functions.js';
+import {
+  casedTest,
+  componentTerm,
+  literalPattern,
+  matchTest,
+  replacedLengths,
+  type Cased,
+} from './string-functions.js';
 import {
   comparedUnit,
   constant as constantText,
@@ -932,6 +939,8 @@ class Execution {
   // Use executable isInteger guards for later comparisons. Preconditions on loop limits use the loop encoding.
   private readonly integerTests = new Set<number>();
   private readonly checkedIntegers = new Set<number>();
+  /** The lengths of splits with a float64 limit. */
+  private readonly splitLimits: { limit: FP; kept: Arith }[] = [];
   private hasExpensiveMath = false;
   private usesExp = false;
   /** The array parameters that something reads. */
@@ -1660,6 +1669,30 @@ class Execution {
       return [n, valid.implies(exact.and(inRange(n)))];
     });
     return { valid, z, limit: maxTime };
+  }
+
+  /** §7.1.7 ToUint32. For a float64 that is not a safe integer, mainly the range is known. */
+  private uint32(x: IntegerTerm | fp.FloatTerm): Arith {
+    const { ctx } = this;
+    const literal = x.sort === 'float64' ? fp.constant(x.z) : undefined;
+    if (literal !== undefined) return ctx.Int.val(literal >>> 0);
+    const known = x.sort === 'float64' ? x.integer : x;
+    if (known)
+      return ctx.isIntVal(known.z) ? ctx.Int.val(BigInt.asUintN(32, known.z.value())) : (known.z.mod(2 ** 32) as Arith);
+    const given = x as fp.FloatTerm;
+    const whole = this.whole(given);
+    const integral = whole ? whole.valid.and(safe(whole.z)) : this.isSafe(given);
+    const integer = whole ? whole.z : this.projected(given);
+    // oxlint-disable-next-line unicorn/no-array-sort
+    const result = ctx.Function.declare('#ToUint32', given.z.sort, ctx.Int.sort()).call(given.z) as Arith;
+    const none = given.z
+      .isNaN()
+      .or(given.z.isInf())
+      .or(given.z.gt(-1).and(given.z.lt(1)));
+    this.queries.push({ assume: result.ge(0).and(result.lt(2 ** 32)) });
+    this.queries.push({ assume: integral.implies(result.eq(integer.mod(2 ** 32))) });
+    this.queries.push({ assume: none.implies(result.eq(0)) });
+    return result;
   }
 
   /** The date of a time in UTC. */
@@ -2904,7 +2937,8 @@ class Execution {
     const { array, length, at } = this.keptPositions(e, env, path);
     const read = (i: Arith) => array.read(at(i));
     const sort = elementSort(e.sort!);
-    if (!isNullable(array.sort) || array.sort === sort) return { length, sort: array.sort, read };
+    if (!isNullable(array.sort) || array.sort === sort)
+      return { length, sort: array.sort, read, ...(array.within && { within: array.within }) };
     // The callback proves the excluded cases cannot occur at any retained index.
     return {
       length,
@@ -3210,14 +3244,14 @@ class Execution {
         this.queries.push({ assume: array.length.le(z.length().add(1)) });
         if (e.kind !== 'parts' || !e.limit) return this.locally(array, path, e.loc);
         // §22.1.3.23: ToUint32 of the limit, which JavaScript converts after the separator.
-        const most = (this.expr(e.limit, env, path) as IntegerTerm).z;
-        const limit = this.ctx.isIntVal(most)
-          ? this.ctx.Int.val(BigInt.asUintN(32, most.value()))
-          : (most.mod(2 ** 32) as Arith);
+        const most = this.expr(e.limit, env, path) as IntegerTerm | fp.FloatTerm;
+        const limit = this.uint32(most);
         // No array has more parts than this.
         if (this.ctx.isIntVal(limit) && limit.value() >= maxLength) return this.locally(array, path, e.loc);
         const { parts: _, length, ...first } = array;
-        return this.locally({ ...first, length: this.ctx.If(length.le(limit), length, limit) }, path, e.loc);
+        const kept = this.ctx.If(length.le(limit), length, limit);
+        if (most.sort === 'float64') this.splitLimits.push({ limit: most.z, kept });
+        return this.locally({ ...first, length: kept }, path, e.loc);
       }
       case 'record': {
         const ids = this.array(e.elements!, env);
@@ -3290,6 +3324,7 @@ class Execution {
           parts && !parts.from && parts.to === undefined && first !== undefined && !e.to === (last === undefined);
         return {
           ...(known && { parts: { ...parts, from: first, to: last } }),
+          ...(array.within && { within: array.within }),
           length: this.ctx.If(to.gt(from), to.sub(from), this.ctx.Int.val(0)),
           sort: array.sort,
           read: (index) => array.read(from.add(index)),
@@ -4421,6 +4456,10 @@ class Execution {
           const rounded =
             fp.roundedComparison(e.op, a, b) ?? fp.sharedEquality(e.op, a, b) ?? fp.compare(e.op, a.z, b.z);
           if (rounded) {
+            // The solver seldom finds that ToUint32 makes no number larger that is not negative.
+            for (const { limit, kept } of this.quantifierDepth ? [] : this.splitLimits)
+              if (limit.eqIdentity(a.z) || limit.eqIdentity(b.z))
+                this.queries.push({ assume: limit.ge(0).implies(fp.promote(kept).le(limit)) });
             const [counter, limit] = leftPart ? [a, b] : [b, a];
             const loop =
               (this.testing || (this.loops > 0 && !this.inClause && !this.quantifierDepth)) &&
@@ -5122,6 +5161,10 @@ class Execution {
             throw new Unsupported(loc, `String method ${e.method} is unsupported in a quantifier or an array callback`);
           lemma(fact);
         };
+        if (this.quantifierDepth && (e.method === 'encodeURIComponent' || e.method === 'decodeURIComponent')) {
+          this.fresh++;
+          return { sort: 'string', z: componentTerm(this.ctx, args[0]!.z as Seq, e.method) };
+        }
         // The part of a split or the code unit is undefined in these cases. The frontend obliges it to be there where
         // that matters.
         const missing: Bool[] = [];
