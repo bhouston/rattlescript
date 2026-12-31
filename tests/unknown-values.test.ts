@@ -1412,3 +1412,19 @@ export function flag(value: unknown): boolean {
   expect(report.verified).toEqual([]);
   expect(report.messages).toEqual([expect.stringMatching(/unknown object cast to a dictionary/)]);
 });
+
+test('a parameter reset to undefined after shifting arguments has no later reader', async () => {
+  const code = `/** @ensures Object.is(result, other === undefined ? value : other) */
+export function pick(value: number, other?: number): number {
+  if (other === undefined) {
+    other = value;
+    value = undefined as any;
+  }
+  return other;
+}`;
+  await verifies(code);
+  expect((await check(code.replace('Object.is', '!Object.is'))).messages).toEqual(['Postcondition failed']);
+  expect((await check(code.replace('return other;', 'return value;'))).messages.join()).toContain(
+    'as is supported only',
+  );
+});

@@ -260,6 +260,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **Type names in templates.** `typeTest` in `lower-unknown.ts` binds the operand of `typeof` once and selects the text with the same tag tests as a comparison. Objects and `null` both give `'object'`.
 
+**Unused parameter assignments.** In `lower-locals.ts`, `unusedReset` skips a final assignment of `undefined as any` to a parameter only in a sequence of blocks and branches without later uses or a closure that could read the value. Postconditions refer to the parameter at entry.
+
 **Type assertions.** `lower-unknown.ts` checks the value behind both `x as T` and `<T>x`. A literal union needs proof that the value belongs to it. For a return cast to a string type parameter, `refuseCastResult` in `declared-sorts.ts` stops callers from assuming a narrower result.
 
 **Boolean conversion to a number.** `conversion` in `lower-math.ts` lowers a call to the global `Number(b)` on a boolean to `b ? 1 : 0`. The test evaluates the argument once and `integer` gives the result the numeric sort of the current mode.
