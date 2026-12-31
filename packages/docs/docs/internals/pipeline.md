@@ -254,6 +254,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **32-bit results as integers.** `joined` in `engine.ts` gives the result of `x << k`, of an `|` or `^` whose operands have no bit in common and of `>>> 0` as integer arithmetic. `Word.zeros` counts the lowest bits that a shift has cleared. These equations are only in the attempt that can prove but not refute, where a free integer stands for the bits. `x & -(2 ** k)` of an integer is a remainder in every attempt. `alsoWords` goes the other way: for sums of masked numbers, that attempt compares the bits in place of the integers. A comparison of a 32-bit result with a literal uses the bits, also after a division by a power of two. The bits of `(x >>> 0) / 2 ** 32` alone show that it is below 1, so the solver need not follow how `x` is made.
 
+**Type tests in preconditions.** For an unknown value, `requiredSort` in `lower-unknown.ts` uses a direct `typeof` equality or a conjunction of such tests to choose a scalar conversion. The engine checks the runtime tag at each use. A reassignment can invalidate the test. A call to `toString()` on a value of type `any` can use the checked string conversion.
+
 **Type names in templates.** `typeTest` in `lower-unknown.ts` binds the operand of `typeof` once and selects the text with the same tag tests as a comparison. Objects and `null` both give `'object'`.
 
 **Type assertions.** `lower-unknown.ts` checks the value behind both `x as T` and `<T>x`. A literal union needs proof that the value belongs to it. For a return cast to a string type parameter, `refuseCastResult` in `declared-sorts.ts` stops callers from assuming a narrower result.
