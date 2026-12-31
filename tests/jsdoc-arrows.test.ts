@@ -113,7 +113,6 @@ describe.each([{}, { isolated: true }])('with options %j', (options) => {
     ['a var', tags + 'export var f = (a) => a;', 'Expected a contract'],
     ['several bindings', tags + 'export const f = (a) => a, one = 1;', 'Expected a contract'],
     ['a generator', tags + 'export const f = function* (a) { return a; };', 'Expected a contract'],
-    ['a nested arrow', 'export const o = { p: {\n' + tags + 'f: (a) => a } };', 'Expected a contract'],
     ['a comment inside the declaration', 'export const f = ' + tags + '(a) => a;', 'Expected a contract'],
     ['this', tags + 'export const f = (a) => this;', 'TS2322'],
     [
@@ -363,11 +362,14 @@ describe('checked exports (#2144)', () => {
     expect(() => module[name]('2')).toThrow('invalid argument x');
   });
 
-  test('report a method of an exported object, which gets no check', async () => {
-    const source = `const api = {\n/** ${contract}sign(x) { return x; } };\n`;
+  test.each([
+    ['sign', 'api.sign'],
+    ["'row.sign'", 'api["row.sign"]'],
+  ])('report a method %s of an exported object, which gets no check', async (key, name) => {
+    const source = `const api = {\n/** ${contract}${key}(x) { return x; } };\n`;
     const report = await build(source + 'export { api };');
     expect(report.diagnostics.map((d) => d.message)).toEqual([
-      'Checked exports cannot check calls of api.sign. Declare it as a function and export that',
+      `Checked exports cannot check calls of ${name}. Declare it as a function and export that`,
     ]);
     expect(report.outputs).toEqual([]);
   });

@@ -492,7 +492,7 @@ export function guardExports(
       for (const f of functions) {
         const unguarded = declaredName(f.name);
         // The methods of a constant object have names such as api.f.
-        if (unguarded === name || unguarded.startsWith(name + '.'))
+        if (unguarded === name || unguarded.startsWith(name + '.') || unguarded.startsWith(name + '['))
           diagnostics.push(
             error(
               f.loc,
