@@ -1,6 +1,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import ts from 'typescript';
+import { evaluate } from './adversarial-helpers.js';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
@@ -251,4 +253,40 @@ test('a declaration without an implementation and an overload in a .vts file are
       'Unsupported top-level statement: a function without a body. Overloads are unsupported in a .vts file, so write one signature',
     ]),
   );
+});
+
+test('a never overload still needs to prove the length on non-null values', async () => {
+  const source = `export function isList(value: null | undefined): value is never;
+export function isList(value: any): value is { length: number };
+/** @ensures true */
+export function isList(value?: any): boolean {
+  return value !== null && value !== undefined;
+}`;
+  const { isList } = evaluate(
+    ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText,
+    'isList',
+  );
+  expect(isList(0)).toBe(true);
+  expect(Reflect.get(Object(0), 'length')).toBeUndefined();
+  expect(await check(source.replace('!== undefined;', "!== undefined && typeof value.length === 'number';"))).toEqual({
+    verified: ['isList'],
+    messages: [],
+  });
+  expect(await check(source)).toEqual({
+    verified: [],
+    messages: ['Return type invariant failed: value is { length: number; }'],
+  });
+
+  const callers = `
+/** @ensures true */
+export function toList<T>(value: ArrayLike<T>): number {
+  return value.length;
+}
+/** @ensures true */
+export function size<T>(values: ArrayLike<T> | null): number {
+  if (!isList(values)) return 0;
+  return toList(values);
+}`;
+  expect((await check(source + callers)).verified).toEqual(['toList']);
+  expect((await check(callers.replace('!isList(values)', 'values === null'))).verified).toEqual(['toList', 'size']);
 });

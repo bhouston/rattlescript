@@ -69,6 +69,29 @@ function isOne(type: ts.Type, value: Expr, checker: ts.TypeChecker): { yes: Expr
     const symbol = t.getSymbol();
     const of = symbol?.name;
     const instance = (name: string): Expr => ({ kind: 'test', test: 'instanceof', of: name, operand: value, loc });
+    // The structural type says nothing about the sign or integrality of length.
+    // Include strings and functions, and guard the read for both nullish values.
+    const shape = symbol?.declarations?.[0];
+    if (shape && ts.isTypeLiteralNode(shape) && shape.members.length === 1) {
+      const field = shape.members[0]!;
+      if (
+        ts.isPropertySignature(field) &&
+        !field.questionToken &&
+        ts.isIdentifier(field.name) &&
+        field.name.text === 'length' &&
+        field.type?.kind === ts.SyntaxKind.NumberKeyword
+      ) {
+        const present: Expr = {
+          kind: 'binary',
+          op: '!=',
+          left: value,
+          right: { kind: 'literal', value: null, loc },
+          loc,
+        };
+        const length: Expr = { kind: 'lengthOf', operand: value, loc };
+        return both({ kind: 'binary', op: '&&', left: present, right: predicate('number', length, 'unknown')!, loc });
+      }
+    }
     // `{}` is each value but null and undefined. TypeScript takes only objects for a Record<string, unknown>.
     if (of === '__type' && !t.getProperties().length && !t.getCallSignatures().length) {
       if (t.getConstructSignatures().length) return;
