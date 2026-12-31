@@ -4,7 +4,7 @@ title: Case studies
 
 # Case studies
 
-We used VerifyScript to find **595 bugs in 71 of 80 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
+We used VerifyScript to find **601 bugs in 73 of 82 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
 
 We count a mistake once, even if it affects several functions. We reproduce each bug through the original project’s public API. We list suspected bugs separately and exclude them from the totals.
 
@@ -84,11 +84,12 @@ We checked forks of 67 open-source projects. We found **561 bugs affecting 847 f
 
 ## Projects that use VerifyScript
 
-These 13 projects check their contracts in CI. We found **34 bugs in 11 of them** while adding the contracts.
+These 15 projects check their contracts in CI. We found **40 bugs in 13 of them** while adding the contracts.
 
 | Project                                       | Bugs | What we found                                                                            |
 | --------------------------------------------- | ---: | ---------------------------------------------------------------------------------------- |
 | [axios-eventsource](axios-eventsource.md)     |    8 | Event IDs were lost, reconnect delays were wrong and some credentials failed.            |
+| [Behave-Graph](behave-graph.md)               |    2 | Invalid numbers bypassed the fallback and one graph value could become two.              |
 | [clidoc](clidoc.md)                           |    0 | No bugs found.                                                                           |
 | [fastify-file-router](fastify-file-router.md) |    2 | Excluded files could be served and a file name could change.                             |
 | [HDRify](hdrify.md)                           |    2 | PIZ lost half the bytes in a UINT channel and files with mixed channels failed to load.  |
@@ -97,6 +98,7 @@ These 13 projects check their contracts in CI. We found **34 bugs in 11 of them*
 | [jest-gpu](jest-gpu.md)                       |    1 | Failed unmapping leaked a staging buffer.                                                |
 | [node-prewarm](node-prewarm.md)               |    5 | The probe could use the wrong port, hang past its timeout or kill the application early. |
 | [tanstack-router-ga4](tanstack-router-ga4.md) |    3 | Page views could reach a previous analytics stream.                                      |
+| [Threeify](threeify.md)                       |    4 | Parsing lost exponents and ignored fallbacks. Large integers broke two math helpers.     |
 | [VerifyScript](verifyscript.md)               |    1 | Moving one function raised coverage from 50% to 100%.                                    |
 | [vitest-gpu](vitest-gpu.md)                   |    0 | No bugs found.                                                                           |
 | [yargs-file-commands](yargs-file-commands.md) |    6 | Hidden files and test fixtures became commands, and array exports lost handlers.         |

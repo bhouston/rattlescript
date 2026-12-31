@@ -97,6 +97,27 @@
     "args": ["--safe-integer", "--project", "packages/jest-environment-webgpu-node"],
     "added": []
   },
+  "behave-graph": {
+    "ref": "af5ded23d0a2404cf38cd694db452e1a5cc30285",
+    "manager": "pnpm@12.31.0",
+    "args": [],
+    "upstreamProofs": ["clamp", "degreesToRadians", "equalsAutoTolerance", "equalsTolerance", "radiansToDegrees"]
+  },
+  "threeify": {
+    "ref": "f0c84f374da656df8c3529ec8b0130068a38d883",
+    "manager": "pnpm@12.31.0",
+    "args": [],
+    "upstreamProofs": [
+      "clamp",
+      "degToRad",
+      "delta",
+      "equalsAutoTolerance",
+      "equalsTolerance",
+      "lerp",
+      "radToDeg",
+      "saturate"
+    ]
+  },
   "node-prewarm": {
     "ref": "ae440d2a89060cc000785300482604c041f19426",
     "manager": "pnpm@12.16.1",
