@@ -458,6 +458,15 @@ export function copiedValues(
     if (name === undefined || rest.length) return;
     const found = lostMembers(node, checker).get(name);
     if (found && !(isDefined && found.unset)) return `${found.message}, ${placeOf(node)}`;
+    if (ts.isCallExpression(node)) {
+      for (const fn of calledBy(node).code) {
+        if (!fn.typeParameters?.length) continue;
+        for (const result of returned(fn)) {
+          const loss = lostMembers(unwrap(result), checker, [], { call: node, parameters: fn.parameters }).get(name);
+          if (loss && !(isDefined && loss.unset)) return `${loss.message}, ${placeOf(node)}`;
+        }
+      }
+    }
     const d = ts.isIdentifier(node) ? declarationOf(node, checker) : undefined;
     for (const { value, at, members } of (d && flows.get(d)) ?? []) {
       if (!members || at.length) continue;
@@ -488,6 +497,13 @@ export function copiedValues(
       .filter(({ at }) => at.every((name, i) => i >= path.length || name === path[i]))
       .map(({ at, value, from, why }): Read => [value, [...from, ...path.slice(at.length)], why]);
     if (ts.isVariableDeclaration(d)) {
+      if (ts.isCatchClause(d.parent)) {
+        const visit = (node: ts.Node) => {
+          if (ts.isThrowStatement(node)) own.push([node.expression, path]);
+          else if (!ts.isFunctionLike(node)) ts.forEachChild(node, visit);
+        };
+        visit(d.parent.parent.tryBlock);
+      }
       const loop = d.parent.parent;
       const value = d.initializer ?? (ts.isForOfStatement(loop) ? loop.expression : undefined);
       return value ? [...own, [value, path]] : own;
@@ -582,7 +598,11 @@ export function copiedValues(
   /** Whether any member can be lost. */
   const membersLost = (node: ts.Expression) => {
     const d = ts.isIdentifier(node) ? declarationOf(node, checker) : undefined;
-    return lostMembers(node, checker).size > 0 || !!(d && flows.get(d)?.some(({ members }) => members));
+    return (
+      (ts.isCallExpression(node) && calledBy(node).code.some((fn) => fn.typeParameters?.length)) ||
+      lostMembers(node, checker).size > 0 ||
+      !!(d && flows.get(d)?.some(({ members }) => members))
+    );
   };
   /** The expressions that give a value, on the way from its origin to a place. */
   const findOrigins = (value: ts.Expression): ts.Expression[] => {
@@ -674,6 +694,7 @@ export function copiedValues(
       let allowsMissing = false;
       for (const name of from) {
         if (!destination) break;
+        if (checker.isArrayType(destination)) destination = destination.getNumberIndexType() ?? destination;
         const member = checker.getPropertyOfType(destination, name);
         destination = member ? checker.getTypeOfSymbol(member) : destination.getStringIndexType();
         allowsMissing = !destination || checker.isTypeAssignableTo(checker.getUndefinedType(), destination);
