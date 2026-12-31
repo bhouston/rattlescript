@@ -229,6 +229,11 @@ export function genericField(lowering: Lowering, node: ts.Expression, scope: Sco
   }
   // `x.at.y` reads `x.at` first, which says why it cannot be read.
   if (!(type.flags & ts.TypeFlags.TypeParameter)) return void genericField(lowering, node.expression, scope, mode);
+  if (
+    ts.isIdentifier(node.expression) &&
+    lowering.recordParams.has(lowering.checker.getSymbolAtLocation(node.expression)!)
+  )
+    return;
   const own = receiverSort(lowering, node.expression);
   if (!own) return;
   const sort = readSort(lowering, node, type, node.name.text);

@@ -869,7 +869,8 @@ export interface Fn {
   // if there is an object, and `fields` has the scalars in the object by their paths. The arrays in it are the others,
   // each with a length of its own. `made` has the paths to those that a caller could change, which are always new.
   // With `kinds`, it can be a scalar instead of an object. `sort` is then 'unknown', and `kinds` are all of these.
-  object?: { sort: Shape; nil?: Presence; kinds?: string; made?: string[] };
+  // With keys, the boolean fields record membership of these names in a fresh object literal.
+  object?: { sort: Shape; nil?: Presence; kinds?: string; made?: string[]; keys?: string[] };
   // A concrete callback owes this proof even if it has no declared postcondition.
   growthObligation?: Location;
   spec?: boolean;

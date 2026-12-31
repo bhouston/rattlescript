@@ -716,3 +716,25 @@ ${'// A comment\n'.repeat(60)}export class Layer {
   expect(diagnostics).toEqual(alone.diagnostics);
   expect(diagnostics.filter((d) => d.file.endsWith('layer.js')).map((d) => d.line)).toEqual([70]);
 });
+
+test('an isolated function reads numeric fields of a JSDoc import', async () => {
+  const source = `/** @import { Item } from './types.js' */
+ /** @param {Item} a
+  * @param {Item} b
+  * @return {boolean}
+  * @ensures implies(a.priority === b.priority, !result)
+  */
+ export function isHigher(a,b){return a.priority > b.priority;}`;
+  const run = (code: string, type = 'number') =>
+    check({ 'main.js': code, 'types.js': `/** @typedef {{priority:${type}}} Item */\nexport {};` });
+  expect(await run(source)).toMatchObject({ verified: ['isHigher'], diagnostics: [] });
+  const mixed = 'number, details: {text: string} | null';
+  expect(await run(source, mixed)).toMatchObject({ verified: ['isHigher'], diagnostics: [] });
+  const omitted = source.replace('return a.priority > b.priority;', 'return a.details === null;');
+  expect((await run(omitted, mixed)).diagnostics[0]?.message).toContain('Undeclared numeric record field details');
+  expect((await run(source.replace('!result', 'result'))).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: expect.any(Object),
+  });
+  expect((await run(source, 'string')).diagnostics.length).toBeGreaterThan(0);
+});

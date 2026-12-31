@@ -1663,6 +1663,11 @@ export function memberTest(lowering: Lowering, node: ts.Expression, scope: Scope
     [object, key] = [strip(node.expression.expression), strip(node.arguments[0]!)];
   const path = object && recordPath(lowering, object, scope, mode);
   if (!path || path.array || path.map || typeof path.sort === 'string') return;
+  if (path.literalKeys && ts.isBinaryExpression(node) && key && ts.isStringLiteral(key) && mode.inContract) {
+    const index = path.literalKeys.indexOf(key.text);
+    if (index >= 0)
+      return { sort: 'boolean', expr: { kind: 'var', name: path.name + '.@has' + index, loc: location(node) } };
+  }
   if (lowering.proofContext(mode) || mode.loopTest || mode.inCallback)
     fail(
       node,
