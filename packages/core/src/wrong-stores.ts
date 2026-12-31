@@ -890,6 +890,21 @@ export function wrongStores(
     if (seen.has(node)) return [];
     seen.add(node);
     if (ts.isObjectLiteralExpression(node)) return [node];
+    if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap((element) => literalsOf(element, seen));
+    if (ts.isCallExpression(node) && !reflected(node)) {
+      // A written return type can hide the target of Object.assign, even when its caller casts the result.
+      const fn = checker.getResolvedSignature(node)?.declaration;
+      if (fn && 'body' in fn && fn.body && !fn.getSourceFile().isDeclarationFile) {
+        const values: ts.Expression[] = [];
+        const collect = (part: ts.Node) => {
+          if (ts.isReturnStatement(part) && part.expression) values.push(part.expression);
+          else if (!ts.isFunctionLike(part)) ts.forEachChild(part, collect);
+        };
+        if (ts.isBlock(fn.body)) collect(fn.body);
+        else values.push(fn.body);
+        return values.flatMap((value) => literalsOf(value, seen));
+      }
+    }
     if (ts.isConditionalExpression(node))
       return [...literalsOf(node.whenTrue, seen), ...literalsOf(node.whenFalse, seen)];
     if (ts.isBinaryExpression(node))
@@ -935,12 +950,28 @@ export function wrongStores(
         keyOf(node.left) === '__proto__'
       )
         add(checker.getTypeAtLocation(node.right));
-      if (wrapper(node)) add(checker.getTypeAtLocation(node.expression), outermost(node));
-      else if (ts.isPropertyAssignment(node) && memberKey(node.name) === '__proto__')
+      if (wrapper(node)) {
+        add(checker.getTypeAtLocation(node.expression), outermost(node));
+        if (ts.isAssertionExpression(node) && !ts.isConstTypeReference(node.type)) {
+          for (const literal of literalsOf(node.expression)) {
+            const cast = outermost(node);
+            const target = checker.getTypeAtLocation(cast);
+            const array = checker.isArrayType(target) || checker.isTupleType(target);
+            found.set(literal, [...(found.get(literal) ?? []), array ? undefined : cast]);
+          }
+        }
+      } else if (ts.isPropertyAssignment(node) && memberKey(node.name) === '__proto__')
         add(checker.getTypeAtLocation(node.initializer));
       else if (ts.isCallExpression(node)) {
         const type = checker.getTypeAtLocation(node);
         add(type, node);
+        // A predicate can make the argument appear to have additional members at the next read.
+        const signature = checker.getResolvedSignature(node);
+        const guard = signature && checker.getTypePredicateOfSignature(signature);
+        if (guard?.parameterIndex !== undefined && guard.type) {
+          const argument = node.arguments[guard.parameterIndex];
+          if (argument) add(checker.getTypeAtLocation(argument));
+        }
         // A mapped result can still name the getter in the original literal through its property declaration.
         if (type.flags & ts.TypeFlags.Object && (type as ts.ObjectType).objectFlags & ts.ObjectFlags.Mapped)
           for (const member of checker.getPropertiesOfType(type))
@@ -959,6 +990,30 @@ export function wrongStores(
     };
     for (const source of [...files, ...apart]) visitAll(source, visit);
     return found.get(literal) ?? [];
+  };
+  /** Assignments to a descriptor map after its declaration do not change the type of the map. */
+  const addedAccessor = (map: ts.Expression, key: string) => {
+    if (!ts.isIdentifier(map)) return false;
+    const binding = bindingOf(map);
+    if (!binding) return false;
+    return namesOf(map.getSourceFile())
+      .get(map.text)
+      ?.some((use) => {
+        const access = use.parent;
+        if (!isAccess(access) || access.expression !== use || bindingOf(use) !== binding) return false;
+        const write = access.parent;
+        if (
+          !ts.isBinaryExpression(write) ||
+          write.left !== access ||
+          write.operatorToken.kind !== ts.SyntaxKind.EqualsToken
+        )
+          return false;
+        return (
+          (keyOf(access) === key ||
+            (ts.isElementAccessExpression(access) && canName(access.argumentExpression, key, checker))) &&
+          !dataDescriptor(unwrap(write.right))
+        );
+      });
   };
   /** An accessor of an object that can have a type which declares the member as data, from a literal or a definition. */
   const accessorIn = (key: string, fits: (object: FieldChange['object']) => boolean) => {
@@ -1002,6 +1057,7 @@ export function wrongStores(
         if (name === 'defineProperty') {
           if (canName(at, key, checker) && !dataDescriptor(descriptor) && mayStand(object)) return at;
         } else if (name === 'defineProperties' || name === 'create') {
+          if (addedAccessor(at, key) && mayStand(name === 'create' ? call : object)) return at;
           const member = checker.getPropertyOfType(checker.getTypeAtLocation(at), key);
           if (!member) continue;
           const type = checker.getNonNullableType(checker.getTypeOfSymbol(member));
