@@ -214,6 +214,8 @@ For a local initialized by an array-returning call, `mutableLocal` in `lower-arr
 
 For destructuring assignment into scalar locals declared without an initializer or into initialized `let` locals in an array pattern, `literalStores` matches the pattern against a literal for both type inference and lowering. `assign` saves every value in an IR constant before checking each target and preserves possible interruptions at array iterator steps. For a `const` pattern on an array result, `variables` evaluates the call once, then checks an indexed read for each binding. The contract must establish that these positions exist.
 
+For a swap such as `[out[0], out[1]] = [out[1], out[0]]`, `Lowering.scan` marks the array as mutated. `literalStores` accepts numeric literal indices on named local arrays. The right side is saved before either store, and each store uses the usual checks for bounds and the element sort. A copy of an array of a type parameter keeps that parameter as its element sort.
+
 For a local array copy, `checkArrayBinding` checks assignments to the binding before lowering a `let` or `var` to an IR constant. A separate check handles element writes. `objectKeys` diagnoses the additional enumerability and key restrictions needed to count array indexes.
 
 For dense arrays with the standard iterator, `arrayValue` in [lower-arrays.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-arrays.ts) translates `Array.from(xs)` to a full slice. With a mapper, it uses the same iteration as `xs.map`. Each index yields one element, and both operations allocate a fresh result.
