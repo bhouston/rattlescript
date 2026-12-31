@@ -166,6 +166,8 @@ For dense arrays with the standard iterator, `arrayValue` in [lower-arrays.ts](h
 
 The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, which reports the function as unsupported. **No construct inside a function may be skipped and the function then reported as verified.** If that happens, it is a soundness bug.
 
+**Array aliases.** `arrayType` in `declared-sorts.ts` substitutes a scalar or unknown type argument or its default for the whole element parameter of a generic array alias. It keeps the written type node so numeric ranges survive.
+
 **Arrays of arrays.** `rowShape` in [records.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/records.ts) represents a parameter such as `ring: number[][]` as an array of objects with one field, the length of the row, and the identity of each row. An element `ring[i][j]` is an uninterpreted function of the identity of the row and of `j`, with a proof that both indices are in bounds. See `readCell` in `lower-records.ts`. This is sound because no checked function changes a row. A call passes the lengths and the identities, so the called function reads the same elements.
 
 **Numeric reductions of rows.** `checkRows` in `lower-arrays.ts` finds a function that returns a map of pure numeric reductions of a readonly matrix, with an explicit seed, and otherwise reads only the outer length. Only the length of the input reaches the proof. An external array expression gives the same length and arbitrary binary64 values. The assumption report records the nested type and standard map and reduce behavior. Calls and generated guards reject this representation because they cannot validate individual rows.

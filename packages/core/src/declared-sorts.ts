@@ -1022,6 +1022,20 @@ export function aliased(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode
   return alias.typeExpression && ts.isJSDocTypeExpression(alias.typeExpression) ? alias.typeExpression.type : undefined;
 }
 
+// Substitute only the whole element parameter. Data<uint8> must keep the written
+// range, and Data<T> = (T | null)[] must not lose null.
+function directArray(body: ts.TypeNode, checker: ts.TypeChecker) {
+  const inner = ts.isTypeOperatorNode(body) && body.operator === ts.SyntaxKind.ReadonlyKeyword ? body.type : body;
+  if (ts.isArrayTypeNode(inner) && ts.isTypeReferenceNode(inner.elementType))
+    return { element: inner.elementType, readonly: inner !== body };
+  if (!ts.isTypeReferenceNode(inner) || !builtIn(checker.getSymbolAtLocation(inner.typeName)?.declarations?.[0]))
+    return;
+  const name = inner.typeName.getText();
+  const element = inner.typeArguments?.[0];
+  if ((name === 'ReadonlyArray' || name === 'Array') && element && ts.isTypeReferenceNode(element))
+    return { element, readonly: name === 'ReadonlyArray' };
+}
+
 /**
  * The type of the elements that an array type names, and whether the array is readonly. The TypeScript type does not say
  * that an element is a `uint8`, so this follows parentheses, `Readonly` and aliases to the place that names it. `type`
@@ -1082,6 +1096,21 @@ export function arrayType(
         readonly: arraysIn(type, checker).every((array) => array?.readonly),
       }
     );
+  if (ts.isTypeReferenceNode(type) && checker.isArrayType(checker.getTypeFromTypeNode(type))) {
+    const alias = resolveSymbol(type.typeName, checker)?.declarations?.find(ts.isTypeAliasDeclaration);
+    const parameter = alias?.typeParameters?.[0];
+    const value = type.typeArguments?.[0] ?? parameter?.default;
+    if (alias && parameter && alias.typeParameters?.length === 1 && value) {
+      const direct = directArray(alias.type, checker);
+      const given = checker.getTypeFromTypeNode(value);
+      if (
+        direct &&
+        checker.getSymbolAtLocation(direct.element.typeName) === checker.getSymbolAtLocation(parameter.name) &&
+        (anything(given) || knownSort(given))
+      )
+        return { type, element: elementNode(value), readonly: direct.readonly };
+    }
+  }
   return arrayType(aliased(type, checker), checker);
 }
 
