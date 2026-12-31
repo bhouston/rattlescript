@@ -1672,6 +1672,7 @@ test('a router with a declared this cannot replace the match method of strings',
 
 test.each([
   routerMatch + '\nconst p = String.prototype; match.call(p as any, "");',
+  routerMatch + '\nmatch.call((String as any)["proto" + "type"], "");',
   routerMatch + '\nmatch.call(Object.getPrototypeOf(""), "");',
   'export function patch(this: any) { this.match = () => []; }',
   'export function patch(this: String) { this.match = () => null; }',

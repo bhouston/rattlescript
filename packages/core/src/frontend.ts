@@ -3953,7 +3953,26 @@ export function lower(
           !checker.isTypeAssignableTo(boxedString, receiver)
         ) {
           exposedString ??= [...all].some(mentionsPrototype);
-          if (!exposedString) return false;
+          // A call can supply the prototype under a computed name or via an alias.
+          // Only exclude an unreferenced declaration, even if the receiver is typed.
+          const name = fn.name;
+          if (
+            !exposedString &&
+            name &&
+            !(ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Default) &&
+            ![...all].some((file) =>
+              namesOf(file)
+                .get(name.text)
+                ?.some(
+                  (id) =>
+                    id !== name &&
+                    (!ts.isPropertyAccessExpression(id.parent) || id.parent.name !== id
+                      ? !ts.isMethodSignature(id.parent)
+                      : resolveSymbol(id, checker)?.valueDeclaration === fn),
+                ),
+            )
+          )
+            return false;
         }
       }
     }
