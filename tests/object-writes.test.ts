@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
+import { expectProofPair } from './proof-pair.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-object-writes-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -21,6 +22,33 @@ type Account = { value: bigint };
 /** @ensures a.value === old(a.value) + 1n */
 export function inc(a: Account): void { a.value = a.value + 1n; }
 `;
+
+test('nullish field assignment fills an absent value', async () => {
+  await expectProofPair({
+    source: `type Counter = { count?: number };
+    /** @ensures target: state.count !== undefined */
+    export function subject(state: Counter): void { state.count ??= 0; }`,
+    property: 'state.count !== undefined',
+    replacement: 'old(state.count) !== undefined || state.count !== 0',
+    witness: { 'state.count': 'undefined' },
+  });
+});
+
+test('nullish field assignment calls the initializer only on the missing path', async () => {
+  const source = `type Box = { value?: bigint | null; calls: bigint };
+  /** @ensures result === 1n */
+  function init(b: Box): bigint { b.calls++; return 1n; }
+  /** @ensures b.value === (old(b.value) ?? 1n)
+   * @ensures b.calls === old(b.calls) + (old(b.value) == null ? 1n : 0n) */
+  export function fill(b: Box): void { b.value ??= init(b); }`;
+  expect(await verify([save(source)])).toEqual({ verified: ['init', 'fill'], diagnostics: [] });
+});
+
+test('nullish field assignment in an expression remains unsupported', async () => {
+  const source = `/** @ensures true */
+  export function unsupported(b: { value?: bigint }): bigint { return b.value ??= 1n; }`;
+  expect(messages(await verify([save(source)]))).toEqual([expect.stringContaining('in a statement of its own')]);
+});
 
 test('a function assigns to a field of an object parameter', async () => {
   const source = `type Account = { value: bigint };
