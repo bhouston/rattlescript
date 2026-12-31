@@ -41,7 +41,7 @@ import { newCollection } from './lower-collections.js';
 import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, measurement, objectPath, presence, setField } from './lower-objects.js';
 import { genericPattern, heldRecord } from './generic-fields.js';
-import { matchLocal } from './lower-matches.js';
+import { lastIndexStore, matchLocal } from './lower-matches.js';
 import { calledParameter, parameterCall } from './function-parameters.js';
 import {
   bindPath,
@@ -442,7 +442,10 @@ export function assign(
     (ts.isPostfixUnaryExpression(update) || ts.isPrefixUnaryExpression(update)) && compoundOperator(update.operator)
       ? update
       : undefined;
-  const ofModule = !target && !ts.isIdentifier(unwrap(update)) && moduleVariable(lowering, update, scope, executable);
+  const ofModule =
+    !target &&
+    !ts.isIdentifier(unwrap(update)) &&
+    (moduleVariable(lowering, update, scope, executable) ?? lastIndexStore(lowering, update, scope));
   // The expression can still have calls and obligations.
   if (ofModule) return [{ kind: 'const', name: lowering.freshCallbackBinding(), expr: ofModule.expr, loc }];
   if (!assignment && !step) return;
