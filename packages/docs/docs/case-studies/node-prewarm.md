@@ -94,4 +94,4 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 8 functions. The project uses VerifyScript 0.0.21. We last checked it with 0.0.24, with the same result.
+The check verifies 8 functions. Last checked with VerifyScript 0.0.24.

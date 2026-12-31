@@ -5,7 +5,7 @@ sidebar_label: clidoc
 
 # Verifying clidoc with VerifyScript
 
-[clidoc](https://github.com/bhouston/clidoc) generates command-line reference documentation for Docusaurus from the same command definitions that produce `--help`. We verified contracts on **11 of 49 functions** and found no bugs.
+[clidoc](https://github.com/bhouston/clidoc) generates command-line reference documentation for Docusaurus from the same command definitions that produce `--help`. We verified contracts on **15 of 49 functions** and found no bugs.
 
 ## Bugs found
 
@@ -41,18 +41,17 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 11 functions. The project uses VerifyScript 0.0.21. We last checked it with 0.0.24, with the same result.
+The check verifies 15 functions. Last checked with VerifyScript 0.0.24.
 
 ## Why coverage stops here
 
 Almost every function reads the OpenCLI document. The type of each part of it combines named fields with extension fields such as `x-owner`, written as an intersection (`&`), which VerifyScript does not accept in these places. Support for intersections alone would not finish the job: many of these functions also add to a list of errors while they read lists of objects, or read optional fields and unions.
 
-The table lists all 38 functions that are not verified. Some have more than one blocker, and the table counts them once. The total covers `packages/core/src` without the functions inside other functions.
+The table lists all 34 functions that are not verified. Some have more than one blocker, and the table counts them once. The total covers `packages/core/src` without the functions inside other functions.
 
 | Limitation                                                                                                  | Functions | Example                | Issue                                                                                                                                                                                       |
 | ----------------------------------------------------------------------------------------------------------- | --------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A part of the document whose type is an intersection, as a parameter, a list element, a default or a result | 24        | `renderUsage`          | [#2197](https://github.com/bhouston/verifyscript/issues/2197), [#2285](https://github.com/bhouston/verifyscript/issues/2285), [#2978](https://github.com/bhouston/verifyscript/issues/2978) |
-| No limitation: VerifyScript can check these functions, and they have no contract yet                        | 4         | `escapeCell`           | None                                                                                                                                                                                        |
 | Dictionaries and lists of unknown values                                                                    | 3         | `mergeObjects`         | [#2619](https://github.com/bhouston/verifyscript/issues/2619), [#2620](https://github.com/bhouston/verifyscript/issues/2620), [#2756](https://github.com/bhouston/verifyscript/issues/2756) |
 | The validator that the package `ajv` builds, which has no contract                                          | 2         | `validate`             | [By design](../contracts.md#contracts-of-packages)                                                                                                                                          |
 | `createHash` of `node:crypto`, which needs a function with `@trusted`                                       | 1         | `commandRoute`         | [By design](../contracts.md#trust-a-function-of-your-own)                                                                                                                                   |
@@ -65,4 +64,4 @@ The table lists all 38 functions that are not verified. Some have more than one 
 
 The fallback hash of a route and the validation against the schema are outside the contracts.
 
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that all 11 contracts allow more than one result for some input.
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 1 of the 15 contracts allows only one result for each permitted input, and it repeats the body of the function. Another 11 allow more than one result for some input. The review gives no answer for the other 3.
