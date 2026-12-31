@@ -972,3 +972,24 @@ export function wrong(s: { z?: bigint }, n: bigint): bigint {
 }`),
   ).toEqual({ verified: [], messages: ['Use a literal or a constant as the default of a scalar field'] });
 });
+
+test('a generic failure helper can forward a result with an object success payload', async () => {
+  const source = `type Result<T> = { ok: true; value: T } | { ok: false; message: string };
+ function error<T>(message: string): Result<T> { return { ok: false, message }; }
+ /** @ensures implies(result.ok, Object.is(result.value.count,x)) */
+ export function read(x: number): Result<{ count: number }> {
+  if (x < 0) return error('negative');
+  return { ok: true, value: { count: x } };
+ }`;
+  expect(await check(source)).toMatchObject({ messages: [] });
+  expect((await check(source.replace('Object.is', '!Object.is'))).messages).toContain('Postcondition failed');
+  const strict = source.replace('Object.is(result.value.count,x)', 'result.value.count === x');
+  expect((await verify([fixture(strict)])).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: { x: 'NaN' },
+  });
+  expect((await check(strict.replace('@ensures', '@requires Number.isFinite(x)\n * @ensures'))).messages).toEqual([]);
+  expect(
+    (await check(source.replace('implies(result.ok, Object.is(result.value.count,x))', 'result.ok'))).messages,
+  ).toContain('Postcondition failed');
+});
