@@ -7,6 +7,17 @@ sidebar_label: ies-tools
 
 [ies-tools](https://github.com/bhouston/ies-tools) converts and charts IES photometric files, which describe how much light a fixture emits in different directions. We verified contracts on **38 of 102 functions** and found that a logarithmic chart could loop forever.
 
+## Run it yourself
+
+```sh
+git clone https://github.com/bhouston/ies-tools.git
+cd ies-tools
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 38 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                             | Affected                        |
@@ -38,17 +49,6 @@ We wrote the contracts in JSDoc and installed `verifyscript` as a development de
 The contracts ([#204](https://github.com/bhouston/ies-tools/pull/204/files), [#208](https://github.com/bhouston/ies-tools/pull/208)) include checks of radians, linear interpolation, the tolerance for classifying luminous dimensions, ratios and rounded percentages. For example, `ratio` must return `null` when the denominator is zero, and changing `whole > 0` to `whole >= 0` fails that postcondition.
 
 The [study contracts](https://github.com/bhouston/ies-tools/tree/main/packages/core/src) check angle wrapping for integer inputs from −360 to 360 degrees, dimension scaling, spacing, option selection, line flattening and the final source position for nonempty input.
-
-## Run it yourself
-
-```sh
-git clone https://github.com/bhouston/ies-tools.git
-cd ies-tools
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 38 functions. Last checked with VerifyScript 0.0.24.
 
 ## Why coverage stops here
 

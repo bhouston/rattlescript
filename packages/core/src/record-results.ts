@@ -883,7 +883,7 @@ export function missingLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
   return made;
 }
 
-/** The result type that TypeScript infers, where the elements of an array parameter have it. */
+/** The inferred type of a returned element or list, from an array parameter or an object literal. */
 function inferredResult(
   node: ts.SignatureDeclaration,
   result: ts.Type,
@@ -901,6 +901,37 @@ function inferredResult(
     const sort = own && checker.getTypeFromTypeNode(own) === element && elementsShape(type, checker, policy);
     if (sort) return { sort, ...(array ? { array } : optional && { optional }) };
   }
+  // Infer only a fresh object literal with plain scalar data properties. The
+  // usual returned-record lowering checks the expressions of the callback.
+  if (
+    !array ||
+    !element ||
+    element.aliasSymbol ||
+    !element.getSymbol()?.declarations?.some(ts.isObjectLiteralExpression)
+  )
+    return;
+  const sort: Shape = [];
+  for (const field of element.getProperties()) {
+    const prop = field.valueDeclaration;
+    if (
+      !prop ||
+      !(ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) ||
+      !ts.isIdentifier(prop.name) ||
+      prop.name.text === '__proto__' ||
+      field.flags & ts.SymbolFlags.Optional
+    )
+      return;
+    const type = checker.getTypeOfSymbol(field);
+    if (
+      type !== checker.getStringType() &&
+      type !== checker.getNumberType() &&
+      type !== checker.getBooleanType() &&
+      type !== checker.getBigIntType()
+    )
+      return;
+    sort.push({ name: prop.name.text, sort: scalarSort(type, prop, undefined, checker, policy) });
+  }
+  if (sort.length) return { sort, array: true };
 }
 
 /** The way to the fields of a result that has this name. One element is the only one of an array. */

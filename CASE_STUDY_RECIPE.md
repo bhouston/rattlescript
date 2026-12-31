@@ -214,6 +214,17 @@ sidebar_label: <Project>
 
 [<Project>](https://github.com/<owner>/<repo>) <what it does>. We verified contracts on **<N> of <total> functions and methods** and found that <the main bugs, in plain words>.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/<repo>.git
+cd <repo>
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies <N> functions. Last checked with VerifyScript <version>.
+
 ## Bugs found
 
 | Bug                                                   | Affected       |
@@ -245,24 +256,13 @@ sidebar_label: <Project>
 ## Example contract
 
 ## Scope
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/<repo>.git
-cd <repo>
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies <N> functions. Last checked with VerifyScript <version>.
 ````
 
-- The first table lists **every** confirmed bug, one row each, with every affected public function in backticks. Write methods as `Class.method` and leave out aliases. Nothing else in that column goes in backticks. Put bugs with ordinary inputs first.
+- The table under “Bugs found” lists **every** confirmed bug, one row each, with every affected public function in backticks. Write methods as `Class.method` and leave out aliases. Nothing else in that column goes in backticks. Put bugs with ordinary inputs first.
 - Give the most interesting bugs, up to five, a section of their own.
 - Leave out the section on suspected bugs if there are none.
 - Without a confirmed bug, write `We found no bugs.` in place of the table, or `We found no confirmed bugs.` if there are suspected ones.
-- Under “Run it yourself”, give the commands of the template with the project's package manager: `npm ci` and `npm run verify`, or `yarn install --frozen-lockfile` and `yarn verify`. Without a lockfile, use `npm install`. Try them on a fresh clone. Name the release that you used last. Update it when the study is checked again. Do not compare it with other versions.
+- “Run it yourself” is the first section after the introduction, so that new users can try the check at once. Give the commands of the template with the project's package manager: `npm ci` and `npm run verify`, or `yarn install --frozen-lockfile` and `yarn verify`. Without a lockfile, use `npm install`. Try them on a fresh clone. Name the release that you used last. Update it when the study is checked again. Do not compare it with other versions.
 - Under “Scope”, say how many contracts allow only one result for each permitted input, how many of these repeat the body, and how many allow more than one. `vsc check --review` counts them.
 - `<N>` and `<total>` come from the entry. Write them as `54 of 1,606`.
 - Link to files on the study branch, by branch name.

@@ -363,3 +363,31 @@ test('a TypeScript method with the result type this', async () => {
   expect(report.verified).toEqual(['Box.set', 'Box.twice']);
   expect(report.messages).toEqual(['Postcondition failed']);
 });
+
+test('a function passes a literal to a method of a generic class', async () => {
+  const source = `export class Grid<Style extends string> {
+    marks = 0
+    private style: Style | undefined = undefined
+    /** @ensures Object.is(this.marks, 1) */
+    mark(style: Style): void { this.style = style; this.marks = 1; }
+  }
+  /** @ensures result === 1 */
+  export function start(grid: Grid<'line' | 'text'>): number {
+    grid.mark('line');
+    return 1;
+  }`;
+  expect(await check(source)).toMatchObject({ verified: ['Grid.mark', 'start'], messages: [] });
+  const read = source.replace('return 1;', 'return grid.marks;');
+  expect(await check(read)).toMatchObject({ verified: ['Grid.mark', 'start'], messages: [] });
+  expect(await check(read.replace('result === 1', 'result === 2'))).toMatchObject({
+    verified: ['Grid.mark'],
+    messages: ['Postcondition failed'],
+  });
+  const requires = source.replace('/** @ensures Object', "/** @requires style !== 'line'\n     * @ensures Object");
+  expect(await check(requires)).toMatchObject({
+    verified: ['Grid.mark'],
+    messages: [expect.stringMatching(/Precondition/)],
+  });
+  const changed = read + "\nclass Other extends Grid<'line'|'text'> { mark(): void {this.marks = 2;} }";
+  expect((await check(changed)).verified).not.toContain('start');
+});

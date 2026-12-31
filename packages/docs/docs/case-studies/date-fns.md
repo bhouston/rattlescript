@@ -7,6 +7,19 @@ sidebar_label: date-fns
 
 [date-fns](https://github.com/date-fns/date-fns) is a collection of JavaScript functions for working with dates, such as adding a month or finding the end of a quarter. We verified contracts on **147 of 360 functions and methods** and found that a skipped calendar day breaks 23 functions, that `parseISO` accepts invalid times, offsets and weeks, and that `formatISODuration` drops weeks.
 
+## Run it yourself
+
+```sh
+git clone --branch rattlescript-contracts https://github.com/bhouston/date-fns.git
+cd date-fns
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 156 functions. Last checked with VerifyScript 0.0.24.
+
+Some of the contracts are [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/date-fns). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks them together with the branch.
+
 ## Bugs found
 
 | Bug                                                                                                                                                      | Affected                                                                                                                                                                                                                                                                                                                                                  |
@@ -138,19 +151,6 @@ Other contracts cover invalid dates and formatting.
 - The contract of `warnOrThrowProtectedError` names the tokens that prevent it from returning normally.
 
 The count of 147 is out of the [inventory](https://github.com/bhouston/verifyscript/blob/main/studies/projects/date-fns.json) of 360, which leaves out callbacks, helpers that are not exported and the functions in the tables of formatters. A full project run verifies 159 functions with zero diagnostics, including 12 helpers outside the inventory. The verifier trusts `constructFrom` and `toDate`.
-
-## Run it yourself
-
-```sh
-git clone --branch rattlescript-contracts https://github.com/bhouston/date-fns.git
-cd date-fns
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 156 functions. Last checked with VerifyScript 0.0.24.
-
-Some of the contracts are [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/date-fns). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks them together with the branch.
 
 ## Why coverage stops here
 

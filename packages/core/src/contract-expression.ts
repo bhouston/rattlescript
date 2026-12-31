@@ -1,5 +1,5 @@
 import { normalizeClause } from './verified-es.js';
-import { clauseSyntax, type ClauseSyntax } from './clause-syntax.js';
+import { clauseSyntax, implicationEdits, type ClauseSyntax } from './clause-syntax.js';
 import ts from 'typescript';
 import { bindingName } from './jsdoc-numeric.js';
 import { snapshotCall } from './entry-value.js';
@@ -420,44 +420,6 @@ export function strayTag(source: ts.SourceFile, offset: number, message: string)
   return name === 'decreases'
     ? 'Expected @decreases on its own line directly before a loop of a checked function'
     : `@${name} has no meaning inside a function body`;
-}
-
-// Implication is syntax inside a proof clause. Lower it before type checking so
-// a guard narrows the consequent just as it does in an ordinary disjunction.
-// Process call nodes, not text matches, to handle nested calls and commas.
-function implicationEdits({ text, source, diagnostics }: ClauseSyntax, base: number) {
-  const edits: { start: number; end: number; text: string }[] = [];
-  if (!text.includes('implies') || diagnostics.length) return edits;
-  function replace(node: ts.Node, replacement: string) {
-    edits.push({ start: base + node.getStart() - 1, end: base + node.end - 1, text: replacement });
-  }
-  function visit(node: ts.Node) {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === 'implies' &&
-      !node.questionDotToken &&
-      !node.typeArguments &&
-      node.arguments.length === 2 &&
-      !node.arguments.hasTrailingComma &&
-      !node.arguments.some(ts.isSpreadElement)
-    ) {
-      // implies(a,b) becomes (!(a)||(b)). Keep the actual negation for NaN.
-      const comma = node
-        .getChildren()
-        .find((child) => child.kind === ts.SyntaxKind.SyntaxList)!
-        .getChildren()[1]!;
-      replace(node.expression, '(!');
-      visit(node.arguments[0]);
-      replace(comma, ')||(');
-      visit(node.arguments[1]);
-      replace(node.getLastToken()!, '))');
-      return;
-    }
-    ts.forEachChild(node, visit);
-  }
-  visit(source);
-  return edits;
 }
 
 /**

@@ -316,6 +316,13 @@ function visited(
   records?: RecordPath,
   placed = !!records,
 ) {
+  if (!item)
+    return {
+      element: lowering.freshCallbackBinding(),
+      position: undefined,
+      enter: () => new Map(scope),
+      check: (body: Typed) => body,
+    };
   const pattern =
     !!records &&
     (lowering.isMap(records) || isPair(records.sort)
@@ -484,7 +491,7 @@ export function iterate(
     !ts.isArrowFunction(arrow) ||
     arrow.modifiers?.length ||
     arrow.typeParameters ||
-    arrow.parameters.length < 1 ||
+    (arrow.parameters.length < 1 && (method !== 'map' || !!records || !!make)) ||
     arrow.parameters.length > 2
   )
     return fail(
