@@ -74,8 +74,8 @@ pull requests ──► integration/<topic> ──► next ──► main
                   checks, fix             checks, fix   fast-forward only
 ```
 
-1. **Group.** Pull requests that touch the same feature or the same part of the code are combined on an `integration/` branch and checked together. Whatever breaks when they are combined is fixed on that branch. Related changes are the likeliest to conflict, so this is where the conflict is met, by someone who has both changes in front of them.
-2. **Land on `next`.** A green group is merged into `next` with a merge commit. CI runs on the tip of `next`. If it is red, push a fix to `next`.
+1. **Group, where you can.** Pull requests that touch the same feature or the same part of the code are best combined on an `integration/` branch and checked together. Whatever breaks when they are combined is fixed on that branch. Related changes are the likeliest to conflict, so this is where the conflict is met, by someone who has both changes in front of them.
+2. **Land on `next`.** A green group, or a green pull request on its own, is merged into `next` with a merge commit. CI runs on the tip of `next`. If it is red, push a fix to `next`.
 3. **Promote.** The [ci workflow](.github/workflows/ci.yml) pushes each commit of `next` that passes to `main` as a fast-forward.
 
 The rules that keep this working:
@@ -84,11 +84,11 @@ The rules that keep this working:
 - **Checks run on the pull request's own branch**, not on its merge with `next`.
 - **Fix forward.** A red group is fixed on its `integration/` branch, and a red `next` is fixed on `next`. Do not revert a merge to get back to green.
 - **Use merge commits.** They keep each pull request's commits intact, so GitHub marks a pull request as merged when its group lands on `next`.
-- **A pull request with nothing related waiting** can be merged into `next` on its own once its checks pass.
+- **Grouping is recommended, not required.** A pull request can be merged into `next` on its own once its checks pass. Group it when related pull requests are waiting, because that keeps their conflicts off `next`.
 
 ### Build a group
 
-Whoever combines the pull requests owns the group until it lands. Take 5 to 10 related pull requests whose own checks have passed.
+Grouping is a good practice and not a rule. Use it when several related pull requests are ready at once. Whoever combines them owns the group until it lands. Take up to 10 related pull requests whose own checks have passed.
 
 ```sh
 git fetch origin
