@@ -1201,3 +1201,28 @@ export function field(o: { v: O }): number { return typeof o.v === 'number' ? 1 
     'Checked exports cannot check a value that can be a scalar or an object',
   );
 });
+
+test('scalars beside multiple records or a tuple', async () => {
+  const source = `/** @typedef {{space:string,alpha:number}} Plain */
+/** @typedef {{spaceId:string,alpha:number}} Named */
+/**
+ * @param {string | Plain | Named} color
+ * @returns {number}
+ * @ensures typeof color !== 'string' || result === 1
+ */
+export function alphaOf(color) {
+  return typeof color === 'string' ? 1 : color.alpha;
+}
+/**
+ * @param {string | [number, number]} name
+ * @returns {boolean}
+ * @ensures typeof name !== 'string' || !result
+ */
+export function isPair(name) {
+  return Array.isArray(name);
+}`;
+  expect(await check(source, 'js')).toEqual({ verified: ['alphaOf', 'isPair'], messages: [] });
+  expect(
+    (await check(source.replace("!== 'string'", "=== 'string'").replace('|| !result', '|| result'), 'js')).verified,
+  ).toEqual([]);
+});

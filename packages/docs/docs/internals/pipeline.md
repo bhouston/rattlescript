@@ -202,6 +202,8 @@ For a generic rest parameter, `instantiation` in `lower-calls.ts` infers the ele
 
 For a pure callback returning a readonly pair, `parameterCall` gives each item its own function of the arguments. A constant local keeps the two projections of the same evaluated arguments. The verifier does not infer any relation between the items.
 
+For a parameter that accepts scalars and several record types, `objectUnion` exposes only scalar fields with identical declarations in every record shape. A tuple beside a scalar stays opaque for runtime kind checks such as `Array.isArray`.
+
 ## 4. Execute symbolically
 
 `solve` in [engine.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/engine.ts) first calls `validate` in [validate.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/validate.ts). It checks that names are declared once and before use, that sorts agree, that every jump has a target and that calls match a signature. It also reads code that no execution can reach, which the engine skips. A function that fails has no proof, and neither have its callers. Its diagnostic asks for a report, because only a bug in the lowering can cause it. When lowering already refused a callee, the validator can lack the sort of a result such as `f().slice(2)`. In that case it leaves the missing dependency to `solve`, which rejects the caller.
