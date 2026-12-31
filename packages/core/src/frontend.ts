@@ -337,7 +337,8 @@ import { isLemma, isNative, proofOnly, refinement, commentReturnType, commentTyp
 import { builtIn, javascriptFile, relativePath } from './extensions.js';
 import { libraryTypes, packOf, platformFile, platformGlobal, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
-import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
+import { packageGuard, importProblem } from './library-imports.js';
+import type { LibraryImport, LibraryImports, LibraryUse } from './library-imports.js';
 import { predicateClaims } from './type-predicates.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import type { browserArguments, BuiltinWrite } from './wrong-stores.js';
@@ -372,7 +373,7 @@ import {
   resultAnnotation,
 } from './lower-await.js';
 import { basename, relative, resolve } from 'node:path';
-import { classChain } from './class-fields.js';
+import { classChain, shapeStore } from './class-fields.js';
 import ts from 'typescript';
 import {
   hasContractTag,
@@ -2085,6 +2086,28 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   if (!fn.trusted && !fn.spec) fn.ensures.push(...predicateClaims(lowering, resultName, written));
   const there = fn.missing && whenThere(presenceOf(resultName), fn.missing);
   if (guarantee) fn.ensures.push({ result: resultName, ...guarantee, expr: wherePresent(there, guarantee.expr) });
+  if (signature.trusted?.package && ts.isFunctionDeclaration(declaration)) {
+    const guard = packageGuard(declaration, checker);
+    if (guard)
+      for (const [field, kind] of guard.fields) {
+        const loc = location(declaration);
+        const yes: Expr = {
+          kind: 'test',
+          test: 'typeof',
+          of: kind,
+          operand: { kind: 'var', name: guard.name + '.' + field, loc },
+          loc,
+        };
+        const expr: Expr = {
+          kind: 'conditional',
+          test: { kind: 'var', name: resultName, loc },
+          yes,
+          else: { kind: 'literal', value: true, loc },
+          loc,
+        };
+        fn.ensures.push({ result: resultName, expr, refinement: declaration.type!.getText() });
+      }
+  }
   if (fn.object)
     lowering.refine(objectLeaves(resultName, fn.object), (expr, refinement) =>
       fn.ensures.push({ result: resultName, expr, refinement }),
@@ -3438,7 +3461,7 @@ export function lower(
                 : (ofSchema ??
                   arrayLikeShape(type, checker, numericPolicy) ??
                   pairShape(type, checker, numericPolicy) ??
-                  taggedShape(type, checker, numericPolicy) ??
+                  taggedShape(type, checker, numericPolicy, false, undefined, true) ??
                   recordShape(type, checker, numericPolicy, {
                     ...reading(keys),
                     arrays: true,
@@ -3523,6 +3546,32 @@ export function lower(
             records.push({ name: id, sort: maybe, nil: sort });
             params.push(...objectLeaves(id, { sort: maybe, nil: sort }));
           } else if (shape) {
+            const addGuard = (declaration: ts.FunctionDeclaration) => {
+              const guard = packageGuard(declaration, checker);
+              if (!guard || guard.given !== given) return;
+              for (const key of guard.fields.keys()) {
+                if (shape.some((f) => f.name === key)) continue;
+                const issue = shapeStore(given, key, checker);
+                if (issue) fail(param, issue);
+                shape.push({ name: key, sort: 'unknown', optional: true });
+              }
+            };
+            if (external) addGuard(external.declaration);
+            if (checked) {
+              const symbol = checker.getSymbolAtLocation(param.name);
+              for (const use of namesOf(node.getSourceFile()).get(id) ?? []) {
+                const call = use.parent;
+                if (
+                  !ts.isCallExpression(call) ||
+                  call.arguments.length !== 1 ||
+                  call.arguments[0] !== use ||
+                  checker.getSymbolAtLocation(use) !== symbol
+                )
+                  continue;
+                const decl = checker.getResolvedSignature(call)?.declaration;
+                if (decl && ts.isFunctionDeclaration(decl) && decl.getSourceFile().isDeclarationFile) addGuard(decl);
+              }
+            }
             records.push({ name: id, sort: shape });
             params.push(...inputsOf(id, shape));
           } else if (elements) {

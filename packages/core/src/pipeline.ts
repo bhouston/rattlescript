@@ -45,7 +45,14 @@ import { contracted, createsFunction, lower, uncheckedUses } from './frontend.js
 import { numberWarnings } from './number-warnings.js';
 import { sourceProgram } from './class-types.js';
 import { declaredFunction, type CheckedSignature } from './lowering.js';
-import { diagnostic, loadProgram, type ClassInputs, type LinkedFunctions, type LoadedProgram } from './load-program.js';
+import {
+  diagnostic,
+  loadProgram,
+  type ClassInputs,
+  type ClassProjection,
+  type LinkedFunctions,
+  type LoadedProgram,
+} from './load-program.js';
 import type { Parsed } from './syntax.js';
 import { ignoredTags, inClause, inReplacedParam } from './jsdoc.js';
 import { entryOnly, strayEntryValues } from './entry-value.js';
@@ -56,6 +63,7 @@ import { methodPlan, methodReplay } from './method-replay.js';
 import { regressionCase, replayPath, replayPlan } from './regression.js';
 import { classInvariants, contractClass, isStaticMember } from './methods.js';
 import { schemaNames } from './schemas.js';
+import { taggedShape } from './tagged-unions.js';
 import { classCaller, classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
 import { declaresType, importsHelper, leaveCallers, wordsOf } from './isolated.js';
 import {
@@ -1354,7 +1362,15 @@ function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked
       signature.uncallable ||
       [...needed.values()].some(({ objects }) => objects.size) ||
       !isScalar(fn.sort) ||
-      fn.params.some(({ sort, set, when }) => !isScalar(isArray(sort) ? elementSort(sort) : sort) || set || when) ||
+      fn.params.some(
+        ({ name, sort, set, when }) =>
+          !isScalar(isArray(sort) ? elementSort(sort) : sort) ||
+          set ||
+          (when &&
+            !fn.records?.some(
+              (r) => name.startsWith(r.name + '.') && typeof r.sort !== 'string' && r.sort.some((f) => f.tag),
+            )),
+      ) ||
       fn.params.length !== inputs.length ||
       fn.params.some((param, i) => param.name !== inputs[i]) ||
       parameters.some((param) => param.dotDotDotToken)
@@ -1365,11 +1381,11 @@ function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked
   };
 }
 
-/** Whether a field of an object is always there and holds a scalar. */
+/** A scalar field can depend on a tag when the caller passes exactly the same tagged shape. */
 const isScalarField = (field: Shape[number]) =>
   typeof field.sort === 'string' &&
   isScalar(field.sort) &&
-  Object.keys(field).every((key) => ['name', 'sort', 'refinement'].includes(key));
+  Object.keys(field).every((key) => ['name', 'sort', 'refinement', 'tag', 'when'].includes(key));
 
 /**
  * What a function has that takes only scalars, arrays of scalars and objects that it reads, and returns a scalar. Such a
@@ -1422,7 +1438,7 @@ function classInputs(
   linked: LinkedFunctions,
 ) {
   const diagnostics: Diagnostic[] = [];
-  const generated = new Map<string, { text: string; origin: (offset: number) => number; source: ts.SourceFile }>();
+  const generated = new Map<string, ClassProjection>();
   const schemas = new Map<string, { member: ts.Node; names: string[] }[]>();
   const roots: string[] = [];
   const distrusted = new Map<string, Set<string>>();
@@ -1455,8 +1471,40 @@ function classInputs(
       const rewritten = classesAsJavaScript(source, program.getSourceFile(file)!, checker, importClass(file));
       for (const { unsupported, message } of rewritten.problems)
         diagnostics.push({ ...location(unsupported), file, message });
-      generated.set(file + '.js', { ...rewritten, source });
       const { statements } = program.getSourceFile(file)!;
+      // A synthesized JSDoc typedef loses the tag. Resolve it with the original checker, including checks of stores.
+      const named = new Map<number, ts.TypeNode>();
+      for (const [i, cls] of source.statements.entries()) {
+        if (!ts.isClassDeclaration(cls)) continue;
+        for (const [j, member] of cls.members.entries()) {
+          if (!ts.isMethodDeclaration(member)) continue;
+          const original = (statements[i] as ts.ClassDeclaration).members[j] as ts.MethodDeclaration;
+          for (const [k, param] of member.parameters.entries()) {
+            const type = original.parameters[k]?.type;
+            if (
+              !type ||
+              !ts.isIdentifier(param.name) ||
+              param.initializer ||
+              param.questionToken ||
+              param.dotDotDotToken ||
+              !ts.isTypeReferenceNode(type) ||
+              !checker.getTypeFromTypeNode(type).isUnion()
+            )
+              continue;
+            named.set(param.name.getStart(), type);
+          }
+        }
+      }
+      generated.set(file + '.js', {
+        ...rewritten,
+        source,
+        tagged(offset, policy) {
+          const type = named.get(offset);
+          if (!type) return;
+          const shape = taggedShape(type, checker, policy);
+          return shape?.some((f) => f.tag) && shape.every(isScalarField) ? shape : undefined;
+        },
+      });
       const members = source.statements.flatMap((cls, i) =>
         ts.isClassDeclaration(cls)
           ? cls.members.map((member, j) => {
