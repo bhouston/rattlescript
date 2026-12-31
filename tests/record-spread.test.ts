@@ -26,11 +26,18 @@ test('copies fields and lets the explicit value win', async () => {
     (await check(reducer.replace('...state, count', '...state, count, active: !state.active')))[0]?.message,
   ).toContain('Postcondition failed');
 });
-test('uses the last complete record and rejects copying optional fields', async () => {
+test('uses the last complete record and checks optional fields without a prior value', async () => {
   expect(
     await check(reducer.replace('count: number):', 'other: State):').replace('...state, count', '...other, ...state')),
   ).toEqual([]);
-  expect((await check(reducer.replace('active: boolean', 'active?: boolean')))[0]?.message).toContain('Spread');
+  const optional = reducer.replace('active: boolean', 'active?: boolean');
+  expect(await check(optional)).toEqual([]);
+  expect(
+    (await check(optional.replace('result.active === state.active', 'result.active !== undefined')))[0]?.message,
+  ).toContain('Postcondition failed');
+  expect((await check(optional.replace('...state, count', 'active:true, ...state, count')))[0]?.message).toContain(
+    'optional spread field',
+  );
 });
 
 const merge = (ensures: string, body: string, parameter = 'options: Options') => `
