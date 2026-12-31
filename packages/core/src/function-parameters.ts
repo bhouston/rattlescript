@@ -79,7 +79,13 @@ export function functionType(
     const map = mapShape(p.type ?? commentType(p), checker, policy);
     if (map) return mapSort(map);
     const sort = parameterSort(p, checker, policy, true);
-    if (sort === 'unknown' || sort === 'object' || isCollection(sort) || isNullable(sort) || sort === 'float32')
+    if (
+      (sort === 'unknown' && !(checker.getTypeAtLocation(p).flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any))) ||
+      sort === 'object' ||
+      isCollection(sort) ||
+      isNullable(sort) ||
+      sort === 'float32'
+    )
       return refuse(p, sort);
     return sort;
   });
@@ -87,7 +93,12 @@ export function functionType(
   if (result.flags & ts.TypeFlags.Void) return { params, sort: 'boolean', void: true };
   plain(declaration.type, declaration);
   const sort = scalarSort(result, declaration, declaration.type, checker, policy);
-  if (sort === 'unknown' || isNullable(sort) || sort === 'float32') return refuse(declaration, sort);
+  if (
+    (sort === 'unknown' && !(result.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any))) ||
+    isNullable(sort) ||
+    sort === 'float32'
+  )
+    return refuse(declaration, sort);
   return { params, sort };
 }
 

@@ -550,3 +550,39 @@ export function run(f: (() => boolean) | [string, number]): boolean {
 }`;
   expect((await check(code)).messages).toContain('Only direct calls');
 });
+
+test.each([
+  [
+    'a result',
+    'iteratee',
+    'same(a: number, b: number, iteratee: (value: number) => unknown): boolean { return iteratee(a) === iteratee(b); }',
+    'iteratee(a) === iteratee(b)',
+  ],
+  [
+    'two arguments',
+    'compare',
+    'equal(a: any, b: any, compare: (x: any, y: any) => boolean): boolean { return compare(a, b); }',
+    'compare(a, b)',
+  ],
+])('a pure callback takes unknown values for %s', async (_, name, fn, expected) => {
+  const code = `/** @pure ${name}
+ * @ensures result === (${expected}) */
+export function ${fn}`;
+  expect(await check(code)).toEqual({ verified: [fn.split('(')[0]], messages: '' });
+  expect(await check(code.replace('result ===', 'result !=='))).toEqual({
+    verified: [],
+    messages: 'Postcondition failed',
+  });
+});
+
+test('unknown callback arguments can be distinct and unknown results can be NaN', async () => {
+  const code = `/** @pure f
+ * @ensures result */
+export function same(a: any, b: any, f: (x: any) => unknown): boolean { return f(a) === f(b); }`;
+  expect(await check(code)).toEqual({ verified: [], messages: 'Postcondition failed' });
+  expect(await check(code.replace('f(a) === f(b)', 'Object.is(f(a), f(a))'))).toEqual({
+    verified: ['same'],
+    messages: '',
+  });
+  expect(await check(code.replace('f(b)', 'f(a)'))).toEqual({ verified: [], messages: 'Postcondition failed' });
+});
