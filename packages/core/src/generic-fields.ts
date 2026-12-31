@@ -590,7 +590,14 @@ export function projectedIdentity(
 /** A direct lookup preserves the association of the key and the object in T[keyof T].
  * Neither a cast nor a different object with the same constraint is sufficient. */
 export function indexedProjection(fn: ts.FunctionLikeDeclaration, checker: ts.TypeChecker) {
-  if (!ts.isFunctionDeclaration(fn) || !fn.type || !ts.isIndexedAccessTypeNode(fn.type) || !fn.body) return;
+  if (
+    !ts.isFunctionDeclaration(fn) ||
+    !fn.type ||
+    !ts.isIndexedAccessTypeNode(fn.type) ||
+    !fn.body ||
+    fn.parameters.length !== 2
+  )
+    return;
   const [statement, ...rest] = fn.body.statements.filter((s) => !isClause(s));
   if (rest.length || !statement || !ts.isReturnStatement(statement)) return;
   const read = statement.expression;

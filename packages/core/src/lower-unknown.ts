@@ -21,7 +21,6 @@ import {
   type Stmt,
   tags,
 } from '@verifyscript/ir';
-import { indexedProjection } from './generic-fields.js';
 import { platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, type Lowering, type Mode } from './lowering.js';
@@ -268,7 +267,7 @@ export function unknownRead(lowering: Lowering, node: ts.Expression, scope: Scop
   )
     return opaqueMember(lowering, node, node.expression, scope, mode, 'unknown');
   if (ts.isElementAccessExpression(node) && !node.questionDotToken) {
-    if (!lowering.proofContext(mode) && indexedProjection(lowering.declaration, lowering.checker)?.read === node) {
+    if (!lowering.proofContext(mode) && lowering.indexedRead === node) {
       return { sort: 'unknown', expr: freshMember('unknown', location(node)) };
     }
     const key = inner(node.argumentExpression);
