@@ -622,6 +622,12 @@ export class Lowering {
     const inPlace = method?.name.text === 'sort' && ts.isIdentifier(method.expression) && method.expression;
     const sorted = inPlace && this.checker.getSymbolAtLocation(inPlace);
     if (sorted) this.sorted.add(sorted);
+    if (ts.isBinaryExpression(node) && ts.isArrayLiteralExpression(node.left))
+      for (const pair of this.literalStores(node) ?? []) {
+        if (!ts.isElementAccessExpression(pair.target) || !ts.isIdentifier(pair.target.expression)) continue;
+        const array = this.checker.getSymbolAtLocation(pair.target.expression);
+        if (array) this.mutated.add(array);
+      }
     if (binding) (shifts ? this.shifted : this.mutated).add(binding);
     ts.forEachChild(node, (child) => this.scan(child));
   }
@@ -630,7 +636,7 @@ export class Lowering {
   literalStores(update: ts.BinaryExpression) {
     if (update.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
     const { left, right } = update;
-    const pairs: { target: ts.Identifier; value: ts.Expression }[] = [];
+    const pairs: { target: ts.Identifier | ts.ElementAccessExpression; value: ts.Expression }[] = [];
     if (
       ts.isArrayLiteralExpression(left) &&
       ts.isArrayLiteralExpression(right) &&
@@ -638,7 +644,16 @@ export class Lowering {
     ) {
       for (const [i, target] of left.elements.entries()) {
         const value = right.elements[i]!;
-        if (!ts.isIdentifier(target) || ts.isSpreadElement(value) || ts.isOmittedExpression(value)) return;
+        if (
+          !ts.isIdentifier(target) &&
+          !(
+            ts.isElementAccessExpression(target) &&
+            ts.isIdentifier(target.expression) &&
+            ts.isNumericLiteral(target.argumentExpression)
+          )
+        )
+          return;
+        if (ts.isSpreadElement(value) || ts.isOmittedExpression(value)) return;
         pairs.push({ target, value });
       }
     } else if (
@@ -690,7 +705,7 @@ export class Lowering {
         values.push(node.right);
       else if (ts.isBinaryExpression(node))
         for (const { target, value } of this.literalStores(node) ?? [])
-          if (valueSymbol(target, this.checker) === local) values.push(value);
+          if (ts.isIdentifier(target) && valueSymbol(target, this.checker) === local) values.push(value);
       ts.forEachChild(node, visit);
     };
     visit(this.declaration);

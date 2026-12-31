@@ -447,7 +447,7 @@ export function assign(
   node: ts.Node,
   scope: Scope,
   saved?: Typed,
-  target?: ts.Identifier,
+  target?: ts.Identifier | ts.ElementAccessExpression,
 ): Stmt[] | undefined {
   const { checker, declaration, mixed, float64, mutable } = lowering;
   const loc = location(node);
@@ -482,6 +482,7 @@ export function assign(
     const pairs = lowering.literalStores(assignment);
     if (
       pairs?.every(({ target }) => {
+        if (ts.isElementAccessExpression(target)) return mutable.has(lowering.nameOf(target.expression));
         const decl = localDeclaration(target, checker);
         return (
           decl &&
@@ -562,7 +563,9 @@ export function assign(
       fail(update, 'Only r[i] = e is supported on a local array. Write r[i] = r[i] + e instead');
     const sort = scope.get(name) as ArraySort;
     const index = lowering.expected(left.argumentExpression, scope, executable, 'number');
-    const value = lowering.expected(assignment.right, scope, executable, elementSort(sort));
+    const value = saved
+      ? convert(saved, elementSort(sort), left)
+      : lowering.expected(assignment.right, scope, executable, elementSort(sort));
     noteElements(lowering, name, [value]);
     return [
       {
