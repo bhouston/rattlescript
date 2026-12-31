@@ -796,6 +796,8 @@ export function scalarSort(
   if (
     dates &&
     (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || (ts.isParameter(node) && !node.initializer)) &&
+    // An optional never parameter also looks like undefined inside the body.
+    !(annotation && checker.getTypeFromTypeNode(annotation).flags & ts.TypeFlags.Never) &&
     (type.isUnion() ? type.types : [type]).every((part) => part.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined))
   )
     return nullable(undefined, nil);
