@@ -28,7 +28,7 @@ The second command reports `Postcondition failed` with a counterexample and exit
 pnpm exec vitest run tests/diagnostic-hints.test.ts tests/syntax-gaps.test.ts --maxWorkers=2
 ```
 
-Two workers leave room for other work on the machine. Do not choose the files with `vitest related` or `--changed`. Nearly every test imports the whole verifier, so a change in core selects most of the suite. A change to a contract pack selects nothing, and neither option sees tests that use the built packages or start the CLI. CI runs the full suite on every pull request.
+Two workers leave room for other work on the machine. Do not choose the files with `vitest related` or `--changed`. Nearly every test imports the whole verifier, so a change in core selects most of the suite. A change to a contract pack selects nothing, and neither option sees tests that use the built packages or start the CLI. CI runs the full suite on every pull request and on `next`.
 
 ## Make a small first change
 
@@ -57,7 +57,57 @@ Before a larger change, read [The pipeline in code](packages/docs/docs/internals
 
 ## Open a pull request
 
-For tracked changes, start with a GitHub issue describing the behavior and a testable acceptance criterion. Branch from current `main` using a name like `feat/42-array-contracts`. Use Conventional Commits and include a link to the issue and the checks you ran in your pull request. Wait for green CI before merging.
+For tracked changes, start with a GitHub issue describing the behavior and a testable acceptance criterion. Branch from current `main` using a name like `feat/42-array-contracts`. Use Conventional Commits and include a link to the issue and the checks you ran in your pull request.
+
+Open the pull request against `next`, not `main`:
+
+```sh
+gh pr create --base next
+```
+
+### How a change reaches main
+
+`main` only receives commits that have already passed the full suite, so it is always safe to branch from. Nothing is merged into it directly, and a ruleset refuses the attempt.
+
+```text
+pull requests ──► integration/<topic> ──► next ──► main
+                  checks, fix             checks, fix   fast-forward only
+```
+
+1. **Group.** Pull requests that touch the same feature or the same part of the code are combined on an `integration/` branch and checked together. Whatever breaks when they are combined is fixed on that branch. Related changes are the likeliest to conflict, so this is where the conflict is met, by someone who has both changes in front of them.
+2. **Land on `next`.** A green group is merged into `next` with a merge commit. CI runs on the tip of `next`. If it is red, push a fix to `next`.
+3. **Promote.** The [ci workflow](.github/workflows/ci.yml) pushes each commit of `next` that passes to `main` as a fast-forward.
+
+The rules that keep this working:
+
+- **Branch from `main`**, including `integration/` branches. Do not merge `next` into a pull request branch. `next` may hold code that has not passed yet.
+- **Checks run on the pull request's own branch**, not on its merge with `next`.
+- **Fix forward.** A red group is fixed on its `integration/` branch, and a red `next` is fixed on `next`. Do not revert a merge to get back to green.
+- **Use merge commits.** They keep each pull request's commits intact, so GitHub marks a pull request as merged when its group lands on `next`.
+- **A pull request with nothing related waiting** can be merged into `next` on its own once its checks pass.
+
+### Build a group
+
+Whoever combines the pull requests owns the group until it lands. Take 5 to 10 related pull requests whose own checks have passed.
+
+```sh
+git fetch origin
+git checkout -b integration/array-contracts origin/main
+for pr in 2377 2381 2390; do
+  git fetch origin "pull/$pr/head"
+  git merge --no-ff -m "Merge #$pr into integration/array-contracts" FETCH_HEAD
+done
+git push -u origin integration/array-contracts
+gh pr create --base next --title "Group: array contracts" --body "Combines #2377, #2381 and #2390."
+```
+
+Resolve conflicts between the pull requests as you merge them. When the group's checks pass, merge it:
+
+```sh
+gh pr merge --merge
+```
+
+If the group conflicts with `next`, GitHub does not start its checks. Merge `origin/next` into the `integration/` branch, resolve the conflict there and push. This is the one case where `next` is merged into another branch.
 
 Run these checks first:
 

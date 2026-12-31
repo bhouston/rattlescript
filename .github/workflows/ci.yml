@@ -1,10 +1,12 @@
 name: ci
 
+# Pull requests target next. Each commit of next that passes is pushed to main as a fast-forward,
+# so main only holds commits that passed every job here. See CONTRIBUTING.md.
 on:
   push:
-    branches: [main]
+    branches: [next]
   pull_request:
-    branches: [main, 'integration/**']
+    branches: [next, 'integration/**']
   workflow_call:
 
 permissions:
@@ -21,6 +23,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          # A pull request is tested as its own branch, not merged into next, which may be red.
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: pnpm tsc
@@ -51,6 +55,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          # A pull request is tested as its own branch, not merged into next, which may be red.
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
@@ -67,6 +73,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          # A pull request is tested as its own branch, not merged into next, which may be red.
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: pnpm check:sound
@@ -77,6 +85,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          # A pull request is tested as its own branch, not merged into next, which may be red.
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: >-
@@ -97,3 +107,26 @@ jobs:
           for result in $RESULTS; do
             [ "$result" = success ] || exit 1
           done
+
+  # The concurrency group above tests one commit of next at a time and keeps only the newest waiting push,
+  # so each run promotes the tip as it was when the run started.
+  promote:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/next'
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The deploy key is the only identity the ruleset on main allows to push.
+      # A push made with it also starts the workflows that run on main.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ssh-key: ${{ secrets.PROMOTE_KEY }}
+      - name: Fast-forward main to the tested commit
+        run: |
+          if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "main is already at or past $GITHUB_SHA"
+            exit 0
+          fi
+          # Without --force, git refuses anything but a fast-forward.
+          git push origin "$GITHUB_SHA:refs/heads/main"

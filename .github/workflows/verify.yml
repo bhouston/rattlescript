@@ -2,7 +2,7 @@ name: Self-verification
 
 on:
   pull_request:
-    branches: [main]
+    branches: [next, 'integration/**']
   push:
     branches: [main]
 
@@ -22,6 +22,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          # A pull request is tested as its own branch, not merged into next, which may be red.
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup
       - name: Check the certificate-backed helpers with the local action
