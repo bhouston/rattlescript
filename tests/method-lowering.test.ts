@@ -562,6 +562,15 @@ describe('the engine rejects IR that no lowering produces', () => {
     });
   const caller = (expr: Expr) =>
     fn({ body: [{ kind: 'const', name: 'v', expr: call('g', self), loc }, done], ensures: ensures(expr) });
+  test('checked frames reject a summary that omits a write of the proved method', async () => {
+    const actual = writer({ name: 'actual', expanded: undefined, fieldEffects: { reads: [], writes: ['this.x'] } });
+    const summary = writer({ body: [done], relies: ['actual'], callFrame: { reads: [], writes: [] } });
+    const report = await solve([actual, summary, caller(yes)], settings);
+    expect(report.verified).toContain('actual');
+    expect(report.verified).not.toContain('f');
+    expect(report.diagnostics.map((d) => d.message)).toContain('Cannot confirm the field effects of actual');
+  });
+
   const old: Expr = { kind: 'field', object: self, field: 'x', entry: true, loc };
 
   test('an expanded function with a postcondition still runs at each call', async () => {

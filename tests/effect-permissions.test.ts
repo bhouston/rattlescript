@@ -143,3 +143,20 @@ test('checked frames retain preservation checks even for a restored write', asyn
   const report = await verifyWithAssumptions(write(code), { ...options, checkedFrames: true });
   expect(report.diagnostics).toMatchObject([{ message: 'Cannot prove the preservation of this.x' }]);
 });
+
+test('checked frames invalidate a cached caller when inferred writes grow', async () => {
+  const session = createVerificationSession();
+  const code = frameSource
+    .replace('@reads none\n   * @writes this.x\n   * ', '')
+    .replace('/** @ensures this.x === 0 */', '/** @preserves this.y\n   * @ensures this.x === 0 */');
+  const opts = { ...options, checkedFrames: true };
+  expect((await session.verify(write(code), opts)).diagnostics).toEqual([]);
+  expect((await session.verify(write(code), opts)).reused).toBe(2);
+  const restored = code.replace('this.x=0;', 'this.x=0; this.y=1; this.y=0;');
+  const report = await session.verify(write(restored), opts);
+  expect(report.verified).toEqual(['Point.clear']);
+  expect(report.diagnostics).toMatchObject([{ message: 'Cannot prove the preservation of this.y' }]);
+  const invalid = await session.verify(write(code.replace('this.x=0;', 'this.x=1;')), opts);
+  expect(invalid.verified).toEqual([]);
+  expect(invalid.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Unverified callee Point.clear']);
+});
