@@ -166,6 +166,8 @@ For dense arrays with the standard iterator, `arrayValue` in [lower-arrays.ts](h
 
 The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, which reports the function as unsupported. **No construct inside a function may be skipped and the function then reported as verified.** If that happens, it is a soundness bug.
 
+**Tagged elements in array fields.** `arrayField` passes the element type to the same union reader used for nested record fields. Each entry has its own tag. Reading a field that only one member declares requires establishing the tag at that index.
+
 **Arrays of arrays.** `rowShape` in [records.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/records.ts) represents a parameter such as `ring: number[][]` as an array of objects with one field, the length of the row, and the identity of each row. An element `ring[i][j]` is an uninterpreted function of the identity of the row and of `j`, with a proof that both indices are in bounds. See `readCell` in `lower-records.ts`. This is sound because no checked function changes a row. A call passes the lengths and the identities, so the called function reads the same elements.
 
 **Nullable rows.** For inputs such as `readonly (readonly number[] | null)[]`, `rowShape` exposes a presence tag and the length. A local binding retains the index so a presence test guards the read. The dense array model treats numeric keys outside the index range, including fractional keys and NaN, as absent. It assumes no extra properties at those keys. Cell reads through a nullable row remain unsupported.
