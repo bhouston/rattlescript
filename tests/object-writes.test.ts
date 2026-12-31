@@ -567,6 +567,21 @@ test.each([
   expect(report.diagnostics.length).toBeGreaterThan(0);
 });
 
+test('a read-only record factory keeps its proof when mentioned by a writer', async () => {
+  const report = await verify([
+    save(`type P = { x: bigint };
+/** @ensures result.x === p.x */
+export function copy(p: P): P { return { x: p.x }; }
+/** @ensures p.x === 1n */
+export function update(p: P): void {
+  p.x = 1n;
+  copy(p);
+}`),
+  ]);
+  expect(report.verified).toContain('copy');
+  expect(report.diagnostics).toMatchObject([{ line: 7, message: expect.stringContaining('Unverified callee copy') }]);
+});
+
 const rejected: [name: string, body: string, message: string][] = [
   ['a readonly field', 'export function f(a: { readonly value: bigint }): void { a.value = 1n; }', 'TS2540'],
   ['a Readonly object', 'export function f(a: Readonly<Account>): void { a.value = 1n; }', 'TS2540'],

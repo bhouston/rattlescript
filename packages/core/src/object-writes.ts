@@ -708,6 +708,7 @@ export class ObjectWrites {
     } else if (
       !async &&
       !this.recursive.has(node) &&
+      this.changing.has(node) &&
       annotation &&
       isObject(result, checker) &&
       !checker.isTupleType(result)
