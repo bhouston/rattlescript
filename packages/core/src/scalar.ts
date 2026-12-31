@@ -462,14 +462,15 @@ export function binary(
   exactDivision = false,
   requires?: Expr[],
 ): Typed {
-  if (
-    /^[<>]=?$/.test(operator) &&
-    a.sort === 'unknown' &&
-    b.sort === 'unknown' &&
-    a.expr.kind === 'var' &&
-    b.expr.kind === 'var'
-  )
-    return orderedNames(a.expr, b.expr, operator, loc);
+  if (/^[<>]=?$/.test(operator) && (a.sort === 'unknown' || b.sort === 'unknown')) {
+    // A typeof precondition can already have selected a conversion for one name.
+    // Keep its proof obligation when comparing it with an unrefined operand.
+    const name = ({ expr, sort }: Typed) =>
+      (sort === 'unknown' && expr.kind === 'var') ||
+      ((sort === 'float64' || sort === 'string') && expr.kind === 'convert' && expr.operand.kind === 'var');
+    if (name(a) && name(b))
+      return orderedNames(convert(a, 'unknown', leftNode, fail), convert(b, 'unknown', rightNode, fail), operator, loc);
+  }
   // Only null and undefined compare with == without a conversion.
   const loose = /^[!]?==?$/.test(operator) && operator.length === 2 && [a, b].some(({ sort }) => !sortParts(sort).base);
   // With a string, + makes text of the other operand.
