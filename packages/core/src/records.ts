@@ -391,7 +391,8 @@ function utilityMembers(type: ts.TypeReferenceNode, name: string, checker: ts.Ty
   if (!record) {
     // A finite Pick can leave all the index signatures of an intersection behind.
     // Require an explicit, unambiguous origin for every selected property.
-    if (name !== 'Pick' || !checker.getTypeFromTypeNode(type.typeArguments![0]!).isIntersection()) return;
+    const argument = checker.getTypeFromTypeNode(type.typeArguments![0]!);
+    if (name !== 'Pick' || !(argument.isIntersection() || argument.flags & ts.TypeFlags.TypeParameter)) return;
     const fields = checker.getPropertiesOfType(whole);
     if (
       !fields.length ||
@@ -404,7 +405,17 @@ function utilityMembers(type: ts.TypeReferenceNode, name: string, checker: ts.Ty
       )
     )
       return;
-    return foundMembers(type, whole, [type], checker);
+    const selected = foundMembers(type, whole, [type], checker);
+    if (argument.flags & ts.TypeFlags.TypeParameter) {
+      // T[K] can be narrower at a call. Use only the scalar upper bound
+      // declared by the constraint, retaining its written numeric type.
+      for (const member of selected.list) {
+        const bound = member.type && checker.getBaseConstraintOfType(member.type);
+        if (!bound || !knownSort(bound) || !plain(bound)) return;
+        member.type = bound;
+      }
+    }
+    return selected;
   }
   const made = new Map(checker.getPropertiesOfType(whole).map((f) => [f.name, f]));
   const list = record.list.flatMap((member): Member[] => {
