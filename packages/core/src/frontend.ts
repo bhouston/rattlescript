@@ -285,6 +285,7 @@ import {
   declarations,
   functionBinding,
   functionNames,
+  helperObject,
   implementation,
   importUse,
   inexactPower,
@@ -2861,9 +2862,38 @@ export function lower(
     const unstable = d && !projected && names.has(d) && !inTypeQuery(use) && unstableArrow(d, checker);
     if (unstable) fail(use, unstable);
   };
+  const helpers = new Map<ts.Declaration, ReturnType<typeof helperObject>>();
+  const table = (d: ts.Declaration) => {
+    if (!helpers.has(d))
+      helpers.set(
+        d,
+        sources.includes(d.getSourceFile()) && !untrusted.has(topLevel(d)) ? helperObject(d, checker) : undefined,
+      );
+    return helpers.get(d);
+  };
+  const helper = (access: ts.PropertyAccessExpression) => {
+    if (
+      !ts.isIdentifier(access.expression) ||
+      access.questionDotToken ||
+      !ts.isCallExpression(access.parent) ||
+      access.parent.expression !== access ||
+      access.parent.questionDotToken
+    )
+      return;
+    const d = resolveSymbol(access.expression, checker)?.valueDeclaration;
+    const target = d && table(d)?.get(access.name.text);
+    return target && names.get(target);
+  };
   // Every name of a module that a function uses must lead to a checked declaration or to one of a package. The types
   // that it uses can name others.
   function checkNames(node: ts.Node, seen = new Set<ts.Node>()): void {
+    if (ts.isPropertyAccessExpression(node)) {
+      const name = helper(node);
+      if (name) {
+        names.set(node, name);
+        return;
+      }
+    }
     // Nothing can depend on the type of a field that no function can read.
     if (ts.isPropertySignature(node) && !readableField(node, checker)) return;
     ts.forEachChild(node, (child) => checkNames(child, seen));
@@ -2995,6 +3025,10 @@ export function lower(
     }
     const visit = (node: ts.Node): void => {
       ts.forEachChild(node, visit);
+      if (ts.isPropertyAccessExpression(node)) {
+        const name = helper(node);
+        if (name) wanted.add(name);
+      }
       if (!ts.isIdentifier(node)) return;
       const symbol = ts.isShorthandPropertyAssignment(node.parent)
         ? checker.getShorthandAssignmentValueSymbol(node.parent)
@@ -3059,6 +3093,7 @@ export function lower(
             return;
           }
         }
+        if (ts.isExportAssignment(node) && !node.isExportEquals && !isNative(file) && table(node)) return;
         // `export default f` only names a declaration or an import of this file. A global could be a getter.
         if (
           ts.isExportAssignment(node) &&
