@@ -96,6 +96,8 @@ Commit the lockfile with these changes.
 
 **Try to verify every function and method in the production code.** Work through all files, starting with the public functions where a mistake matters most. Do not pick the easy ones and stop, and do not skip a function because it looks hard. Use everything that VerifyScript offers before giving up on one. The study is done when each function is either verified or listed under the limitation that blocks it.
 
+**Put contracts on up to 500 functions per project.** This is a limit, not a target, so do not add trivial functions to reach it. If a project has more functions than you can cover, choose whole folders with the most calculation and parsing, and work through every function in them. The total then counts the functions in these folders. Name them on the page, and say that the rest of the project was not studied.
+
 If you have to stop earlier, list the files that you did not reach.
 
 ### 3. Write the contract from the intent
