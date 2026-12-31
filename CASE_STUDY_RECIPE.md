@@ -35,7 +35,7 @@ When in doubt about a bug, say so. Report it as a **suspected bug**, with the re
 
 The issues with the label [case study](https://github.com/bhouston/verifyscript/issues?q=is%3Aissue%20label%3A%22case%20study%22) list the studies to do. Open one for each project before its study starts. Link this recipe in it, and say that the study uses the latest published release of VerifyScript.
 
-1. Choose projects that are widely used, maintained, permissively licensed and rich in pure logic: arithmetic, indexing, parsing, dates, geometry. Skip projects that are mostly DOM, network or regular expressions. Check [projects.json](studies/expansion/projects.json) for ones we have.
+1. Choose projects that are widely used, maintained, permissively licensed and rich in pure logic: arithmetic, indexing, parsing, dates, geometry. Skip projects that are mostly DOM, network or regular expressions. Check [projects.json](studies/expansion/projects.json) for ones we have. The source repository must be public. Source code that is only available in a published package does not qualify, whatever its license says.
 2. For each project, create the fork and a clone, and block pushes to the original:
 
    ```sh
@@ -52,7 +52,7 @@ The issues with the label [case study](https://github.com/bhouston/verifyscript/
 
    Look up the latest release when each study starts. A study that is under way finishes with the release that it started with.
 
-4. Try the recipe on one project first. Then start the others, about four at a time, since the solver uses a lot of memory.
+4. Try the recipe on one project first. Then start the others, about six at a time. Start fewer if the computer is already busy, since the solver uses a lot of memory.
 
 A worker's prompt needs only this file, the project, its page slug, the clone, the base commit, `VERSION`, `VS_SOURCE`, the unmodified copy and the folder for the results.
 
