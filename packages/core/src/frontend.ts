@@ -2850,6 +2850,38 @@ export function lower(
       }
   // A package function has a name of its own, whatever the project calls its functions.
   const names = new Map(allNames);
+  // A const that takes a function from a module namespace calls the same checked declaration.
+  // A property of an arbitrary object can be a getter or change before the initializer runs.
+  const aliasesOfFunctions = new Set<ts.Declaration>();
+  for (const file of sources)
+    for (const statement of file.statements) {
+      if (
+        !ts.isVariableStatement(statement) ||
+        (statement.declarationList.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const ||
+        untrusted.has(statement)
+      )
+        continue;
+      for (const d of statement.declarationList.declarations) {
+        const value = d.initializer;
+        if (
+          !ts.isIdentifier(d.name) ||
+          d.type ||
+          !value ||
+          !ts.isPropertyAccessExpression(value) ||
+          !ts.isIdentifier(value.expression) ||
+          !checker.getSymbolAtLocation(value.expression)?.declarations?.some(ts.isNamespaceImport)
+        )
+          continue;
+        const target = resolveSymbol(value, checker)?.valueDeclaration;
+        if (!target || !ts.isFunctionDeclaration(target) || !target.body || !files.has(target.getSourceFile()))
+          continue;
+        const name = allNames.get(target);
+        if (name) {
+          names.set(d, name);
+          aliasesOfFunctions.add(d);
+        }
+      }
+    }
   // The files behind type imports. They are not checked, but their types are read.
   const types = library?.types ?? [];
   const noTypeError = (d: ts.Declaration) => {
@@ -2912,6 +2944,7 @@ export function lower(
         d &&
         sources.includes(d.getSourceFile()) &&
         isModuleValue(d) &&
+        !aliasesOfFunctions.has(d) &&
         !constants.has(d) &&
         numberVariable(d, checker) !== undefined
       )
