@@ -29,6 +29,7 @@ import {
   globalObject,
   memberKey,
   moduleWrites,
+  constantValue,
   dataDescriptor,
   namedWrites,
   reflected,
@@ -347,7 +348,8 @@ export function accessorsOfObjects(file: ts.SourceFile) {
   visitAll(file, (node) => {
     if (ts.isAccessor(node) && ts.isObjectLiteralExpression(node.parent))
       found.push({ name: node.name, object: node.parent });
-    const members = reflected(node) === 'create' && (node as ts.CallExpression).arguments[1];
+    const given = reflected(node) === 'create' && (node as ts.CallExpression).arguments[1];
+    const members = given && constantValue(given);
     if (members && ts.isObjectLiteralExpression(members))
       for (const p of members.properties)
         if (p.name && !(ts.isPropertyAssignment(p) && dataDescriptor(p.initializer)))

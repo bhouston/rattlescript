@@ -1052,8 +1052,8 @@ export class Answering {
         const rounded = async (): Promise<Answer> =>
           q.expectSat
             ? 'unknown'
-            : this.aside(facts, async (copies, ctx) => {
-                const order = await weaker(ordered(ctx, copies, true)?.formulas, 'restated');
+            : this.aside([...facts, ...problem.relaxFacts], async (copies, ctx) => {
+                const order = await weaker(ordered(ctx, copies.slice(0, facts.length), true)?.formulas, 'restated');
                 return order === 'unknown' ? weaker(approximate(ctx, copies), 'restated') : order;
               });
         // The circuit of a square root in a call can use all the memory, even in the first steps. So the easier forms come first.

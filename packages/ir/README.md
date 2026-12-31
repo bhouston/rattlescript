@@ -7,7 +7,7 @@
 
 # @verifyscript/ir
 
-The intermediate language of [VerifyScript](https://github.com/bhouston/verifyscript) and the engine that checks it with [Z3](https://github.com/Z3Prover/z3). It knows nothing of TypeScript syntax, JSDoc or `.vts`.
+This package defines the [VerifyScript](https://github.com/bhouston/verifyscript) intermediate language and checks it with [Z3](https://github.com/Z3Prover/z3). It does not parse TypeScript, JSDoc or `.vts` files.
 
 **Any release can change the intermediate language.** Pin an exact version if you build on it. To check JavaScript or TypeScript, use [`verifyscript`](https://www.npmjs.com/package/verifyscript) or [`@verifyscript/core`](https://www.npmjs.com/package/@verifyscript/core) instead.
 

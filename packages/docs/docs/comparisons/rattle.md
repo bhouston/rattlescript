@@ -4,7 +4,7 @@ sidebar_label: Rattle
 
 # VerifyScript versus Rattle
 
-[Anthropic’s Rattle](https://github.com/anthropics/rattle) is a Rust-like language with contracts and proofs written in AnTT, which inspired VerifyScript, and this page gives one result two named guarantees in both tools.
+[Anthropic’s Rattle](https://github.com/anthropics/rattle) is a Rust-like language with contracts and proofs written in AnTT. Rattle inspired VerifyScript.
 
 ## Give callers more than one guarantee
 

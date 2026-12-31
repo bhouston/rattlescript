@@ -4,7 +4,7 @@ sidebar_label: CLI configuration
 
 # Configure vsc in JavaScript or TypeScript
 
-Put the source selection and verification policy in version control so that a developer, an agent and CI all run the same check. Run `npx vsc` from the directory containing the config. Command-line arguments override the file for one run.
+Commit your configuration so developers, agents and CI check the same files with the same settings. Run `npx vsc` in the directory containing the config. Command-line options override it for one run.
 
 ## Check a TypeScript project
 

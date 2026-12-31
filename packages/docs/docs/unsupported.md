@@ -1,6 +1,6 @@
 # Unsupported features
 
-This page lists the features that VerifyScript leaves out by decision, with what to write instead for each.
+VerifyScript excludes these features by design.
 
 | Feature                                                                                              | What to write                                      |
 | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------- |

@@ -1,7 +1,5 @@
 # Strings
 
-This page lists the `string` operations that VerifyScript checks with exact JavaScript semantics, and shows how to check splits, regular expressions, replacements and conversions.
-
 ## Check a truncation
 
 Save this as `truncate.js`. It cuts a long label and marks it with an ellipsis.

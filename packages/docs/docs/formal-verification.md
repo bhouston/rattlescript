@@ -6,7 +6,7 @@ sidebar_label: Formal verification
 
 # Why use formal verification?
 
-A test asks what happens on a particular input; **formal verification asks whether a rule holds for every input you allow**, and this page shows the difference on one checkout function.
+A test checks one input at a time. **Formal verification checks whether a rule holds for every input you allow** within the verifier’s model.
 
 ## Can two valid discounts make a bill negative?
 

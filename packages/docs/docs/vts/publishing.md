@@ -5,7 +5,7 @@ sidebar_label: Publish a module
 
 # Publish a VerifyScript module
 
-This page shows what `vsc build` writes for a [`.vts` module](../vts.md), how to share types between modules and how to check callers at run time.
+Build a [`.vts` module](../vts.md) with `vsc build` to share its types and contracts with callers.
 
 ## Publish the contracts of a module
 

@@ -1,6 +1,6 @@
 # Numeric modes
 
-This page shows how VerifyScript checks numbers: a plain `number` is a float64 unless a type narrows it, and the sections cover the numeric types, integer and bit arithmetic, `bigint` and floating-point checks.
+VerifyScript treats `number` as a 64-bit floating-point value unless a type narrows it.
 
 ## Narrow your numbers
 

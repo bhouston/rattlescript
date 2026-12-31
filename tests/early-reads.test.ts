@@ -27,6 +27,10 @@ ${after}`;
 const early = /`\w+` is read before the constructor sets it/;
 
 const get = 'get() { return this.x; }';
+// The constructor calls `start` before it sets `x`.
+const starting = 'this.y = 0; this.start(a); this.x = a;';
+const start = (body: string) => `async start(/** @type {number} */ k) { ${body} }`;
+const read = 'this.y = this.x;';
 const wrong: [name: string, source: string][] = [
   ['a direct read', js('this.y = this.x; this.x = a;')],
   ['a read through a local', js('const t = this.x; this.y = t; this.x = a;')],
@@ -452,6 +456,27 @@ const twins: [name: string, body: string, members?: string, before?: string][] =
     '/** @type {C} */\n let current; const now = () => current.x;',
   ],
   ['a static field', 'C.last = this; this.y = C.last.x; this.x = a;', '/** @type {C} */\n static last;'],
+  ['a read after an await, because the constructor can throw', starting, start(`await 0; ${read}`)],
+  ['a read before an await', starting, start(`${read} await 0;`)],
+  ['a read in the operand of an await', starting, start('await (this.y = this.x);')],
+  ['a value that a local keeps over an await', starting, start('const t = this.x; await 0; this.y = t;')],
+  ['a value that an object keeps over an await', starting, start('const o = { t: this.x }; await 0; this.y = o.t;')],
+  ['an await in one branch', starting, start(`if (k > 5) await 0; ${read}`)],
+  ['an await after &&', starting, start(`k > 5 && (await 0); ${read}`)],
+  ['an await in a loop that may not run', starting, start(`for (let i = 5; i < k; i++) await 0; ${read}`)],
+  ['an await after continue', starting, start(`do { if (k > 0) continue; await 0; } while (false); ${read}`)],
+  ['an await after break', starting, start(`l: { if (k > 0) break l; await 0; } ${read}`)],
+  ['an await in one case', starting, start(`switch (k) { case 9: await 0; } ${read}`)],
+  ['a read in catch', starting, start(`try { if (k > 0) throw 1; await 0; } catch { ${read} }`)],
+  ['a read after catch', starting, start(`try { if (k > 0) throw 1; await 0; } catch {} ${read}`)],
+  ['a read in finally', starting, start(`try { if (k > 0) throw 1; await 0; } finally { ${read} }`)],
+  ['an operand that throws', starting, start(`try { await this.t(); } catch { ${read} }`) + ' t() { throw 1; }'],
+  ['an await in a nested function', starting, start(`const f = async () => { await 0; }; f(); ${read}`)],
+  ['an await for a function that reads', starting, start(`const f = async () => { ${read} }; await f();`)],
+  [
+    'another function with the name clearTimeout',
+    'this.y = 0; const clearTimeout = (/** @type {number} */ v) => { this.y = v; }; clearTimeout(this.x); this.x = a;',
+  ],
 ];
 
 describe.each([false, true])('with a twin that sets the field first, isolated: %s', (isolated) => {
@@ -506,6 +531,88 @@ describe.each([false, true])('with a twin that sets the field first, isolated: %
     expect(rejected.verified).toEqual([]);
     expect(rejected.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
   });
+});
+
+// `x` is missing after `new`, so other checks refuse the proofs that read it, and the fields that get it.
+describe.each([false, true])('a field that is never set, isolated: %s', (isolated) => {
+  const never = (body: string) =>
+    js(
+      '\n/** @type {number} */\n this.x; this.y = 0; this.start(a);',
+      `${start(body)} log(/** @type {number} */ v) {}`,
+    );
+  const verified = async (body: string) => (await check(never(body), { isolated })).verified;
+
+  test.each([
+    'await 0; this.log(this.x);',
+    'const r = await k; this.log(this.x + r);',
+    'let r = 0; r = await k; this.log(this.x + r);',
+    'if (k > 5) await 0; else await 1; this.log(this.x);',
+    'if (k > 5) return; await 0; this.log(this.x);',
+  ])('can be read in %s', async (body) => expect(await verified(body)).toEqual(['C.read']));
+
+  test.each([
+    'this.log(this.x); await 0;',
+    'if (k > 5) await 0; this.log(this.x);',
+    'k > 5 && (await 0); this.log(this.x);',
+    'for (let i = 5; i < k; i++) await 0; this.log(this.x);',
+    'try { if (k > 0) throw 1; await 0; } catch {} this.log(this.x);',
+    // The value reaches the field that the proof reads.
+    `await 0; ${read}`,
+    'await 0; const t = this.x; this.y = t;',
+    'const t = this.x; await 0; this.y = t;',
+  ])('cannot be read in %s', async (body) => expect(await verified(body)).toEqual([]));
+});
+
+// In Node, each runs its proof with `x` undefined after `new P(9)` has thrown.
+const logged = `log(): void { (globalThis as any).out = this.get(); }
+  /** @ensures typeof result === 'number' */
+  get(): number { return this.x; }`;
+const later = 'async start(): Promise<void> { await null; this.log(); }';
+test.each([
+  ['a constructor', "if (a > 5) throw new Error('a'); this.x = a;", later],
+  ['a function that it calls', 'this.x = parse(a);', later],
+  ['a constructor before a copy', "if (a > 5) throw new Error('a'); this.x = a;", later.replace('this.log()', read)],
+])('refuses a field after an await if %s can throw first', async (_, rest, async) => {
+  const source = (
+    first: string,
+  ) => `const parse = (n: number): number => { if (n > 5) throw new Error('a'); return n; };
+export class P {
+  x: number; y: number;
+  constructor(a: number) { ${first} ${rest} }
+  ${async}
+  ${logged}
+}`;
+  const run = async (first: string) =>
+    (await check(source(first), { ext: 'ts' })).verified.filter((name) => name !== 'parse');
+  expect(await run('this.y = 0; void this.start();')).toEqual([]);
+  expect(await run('this.y = 0; this.x = 0; void this.start();')).toEqual(['P.get']);
+});
+
+test('refuses a field after an await if a subclass can throw first', async () => {
+  const source = (value: string) => `export class B {
+  y: number;
+  constructor() { this.y = 0; void this.start(); }
+  ${later}
+  log(): void {}
+}
+export class P extends B {
+  x: number;
+  constructor(a: number) { super(); if (a > 5) throw new Error('a'); this.x = a; }
+  ${logged.replace('this.x', value)}
+}`;
+  expect((await check(source('this.x'), { ext: 'ts' })).verified).toEqual([]);
+  expect((await check(source('1'), { ext: 'ts' })).verified).toEqual(['P.get']);
+});
+
+test('a timer that is cleared can be missing', async () => {
+  const run = async (body: string) => {
+    const { verified, diagnostics } = await check(js(`this.y = 0; ${body} this.x = a;`), { isolated: true });
+    return verified.length ? 'verified' : diagnostics.map((d) => d.message).join();
+  };
+  expect(await run('clearTimeout(this.x);')).toBe('verified');
+  expect(await run('clearInterval(this.x);')).toBe('verified');
+  expect(await run('clearTimeout((this.y = this.x));')).toMatch(early);
+  expect(await run('clearTimeout(0, (this.y = this.x));')).toMatch(early);
 });
 
 test('trusts the fields of a class without a source, and follows a store through super', async () => {
@@ -654,6 +761,11 @@ test.each([
     'a delete in a method, after every field is set',
     'this.y = 1; this.wipe();',
     "wipe() { Reflect.deleteProperty(this, 'y'); }",
+  ],
+  [
+    'a delete after an await',
+    'this.y = 1; this.wipe();',
+    "async wipe() { await 0; Reflect.deleteProperty(this, 'y'); }",
   ],
   // Another function runs in place of the one that throws, so the constructor goes on.
   ['a call of a function that can be another one', 'const f = a > 9 ? () => { throw a; } : () => {}; f.call(this);'],

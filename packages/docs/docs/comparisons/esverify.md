@@ -4,7 +4,7 @@ sidebar_label: esverify
 
 # VerifyScript versus esverify
 
-[esverify](https://github.com/levjj/esverify) describes what a JavaScript callback accepts and returns with a `spec` predicate, and this page writes its [`twice` example](https://github.com/levjj/esverify/blob/183b077/tests/higher-order.ts#L39-L68) in both tools.
+[esverify](https://github.com/levjj/esverify) describes what a JavaScript callback accepts and returns with a `spec` predicate. Compare the [`twice` example](https://github.com/levjj/esverify/blob/183b077/tests/higher-order.ts#L39-L68) in both tools.
 
 ## Check a callback contract
 

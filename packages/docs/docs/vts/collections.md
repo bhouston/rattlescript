@@ -5,7 +5,7 @@ sidebar_label: Arrays, Map and Set
 
 # Arrays, Map and Set
 
-This page shows how to read arrays with callbacks, build new arrays and use `Map` and `Set`, with rules that are the same in [`.vts` modules](../vts.md) and in TypeScript or JavaScript files with JSDoc contracts.
+[`.vts` modules](../vts.md) and JSDoc contracts use the same rules for arrays, `Map` and `Set`.
 
 ## Check array callbacks
 

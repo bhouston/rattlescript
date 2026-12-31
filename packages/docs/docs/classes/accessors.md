@@ -5,8 +5,6 @@ sidebar_label: 'Getters and setters'
 
 # Getters and setters
 
-This page shows how a method reads a getter, how to give a getter or a setter a contract and how to call a setter or a static method, and lists the cases where a name may not mean what its declaration says.
-
 ## Getters, setters and replaced methods
 
 A read of a getter is replaced by the getter's own expression, if the getter is a single `return` of an expression over fields that calls nothing. In this class, `this.total` in the contract and in the body both mean `this.quantity * this.price`:

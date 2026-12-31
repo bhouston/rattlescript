@@ -18,11 +18,11 @@
 
 # VerifyScript
 
-VerifyScript is a JSDoc-powered formal verification tool for JavaScript and TypeScript inspired by [Anthropic’s Rattle](https://github.com/anthropics/rattle). Write a contract beside a function and VerifyScript looks for inputs that break it without running your code.
+VerifyScript checks JSDoc contracts in JavaScript and TypeScript. It uses formal verification to look for inputs that break a contract without running your code.
 
 [Playground](https://verifyscript.org/playground) · [Tutorial](https://verifyscript.org/docs/tutorial) · [Case studies](https://verifyscript.org/docs/case-studies) · [Documentation](https://verifyscript.org/) · [FAQ](https://verifyscript.org/docs/faq)
 
-It is designed to be adopted incrementally: start with one function and grow coverage over time. To let your coding agent set it up, open your project and give it this prompt:
+Start with one function. To have a coding agent set up VerifyScript, open your project and give it this prompt.
 
 ```text
 Use this guide to set up VerifyScript in this project:
@@ -31,7 +31,7 @@ https://verifyscript.org/docs/agent-setup
 
 ## Check your first contract
 
-In your project, install VerifyScript as a development dependency and add a script that runs its `vsc` command to `package.json`:
+Run these commands to install VerifyScript and add a `verify` script to `package.json`.
 
 ```sh
 npm install --save-dev verifyscript
@@ -89,7 +89,7 @@ VerifyScript runs locally on Node.js 22.12 or later. It checks a [subset of Java
 - **Tests** run your code on the inputs you thought of. VerifyScript considers every input the contract permits, within its [model of JavaScript](packages/docs/docs/verification.md). Tests run the code you ship, so keep them.
 - **TypeScript types** describe the shape of values. The buggy `amountDue` passes strict type checking. A contract can describe the values themselves, such as `result >= 0n` or `coupon <= price`.
 
-A contract is also shorter than most implementations. When an AI agent writes the function, you can review the contract and let the checker look for inputs that break it. See [using VerifyScript with AI agents](packages/docs/docs/ai-agents.md).
+When [an AI agent writes code](packages/docs/docs/ai-agents.md), review the contract first. VerifyScript can then check the implementation against it.
 
 ## Write contracts
 
@@ -156,7 +156,7 @@ VerifyScript also reads contracts from the type declarations of [packages you im
 
 ## What "verified" means
 
-It means the solver found no permitted input that breaks the stated contract or the built-in checks, under [these assumptions](packages/docs/docs/verification.md#what-you-still-have-to-trust). It does not mean the contract says everything you want. An `amountDue` that always returned `0n` would pass the contract above. Adding `@ensures coupon + credit > price || result === price - coupon - credit` rules that out.
+Under [these assumptions](packages/docs/docs/verification.md#what-you-still-have-to-trust), the solver ruled out every permitted input that could break the contract or a built-in check. A weak contract can still let bugs through. For example, an `amountDue` that always returns `0n` satisfies the contract above. Add `@ensures coupon + credit > price || result === price - coupon - credit` to rule that out.
 
 You are trusting VerifyScript's translation of your code, Z3, any library contracts used, the JavaScript emitter for `.vts` files, and the JavaScript runtime. A wrong "verified" result is a serious bug. Please [report it](SECURITY.md).
 

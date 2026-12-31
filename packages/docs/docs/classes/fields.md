@@ -5,7 +5,7 @@ sidebar_label: 'Field types'
 
 # Fields that hold strings, objects, collections or no value
 
-A field is a number unless its declaration says otherwise, and this page shows how to declare and use a field that holds a string, `null` or `undefined`, an object, a `Map` or a `Set`, or an array.
+VerifyScript treats a field as a number unless you declare another type.
 
 For a store such as `this.start = config.start` with `config` declared as `any` or `unknown`, declare the field type explicitly. A numeric conversion such as `+this.start` can produce a number even when the field holds an object.
 

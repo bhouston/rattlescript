@@ -5,13 +5,13 @@ slug: /
 
 # Get started
 
-VerifyScript is a [formal verification](formal-verification.md) tool for JavaScript and TypeScript, inspired by [Anthropic’s Rattle](https://github.com/anthropics/rattle): you write a contract in a JSDoc comment and the checker looks for an input that breaks it.
+Write a contract in a JSDoc comment. VerifyScript uses [formal verification](formal-verification.md) to look for inputs that break it without running your JavaScript or TypeScript code.
 
-It is designed to be adopted incrementally. Start with one function in an existing project and grow coverage over time. Functions without contracts stay as they are.
+Start with one function. You can leave functions without contracts unchanged.
 
 ## Let your agent set it up
 
-To skip the reading, open your project and give your coding agent this prompt. It follows [these instructions](agent-setup.md) to install VerifyScript, verify a few functions and report what it found.
+Give your coding agent this prompt. The [setup guide](agent-setup.md) tells it how to install VerifyScript, check a few functions and report what it finds.
 
 ```text
 Use this guide to set up VerifyScript in this project:
@@ -20,7 +20,7 @@ https://verifyscript.org/docs/agent-setup
 
 ## Check a function
 
-In your project, install VerifyScript as a development dependency and add a script that runs its `vsc` command to `package.json`:
+Use Node.js 22.12 or later. Run these commands in your project to install VerifyScript and add a `verify` script to `package.json`.
 
 ```sh
 npm install --save-dev verifyscript
@@ -52,7 +52,7 @@ discount.js:7:13  Postcondition failed
 0 verified, 1 diagnostics
 ```
 
-The precondition (`@requires`) says what callers must provide. The postcondition (`@ensures`) says what the function promises for every permitted input. Here a coupon worth more than the price makes the result negative. Return zero in that case:
+`@requires` sets the conditions callers must meet. `@ensures` states what the function must return. Here, a one-cent coupon on a zero-cent purchase produces a negative price. Return zero when the coupon covers the price.
 
 ```js
 return coupon >= price ? 0n : price - coupon;
@@ -65,7 +65,7 @@ $ npm run verify -- discount.js
 1 verified, 0 diagnostics
 ```
 
-The contract is a comment, so it adds no runtime cost. You need Node.js 22.12 or later.
+JSDoc contracts add no runtime cost.
 
 ## Where to go next
 
@@ -79,7 +79,7 @@ The contract is a comment, so it adds no runtime cost. You need Node.js 22.12 or
 
 ## Find the command you need
 
-These are commands for a `package.json` script. To run one directly in a terminal, put `npx` in front of it.
+Use these commands in `package.json` scripts. In a terminal, prefix each command with `npx`.
 
 | I want to…                                | Start with                                      | Then read                                                                            |
 | ----------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -95,7 +95,7 @@ These are commands for a `package.json` script. To run one directly in a termina
 
 ## Check your project
 
-In a TypeScript project, `npm run verify` without files checks the functions with contracts and what their proofs use. In a JavaScript project, name the files with contracts in the script and add `--isolated`, which ignores the functions without contracts:
+In a TypeScript project, `npm run verify` checks functions with contracts and the code their proofs depend on. For JavaScript, list the files to check and use `--isolated` to skip functions without contracts.
 
 ```json
 {
@@ -104,8 +104,6 @@ In a TypeScript project, `npm run verify` without files checks the functions wit
   }
 }
 ```
-
-You do not need to cover the whole project. Add contracts as you write or fix functions, and the check covers more over time.
 
 ## Before you rely on a result
 

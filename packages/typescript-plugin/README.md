@@ -16,7 +16,7 @@
 
 # @verifyscript/typescript-plugin
 
-See failed [VerifyScript](https://github.com/bhouston/verifyscript) contracts and counterexamples in your editor as you type. The plugin checks JavaScript and TypeScript files using the TypeScript language service (`tsserver`).
+The [VerifyScript](https://github.com/bhouston/verifyscript) plugin shows failed contracts and counterexamples as you type. It uses the TypeScript language service (`tsserver`) to check JavaScript and TypeScript files.
 
 [Editor guide](https://verifyscript.org/docs/editor) · [Tutorial](https://verifyscript.org/docs/tutorial) · [Playground](https://verifyscript.org/playground) · [GitHub](https://github.com/bhouston/verifyscript)
 

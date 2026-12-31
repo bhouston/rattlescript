@@ -1,14 +1,12 @@
 # Will it work on my code?
 
-This page says which code VerifyScript checks best, lists every feature with its status, and explains the default and the isolated mode of `vsc check`.
-
 ## What works best
 
-VerifyScript works best on small synchronous functions that compute a value, such as prices, ranges, indices, paging and geometry. Most application code is outside the subset, so put the logic you care about in its own function and check that.
+Start with a small synchronous function that calculates a price, index, range or position. Most application code uses features outside the supported subset. Extract the logic you want to check into its own function.
 
-- [Common functions](common-functions.md) has complete examples that verify as written.
-- [Common rejections](supported/rejections.md) explains the message of a failed check.
-- [Left out on purpose](unsupported.md) says what to write for the few features, such as enums and `arguments`, that are left out on purpose.
+- [Common functions](common-functions.md) gives examples you can check as written.
+- [Common rejections](supported/rejections.md) explains how to fix common errors.
+- [Left out on purpose](unsupported.md) lists alternatives to unsupported features such as enums and `arguments`.
 
 ## Feature index
 

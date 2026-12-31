@@ -5,8 +5,6 @@ sidebar_label: 'Syntax and invariants'
 
 # Class syntax, parameters and invariants
 
-This page lists the syntax, optional parameters, invariants, private members, `throw` statements and async methods that a class with contracts can use, and the limits of each.
-
 ## TypeScript and class syntax
 
 A class can use type annotations, which become JSDoc types, and `public`, `private`, `protected`, `readonly`, `override`, `abstract` and type arguments in expressions such as `new Map<string, number>()`, which are dropped. A class can [extend another class](inheritance.md#subclasses) of the project. A method can use a class that the file imports from another TypeScript or JavaScript file of the project, also through a re-export or with `import type`.

@@ -5,7 +5,7 @@ sidebar_label: 'Instances in functions'
 
 # Instances of a class in functions
 
-This page shows how a checked function reads the fields of an instance of a class, and lists the fields and classes that it cannot read. A function can also change an instance of a class that has only public fields.
+A checked function can modify a class instance if the class has only public fields.
 
 ## Read an instance in a function
 

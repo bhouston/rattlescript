@@ -5,7 +5,7 @@ sidebar_label: Generic callbacks
 
 # Generic callbacks
 
-This page shows how a function in a [`.vts` module](../vts.md) or a TypeScript file takes a callback and is proved once for every callback that keeps a stated promise; for inline callbacks of array methods such as `map` and `every`, see [Check array callbacks](collections.md#check-array-callbacks).
+In TypeScript or a [`.vts` module](../vts.md), you can verify a function once for every callback that meets its contract. For inline callbacks in `map` or `every`, see [Check array callbacks](collections.md#check-array-callbacks).
 
 ## Verify a callback once for all valid implementations
 

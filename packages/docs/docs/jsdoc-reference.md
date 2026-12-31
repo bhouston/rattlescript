@@ -5,8 +5,6 @@ description: Look up VerifyScript JSDoc tags by purpose, with syntax, placement 
 
 # JSDoc Reference
 
-This page lists every VerifyScript JSDoc tag by purpose, with its syntax, where it goes and an example.
-
 Use `@requires` for what callers must provide and `@ensures` for what a function promises on a normal return. Write each clause on its own line in a `/** ... */` comment immediately above the code it describes.
 
 ```js

@@ -5,8 +5,6 @@ sidebar_label: Statements
 
 # Statements, `throw` and `try`
 
-This page lists which conditions, loops, locals, `switch` statements, operators on constants, `throw` and `try` statements a checked function can use.
-
 | Feature                             | Status      | Notes                                                                                                                                                                                                                               |
 | ----------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `if`, `else`, ternary, early return | Supported   | A condition can be [any scalar](#values-as-conditions).                                                                                                                                                                             |

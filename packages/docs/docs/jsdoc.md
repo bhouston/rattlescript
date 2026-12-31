@@ -4,7 +4,7 @@ description: Add preconditions, postconditions and loop invariants to JavaScript
 
 # JavaScript and TypeScript with JSDoc
 
-This guide shows how to state what a JavaScript or TypeScript function must do in JSDoc tags and check it, from a first `@requires` and `@ensures` to loops, lemmas and run-time checks.
+Use `@requires` to state what callers must provide and `@ensures` to state what the function guarantees when it returns normally.
 
 The examples use the `vsc` command from [`verifyscript`](tutorial.md#1-install). For every tag and where it goes, see the [JSDoc Reference](jsdoc-reference.md).
 

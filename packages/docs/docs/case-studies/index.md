@@ -4,13 +4,13 @@ title: Case studies
 
 # Case studies
 
-We found **313 bugs in 48 of 58 projects** while adding contracts to them. Each study lists every bug with the functions it affects, and shows the contracts and their limits.
+We used VerifyScript to find **313 bugs in 48 of 58 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
 
-One mistake repeated in many functions counts as one bug. Every bug counted here reproduces on the original code through the public API. Findings that we are not sure about are listed on the pages as suspected bugs and are not counted.
+We count a mistake once, even if it affects several functions. We reproduce each bug through the original project’s public API. We list suspected bugs separately and exclude them from the totals.
 
 ## Finding bugs in mature projects
 
-We found **279 bugs affecting 505 functions in 37 of 45 projects** that are tested and widely used, while adding contracts to our forks. Some need unusual inputs or extreme numbers.
+We checked forks of 45 popular open-source projects. We found **279 bugs affecting 505 functions and methods** in 37 of them. Some bugs require unusual inputs or extreme values.
 
 | Project                                   | Bugs | Functions affected | What we found                                                                                                                                          |
 | ----------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
