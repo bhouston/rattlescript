@@ -6886,6 +6886,7 @@ class Execution {
     });
     const rounding: string[] = [];
     const lengths = new Map<string, Arith>();
+    const arrayInputs: Record<'ordinary' | 'view', ObjectTerm[]> = { ordinary: [], view: [] };
     const args = fn.params.map(({ name, sort, range, class: type, set, typed, nullable }, i): AnyTerm | Coll => {
       const symbol = 'p' + i;
       if (isMixed(sort)) {
@@ -6894,8 +6895,16 @@ class Execution {
         if (read.has(name) || sortParts(sort).base !== 'float32') narrow(domain);
         return term;
       }
-      if (sort === 'object' && this.heap)
-        return fn.constructs && !i ? this.heap.make() : this.heap.object(name, type, !!nullable);
+      if (sort === 'object' && this.heap) {
+        const object = fn.constructs && !i ? this.heap.make() : this.heap.object(name, type, !!nullable);
+        // Views may share storage with each other. No ordinary array is a view.
+        const { arrayKind } = fn.params[i]!;
+        if (arrayKind && !nullable) {
+          for (const other of arrayInputs[arrayKind === 'view' ? 'ordinary' : 'view']) narrow(object.z.neq(other.z));
+          arrayInputs[arrayKind].push(object);
+        }
+        return object;
+      }
       if (isCollection(sort)) {
         const { coll, facts } = freshCollection(this.ctx, sort, symbol, 'key' + this.fresh++);
         path = path.and(facts);
