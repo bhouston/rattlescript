@@ -42,6 +42,7 @@ export {
   fixedReplacement,
   type Place,
   parseMatch,
+  matchBounds,
   parseRegex,
 } from './regex.js';
 export {

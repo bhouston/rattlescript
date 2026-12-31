@@ -27,7 +27,7 @@ import {
   fixedText,
   literalParts,
   parseMatch,
-  parseRegex,
+  matchBounds,
   type Match,
   maxRepeat,
   templateParts,
@@ -122,7 +122,7 @@ function patternOf(
     const groups = hasGroups(regex);
     if (!replaces && groups) throw new Error(`Unsupported regular expression ${regex}: a group`);
     // Refuse what no use of a pattern takes. Less is known of a replacement than for a match that is exact.
-    parseRegex(regex);
+    matchBounds(regex);
     const match = replaces ? exactMatch(regex) : parseMatch(regex);
     // A `$1` stands for a group only with a regular expression.
     const value = match && !(groups && replaces === 'captures') ? fixedText(match) : undefined;
@@ -571,7 +571,7 @@ const matchForm =
 /** A regular expression that test() can take, or the reason why not. */
 export function parsed(regex: string, node: ts.Node): string {
   try {
-    parseRegex(regex);
+    matchBounds(regex);
     return regex;
   } catch (error) {
     return fail(node, (error as Error).message);

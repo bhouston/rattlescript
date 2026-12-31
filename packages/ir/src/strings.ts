@@ -25,6 +25,7 @@ import {
   lastPart,
   matchCount,
   matchIndex,
+  matchTest,
   normalized,
   padding,
   partCount,
@@ -138,7 +139,7 @@ function unknownText(
   lemma: (fact: Bool) => void,
 ): Seq {
   const [s, pattern, value] = args.map(({ z }) => z) as [Seq, Seq, Seq];
-  const found = regex ? ctx.InRe(s, regexTerm(ctx, parseRegex(regex))) : s.contains(pattern);
+  const found = regex ? matchTest(s, regex, lemma) : s.contains(pattern);
   const literal = args.length > 3 ? undefined : constant(value);
   let result = replaced(ctx, global ? 'replaceAll' : 'replaceFirst', args, regex);
   if (regex && !global) {

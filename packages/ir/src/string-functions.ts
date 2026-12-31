@@ -4,6 +4,7 @@ import {
   anything,
   anyUnit,
   matchElements,
+  matchBounds,
   matchFacts,
   matchShape,
   parseMatch,
@@ -24,6 +25,19 @@ import { stringLiteral } from './terms.js';
 type Assume = (fact: Bool) => void;
 
 const matches = (z: Seq, pattern: string) => z.ctx.InRe(z, regexTerm(z.ctx, parseRegex(pattern)));
+
+/** Whether a string matches a pattern. With a large Unicode property, only some matches and mismatches are known. */
+export function matchTest(s: Seq, literal: string, assume: Assume): Bool {
+  const { ctx } = s;
+  const { surely, maybe } = matchBounds(literal);
+  const within = (regex: Regex) => ctx.InRe(s, regexTerm(ctx, regex));
+  if (surely === maybe) return within(maybe);
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const test = ctx.Function.declare('#string.test ' + literal, ctx.String.sort(), ctx.Bool.sort()).call(s) as Bool;
+  assume(within(surely).implies(test));
+  assume(test.implies(within(maybe)));
+  return test;
+}
 
 // `\s` is WhiteSpace and LineTerminator, the characters that trimming removes. One expression for the whole string
 // is far easier for the solver than a test of its first or last character.
@@ -170,7 +184,8 @@ export function casedTest(test: Bool, { source, to }: Cased, pattern: string): B
         ? regex.units.isSubsetOf(uncasedUnits)
         : regex.items.every(uncased);
   const { ctx } = source;
-  const regex = parseRegex(pattern);
+  const { surely, maybe: regex } = matchBounds(pattern);
+  if (surely !== regex) return ctx.Bool.val(true);
   const same = test.eq(ctx.InRe(source, regexTerm(ctx, either(regex))));
   return uncased(regex) ? same : ascii(source).implies(same);
 }
@@ -423,7 +438,7 @@ export function aroundFirst(ctx: Context, s: Seq, literal: string, found: Bool, 
 export function matchIndex(ctx: Context, s: Seq, literal: string, assume: Assume): Arith {
   // oxlint-disable-next-line unicorn/no-array-sort
   const at = ctx.Function.declare('#string.search ' + literal, ctx.String.sort(), ctx.Int.sort()).call(s) as Arith;
-  assume(ctx.If(matches(s, literal), at.ge(0).and(at.le(s.length())), at.eq(-1)));
+  assume(ctx.If(matchTest(s, literal, assume), at.ge(0).and(at.le(s.length())), at.eq(-1)));
   return at;
 }
 

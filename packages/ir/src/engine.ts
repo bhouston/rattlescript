@@ -156,8 +156,8 @@ import {
   type AstVector,
   type Z3_ast_vector,
 } from 'z3-solver';
-import { exactMatch, parseRegex, regexTerm } from './regex.js';
-import { casedTest, literalPattern, replacedLengths, type Cased } from './string-functions.js';
+import { exactMatch, matchBounds, parseRegex, regexTerm } from './regex.js';
+import { casedTest, literalPattern, matchTest, replacedLengths, type Cased } from './string-functions.js';
 import {
   constant as constantText,
   decimal,
@@ -5072,8 +5072,15 @@ class Execution {
         }
         // Remaining methods take only strings and integers.
         const args = operands as (StringTerm | Whole)[];
+        // The body of a quantifier or a callback must stay free of assumptions.
+        const lemma = (fact: Bool) => {
+          if (!this.quantifierDepth) this.queries.push({ assume: fact });
+        };
         if (e.method === 'test') {
-          const test = this.ctx.InRe(args[0]!.z as Seq, regexTerm(this.ctx, parseRegex(e.regex!)));
+          const test = matchTest(args[0]!.z as Seq, e.regex!, lemma);
+          // Only some matches are known for a large Unicode property, so a counterexample can be impossible.
+          const { surely, maybe } = matchBounds(e.regex!);
+          if (surely !== maybe) this.fresh++;
           this.testCased(args[0]!.z as Seq, test, e.regex!);
           const { start, end, runs = [] } = exactMatch(e.regex!) ?? {};
           const ranges = runs.flatMap(({ units }) => units.ranges);
@@ -5086,10 +5093,6 @@ class Execution {
             });
           return { sort: 'boolean', z: test };
         }
-        // The body of a quantifier or a callback must stay free of assumptions.
-        const lemma = (fact: Bool) => {
-          if (!this.quantifierDepth) this.queries.push({ assume: fact });
-        };
         const define = (fact: Bool) => {
           if (this.quantifierDepth)
             throw new Unsupported(loc, `String method ${e.method} is unsupported in a quantifier or an array callback`);

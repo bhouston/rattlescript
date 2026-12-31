@@ -92,6 +92,7 @@ const yes = [
   // The groups of a pattern with the u flag.
   ["!s.startsWith('ab') || result.startsWith('ba')", "return s.replace(/([ab])([ab])/u, '$2$1');"],
   ['result === s || result.length >= s.length', String.raw`return s.replace(/(\u{61})(b+)/gu, '$2$1$1');`],
+  ['/^[a-z0-9]*$/.test(s) ? result === s : true', String.raw`return s.replace(/[^\p{L}\p{N}]+/gu, '-');`],
   // The same call gives the same text.
   ['result === s.replaceAll(t, v)', 'return s.replaceAll(t, v);'],
   ['result === s.replaceAll(/a/g, (x) => t + x + v)', 'return s.replaceAll(/a/g, (m) => t + (m + v));'],
@@ -148,6 +149,7 @@ const wrong = [
   [`!result.includes('"')`, String.raw`return s.replace(/(?<!\\)"/g, '');`],
   ['result === s', "return s.replace(/[^a]/gu, '-');"],
   ['result.length <= s.length', String.raw`return s.replace(/(\u{61})(b+)/gu, '$2$1$1');`],
+  ['result === s', String.raw`return s.replace(/\p{L}+/gu, '-');`],
 ] as const;
 test('rejects contracts that some replacement breaks, and marks the counterexample', async () => {
   const report = await check(wrong.map(print).join(''));
