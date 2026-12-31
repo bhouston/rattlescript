@@ -9,6 +9,10 @@ import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 const item = '#dense element';
+// An array of records has no readable cells here, but an empty one could also
+// be passed as an array of scalars. Keep that restriction across callees.
+const recordArrays = new WeakSet<HeapField[]>();
+const mixedArrays = 'Use a required array field with scalar elements. An array of records could alias a scalar array';
 const op = (operator: string, left: Expr, right: Expr): Expr => ({
   kind: 'binary',
   op: operator,
@@ -33,6 +37,7 @@ export function declareArray(at: ts.Node, heap: HeapField[], sort: Sort, refined
       at,
       'Use an array of bigint, string, boolean or number without a refinement in a function that changes an array',
     );
+  if (recordArrays.has(heap)) fail(at, mixedArrays);
   const previous = heap.find((field) => field.name === item);
   if (previous && previous.sort !== sort)
     fail(at, 'Two arrays can be the same object. Give all arrays that can change one element type');
@@ -45,9 +50,15 @@ export function declareArray(at: ts.Node, heap: HeapField[], sort: Sort, refined
 
 export function arrayFields(at: ts.Node, heap: HeapField[], shape: Shape) {
   for (const field of shape) {
+    if (field.array && typeof field.sort !== 'string' && !field.nil && !field.optional) {
+      if (heap.some((slot) => slot.name === item)) fail(at, mixedArrays);
+      recordArrays.add(heap);
+      continue;
+    }
     if (field.array) {
-      if (typeof field.sort !== 'string' || field.nil || field.optional)
-        fail(at, 'Use a required array field with scalar elements');
+      // ObjectWrites.field rejects access to a nullable array. When present it can
+      // still alias another array, so check its element type with the others.
+      if (typeof field.sort !== 'string' || field.optional) fail(at, 'Use a required array field with scalar elements');
       declareArray(at, heap, field.sort, !!field.refinement);
     } else if (typeof field.sort !== 'string') arrayFields(at, heap, field.sort);
   }

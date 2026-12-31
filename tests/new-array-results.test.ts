@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
+import { expectProofPair } from './proof-pair.js';
 import { verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-new-arrays-'));
@@ -239,8 +240,7 @@ describe('a caller of a function with the result T[]', () => {
   });
 
   test.each([
-    ['const r = tail(xs); r.push(1); return r.length;', 'can only read the array that tail returns'],
-    ['const r = tail(xs); r[0] = 1; return r.length;', 'can only read the array that tail returns'],
+    ['const r = tail(xs); const alias = r; r.push(1); return alias.length;', 'A mutable local array cannot be aliased'],
     [
       'const r = tail(xs); const q = r; q.push(1); return r.length;',
       'Only an array literal or a copy such as xs.slice()',
@@ -250,7 +250,7 @@ describe('a caller of a function with the result T[]', () => {
     ['tail(xs).push(1); return 0;', 'push is supported only on a local array'],
     ['tail(xs)[0] = 1; return 0;', 'Index assignment is supported only on a local array'],
     ['const a = [1]; const r = tail(a); a.push(2); return r.length;', 'cannot be passed to a function that returns'],
-  ])('cannot change it: %s', async (body, message) => {
+  ])('rejects unsupported mutations and aliases: %s', async (body, message) => {
     const { verified, messages } = await user(body);
     expect(verified).toEqual(['tail']);
     expect(messages).toEqual([expect.stringContaining(message)]);
@@ -264,5 +264,69 @@ export class Q {\n  constructor() {\n    /** @type {Array<number>} */\n    this.
     );
     expect(verified).not.toContain('Q.set');
     expect(messages).toEqual([expect.stringContaining('Expected [] as the new value of an array field')]);
+  });
+});
+
+test('the caller can change the new array a checked JavaScript function returns', async () => {
+  const source = `/**
+ * @param {readonly number[]} xs
+ * @returns {number[]}
+ * @ensures result.length === xs.length
+ */
+function copy(xs) { return xs.slice(); }
+/**
+ * @param {readonly number[]} list
+ * @param {number} x
+ * @returns {number[]}
+ * @requires list.length > 0
+ * @ensures result.length === list.length
+ */
+export function setFirst(list, x) {
+  const result = copy(list);
+  result[0] = x;
+  return result;
+}`;
+  const { messages, verified, path } = await check(source, 'mjs');
+  expect(messages).toEqual([]);
+  expect(verified).toContain('setFirst');
+  const { setFirst } = (await import(path)) as { setFirst: (xs: number[], x: number) => number[] };
+  const xs = [1, 2];
+  expect(setFirst(xs, 3)).toEqual([3, 2]);
+  expect(xs).toEqual([1, 2]);
+});
+
+test('a push changes the length of only the fresh result', async () => {
+  const property = 'result === xs.length + 1';
+  await expectProofPair({
+    source: `/** @ensures result.length === xs.length */
+      function copy<T>(xs: readonly T[]): T[] { return xs.slice(); }
+      /** @requires xs.length === 2
+       * @ensures target: ${property} */
+      export function subject(xs: readonly number[]): number {
+        const r = copy(xs);
+        r.push(1);
+        return r.length;
+      }`,
+    property,
+    replacement: 'result === xs.length',
+    witness: { 'xs.length': '2' },
+  });
+});
+
+test('an indexed write updates only the fresh result', async () => {
+  const property = 'result[0] === 7 && xs[0] === 1';
+  await expectProofPair({
+    source: `/** @ensures result.length === xs.length */
+      function copy(xs: readonly number[]): number[] { return xs.slice(); }
+      /** @requires xs.length === 1 && xs[0] === 1
+       * @ensures target: ${property} */
+      export function subject(xs: readonly number[]): number[] {
+        const r = copy(xs);
+        r[0] = 7;
+        return r;
+      }`,
+    property,
+    replacement: 'result[0] === 1',
+    witness: { 'xs.length': '1' },
   });
 });

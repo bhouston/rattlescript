@@ -1,3 +1,4 @@
+import { expectProofPair } from './proof-pair.js';
 import { packErrors, platforms } from './platforms.js';
 import { getContext } from '../packages/ir/src/engine.js';
 import { decode } from '../packages/ir/src/bytes.js';
@@ -649,4 +650,34 @@ test('a fresh Uint8Array clamps fill positions and copies sliced bytes', async (
       return c[0]!;
     }`),
   ).toEqual({ verified: ['f'], messages: [] });
+});
+
+test('pushing to an ordinary array cannot grow a typed array parameter', async () => {
+  await expectProofPair({
+    source: `/**
+ * @requires input.length === 4 && out.length <= 1000
+ * @ensures target: input.length === 4
+ */
+export function subject(input: Uint16Array, out: number[]): void {
+  out.push(input[0]!);
+}`,
+    property: 'input.length === 4',
+    replacement: 'input.length === 5',
+    witness: { 'input.length': '4' },
+  });
+});
+
+test('two ordinary parameters can still alias beside a typed array', async () => {
+  await expectProofPair({
+    source: `/**
+ * @requires a.length === 4 && b.length === 4 && view.length === 4
+ * @ensures target: b.length === 4 || b.length === 5
+ */
+export function subject(a: number[], b: number[], view: Uint16Array): void {
+  a.push(view[0]!);
+}`,
+    property: 'b.length === 4 || b.length === 5',
+    replacement: 'b.length === 4',
+    witness: { 'alias.a.b': 'true', 'b.length': '4' },
+  });
 });
