@@ -525,3 +525,18 @@ export class Raycaster {
   ])
     expect((await check(bad)).diagnostics.map((d) => d.message)).toContain('Postcondition failed');
 });
+
+test('a readonly class result retains the identity of the field', async () => {
+  const source = loader(`/** @returns {Readonly<Header>}
+    * @ensures result === this.header */
+    getHeader() { return this.header; }`);
+  expect(await check(source)).toEqual({ verified: ['Loader.getHeader'], diagnostics: [] });
+  expect((await check(source.replace('===', '!=='))).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: expect.any(Object),
+  });
+  expect((await check(source.replace('Readonly<Header>', 'Readonly<number>'))).diagnostics[0]?.message).toContain(
+    'Expected a supported @return type',
+  );
+  expect((await check('/** @typedef {number} Readonly */\n' + source)).diagnostics.length).toBeGreaterThan(0);
+});
