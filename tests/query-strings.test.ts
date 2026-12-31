@@ -89,9 +89,10 @@ export function letter(c) { return String.fromCharCode(c); }`;
         .replace('=== c', '=== 65535'),
     ),
   ).toMatchObject({ verified: ['letter'], diagnostics: [] });
-  expect((await check(source.replace('Code(c)', 'Code(c,c)'))).diagnostics[0]?.message).toContain(
-    'one integer argument',
-  );
+  const two = source.replace('Code(c)', 'Code(c,c)');
+  expect((await check(two)).diagnostics[0]?.message).toBe('Postcondition failed');
+  expect((await check(two.replace('=== 1', '=== 2'))).verified).toEqual(['letter']);
+  expect((await check(source.replace('Code(c)', 'Code()'))).diagnostics[0]?.message).toContain('one or more numbers');
 });
 
 test('String of a parsed number cannot be empty', async () => {
@@ -209,7 +210,7 @@ test.each(['1', '37', '0', '2.5', '-2', 'n'])('rejects toString with the radix %
     `/** @param {int} n\n * @returns {string} */\nexport function f(n) { return n.toString(${radix}); }`,
   );
   expect(report.diagnostics.map((d) => d.message)).toEqual([
-    'Expected a number and a literal radix from 2 to 36 for toString',
+    'Expected a number or bigint and a literal radix from 2 to 36 for toString',
   ]);
 });
 

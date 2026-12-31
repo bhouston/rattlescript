@@ -170,6 +170,7 @@ import {
   constant as constantText,
   decimal,
   decimalLength,
+  digitSet,
   exactReplacement,
   joinedText,
   matchLengths,
@@ -904,6 +905,7 @@ function radixValue(text: string, { radix, upper }: RadixText): number | undefin
 const impure = (q: Query | Assumption) => 'assume' in q && !q.total;
 
 type Whole = { sort: 'number'; z: Arith };
+type TextCall = Extract<Expr, { kind: 'string' }>;
 
 /** `Number(text)`, or undefined where an engine can round a number with more than 20 significant digits in two ways. */
 const numberOf = (text: string) => (text.replace(/\D/g, '').length <= 20 ? Number(text) : undefined);
@@ -1648,6 +1650,10 @@ class Execution {
    * is `printed` where a text is made from it.
    */
   readonly digits = { allowed: false, used: false, printed: false };
+  /** Whether each index of a code unit, and each number of a new one, has to be an integer with a code unit. */
+  readonly unitIndexes = { exact: true };
+  /** The calls of `charCodeAt` whose result is a float64, so that it can be NaN. */
+  private readonly floatUnits = new Set<Expr>();
   /** The function that the queries are about. */
   private checking!: Fn;
   /** An integer that the assumption determines for the value of a term. */
@@ -2335,6 +2341,120 @@ class Execution {
       unsafe: guard ? guard.not().and(valid.not()) : valid.not(),
       needed: true,
     };
+  }
+
+  /**
+   * An argument of a string method as an integer, where JavaScript converts any number to one as `other` does. At first
+   * it has to be a safe integer, which makes most proofs easier. See `eitherIndex`.
+   */
+  private integerArgument(e: Expr, other: (x: fp.FloatTerm) => Arith, env: Env, path: Bool): Arith {
+    if (e.kind !== 'convert' || e.target !== 'number') return this.expr(e, env, path).z as Arith;
+    const { loc } = e;
+    const given = this.anyExpr(e.operand, env, path);
+    if (given.sort !== 'float64') {
+      const operand: Expr = { kind: 'var', name: '#argument', loc };
+      return this.expr({ ...e, operand }, new Map(env).set(operand.name, given), path).z as Arith;
+    }
+    const { integer, unsafe } = this.integerFrom(given, path);
+    if (!unsafe) return integer.z;
+    if (!this.unitIndexes.exact) return other(given);
+    const message = 'Conversion to int requires a safe integer';
+    this.queries.push({ loc, kind: 'code-unit', message, hint: e.hint, formula: path.and(unsafe) });
+    return integer.z;
+  }
+
+  /** ToIntegerOrInfinity for the index of a code unit. A position before the text, or after the longest one, is -1. */
+  private unitIndex(e: Expr, env: Env, path: Bool): Arith {
+    const { ctx } = this;
+    const position = (x: fp.FloatTerm) => {
+      const [none, first] = [ctx.Int.val(-1), ctx.Int.val(0)];
+      const whole = this.freed(this.projected(x), x.z.ge(1).and(x.z.le(Number.MAX_SAFE_INTEGER)), 1);
+      const inside = ctx.If(x.z.gt(Number.MAX_SAFE_INTEGER), none, whole);
+      return ctx.If(x.z.isNaN(), first, ctx.If(x.z.le(-1), none, ctx.If(x.z.lt(1), first, inside))) as Arith;
+    };
+    return this.integerArgument(e, position, env, path);
+  }
+
+  /** `s.charCodeAt(i)` as a float64, which is NaN outside the text. */
+  private codeAt({ args, loc }: TextCall, env: Env, path: Bool): fp.FloatTerm {
+    const { z: text } = this.expr(args[0]!, env, path) as StringTerm;
+    const index = this.unitIndex(args[1]!, env, path);
+    const operands: (StringTerm | Whole)[] = [
+      { sort: 'string', z: text },
+      { sort: 'number', z: index },
+    ];
+    let outside: Bool | undefined;
+    const report = (_: string, violation: Bool) => (outside = violation);
+    const { z } = stringOperation(
+      this.ctx,
+      'charCodeAt',
+      operands,
+      report,
+      () => {},
+      () => {},
+    );
+    if (!outside) throw new Unsupported(loc, 'Expected the bounds of a text');
+    if (!this.quantifierDepth) this.units.push({ code: z as Arith, text, index });
+    return fp.fromWhole({ valid: outside.not(), z: z as Arith, limit: 0xffff });
+  }
+
+  /** `String.fromCharCode(...codes)`. Each number gives one code unit. */
+  private codesText(array: ArrayValue, env: Env, path: Bool, loc: Location): StringTerm {
+    const { ctx } = this;
+    const unit = (index: Arith) => {
+      const operand: Expr = { kind: 'var', name: '#code', loc };
+      const code: Expr = { kind: 'convert', target: 'number', operand, loc };
+      return this.codeUnit(code, new Map(env).set(operand.name, array.read(index)), path);
+    };
+    const size = difference(array.length, ctx.Int.val(0), new Map());
+    if (size !== undefined && size <= 32) {
+      const units = Array.from({ length: Number(size) }, (_, k): Whole => ({
+        sort: 'number',
+        z: unit(ctx.Int.val(k)),
+      }));
+      return stringOperation(
+        ctx,
+        'fromCharCode',
+        units,
+        () => {},
+        () => {},
+        () => {},
+      ) as StringTerm;
+    }
+    const z = ctx.String.const('#codes' + this.fresh++);
+    this.queries.push({ assume: z.length().eq(ctx.If(array.length.gt(0), array.length, ctx.Int.val(0))) as Bool });
+    // Few proofs need the characters.
+    this.digits.used ||= array.sort === 'number';
+    if (array.sort === 'number' && this.digits.allowed) {
+      const k = ctx.Int.const('#code' + this.fresh++);
+      const same = z
+        .at(k)
+        .toCode()
+        .eq((array.read(k) as Whole).z.mod(65536));
+      this.queries.push({ assume: ctx.ForAll([k], k.ge(0).and(k.lt(array.length)).implies(same)) });
+    }
+    return { sort: 'string', z };
+  }
+
+  /** ToUint16 */
+  private codeUnit(e: Expr, env: Env, path: Bool): Arith {
+    const { ctx } = this;
+    const unit = (x: fp.FloatTerm) => {
+      const known = fp.constant(x.z);
+      if (known !== undefined) return ctx.Int.val(known & 0xffff);
+      const low = this.freed(ctx.BV2Int(toWord(x).extract(15, 0), false) as Arith, ctx.Bool.val(true), 0, 0xffff);
+      return ctx.If(fp.classify('isFinite', x), low, ctx.Int.val(0)) as Arith;
+    };
+    return this.integerArgument(e, unit, env, path);
+  }
+
+  /** `z`, a conversion that few proofs need and that is hard for the solver, with its range where `when` holds. */
+  private freed(z: Arith, when: Bool, min: number, max?: number): Arith {
+    if (this.quantifierDepth || this.ctx.isIntVal(z)) return z;
+    const range = max === undefined ? z.ge(min) : z.ge(min).and(z.le(max));
+    this.queries.push({ assume: when.implies(range) });
+    this.relaxed.push([z, this.ctx.Int.const('#converted' + z.id())]);
+    return z;
   }
 
   private projected(x: fp.FloatTerm): Arith {
@@ -4142,6 +4262,9 @@ class Execution {
           this.queries.push({ assume: path.implies(classTest(value, 'isArray', 'Array')) });
           return value;
         }
+        const unit = e.target === 'float64' && e.operand.kind === 'string' && e.operand.method === 'charCodeAt';
+        if (unit && !this.unitIndexes.exact) return this.codeAt(e.operand as TextCall, env, path);
+        if (unit) this.floatUnits.add(e.operand);
         const source = this.anyExpr(e.operand, env, path);
         if (source.sort === 'unknown' || source.sort === 'nullable' || source.sort === 'generic' || isMixed(e.target))
           return this.retype(e, source, env, path);
@@ -5190,7 +5313,13 @@ class Execution {
           const upper = upperDigits(e.args[0]!);
           if (upper) return evaluate(upper);
         }
-        const operands = e.args.map((x) => evaluate(x));
+        if (e.spread) return this.codesText(this.arrayValue(e.spread, env, path), env, path, loc);
+        const integer = (z: Arith): Whole => ({ sort: 'number', z });
+        const operands = e.args.map((x, k) => {
+          if (e.method === 'fromCharCode') return integer(this.codeUnit(x, env, path));
+          const indexed = ['charAt', 'charCodeAt', 'codePointAt'].includes(e.method);
+          return indexed && k ? integer(this.unitIndex(x, env, path)) : evaluate(x);
+        });
         if (e.method === 'String') {
           const x = operands[0]!;
           if (x.sort === 'float64') {
@@ -5251,7 +5380,9 @@ class Execution {
           e.method,
           args,
           (message, violation) => {
-            if (e.method === 'split' || e.method === 'at') missing.push(violation);
+            if (['split', 'at', 'codePointAt'].includes(e.method)) missing.push(violation);
+            else if (this.floatUnits.has(e))
+              this.queries.push({ loc, kind: 'code-unit', message, formula: path.and(violation) });
             else this.queries.push({ loc, message, formula: path.and(violation) });
           },
           define,
@@ -5275,7 +5406,7 @@ class Execution {
         if (missing.length)
           return {
             sort: 'nullable',
-            type: nullable('string', { null: false, undefined: true }) as Nullable,
+            type: nullable(result.sort as Sort, { null: false, undefined: true }) as Nullable,
             null: this.ctx.Bool.val(false),
             undefined: this.ctx.Or(...missing),
             value: result,
@@ -5299,10 +5430,14 @@ class Execution {
           const [x, radix, upper] = args as Whole[];
           const base = Number(this.ctx.isIntVal(radix!.z) && radix!.z.value());
           const text = result.z as Seq;
+          // Only the form of the text of a large bigint is known.
+          if (operands[0]!.sort === 'bigint') this.fresh++;
           this.radixTexts.set(text.id(), { text, x: x!.z, safe: safe(x!.z), radix: base, upper: !!upper });
         }
         // The same holds for the tables of a normal form and of a language.
         if (e.method === 'normalize' || e.method.includes('ocale')) this.fresh++;
+        // Only a part of the text with a filler that is not constant is known.
+        if (e.method.startsWith('pad') && args[2] && constantText(args[2].z as Seq) === undefined) this.fresh++;
         if (result.sort === 'boolean' && e.args.length === 2)
           this.testCased(
             args[0]!.z as Seq,
@@ -6119,6 +6254,37 @@ class Execution {
     return whole;
   }
 
+  /** What `parseInt(text, radix)` gives for a text of digits alone, if every number that they can write is safe. */
+  private radixDigits(result: fp.FloatTerm, text: Seq, radix = NaN) {
+    if (!Number.isInteger(radix) || radix < 2 || radix > 36 || radix === 10) return;
+    this.digits.used = true;
+    if (!this.digits.allowed || this.quantifierDepth) return;
+    const { ctx } = this;
+    const limits: number[] = [];
+    while (radix ** (limits.length + 1) - 1 <= Number.MAX_SAFE_INTEGER) limits.push(radix ** (limits.length + 1) - 1);
+    const pattern = `/^[${digitSet(radix, 0, true)}]{1,${limits.length}}$/`;
+    const when = ctx.InRe(text, regexTerm(ctx, parseRegex(pattern)));
+    const z = ctx.Int.const('#parsed' + this.fresh++);
+    const most = limits.map((limit, k) =>
+      text
+        .length()
+        .gt(k + 1)
+        .or(z.le(limit).and(result.z.le(limit))),
+    );
+    const facts = ctx.And(z.ge(0), result.z.ge(0), fp.classify('isInteger', result), ...most);
+    this.queries.push({ assume: when.implies(facts) });
+    result.digits = { when, z };
+    this.hosted.push({
+      input: text,
+      result: result.z,
+      value: (input) => {
+        const value = Number.parseInt(String(input), radix);
+        return Number.isSafeInteger(value) || Number.isNaN(value) ? value : undefined;
+      },
+      inverse: (x) => x.toString(radix),
+    });
+  }
+
   /** What a getter of a Date gives. Its contract says more. Only the offset can have a fraction. */
   private getter({ spec: { name }, host }: ExternalCall, time: fp.FloatTerm, invalid: Bool): fp.FloatTerm {
     const { ctx } = this;
@@ -6246,6 +6412,7 @@ class Execution {
             inverse: (x) => (Object.is(x, -0) ? '-0' : String(x)),
           });
         }
+        this.radixDigits(result, text.z, fp.constant(radix.z));
         // ECMA-262 ParseInt allows approximation after 20 significant digits. Keep only safe integers in either radix.
         for (const [base, literals] of [
           [10, this.decimalLiterals],
@@ -7421,7 +7588,7 @@ function escaping(body: Stmt[]): Stmt[] {
 const intrinsicCanThrow = (e: Expr): boolean =>
   // JavaScript engines may throw RangeError for a long argument list, even for a valid array.
   (e.kind === 'join' && !!e.spreadArgs) ||
-  (e.kind === 'math' && !!e.spread && e.spread.kind !== 'elements') ||
+  ((e.kind === 'math' || e.kind === 'string') && !!e.spread && e.spread.kind !== 'elements') ||
   (e.kind === 'string' && (e.method === 'encodeURIComponent' || e.method === 'decodeURIComponent')) ||
   (e.kind === 'iterate' && e.method === 'flatMap' && e.body.kind === 'parts');
 
@@ -7539,6 +7706,7 @@ async function solveAlone(
   // Integers make most proofs about dates fast, but some arithmetic on them slow. See `eitherNumber`.
   let integers = true;
   let used = false;
+  let exact = true;
   // What the digits of a text say needs strings, integers and binary64 values in one proof. See `either`.
   let digits = false;
   let parses = false;
@@ -7571,6 +7739,7 @@ async function solveAlone(
       );
       execution.integers.allowed = integers;
       execution.digits.allowed = digits;
+      execution.unitIndexes.exact = exact;
       settings.clauseGoals?.delete(fn);
       const problem = execution.build(fn, !!items, usesWords(fn));
       if (defined)
@@ -7608,17 +7777,30 @@ async function solveAlone(
       return { diagnostic, refuted: execution?.refuted };
     }
   };
+  // Most code reads code units inside a text. Elsewhere, ask again about any number as an index.
+  const eitherIndex = async (run: () => Promise<ProofDiagnostic | undefined>, guesses: Expr[]) => {
+    const first = await run();
+    if (first?.kind !== 'code-unit' || certify) return first;
+    for (const guess of guesses) dropped.delete(guess);
+    exact = false;
+    try {
+      const second = await run();
+      return second?.message.startsWith(inconclusive()) ? first : second;
+    } finally {
+      exact = true;
+    }
+  };
   // Without an answer about integers, or with a guess about a loop that they lost, ask again about binary64 values.
   // Only a run that looks for loop invariants can find the guesses again.
   const eitherNumber = async (run: () => Promise<ProofDiagnostic | undefined>, body: Stmt[] = []) => {
-    const first = await run();
     const guesses: Expr[] = [];
     forEachLoop(body, (loop) => guesses.push(...(loop.candidates ?? [])));
+    const first = await eitherIndex(run, guesses);
     if (!first || !used || certify || (first.counterexample && !guesses.some((c) => dropped.has(c)))) return first;
     for (const guess of guesses) dropped.delete(guess);
     integers = false;
     try {
-      return await run();
+      return await eitherIndex(run, guesses);
     } finally {
       integers = true;
     }

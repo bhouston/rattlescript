@@ -498,13 +498,11 @@ test('quantifiers and error budgets match their runtime versions', { timeout: 12
 
 test('operations outside the model never verify', async () => {
   const calls: [params: string, facts: string, body: string][] = [
-    ['x: string, i: int', 'x === "ab" && i === 2', 'x.charCodeAt(i)'],
     ['x: string, i: int', 'x === "ab" && i === -1', 'x[i]'],
     ['a: readonly number[], i: int', 'a.length === 2 && i === 2', 'a[i]'],
     ['a: readonly number[], i: number', 'a.length === 2 && i === 0.5', 'a[i]'],
     ['x: int', 'x === 9007199254740991', 'x + 1'],
     ['x: int', 'x === 4503599627370497', 'x * 2'],
-    ['x: string, i: number', 'x === "ab" && i === 0.5', 'x.charAt(i)'],
     ['x: int, y: int', 'x === 1 && y === 0', 'x % y'],
     ['x: int, y: int', 'x === 1 && y === 0', 'Math.floor(x / y)'],
     ['x: bigint, y: bigint', 'x === 1n && y === 0n', 'x / y'],
