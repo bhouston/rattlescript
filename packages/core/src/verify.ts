@@ -90,10 +90,10 @@ export interface Options {
   inlineCalls?: boolean;
   /** Assume all consumers of exported regular expressions are supplied and use static ES module imports. */
   closedRegexImports?: boolean;
-  /** Experimentally require evidence of understood stores for proofs that depend on fields. */
-  strictStores?: boolean;
   /** With strictStores, separate writes confined to fresh local data objects. */
   storeIdentity?: boolean;
+  /** Experimentally require evidence of understood stores for proofs that depend on fields. */
+  strictStores?: boolean;
   /** Experimentally use proved field effects at calls to simple methods with explicit permissions. */
   checkedFrames?: boolean;
   /** A call selected for a checked summary during lowering. A retry can report the same site again. */
