@@ -1241,6 +1241,43 @@ test('an unset field copied through an array (#2168)', async () => {
   expect((await check(program('x: number = 1;'), 'ts')).verified).toContain('P.ok');
 });
 
+test('unchecked calls resolve shared receiver methods once per type and follow late arguments (#3133)', () => {
+  const file = join(directory, 'receivers.ts');
+  writeFileSync(
+    file,
+    `
+class Sink { put(value: number) { return value; } }
+function run(sink: Sink, actual: string) {
+  let receiver: any = sink;
+  ${'receiver = sink;'.repeat(40)}
+  receiver.put(actual);
+}`,
+  );
+  const program = ts.createProgram([file], { noLib: true, strict: true });
+  const source = program.getSourceFile(file)!;
+  const checker = program.getTypeChecker();
+  const getProperty = checker.getPropertyOfType.bind(checker);
+  let lookups = 0;
+  vi.spyOn(checker, 'getPropertyOfType').mockImplementation((type, name) => {
+    const symbol = getProperty(type, name);
+    if (name !== 'put' || !symbol) return symbol;
+    // TypeScript can synthesize a fresh symbol for the same declarations.
+    if (++lookups > 10) throw new Error('Repeated lookup of a known method');
+    return Object.create(symbol) as ts.Symbol;
+  });
+  const graph = copiedValues(
+    [source],
+    checker,
+    () => '',
+    () => undefined,
+  );
+  const sink = source.statements[0] as ts.ClassDeclaration;
+  const put = sink.members[0] as ts.MethodDeclaration;
+  const parameter = put.parameters[0]!.name as ts.Identifier;
+  expect(graph.originsOf(parameter).map((node) => node.getText())).toEqual(['value', 'actual']);
+  expect(lookups).toBeGreaterThan(0);
+});
+
 test('a cyclic indexed receiver follows all four members without expanding a fifth level (#3148)', () => {
   const file = join(directory, 'tree.ts');
   writeFileSync(
