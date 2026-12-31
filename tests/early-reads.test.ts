@@ -754,13 +754,31 @@ describe.each([false, true])('code that the check cannot follow, isolated: %s', 
       'a copy of the options under calculated keys',
       'fill(this, { y: a }); this.x = a; this.y = a;',
       '',
-      'function fill(/** @type {any} */ to, /** @type {any} */ from) { for (const k of Object.keys(from)) if (from[k] !== undefined) to[k] = from[k]; }',
+      `function fill(/** @type {any} */ to, /** @type {any} */ from) {
+        for (const k of Object.keys(from)) {
+          const value = from[k];
+          if (typeof value === 'number') to[k] = value;
+        }
+      }`,
     ],
   ])('accepts %s', async (_, body, members = '', before = '') => {
     const source = js(body, members, before).replace('/** @type {number} */ a', fn);
     const { verified, diagnostics } = await check(source, { isolated });
     expect(verified, JSON.stringify(diagnostics)).toContain('C.read');
   });
+});
+
+test('an unchecked copy of the options under calculated keys can change a numeric field', async () => {
+  const source = js(
+    "this.x = a; this.y = a; fill(this, { y: 'wrong' });",
+    '',
+    'function fill(/** @type {any} */ to, /** @type {any} */ from) { for (const k of Object.keys(from)) if (from[k] !== undefined) to[k] = from[k]; }',
+  );
+  const { verified, diagnostics } = await check(source);
+  expect(verified).not.toContain('C.read');
+  expect(diagnostics.map((d) => d.message).join('\n')).toMatch(
+    /Field y .*from\[k\] comes from a member of a value of type any/,
+  );
 });
 
 test('an isolated function stops at a class with an early read', async () => {
