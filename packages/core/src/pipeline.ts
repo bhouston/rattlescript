@@ -847,7 +847,15 @@ async function checkGroup(
   if (config.storePolicy)
     for (const fn of functions) {
       if (fn.trusted || fn.refused) continue;
-      const message = config.storePolicy(fn);
+      const reasons = config.onStudy && new Set<string>();
+      const message = config.storePolicy(fn, reasons);
+      if (reasons?.size)
+        config.onStudy?.({
+          kind: 'stores',
+          file: sourceOfMethod(fn.loc.file) ?? fn.loc.file,
+          name: displayName(fn.name, config),
+          reasons: [...reasons],
+        });
       if (!message) continue;
       fn.refused = message;
       refusals.set(diagnosticKey({ ...fn.loc, message }), fn);
@@ -1150,6 +1158,7 @@ async function checkProgram(
     const own = new Set([...sourcesOf(files), ...others]);
     const elsewhere = new Set(all.filter((file) => !own.has(file)));
     const trustedElsewhere = trustedCode.flatMap(([file, bodies]) => (elsewhere.has(file) ? bodies : []));
+    const start = config.onStudy ? performance.now() : 0;
     const group = await checkGroup(
       files,
       others,
@@ -1163,6 +1172,7 @@ async function checkProgram(
       collectors,
       contractHelper,
     );
+    config.onStudy?.({ kind: 'group', files: [...files], elapsedMs: performance.now() - start });
     if (collectors.loops)
       for (const fn of group.functions) {
         if (fn.expanded || fn.trusted || fn.linked) continue;
@@ -1567,7 +1577,16 @@ async function checkClasses(
   };
   const offset = collectors.clauses?.goals.length ?? 0;
   // The caller gets each summary at once and not in the result, so give it its place here.
-  const { onSummary, onProgress, onCheckedFrame } = config;
+  const { onSummary, onProgress, onCheckedFrame, onStudy } = config;
+  if (onStudy) {
+    const original = (file: string) => classes.generated.get(resolve(file))?.source.fileName ?? file;
+    config.onStudy = (event) =>
+      onStudy(
+        event.kind === 'group'
+          ? { ...event, files: event.files.map(original) }
+          : { ...event, file: original(event.file) },
+      );
+  }
   if (onCheckedFrame) config.onCheckedFrame = (site) => onCheckedFrame(locate(site));
   if (onProgress)
     config.onProgress = (event) =>

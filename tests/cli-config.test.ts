@@ -120,8 +120,14 @@ test('checked frames accept a proved call through both the config and the CLI', 
       run() { this.clear(); }
     }`,
   );
-  const config = defineConfig({ isolated: true, files: ['point.js'], json: true, checkedFrames: true });
+  const config = defineConfig({ isolated: true, files: ['point.js'], json: true });
   write('verify.config.js', 'export default ' + JSON.stringify(config));
+  const sites = (...flags: string[]) => JSON.parse(run('check', '--study-metrics', ...flags).stdout).metrics.sites;
+  expect(sites()).toMatchObject([{ callee: 'Point.clear' }]);
+  expect(sites('--no-checked-frames')).toEqual([]);
+  write('verify.config.js', 'export default ' + JSON.stringify({ ...config, checkedFrames: false }));
+  expect(sites()).toEqual([]);
+  expect(sites('--checked-frames')).toHaveLength(1);
   const checked = JSON.parse(run('check').stdout);
   expect(checked).toMatchObject({ verified: ['Point.clear', 'Point.run'], diagnostics: [] });
   expect(
@@ -151,7 +157,6 @@ test('store identity refines strict stores through config and CLI', () => {
     files: ['local.js'],
     json: true,
     strictStores: true,
-    storeIdentity: true,
   });
   write('verify.config.js', 'export default ' + JSON.stringify(config));
   const check = (...args: string[]) => JSON.parse(run('check', ...args).stdout);

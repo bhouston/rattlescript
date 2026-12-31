@@ -58,11 +58,11 @@ export const command = defineCommand({
       },
       'checked-frames': {
         type: 'boolean',
-        describe: 'Experimentally use proved method contracts and field permissions at eligible calls',
+        describe: 'Use proved method contracts at eligible calls (on by default for ordinary checks)',
       },
       'store-identity': {
         type: 'boolean',
-        describe: 'With --strict-stores, separate writes confined to fresh local data objects',
+        describe: 'With --strict-stores, separate writes confined to fresh local data objects by default',
       },
       'strict-stores': {
         type: 'boolean',
@@ -253,6 +253,8 @@ export const command = defineCommand({
           : verify;
     if (args.studyMetrics) {
       const sites = new Map<string, Parameters<NonNullable<typeof options.onCheckedFrame>>[0]>();
+      const events: Parameters<NonNullable<typeof options.onStudy>>[0][] = [];
+      options.onStudy = (event) => events.push(event);
       let retries = 0;
       options.onFrameRetry = () => retries++;
       let attempts = 0;
@@ -269,6 +271,7 @@ export const command = defineCommand({
         attempts,
         resources,
         sites: [...sites.values()],
+        events,
         elapsedMs: performance.now() - start,
         peakRSSKiB: process.resourceUsage().maxRSS,
       };

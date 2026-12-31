@@ -37,7 +37,6 @@ async function framed(source: string, count = 1) {
   const calls: string[] = [];
   const result = await check(source, {
     isolated: true,
-    checkedFrames: true,
     onCheckedFrame: (site) => calls.push(site.callee),
   });
   expect(calls).toEqual(Array.from({ length: count }, () => 'Point.clear'));
@@ -49,7 +48,6 @@ test('report each permission source without handing the observer a mutable proof
   const sites: unknown[] = [];
   const result = await check(source, {
     isolated: true,
-    checkedFrames: true,
     onCheckedFrame(site) {
       sites.push({ ...site, reads: [...site.reads], writes: [...site.writes] });
       (site.writes as string[]).pop();
@@ -98,14 +96,13 @@ test('checked frames leave calls without guarantees and conditional returns on e
 test('expand once after a weak summary, publishing only the final counts and proofs', async () => {
   const source = point(leaf.replace('Object.is(this.x, 0)', 'this.x>=0'), '@ensures this.x===0');
   const counts: number[] = [];
-  const baseline = await check(source, { isolated: true, onChecked: (n) => counts.push(n) });
+  const baseline = await check(source, { isolated: true, checkedFrames: false, onChecked: (n) => counts.push(n) });
   const actual: number[] = [];
   const names: string[] = [];
   const progress: string[] = [];
   let retries = 0;
   const options = {
     isolated: true,
-    checkedFrames: true,
     onFrameRetry: () => retries++,
     onProgress: (event: { status: string }) => progress.push(event.status),
     onChecked: (n: number) => actual.push(n),
@@ -129,6 +126,16 @@ test('expand once after a weak summary, publishing only the final counts and pro
   expect(retries).toBe(2);
 });
 
+test('an independent failure does not suppress expansion of a weak contract', async () => {
+  const source = point(leaf.replace('Object.is(this.x, 0)', 'this.x>=0'), '@ensures this.x===0').replace(
+    'y=0;',
+    'y=0;\n  /** @ensures this.y === 1 */\n  bad(){this.y=0;}',
+  );
+  const result = await framed(source);
+  expect(result.verified.toSorted()).toEqual(['Point.clear', 'Point.run']);
+  expect(result.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+});
+
 test('checked frames keep strict store refusals', async () => {
   const source = point(leaf, '@ensures this.x===0');
   const result = await check(source, { isolated: true, checkedFrames: true, strictStores: true });
@@ -141,7 +148,7 @@ test('checked frames identify the original TypeScript call', async () => {
     .replace('run(b)', 'run(b:Point):void')
     .replace('clear(){', 'clear():void{');
   const sites: unknown[] = [];
-  const result = await check(source, { checkedFrames: true, onCheckedFrame: (s) => sites.push(s) }, 'ts');
+  const result = await check(source, { onCheckedFrame: (s) => sites.push(s) }, 'ts');
   expect(result.diagnostics).toEqual([]);
   expect(sites).toMatchObject([{ file: expect.stringMatching(/\.ts$/), line: 12, callee: 'Point.clear' }]);
 });

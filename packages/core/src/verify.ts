@@ -56,6 +56,12 @@ export interface Options {
    * that hangs. A low value makes the result depend on the machine, so use `queryResourceLimit` to limit work.
    */
   queryTimeoutMs?: number;
+  /** Study telemetry from each attempt, including groups and direct strict-store refusals. */
+  onStudy?: (
+    event:
+      | { kind: 'group'; files: string[]; elapsedMs: number }
+      | { kind: 'stores'; file: string; name: string; reasons: string[] },
+  ) => void;
   /** Optional solver attempt telemetry, including unsuccessful probes. */
   onQuery?: (timing: QueryTiming) => void;
   /** Receive the number of non-trusted source functions submitted for verification in each group. */
@@ -96,11 +102,11 @@ export interface Options {
   inlineCalls?: boolean;
   /** Assume all consumers of exported regular expressions are supplied and use static ES module imports. */
   closedRegexImports?: boolean;
-  /** With strictStores, separate writes confined to fresh local data objects. */
+  /** With strictStores, separate writes confined to fresh local data objects by default. */
   storeIdentity?: boolean;
   /** Experimentally require evidence of understood stores for proofs that depend on fields. */
   strictStores?: boolean;
-  /** Experimentally use proved contracts with inferred or explicit field effects at simple method calls. */
+  /** Use proved method contracts at eligible calls. Defaults to true for verify and verification sessions. */
   checkedFrames?: boolean;
   /** A call selected for a checked summary during lowering. A retry can report the same site again. */
   onCheckedFrame?: (call: {
@@ -162,7 +168,7 @@ export async function verify(paths: string[], config: Options = {}): Promise<Rep
 // A summary may hide a fact that expansion proves. Keep each report and its successful
 // declarations together. Never mix proof cache entries from different lowering modes.
 async function checkWithFrames(paths: string[], config: Options, session?: { pass: ProofPass }) {
-  if (!config.checkedFrames) return analyze(paths, false, config, session);
+  if (config.checkedFrames === false) return analyze(paths, false, config, session);
   const { onSummary, onChecked, onCheckedFrame, onFrameRetry, onProgress } = config;
   const summaries: ContractSummary[] = [];
   const progress: Parameters<NonNullable<Options['onProgress']>>[0][] = [];
@@ -170,6 +176,7 @@ async function checkWithFrames(paths: string[], config: Options, session?: { pas
   let selections = 0;
   const options: Options = {
     ...config,
+    checkedFrames: true,
     onProgress: onProgress && ((event) => progress.push(event)),
     onSummary: onSummary && ((summary) => summaries.push(summary)),
     onChecked: onChecked && ((count) => counts.push(count)),
@@ -179,11 +186,7 @@ async function checkWithFrames(paths: string[], config: Options, session?: { pas
     },
   };
   const first = await analyze(paths, false, options, session);
-  if (
-    selections > 0 &&
-    first.diagnostics.length &&
-    first.diagnostics.every((d) => d.abstract && d.message === 'Postcondition failed')
-  ) {
+  if (selections > 0 && first.diagnostics.some((d) => d.abstract && d.message === 'Postcondition failed')) {
     onFrameRetry?.();
     if (session) session.pass = new ProofPass();
     return analyze(
@@ -348,8 +351,8 @@ export function createVerificationSession() {
         inlineCalls: config.inlineCalls,
         closedRegexImports: config.closedRegexImports,
         strictStores: config.strictStores,
-        storeIdentity: config.storeIdentity,
-        checkedFrames: config.checkedFrames,
+        storeIdentity: config.storeIdentity ?? true,
+        checkedFrames: config.checkedFrames ?? true,
         requireCertificates: config.requireCertificates,
         failFast: config.failFast,
         requirePostconditions: config.requirePostconditions,
@@ -369,6 +372,7 @@ export function createVerificationSession() {
           ...options,
           otherFiles,
           onQuery: config.onQuery,
+          onStudy: config.onStudy,
           onProgress: config.onProgress,
           onSummary: config.onSummary,
           onCheckedFrame: config.onCheckedFrame,

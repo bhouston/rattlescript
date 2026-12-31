@@ -16,6 +16,14 @@ export function compareStores(project, cwd, baseline, strict) {
   const lost = before.difference(after);
   // Some studies have pre-existing diagnostics. Keep them separate from
   // new errors, including failures unrelated to the store check.
+  const blockers = new Map();
+  for (const report of strict)
+    for (const event of report.metrics?.events ?? []) {
+      if (event.kind !== 'stores' || !lost.has(key(event))) continue;
+      const reasons = blockers.get(key(event)) ?? new Set();
+      for (const reason of event.reasons) reasons.add(reason);
+      blockers.set(key(event), reasons);
+    }
   const known = new Set(baseline.flatMap((report) => report.diagnostics.map(id)));
   const diagnostics = strict
     .flatMap((report) => report.diagnostics)
@@ -34,6 +42,7 @@ export function compareStores(project, cwd, baseline, strict) {
     strict: after.size,
     lost: [...lost],
     gained: [...after.difference(before)],
+    blockers: Object.fromEntries([...blockers].map(([name, reasons]) => [name, [...reasons]])),
     baselineDiagnostics: known.size,
     diagnostics,
   };
@@ -43,12 +52,17 @@ export function compareStores(project, cwd, baseline, strict) {
 export function compareEffects(project, cwd, before, after) {
   function metrics(reports, proofs) {
     const sites = new Map();
+    const groups = [];
     let retries = 0;
     let attempts = 0,
       resources = 0,
       elapsedMs = 0,
       peakRSSKiB = 0;
     for (const { metrics: m } of reports) {
+      for (const event of m.events ?? []) {
+        if (event.kind === 'group' && event.files.length > 1)
+          groups.push({ files: event.files.map((file) => relative(cwd, file)), elapsedMs: event.elapsedMs });
+      }
       for (const site of m.sites) {
         const local = { ...site, file: relative(cwd, site.file) };
         sites.set(JSON.stringify(local), local);
@@ -59,7 +73,7 @@ export function compareEffects(project, cwd, before, after) {
       elapsedMs += m.elapsedMs;
       peakRSSKiB = Math.max(peakRSSKiB, m.peakRSSKiB);
     }
-    return { proofs, retries, attempts, resources, elapsedMs, peakRSSKiB, sites: [...sites.values()] };
+    return { proofs, groups, retries, attempts, resources, elapsedMs, peakRSSKiB, sites: [...sites.values()] };
   }
   const { baseline, strict, lost, gained, diagnostics } = compareStores(project, cwd, before, after);
   return {

@@ -66,7 +66,12 @@ if (mode === '--frames' || mode === '--identity') {
   const feature = mode === '--identity' ? '--store-identity' : '--checked-frames';
   const check = (label, options) =>
     checks.map((params, i) => verify(label + i, ['--study-metrics', ...flags, ...options, ...params]));
-  const comparison = compareEffects(name, cwd, check('before', []), check('after', [feature]));
+  const comparison = compareEffects(
+    name,
+    cwd,
+    check('before', ['--no-' + feature.slice(2)]),
+    check('after', [feature]),
+  );
   writeFileSync('study-results/effects.json', JSON.stringify({ feature, ...comparison }, null, 2) + '\n');
   console.log(
     name,
@@ -82,7 +87,7 @@ if (mode === '--frames' || mode === '--identity') {
   if (projects[name].added) expand();
   const checks = [args, ...moreArgs];
   const baseline = checks.map((params, i) => verify('default' + i, params));
-  const strict = checks.map((params, i) => verify('strict' + i, ['--strict-stores', ...params]));
+  const strict = checks.map((params, i) => verify('strict' + i, ['--strict-stores', '--study-metrics', ...params]));
   const comparison = compareStores(name, cwd, baseline, strict);
   writeFileSync('study-results/strict-stores.json', JSON.stringify(comparison, null, 2) + '\n');
   console.log(
