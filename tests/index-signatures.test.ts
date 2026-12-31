@@ -490,6 +490,8 @@ function first(x: string | number): number { return typeof x === 'string' ? 1 : 
     ],
     // The text and the truth of the value.
     ['r: Values', 'boolean', 'return r.a ? true : false;', 'r.a !== undefined || !result'],
+    ['r: Record<string, string | string[]>', 'boolean', "return r.a === '1';", "result === (r.a === '1')"],
+    ['r: Record<string, string | string[]>', 'boolean', 'return Array.isArray(r.a);', 'r.a !== undefined || !result'],
     [
       'r: Record<string, string | boolean>',
       'string',

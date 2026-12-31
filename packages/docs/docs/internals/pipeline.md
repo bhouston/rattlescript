@@ -113,6 +113,10 @@ When a call in a projection refers to a missing name, `typeError` uses `isolated
 
 **Private dictionary writes.** In `wrong-stores.ts`, `privateTable` follows a private arrow function's table parameter through direct calls, including recursive ones. A calculated write cannot overwrite a field on an existing object when every table starts at a local `Object.create(null)` and the caller only enumerates its keys or destructures its entries. Returning the table or accepting a caller-supplied dictionary keeps the field check.
 
+**Index signatures with array alternatives.** For a read-only use of a dictionary such as `Record<string, string | string[]>`, `recordField` tracks the kind of the value and includes a missing key. A test can distinguish an array without reading its elements.
+
+**A record or an array.** For a parameter such as `Patch | readonly Patch[]`, `parameterSort` leaves the value unrestricted. Even a structural record can be an array. A runtime check such as `Array.isArray` lets `unknownRead` read its length.
+
 **A generic table lookup.** When a field gets its value from a generic helper that indexes a table, throws for an absent entry and returns the entry, `guardedLookup` in `wrong-stores.ts` checks the actual entries against the field type. This needs a private constant array or numeric record of literals used only at that call. A cast in an entry or another use of the table leaves the ordinary check in place.
 
 **Deletes in a loop.** For a calculated `Reflect.deleteProperty`, `loopReceivers` in [wrong-stores.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/wrong-stores.ts) pairs each receiver with the key from the same record. It follows a list passed to a local arrow function that only iterates it, directly or in reverse with `toReversed()`. The caller can supply an array literal or build a local list with `push`. Clearing that list with `length = 0` cannot introduce another receiver, so the check still considers every entry that the caller added. If the helper can escape, the list has other uses, or a record cannot be traced, the check uses the declared receiver type.
@@ -198,6 +202,8 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 **Object spreads in a map callback.** `mappedSpread` in `lower-records.ts` recognizes an initial spread of the element or a named field of it. `recordArgument` reads the required scalar fields at the callback index, leaving explicitly replaced fields to their initializers. The same rule applies inside a nested literal. Checked exports reject these copies because they cannot guarantee enumerable data properties or exclude getters.
 
+**Length-only array inputs.** `lengthInput` in `array-reads.ts` checks every use of the parameter symbol, including its contract. For mixed scalar elements, records with unknown fields or a union containing an array of records, a function that only reads `.length` receives an array with no element fields. An indexed read, write or alias keeps the ordinary element checks.
+
 **Arrays of arrays.** `rowShape` in [records.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/records.ts) represents a parameter such as `ring: number[][]` as an array of objects with one field, the length of the row, and the identity of each row. An element `ring[i][j]` is an uninterpreted function of the identity of the row and of `j`, with a proof that both indices are in bounds. See `readCell` in `lower-records.ts`. This is sound because no checked function changes a row. A call passes the lengths and the identities, so the called function reads the same elements.
 
 **Pure predicate results.** `function-parameters.ts` accepts a predicate returning `boolean | undefined`. For a symbolic predicate, the engine uses two independent Boolean functions of the same arguments. One records whether the result is undefined and the other records its value when present. A checked function passed as the predicate still runs its own body.
@@ -208,9 +214,13 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 **Fields with two shapes.** For a tagged parameter where `z` is a scalar in one member and a required record in another, `taggedShape` can supply both `z` and its record leaves such as `z.q`. Each has its own tag condition. TypeScript selects the input for a read and the verifier checks the corresponding tag. A literal argument supplies one shape and has to prove the other one inactive.
 
+For a string or number beside a single scalar array result, `scalarOrArray` keeps the array sort and the two allowed kinds. `returned` checks each return arm before converting it to `unknown`. A function that returns an array parameter by name records that the result can share its input.
+
 **A scalar or an object.** For a parameter `r: { min: number } | number`, `objectUnion` gives the entry in `Fn.records` the presence `unknown` instead of `boolean|undefined`. The first input `r` is then the whole value with the sort `unknown`, and `object` in its refinement stands for the object, which can also be a function with these fields. The inputs for the fields, such as `r.min`, follow, and `whenObject` says that a read of one needs `r` to be an object. A result has the same parts, with `Fn.object`.
 
 For an array local declared without an initializer, `undefinedLocal` uses `missingLocal` to store its elements and a separate presence flag. The flag starts as undefined even when the declared type omits it. Reading the array requires a proof of presence.
+
+**Inferred array results.** `inferredArray` checks the scalar type of an inferred row before selecting the row-length model. For an array of object literals, `inferredResult` in `record-results.ts` accepts plain scalar data properties and passes their names and sorts to the same return checks as an explicit declaration.
 
 For a string-or-array result, `returned` checks each return arm against its type. The engine evaluates every operation of the array expression before converting it to a tagged value of sort `unknown`. It retains the array tag and leaves identity unconstrained. A contract can distinguish the two cases and compare the string, but cannot inspect the array contents.
 
