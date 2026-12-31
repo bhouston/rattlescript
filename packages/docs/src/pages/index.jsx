@@ -83,6 +83,9 @@ const studies = [
 // package on npm belongs to another project, so zstdify leaves it out.
 // ponytail: the numbers are typed in by hand, fetch them at build time if they go stale too often.
 const projects = [
+  // Behave-Graph publishes behave-graph and @behave-graph/core. Threeify has no matching npm listing.
+  ['Behave-Graph', 'bhouston/behave-graph', 340, 3550],
+  ['Threeify', 'bhouston/threeify', 202, null],
   ['HDRify', 'bhouston/hdrify', 49, 36497],
   ['tanstack-router-ga4', 'bhouston/tanstack-router-ga4', 22, 26442],
   ['zstdify', 'bhouston/zstdify', 19, 9522],
@@ -324,8 +327,8 @@ export default function Home() {
         <section aria-labelledby="case-studies">
           <h2 id="case-studies">Bugs found in open-source projects</h2>
           <p>
-            We used VerifyScript to check 66 open-source projects. We found{' '}
-            <strong>551 bugs affecting 835 functions and methods</strong> in 59 of them.
+            We used VerifyScript to check 67 open-source projects. We found{' '}
+            <strong>561 bugs affecting 847 functions and methods</strong> in 60 of them.
           </p>
           <table className={styles.studies}>
             <thead>
@@ -357,12 +360,14 @@ export default function Home() {
                 <span role="img" aria-label={`${stars} GitHub ${stars === 1 ? 'star' : 'stars'}`}>
                   ★ {stars}
                 </span>
-                <span role="img" aria-label={`${downloads.toLocaleString('en-US')} npm downloads in the last month`}>
-                  {downloads.toLocaleString('en-US')}{' '}
-                  <svg viewBox="0 0 16 16" width="0.85em" height="0.85em" aria-hidden="true">
-                    <path d="M8 1v9M4 6.5 8 10.5l4-4M2 14.5h12" fill="none" stroke="currentColor" strokeWidth="2" />
-                  </svg>
-                </span>
+                {downloads !== null && (
+                  <span role="img" aria-label={`${downloads.toLocaleString('en-US')} npm downloads in the last month`}>
+                    {downloads.toLocaleString('en-US')}{' '}
+                    <svg viewBox="0 0 16 16" width="0.85em" height="0.85em" aria-hidden="true">
+                      <path d="M8 1v9M4 6.5 8 10.5l4-4M2 14.5h12" fill="none" stroke="currentColor" strokeWidth="2" />
+                    </svg>
+                  </span>
+                )}
               </li>
             ))}
           </ul>

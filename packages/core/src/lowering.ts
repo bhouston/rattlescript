@@ -308,6 +308,7 @@ export interface RecordPath {
   when?: When;
   /** The object can be null or undefined. See `Param.object`. If it is 'unknown', the value can also be a scalar. */
   nil?: Presence;
+  kinds?: string;
   /** The local that says whether there is an object, for one that `?.` led to. Without it, the input `name` says it. */
   state?: string;
   /** A key of an index signature. See `Shape`. */
@@ -591,6 +592,7 @@ export class Lowering {
             sort,
             ...(array && { array }),
             ...(nil && !array && { nil }),
+            ...(entry.kinds && { kinds: entry.kinds }),
           });
     }
     for (const { name, when } of this.fn.params) {
@@ -786,7 +788,7 @@ export class Lowering {
       const field = object.sort.find(({ name }) => name === at.name.text);
       const { state = object.name, nil } = object;
       const own = field?.when && { ...field.when, tag: object.name + '.' + field.when.tag };
-      const when = own ?? (nil ? whenObject(state, nil) : object.when);
+      const when = own ?? (nil ? whenObject(state, nil, object.kinds) : object.when);
       return (
         field && {
           name: object.name + '.' + field.name,
@@ -1141,6 +1143,9 @@ export class Lowering {
     const omitted = !!parameter && !parameter.initializer && nilOf(this.checker.getTypeAtLocation(parameter)).undefined;
     const nil = nilOf(known);
     const kinds = scalarUnion(known, { ...nil, undefined: nil.undefined || omitted }, true);
+    // In a choice like string | T, parameterizedSort keeps T opaque even when its
+    // constraint is Uint8Array. Only the concrete union carries the view invariant.
+    if (kinds === 'string|Uint8Array' && value?.isUnion() && generic(value)) return;
     return kinds ?? literalValues(this.checker.getNonNullableType(known));
   }
 

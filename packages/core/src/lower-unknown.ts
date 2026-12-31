@@ -1,6 +1,15 @@
 import ts from 'typescript';
 import { isArrayTest } from './array-reads.js';
-import { allKinds, castResult, isAny, knownSort, literalValues, plain, reliedOn } from './declared-sorts.js';
+import {
+  allKinds,
+  castResult,
+  isAny,
+  knownSort,
+  literalValues,
+  plain,
+  reliedOn,
+  widenedParameter,
+} from './declared-sorts.js';
 import { isArray, isGeneric, isNullable, predicate, sortParts, type Expr, type Stmt, tags } from '@verifyscript/ir';
 import { platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
@@ -103,8 +112,108 @@ function equalSort(lowering: Lowering, node: ts.Expression) {
   }
 }
 
+/** A membership test gives no guarantee about the value, even for an inherited key. */
+function opaqueMember(
+  lowering: Lowering,
+  node: ts.Expression,
+  receiver: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+  sort: 'unknown' | 'boolean',
+  boxed = false,
+): Typed | undefined {
+  if (lowering.methods || lowering.proofContext(mode) || mode.loopTest || mode.inCallback) return;
+  const id = inner(receiver);
+  if (!ts.isIdentifier(id) || scope.get(lowering.nameOf(id)) !== 'unknown' || lowering.unionArray(id)) return;
+  const symbol = lowering.checker.getSymbolAtLocation(id);
+  if (
+    !symbol?.valueDeclaration ||
+    !ts.isParameter(symbol.valueDeclaration) ||
+    !(
+      lowering.checker.getTypeOfSymbolAtLocation(symbol, symbol.valueDeclaration).flags &
+      (ts.TypeFlags.Unknown | ts.TypeFlags.Any)
+    )
+  )
+    return;
+  const loc = location(node);
+  const name = lowering.freshCallbackBinding();
+  const value = tested(lowering, 'property read', id, scope, mode);
+  const ref: Expr = { kind: 'var', name, loc };
+  const check: Expr = boxed
+    ? { kind: 'binary', op: '!=', left: ref, right: { kind: 'literal', value: null, loc }, loc }
+    : predicate('object', ref, 'unknown')!;
+  // Getters and proxies can return a different value on each evaluation.
+  const body: Expr = {
+    kind: 'external',
+    receiver: '',
+    spec: { name: '', params: [], fields: new Set(), float64: true, sort, requires: [], ensures: [] },
+    args: [],
+    loc,
+  };
+  return {
+    sort,
+    expr: {
+      kind: 'binding',
+      name,
+      value,
+      check: { expr: check, message: boxed ? 'The value may be null or undefined' : 'The value may not be an object' },
+      body,
+      loc,
+    },
+  };
+}
+
 /** `x.length` where x can be any value, and `x[i]` after `Array.isArray(x)`. */
 export function unknownRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (
+    ts.isPropertyAccessExpression(node) &&
+    !node.questionDotToken &&
+    node.name.text !== 'length' &&
+    lowering.checker.getTypeAtLocation(node).flags & ts.TypeFlags.Unknown
+  )
+    return opaqueMember(lowering, node, node.expression, scope, mode, 'unknown');
+  if (ts.isElementAccessExpression(node) && !node.questionDotToken) {
+    const key = inner(node.argumentExpression);
+    if (
+      ts.isPropertyAccessExpression(key) &&
+      !ts.isOptionalChain(key) &&
+      key.name.text === 'iterator' &&
+      ts.isIdentifier(key.expression) &&
+      key.expression.text === 'Symbol' &&
+      platformGlobal(key.expression, lowering.checker) &&
+      lowering.checker.getTypeAtLocation(node).flags & ts.TypeFlags.Unknown
+    ) {
+      const base = inner(node.expression);
+      return opaqueMember(
+        lowering,
+        node,
+        ts.isAsExpression(base) ? base.expression : base,
+        scope,
+        mode,
+        'unknown',
+        true,
+      );
+    }
+    if (
+      ts.isIdentifier(key) &&
+      scope.get(lowering.nameOf(key)) === 'string' &&
+      lowering.checker.getTypeAtLocation(node).flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) &&
+      !lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(node.expression))
+    ) {
+      const read = opaqueMember(lowering, node, node.expression, scope, mode, 'unknown');
+      if (read)
+        return {
+          ...read,
+          expr: {
+            kind: 'binding',
+            name: lowering.freshCallbackBinding(),
+            value: lowering.expected(key, scope, mode, 'string'),
+            body: read.expr,
+            loc: location(node),
+          },
+        };
+    }
+  }
   const length = ts.isPropertyAccessExpression(node) && node.name.text === 'length';
   const element = ts.isElementAccessExpression(node) && node;
   if (!(length || element) || node.questionDotToken) return;
@@ -217,6 +326,12 @@ export function typeofSwitch(lowering: Lowering, node: ts.Expression, scope: Sco
 
 /** `typeof x === 'number'`, `x instanceof Date`, `Array.isArray(x)`, `x as number` and a cast in a comment. */
 export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.InKeyword &&
+    ts.isStringLiteralLike(inner(node.left))
+  )
+    return opaqueMember(lowering, node, node.right, scope, mode, 'boolean');
   const { checker } = lowering;
   const loc = location(node);
   const test = (kind: Extract<Expr, { kind: 'test' }>['test'], of: string, operand?: Expr): Typed => ({
@@ -354,6 +469,17 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
     return value.sort === 'unknown' ? known(lowering, node, value) : value;
   }
   if (ts.isAssertionExpression(node)) {
+    // A double assertion to a widening conditional keeps the operand's actual type.
+    const parameter = widenedParameter(checker.getTypeAtLocation(node));
+    if (parameter) {
+      const source =
+        ts.isAssertionExpression(node.expression) && node.expression.type.kind === ts.SyntaxKind.UnknownKeyword
+          ? node.expression.expression
+          : node.expression;
+      const declaration = ts.isIdentifier(source) && checker.getSymbolAtLocation(source)?.valueDeclaration;
+      if (declaration && ts.isParameter(declaration) && checker.getTypeAtLocation(declaration) === parameter)
+        return lowering.expression(source, scope, mode);
+    }
     const value = lowering.expression(node.expression, scope, mode);
     // It only keeps the type of a literal.
     if (ts.isConstTypeReference(node.type)) return value;

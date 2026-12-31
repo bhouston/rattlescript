@@ -193,6 +193,30 @@ function namedResult(type: ts.TypeNode, checker: ts.TypeChecker) {
     return declaration.type;
 }
 
+/** Flatten disjoint readonly fields, preserving the declaration of each field. */
+export function intersectionFields(type: ts.IntersectionTypeNode, checker: ts.TypeChecker) {
+  const fields: ts.PropertySignature[] = [];
+  const names = new Set<string>();
+  for (const part of type.types) {
+    const record = ts.isTypeLiteralNode(part) ? part : namedResult(part, checker);
+    if (!record?.members.length) return;
+    for (const field of record.members) {
+      if (
+        !ts.isPropertySignature(field) ||
+        !ts.isIdentifier(field.name) ||
+        !field.type ||
+        !field.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword) ||
+        names.has(field.name.text) ||
+        field.name.text === '__proto__'
+      )
+        return;
+      names.add(field.name.text);
+      fields.push(field);
+    }
+  }
+  return fields;
+}
+
 /** Required scalar properties of an inferred TypeScript result made by a literal at every return. */
 export function inferredFields(type: ts.Type, checker: ts.TypeChecker, numeric: Sort): Field[] | undefined {
   if (!(type.flags & ts.TypeFlags.Object) || checker.getIndexInfosOfType(type).length) return;
@@ -579,6 +603,10 @@ function resultMembers(type: ts.TypeReferenceNode, checker: ts.TypeChecker): Mem
 // assumes own data properties, as checked exports enforce.
 export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | undefined {
   if (ts.isTypeLiteralNode(type)) return ownMembers(type);
+  if (ts.isIntersectionTypeNode(type)) {
+    const fields = intersectionFields(type, checker);
+    return fields && { owner: type, list: fields.map(declaredMember) };
+  }
   if (ts.isJSDocTypeLiteral(type)) {
     const tags = type.jsDocPropertyTags ?? [];
     if (type.isArrayType || !tags.every(ts.isJSDocPropertyTag))
@@ -650,13 +678,19 @@ export interface Reading {
   /** Every return makes a new literal from scalar inputs or expressions. Only the latter still need cast checks. */
   freshResult?: 'inputs' | 'expressions';
   open: ts.Node[];
-  budget: { left: number };
+  /** A nullable readonly edge with a finite set of reads below it. */
+  follow?: boolean;
+  budget: { left: number; selected?: boolean };
   /** The keys that the function reads. Without them, a key of an index signature cannot be read. */
   keys?: () => Keys | undefined;
   /** Reject a type with a field that cannot be read. */
   all?: boolean;
   /** Whether a field can be an array: in a parameter that is one object, and in the objects that it always has. */
   arrays?: boolean;
+  /** A required parameter can have a function in place of the entire record. */
+  besideFunction?: boolean;
+  /** The parameter itself may be omitted even when its annotation excludes undefined. */
+  omitted?: boolean;
   /** In an element of an array, the fields with an array whose length can be read. */
   lengths?: () => Set<string>;
   /** The fields of a field whose type is a tagged union. See `taggedShape`. */
@@ -687,7 +721,29 @@ export const recordShape = (
   checker: ts.TypeChecker,
   policy: Policy,
   reading?: Reading,
-): Shape | undefined => type && shapeOf(members(type, checker), type, checker, policy, reading);
+): Shape | undefined => {
+  if (!type) return;
+  const found = members(type, checker);
+  const limit = reading?.budget.left;
+  try {
+    return shapeOf(found, type, checker, policy, reading);
+  } catch (e) {
+    // An imported interface can have thousands of nested fields. Retry only a
+    // top-level input with known reads, keeping the same limit on the projection.
+    if (
+      !(e instanceof Unsupported) ||
+      !reading?.keys ||
+      reading.open.length ||
+      reading.all ||
+      policy.changes ||
+      reading.budget.left >= 0 ||
+      !limit ||
+      !reading.keys()?.size
+    )
+      throw e;
+    return shapeOf(found, type, checker, policy, { ...reading, budget: { left: limit, selected: true } });
+  }
+};
 
 /** Only for callers that already represent absence separately. A generic alias
  * or an indexed access can hide a union with null or undefined inside one node. */
@@ -757,11 +813,11 @@ function shapeOf(
   type: ts.TypeNode,
   checker: ts.TypeChecker,
   policy: Policy,
-  { open, budget, all, keys, arrays, lengths, unions, freshResult }: Reading = reading(),
+  { open, budget, all, keys, arrays, lengths, unions, freshResult, follow }: Reading = reading(),
 ): Shape | undefined {
   if (!found) return;
   const { owner, list } = found;
-  if (open.includes(owner)) unsupported(type, 'Recursive record types are unsupported');
+  if (open.includes(owner) && !(follow && keys?.()?.size)) unsupported(type, 'Recursive record types are unsupported');
   if (!list.length) unsupported(type, 'Expected a record with at least one field');
   const shape: Shape = [];
   let problem: Unsupported | undefined;
@@ -782,6 +838,7 @@ function shapeOf(
       const name = key ?? keyName(member.node)?.getText();
       try {
         const inner = keys && name !== undefined ? () => keys()?.get(name) : undefined;
+        if (budget.selected && keys && !inner?.()) continue;
         // A call has to give a package function its optional fields too. See `packageRecord`.
         const field = recordField(
           member,
@@ -974,9 +1031,9 @@ function recordField(
   // type in all functions, and a write could end what a test has found.
   if (anything(whole) && !policy.changes && !reading?.all && (!reading?.keys || reading.keys()))
     return { name, sort: 'unknown', ...mark };
-  // An indexed read can expose the kind of an array without giving its elements.
-  // Keep a missing key beside the declared value alternatives.
-  if (indexed && written && !policy.changes && !reading?.all) {
+  // Preserve array alternatives in a readonly field or an indexed read.
+  // For an index signature, keep a missing key beside the declared alternatives.
+  if (written && !policy.changes && !reading?.all && (indexed || reading?.arrays)) {
     const kinds = scalarUnion(whole, sortParts(admit('boolean')), false, true);
     if (kinds) {
       refuseRestricted(written, checker, policy);
@@ -1010,7 +1067,9 @@ function recordField(
           value,
           checker,
           policy,
-          reading && names ? { ...reading, arrays: false } : reading,
+          reading && names
+            ? { ...reading, arrays: false, follow: member.readonly && !indexed && !policy.changes }
+            : reading,
         ));
   if (nested && names) {
     const nil = admit('boolean');
@@ -1021,11 +1080,21 @@ function recordField(
   if (nested) return { name, sort: nested };
   if (array && reading?.arrays) {
     const elements = written
-      ? arrayField(list!, propType, checker, policy)
+      ? arrayField(list!, propType, checker, policy, reading)
       : filledArray(member, propType, checker, policy);
     return { name, ...elements, array: true, ...(names && { nil: admit('boolean') as Nullable }), ...mark };
   }
-  return scalarField(name, propType, member, { written, names, admit, ...mark }, checker, policy, defaulted);
+  const templateInput = !!reading?.keys && member.readonly && !policy.changes;
+  return scalarField(
+    name,
+    propType,
+    member,
+    { written, names, admit, ...mark },
+    checker,
+    policy,
+    defaulted,
+    templateInput,
+  );
 }
 
 /** Whether the elements of an array are browser objects, or can also be null or undefined. */
@@ -1049,6 +1118,7 @@ function scalarField(
   checker: ts.TypeChecker,
   policy: Policy,
   defaulted = false,
+  templateInput = false,
 ): Shape[number] {
   const whole = member.type ?? checker.getTypeFromTypeNode(propType);
   const refuseHidden = () => {
@@ -1062,7 +1132,7 @@ function scalarField(
     if (values.length) return { name, sort: 'unknown', refinement: values.join('|'), ...mark };
   }
   const type = checker.getNonNullableType(whole);
-  const union = scalarUnion(type, sortParts(admit('boolean')));
+  const union = scalarUnion(type, sortParts(admit('boolean')), false, false, undefined, templateInput);
   if (union) {
     refuseHidden();
     refuseRestricted(written, checker, policy);
@@ -1142,8 +1212,12 @@ function arrayField(
   type: ts.TypeNode,
   checker: ts.TypeChecker,
   policy: Policy,
+  reading: Reading,
 ): Pick<Shape[number], 'sort' | 'refinement'> {
   if (policy.floating && !policy.mixed) unsupported(type, 'Array parameters are unsupported in float64 mode');
+  const item = arrayType(written, checker)?.element;
+  const tagged = item && reading.unions?.(item, { open: reading.open, budget: reading.budget }, false);
+  if (tagged) return { sort: elementFields(tagged, item!) };
   const shape = elementShape(written, checker, policy);
   if (shape) return { sort: shape };
   const array = arraySort(written, checker, policy, 'parameter');
@@ -1531,6 +1605,18 @@ export function elementShape(
  */
 export function rowShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
   const row = arrayType(type, checker)?.element;
+  if (row) {
+    const given = checker.getTypeFromTypeNode(row);
+    const nil = nilOf(given);
+    if ((nil.null || nil.undefined) && checker.isArrayType(checker.getNonNullableType(given))) {
+      // Expose only the length under a presence guard. A cell read would also
+      // have to guard the row identity before indexing it.
+      return maybeElement(
+        [{ name: 'length', sort: 'number', refinement: 'NonNegativeInteger' }],
+        nullable('boolean', nil) as Nullable,
+      );
+    }
+  }
   const element = arrayType(row, checker)?.element;
   if (!element) return;
   // Nothing would check the range where a call passes such an array.
@@ -1617,14 +1703,34 @@ export function objectUnion(
 ): { sort: Shape; nil: 'unknown'; kinds: string } | undefined {
   const given = type && checker.getTypeFromTypeNode(type);
   if (!given?.isUnion()) return;
+  // A callback need not supply any of the record fields. Keep a separate
+  // presence test for them, even though TypeScript's object includes functions.
+  if (
+    reading?.besideFunction &&
+    given.types.length === 2 &&
+    given.types.some((t) => scalarUnion(t, undefined, true) === 'Function')
+  ) {
+    const members = membersOf(type!, checker);
+    const record = members.find((m) => !checker.getTypeFromTypeNode(m).getCallSignatures().length);
+    if (!record || members.length !== 2) return;
+    const held = checker.getTypeFromTypeNode(record);
+    if (!isObject(held, checker) || takesScalar(held, checker) || held.getSymbol()?.declarations?.some(builtIn)) return;
+    const sort = recordShape(record, checker, policy, reading);
+    if (!sort?.length || sort.some((f) => typeof f.sort !== 'string' || f.array || f.when)) return;
+    return { sort, nil: 'unknown', kinds: 'Function|NonCallableObject' };
+  }
   const objects = given.types.filter((t) => t.flags & ts.TypeFlags.Object);
   const [held] = objects;
   if (objects.length !== 1 || !isObject(held!, checker) || held!.getCallSignatures().length) return;
   // A type of the platform such as Date is no plain object. `scalarUnion` knows those that can be in a union.
   if (held!.getSymbol()?.declarations?.some(builtIn)) return;
   // A scalar in the place of the object would not have the kind `object`.
-  if (canBeFalse(held!, checker) || takesScalar(held!, checker)) return;
-  const kinds = scalarUnion(given, nilOf(given), false, false, held);
+  const nil = nilOf(given);
+  if (reading?.omitted) nil.undefined = true;
+  const kinds = scalarUnion(given, nil, false, false, held);
+  // An optional parameter already has an explicit missing case. Fields may
+  // all be optional there if no primitive is assignable to the record.
+  if (takesScalar(held!, checker) || (!reading?.omitted && canBeFalse(held!, checker))) return;
   const members = kinds ? membersOf(type!, checker) : [];
   const object = members.filter((member) => checker.getTypeFromTypeNode(member).flags & ts.TypeFlags.Object);
   if (!kinds || object.length !== 1) return;

@@ -52,13 +52,31 @@ function oneOf(type: string, value: Expr): Expr | undefined {
   const tests = membersOf(type).map((text): Expr | undefined => {
     if (/^(?:number|string|bigint|boolean|symbol)$/.test(text))
       return { kind: 'test', test: 'typeof', of: text, operand: value, loc };
+    if (text === 'Uint8Array') {
+      // Typed arrays are objects with a numeric length. They never satisfy Array.isArray.
+      const length: Expr = { kind: 'lengthOf', operand: value, loc };
+      const checks: Expr[] = [
+        { kind: 'test', test: 'typeof', of: 'object', operand: value, loc },
+        { kind: 'test', test: 'instanceof', of: text, operand: value, loc },
+        { kind: 'unary', op: '!', operand: { kind: 'test', test: 'isArray', of: 'Array', operand: value, loc }, loc },
+        { kind: 'test', test: 'typeof', of: 'number', operand: length, loc },
+        {
+          kind: 'binary',
+          op: '>=',
+          left: { kind: 'convert', target: 'float64', operand: length, loc },
+          right: { kind: 'literal', value: 0, floating: true, loc },
+          loc,
+        },
+      ];
+      return checks.reduce((left, right) => ({ kind: 'binary', op: '&&', left, right, loc }));
+    }
     if (text === 'Date' || text === 'RegExp') {
       const object: Expr = { kind: 'test', test: 'typeof', of: 'object', operand: value, loc };
       const right: Expr = { kind: 'test', test: 'instanceof', of: text, operand: value, loc };
       return { kind: 'binary', op: '&&', left: object, right, loc };
     }
     // The type `object` of TypeScript also has functions, but not null, for which typeof gives 'object'.
-    if (text === 'object') {
+    if (text === 'object' || text === 'NonCallableObject') {
       const [object, called] = ['object', 'function'].map((of): Expr => ({
         kind: 'test',
         test: 'typeof',
@@ -68,13 +86,8 @@ function oneOf(type: string, value: Expr): Expr | undefined {
       })) as [Expr, Expr];
       const nothing: Expr = { kind: 'literal', value: null, loc };
       const there: Expr = { kind: 'binary', op: '!==', left: value, right: nothing, loc };
-      return {
-        kind: 'binary',
-        op: '||',
-        left: { kind: 'binary', op: '&&', left: object, right: there, loc },
-        right: called,
-        loc,
-      };
+      const record: Expr = { kind: 'binary', op: '&&', left: object, right: there, loc };
+      return text === 'NonCallableObject' ? record : { kind: 'binary', op: '||', left: record, right: called, loc };
     }
     if (text === 'Function') return { kind: 'test', test: 'typeof', of: 'function', operand: value, loc };
     if (text === 'Array') return { kind: 'test', test: 'isArray', of: text, operand: value, loc };

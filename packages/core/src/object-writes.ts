@@ -529,10 +529,12 @@ export class ObjectWrites {
   private readonly recursive = new Set<ts.Node>();
   /** The fields in use. */
   private readonly heap: HeapField[] = [];
+  /** A scalar that is optional on only some aliases must stay out of the heap. */
+  private readonly mixedPresence = new Set<string>();
   /** The type of each field name that a parameter of these functions declares. */
   private readonly declared = new Map<
     string,
-    { type: Pick<Shape[number], 'refinement'> & { sort: Sort }; parameter: string }
+    { type: Pick<Shape[number], 'refinement' | 'optional'> & { sort: Sort }; parameter: string }
   >();
   /** The copies that the calls run, to add to the signatures once every function has one. */
   readonly bodies: Signature[] = [];
@@ -954,6 +956,24 @@ export class ObjectWrites {
         )
       ) {
         const declared = first.type;
+        // A missing field has no heap representation compatible with a required
+        // one. Defer the refusal until the first access, in either declaration order.
+        const optional = type.optional ? type : declared;
+        const required = type.optional ? declared : type;
+        if (
+          optional.optional &&
+          !required.optional &&
+          scalars.has(required.sort) &&
+          optional.sort === required.sort + '|undefined' &&
+          optional.refinement === required.refinement &&
+          [required, optional].every((field) =>
+            Object.keys(field).every((key) => ['sort', 'optional', 'refinement'].includes(key)),
+          ) &&
+          !this.heap.some((field) => field.name === name)
+        ) {
+          this.mixedPresence.add(name);
+          continue;
+        }
         if (type.sort === 'object' && declared.sort === 'object')
           fail(
             at,
@@ -987,6 +1007,11 @@ export class ObjectWrites {
     key: string,
     node: ts.Node,
   ): { sort: Sort; refinement?: string; shape?: Shape; dense?: Sort } {
+    if (this.mixedPresence.has(key))
+      fail(
+        node,
+        `The field ${key} is optional in only some objects that can change. Give it the same type in all of them`,
+      );
     const found = shape.find(({ name }) => name === key);
     if (!found) {
       refuseKey(node, shape, key);
