@@ -12,7 +12,7 @@ import { classInvariants, isStaticMember } from './methods.js';
 import { instanceClass, isPattern, literalKey, memberKey, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { reachedCode, type FieldRead } from './reached-code.js';
-import { isGlobal, isVoidZero } from './scopes.js';
+import { isGlobal, isVoidZero, namesOf } from './scopes.js';
 import { location } from './unsupported.js';
 import { commentReturnType, commentType } from './syntax.js';
 
@@ -647,6 +647,45 @@ function isFixed(symbol: ts.Symbol, checker: ts.TypeChecker): boolean {
   const values = [d.initializer, ...writes.map(({ value }) => value)].filter((value) => value && !isNil(value));
   if (values.length < 2 && (!values[0] || values[0] === d.initializer || isFunctionValue(values[0]))) return true;
   return values.every((value) => givesThis(value!, checker));
+}
+
+/** Literal keys passed to a local arrow that is only called directly, as in createRT(name, 'texturePositions'). */
+function localKeys(node: ts.Node, checker: ts.TypeChecker) {
+  if (!ts.isElementAccessExpression(node) || !ts.isIdentifier(node.argumentExpression)) return;
+  const key = node.argumentExpression;
+  const param = checker.getSymbolAtLocation(key)?.valueDeclaration;
+  if (!param || !ts.isParameter(param) || !ts.isIdentifier(param.name) || param.initializer || param.dotDotDotToken)
+    return;
+  const fn = param.parent;
+  if (!ts.isArrowFunction(fn) || ts.findAncestor(node, ts.isFunctionLike) !== fn) return;
+  const decl = fn.parent;
+  if (!ts.isVariableDeclaration(decl) || decl.initializer !== fn || !ts.isIdentifier(decl.name)) return;
+  const list = decl.parent;
+  if (
+    !ts.isVariableDeclarationList(list) ||
+    !(list.flags & ts.NodeFlags.Const) ||
+    !ts.isVariableStatement(list.parent) ||
+    !ts.isBlock(list.parent.parent)
+  )
+    return;
+  const names = namesOf(node.getSourceFile());
+  if (names.has('eval')) return;
+  // Restrict every use to a subscript. Even a destructuring reassignment would invalidate the keys.
+  for (const use of names.get(key.text) ?? []) {
+    if (use === param.name || use.pos < fn.pos || use.end > fn.end) continue;
+    if (!ts.isElementAccessExpression(use.parent) || use.parent.argumentExpression !== use) return;
+  }
+  const index = fn.parameters.indexOf(param);
+  const keys = new Set<string>();
+  for (const use of names.get(decl.name.text) ?? []) {
+    if (use === decl.name) continue;
+    const call = use.parent;
+    if (!ts.isCallExpression(call) || call.expression !== use || call.arguments.some(ts.isSpreadElement)) return;
+    const arg = call.arguments[index];
+    if (!arg || !ts.isStringLiteral(arg)) return;
+    keys.add(arg.text);
+  }
+  return keys.size ? keys : undefined;
 }
 
 /** Whether a variable is a parameter or got its value from one, so that a function made in another call has another. */
@@ -2637,8 +2676,12 @@ function walk(
         else if (key !== undefined) through(node.expression, self, () => get(node, key));
         else if (wide)
           for (const { node: at, key: name } of reached!().step(node).reads) {
-            if (name === undefined) readAll(at);
-            else maybe(() => get(at, name, from));
+            if (name !== undefined) maybe(() => get(at, name, from));
+            else {
+              const keys = at === node && localKeys(node, checker);
+              if (!keys) readAll(at);
+              else for (const field of keys) maybe(() => get(at, field, from));
+            }
           }
       }
     } else if (ts.isBinaryExpression(node)) {
