@@ -3,7 +3,7 @@ import ts from 'typescript';
 import { bodyTags, clauseCalls, confusedLimit, limitName, operations, trustedBody } from './contract-expression.js';
 import { errorChecks } from '@verifyscript/ir';
 import { bindingName, unnamedType } from './jsdoc-numeric.js';
-import { bindingOf, bindingsOf, isFileVar, isGlobal, namesOf } from './scopes.js';
+import { bindingOf, bindingsOf, isAmbient, isFileVar, isGlobal, isVoidZero, namesOf } from './scopes.js';
 import { fail, replacesNames, Unsupported } from './unsupported.js';
 
 // A proof relies on the built-ins and on the methods of a class as they are declared. This finds the statements that
@@ -355,6 +355,103 @@ function isOwnMember({ expression }: Access) {
         (ts.isPropertyAccessExpression(use.parent) &&
           (use.parent.name === use || (keys.has(use.parent.name.text) && !isStored(use.parent)))),
     );
+}
+
+/** The function, or the member of a class, whose code a node is in. */
+const codeAround = (node: ts.Node) => ts.findAncestor(node, (at) => ts.isFunctionLike(at) || ts.isClassElement(at));
+
+/** The declaration of a name, if every store in it is one that names it: its declaration, or one that `isStored` finds. */
+function plainName(use: ts.Node): ts.Identifier | undefined {
+  const name = ts.isIdentifier(use) ? bindingOf(use) : undefined;
+  // Other code can give a value to a declared name, and to `N.name` of a namespace.
+  if (!name || isAmbient(name.parent) || ts.findAncestor(name, ts.isModuleDeclaration)) return;
+  // Without strict mode, a function in a block also makes or changes a variable of the function around the block.
+  const inBlock = ({ parent }: ts.Identifier) =>
+    ts.isFunctionDeclaration(parent) &&
+    !ts.isSourceFile(parent.parent) &&
+    !(ts.isBlock(parent.parent) && ts.isFunctionLike(parent.parent.parent));
+  // In `catch (s) { var s = 5; }` the `var` stores in the parameter, and in `var f = g; function f() {}` in the function.
+  const again = (at: ts.Identifier) => at !== name && bindingName(at) && bindingOf(at) === name;
+  return namesOf(name.getSourceFile())
+    .get(name.text)!
+    .some((at) => inBlock(at) || again(at))
+    ? undefined
+    : name;
+}
+
+const isStackOption = (given: ts.Expression, key: string) => {
+  const node = unwrap(given);
+  if (!ts.isPropertyAccessExpression(node) || node.name.text !== key) return false;
+  const object = unwrap(node.expression);
+  return ts.isIdentifier(object) && object.text === 'Error' && isGlobal(object);
+};
+
+/**
+ * Whether a local variable holds the old value of a member of `Error`: the last store before the use is
+ * `saved = Error.stackTraceLimit`, in a block that contains the use, so it runs before each use. A minified file can use
+ * the variable for something else before and after that.
+ */
+function holdsStackOption(use: ts.Identifier, key: string): boolean {
+  const name = plainName(use);
+  if (!name || !ts.isVariableDeclaration(name.parent)) return false;
+  const stores = namesOf(use.getSourceFile())
+    .get(use.text)!
+    .filter(
+      (at) => at === name || (bindingOf(at) === name && (isStored(at) || ts.isShorthandPropertyAssignment(at.parent))),
+    );
+  const code = codeAround(use);
+  if (!code || stores.some((at) => codeAround(at) !== code)) return false;
+  const before = stores.filter((at) => at.pos < use.pos);
+  if (!before.length) return false;
+  const last = before.reduce((a, b) => (a.pos > b.pos ? a : b));
+  let at: ts.Node = last.parent;
+  const value = ts.isVariableDeclaration(at)
+    ? at.initializer
+    : ts.isBinaryExpression(at) && at.operatorToken.kind === ts.SyntaxKind.EqualsToken
+      ? at.right
+      : undefined;
+  if (!value || !isStackOption(value, key)) return false;
+  const isComma = (node: ts.Node) =>
+    ts.isParenthesizedExpression(node) ||
+    (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.CommaToken);
+  if (ts.isVariableDeclaration(at)) at = at.parent.parent;
+  else {
+    while (isComma(at.parent)) at = at.parent;
+    at = at.parent;
+  }
+  if (!ts.isVariableStatement(at) && !ts.isExpressionStatement(at)) return false;
+  // A later store can run before the use in the same statement, as the right side of a pattern does before the left one,
+  // and in a loop or a `switch`. After a comma it runs later.
+  const storesIn = (node: ts.Node) => stores.filter((each) => each.pos > use.pos && each.end <= node.end).length;
+  let list: ts.Node = use;
+  while (wrapper(list.parent)) list = list.parent;
+  for (list = list.parent; isComma(list.parent);) list = list.parent;
+  if (storesIn(ts.findAncestor(use, ts.isStatement)!) > storesIn(list)) return false;
+  let around: ts.Node = use;
+  while (around !== at.parent) {
+    if (ts.isSourceFile(around)) return false;
+    if ((ts.isIterationStatement(around, false) || ts.isSwitchStatement(around)) && storesIn(around)) return false;
+    around = around.parent;
+  }
+  return ts.isBlock(around);
+}
+
+/**
+ * Whether a write to `Error.prepareStackTrace` or `Error.stackTraceLimit` keeps `stack` a text that the engine makes. With
+ * another value, such as a function or no number, `stack` can be anything.
+ */
+function keepsStack(node: ts.Expression, value: Stored | undefined): boolean {
+  if (!value || value === 'unseen') return false;
+  const given = unwrap(value);
+  const holds = (key: string) => ts.isIdentifier(given) && holdsStackOption(given, key);
+  if (isStackOption(node, 'stackTraceLimit'))
+    return (
+      (ts.isNumericLiteral(constantValue(given)) && (!ts.isIdentifier(given) || !!plainName(given))) ||
+      holds('stackTraceLimit')
+    );
+  if (!isStackOption(node, 'prepareStackTrace')) return false;
+  const isUndefined = ts.isIdentifier(given) && given.text === 'undefined' && isGlobal(given);
+  return isUndefined || isVoidZero(given) || holds('prepareStackTrace');
 }
 
 // A data descriptor written out in full cannot run code on a read.
@@ -763,7 +860,7 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
   function target(givenNode: ts.Expression, value?: Stored): void {
     const node = unwrap(givenNode);
     // A member of a local value still counts, as in `const Math = globalThis.Math; Math.max = f`.
-    if (!ts.isIdentifier(node) || !isOwnVariable(node)) refuse(builtin(node));
+    if (!keepsStack(node, value) && (!ts.isIdentifier(node) || !isOwnVariable(node))) refuse(builtin(node));
     if (ts.isIdentifier(node)) {
       // A local variable can have the same spelling as a top-level function.
       // Keep ambiguous writes and writes to the module binding itself.
