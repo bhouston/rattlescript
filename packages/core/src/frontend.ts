@@ -1590,12 +1590,36 @@ function mention(
   return ts.forEachChild(node, (child) => mention(child, name, checker, test));
 }
 
+// Both arms throw. A fresh standard error with a literal message adds no observable evaluation.
+function conditionalRethrow(block: ts.Block, caught: ts.Identifier, checker: ts.TypeChecker): Stmt[] | undefined {
+  const [statement, ...rest] = block.statements;
+  if (rest.length || !statement || !ts.isThrowStatement(statement) || !ts.isConditionalExpression(statement.expression))
+    return;
+  const { condition, whenTrue, whenFalse } = statement.expression;
+  if (
+    !ts.isBinaryExpression(condition) ||
+    condition.operatorToken.kind !== ts.SyntaxKind.InstanceOfKeyword ||
+    !standardError(condition.right, checker)
+  )
+    return;
+  const same = (value: ts.Expression) =>
+    ts.isIdentifier(value) && checker.getSymbolAtLocation(value) === checker.getSymbolAtLocation(caught);
+  if (!same(condition.left)) return;
+  const made = same(whenFalse) ? whenTrue : same(whenTrue) ? whenFalse : undefined;
+  if (!made || !ts.isNewExpression(made) || !standardError(made.expression, checker)) return;
+  const args = made.arguments ?? [];
+  if (args.length > 1 || (args[0] && !ts.isStringLiteralLike(args[0]))) return;
+  return [{ kind: 'throw', values: [], loc: location(statement) }];
+}
+
 function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt {
   const { checker, fn, methods } = lowering;
   if (fn.lemma) fail(node, 'try is unsupported in a lemma');
   const { tryBlock, catchClause, finallyBlock } = node;
   const caught = catchClause?.variableDeclaration?.name;
-  if (caught) {
+  const rethrow =
+    caught && ts.isIdentifier(caught) ? conditionalRethrow(catchClause.block, caught, checker) : undefined;
+  if (caught && !rethrow) {
     if (!ts.isIdentifier(caught)) fail(caught, 'The caught value is unknown, so it has no fields to read');
     const used = mention(catchClause.block, caught, checker, (id) => !ts.isThrowStatement(id.parent));
     if (used) fail(used, `The caught value is unknown. The only use of it is throw ${caught.text}`);
@@ -1621,7 +1645,10 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
     kind: 'try',
     body: branch(lowering, tryBlock, scope),
     ...(catchClause && {
-      catch: [...afterBlocks(lowering, catchClause, [tryBlock]), ...branch(lowering, catchClause.block, scope)],
+      catch: [
+        ...afterBlocks(lowering, catchClause, [tryBlock]),
+        ...(rethrow ?? branch(lowering, catchClause.block, scope)),
+      ],
     }),
     ...(last && {
       finally: [...afterBlocks(lowering, finallyBlock, [tryBlock, ...(catchClause ? [catchClause] : [])]), ...last],
