@@ -222,6 +222,19 @@ export function bump(a: Account): void {
 }
 ```
 
+A scalar field can also take its value from a chained assignment. The function below reads the default once and gives both coordinates the same value.
+
+```ts
+type Point = { x: bigint; y: bigint };
+
+/** @ensures point.x === value && point.y === value */
+export function setBoth(point: Point, value: bigint = 0n): void {
+  point.x = point.y = value;
+}
+```
+
+A missing argument or an explicit `undefined` selects the default. In the contract, `value` already has that value. For an optional scalar field, `state.count ??= 0` writes only when the field is `null` or `undefined`. A count of zero skips evaluation of the right side.
+
 Two parameters can be the same object, even when their types list different fields. Without `@requires a !== b`, the check of `reset` fails for the call `reset(x, x)`, and the counterexample says `alias.a.b = true`. The same goes for objects in fields, such as `a.owner` and `b.owner`.
 
 A caller knows what the `@ensures` clauses say and that no other field of any object changed, because the check runs the body of `bump` in the caller.
@@ -239,7 +252,7 @@ A caller knows what the `@ensures` clauses say and that no other field of any ob
 - **One type per field name.** A field name has one type in all these objects, also when no function reads the field. `{ value: bigint }` next to `{ value: int }`, or `{ value: number }` next to `{ value: int }`, in two such functions of a program is an error, because the two could be one object.
 - **Argument types.** Declare every field of a parameter in its argument type too, including optional fields. Objects in fields, such as `a.child` and `b.child`, need the same fields when they can be replaced through another alias. Replace index signatures with named fields, and pass the tag and values of a tagged union as separate scalars.
 - **Arguments.** An argument is a parameter, a `const` for one, or an object in a field. An object literal and a module constant are rejected. An instance of a class is accepted if the class has [only public fields](../classes/instances-in-functions.md#change-an-instance-in-a-function). Any other class changes its instances in its [methods](../classes.md).
-- **Other parameters and result.** The other parameters are numbers, bigints, booleans, strings, arrays of those, or a `ReadonlyMap` or `ReadonlySet` of those. An async function cannot take a Map or a Set. An [async function](../supported/async.md) can also change an array parameter directly. The result is one of the scalars or nothing. A synchronous function that takes no array that can change, also not in a field, can return an array of scalars too. Another function cannot call it then. Type parameters, default values, optional and rest parameters are rejected.
+- **Other parameters and result.** The other parameters are numbers, bigints, booleans, strings, arrays of those, or a `ReadonlyMap` or `ReadonlySet` of those. An async function cannot take a Map or a Set. An [async function](../supported/async.md) can also change an array parameter directly. The result is one of the scalars or nothing. A synchronous function that takes no array that can change, also not in a field, can return an array of scalars too. Another function cannot call it then. A scalar parameter can have a literal default. For a parameter such as `anchor: Point | undefined`, test `anchor !== undefined` before reading its fields. Type parameters, parameters marked with `?` and rest parameters are unsupported.
 - **Comparisons.** If TypeScript reports TS2367 for a comparison of two parameters, use `!Object.is(a, b)` to test that they differ.
 - **Loops.** A loop needs an `@invariant` for each field that code after it relies on. A loop with calls, an `await` or writes through changing references can forget the field in all objects, so state what the loop leaves unchanged in its invariant, or move the calculation into a helper that takes and returns the field value.
 - **With `--isolated`.** The rules are the same, but the parameter could be an instance of a class in the files of the run. If such a class has an `@invariant`, the function cannot change a field that the invariant reads, or any array. If a class declares a field with a narrower type, such as `uint8` for `{ x: number }`, or `number` for `{ x: number | null }`, the function can only store a constant that fits. Give the parameter the narrower type, which makes each write prove it, or declare the parameter [with the class](../classes/isolated.md#check-a-function-with-a-class-argument).

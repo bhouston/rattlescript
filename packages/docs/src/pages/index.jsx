@@ -218,11 +218,11 @@ const featureDocs = {
 
 const issue = (number, label) => [`${label} #${number}`, `https://github.com/bhouston/verifyscript/issues/${number}`];
 const openIssues = {
-  'Writes to object parameters': issue(3108, 'Unrelated writes'),
-  Classes: issue(3110, 'Sharing partially initialized instances'),
-  'Proofs checked without the solver': issue(503, 'Rounded arithmetic'),
-  'Arrays of objects': issue(1628, 'Element writes in loops'),
-  'Closures and function parameters': issue(491, 'Writes to captured variables'),
+  Classes: [issue(3110, 'Sharing partially initialized instances')],
+  'Proofs checked without the solver': [issue(503, 'Rounded arithmetic')],
+  'Writes to object parameters': [issue(2919, 'Object unions'), issue(3108, 'Unrelated writes')],
+  'Arrays of objects': [issue(1628, 'Element writes in loops')],
+  'Closures and function parameters': [issue(491, 'Writes to captured variables')],
 };
 
 // A different shape for each answer, so the table does not depend on colour alone.
@@ -406,11 +406,12 @@ export default function Home() {
                           ) : (
                             cell
                           )}
-                          {i === 0 && openIssues[capability] && (
-                            <Link className={styles.exampleLink} to={openIssues[capability][1]}>
-                              {openIssues[capability][0]}
-                            </Link>
-                          )}
+                          {i === 0 &&
+                            openIssues[capability]?.map(([label, url]) => (
+                              <Link key={url} className={styles.exampleLink} to={url}>
+                                {label}
+                              </Link>
+                            ))}
                         </td>
                       ))}
                     </tr>
