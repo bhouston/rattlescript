@@ -1169,6 +1169,16 @@ export function arraySort(
     const { element } = array;
     if (!policy.method && (element === array.type || anything(checker.getTypeFromTypeNode(element))))
       return 'unknown[]';
+    const item = checker.getTypeFromTypeNode(element);
+    if (
+      !policy.method &&
+      plain !== 'local' &&
+      item.isUnion() &&
+      item.types.every((member) => member.flags & ts.TypeFlags.TypeParameter)
+    ) {
+      refuseRestricted(element, checker, policy);
+      return 'unknown[]';
+    }
     if (policy.method) refuseNil(element, checker, 'Array elements in a method');
     const nil = nilIn(element, checker);
     const sort = parameterizedSort(checker.getTypeFromTypeNode(element), element, element, checker, policy);

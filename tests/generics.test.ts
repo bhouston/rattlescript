@@ -766,3 +766,24 @@ test('generic choices preserve NaN as a possible result', async () => {
     ).messages,
   ).toEqual(['Postcondition failed']);
 });
+
+test('generic unions as array elements and callback inputs', async () => {
+  const source = `/** @ensures result.length === values.length */
+export function filled<T, U>(values: readonly T[], value: U): Array<T | U> {
+  return values.map(() => value);
+}
+/**
+ * @pure mapper
+ * @ensures result === (mapper(a) === mapper(b)) */
+export function sameKey<T, U>(a: T, b: U, mapper: (value: T | U) => number): boolean {
+  return mapper(a) === mapper(b);
+}`;
+  expect((await check(source)).messages).toEqual([]);
+  expect(
+    (
+      await check(
+        source.replace('result.length ===', 'result.length !==').replace('result === (mapper', 'result !== (mapper'),
+      )
+    ).verified,
+  ).toEqual([]);
+});
