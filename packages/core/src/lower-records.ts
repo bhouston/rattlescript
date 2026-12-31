@@ -1681,8 +1681,11 @@ export function memberTest(lowering: Lowering, node: ts.Expression, scope: Scope
       object!,
       'TypeScript accepts a scalar such as a string for this type, so a member of an object cannot be tested',
     );
-  if (!ts.isStringLiteralLike(key!)) return fail(key!, 'Name the member with a text, as in "min" in options');
-  const { text } = key;
+  const variable =
+    ts.isBinaryExpression(node) && ts.isIdentifier(key!) ? lowering.expected(key!, scope, mode, 'string') : undefined;
+  if (!variable && !ts.isStringLiteralLike(key!))
+    return fail(key!, 'Name the member with a text, as in "min" in options');
+  const text = ts.isStringLiteralLike(key!) ? key.text : undefined;
   const loc = location(node);
   const literal = (value: boolean | undefined): Expr => ({ kind: 'literal', value, loc });
   const either: Expr = {
@@ -1709,6 +1712,8 @@ export function memberTest(lowering: Lowering, node: ts.Expression, scope: Scope
   // Both throw without an object.
   for (const value of path.index ? [existing(path, loc)] : reached(lowering, path, loc))
     expr = { kind: 'binding', name: lowering.freshCallbackBinding(), value, body: expr, loc };
+  // Evaluate a variable key before the receiver. It can name an inherited or undeclared field.
+  if (variable) expr = { kind: 'binding', name: lowering.freshCallbackBinding(), value: variable, body: expr, loc };
   return { sort: 'boolean', expr };
 }
 
