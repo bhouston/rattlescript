@@ -484,6 +484,12 @@ export class P {
     ['q: Wrong', 'this.xs = q.v as number[];'],
     ['v: number | string', 'this.xs = [v as number];'],
     ['v: number | string', 'this.xs.push(v as number);'],
+    ['v: string', 'this.xs.push(v as unknown as number);'],
+    [
+      'v: number | string',
+      "let q = v; if (typeof q === 'number') { q = 'a'; this.xs.push(q as unknown as number | string as number); }",
+    ],
+    ["v: number[] = ['1'] as any", 'this.xs = v;'],
     ['v: number | string', 'this.xs[0] = v as number;'],
     ['v: number[] | string[]', 'this.o.xs = v as number[];', 'o: { xs: number[] } = { xs: [] };', 'this.o.xs[0]!'],
     ['v: Q | { x: string }', 'this.o = v as Q;', 'o: Q = { x: 1 };', 'this.o.x'],

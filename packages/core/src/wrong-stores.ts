@@ -392,32 +392,36 @@ export function wrongStores(
     testedCast(value, checker) && checker.isTypeAssignableTo(checker.getTypeAtLocation(value), target);
   const inElement = (path: readonly string[]) => (path[0] === element ? path.slice(1) : path);
   /**
-   * The problem of a cast that picks some types of a union, in a value that the code stores: in an element, a branch, a
-   * spread or a variable. `path` is what a copy reads from the value.
+   * Find casts that hide a wrong value anywhere in a stored literal. `path` is what a copy reads from the value.
+   * One local can supply several members, each of which needs its own comparison with the type of the member.
    */
   const pickedMismatch = (
     value: ts.Expression,
     target: ts.Type,
     path: readonly string[] = [],
-    seen = new Set<ts.Node>(),
+    seen = new Map<ts.Expression, Set<ts.Type>>(),
   ): { message: string } | undefined => {
-    if (seen.has(value)) return;
-    seen.add(value);
-    const among = (...values: ts.Expression[]) => {
-      for (const one of values) {
-        const found = pickedMismatch(one, target, path, seen);
-        if (found) return found;
-      }
-    };
+    const types = seen.get(value);
+    if (types?.has(target)) return;
+    if (types) types.add(target);
+    else seen.set(value, new Set([target]));
+    const among = (one: ts.Expression, type = target) => pickedMismatch(one, type, path, seen);
+    if (ts.isNonNullExpression(value) && hidesNil(value, target, checker))
+      return { message: `${value.getText()} hides that the value is missing` };
     if (ts.isAssertionExpression(value)) {
       const from = unwrap(value);
       const [given, chosen] = [from, value].map((at) => checker.getNonNullableType(checker.getTypeAtLocation(at)));
       const parts = partsOf(given!);
       const picks = parts.length > 1 && partsOf(chosen!).every((part) => parts.includes(part));
-      if (!picks) return among(value.expression);
+      if (!picks) {
+        const type = checker.getTypeAtLocation(from);
+        const found = mismatchAt(type, target, path);
+        if (!found) return among(from);
+        return { message: `${found.message}. The cast to ${checker.typeToString(chosen!)} hides it` };
+      }
       if (isRight(value, target)) return;
       const found = mismatchAt(given!, target, path);
-      if (!found) return;
+      if (!found) return among(from);
       const type = checker.typeToString(chosen!);
       const way = checker.isArrayType(chosen!)
         ? '. Copy the values into a new array instead, with a test of each, as in for (const x of v) p.push(typeof x === "number" ? x : x.x)'
@@ -425,9 +429,13 @@ export function wrongStores(
       return { message: `${found.message}. The cast to ${type} picks a part of a union without a test${way}` };
     }
     if (wrapper(value)) return among(value.expression);
-    if (ts.isConditionalExpression(value)) return among(value.whenTrue, value.whenFalse);
-    if (ts.isBinaryExpression(value) && ['??', '||', '&&'].includes(value.operatorToken.getText()))
-      return among(value.left, value.right);
+    if (ts.isConditionalExpression(value)) return among(value.whenTrue) ?? among(value.whenFalse);
+    if (ts.isBinaryExpression(value) && ['??', '||', '&&'].includes(value.operatorToken.getText())) {
+      // The left side of `??` or `||` cannot store null or undefined.
+      const isAnd = value.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
+      const left = isAnd ? target : checker.getNullableType(target, ts.TypeFlags.Null | ts.TypeFlags.Undefined);
+      return among(value.left, left) ?? among(value.right);
+    }
     if (ts.isArrayLiteralExpression(value)) {
       for (const [i, item] of value.elements.entries()) {
         const spread = ts.isSpreadElement(item);
@@ -438,8 +446,31 @@ export function wrongStores(
       }
       return;
     }
+    if (ts.isObjectLiteralExpression(value)) {
+      for (const member of value.properties) {
+        if (ts.isSpreadAssignment(member)) {
+          // A spread supplies only its own members. Its cast need not supply the other members of the field.
+          const found = among(member.expression, checker.getTypeAtLocation(member.expression));
+          if (found) return found;
+          continue;
+        }
+        if (!ts.isPropertyAssignment(member) && !ts.isShorthandPropertyAssignment(member)) continue;
+        const item = ts.isPropertyAssignment(member) ? member.initializer : member.name;
+        const key = memberKey(member.name);
+        if (path.length && key !== undefined && ![key, element].includes(path[0]!)) continue;
+        const type = checker.getNonNullableType(target);
+        const common = memberType(type, key);
+        const choices = common ? [common] : partsOf(type).flatMap((part) => memberType(part, key) ?? []);
+        const found = [...new Set(choices)].map((one) => pickedMismatch(item, one, path.slice(1), seen));
+        if (found.length && found.every(Boolean)) return found[0];
+      }
+      return;
+    }
     const variable = ts.isIdentifier(value) && bindingOf(value)?.parent;
-    if (variable && ts.isVariableDeclaration(variable) && variable.initializer) return among(variable.initializer);
+    if (variable && (ts.isVariableDeclaration(variable) || ts.isParameter(variable)) && variable.initializer)
+      return among(variable.initializer);
+    if (ts.isCallExpression(value) && value.arguments[0] && reflected(value) === 'freeze')
+      return among(value.arguments[0]);
   };
   const isParameter = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.TypeParameter);
   const isAny = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Any);
@@ -515,6 +546,8 @@ export function wrongStores(
     if (!type) return;
     const added = addedValues(node);
     const value = added ? undefined : placeValue({ node, object: store.object });
+    // The constructor check judges a missing initial value, which the constructor can replace.
+    if (value && ts.isClassLike(store.object) && hidesNil(value, type, checker)) return;
     if (!added) return value && pickedMismatch(value, type, path);
     const item = memberType(checker.getNonNullableType(type), undefined);
     for (const given of item ? added : []) {
@@ -622,7 +655,7 @@ export function wrongStores(
       if (value) {
         add(place.node, object, checker.getTypeAtLocation(value));
         const [hidden] = hiddenIn(place.node, value, target, { checker, unset, passed: passed() });
-        const problem = hidden?.message ?? copies.get(place.node);
+        const problem = hidden?.message ?? copies.get(place.node) ?? pickedMismatch(value, target, path)?.message;
         if (problem && !path.length) found.push({ node: place.node, object, message: problem });
       } else if (ts.isGetAccessor(place.node)) add(place.node, object, checker.getTypeAtLocation(place.node));
     }
@@ -1139,6 +1172,7 @@ export function wrongStores(
           cls?.typeParameters && instance && instance.valueDeclaration === property?.valueDeclaration
             ? checker.getTypeOfSymbol(instance)
             : undefined;
+        const wanted = given && !holdsAny(given) ? given : target;
         const hidden =
           target &&
           !ts.isClassLike(store.object) &&
@@ -1149,7 +1183,7 @@ export function wrongStores(
             isAny(store.node) ||
             !replaces(store.node) ||
             dynamic)
-            ? hiddenMismatch(store, given && !holdsAny(given) ? given : target)
+            ? hiddenMismatch(store, wanted!)
             : undefined;
         const misfit =
           from?.[0] === element && value && target && isRight(value, target)
@@ -1163,7 +1197,7 @@ export function wrongStores(
         const copy = path?.length || !named ? undefined : copies.get(store.node);
         // The error of a value does not say which of its members is wrong.
         const read =
-          (target && pickedStore(store, target, from)) ??
+          (target && pickedStore(store, wanted!, from)) ??
           (path && misfit
             ? target &&
               ((value &&

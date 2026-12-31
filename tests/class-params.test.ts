@@ -46,7 +46,7 @@ describe('fields', () => {
     ['width: number; constructor(w: number) { if (w) this.width = w; else this.width = 1; }', unset],
     ['width: number; constructor(w: number) { if (w) { this.width = 1; return; } this.width = w; }', unset],
     ['width: any = 1;', 'Expected float64, got a value that can have another type'],
-    ['width = 1 as unknown as number & object;', 'Declare the type of width'],
+    ['width = 1 as unknown as number & object;', 'Type 1 is not assignable to type never'],
     [
       'constructor(readonly width: number) {}',
       'width is a parameter property, which is unsupported in checked code. Declare the field width, and assign it in the constructor',
