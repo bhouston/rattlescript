@@ -3130,3 +3130,22 @@ test.each<[string, boolean]>([
   if (safe) expect(result.verified, JSON.stringify(result.diagnostics)).toContain('C.read');
   else expect(result.diagnostics.map((d) => d.message).join()).toMatch(possible);
 });
+
+test.each<[string, string, boolean]>([
+  ['let last;', '', true],
+  ['fn();', '', false],
+  ['let last = fn();', '', false],
+  ['let last;', 'wrapped();', false],
+])('closure factory %s followed by %s', async (prepare, later, safe) => {
+  const source = js(
+    `const wrapped = make(() => { this.y = this.x; }); ${later} this.x = a; if (!a) this.y = a;`,
+    'y = 0;',
+    `function make(fn) { ${prepare} return function () { return fn(); }; }`,
+  );
+  const result = await check(source, { isolated: true });
+  if (safe) expect(result.verified, JSON.stringify(result.diagnostics)).toContain('C.read');
+  else {
+    expect(result.verified).not.toContain('C.read');
+    expect(result.diagnostics.map((d) => d.message).join()).toMatch(/read before/);
+  }
+});
