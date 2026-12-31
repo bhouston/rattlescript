@@ -13,9 +13,25 @@ test('first publication creates an independent badge branch', async () => {
   await publish('83.33', request);
   const file = request.mock.calls[1][2].tree[0];
   expect(file.path).toBe('verified.svg');
-  expect(file.content).toContain('VerifyScript verified 83.33%');
+  expect(file.content).toContain('<title>verified: 83%</title>');
+  expect(file.content).toContain('fill="#555"');
+  expect(file.content).toContain('fill="#ffce36"');
+  expect(file.content).toContain('fill="#000">83%</text>');
   expect(request.mock.calls[2][2].parents).toEqual([]);
   expect(request).toHaveBeenLastCalledWith('refs', 'POST', { ref: 'refs/heads/verifyscript-badges', sha: 'new' });
+});
+
+test.each([
+  ['1.75', '2', 80],
+  ['9.50', '10', 87],
+  ['99.50', '100', 94],
+])('verified coverage rounds %s to %s and fits the digits', async (input, rounded, width) => {
+  const request = vi.fn().mockResolvedValue({ object: { sha: 'old' }, tree: { sha: 'base' }, sha: 'new' });
+  await publish(input, request);
+  const { content } = request.mock.calls[2][2].tree[0];
+  expect(content).toContain(`width="${width}" height="20"`);
+  expect(content).toContain(`aria-label="verified: ${rounded}%"`);
+  expect(content).toContain(`>${rounded}%</text>`);
 });
 
 test.each([true, false])('existing badge branch, changed = %s', async (changed) => {
