@@ -34,6 +34,7 @@ export {
   literalParts,
   capturePattern,
   replacementPattern,
+  certainGroups,
   groupPlaces,
   startAlternative,
   endAlternatives,

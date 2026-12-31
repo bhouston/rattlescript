@@ -412,6 +412,25 @@ export function groupPlaces(literal: string, nonempty?: Set<number>): (Place | u
   ];
 }
 
+/** The groups that have a text in each match: no alternative, quantifier or negative lookahead can leave them out. */
+export function certainGroups(literal: string): Set<number> {
+  const certain = new Set<number>();
+  let count = 0;
+  const always = (node: AST.Node): boolean => {
+    if (node.type === 'Quantifier' && !node.min) return false;
+    if (node.type === 'Assertion' && 'negate' in node && node.negate) return false;
+    if ('alternatives' in node && node.alternatives.length > 1) return false;
+    return !node.parent || always(node.parent);
+  };
+  visitRegExpAST(new RegExpParser().parsePattern(literal.slice(1, literal.lastIndexOf('/'))), {
+    onCapturingGroupEnter(group) {
+      count++;
+      if (always(group.parent)) certain.add(count);
+    },
+  });
+  return certain;
+}
+
 /**
  * The first top-level alternative of a pattern, and the others. The first starts with `^`, so if it matches, its match
  * is the first one of the pattern. Otherwise the match is that of the others.

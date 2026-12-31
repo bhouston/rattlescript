@@ -3,6 +3,7 @@ import { unwrap } from './constant-tables.js';
 import { always } from './evaluation-order.js';
 import { builtIn } from './extensions.js';
 import {
+  certainGroups,
   groupPlaces,
   nullable,
   predicate,
@@ -128,12 +129,13 @@ function foundMatch(
   places: (Place | undefined)[],
   scope: Scope,
   nonempty?: Set<number>,
+  certain?: Set<number>,
 ): Stmt[] {
   const { checker, firstMatches } = lowering;
   const loc = location(d);
   const symbol = checker.getSymbolAtLocation(d.name)!;
   scope.set(name, 'string').set(name + '#found', 'boolean');
-  firstMatches.set(symbol, { name, places });
+  firstMatches.set(symbol, { name, places, ...(certain && { certain }) });
   const read = new Set<string>();
   const indexed = new Set<string>();
   const visit = (node: ts.Node): void => {
@@ -152,14 +154,22 @@ function foundMatch(
     args: [{ kind: 'var', name, loc }],
     ensures: [partOfText(loc)],
   });
+  // A match with such a group is in a text that is not empty. This says nothing of the empty text, which has no match.
+  const some = someValue('String.match', 'string', loc, {
+    args: [{ kind: 'var', name, loc }],
+    ensures: [partOfText(loc), notEmpty(loc)],
+  });
   return [
     { kind: 'const', name: name + '#found', expr: found, loc },
     ...[...read].flatMap((index): Stmt[] => {
+      const bounded = indexed.has(index) && !!nonempty?.has(Number(index));
+      if (certain?.has(Number(index)))
+        return [{ kind: 'const', name: name + '#part' + index, expr: bounded ? some : part, loc }];
       const text: Stmt = { kind: 'const', name: name + '#part' + index, expr: part, loc };
       const there = name + '#there' + index;
       // Indexing a capture needs a lower bound on its length. For other reads, a separate
       // presence flag keeps string comparisons out of unrelated loop invariant proofs.
-      if (!indexed.has(index) || !nonempty?.has(Number(index)))
+      if (!bounded)
         return [{ kind: 'const', name: there, expr: someValue('String.match', 'boolean', loc, {}), loc }, text];
       const present: Expr = {
         kind: 'binary',
@@ -176,6 +186,20 @@ function foundMatch(
 const partOfText = (loc: Location): Expr => {
   const [text, result] = ['text', 'result'].map((name): Expr => ({ kind: 'var', name, loc }));
   return { kind: 'string', method: 'includes', args: [text!, result!], loc };
+};
+
+const notEmpty = (loc: Location): Expr => {
+  const [left, right] = ['text', 'result'].map((name): Expr => {
+    const value: Expr = { kind: 'var', name, loc };
+    return {
+      kind: 'binary',
+      op: name === 'text' ? '===' : '!==',
+      left: value,
+      right: { kind: 'literal', value: '', loc },
+      loc,
+    };
+  });
+  return { kind: 'binary', op: '||', left: left!, right: right!, loc };
 };
 
 /** `body` after the value of a pattern, which has to be a RegExp. */
@@ -336,7 +360,7 @@ function firstRead(
   const place = places[Number(index.text)];
   const variable = (suffix: string): Expr => ({ kind: 'var', name: name + suffix + index.text, loc });
   // The match itself is there, but a group may have no part in it.
-  if (!place && index.text !== '0') {
+  if (!place && index.text !== '0' && !match.certain?.has(Number(index.text))) {
     const there: Expr = { kind: 'binary', op: '&&', left: found(match), right: variable('#there'), loc };
     const sort = nullable('string', { null: false, undefined: true });
     const yes = convert({ sort: 'string', expr: variable('#part') }, sort, node);
@@ -400,7 +424,10 @@ export function matchLocal(lowering: Lowering, d: ts.VariableDeclaration, scope:
     const name = '#exec' + d.pos;
     const expr = lowering.expected(text, scope, executable, 'string');
     const found: Expr = { kind: 'string', method: 'test', regex, args: [{ kind: 'var', name, loc }], loc };
-    return [{ kind: 'const', name, expr, loc }, ...foundMatch(lowering, d, name, found, places, scope, nonempty)];
+    return [
+      { kind: 'const', name, expr, loc },
+      ...foundMatch(lowering, d, name, found, places, scope, nonempty, certainGroups(regex)),
+    ];
   }
   const found = matches.get(value);
   if (found !== undefined) {
