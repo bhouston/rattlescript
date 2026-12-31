@@ -446,6 +446,36 @@ function firstRead(
     if (opaque && scope.get(lowering.irName(pattern)) === 'unknown')
       return patternProperty(lowering, access, scope, mode) ?? fail(node, patternUse);
   }
+  if (
+    lowering.nullable &&
+    ts.isElementAccessExpression(node) &&
+    node.questionDotToken &&
+    ts.isNumericLiteral(node.argumentExpression) &&
+    node.argumentExpression.text === '0'
+  ) {
+    const call = unwrap(node.expression);
+    if (
+      ts.isCallExpression(call) &&
+      ts.isPropertyAccessExpression(call.expression) &&
+      call.expression.name.text === 'exec' &&
+      ts.isRegularExpressionLiteral(call.expression.expression)
+    ) {
+      const known = matchCall(lowering, call);
+      if (known && !known.stateful) {
+        const loc = location(node);
+        const regex = parsed(known.regex, call);
+        const sort = nullable('string', { null: false, undefined: true });
+        const input = lowering.expected(known.text, scope, mode, 'string');
+        return once(lowering, { sort: 'string', expr: input }, ({ expr }) => {
+          const test: Expr = { kind: 'string', method: 'test', regex, args: [expr], loc };
+          const part = someValue('String.match', 'string', loc, { args: [expr], ensures: [partOfText(loc)] });
+          const yes = convert({ sort: 'string', expr: part }, sort, node);
+          const no = convert(nothing(undefined, loc), sort, node);
+          return { sort, expr: { kind: 'conditional', test, yes, else: no, loc } };
+        });
+      }
+    }
+  }
   if (!firstMatches.size) return;
   const matchOf = (given: ts.Expression) => {
     const of = unwrap(given);
