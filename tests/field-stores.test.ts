@@ -1926,3 +1926,41 @@ wide.value = 'bad';
   expect(message).toContain('another type');
   expect(calls.length).toBeLessThan(5);
 });
+
+test.each([
+  ["req.header('Content-Type')", '', true],
+  ["req.header('')", '', false],
+  ['req.header(key)', '', false],
+  ["req.header('Content-Type')", "name = '';", false],
+  ["req.header('Content-Type')", "if (name === 'Content-Type') return {};", false],
+  ['mixed(req, key)', '', false],
+])('checks the reachable returns of an overloaded method for %s after %s', async (call, before, valid) => {
+  const file = join(dir, `guarded${++index}.ts`);
+  writeFileSync(
+    file,
+    `
+    class RequestData {
+      header(name: string): number
+      header(): Record<string, number>
+      header(name?: string) {
+        ${before}
+        if (name) { return 1 }
+        return {}
+      }
+    }
+    function mixed(req: RequestData, key: string): number {
+      if (key) return req.header('Content-Type')
+      return req.header('')
+    }
+    export class Lamp {
+      f: number = 1
+      fill(req: RequestData, key: string): void { this.f = ${call} }
+      /** @ensures Object.is(result, this.f) */
+      read(): number { return this.f }
+    }
+  `,
+  );
+  const { verified, diagnostics } = await verify([file]);
+  expect(verified.includes('Lamp.read')).toBe(valid);
+  expect(diagnostics.some((d) => d.message.includes('but the function can return a value of type'))).toBe(!valid);
+});
