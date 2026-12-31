@@ -85,9 +85,10 @@ These 13 projects check their contracts in CI. We found **34 bugs in 11 of them*
 
 These projects are not widely used yet, so we do not count them above.
 
-| Project                          | Bugs | Functions affected | What we found                                                                                              |
-| -------------------------------- | ---: | -----------------: | ---------------------------------------------------------------------------------------------------------- |
-| [Formal JavaScript](formaljs.md) |    5 |                  3 | A Lean proof could rest on its own axiom, and the search could put the project that the reader named last. |
+| Project                                 | Bugs | Functions affected | What we found                                                                                                                       |
+| --------------------------------------- | ---: | -----------------: | ----------------------------------------------------------------------------------------------------------------------------------- |
+| [gltf-progressive](gltf-progressive.md) |   19 |                 15 | Textures lost their UV channel when a sharper version loaded, and a mesh could keep its most detailed version when it was far away. |
+| [Formal JavaScript](formaljs.md)        |    5 |                  3 | A Lean proof could rest on its own axiom, and the search could put the project that the reader named last.                          |
 
 ## Extend the coverage
 

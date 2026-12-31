@@ -40,6 +40,7 @@ module.exports = {
             'case-studies/formaljs',
             'case-studies/fuse',
             'case-studies/gl-matrix',
+            'case-studies/gltf-progressive',
             'case-studies/hdrify',
             'case-studies/hono',
             'case-studies/humanize-units',
