@@ -89,6 +89,7 @@ import {
   presentType,
   reading,
   recordShape,
+  presentRecordShape,
 } from './records.js';
 import {
   anyNumbers,
@@ -293,7 +294,9 @@ export function objectResult(
       ? taggedShape(type, checker, policy, true)
       : undefined;
   const single =
-    tagged ?? pairShape(own, checker, policy) ?? (nil.null ? recordShape(own, checker, policy, reads) : undefined);
+    tagged ??
+    pairShape(own, checker, policy) ??
+    (nil.null ? presentRecordShape(own, checker, policy, reads) : undefined);
   if (single) return { sort: single, ...(missing && { nil: nullable('boolean', nil) as Nullable }) };
   if (missing || !claimed || !arrayKeys(whole, checker).size || schemaElement(type, checker, policy)) return;
   const sort = recordShape(type, checker, policy, { ...reads, arrays: true });

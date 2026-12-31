@@ -12,6 +12,7 @@ import {
 import { sourceOfMethod } from './extensions.js';
 import type { CheckedSignature, Signature } from './lowering.js';
 import type { Libraries } from './library.js';
+import { instanceFields } from './records.js';
 import { tagValues } from './tagged-unions.js';
 
 export function numericAssumptions(policy: Signature['policy']): NumericAssumptions {
@@ -36,6 +37,10 @@ export interface Assumptions extends Location, NumericAssumptions {
   closedRegexImports?: true;
   /** Verified function or method. */
   name: string;
+  /** Class fields that supply record inputs to this function or functions it calls. */
+  instanceFields?: string[];
+  /** Global objects whose properties must be ordinary writable data with their declared types. */
+  globalObjects?: string[];
   /** Ordinary writable global array with the native push method. */
   nativeQueuePush?: string;
   /** Whole-module analysis or an isolated JavaScript projection. */
@@ -109,7 +114,10 @@ export function collectAssumptions(
   usage?: Map<string, MethodFields>,
 ): Assumptions[] {
   const types = new Map([...libs].map(([name, lib]) => [lib, name]));
-  const direct = new Map<string, { trusted: Set<string>; calls: string[] }>();
+  const direct = new Map<
+    string,
+    { trusted: Set<string>; calls: string[]; instances: string[]; page: string | undefined }
+  >();
   // The methods that no pack declares, such as the `parse` of a schema.
   const others = new Map<string, TrustedDeclaration>();
   // A verified method runs the bodies of its expanded callees, so their inputs are its inputs too. A linked
@@ -148,17 +156,22 @@ export function collectAssumptions(
     for (const callee of [...calls.keys(), ...(fn.passes ?? []).map((given) => given.name)])
       if (signatures.get(callee)!.trusted) trusted.add(callee);
       else own.push(callee);
-    direct.set(name, { trusted, calls: own });
+    const instances = fn.records?.flatMap((record) => instanceFields(record.sort)) ?? [];
+    direct.set(name, { trusted, calls: own, instances, page: fn.page });
   }
 
   return verified.map((name) => {
     const { fn, policy, nativeQueuePush } = signatures.get(name)!;
     const trusted = new Set<string>();
+    const instances = new Set<string>();
+    const globals = new Set<string>();
     const reachable = new Set([name]);
     for (const target of reachable) {
       const use = direct.get(target);
       // A function that is only passed by name can have a contract that does not hold.
       if (!use) continue;
+      if (use.page) globals.add(use.page);
+      for (const field of use.instances) instances.add(field);
       for (const key of use.trusted) trusted.add(key);
       for (const callee of use.calls) reachable.add(callee);
     }
@@ -171,6 +184,8 @@ export function collectAssumptions(
       ...(fields && { fields }),
       ...(permissions && { permissions }),
       ...(nativeQueuePush && { nativeQueuePush }),
+      ...(instances.size && { instanceFields: [...instances].toSorted() }),
+      ...(globals.size && { globalObjects: [...globals].toSorted() }),
       name,
       scope: projected ? 'isolated' : 'module',
       ...numericAssumptions(policy),

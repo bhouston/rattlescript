@@ -4,10 +4,12 @@ Bug reports, small programs that VerifyScript handles badly, documentation fixes
 
 ## Set up
 
+GitHub opens the repository and new pull requests on `next`. Clone `main` explicitly to start from a commit that has passed CI. In an existing clone, fetch and branch from `origin/main`.
+
 Use the Node version in `.nvmrc` and the pnpm version in `package.json`.
 
 ```sh
-git clone https://github.com/bhouston/verifyscript.git
+git clone --branch main https://github.com/bhouston/verifyscript.git
 cd verifyscript
 pnpm install --frozen-lockfile
 pnpm build
@@ -124,7 +126,7 @@ pnpm check:core
 
 Use `pnpm format` and `pnpm lint:fix` to apply routine fixes.
 
-Coverage is optional. `pnpm test --coverage` runs the full suite with the thresholds in [vitest.config.ts](vitest.config.ts). CI does not measure coverage. To measure it on GitHub, run `gh workflow run coverage.yml`. On `main`, the [coverage workflow](.github/workflows/coverage.yml) also updates the badge in the README. Add `--ref <branch>` to measure a branch.
+Coverage is optional. `pnpm test --coverage` runs the full suite with the thresholds in [vitest.config.ts](vitest.config.ts). CI does not measure coverage. To measure it on GitHub, run `gh workflow run coverage.yml --ref main`. On `main`, the [coverage workflow](.github/workflows/coverage.yml) also updates the badge in the README. Replace `main` with another branch name to measure that branch.
 
 Run the study coverage on `next`, not on a group. The [studies workflow](.github/workflows/studies.yml) checks every case study against the verifier. With no input it starts one job for each study, each of which can run for up to an hour, and on an `integration/` branch those jobs take the runners that the group's own checks are waiting for. Once the groups that change the verifier have landed, run it once on `next`:
 

@@ -326,6 +326,16 @@ test('conditional result cannot swap the number and string branches', async () =
   expect(messages).toEqual([expect.stringContaining('Expected bigint, number, boolean or string')]);
 });
 
+test('a cast to a branded string cannot prove the brand for a caller', async () => {
+  const { verified, messages } = await check(`
+    /** @ensures result === value */
+    export function brand<T extends string & { readonly tag: 'id' }>(value: string): T { return value as T; }
+    /** @ensures result === 'a' */
+    export function wrong(): string { return brand<'a' & { readonly tag: 'id' }>('b'); }`);
+  expect(verified).toEqual(['brand']);
+  expect(messages).toEqual([expect.stringContaining('brand casts its result to a type parameter')]);
+});
+
 const provesNothing = 'mirror casts its result to a type parameter, which proves nothing about that type';
 const noCast = 'as is supported only on a value of type unknown or any';
 test.each([
