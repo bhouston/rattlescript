@@ -431,6 +431,10 @@ These can be wrong without making a false proof: guessed loop invariants, which 
 
 For what this means to a user, see [what you still have to trust](../verification.md#what-you-still-have-to-trust).
 
+### Retrying abstract method failures
+
+With checked frames enabled, plain `verify` and incremental verification in `verify.ts` retry the entire input once with expansion if a summary was selected and every diagnostic is an abstract postcondition failure. The retry uses the same store audit and solver limits and a fresh proof cache. The final report, counts and summaries come from one pass. Summary callbacks wait for the decision. Query callbacks include work from both attempts, and `onFrameRetry` signals the second pass. Specialized collectors such as evidence, certificates, tests and clause coverage retain their single pass and can still report abstract failures.
+
 ### JavaScript bindings and isolated checks
 
 The scan for ignored tags skips a detached line comment with `@requires` followed by a dependency name, a comma and prose that fails to parse as an expression. A direct write to a module object keeps its values unknown. The diagnostic explains how to move the state into a parameter for a postcondition.

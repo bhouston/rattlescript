@@ -74,12 +74,34 @@ test('checked frames leave unannotated effects and conditional returns on expans
   }
 });
 
-test('checked frames can lose a proof with a weak postcondition', async () => {
+test('expand once after a weak summary, publishing only the final counts and proofs', async () => {
   const source = point(leaf.replace('Object.is(this.x, 0)', 'this.x>=0'), '@ensures this.x===0');
-  expect((await check(source)).diagnostics).toEqual([]);
-  const report = await framed(source);
-  expect(report.verified).toEqual(['Point.clear']);
-  expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed', abstract: true }]);
+  const counts: number[] = [];
+  const baseline = await check(source, { isolated: true, onChecked: (n) => counts.push(n) });
+  const actual: number[] = [];
+  const names: string[] = [];
+  let retries = 0;
+  const options = {
+    isolated: true,
+    checkedFrames: true,
+    onFrameRetry: () => retries++,
+    onChecked: (n: number) => actual.push(n),
+    onSummary: (s: { name: string }) => names.push(s.name),
+  };
+  const result = await check(source, options);
+  expect(retries).toBe(1);
+  expect(actual).toEqual(counts);
+  expect(names.toSorted()).toEqual(baseline.verified.toSorted());
+  expect(result.verified).toEqual(baseline.verified);
+  expect(result.diagnostics).toEqual([]);
+  const wrong = await check(source.replace('this.x===0', 'this.x===1'), options);
+  expect(retries).toBe(2);
+  expect(wrong.verified).toEqual(['Point.clear']);
+  expect(wrong.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+  expect(wrong.diagnostics[0]?.abstract).toBeFalsy();
+  const broken = await check(source.replace('this.x=0;', 'this.x=0;this.y=0;'), options);
+  expect(broken.diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining('Undeclared write'));
+  expect(retries).toBe(2);
 });
 
 test('checked frames keep strict store refusals', async () => {

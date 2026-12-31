@@ -114,6 +114,19 @@ const frameSource = `class Point {
   /** @ensures this.x === 0 */
   run(){ this.clear(); }
 }`;
+test('cache only the expansion after retrying an insufficient summary', async () => {
+  const session = createVerificationSession();
+  const opts = { ...options, checkedFrames: true };
+  const weak = frameSource.replace('Object.is(this.x, 0)', 'this.x>=0');
+  const paths = write(weak);
+  expect((await session.verify(paths, opts)).diagnostics).toEqual([]);
+  expect((await session.verify(paths, { ...opts, checkedFrames: false })).reused).toBe(2);
+  expect((await session.verify(paths, opts)).reused).toBe(0);
+  const changed = await session.verify(write(weak.replace('this.x=0;', 'this.x=1;')), opts);
+  expect(changed.verified).toEqual(['Point.clear']);
+  expect(changed.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+});
+
 test('checked frames require a current proof even when only the callee body changes', async () => {
   const session = createVerificationSession();
   const opts = { ...options, checkedFrames: true };
