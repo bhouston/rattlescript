@@ -190,7 +190,7 @@ const withPattern = (lowering: Lowering, value: Expr, loc: Location, body: Expr)
 };
 
 /** A new value of a sort at each evaluation, of which only `ensures` is known. It is about `result` and the strings `text`, … */
-const someValue = (
+export const someValue = (
   name: string,
   sort: Sort,
   loc: Location,
@@ -600,6 +600,36 @@ function matchCall(lowering: Lowering, node: ts.Expression) {
   if (name.text !== 'match' || !stringType(checker.getTypeAtLocation(receiver))) return;
   const literal = regexOf(argument, checker, constants);
   return literal && { regex: literal.text, text: receiver, stateful: false };
+}
+
+/** Whether a function returns the value of an expression. */
+function isReturned(node: ts.Node): boolean {
+  const { parent } = node;
+  if (ts.isParenthesizedExpression(parent)) return isReturned(parent);
+  if (ts.isConditionalExpression(parent)) return parent.condition !== node && isReturned(parent);
+  return ts.isReturnStatement(parent) || (ts.isArrowFunction(parent) && parent.body === node);
+}
+
+/** `return /a/.exec(s)`: null, or an object of which nothing else is known. */
+export function matchValue(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  const known = isReturned(node) && runs(lowering, mode) ? matchCall(lowering, node) : undefined;
+  if (!known) return;
+  const loc = location(node);
+  const regex = parsed(known.regex, node);
+  const text: Typed = { sort: 'string', expr: lowering.expected(known.text, scope, mode, 'string') };
+  const object = predicate('object', { kind: 'var', name: 'result', loc }, 'unknown')!;
+  return once(lowering, text, ({ expr }) => ({
+    sort: 'unknown',
+    expr: {
+      kind: 'conditional',
+      test: known.stateful
+        ? matchesFrom(expr, regex, loc)
+        : { kind: 'string', method: 'test', regex, args: [expr], loc },
+      yes: someValue('RegExp.exec', 'unknown', loc, { ensures: [object] }),
+      else: convert(nothing(null, loc), 'unknown', node),
+      loc,
+    },
+  }));
 }
 
 /** `const m = WORD.exec(s)` for `const WORD = /[a-z]/y`. The first match in the text can be before lastIndex. */

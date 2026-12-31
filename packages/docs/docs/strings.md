@@ -343,6 +343,7 @@ export function path(url: string): string {
 
 - The index is exact for the patterns whose match [`replace`](#replace-and-split-with-a-regular-expression) knows exactly. For other patterns that `test` takes, such as `/a|b/`, it is exactly `-1` if there is no match, and otherwise only known to be from `0` to `s.length`.
 - Without a name for the result, `s.match(/pattern/)` is supported only where code asks whether there is a match: compared with `null`, or as a condition, as in `if (s.match(/a/))` and `!s.match(/a/)`.
+- A function can return the call, as in `return /[.!?]/.exec(s)` with the result type `RegExpExecArray | null`. The contract and a caller only know whether the result is `null`.
 - Both ignore the `g` flag here, and need a regular expression as the argument, not a string.
 
 ### Match a pattern from a caller

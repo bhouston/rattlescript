@@ -223,17 +223,30 @@ const isFunction = (type: ts.Type) =>
   type.getCallSignatures().length > 0 &&
   !type.getProperties().length;
 
-/** Whether a type is the RegExp of the platform. A subclass can have an `exec` of its own. */
-export function isRegExp(type: ts.Type): boolean {
-  const { name, declarations } = type.getSymbol() ?? {};
-  return name === 'RegExp' && !!(type.flags & ts.TypeFlags.Object) && !!declarations?.every(builtIn);
-}
+const named = (type: ts.Type, names: string[]) => {
+  const { name = '', declarations } = type.getSymbol() ?? {};
+  return (
+    names.includes(name) &&
+    !!(type.flags & ts.TypeFlags.Object) &&
+    !!declarations?.every((d) => builtIn(d) || packFile(d.getSourceFile()))
+  );
+};
 
+/** Whether a type is the RegExp of the platform. A subclass can have an `exec` of its own. */
+export const isRegExp = (type: ts.Type) => named(type, ['RegExp']);
+/** Whether a type is the Error of the platform. TypeScript also accepts a plain object with a name and a message. */
+export const isError = (type: ts.Type) => named(type, ['Error']);
+
+/** Whether a type is an Error or a union with one. */
+export const hasError = (type: ts.Type) => (type.isUnion() ? type.types : [type]).some(isError);
+
+const matchTypes = ['RegExpExecArray', 'RegExpMatchArray'];
 const scalarKinds = ['number', 'string', 'bigint', 'symbol', 'boolean'];
 /**
  * The kinds and values of a union of different scalar types as a refinement, as in `number|"auto"|null`. A value of it
  * has the sort 'unknown'. There is none for a type with one kind of scalar or with anything else than scalars. Where
- * `dates` are allowed, `Date`, `RegExp`, `Function` and `object` are kinds, also alone. With `arrays`, the type needs an array beside a
+ * `dates` are allowed, `Date`, `RegExp`, `Error`, `Function` and `object` are kinds, also alone. The result of `exec`
+ * beside null is an `object`. With `arrays`, the type needs an array beside a
  * scalar, which has the kind `Array`. The member `held` is a plain object. It has the kind `object`, because a function
  * can also have the fields.
  */
@@ -257,16 +270,21 @@ export function scalarUnion(
   const called = dates && (type.isUnion() ? type.types : [type]).some(isFunction);
   let object = false;
   let regex = false;
+  let error = false;
   for (const t of type.isUnion() ? type.types : [type]) {
     if (t.flags & (Null | Undefined | Void) || (dated && isDate(t)) || (array && isArray(t))) continue;
     if (called && isFunction(t)) continue;
     if (t === held) continue;
-    if (dates && t.flags & ts.TypeFlags.NonPrimitive) {
+    if (dates && (t.flags & ts.TypeFlags.NonPrimitive || (nil.null && named(t, matchTypes)))) {
       object = true;
       continue;
     }
     if (dates && isRegExp(t)) {
       regex = true;
+      continue;
+    }
+    if (dates && isError(t)) {
+      error = true;
       continue;
     }
     // Only a whole symbol type admits every symbol. A unique symbol names one identity.
@@ -277,7 +295,13 @@ export function scalarUnion(
     kinds.add(kind);
     found.add(text);
   }
-  if (held ? !kinds.size : arrays ? !array || !kinds.size : kinds.size < 2 && !dated && !called && !object && !regex)
+  if (
+    held
+      ? !kinds.size
+      : arrays
+        ? !array || !kinds.size
+        : kinds.size < 2 && !dated && !called && !object && !regex && !error
+  )
     return;
   if (found.has('true') && found.has('false')) for (const value of ['true', 'false']) found.delete(value);
   // TypeScript has no type for all booleans, only the union of both values.
@@ -290,6 +314,7 @@ export function scalarUnion(
     ...(called ? ['Function'] : []),
     ...(object || held ? ['object'] : []),
     ...(regex ? ['RegExp'] : []),
+    ...(error ? ['Error'] : []),
     ...values,
     ...(nil.null ? ['null'] : []),
     ...(nil.undefined ? ['undefined'] : []),
@@ -1432,6 +1457,11 @@ export function parameterSort(
       );
     return collection.sort;
   }
+  if (hasError(checker.getTypeAtLocation(param)))
+    fail(
+      param,
+      'A parameter cannot have the type Error, because TypeScript also accepts a plain object with a name and a message. Declare it as unknown and test it with instanceof Error',
+    );
   const array = arraySort(annotation, checker, policy, 'parameter');
   if (nil && !array && !param.initializer && opaqueUnion(checker.getTypeAtLocation(param))) {
     refuseRestricted(annotation, checker, policy);

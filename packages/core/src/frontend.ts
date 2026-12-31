@@ -156,7 +156,7 @@ import {
   whole,
 } from './lower-objects.js';
 import { forgetPage } from './page-state.js';
-import { matchRead, matchReads, patternArgument } from './lower-matches.js';
+import { matchRead, matchReads, matchValue, patternArgument, someValue } from './lower-matches.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
 import { mathConstant } from './numeric-limits.js';
@@ -243,7 +243,7 @@ import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, moduleVariable, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
-import { asksTypeof, known, typeTest, unknownRead } from './lower-unknown.js';
+import { asksTypeof, known, messageOf, typeTest, unknownRead } from './lower-unknown.js';
 import { byteInput, viewOf } from './lower-views.js';
 import { elementSearch } from './record-search.js';
 import { search, searchLiteral } from './value-search.js';
@@ -307,6 +307,7 @@ import {
   arrayType,
   checkClaims,
   hasDate,
+  hasError,
   isDate,
   isRegExp,
   isAny,
@@ -793,7 +794,11 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       (own.expr.kind === 'field' || ts.isPropertyAccessExpression(node) || ts.isNonNullExpression(node))
       ? narrowed(lowering, node, own, mode)
       : own;
-  const matched = matchRead(lowering, node, scope, mode, use.condition) ?? patternArgument(lowering, node, scope, mode);
+  const matched =
+    matchRead(lowering, node, scope, mode, use.condition) ??
+    patternArgument(lowering, node, scope, mode) ??
+    matchValue(lowering, node, scope, mode) ??
+    newError(lowering, node, scope, mode);
   if (matched) return matched;
   const loc = location(node);
   const math = mathBinding(node, checker, constants);
@@ -1442,6 +1447,27 @@ function errorLocal({ checker, declaration }: Lowering, node: ts.Expression) {
   if (!(ts.isNewExpression(made) || ts.isCallExpression(made)) || !standardError(made.expression, checker)) return;
   const [message, ...others] = made.arguments ?? [];
   return others.length || (message && ts.isSpreadElement(message)) ? undefined : { name: d.name, message };
+}
+
+/** `new RangeError(message)` as a value: an object of the class, of which only the message is known. */
+function newError(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  const { fn } = lowering;
+  if (!ts.isNewExpression(node) || !standardError(node.expression, lowering.checker)) return;
+  if (mode.inContract || mode.inCallback || mode.quantified || mode.inAssertion || fn.spec || fn.lemma) return;
+  const given = node.arguments ?? [];
+  if (given.length > 1 || given.some(ts.isSpreadElement)) return fail(node, 'Create an error with at most a message');
+  const loc = location(node);
+  const result: Expr = { kind: 'var', name: 'result', loc };
+  const args = given.map((message) => lowering.expected(message, scope, mode, 'string'));
+  const message = messageOf(result, loc, lowering.freshCallbackBinding());
+  const ensures: Expr[] = [
+    predicate('Error', result, 'unknown')!,
+    { kind: 'test', test: 'instanceof', of: node.expression.getText(), operand: result, loc },
+    ...args.map((): Expr => {
+      return { kind: 'binary', op: '===', left: message, right: { kind: 'var', name: 'text', loc }, loc };
+    }),
+  ];
+  return { sort: 'unknown', expr: someValue('Error', 'unknown', loc, { args, ensures }) };
 }
 
 /** The write of a field, as in `e.code = 7`, that is a statement of its own. */
@@ -3539,7 +3565,7 @@ export function lower(
         // With 'results', a claim about the array changes the mode.
         const refused = float64 && !numericPolicy.mixed && !uncallable && !trusted;
         const holds = () => objectResult(node, checker, { ...numericPolicy, mixed: true }, true)?.made;
-        if (refused && (givesArrays(node, checker) || (forceMixed !== 'results' && holds())))
+        if (refused && !whole && (givesArrays(node, checker) || (forceMixed !== 'results' && holds())))
           fail(node, 'Array results are unsupported in float64 mode');
         // Only inline type syntax declares record fields.
         const inline = commentReturnType(node) ? node.type : resultType(node, checker);
@@ -3559,7 +3585,7 @@ export function lower(
         const present = plain && !object && (nil.null || nil.undefined) ? presentType(written, checker) : undefined;
         const own = present && checker.getTypeFromTypeNode(present);
         // TypeScript also calls `any` an array.
-        const list = own && !isAny(own) && checker.isArrayLikeType(own) ? present : undefined;
+        const list = own && !whole && !isAny(own) && checker.isArrayLikeType(own) ? present : undefined;
         const collectionType = plain && !object && !givesPromise(node) ? (present ?? written) : undefined;
         const rows =
           plain &&
@@ -3681,6 +3707,8 @@ export function lower(
                 : stringOrArray
                   ? 'unknown'
                   : scalarSort(result, node, written, checker, numericPolicy, !external && !proofOnly(node));
+        if (trusted && hasError(result))
+          fail(node, 'A trusted function cannot return an Error, because nothing shows that it is one');
         const fresh = !external && freshTag(node);
         if (fresh && !hasDate(result)) fail(fresh, '@fresh is supported only for a function that returns a Date');
         const changing = !trusted && !uncallable && writes.signature(node, name, numericPolicy);

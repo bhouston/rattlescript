@@ -367,7 +367,8 @@ export type Expr = { loc: Location } & (
       upper?: Expr;
     }
   // A call of a parameter that is a function. Equal arguments give equal results, and nothing else is known.
-  // A `fresh` one is `await p` of a promise parameter: each evaluation gives a value of its own. `#RegExp.source` is a
+  // A `fresh` one is `await p` of a promise parameter: each evaluation gives a value of its own. `#RegExp.source` or
+  // `#Error.message` is a
   // property of an object of the sort 'unknown' that nothing changes.
   | { kind: 'apply'; name: string; sort: Sort; args: Expr[]; fresh?: true }
   // An object as a value of a type parameter: a value that has these fields, in the order of `recordFields`. Nothing
