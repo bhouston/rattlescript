@@ -6,10 +6,10 @@
     "added": ["endOfQuarter", "lastDayOfQuarter", "startOfQuarter"]
   },
   "es-toolkit": {
-    "ref": "aa231b932b3cdc5511f2005eafd178d84f512a63",
+    "ref": "9b84a77072dc1bdf4eb4e56bbf93e2b2ff7975b6",
     "manager": "yarn@4.12.0",
     "args": ["-p", "tsconfig.json"],
-    "added": ["toNumber", "gt", "gte", "lt", "lte"]
+    "added": ["toNumber", "gt", "gte", "lt", "lte", "toFinite", "toInteger", "inRange"]
   },
   "hono": {
     "ref": "588250874d1dd65e4dc2f8b0a35c7586647d8552",
