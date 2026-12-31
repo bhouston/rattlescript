@@ -653,7 +653,13 @@ function isTested(node: ts.Expression): boolean {
 /** `left ?? right` for a left operand that can be null or undefined. */
 function coalesce(node: ts.BinaryExpression, left: Typed, right: Typed): Typed {
   const { base, ...nil } = sortParts(left.sort);
-  const sort = base ? either(base, right.sort, node, fail) : right.sort;
+  const other = sortParts(right.sort).base;
+  const sort =
+    base && other && base !== other && isGeneric(base) && (isGeneric(other) || other === 'string')
+      ? 'unknown'
+      : base
+        ? either(base, right.sort, node, fail)
+        : right.sort;
   const from = convert(left, nullable(sortParts(sort).base, nil), node.left);
   const expr: Expr = {
     kind: 'binary',
@@ -2342,7 +2348,8 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
             !(resultType.flags & ts.TypeFlags.Unknown)
           ) {
             const [given, own] = [
-              sortParts(fn.sort).base === identitySort && resultType === returnType(lowering.declaration, checker)
+              (fn.sort === 'unknown' || sortParts(fn.sort).base === identitySort) &&
+              resultType === returnType(lowering.declaration, checker)
                 ? fn.sort
                 : scalarSort(resultType, param, undefined, checker, lowering.policy, true),
               fn.sort,
