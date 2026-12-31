@@ -1397,3 +1397,22 @@ export function make(b: Of): Of { ${body} }`;
   );
   expect(result.verified, result.problems.join()).toEqual(holds ? ['L.bad'] : []);
 });
+
+test.each([true, false])('same-named callbacks in different scopes, bad call belongs to the writer %s', async (bad) => {
+  const source = `export class A {
+    /** @type {number} */ x = 0;
+    load() {
+      const save = (/** @type {number} */ n) => { this.x = n; };
+      save(${bad ? "'oops'" : '1'});
+    }
+    /** @returns {boolean}
+     * @ensures result === true */
+    read() { return typeof this.x === 'number'; }
+  }
+  export function other() {
+    const save = (/** @type {number} */ n) => n;
+    save('oops');
+  }`;
+  const { verified, problems } = await check({ 'a.js': source }, { isolated: true });
+  expect(verified, JSON.stringify(problems)).toEqual(bad ? [] : ['A.read']);
+});
