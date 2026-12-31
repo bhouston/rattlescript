@@ -649,6 +649,32 @@ function isFixed(symbol: ts.Symbol, checker: ts.TypeChecker): boolean {
   return values.every((value) => givesThis(value!, checker));
 }
 
+/** A wrapper factory with no executable work except creating a closure. */
+function returnsClosure(code: Code) {
+  if (
+    !ts.isFunctionDeclaration(code) ||
+    code.asteriskToken ||
+    ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async ||
+    code.parameters.some((p) => !ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken)
+  )
+    return false;
+  const statements = code.body.statements;
+  const last = statements.at(-1);
+  return (
+    !!last &&
+    ts.isReturnStatement(last) &&
+    !!last.expression &&
+    (ts.isArrowFunction(last.expression) || ts.isFunctionExpression(last.expression)) &&
+    statements
+      .slice(0, -1)
+      .every(
+        (s) =>
+          ts.isVariableStatement(s) &&
+          s.declarationList.declarations.every((d) => ts.isIdentifier(d.name) && !d.initializer),
+      )
+  );
+}
+
 /** Whether a variable is a parameter or got its value from one, so that a function made in another call has another. */
 function isOfCall(symbol: ts.Symbol | undefined, checker: ts.TypeChecker): boolean {
   const d = symbol?.valueDeclaration;
@@ -2479,6 +2505,20 @@ function walk(
     const unset = unseen();
     if (!unset.length) return;
     const of = isAccess(node) ? node.expression : undefined;
+    const callee = ts.isCallExpression(node) ? certain(calleeOf(node, self), node.expression, self) : undefined;
+    const exact = typeof callee === 'object' && !callee.weak;
+    // Calls of the returned closure still see the callback in capturing. Argument expressions are visited separately.
+    if (
+      exact &&
+      !callee.also &&
+      !callee.bound &&
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.arguments.length === 1 &&
+      ts.isArrowFunction(node.arguments[0]!) &&
+      returnsClosure(callee.code)
+    )
+      return;
     const { code, reads, unknown, given } = reached().step(node);
     if (!caught && (ts.isThrowStatement(node) || reached().canThrow(code))) {
       const { file, line } = location(node);
@@ -2497,8 +2537,6 @@ function walk(
         if (own && one.key !== undefined) continue;
         expose(node, readsMissing(one, unset));
       }
-    const callee = ts.isCallExpression(node) ? certain(calleeOf(node, self), node.expression, self) : undefined;
-    const exact = typeof callee === 'object' && !callee.weak;
     const followed = new Set<ts.Node>(
       typeof callee === 'object' ? [callee.code, ...(callee.also ?? []).map((one) => one.code)] : [],
     );
