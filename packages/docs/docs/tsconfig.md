@@ -99,7 +99,7 @@ The project files and functions that are not checked still count where their cod
 
 **Problems of a whole file.** A problem that belongs to no single function, such as an import that cannot be found, stops the check of all files that imports connect to it. Each function with a contract in those files gets an error that names the problem and its place.
 
-**Limits.** VerifyScript does not find every such change, and can then report a contract as verified although it is false. It assumes that code that is not checked has no [change of a built-in or a method that does not name its target](verification.md#changes-to-built-ins-prototypes-and-methods), such as `Math` under another name or a calculated key on a prototype or on `globalThis`, and no [hidden write to a field](verification.md#hidden-writes-to-a-field), such as a calculated key on a value of type `any`.
+**Limits.** VerifyScript does not find every such change, and can then report a contract as verified although it is false. It assumes that code that is not checked has no [change of a built-in or a method that does not name its target](verification.md#changes-to-built-ins-prototypes-and-methods), such as `Math` behind several aliases or a calculated key on a prototype or on `globalThis`, and no [hidden write to a field](verification.md#hidden-writes-to-a-field), such as a calculated key on a value of type `any`.
 
 ## Project references
 
