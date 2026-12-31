@@ -76,6 +76,7 @@ module.exports = {
             'case-studies/react',
             'case-studies/react-three-fiber',
             'case-studies/recharts',
+            'case-studies/recordly',
             'case-studies/simple-statistics',
             'case-studies/tanstack-router-ga4',
             'case-studies/threejs',

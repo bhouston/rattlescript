@@ -4,13 +4,13 @@ title: Case studies
 
 # Case studies
 
-We used VerifyScript to find **543 bugs in 65 of 74 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
+We used VerifyScript to find **548 bugs in 66 of 75 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
 
 We count a mistake once, even if it affects several functions. We reproduce each bug through the original project’s public API. We list suspected bugs separately and exclude them from the totals.
 
 ## Open source case studies
 
-We checked forks of 61 open-source projects. We found **509 bugs affecting 775 functions and methods** in 54 of them. Some bugs require unusual inputs or extreme values.
+We checked forks of 62 open-source projects. We found **514 bugs affecting 780 functions and methods** in 55 of them. Some bugs require unusual inputs or extreme values.
 
 | Project                                       | Bugs | Functions affected | What we found                                                                                                                                           |
 | --------------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -65,6 +65,7 @@ We checked forks of 61 open-source projects. We found **509 bugs affecting 775 f
 | [React](react.md)                             |    5 |                  5 | React did not warn about a caption or column outside a table although hydration then failed, and it did not retry an error in hidden content.           |
 | [React Three Fiber](react-three-fiber.md)     |   11 |                 10 | Removing a prop of a light set it to 0, and the viewport size ignored the zoom of a perspective camera.                                                 |
 | [Recharts](recharts.md)                       |    1 |                  1 | Interpolation missed its endpoint.                                                                                                                      |
+| [Recordly](recordly.md)                       |    5 |                  5 | Chinese captions get spaces between the words, and a GIF that should play once plays twice.                                                             |
 | [Simple Statistics](simple-statistics.md)     |    8 |                  9 | Repeated values broke class breaks and density estimates, and a permutation test missed ties.                                                           |
 | [Three.js](threejs.md)                        |   10 |                 85 | Sharing an object broke 50 methods, a scene could lose a subtree and large angles never finished.                                                       |
 | [TLA-ts](tla-ts.md)                           |    2 |                  2 | Names that start with `WF_` or `SF_` give a syntax error in TLA+, and a model file with a dot in its name does not parse.                               |
