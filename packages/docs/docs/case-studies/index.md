@@ -4,13 +4,13 @@ title: Case studies
 
 # Case studies
 
-We used VerifyScript to find **448 bugs in 60 of 70 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
+We used VerifyScript to find **449 bugs in 60 of 70 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
 
 We count a mistake once, even if it affects several functions. We reproduce each bug through the original project’s public API. We list suspected bugs separately and exclude them from the totals.
 
 ## Open source case studies
 
-We checked forks of 57 open-source projects. We found **414 bugs affecting 667 functions and methods** in 49 of them. Some bugs require unusual inputs or extreme values.
+We checked forks of 57 open-source projects. We found **415 bugs affecting 667 functions and methods** in 49 of them. Some bugs require unusual inputs or extreme values.
 
 | Project                                   | Bugs | Functions affected | What we found                                                                                                                                           |
 | ----------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -24,7 +24,7 @@ We checked forks of 57 open-source projects. We found **414 bugs affecting 667 f
 | [D3 Array](d3-array.md)                   |    1 |                  2 | The median index selected the wrong value when observations were missing.                                                                               |
 | [D3 Ease](d3-ease.md)                     |    0 |                  0 | No bugs found.                                                                                                                                          |
 | [date-fns](date-fns.md)                   |    6 |                 25 | A skipped day broke 23 functions, invalid ISO dates were accepted and duration formatting lost weeks.                                                   |
-| [Day.js](dayjs.md)                        |    3 |                  3 | Negative durations lost their sign and nine locales marked noon as morning.                                                                             |
+| [Day.js](dayjs.md)                        |    4 |                  3 | Negative durations lost their sign, nine locales marked noon as morning, and Swedish and Bengali dates had wrong endings.                               |
 | [decimal.js](decimaljs.md)                |    0 |                  0 | No bugs found.                                                                                                                                          |
 | [DeepSeek Harness](deepseek-harness.md)   |    7 |                 10 | An edit removes the byte order mark of a file, and one file name that is not valid UTF-8 makes a whole search fail.                                     |
 | [es-toolkit](es-toolkit.md)               |    3 |                  6 | Averages of large numbers were infinite and a string index deleted the wrong property.                                                                  |
