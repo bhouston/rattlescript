@@ -479,6 +479,8 @@ For what this means to a user, see [what you still have to trust](../verificatio
 
 ### Retrying abstract method failures
 
+When the caller requests `proofLevels`, `describeProofs` collects the same transitive trusted declarations as `--assumptions`. After mapping class positions to the original files, `analyze` applies `proofLevel` in verified order. The [classification](../verification.md#proof-levels) changes reporting only. It leaves proof obligations and solver budgets unchanged.
+
 Plain `verify` and incremental verification in `verify.ts` retry the entire input once with expansion if a summary was selected and at least one diagnostic is an abstract counterexample. The retry uses the same store audit and solver limits and a fresh proof cache. The final report, counts and summaries come from one pass. Summary and progress callbacks wait for the decision. Query callbacks include work from both attempts, and `onFrameRetry` signals the second pass. Specialized collectors such as evidence, certificates, tests and clause coverage expand directly in one pass. A session discards expansion proofs before its next summary pass.
 
 ### JavaScript bindings and isolated checks

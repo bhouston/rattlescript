@@ -52,6 +52,7 @@ export const schema = z
     traceSolver: flag,
     evidence: flag,
     assumptions: flag,
+    requireCore: flag,
     review: flag,
     reviewChanges: flag,
     clauseCoverage: flag,

@@ -17,6 +17,18 @@ inputs:
     description: Minimum verified percentage, from 0 to 100
     default: '0'
 outputs:
+  core:
+    description: Proofs without extra assumptions
+    value: ${{ steps.check.outputs.core }}
+  conditional:
+    description: Proofs under extra assumptions
+    value: ${{ steps.check.outputs.conditional }}
+  core-coverage:
+    description: Percentage of selected declarations verified without extra assumptions
+    value: ${{ steps.check.outputs.core-coverage }}
+  conditional-coverage:
+    description: Percentage of selected declarations verified under extra assumptions
+    value: ${{ steps.check.outputs.conditional-coverage }}
   verified:
     description: Functions verified
     value: ${{ steps.check.outputs.verified }}

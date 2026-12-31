@@ -240,12 +240,14 @@ The repository also has an action that installs the CLI, runs the check and repo
 
 The action writes a job summary and these outputs, which you read as `${{ steps.verify.outputs.coverage }}`, for example.
 
-| Output     | Meaning                                                                                       |
-| ---------- | --------------------------------------------------------------------------------------------- |
-| `checked`  | Functions submitted for verification, including failures                                      |
-| `verified` | The subset that passed. A function can pass built-in checks without an explicit postcondition |
-| `trusted`  | Functions whose contracts were assumed                                                        |
-| `coverage` | 100 × verified / (checked + trusted + skipped), or zero for an empty scope                    |
+| Output                                  | Meaning                                                                                       |
+| --------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `checked`                               | Functions submitted for verification, including failures                                      |
+| `verified`                              | The subset that passed. A function can pass built-in checks without an explicit postcondition |
+| `trusted`                               | Functions whose contracts were assumed                                                        |
+| `core`, `conditional`                   | Verified functions at each [proof level](verification.md#proof-levels)                        |
+| `core-coverage`, `conditional-coverage` | Percentage at each level using the same denominator as total coverage                         |
+| `coverage`                              | 100 × verified / (checked + trusted + skipped), or zero for an empty scope                    |
 
 With `--review` in `args`, the summary also shows [how much the contracts rule out](ai-agents.md#review-the-contract), and the outputs `exact`, `loose`, `none`, `inconclusive` and `unsupported` count the verified functions with each status.
 
