@@ -319,7 +319,9 @@ export function other(): number { return 2; }`,
   });
   expect(run('0', '--review')).toMatchObject({
     status: 0,
-    output: expect.stringMatching(/coverage=33\.33\nexact=1\nloose=0\nnone=0\ninconclusive=0\nunsupported=0\n$/),
+    output: expect.stringMatching(
+      /coverage=33\.33\nindependent=0\nindependent-share=0\nexact=1\nloose=0\nnone=0\ninconclusive=0\nunsupported=0\n$/,
+    ),
     summary: expect.stringMatching(/\n1 verified: 1 exact/),
   });
   expect(run('33.34')).toMatchObject({ status: 1, stderr: expect.stringContaining('::error::Verified coverage') });
