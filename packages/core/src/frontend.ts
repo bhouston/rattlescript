@@ -2536,9 +2536,23 @@ const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'floa
 
 // Collect signatures first so that calls can refer to later declarations.
 // A declaration that is neither in a contract pack nor in the standard library or @types/node.
-function foreign(node: ts.Declaration, libs: Libraries) {
-  const source = node.getSourceFile();
-  return !platformFile(source) && ![...libs.values()].some((lib) => lib.file === source.fileName);
+function foreign(declarations: readonly ts.Declaration[] | undefined, libs: Libraries) {
+  // An empty declaration can accompany a platform interface (for example in React's global types).
+  // Require the platform declaration too, so a local namesake cannot stand in for it.
+  const platform = declarations?.some((d) => platformFile(d.getSourceFile()));
+  return declarations?.some((node) => {
+    const source = node.getSourceFile();
+    if (
+      platform &&
+      source.isDeclarationFile &&
+      ts.isInterfaceDeclaration(node) &&
+      !node.members.length &&
+      !node.heritageClauses &&
+      !node.typeParameters
+    )
+      return false;
+    return !platformFile(source) && ![...libs.values()].some((lib) => lib.file === source.fileName);
+  });
 }
 
 export function lower(
@@ -3090,7 +3104,7 @@ export function lower(
           return ts.isTypeReferenceNode(type) &&
             ts.isIdentifier(type.typeName) &&
             !type.typeArguments &&
-            !checker.getSymbolAtLocation(type.typeName)?.declarations?.some((d) => foreign(d, libs))
+            !foreign(checker.getSymbolAtLocation(type.typeName)?.declarations, libs)
             ? libs.get(type.typeName.text)
             : undefined;
         };
