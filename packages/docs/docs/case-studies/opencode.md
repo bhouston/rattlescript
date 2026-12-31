@@ -142,7 +142,7 @@ The table lists all 2,035 functions that are not verified. Each counts once, und
 
 For example, VerifyScript does not decide that a trimmed line of a text is a part of that text ([#2596](https://github.com/bhouston/verifyscript/issues/2596)). It also does not know the length of a lowercase text ([#2366](https://github.com/bhouston/verifyscript/issues/2366)), so the contracts of the functions that detect a diagram say little.
 
-Two rules only changed the code. VerifyScript refuses `satisfies` in a return statement ([#2595](https://github.com/bhouston/verifyscript/issues/2595)). It also reports `value[1]` as an error on purpose if the text can be shorter, although JavaScript gives `undefined` there. After an error in a called function, it also prints a wrong message about malformed code ([#2525](https://github.com/bhouston/verifyscript/issues/2525)).
+Two rules only changed the code. VerifyScript refuses `satisfies` in a return statement ([#2595](https://github.com/bhouston/verifyscript/issues/2595)). It also reports `value[1]` as an error on purpose if the text can be shorter, although JavaScript gives `undefined` there.
 
 ## Example contract
 

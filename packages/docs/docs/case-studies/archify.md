@@ -111,7 +111,6 @@ Other limitations made us rewrite code or drop a claim:
 - Two values cannot be exchanged with `[left, right] = [right, left]` ([#1707](https://github.com/bhouston/verifyscript/issues/1707)).
 - The flag `u` of a regular expression is not supported ([#2415](https://github.com/bhouston/verifyscript/issues/2415)). The branch leaves it out of four patterns that mean the same without it.
 - `Number(part)` in the callback of `map` is refused, although it is accepted elsewhere ([#2413](https://github.com/bhouston/verifyscript/issues/2413)).
-- Without a verified contract on the called function, `viewBox(text).slice(2)` gives the message that VerifyScript produced malformed code ([#2525](https://github.com/bhouston/verifyscript/issues/2525)). The message hides the real reason.
 - After four replacements in a text, the claim that no `<` is left is undecided ([#1590](https://github.com/bhouston/verifyscript/issues/1590)). The contract of `escapeHtml` covers only the apostrophe.
 - `Math.round(value * 100) / 100` is not known to equal a whole `value` ([#2524](https://github.com/bhouston/verifyscript/issues/2524)). The contracts for rounded coordinates state only the sign.
 
