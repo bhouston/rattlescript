@@ -51,7 +51,7 @@ In a comment, write `@ensures n > 0`.
 
 ## Parameter defaults
 
-A default is a constant expression, which can read the parameters before it.
+A default is a constant expression, which can read the parameters before it. In a function that [changes an object](../vts/records.md#change-a-record), use a scalar literal such as `distance: number = 0`.
 
 ```ts
 /**

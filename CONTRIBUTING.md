@@ -86,6 +86,7 @@ The rules that keep this working:
 - **Checks run on groups and on ready pull requests, not on drafts.** They test the pull request's own branch, not its merge with `next`.
 - **Fix forward.** A red group is fixed on its `integration/` branch, and a red `next` is fixed on `next`. Do not revert a merge to get back to green.
 - **Use merge commits.** They keep each pull request's commits intact, so GitHub marks a pull request as merged when its group lands on `next`.
+- **Studies run on `next`, not on groups.** A group's pull request gets the ci and self-verification checks only. See [Open a pull request](#open-a-pull-request) for how to run the studies.
 - **Grouping is recommended, not required.** To land a pull request on its own, mark it ready with `gh pr ready`, wait for its checks and merge it into `next`. Prefer a group when related pull requests are waiting. It keeps their conflicts off `next`, and it checks them all with one CI run.
 
 ### Build a group
@@ -124,6 +125,18 @@ pnpm check:core
 Use `pnpm format` and `pnpm lint:fix` to apply routine fixes.
 
 Coverage is optional. `pnpm test --coverage` runs the full suite with the thresholds in [vitest.config.ts](vitest.config.ts). CI does not measure coverage. To measure it on GitHub, run `gh workflow run coverage.yml`. On `main`, the [coverage workflow](.github/workflows/coverage.yml) also updates the badge in the README. Add `--ref <branch>` to measure a branch.
+
+Run the study coverage on `next`, not on a group. The [studies workflow](.github/workflows/studies.yml) checks every case study against the verifier. With no input it starts one job for each study, each of which can run for up to an hour, and on an `integration/` branch those jobs take the runners that the group's own checks are waiting for. Once the groups that change the verifier have landed, run it once on `next`:
+
+```sh
+gh workflow run studies.yml --ref next
+```
+
+Check first that one is not already running there. On a branch of your own, run only the studies you are changing, by name:
+
+```sh
+gh workflow run studies.yml --ref docs/case-study-example -f studies=example
+```
 
 Solver budgets count Z3's steps, so they do not depend on machine load. The message says which limit stopped the solver. Only the 60-second wall-clock backstop and Vitest's own test timeouts depend on load. The budgets in [solver-limits.ts](packages/ir/src/solver-limits.ts) are calibrated for one Z3 version. After a `z3-solver` upgrade, run the full suite and `pnpm check:core`, and compare `resources` with `resourceLimit` in `--trace-solver` output if a proof becomes inconclusive.
 

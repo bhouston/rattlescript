@@ -1399,8 +1399,11 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
       { kind: 'const', name, expr: { kind: 'fresh', loc, sort, values: [] }, loc },
     ];
   }
-  const made = ts.isCallExpression(init) ? lowering.signatureOf(init.expression)?.fn : undefined;
-  if (made?.arrayResult)
+  // Only a checked return that always makes a new array can become a mutable local.
+  // A writable result type alone also permits returning an input.
+  const call = plainName(init);
+  const made = ts.isCallExpression(call) ? lowering.signatureOf(call.expression)?.fn : undefined;
+  if (made?.arrayResult && (!made.newArray || made.trusted))
     fail(d, `A checked function can only read the array that ${made.name} returns. Build a new array with map or push`);
   const kind = d.parent.flags & ts.NodeFlags.Const ? 'const' : 'let';
   const copied = mutableCopy(lowering, d, init, name, scope, kind);

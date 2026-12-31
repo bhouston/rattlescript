@@ -2536,13 +2536,18 @@ function lowerWith(
       const width = object.object?.array && path ? widths.get(path) : undefined;
       const { elements: type, items, field: arrayField } = object.object ?? {};
       const binding =
-        !arrayField && type && ts.isIdentifier(node.expression) && localDeclaration(node.expression, checker);
+        !arrayField &&
+        (type ?? !items) &&
+        ts.isIdentifier(node.expression) &&
+        localDeclaration(node.expression, checker);
       const parameter = binding && ts.isParameter(binding);
       const annotation = arrayField?.owner && methods.fieldTypeNode(arrayField.owner, arrayField.key);
       const scalar = annotation && storedScalars(annotation, plainSort);
       // Ordinary array elements have identity by array and index, without the overlapping storage of views.
+      // A plain numeric cell can use the indexed write path without a refinement check.
+      const numericParameter = parameter && object.object?.array && !type && !items;
       const dynamic =
-        kind === 'read' &&
+        (kind === 'read' || numericParameter) &&
         !code &&
         (object.object?.array || scalar) &&
         !inLoop(node) &&
@@ -2551,7 +2556,7 @@ function lowerWith(
             (annotation ?? parameter) &&
             ts.isIdentifier(node.argumentExpression) &&
             scope.get(lowering.irName(node.argumentExpression)) === 'number'));
-      if (dynamic && parameter && width === undefined)
+      if (dynamic && parameter && !numericParameter && width === undefined)
         fail(
           node,
           'A variable index into an object array parameter needs @requires ' +
