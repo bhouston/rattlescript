@@ -1164,7 +1164,15 @@ export function loadsNothing(node: ts.Node, verbatim: boolean) {
 }
 
 /** Whether declarations give the type of a file that is not code: `declare module '*.frag'`, or `a.d.frag.ts` for `a.frag`. */
-function describesAsset(source: ts.SourceFile, path: string, declared: ts.Declaration[] = []) {
+export function describesAsset(source: ts.SourceFile, path: string, declared: ts.Declaration[] = []) {
+  if (path.endsWith('.json') && declared.length === 1) {
+    const target = declared[0]!;
+    return (
+      ts.isSourceFile(target) &&
+      !!(target.flags & ts.NodeFlags.JsonFile) &&
+      assetFile(source.fileName, path, /\.json$/) === resolve(target.fileName)
+    );
+  }
   const asset = declared.length && assetFile(source.fileName, path);
   const own = asset && asset.replace(/(\.[^.]+)$/, '.d$1.ts');
   return !!asset && declared.every((d) => !ts.isSourceFile(d) || (d.isDeclarationFile && resolve(d.fileName) === own));
