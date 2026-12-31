@@ -2652,18 +2652,32 @@ function opaquePlatformInput(type: ts.Type): boolean {
 
 // Collect signatures first so that calls can refer to later declarations.
 // A declaration that is neither in a contract pack nor in the standard library or @types/node.
-function foreign(declarations: readonly ts.Declaration[] | undefined, libs: Libraries) {
+function foreign(declarations: readonly ts.Declaration[] | undefined, libs: Libraries, checker: ts.TypeChecker) {
   // An empty declaration can accompany a platform interface (for example in React's global types).
   // Require the platform declaration too, so a local namesake cannot stand in for it.
-  const platform = declarations?.some((d) => platformFile(d.getSourceFile()));
+  const platform = declarations?.filter((d) => platformFile(d.getSourceFile()));
+  // React repeats `HTMLElement extends Element`. A module can also define a different Element.
+  const repeatedBase = (base: ts.ExpressionWithTypeArguments) => {
+    const symbol = !base.typeArguments && checker.getSymbolAtLocation(base.expression);
+    return (
+      !!symbol &&
+      platform?.some(
+        (d) =>
+          ts.isInterfaceDeclaration(d) &&
+          d.heritageClauses?.some((clause) =>
+            clause.types.some((t) => !t.typeArguments && checker.getSymbolAtLocation(t.expression) === symbol),
+          ),
+      )
+    );
+  };
   return declarations?.some((node) => {
     const source = node.getSourceFile();
     if (
-      platform &&
+      platform?.length &&
       source.isDeclarationFile &&
       ts.isInterfaceDeclaration(node) &&
       !node.members.length &&
-      !node.heritageClauses &&
+      (!node.heritageClauses || node.heritageClauses.every((clause) => clause.types.every(repeatedBase))) &&
       !node.typeParameters
     )
       return false;
@@ -3228,7 +3242,7 @@ export function lower(
           return ts.isTypeReferenceNode(type) &&
             ts.isIdentifier(type.typeName) &&
             !type.typeArguments &&
-            !foreign(checker.getSymbolAtLocation(type.typeName)?.declarations, libs)
+            !foreign(checker.getSymbolAtLocation(type.typeName)?.declarations, libs, checker)
             ? libs.get(type.typeName.text)
             : undefined;
         };
