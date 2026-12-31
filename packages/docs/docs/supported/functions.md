@@ -100,7 +100,7 @@ export const least: Choose<bigint> = (a, b) => (a < b ? a : b);
 
 **Limits.**
 
-- The type needs one call signature, without type parameters of its own, a type predicate as the result, or a rest parameter that the function reads.
+- The type needs a call signature without type parameters of its own or a type predicate as the result. For multiple signatures, write the types on the arrow too. Each signature must have the same result type as the arrow. A rest parameter can supply optional parameters followed by a rest parameter on a fully typed arrow.
 - A type that only contains `T`, such as `readonly T[]`, cannot be read. Write the types on the function too, as in `const count: Count<bigint> = (xs: readonly bigint[]): number => xs.length`.
 - A type on the function itself comes first. It must take every value that the type of the constant lets callers pass, also where TypeScript accepts less for a method. A type such as `uint8` or `int` on the constant must then also be on the function.
 - If the result is `void`, the function cannot return a value.

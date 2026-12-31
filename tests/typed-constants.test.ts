@@ -107,6 +107,30 @@ test.each([
   expect((await check(code(wrong), 'ts', library)).messages).toEqual(['Postcondition failed']);
 });
 
+test.each([
+  [
+    'overloads',
+    `interface GetName { (first: string): string; (first: string, last: string): string }
+/** @ensures short: implies(last === undefined, result === first) */
+export const f: GetName = (first: string, last?: string): string => (last === undefined ? first : first + ' ' + last)`,
+    "f('a')",
+  ],
+  [
+    'a rest parameter',
+    `type Merge = (...paths: string[]) => string
+/** @ensures short: implies(base === undefined, result === '')
+ * @ensures provided: implies(base !== undefined, result === base) */
+export const f: Merge = (base?: string, ...rest: string[]): string => base ?? ''`,
+    "f('a', 'b', 'c')",
+  ],
+])('an explicitly typed implementation of %s', async (_, code, call) => {
+  expect(await check(code)).toEqual(ok('f'));
+  expect((await check(code.replace('result ===', 'result !=='))).messages).toEqual(['Postcondition failed']);
+  expect(
+    await check(code + `\n/** @ensures result === 'a' */\nexport function g(): string { return ${call}; }`),
+  ).toEqual(ok('f', 'g'));
+});
+
 test('calls use the contract', async () => {
   const code = (post: string, call: string) => `/**
  * @requires x > 0n
