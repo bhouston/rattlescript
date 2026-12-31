@@ -27,6 +27,7 @@ export { integerDomain, listed, numericRefinement, numericSort, predicate } from
 export type { Premise, Support } from './premises.js';
 export {
   type Match,
+  containsParts,
   countDelimiter,
   coversSet,
   exactMatch,
@@ -41,6 +42,7 @@ export {
   type Place,
   parseMatch,
   parseRegex,
+  plainText,
 } from './regex.js';
 export {
   type ReplayInput,

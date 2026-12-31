@@ -374,6 +374,18 @@ export function strip(text: string, letters: string): string {
 }
 ```
 
+If `test` directly follows, a match shows that `text` includes the names of strings in the pattern. The contract has to say that no name has one of the characters `\ ^ $ . * + ? ( ) [ ] { } |`:
+
+```ts
+/** @requires /^[a-z]+$/.test(name)
+ *  @ensures text.includes(name) || !result */
+export function mentions(text: string, name: string): boolean {
+  return new RegExp(`\\b${name}\\b`).test(text);
+}
+```
+
+This needs a name outside groups, sets and repetitions, in a pattern without `|` at the top level. With the `i` flag, a match only shows that `text` is at least as long as each name. The argument of `test` must be a name, a property or a string literal.
+
 ### Read each match
 
 `const it = s.matchAll(/pattern/g)` gives an iterator. You can [collect match lengths](supported/arrays.md#collect-match-lengths) directly with `Array.from`. Each `it.next()` reads the next match, from left to right and without overlaps.

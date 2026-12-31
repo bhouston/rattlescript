@@ -1,5 +1,6 @@
 // Regular expressions whose text and flags are unknown, because a caller gives them.
 import { expect, test } from 'vitest';
+import { containsParts } from '../packages/ir/src/regex.js';
 import type { Options } from '../packages/core/src/verify.js';
 import { checker } from './adversarial-helpers.js';
 
@@ -276,6 +277,70 @@ test.each<[string, string, string, string, RegExp]>([
   expect(report.verified).toEqual(['first']);
   expect(report.diagnostics).toHaveLength(1);
   expect(report.diagnostics[0]!.message).toMatch(message);
+});
+
+const word = '/^[a-z]+$/.test(name)';
+const digits = '/^[0-9]+$/.test(name)';
+const nonempty = "text !== '' || !result";
+const made = (requires: string, claim: string, pattern: string, flags = '') =>
+  check(
+    `/** @requires ${requires}
+ * @ensures ${claim} */
+export const f = (text: string, name: string, other: string) => new RegExp(${pattern}${flags && `, '${flags}'`}).test(text);`,
+    {},
+    'ts',
+  );
+test.each([
+  [word, nonempty, '`\\\\b${name}\\\\b`'],
+  [word, 'text.includes(name) || !result', "'^(a|b)' + name + '$'"],
+  [word, nonempty, '`(^|/)${name}`', 'gi'],
+  [
+    "!name.includes('\\\\') && " + word + ' && /^x+$/.test(other)',
+    'text.includes(other) || !result',
+    '`${name}-${other}`',
+  ],
+])('with %s, a test shows %s for %s', async (requires, claim, pattern, flags?: string) => {
+  const report = await made(requires, claim, pattern, flags);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['f']);
+});
+test.each([
+  ['true', nonempty, '`${name}`'],
+  ["name !== ''", nonempty, '`${name}`'],
+  [word, 'text.includes(name) || !result', 'name', 'i'],
+  [word, '!result', 'name'],
+  [word, 'text !== name || result', 'name'],
+  [word, nonempty, '`${name}*`'],
+  [word, nonempty, '`${name}|`'],
+  [word, nonempty, '`[^${name}]*`'],
+  [word, nonempty, '`(?!${name})`'],
+  [digits, nonempty, '`()\\\\${name}`'],
+  [digits, nonempty, '`()\\\\1${name}`'],
+  [digits, nonempty, '`a{${name}}`'],
+])('with %s, a test does not show %s for %s', async (requires, claim, pattern, flags?: string) => {
+  const report = await made(requires, claim, pattern, flags);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+});
+
+test('a pattern contains the texts between its parts', () => {
+  const befores = ['', '^', 'a', '(', '[', '[a]', 'a|', '\\', '\\\\', '\\1', '()\\1', '\\x', '\\x4', '\\u004', '\\c'];
+  const afters = ['', '$', '*', '?', '{0}', ')', ']', ']*', '|b', '|', '+', '(?=a)', '}', ')?', ',2}'];
+  const names = ['0', '1', '01', '41', 'A', 'ab', 'x', ',', '-'];
+  const texts = [...names, '', 'a', 'aa', 'aab', 'a1', 'A1', '\u0001', '\u0010', '-1', '\\'];
+  let accepted = 0;
+  for (const before of [...befores, 'a{', '(?', '(?<', '\\k<'])
+    for (const after of afters) {
+      if (!containsParts([before, after])) continue;
+      accepted++;
+      for (const name of names) {
+        const pattern = new RegExp(before + name + after);
+        for (const text of texts)
+          if (pattern.test(before + text) || pattern.test(text))
+            expect((pattern.test(text) ? text : before + text).includes(name), `${pattern} ${text}`).toBe(true);
+      }
+    }
+  expect(accepted).toBeGreaterThan(20);
 });
 
 test('a class derived from RegExp can have an exec of its own', async () => {
