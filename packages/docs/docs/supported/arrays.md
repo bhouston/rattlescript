@@ -363,6 +363,8 @@ export function flip(range: Range): Range {
 
 Methods can [read and write the elements of a typed array in a field](../classes/fields.md#use-a-typed-array-in-a-field). Some [specific buffer patterns](../api.md#strided-writes-in-isolated-javascript) are supported.
 
+A typed array read or write can advance a cursor field, as in `this.bytes[this.position++] = byte`. To handle missing elements, use `const value = this.bytes[this.position++]` and then `return value ?? 0`. The access uses the old position. For `return bytes[cursor.value++]!`, show that the old index is an integer in bounds.
+
 **Limits.**
 
 - A read from a `Uint8Array` parameter needs a proof that the index is in bounds. The exceptions are the same as for an array of numbers, such as `!bytes[0]` and `bytes[0] || 0`.

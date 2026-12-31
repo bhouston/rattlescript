@@ -1791,6 +1791,7 @@ export class ObjectWrites {
 
     return {
       known,
+      step: store,
       nullable: true,
       refers,
       expression: (lowering, node, scope, mode) => {

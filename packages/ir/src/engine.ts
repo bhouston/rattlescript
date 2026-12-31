@@ -4816,7 +4816,12 @@ class Execution {
             return bool(value.null.or(value.undefined).not().and(predicate(test, loc)));
           }
           if (value.sort === 'float64') {
-            if (e.method === 'isInteger' && this.executing && !this.inClause && narrowsNumbers(this.executing))
+            // A field used as a cursor can be tested in a precondition. Comparisons then share the
+            // projection of its original value with the index read, guarded by isSafe.
+            if (
+              e.method === 'isInteger' &&
+              (e.args[0].kind === 'field' || (this.executing && !this.inClause && narrowsNumbers(this.executing)))
+            )
               this.integerTests.add(value.z.id());
             if (e.method === 'isSafeInteger') this.checkedIntegers.add(value.z.id());
             const test = fp.classify(e.method, value);
