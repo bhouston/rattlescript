@@ -301,3 +301,22 @@ test('a copy from an array that no field holds', async () => {
   expect(await check(text.replace('put(v)', 'put([...v])'))).toMatchObject({ holds: true, verified: true });
   expect(await check(text)).toMatchObject({ holds: false, verified: false });
 });
+
+test.each([
+  ['[a]', 'values[0] = "a";', true],
+  ['a', 'values[0] = "a";', false],
+  ['[a]', '(values[0] as Wide)[0] = "a";', false],
+])('a map stores %s before %s (#3119)', async (entry, write, safe) => {
+  const result = await check(
+    source(
+      '',
+      `
+    const map = new Map<string, unknown[]>();
+    map.set('k', ${entry});
+    const values = map.get('k')!;
+    ${write}
+  `,
+    ),
+  );
+  expect(result).toMatchObject({ holds: safe, verified: safe });
+});

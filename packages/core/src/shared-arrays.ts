@@ -17,6 +17,8 @@ interface Place {
 interface Arrays {
   own: Place[];
   inner: Place[];
+  /** Direct elements only. A map can store [xs] without returning xs from get(). */
+  direct: Place[];
 }
 
 /** A store in an element of an array. */
@@ -142,10 +144,11 @@ export function sharedArrays(
 ) {
   const fits = (type: ts.Type, target: ts.Type) => checker.isTypeAssignableTo(type, target);
   const typeAt = (node: ts.Node) => checker.getTypeAtLocation(node);
-  const none: Arrays = { own: [], inner: [] };
+  const none: Arrays = { own: [], inner: [], direct: [] };
   const both = (...values: Arrays[]): Arrays => ({
     own: values.flatMap(({ own }) => own),
     inner: values.flatMap(({ inner }) => inner),
+    direct: values.flatMap(({ direct }) => direct),
   });
   const places = new Map<ts.Node, Arrays>();
   /** The places of a declaration, an array literal, or a call. Those of a function are the places of its result. */
@@ -158,6 +161,7 @@ export function sharedArrays(
     const made = {
       own: [place(isUntyped)],
       inner: [place(isUntyped)],
+      direct: [place(isUntyped)],
     };
     places.set(node, made);
     return made;
@@ -172,10 +176,12 @@ export function sharedArrays(
   const flow = (from: Arrays, to: Arrays) => {
     join(from.own, to.own);
     join(from.inner, to.inner);
+    join(from.direct, to.direct);
   };
   /** What an element of an array, or a value of a `Map`, gives. */
-  const elementOf = ({ inner }: Arrays): Arrays => ({ own: inner, inner });
+  const elementOf = ({ inner }: Arrays): Arrays => ({ own: inner, inner, direct: inner });
   const put = (value: Arrays, into: Arrays) => {
+    join(value.own, into.direct);
     join(value.own, into.inner);
     join(value.inner, into.inner);
   };
@@ -195,7 +201,7 @@ export function sharedArrays(
     // The array of an async function is in a promise.
     if (ts.isAwaitExpression(node)) {
       const promise = valueOf(node.expression);
-      return { own: [...promise.own, ...promise.inner], inner: promise.inner };
+      return both(promise, elementOf(promise));
     }
     if (ts.isIdentifier(node)) return declared(checker.getSymbolAtLocation(node));
     if (ts.isPropertyAccessExpression(node)) return declared(checker.getSymbolAtLocation(node.name));
@@ -298,7 +304,7 @@ export function sharedArrays(
         const isRest = ts.isBindingElement(item) ? !!item.dotDotDotToken : ts.isSpreadElement(item);
         const to = ts.isBindingElement(item) ? item.name : ts.isSpreadElement(item) ? item.expression : item;
         const inside = contentsOf(type, checker);
-        give(to, isRest ? { own: [], inner: value.inner } : elementOf(value), inside[i] ?? inside[0] ?? type);
+        give(to, isRest ? { ...value, own: [] } : elementOf(value), inside[i] ?? inside[0] ?? type);
       });
       return;
     }
@@ -352,9 +358,15 @@ export function sharedArrays(
       if (!isPlain(type)) {
         const keeps = value === owner ? returning.has(name) : !isCopy && fits(typeAt(value), type);
         if (keeps) join(arrays.own, result.own);
-        if (!isCopy) join(arrays.inner, result.own);
+        const get = value === owner && name === 'get' && checker.getResolvedSignature(node)?.declaration;
+        const nativeMap = get && builtIn(get) && ['Map', 'ReadonlyMap'].includes(typeAt(value).symbol?.name ?? '');
+        if (!isCopy) join(nativeMap ? arrays.direct : arrays.inner, result.own);
         join(arrays.inner, result.inner);
-        if (value !== owner) join(arrays.own, result.inner);
+        join(arrays.inner, result.direct);
+        if (value !== owner) {
+          join(arrays.own, result.inner);
+          join(arrays.own, result.direct);
+        }
       }
       if (owner && value !== owner && adding.has(name)) put(arrays, valueOf(owner));
       // A callback gets the contents of the object, and can get the object itself.
@@ -370,7 +382,10 @@ export function sharedArrays(
             if (fits(typeAt(other.value), checker.getTypeOfSymbol(param))) flow(other.arrays, declared(param));
           }
         const given = at(declaration);
-        if (!isPlain(type)) flow(isCopy ? { own: [], inner: [...given.own, ...given.inner] } : given, result);
+        if (!isPlain(type)) {
+          const inner = [...given.own, ...given.inner];
+          flow(isCopy ? { own: [], inner, direct: inner } : given, result);
+        }
       }
     }
   };
@@ -405,6 +420,7 @@ export function sharedArrays(
     const result = at(code);
     if (!givesNew(code)) join(result.own, at(node).own);
     join(result.inner, at(node).inner);
+    join(result.direct, at(node).direct);
   };
   const visitResult = (node: ts.Node, value: ts.Expression) => {
     const code = ts.findAncestor(node.parent, ts.isFunctionLike);
@@ -412,7 +428,7 @@ export function sharedArrays(
     const isAsync = !!(ts.getCombinedModifierFlags(code as ts.Declaration) & ts.ModifierFlags.Async);
     const isGenerator = 'asteriskToken' in code && !!code.asteriskToken;
     const given = valueOf(value);
-    if (ts.isYieldExpression(node) && node.asteriskToken) join(given.inner, at(code).inner);
+    if (ts.isYieldExpression(node) && node.asteriskToken) flow({ ...given, own: [] }, at(code));
     else if (isAsync || isGenerator) put(given, at(code));
     else flow(given, at(code));
     const signature = 'type' in code && code.type ? undefined : checker.getSignatureFromDeclaration(code);
@@ -597,7 +613,8 @@ export function sharedArrays(
     }
     for (const part of ['own', 'inner'] as const) {
       if (!wanted[part].length) continue;
-      const names = reach([...reach(declared(field)[part], 'from')], 'to');
+      const roots = declared(field);
+      const names = reach([...reach(part === 'own' ? roots.own : [...roots.inner, ...roots.direct], 'from')], 'to');
       for (const name of names)
         for (const store of byPlace.get(name) ?? []) {
           const { node, array, index, misfit } = store;
