@@ -2,8 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ts from 'typescript';
-import { afterAll, expect, test } from 'vitest';
+import { afterAll, expect, test, vi } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
+import { sharedArrays } from '../packages/core/src/shared-arrays.js';
 
 // TypeScript accepts a `number[]` as a `(number | string)[]`, so a store through the wider type gives `xs` a text.
 const directory = mkdtempSync(join(tmpdir(), 'verifyscript-shared-arrays-'));
@@ -321,4 +322,40 @@ test.each([
     ),
   );
   expect(result).toMatchObject({ holds: safe, verified: safe });
+});
+
+test('the last level links distinct array fields and skips identical recursive declarations (#3133)', () => {
+  const file = join(directory, 'last.ts');
+  writeFileSync(
+    file,
+    `
+interface Array<T> { [i: number]: T }
+interface Step<T> {
+  (key: 0): Tree<{ a: T }>;
+  (key: 1): Tree<{ a: T }>;
+  (key: 2): Tree<{ a: T }>;
+}
+interface Tree<T> { step: Step<T>; value: T }
+interface Source { xs: number[] }
+interface Target { xs: (number | string)[] }
+declare const source: { a: { b: { c: { d: Source } } } };
+const target: { a: { b: { c: { d: Target } } } } = source;
+target.a.b.c.d.xs[0] = 's';
+declare const narrow: Tree<number>;
+const wide: Tree<number | string> = narrow;
+`,
+  );
+  const program = ts.createProgram([file], { noLib: true, strict: true });
+  const source = program.getSourceFile(file)!;
+  const checker = program.getTypeChecker();
+  const decl = source.statements.find(
+    (s) => ts.isInterfaceDeclaration(s) && s.name.text === 'Source',
+  ) as ts.InterfaceDeclaration;
+  const xs = checker.getTypeAtLocation(decl).getProperty('xs')!;
+  const checks = vi.spyOn(checker, 'isTypeAssignableTo');
+  const find = sharedArrays([source], checker, () => ({ message: 'wrong' }));
+  expect(find(xs, checker.getTypeOfSymbol(xs))?.message).toBe('wrong');
+  const pairs = checks.mock.calls.filter(([a, b]) => a.symbol?.name === 'Tree' && b.symbol?.name === 'Tree');
+  // One root and six different overload pairs. Their return types at depth four contribute no new edges.
+  expect(pairs).toHaveLength(7);
 });
