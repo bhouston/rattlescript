@@ -311,6 +311,7 @@ export const someValue = (
   spec: {
     name,
     declaration: { ...loc, name, declaration: assumed[name] },
+    calculated: true,
     params: args.map((_, i) => ({ name: names[i]!, sort: 'string' })),
     fields: new Set(),
     float64: true,

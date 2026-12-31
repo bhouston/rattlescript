@@ -6081,7 +6081,7 @@ class Execution {
     if (result.sort === 'string')
       this.queries.push({
         source: { kind: 'external', name: spec.name },
-        assume: path.implies(spec.declaration ? this.give(result) : this.sized(result)),
+        assume: path.implies(spec.declaration && !spec.calculated ? this.give(result) : this.sized(result)),
       });
     if (spec.sort === 'float32' && result.sort === 'float64')
       this.queries.push({
