@@ -119,7 +119,7 @@ if (mode === '--frames' || mode === '--identity') {
       '--allow-fs-write=verification/writes.ts',
       'verification/writes.mjs',
     ]);
-    const writes = verify('writes', ['verification/writes.ts']);
+    const writes = verify('writes', ['--no-isolated', 'verification/writes.ts']);
     deepStrictEqual(writes.diagnostics, []);
     deepStrictEqual(writes.verified.toSorted(), projects[name].writes.toSorted());
   }
