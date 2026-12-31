@@ -175,7 +175,7 @@ export const globalObject = (given: ts.Expression): boolean => {
 };
 
 /** The value that a constant such as `assign` in `const assign = Object.assign` names, or the node itself. */
-function constantValue(given: ts.Expression): ts.Expression {
+export function constantValue(given: ts.Expression): ts.Expression {
   const node = unwrap(given);
   const name = ts.isIdentifier(node) ? bindingOf(node) : undefined;
   const constant = name && ts.isVariableDeclaration(name.parent) && isConstant(name.parent) && name.parent.initializer;
@@ -920,11 +920,14 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
       if (key !== undefined) redefine(key, object, !dataDescriptor(descriptor));
     };
     const each = (list: ts.Expression | undefined, found: typeof define) => {
-      if (!list || !ts.isObjectLiteralExpression(list)) return found(undefined);
-      for (const p of list.properties)
+      // `Object.defineProperties(counter, members)` with a constant `members`, which other code can still change.
+      const members = list && name !== 'assign' ? constantValue(list) : list;
+      if (!members || !ts.isObjectLiteralExpression(members)) return found(undefined);
+      if (members !== list) found(undefined);
+      for (const p of members.properties)
         found(p.name && memberKey(p.name), ts.isPropertyAssignment(p) ? p.initializer : undefined);
     };
-    const literal = key && literalKey(key);
+    const literal = key && constantKey(key);
     if (name === 'defineProperty') define(literal, value);
     else if (name === 'defineProperties') each(key, define);
     else if (name === 'setPrototypeOf') define(undefined);

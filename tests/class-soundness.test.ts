@@ -4596,11 +4596,114 @@ const storedGetters: [store: string, members: string, outside?: string][] = [
     "t: Tree = { v: 1, b: make('s') };",
     'function make<X>(x: X) { return { get a() { return Math.random(); }, x }; }',
   ],
+  [
+    'a getter of a type parameter',
+    't: Tree = { v: 1, b: lazy(() => Math.random()) };',
+    'function lazy<X>(f: () => X) { return { get a() { return f(); } }; }',
+  ],
+  [
+    'a generic function with a declared result',
+    't: Tree = { v: 1, b: lazy(() => Math.random()) };',
+    'function lazy<X>(f: () => X): { readonly a: X } { return { get a(): X { return f(); } }; }',
+  ],
+  [
+    'a function that gets its type parameter from its context',
+    't: Tree = { v: 1, b: lazy(() => Math.random()) };',
+    'const lazy: <X>(f: () => X) => { readonly a: X } = (f) => ({ get a() { return f(); } });',
+  ],
+  [
+    'a generic class',
+    't: Tree = { v: 1, b: new Lazy(() => Math.random()).view() };',
+    'class Lazy<X> { constructor(public f: () => X) {} view() { const { f } = this; return { get a() { return f(); } }; } }',
+  ],
+  [
+    'a member of the type this',
+    't: { b: { a: number; owner: Sub } } = { b: new Sub().view() };',
+    `class Owner { view() { return { get a() { return Math.random(); }, owner: this }; } }
+class Sub extends Owner { z: number = 1; }`,
+  ],
+  [
+    'Object.defineProperty in a generic function',
+    't: Tree = { v: 1, b: lazy([1, 2], () => Math.random()) };',
+    "function lazy<X>(xs: X[], f: () => X) { return Object.defineProperty({ a: xs[0]! }, 'a', { get: f }); }",
+  ],
   ['Object.freeze', 't: Tree = { v: 1, b: Object.freeze(M) };'],
   ['an element', 't: Tree = { v: 1, b: [M][0]! };'],
   ['a variable of type any', 't: Tree = { v: 1, b: { a: 1 } }; set(): void { const o: any = M; this.t.b = o; }'],
   ['a prototype', 't: Tree = { v: 1, b: Object.create(M) };'],
   ['Object.create', 't: Tree = { v: 1, b: Object.create(null, { a: { get() { return Math.random(); } } }) };'],
+  [
+    'a literal in __proto__',
+    't: { b: { a: number; c: number } } = { b: { __proto__: M, c: 1 } as unknown as { a: number; c: number } };',
+  ],
+  ['Object.setPrototypeOf', 't: { b: { a: number; c: number } } = { b: Object.setPrototypeOf({ c: 1 }, M) };'],
+  [
+    'a constant that Object.assign extends',
+    't: { b: { a: number; c: number } } = { b: Object.assign(more, { c: 1 }) };',
+    'const more = M;',
+  ],
+  [
+    'a constant that a function extends',
+    't: { b: { a: number; c: number } } = { b: merge(more, { c: 1 }) };',
+    'const more = M; function merge<X extends object, Y>(x: X, y: Y): X & Y { return Object.assign(x, y); }',
+  ],
+  [
+    'a cast of a constant',
+    't: { b: { a: number; c: number } } = { b: more as unknown as { a: number; c: number } };',
+    'const more = M;',
+  ],
+  [
+    'a getter of another type in a variable of type any',
+    't: Tree = { v: 1, b: other };',
+    "const other: any = { get a() { return 'x'; } };",
+  ],
+  [
+    'a getter of another type in a result of type any',
+    't: Tree = { v: 1, b: make() };',
+    "function make(): any { return { get a() { return 'x'; } }; }",
+  ],
+  ['a cast of a larger literal', "t: Tree = { v: 1, b: { get a() { return 'x'; } } } as unknown as Tree;"],
+  ...[
+    '{ v: 1, b: false || X }',
+    '{ v: 1, b: true && X }',
+    '{ v: 1, b: (0, X) }',
+    '{ ...{ v: 1, b: X } }',
+    'Object.assign({ v: 1 }, { b: X })',
+    '[{ v: 1, b: X }][0]',
+  ].map((literal): (typeof storedGetters)[number] => [
+    `a cast of ${literal}`,
+    `t: Tree = ${literal.replace('X', "{ get a() { return 'x'; } }")} as unknown as Tree;`,
+  ]),
+  [
+    'Object.assign with written types',
+    't: { b: { a: number; c: number } } = { b: Object.assign<{ a: number; unit: string }, { c: number }>(M, { c: 1 }) };',
+  ],
+  ...['unknown as { a: number; c: number }', 'any'].map((type): (typeof storedGetters)[number] => [
+    `a cast to ${type} of Object.assign with written types`,
+    `t: { b: { a: number; c: number } } = { b: Object.assign<{ a: number; unit: string }, { e: number }>(M, { e: 1 }) as ${type} };`,
+  ]),
+  ...['{ readonly a: number; unit: string } = M', "Pick<typeof more, 'a'> = more", 'Readonly<typeof more> = more'].map(
+    (lit): (typeof storedGetters)[number] => [
+      `a constant of a written type that Object.assign extends: ${lit}`,
+      't: { b: { a: number; c: number } } = { b: Object.assign(lit, { c: 1 }) };',
+      `const more = M; const lit: ${lit};`,
+    ],
+  ),
+  [
+    'Object.defineProperty with a constant key',
+    't: Tree = { v: 1, b: Object.defineProperty({ a: 1 }, key, { get: () => Math.random() }) };',
+    "const key = 'a';",
+  ],
+  [
+    'Object.create with constant descriptors',
+    't: Tree = { v: 1, b: Object.create(null, members) };',
+    'const members = { a: { get: () => Math.random() } };',
+  ],
+  [
+    'Object.defineProperties with constant descriptors',
+    't: Tree = { v: 1, b: Object.defineProperties({ a: 1 }, members) };',
+    'const members = { a: { get: () => Math.random() } };',
+  ],
   ['a spread', 't: Tree = { v: 1, ...{ b: G } };'],
   ['a default', 't: Tree = { v: 1, b: { a: 1 } }; set(b: B = G): void { this.t.b = b; }'],
   ['a computed name', 't: Tree = { v: 1, b: { a: 1, get [name]() { return Math.random(); } } };'],
@@ -4678,6 +4781,19 @@ test.each([
   ['a getter of another type with one more member', "export const x = { get a() { return 'x'; }, unit: 'px' };"],
   ['a getter for another member', 'export const x = { a: 1, get q() { return 1; } };'],
   [
+    'a getter for another member in a generic function',
+    'export function lazy<X>(f: () => X) { return { a: 1, get q() { return f(); } }; }',
+  ],
+  [
+    'a getter of another type behind a cast to another type',
+    "export const x = { get a() { return 'x'; } } as unknown as { a: string; c: number };",
+  ],
+  ['a getter of another type in a larger literal', "export const x = { b: { get a() { return 'x'; } } };"],
+  [
+    'constant descriptors for another member',
+    'const members = { q: { get: () => 1 } }; export const x = Object.create(null, members);',
+  ],
+  [
     'a value with one more member',
     "const x = { a: 1, unit: 'px' }; export function g(c: C): void { c.t = { v: 1, b: x }; }",
   ],
@@ -4741,6 +4857,8 @@ test.each(
       ['Object.defineProperty', "Object.defineProperty({ a: 1 }, 'a', { get: () => Math.random() })"],
       ['Object.defineProperties', 'Object.defineProperties({ a: 1 }, { a: { get: () => Math.random() } })'],
       ['Object.create', 'Object.create(null, { a: { get: () => Math.random() } })'],
+      ['a constant key', 'Object.defineProperty({ a: 1 }, key, { get: () => Math.random() })', "const key = 'a';"],
+      ['constant descriptors', 'Object.create(null, members)', 'const members = { a: { get: () => Math.random() } };'],
       [
         'Reflect.defineProperty',
         'w',
