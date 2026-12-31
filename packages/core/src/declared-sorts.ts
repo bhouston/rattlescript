@@ -772,6 +772,21 @@ export function refuseRestricted(annotation: ts.TypeNode | undefined, checker: t
   if (annotation) visit(annotation);
 }
 
+/** A distributive conditional that only widens a primitive parameter to its own kind.
+ * A value of T is a valid result on either branch. */
+export function widenedParameter(type: ts.Type): ts.Type | undefined {
+  if (!(type.flags & ts.TypeFlags.Conditional)) return;
+  const { root, checkType } = type as ts.ConditionalType;
+  if (!root.isDistributive || !(checkType.flags & ts.TypeFlags.TypeParameter)) return;
+  const { trueType, falseType, extendsType } = root.node;
+  if (extendsType.kind !== trueType.kind) return;
+  const kinds = [ts.SyntaxKind.StringKeyword, ts.SyntaxKind.NumberKeyword];
+  if (trueType.kind === falseType.kind || !kinds.includes(trueType.kind) || !kinds.includes(falseType.kind)) return;
+  const constraint = checkType.getConstraint();
+  if (constraint?.isUnion() && constraint.types.every((t) => t.flags & (ts.TypeFlags.String | ts.TypeFlags.Number)))
+    return checkType;
+}
+
 /** The sort of a scalar type or a type parameter that can also admit null or undefined. */
 export function scalarSort(
   type: ts.Type,
@@ -782,6 +797,15 @@ export function scalarSort(
   dates = false,
 ): Sort {
   if (anything(type)) return 'unknown';
+  if (type.flags & ts.TypeFlags.Conditional) {
+    const bound = checker.getBaseConstraintOfType(type);
+    if (ts.isParameter(node) && annotation && bound && scalarUnion(bound)) {
+      refuseRestricted(annotation, checker, policy);
+      return 'unknown';
+    }
+    const parameter = widenedParameter(type);
+    if (parameter) return scalarSort(parameter, node, annotation, checker, policy);
+  }
   const parameterized = !(dates && hasDate(type)) && parameterizedSort(type, node, annotation, checker, policy);
   if (parameterized) return parameterized;
   if (scalarUnion(type, undefined, dates)) {

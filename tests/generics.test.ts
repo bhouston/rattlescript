@@ -305,6 +305,17 @@ test('a cast of the result to a type parameter says only that it is a string', a
   expect(messages).toEqual(['Postcondition failed', 'Postcondition failed']);
 });
 
+test('conditional result cannot swap the number and string branches', async () => {
+  const { verified, messages } = await check(`
+    type Inverted<T> = T extends string ? number : string;
+    /** @ensures true */
+    export function wrong<T extends string | number>(value: T): Inverted<T> {
+      return value as unknown as Inverted<T>;
+    }`);
+  expect(verified).toEqual([]);
+  expect(messages).toEqual([expect.stringContaining('Expected bigint, number, boolean or string')]);
+});
+
 const provesNothing = 'mirror casts its result to a type parameter, which proves nothing about that type';
 const noCast = 'as is supported only on a value of type unknown or any';
 test.each([
