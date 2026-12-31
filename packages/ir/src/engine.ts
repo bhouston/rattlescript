@@ -1333,7 +1333,11 @@ class Execution {
   }
 
   /** The result of a parameter that is a function. It has no assumptions, so that a quantifier can have one. */
-  private apply({ name, sort, loc, args: given, fresh }: Extract<Expr, { kind: 'apply' }>, args: Term[]): Term {
+  private apply(
+    { name, sort, loc, args: given, fresh }: Extract<Expr, { kind: 'apply' }>,
+    args: Term[],
+    component = '',
+  ): Term {
     // Nothing links two reads of a promise: an object with a `then` of its own can give another value each time.
     const read = fresh ? ` await ${this.fresh++}` : '';
     const inputs = args.flatMap((arg, i) => {
@@ -1354,9 +1358,11 @@ class Execution {
       );
     const owner = object?.sort === 'generic' && name.startsWith('.') ? parameterOf(object.type) : '';
     const call = (part: string, result: AnySort) =>
-      this.ctx.Function.declare(`#apply ${part}${owner}${name}${read}`, ...inputs.map((z) => z.sort), result).call(
-        ...inputs,
-      );
+      this.ctx.Function.declare(
+        `#apply ${component}${part}${owner}${name}${read}`,
+        ...inputs.map((z) => z.sort),
+        result,
+      ).call(...inputs);
     const { Int, Bool, Float, String } = this.ctx;
     if (isGeneric(sort)) return { sort: 'generic', type: sort, z: call('', Int.sort()) as Arith };
     if (sort === 'bigint') return { sort, z: call('', Int.sort()) as Arith };
@@ -5210,8 +5216,21 @@ class Execution {
           };
         }
         const given = this.passed(e);
-        if (!given) return this.apply(e, args);
-        return 'name' in given ? this.apply({ ...e, name: given.name }, args) : this.computed(given, args, path, e.loc);
+        if (given && !('name' in given)) return this.computed(given, args, path, e.loc);
+        const call = given ? { ...e, name: given.name } : e;
+        // Missing and false are distinct results. Both components use the same
+        // function identity, argument encoding and evaluation of the arguments.
+        if (call.sort === 'boolean|undefined') {
+          const predicate = { ...call, sort: 'boolean' } as const;
+          return {
+            sort: 'nullable',
+            type: call.sort,
+            null: this.ctx.Bool.val(false),
+            undefined: this.apply(predicate, args, 'missing ').z as Bool,
+            value: this.apply(predicate, args),
+          };
+        }
+        return this.apply(call, args);
       }
       case 'record': {
         const term: GenericTerm = { sort: 'generic', type: e.sort, z: this.ctx.Int.const('#record' + this.fresh++) };
@@ -6291,7 +6310,13 @@ class Execution {
     // What the clause says about the inputs at a return would be wrong for the arguments.
     const promises = fn.ensures.filter((post) => !post.exit);
     // A result type alone, such as `-1 | 0 | 1`, says too little about the result, so callers use the body too.
-    const refined = fn.ensures.length > 0 && fn.ensures.every((post) => post.refinement);
+    // A literal true clause on a single record also gives no information about its fields.
+    const record = fn.recordResult && !fn.recordResult.array && !fn.recordResult.optional;
+    const refined =
+      fn.ensures.length > 0 &&
+      fn.ensures.every(
+        (post) => post.refinement || (record && post.expr.kind === 'literal' && post.expr.value === true),
+      );
     // Measured functions keep their induction boundary.
     const inline =
       call &&
@@ -6886,6 +6911,7 @@ class Execution {
     });
     const rounding: string[] = [];
     const lengths = new Map<string, Arith>();
+    const arrayInputs: Record<'ordinary' | 'view', ObjectTerm[]> = { ordinary: [], view: [] };
     const args = fn.params.map(({ name, sort, range, class: type, set, typed, nullable }, i): AnyTerm | Coll => {
       const symbol = 'p' + i;
       if (isMixed(sort)) {
@@ -6894,8 +6920,16 @@ class Execution {
         if (read.has(name) || sortParts(sort).base !== 'float32') narrow(domain);
         return term;
       }
-      if (sort === 'object' && this.heap)
-        return fn.constructs && !i ? this.heap.make() : this.heap.object(name, type, !!nullable);
+      if (sort === 'object' && this.heap) {
+        const object = fn.constructs && !i ? this.heap.make() : this.heap.object(name, type, !!nullable);
+        // Views may share storage with each other. No ordinary array is a view.
+        const { arrayKind } = fn.params[i]!;
+        if (arrayKind && !nullable) {
+          for (const other of arrayInputs[arrayKind === 'view' ? 'ordinary' : 'view']) narrow(object.z.neq(other.z));
+          arrayInputs[arrayKind].push(object);
+        }
+        return object;
+      }
       if (isCollection(sort)) {
         const { coll, facts } = freshCollection(this.ctx, sort, symbol, 'key' + this.fresh++);
         path = path.and(facts);
