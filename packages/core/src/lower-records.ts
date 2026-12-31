@@ -53,7 +53,7 @@ import {
 } from './lowering.js';
 import { isFunctionValue, strip } from './inner-functions.js';
 import { search } from './value-search.js';
-import { missingField, mixedElement, maybeOf, padding, propertyKey, refuseKey } from './records.js';
+import { extraCast, missingField, mixedElement, maybeOf, padding, propertyKey, refuseKey } from './records.js';
 import { canBe, checked, onlyIf, present, tagValues } from './tagged-unions.js';
 import { builtIn } from './extensions.js';
 import { platformFile, platformGlobal } from './library.js';
@@ -661,7 +661,12 @@ export function firstField({ name, sort }: RecordPath) {
  * `p[key]` with a string that names one of several scalar fields: those that the type of the key lists, or else all. The
  * key has to name one of them, so the read finds a field of the object itself. Undefined for any other read.
  */
-function chosenField(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+function chosenField(
+  lowering: Lowering,
+  node: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+): (Typed & Pick<RecordPath, 'indexed'>) | undefined {
   const { checker } = lowering;
   if (!ts.isElementAccessExpression(node) || lowering.skips(node) || literalKey(node) !== undefined) return;
   const { argumentExpression: at } = node;
@@ -704,7 +709,8 @@ function chosenField(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   };
   const chosen = (path: { index?: Expr }) =>
     once(lowering, lowering.expression(at, scope, mode), ({ expr }) => ({ sort, expr: read(expr, path) }));
-  return owner.index ? withIndex(lowering, owner, (index) => chosen({ index })) : chosen({});
+  const value = owner.index ? withIndex(lowering, owner, (index) => chosen({ index })) : chosen({});
+  return fields.some((f) => f.indexed) ? { ...value, indexed: true } : value;
 }
 
 /**
@@ -1017,6 +1023,17 @@ function chosenLength(lowering: Lowering, d: ts.VariableDeclaration, scope: Scop
 
 /** `const item = xs[i]`, `const { price } = xs[i]` or `const margin = view.margin`. Undefined if the value is no record. */
 export function recordLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  const cast = extraCast(d, lowering.checker);
+  if (cast) {
+    const root = recordPath(lowering, cast.source, scope, executable);
+    if (root && !root.index && !root.nil && !root.array && typeof root.sort !== 'string') {
+      const shape = root.sort;
+      if (cast.names.every((name) => shape.some((f) => f.name === name && f.sort === 'unknown'))) {
+        bindPath(lowering, d.name, root, scope);
+        return [];
+      }
+    }
+  }
   const length = chosenLength(lowering, d, scope);
   if (length) return length;
   const path = optionalPath(lowering, d.initializer!, scope, executable, true);

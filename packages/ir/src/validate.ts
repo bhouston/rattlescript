@@ -370,6 +370,8 @@ class Validator {
     switch (e.kind) {
       case 'external':
         return this.external(e, scope);
+      case 'symbol':
+        return 'unknown';
       case 'literal':
         if (e.value === null) return 'null';
         if (typeof e.value === 'number') return e.floating ? 'float64' : 'number';

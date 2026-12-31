@@ -1265,6 +1265,27 @@ export function visible(value?: string | A | B): boolean {
   expect((await check(code.replace('result === false', 'result === true'))).messages).toContain('Postcondition failed');
 });
 
+test('symbols in string results preserve the identity of a local constant', async () => {
+  const source = `const INVALID = Symbol('invalid');
+/** @ensures text !== '' || result === INVALID */
+export function f(text: string): string | typeof INVALID { return text === '' ? INVALID : text; }
+/** @ensures args.length !== 0 || result === undefined */
+export function g(args: readonly string[]): string | undefined | typeof INVALID {
+  if (args.length === 0) return undefined;
+  return args.length === 1 ? args[0]! : INVALID;
+}`;
+  expect(await check(source)).toEqual({ verified: ['f', 'g'], messages: [] });
+  expect((await check(source.replace('text !==', 'text ==='))).messages).toContain('Postcondition failed');
+  const two =
+    "const SECOND = Symbol('invalid');\n" +
+    source
+      .replace('string | typeof INVALID', 'string | typeof INVALID | typeof SECOND')
+      .replace('? INVALID : text', '? SECOND : text');
+  expect((await check(two)).messages).toContain('Postcondition failed');
+  const shadowed = 'function Symbol(description: string) {return description;}\n' + source;
+  expect((await check(shadowed)).verified).not.toContain('f');
+});
+
 test('typeof separates a callback from a record with optional fields', async () => {
   const code = `interface Options { readonly context?: number }
   /** @ensures none: typeof options !== 'function' || result === 4 */
