@@ -1105,7 +1105,7 @@ async function checkProgram(
       const inputs = [...loaded.files, ...loaded.others];
       const original = sourceProgram([...new Set(inputs)], loaded.options, loaded.sourceHost);
       return original.getSourceFiles().filter(isImplementation(original));
-    });
+    }, config.storeIdentity);
   }
   if (pass && !classes) pass.declarations = loaded.declarationFiles;
   const trusted = describe && declarationIndex(loaded.contracts);

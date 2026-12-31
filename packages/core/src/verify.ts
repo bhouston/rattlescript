@@ -96,6 +96,8 @@ export interface Options {
   inlineCalls?: boolean;
   /** Assume all consumers of exported regular expressions are supplied and use static ES module imports. */
   closedRegexImports?: boolean;
+  /** With strictStores, separate writes confined to fresh local data objects. */
+  storeIdentity?: boolean;
   /** Experimentally require evidence of understood stores for proofs that depend on fields. */
   strictStores?: boolean;
   /** Experimentally use proved field effects at calls to simple methods with explicit permissions. */
@@ -294,6 +296,7 @@ export function createVerificationSession() {
         inlineCalls: config.inlineCalls,
         closedRegexImports: config.closedRegexImports,
         strictStores: config.strictStores,
+        storeIdentity: config.storeIdentity,
         checkedFrames: config.checkedFrames,
         requireCertificates: config.requireCertificates,
         failFast: config.failFast,
