@@ -68,7 +68,7 @@ import {
 } from './records.js';
 import { callbackContracts } from './callback-contract.js';
 import { genericStep } from './callback-context.js';
-import { calledParameter, functionType } from './function-parameters.js';
+import { calledParameter, functionType, parameterCall } from './function-parameters.js';
 import { genericField, resultField } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
@@ -1059,6 +1059,16 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (isCollection(sort))
       fail(node, 'Use a Map or Set only through size, has, get and its update methods. It cannot be aliased');
     return narrowed(lowering, node, { sort, expr: { loc, kind: 'var', name }, object: methods?.known.get(name) }, mode);
+  }
+  if (
+    ts.isElementAccessExpression(node) &&
+    ts.isCallExpression(node.expression) &&
+    ts.isNumericLiteral(node.argumentExpression)
+  ) {
+    const name = calledParameter(lowering, node.expression);
+    const index = Number(node.argumentExpression.text);
+    if (name && lowering.fn.functions?.[name]?.second && (index === 0 || index === 1))
+      return parameterCall(lowering, node.expression, scope, mode, false, index)!;
   }
   const part = unknownRead(lowering, node, scope, mode);
   if (part) return part;

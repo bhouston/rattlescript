@@ -1047,6 +1047,7 @@ export function functionArgument(
   const parameter = to.name.getText();
   const { checker, declaration, fn: caller } = lowering;
   if (!arg) return fail(declaration, `Pass a function for ${parameter}`);
+  if (type.second) fail(arg, 'Passing a function that returns a pair is unsupported');
   if (type.promise || type.void || type.params.some((sort) => isArray(sort) || isCollection(sort)))
     fail(
       arg,
