@@ -882,3 +882,34 @@ test('an override of a getter with several locals prevents use of the base guara
   expect(report.verified).not.toContain('Point.read');
   expect(report.diagnostics.map(({ message }) => message).join()).toContain('Flat');
 });
+
+test('a setter can state a primitive input contract with @type', async () => {
+  const lamp = `class Lamp {
+    /** @type {number} */
+    level = 0;
+    /** @type {number}
+     * @ensures stored: Object.is(this.level, value) */
+    set brightness(value) { this.level = value; }
+  }`;
+  expect(await check(lamp)).toEqual({ verified: ['Lamp.set.brightness'], diagnostics: [] });
+  expect(await failure(lamp.replace('level = value', 'level = 0'))).toMatchObject({
+    line: 5,
+    message: 'Postcondition failed',
+    counterexample: { value: expect.any(String) },
+  });
+  const caller = lamp.replace(
+    'class Lamp {',
+    `class Lamp {
+    /** @ensures typeof this.level === 'number' */
+    wrong() { this.brightness = 'bad'; }`,
+  );
+  expect(await check(caller)).toMatchObject({
+    verified: ['Lamp.set.brightness'],
+    diagnostics: [{ line: 3, message: 'Expected float64, got string' }],
+  });
+  expect(await failure(lamp.replace('class Lamp {', "class Lamp { get brightness() { return 'bad'; }"))).toMatchObject({
+    message: expect.stringContaining('conflicts'),
+  });
+  const parameter = lamp.replace('@type {number}\n     *', '@type {string}\n     * @param {number} value\n     *');
+  expect(await check(parameter)).toEqual({ verified: ['Lamp.set.brightness'], diagnostics: [] });
+});
