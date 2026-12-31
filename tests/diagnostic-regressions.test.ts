@@ -49,7 +49,7 @@ test('a note after a specialized function uses the original file coordinates', a
     'callee.ts',
     `export function size(value: string): number;
 export function size(value: number): number;
-/** @ensures positive: result >= 0 */
+/** @ensures positive: result >= */
 export function size(value: string | number) {
   return typeof value === "string" ? value.length : Math.abs(value);
 }
@@ -78,7 +78,7 @@ export const d = 4;
   expect(await verify([callee, caller], { contractsOnly: true })).toMatchObject({
     verified: [],
     diagnostics: [
-      { file: callee, line: 3, message: expect.stringContaining('Declare the result type of the implementation') },
+      { file: callee, line: 3, message: expect.stringContaining('Expected one expression on one line after @ensures') },
       {
         file: caller,
         line: 4,
