@@ -237,6 +237,8 @@ For a rest parameter of records, `lower-calls.ts` forms the same columns as an a
 
 For a generic rest parameter, `instantiation` in `lower-calls.ts` infers the element sort from each remaining argument and named spread. It keeps the lowered scalar arguments for `joined` or the IR element list so each argument is lowered once.
 
+For a tagged template, `taggedCall` in `lower-calls.ts` gives `functionCall` the template and its values as arguments. The template becomes an array of literals, and only scalars are accepted as values.
+
 **Properties of a global.** For `window.gtag`, `pageSignature` in [page-globals.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/page-globals.ts) gives the function one more input, a reference to `window` that can be absent. [heap.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/heap.ts) holds its properties, each with the sort `unknown`. The declared type, or `undefined`, is a fact at entry and an obligation at each write. No statement of the body may run code that is not lowered, because that could change a property.
 
 **Argument forwarding.** `pageSignature` recognizes a strict, parameterless function whose sole action is `window.queue.push(arguments)`. It records the ordinary-array assumption as `nativeQueuePush`. Missing globals, absent queues and maximum-length arrays take exceptional paths. For normal returns, `forms` keeps the queue identity and computes its new length from the entry length. The appended slot and the native arguments object share a reference, a count and the same unknown value at each observed literal index. A missing argument remains unconstrained. No other use of the queue elements or escape of the arguments object is modeled.
@@ -313,7 +315,7 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **32-bit results as integers.** `joined` in `engine.ts` gives the result of `x << k`, of an `|` or `^` whose operands have no bit in common and of `>>> 0` as integer arithmetic. `Word.zeros` counts the lowest bits that a shift has cleared. These equations are only in the attempt that can prove but not refute, where a free integer stands for the bits. `x & -(2 ** k)` of an integer is a remainder in every attempt. `alsoWords` goes the other way: for sums of masked numbers, that attempt compares the bits in place of the integers. A comparison of a 32-bit result with a literal uses the bits, also after a division by a power of two. The bits of `(x >>> 0) / 2 ** 32` alone show that it is below 1, so the solver need not follow how `x` is made.
 
-**Type names in templates.** `typeTest` in `lower-unknown.ts` binds the operand of `typeof` once and selects the text with the same tag tests as a comparison. Objects and `null` both give `'object'`.
+**The text of `typeof`.** `typeTest` in `lower-unknown.ts` binds the operand of `typeof` once and selects the text with the same tag tests as a comparison. Objects and `null` both give `'object'`.
 
 **Throwing helpers.** When a synchronous function explicitly returns `never`, has no contract and contains just a throw, `throwingHelper` in `tagged-unions.ts` lets the frontend skip its body. A caller must prove that control cannot reach the call, including in the last branch of a tagged union. A reachable call fails the proof.
 

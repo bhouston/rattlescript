@@ -68,7 +68,7 @@ import {
 } from './records.js';
 import { callbackContracts } from './callback-contract.js';
 import { genericStep } from './callback-context.js';
-import { calledParameter, functionType } from './function-parameters.js';
+import { calledParameter, functionText, functionType, refuseFunction } from './function-parameters.js';
 import { genericField, resultField } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
@@ -241,7 +241,7 @@ import {
   unnamed,
 } from './record-results.js';
 import { doLoop, forLoop, forOf, measure, whileLoop } from './lower-loops.js';
-import { functionCall, isSnapshot, rangedParameters, unlikeEntry } from './lower-calls.js';
+import { functionCall, isSnapshot, rangedParameters, taggedCall, unlikeEntry } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, moduleVariable, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
@@ -995,7 +995,13 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (simple?.sort === 'unknown' && ts.isBinaryExpression(node) && node.operatorToken.getText() === '||')
     return narrowed(lowering, node, simple, mode);
   if (simple) return simple;
-  const string = text(lowering, node, scope, mode, (part) => listText(lowering, part, scope, mode));
+  const string = text(
+    lowering,
+    node,
+    scope,
+    mode,
+    (part) => functionText(lowering, part, mode) ?? listText(lowering, part, scope, mode),
+  );
   if (string) return string;
   const converted = conversion(lowering, node, scope, mode);
   if (converted) return converted;
@@ -1071,6 +1077,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const name = lowering.unionArray(node) ? lowering.nameOf(node) : lowering.irName(node);
     const sort = scope.get(name);
     if (!sort) missingBinding(lowering, node);
+    if (!sort) refuseFunction(lowering, node);
     if (!sort) return fail(node, `Unknown or unsupported variable '${node.text}'`);
     if (isArray(sort)) fail(node, lowering.isSet(node) ? setUses : 'Arrays support only .length and indexed reads');
     if (lowering.dates.has(name)) {
@@ -1211,6 +1218,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   if (ts.isCallExpression(node) && (member || ts.isIdentifier(node.expression)) && !node.questionDotToken)
     return functionCall(lowering, node, scope, mode, use);
+  if (ts.isTaggedTemplateExpression(node)) return taggedCall(lowering, node, scope, mode, use);
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && !ts.isOptionalChain(node)) {
     const made = strip(node.expression.expression);
     const method = node.expression.name.text;

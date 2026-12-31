@@ -12,7 +12,6 @@ import {
   codePoint,
   matchForm,
   removedUnit,
-  matchFacts,
   parseMatch,
   parseRegex,
   parseSeparator,

@@ -187,7 +187,7 @@ export function guardedPrimitive(arg: ts.Expression, checker: ts.TypeChecker): b
   return false;
 }
 
-/** `const type = typeof x`. Only a comparison can use the name, so it gets no sort in the scope. */
+/** `const type = typeof x`. The name has no sort in the scope. `typeTest` lowers each use from the value of x. */
 export function typeofLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
   const stored = lowering.nullable && ts.isIdentifier(d.name) && storedTypeof(d.name, lowering.checker);
   if (!stored) return;
@@ -266,7 +266,9 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
       const differs = node.operatorToken.getText()[0] === '!';
       return { sort: 'boolean', expr: differs ? { kind: 'unary', op: '!', operand: same, loc } : same };
     }
-    if (!ts.isStringLiteral(answer) || answer.text === 'null' || !tags.includes(answer.text)) fail(node, typeofHint);
+    // A comparison with another text compares two texts.
+    if (!ts.isStringLiteralLike(answer)) return;
+    if (answer.text === 'null' || !tags.includes(answer.text)) fail(node, typeofHint);
     const value = ts.isTypeOfExpression(question) ? inner(question.expression) : question;
     if (
       ts.isTypeOfExpression(question) &&
@@ -317,10 +319,14 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
   }
   if (ts.isTypeOfExpression(node) && regexOf(node.expression, checker, lowering.constants))
     return { sort: 'string', expr: { kind: 'literal', loc, value: 'object' } };
-  if (ts.isTypeOfExpression(node) && ts.isTemplateSpan(outer(node).parent)) {
+  const saved = kept(node);
+  if (ts.isTypeOfExpression(node) || saved) {
+    const of = ts.isTypeOfExpression(node) ? inner(node.expression) : node;
+    if (!saved && ts.isIdentifier(of) && Object.hasOwn(lowering.fn.functions ?? {}, of.text)) fail(node, typeofHint);
+    if (!saved && platformGlobal(of, checker)) fail(node, typeofHint);
     // Bind once, as when comparing two typeof expressions. Both null and objects give 'object'.
     const name = lowering.freshCallbackBinding();
-    const value = tested(lowering, 'typeof', node.expression, scope, mode);
+    const value = saved ?? tested(lowering, 'typeof', of, scope, mode);
     const operand: Expr = { kind: 'var', name, loc };
     let body: Expr = { kind: 'literal', value: 'object', loc };
     for (const tag of tags) {
@@ -335,7 +341,6 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
     }
     return { sort: 'string', expr: { kind: 'binding', name, value, body, loc } };
   }
-  if (ts.isTypeOfExpression(node) || kept(node)) fail(node, typeofHint);
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) {
     if (!platformGlobal(node.right, checker))
       fail(
@@ -388,4 +393,4 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
   }
 }
 const typeofHint =
-  "typeof is supported only in a comparison with one of its results or with another typeof, as in typeof x === 'number' or typeof x !== typeof y, or directly in a template substitution. A local without a declared type can keep it for such comparisons, except in an array callback";
+  "Compare typeof with one of its results, such as 'number' or 'object'. Its text can be used in other ways too, except that of a function parameter or a global";

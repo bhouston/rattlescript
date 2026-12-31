@@ -291,6 +291,7 @@ const assumed = {
   'String.search': 'A search returns -1 or an index in the input, or throws.',
   'String.replace': replaced,
   'String.replaceAll': replaced,
+  String: 'Conversion of a function returns a string or throws.',
   Error: 'Construction produces an Error with the given message.',
 };
 
