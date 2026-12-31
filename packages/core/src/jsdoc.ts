@@ -456,13 +456,18 @@ function insertClauses(file: string, input: string, functions: readonly Contract
           !method && fn && ts.getEffectiveTypeParameterDeclarations(fn).length > 0 && written?.kind !== predicate;
         // The type of an overloaded function has the results of its overloads, and they are not checked. The type of a
         // constant can have a wider result than its function.
-        const own = !method && (overloaded(node) || (!!fn && ts.isVariableDeclaration(fn.parent) && !!fn.parent.type));
+        const hasOverloads = !method && overloaded(node);
+        const own = hasOverloads || (!method && !!fn && ts.isVariableDeclaration(fn.parent) && !!fn.parent.type);
         const declared = (method || generic || own || params.has(name)) && written;
+        // Without a declared result an overload needs unknown in the marker. Lowering reads
+        // the inferred result of the implementation itself.
         let resultType = declared
           ? own && declared.kind === predicate
             ? 'boolean'
             : declared.getText()
-          : 'ReturnType<typeof ' + name + '>';
+          : hasOverloads
+            ? 'unknown'
+            : 'ReturnType<typeof ' + name + '>';
         // The contract of an async function describes the value that its promise is fulfilled with, and that of an async
         // generator each value that it yields. The lowering rejects a generator without a type. Only a function that no
         // check reads, with `@trusted` or in a package, can give a promise without `async`.
@@ -938,11 +943,6 @@ function annotateText(
     const { name, fn } = ts.isFunctionDeclaration(node) ? { name: node.name, fn: node } : (boundArrow(node) ?? {});
     return name && fn?.body ? [{ node, name: name.text, fn }] : [];
   });
-  for (const { node, fn } of functions) {
-    const tag = ts.getJSDocTags(node).find(({ tagName }) => tagName.text === 'ensures');
-    if (tag && overloaded(node) && !fn!.type && !commentReturnType(node))
-      reject(tag.getStart(), 'Declare the result type of the implementation. The overloads do not say what it returns');
-  }
   const inserted = insertClauses(file, input, functions, projected);
   if (inserted.malformed) reject(inserted.malformed.getStart(), expressionExpected(inserted.malformed));
   for (const { node } of functions) {

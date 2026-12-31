@@ -489,3 +489,23 @@ class NodeBuilder {
   expect(wrong.verified).toEqual([]);
   expect(wrong.diagnostics.map((d) => d.message)).toEqual(Array(3).fill('Postcondition failed'));
 });
+
+test('retains a string union alias on public and private TypeScript fields', async () => {
+  const file = join(dir, 'parser.ts');
+  const source = `type Mode = 'start' | 'done';
+    export class Parser {
+      mode: Mode = 'start';
+      #state: Mode = 'start';
+      /** @ensures this.mode === 'done' */
+      finish(): void { this.mode = 'done'; this.#state = 'done'; }
+      /** @ensures implies(limit < 0, !result) */
+      isDone(limit: number): boolean { return limit >= 0 && this.#state === 'done'; }
+    }`;
+  writeFileSync(file, source);
+  expect(await verify([file])).toEqual({ verified: ['Parser.finish', 'Parser.isDone'], diagnostics: [] });
+  writeFileSync(file, source.replace("=== 'done'", "=== 'start'"));
+  expect((await verify([file])).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: expect.any(Object),
+  });
+});
