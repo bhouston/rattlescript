@@ -458,14 +458,24 @@ export function wrongStores(
       for (const member of value.properties) {
         if (ts.isSpreadAssignment(member)) {
           // A spread supplies only its own members. Its cast need not supply the other members of the field.
-          const found = among(member.expression, checker.getTypeAtLocation(member.expression));
-          if (found) return found;
+          const spread = checker.getTypeAtLocation(member.expression);
+          const keys = checker.getPropertiesOfType(spread);
+          if (keys.length && !checker.getIndexInfosOfType(spread).length && !spread.isUnion()) {
+            for (const { name } of keys) {
+              if (path.length && path[0] !== name) continue;
+              const found = pickedMismatch(member.expression, target, path.length ? path : [name], new Map(seen));
+              if (found) return found;
+            }
+          } else {
+            const found = among(member.expression, spread);
+            if (found) return found;
+          }
           continue;
         }
         if (!ts.isPropertyAssignment(member) && !ts.isShorthandPropertyAssignment(member)) continue;
         const item = ts.isPropertyAssignment(member) ? member.initializer : member.name;
         const key = memberKey(member.name);
-        if (path.length && key !== undefined && ![key, element].includes(path[0]!)) continue;
+        if (path.length && key !== undefined && path[0] !== key && path[0] !== element) continue;
         const type = checker.getNonNullableType(target);
         const common = memberType(type, key);
         const choices = common ? [common] : partsOf(type).flatMap((part) => memberType(part, key) ?? []);
