@@ -1,4 +1,7 @@
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { verify } from '../packages/core/src/verify.js';
 import { expectProofPair } from './proof-pair.js';
 
@@ -23,10 +26,10 @@ export function subject(url: string, mimes: string | string[]): boolean {
   });
 });
 
-test('an empty global interface leaves the DOM declaration intact', async () => {
+test.each(['', ' extends Element'])('an empty global HTMLElement%s leaves the DOM declaration intact', async (base) => {
   await expectProofPair(
     {
-      files: { 'react.d.ts': 'export type ReactNode = string; declare global { interface HTMLElement {} }' },
+      files: { 'react.d.ts': `export type ReactNode = string; declare global { interface HTMLElement${base} {} }` },
       source: `import type { ReactNode } from './react';
 export type Children = ReactNode;
 /** @ensures target: result >= 0 */
@@ -40,4 +43,28 @@ export function subject(element: HTMLElement): number {
     },
     (files) => verify(files, { compilerOptions: { lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'] } }),
   );
+});
+
+test('a new base with the same spelling cannot acquire the DOM contract', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vs-dom-'));
+  try {
+    writeFileSync(
+      join(dir, 'extra.d.ts'),
+      `interface Element { custom: string }
+declare global { interface HTMLElement extends Element {} }
+export {};`,
+    );
+    const file = join(dir, 'subject.ts');
+    writeFileSync(
+      file,
+      `import type {} from './extra';
+/** @ensures result >= 0 */
+export function width(element: HTMLElement): number { return element.offsetWidth; }`,
+    );
+    const report = await verify([file], { compilerOptions: { lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'] } });
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics[0]?.message).toContain('HTMLElement is a built-in object');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
