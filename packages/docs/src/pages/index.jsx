@@ -291,6 +291,33 @@ export default function Home() {
           </div>
         </section>
 
+        <section aria-labelledby="why">
+          <h2 id="why">Why formal verification?</h2>
+          <div className={styles.why}>
+            <section aria-labelledby="why-proof">
+              <h3 id="why-proof">A test checks one input. A proof covers them all.</h3>
+              <p>
+                State a rule in a contract. VerifyScript proves that it holds for every input you allow, or it gives you
+                the input that breaks it.
+              </p>
+            </section>
+            <section aria-labelledby="why-ai">
+              <h3 id="why-ai">AI makes it practical.</h3>
+              <p>
+                Writing contracts by hand was slow and tedious, so few teams did it. Coding agents are excellent at
+                thinking in proofs. Your agent writes the contracts, and VerifyScript checks its work.
+              </p>
+            </section>
+            <section aria-labelledby="why-tests">
+              <h3 id="why-tests">It finds the bugs your tests miss.</h3>
+              <p>
+                Formal verification complements unit tests. The projects below are widely used and have test suites of
+                their own. VerifyScript still found hundreds of bugs in them.
+              </p>
+            </section>
+          </div>
+        </section>
+
         <section aria-labelledby="case-studies">
           <h2 id="case-studies">Bugs found in open-source projects</h2>
           <p>
