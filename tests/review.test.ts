@@ -340,3 +340,53 @@ test('reviews only normal returns for a throwing function and skips all replacem
     review: [],
   });
 });
+
+test('tuple witnesses show distinct results and leave only source parameters in the input', async () => {
+  const file = fixture(
+    'tuples.ts',
+    `
+    /** @ensures result[0] === x[0] */
+    export function tuple(x: readonly [bigint,bigint]): readonly [bigint,bigint] {return [x[0],x[1]];}
+    /** @ensures result[0] === x */
+    export function scalar(x: bigint): readonly [bigint,bigint] {return [x,x];}
+  `,
+  );
+  const { diagnostics, strength } = await reviewContracts([file]);
+  expect(diagnostics).toEqual([]);
+  expect(strength.map(({ status }) => status)).toEqual(['loose', 'loose']);
+  for (const { name, witness } of strength) {
+    const { input, results } = witness!;
+    const names = name === 'tuple' ? ['x[0]', 'x[1]'] : ['x'];
+    expect(Object.keys(input)).toEqual(names);
+    expect(new Set(results).size).toBe(2);
+    for (const value of results) {
+      expect(value.startsWith('[' + input[names[0]!] + ', ')).toBe(true);
+      expect(value).not.toContain('undefined');
+    }
+  }
+});
+
+test('a guard ending in throw can still return a different expression on one path', async () => {
+  const file = fixture(
+    'early.ts',
+    `
+    /** @ensures result === x */
+    export function branch(x:bigint,yes:boolean):bigint {
+      if(x===0n){ if(yes)return 0n; throw new Error(); }
+      return x;
+    }
+    /** @ensures result === x */
+    export function other(x:bigint,yes:boolean):bigint {
+      if(x!==0n)return x;
+      else { if(yes)return 0n; throw new Error(); }
+    }
+  `,
+  );
+  expect(await reviewContracts([file])).toMatchObject({
+    diagnostics: [],
+    strength: [
+      { name: 'branch', status: 'exact', restated: false },
+      { name: 'other', status: 'exact', restated: false },
+    ],
+  });
+});

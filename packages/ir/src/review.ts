@@ -1,4 +1,4 @@
-import { leaves } from './shapes.js';
+import { isPair, leaves } from './shapes.js';
 import {
   type Shape,
   type Sort,
@@ -11,6 +11,7 @@ import {
   mapChildren,
   sortParts,
   sourceNames,
+  statements,
   withIndexes,
   type Expr,
   type Fn,
@@ -232,15 +233,18 @@ function project(e: Expr, from: string, to: string): Expr {
   return mapChildren(e, (child) => project(child, from, to));
 }
 
-function witnessValue(input: Record<string, string>, prefix: string, parts: Component[]) {
+function witnessValue(input: Record<string, string>, prefix: string, parts: Component[], tuple: boolean) {
   const fields: string[] = [];
   const scalar = input[prefix];
   for (const { name } of parts) {
-    const key = prefix + name;
-    if (name) fields.push(name.slice(1) + ': ' + input[key]);
+    // The solver prints numeric fields as [i] when a parameter is a tuple.
+    const raw = prefix + name;
+    const key = Object.hasOwn(input, raw) ? raw : withIndexes(raw);
+    if (name) fields.push(tuple ? input[key]! : name.slice(1) + ': ' + input[key]);
     delete input[key];
   }
-  return !fields.length || scalar === 'null' || scalar === 'undefined' ? scalar! : '{ ' + fields.join(', ') + ' }';
+  if (!fields.length || scalar === 'null' || scalar === 'undefined') return scalar!;
+  return tuple ? '[' + fields.join(', ') + ']' : '{ ' + fields.join(', ') + ' }';
 }
 
 // A literal record can be lowered to singleton arrays followed by a
@@ -339,7 +343,11 @@ export async function contractStrength(
   if (!failure) strength.status = 'exact';
   else if (failure.counterexample && failure.kind === 'postcondition') {
     const { $result: _, ...input } = failure.counterexample;
-    const results: [string, string] = [witnessValue(input, names[0], parts), witnessValue(input, names[1], parts)];
+    const tuple = !!fn.object && isPair(fn.object.sort);
+    const results: [string, string] = [
+      witnessValue(input, names[0], parts, tuple),
+      witnessValue(input, names[1], parts, tuple),
+    ];
     strength.status = 'loose';
     strength.witness = { input, results, ...(failure.abstract && { abstract: true }) };
   } else {
@@ -361,6 +369,11 @@ const rename = (e: Expr, from: string, to: string): Expr =>
 const returns = (body: Stmt[]): boolean =>
   body.some((s) => s.kind === 'return' || (s.kind === 'if' && returns(s.yes) && returns(s.else)));
 
+// A nested return can leave before the final throw even when the branch
+// does not return on every path.
+const onlyThrows = (body: Stmt[]) =>
+  body.at(-1)?.kind === 'throw' && ![...statements(body)].some((s) => s.kind === 'return');
+
 /** The result of a body as one expression, if it has only constants, branches and returns. */
 function returnedValue([s, ...rest]: Stmt[]): Expr | undefined {
   switch (s?.kind) {
@@ -375,8 +388,8 @@ function returnedValue([s, ...rest]: Stmt[]): Expr | undefined {
     }
     case 'if': {
       // A throwing guard does not contribute a return value.
-      if (s.yes.at(-1)?.kind === 'throw' && !returns(s.yes)) return returnedValue([...s.else, ...rest]);
-      if (s.else.at(-1)?.kind === 'throw' && !returns(s.else)) return returnedValue([...s.yes, ...rest]);
+      if (onlyThrows(s.yes)) return returnedValue([...s.else, ...rest]);
+      if (onlyThrows(s.else)) return returnedValue([...s.yes, ...rest]);
       // Without a return in either branch, the rest would be there twice.
       if (!returns(s.yes) && !returns(s.else)) return;
       const yes = returnedValue([...s.yes, ...(returns(s.yes) ? [] : rest)]);
