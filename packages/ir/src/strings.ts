@@ -18,6 +18,9 @@ import {
   encodedComponent,
   firstMatch,
   lastPart,
+  literalPattern,
+  localeCased,
+  localeCompared,
   matchCount,
   matchIndex,
   normalized,
@@ -128,11 +131,11 @@ const str = (z: Seq): Result => ({ sort: 'string', z });
 
 // A character of a concatenation comes from one of its parts. Under a quantifier, the solver does not always find out.
 function charAt(ctx: Context, s: Seq, i: Arith): Seq {
+  const known = constant(s);
+  if (known !== undefined && ctx.isIntVal(i)) return stringLiteral(ctx, known.charAt(Number(i.value())));
   if (!ctx.isApp(s) || s.decl().kind() !== Op.Z3_OP_SEQ_CONCAT) return s.at(i);
   const parts = s.children() as Seq[];
   let start = i;
-  const known = constant(s);
-  if (known !== undefined && ctx.isIntVal(i)) return stringLiteral(ctx, known.charAt(Number(i.value())));
   const starts = parts.map((part) => {
     const own = start;
     start = start.sub(part.length());
@@ -172,9 +175,6 @@ function replaceTemplates(ctx: Context, source: Seq, regex: string, replacement:
   return visit(source);
 }
 
-/**
- * Exact String.prototype semantics (ECMA-262 §22.1.3) on safe-integer
- * arguments. `obligation` records a state in which the JS result would not be
 /** Whether a term reads one character, so that it has no more than one code unit. */
 const singleUnit = (z: Seq) => z.ctx.isApp(z) && z.decl().kind() === Op.Z3_OP_SEQ_AT;
 
@@ -236,6 +236,9 @@ function foldedText(method: StringMethod, args: Operand[]): string | undefined {
   return (text as unknown as Record<string, (...args: unknown[]) => string>)[method]!(...rest);
 }
 
+/**
+ * Exact String.prototype semantics (ECMA-262 §22.1.3) on safe-integer
+ * arguments. `obligation` records a state in which the JS result would not be
  * the modeled value (undefined or NaN), so the caller must rule it out.
  * `define` records a fact about a function that Z3 does not have. A `lemma` only helps the solver.
  */
@@ -278,11 +281,11 @@ export function stringOperation(
   }
   if (method === 'fromCharCode') return str(ctx.String.fromCode(int(0).mod(65536)));
   if (method === 'String') return { sort: 'string', z: decimal(ctx, int(0)), decimalInteger: int(0) };
+  const fold = foldedText(method, args);
+  if (fold !== undefined) return str(stringLiteral(ctx, fold));
   const s = text(0);
   const n = s.length();
   // A prefix or suffix of the end piece also borders the concatenation.
-  const fold = foldedText(method, args);
-  if (fold !== undefined) return str(stringLiteral(ctx, fold));
   const border = (needle: Seq, first: boolean) => {
     const check = (piece: Seq) => (first ? needle.prefixOf(piece) : needle.suffixOf(piece));
     const all = check(s);
@@ -401,10 +404,10 @@ export function stringOperation(
         return str(suffix);
       }
       const to = slicePosition(end, n);
+      if (ctx.isIntVal(int(1)) && int(1).eqIdentity(ctx.Int.val(0))) return str(s.extract(0, to));
       return str(s.extract(from, ctx.If(to.gt(from), to.sub(from), ctx.Int.val(0))));
     }
     case 'substr': {
-      if (ctx.isIntVal(int(1)) && int(1).eqIdentity(ctx.Int.val(0))) return str(s.extract(0, to));
       const from = slicePosition(int(1), n);
       const count = optional(2);
       // SMT extract truncates at the end and returns empty for a negative count.
@@ -561,6 +564,11 @@ export function stringOperation(
       return str(cased(ctx, { source: s, to: 'Lower' }, define));
     case 'toUpperCase':
       return str(cased(ctx, { source: s, to: 'Upper' }, define));
+    case 'toLocaleLowerCase':
+    case 'toLocaleUpperCase':
+      return str(localeCased(ctx, s, method, text(1).asString(), define));
+    case 'localeCompare':
+      return num(localeCompared(ctx, s, text(1), text(2).asString(), define));
     case 'normalize':
       return str(normalized(ctx, s, args.length > 1 ? text(1).asString() : normalForms[0]!, define));
     case 'search': {

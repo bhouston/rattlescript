@@ -5151,8 +5151,8 @@ class Execution {
           const text = result.z as Seq;
           this.radixTexts.set(text.id(), { text, x: x!.z, safe: safe(x!.z), radix: base, upper: !!upper });
         }
-        // The same holds for the tables of a normal form.
-        if (e.method === 'normalize') this.fresh++;
+        // The same holds for the tables of a normal form and of a language.
+        if (e.method === 'normalize' || e.method.includes('ocale')) this.fresh++;
         if (result.sort === 'boolean' && e.args.length === 2)
           this.testCased(
             args[0]!.z as Seq,
@@ -5163,7 +5163,7 @@ class Execution {
           );
         if (e.method === 'length') this.readsLength = true;
         // A position in a string is a safe integer only if its length is one.
-        if (result.sort === 'number' && !/CodeAt|codePointAt/.test(e.method) && !this.limited) {
+        if (result.sort === 'number' && !/CodeAt|codePointAt|localeCompare/.test(e.method) && !this.limited) {
           const string = args[0] as StringTerm;
           this.reach('string', lengthBound(string), path, loc, this.short(string.z));
         }

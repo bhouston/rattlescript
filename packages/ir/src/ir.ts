@@ -75,6 +75,11 @@ export type StringMethod =
   | 'trimEnd'
   | 'toLowerCase'
   | 'toUpperCase'
+  // args[1] is a literal language tag, or '' for the language of the host.
+  | 'toLocaleLowerCase'
+  | 'toLocaleUpperCase'
+  // args[2] is a literal with the language tag and the options.
+  | 'localeCompare'
   // args[1] is a literal form, if the call has one.
   | 'normalize'
   | 'test'

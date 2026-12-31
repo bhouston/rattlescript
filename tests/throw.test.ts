@@ -280,7 +280,7 @@ test.each([
   [`throw new AggregateError([], 'n');`, only],
   [`throw new Date();`, only],
   [`const RangeError = n; throw new RangeError('n');`, /TS2351|TS18046|not constructable/],
-  [`throw new Error('n'.toLocaleLowerCase());`, 'String method toLocaleLowerCase is unsupported'],
+  [`throw new Error('n'.big());`, 'String method big is unsupported'],
   [
     `const m = n; requires(m > 0);`,
     'Unsupported statement: ExpressionStatement. Put requires, ensures and decreases first.',

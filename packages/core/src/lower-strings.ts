@@ -544,6 +544,9 @@ export function stringType(type: ts.Type): boolean {
   return type.isUnion() ? type.types.every(stringType) : !!(type.flags & ts.TypeFlags.StringLike);
 }
 
+/** The other methods of a string that take only values, whose arguments have forms of their own. */
+const otherMethods = new Set(['concat', 'toLocaleLowerCase', 'toLocaleUpperCase', 'localeCompare']);
+
 const formatOf = ({ name }: ts.PropertyAccessExpression) => numberFormats.find((method) => method === name.text);
 
 // Allow only methods declared exclusively in the standard library.
@@ -552,7 +555,10 @@ export function builtInText({ expression: callee }: ts.CallExpression, checker: 
   if (
     !formatOf(callee) &&
     callee.name.text !== 'toString' &&
-    !(Object.hasOwn(stringMethods, callee.name.text) && stringType(checker.getTypeAtLocation(callee.expression)))
+    !(
+      (Object.hasOwn(stringMethods, callee.name.text) || otherMethods.has(callee.name.text)) &&
+      stringType(checker.getTypeAtLocation(callee.expression))
+    )
   )
     return false;
   const found = checker.getSymbolAtLocation(callee.name)?.declarations;
@@ -1031,6 +1037,42 @@ export function text(
     const found = value === undefined ? ({ method: 'search', regex } as const) : ({ method: 'indexOf' } as const);
     return integer(lowering, { kind: 'string', loc, args, ...found });
   }
+  if (name === 'concat') {
+    if (call.typeArguments || call.arguments.some(ts.isSpreadElement))
+      fail(node, 'concat of a string needs its strings as separate arguments, as in s.concat(a, b)');
+    const [first, ...rest] = [access.expression, ...call.arguments].map((part) =>
+      lowering.expected(part, scope, mode, 'string'),
+    ) as [Expr, ...Expr[]];
+    return {
+      sort: 'string',
+      expr: rest.reduce((left, right) => ({ kind: 'binary', op: '+', left, right, loc }), first),
+    };
+  }
+  if (name === 'toLocaleLowerCase' || name === 'toLocaleUpperCase') {
+    if (call.typeArguments || call.arguments.length > 1) fail(node, `Invalid argument count for String method ${name}`);
+    const { tag } = localeOf(lowering, node, call.arguments[0]);
+    const receiver = lowering.expected(access.expression, scope, mode, 'string');
+    // Engines have rules of their own for these languages only. In any other one, the result is that of toLowerCase.
+    if (tag && !['az', 'el', 'hy', 'lt', 'nl', 'tr'].includes(new Intl.Locale(tag).language))
+      return {
+        sort: 'string',
+        expr: { kind: 'string', loc, method: name.replace('Locale', '') as StringMethod, args: [receiver] },
+      };
+    const args: Expr[] = [receiver, { kind: 'literal', loc, value: tag }];
+    return { sort: 'string', expr: { kind: 'string', loc, method: name, args } };
+  }
+  if (name === 'localeCompare') {
+    const [other, ...locale] = call.arguments;
+    if (!other || locale.length > 2 || call.typeArguments || ts.isSpreadElement(other))
+      return fail(node, 'Invalid argument count for String method localeCompare');
+    const { tag, options } = localeOf(lowering, node, ...locale);
+    const args: Expr[] = [
+      lowering.expected(access.expression, scope, mode, 'string'),
+      lowering.expected(other, scope, mode, 'string'),
+      { kind: 'literal', loc, value: `${tag} ${options}` },
+    ];
+    return integer(lowering, { kind: 'string', loc, method: name, args });
+  }
   const shape = Object.hasOwn(stringMethods, name) ? stringMethods[name as StringMethod] : undefined;
   if (!shape) return fail(node, `String method ${name} is unsupported`);
   if (call.typeArguments || call.arguments.length < shape.required || call.arguments.length > shape.args.length)
@@ -1096,6 +1138,37 @@ export function text(
   );
   const expr: Expr = { kind: 'string', loc, method: name as StringMethod, args: [receiver, ...args] };
   return shape.result === 'number' ? integer(lowering, expr) : { sort: shape.result, expr };
+}
+
+/**
+ * The language tag and the options, as JSON, of a call such as `a.localeCompare(b, 'en', { numeric: true })`. The tag is ''
+ * for the language of the host. Both have to be constants, because others can throw a RangeError.
+ */
+function localeOf(lowering: Lowering, node: ts.Node, locale?: ts.Expression, given?: ts.Expression) {
+  const missing = (arg?: ts.Expression) => !arg || (ts.isIdentifier(arg) && arg.text === 'undefined');
+  const tag = missing(locale) ? undefined : written(lowering, locale);
+  if (tag === undefined && !missing(locale))
+    return fail(locale!, 'Expected a language as a string literal, such as "en", or undefined');
+  const options: Record<string, string | boolean> = {};
+  const form = 'Expected the options as an object literal with constant values, such as { numeric: true }';
+  const literal = given && unwrap(given);
+  if (literal && !missing(literal)) {
+    if (!ts.isObjectLiteralExpression(literal)) return fail(literal, form);
+    for (const field of literal.properties) {
+      if (!ts.isPropertyAssignment(field) || !ts.isIdentifier(field.name)) return fail(field, form);
+      const value = unwrap(field.initializer);
+      const text = written(lowering, value);
+      if (text === undefined && value.kind !== ts.SyntaxKind.TrueKeyword && value.kind !== ts.SyntaxKind.FalseKeyword)
+        return fail(field, form);
+      options[field.name.text] = text ?? value.kind === ts.SyntaxKind.TrueKeyword;
+    }
+  }
+  try {
+    Intl.Collator(tag, options as Intl.CollatorOptions);
+  } catch (error) {
+    return fail(node, `This call throws a RangeError: ${(error as Error).message}`);
+  }
+  return { tag: tag ?? '', options: JSON.stringify(options, Object.keys(options).toSorted()) };
 }
 
 /** The built-in string iterator, consumed by next() or Array.from. */

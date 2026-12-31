@@ -12,7 +12,7 @@ import {
   type Regex,
   type Run,
 } from './regex.js';
-import { stringLiteral } from './terms.js';
+import { safe, stringLiteral } from './terms.js';
 
 // String methods that Z3 lacks. Each is an uninterpreted function with facts about this one application, so equal
 // arguments give equal results. Every fact holds for every string, so it can be assumed on every path.
@@ -142,6 +142,34 @@ export function cased(ctx: Context, { source, to }: Cased, assume: Assume): Seq 
   // Neither end gets white space that it did not have. The converse holds too, but makes the solver slow.
   for (const end of [isTrimmed.trimStart, isTrimmed.trimEnd])
     assume(matches(source, end).implies(matches(result, end)));
+  return result;
+}
+
+/**
+ * ECMA-402 §20.1.2 and §20.1.3, for a language with rules of its own or an unknown one. Such a rule can give an ASCII
+ * letter another form outside ASCII, as Turkish does for `i`, but no text becomes empty.
+ */
+export function localeCased(ctx: Context, source: Seq, method: string, tag: string, assume: Assume): Seq {
+  const result = declare(ctx, `${method} ${tag}`)(source);
+  assume(ascii(source).implies(result.length().eq(source.length())));
+  assume(unitsIn(source, '[\\0-@[-`{-\\x7f]').implies(result.eq(source)));
+  assume(result.length().eq(0).eq(source.length().eq(0)));
+  return result;
+}
+
+/**
+ * ECMA-402 §20.1.1. The order of a language is unknown, and `how` names it with the options. The result is never NaN, and
+ * ECMA-262 §22.1.3.12 requires a consistent order in which equal texts give 0. Every engine gives a whole number.
+ */
+export function localeCompared(ctx: Context, a: Seq, b: Seq, how: string, assume: Assume): Arith {
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const string = ctx.String.sort();
+  const compare = ctx.Function.declare(`#string.localeCompare ${how}`, string, string, ctx.Int.sort());
+  const [result, reverse] = [compare.call(a, b) as Arith, compare.call(b, a) as Arith];
+  assume(safe(result));
+  assume(a.eq(b).implies(result.eq(0)));
+  assume(result.gt(0).eq(reverse.lt(0)));
+  assume(result.lt(0).eq(reverse.gt(0)));
   return result;
 }
 
