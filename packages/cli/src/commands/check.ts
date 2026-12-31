@@ -9,6 +9,7 @@ import {
   verificationOptions,
   printReport,
 } from '../cli-shared.js';
+import { progress } from '../progress.js';
 import { watch } from '../watch.js';
 import {
   type Report,
@@ -111,6 +112,11 @@ export const command = defineCommand({
         requiresArg: true,
         describe: 'Save concrete postcondition failures to a new .mjs Node test file',
       },
+      reporter: {
+        choices: ['default', 'plain'],
+        requiresArg: true,
+        describe: 'Stream check results with a live terminal status or plain lines for logs',
+      },
       format: {
         choices: ['github'],
         requiresArg: true,
@@ -150,6 +156,22 @@ export const command = defineCommand({
       process.once('SIGINT', () => process.exit());
       await watch(load, options, summaries);
     }
+    using display = !(
+      json ||
+      github ||
+      args.traceSolver ||
+      args.evidence ||
+      args.assumptions ||
+      args.review ||
+      args.reviewChanges ||
+      genTests ||
+      args.clauseCoverage ||
+      args.requireClauseCoverage ||
+      args.initProof !== undefined ||
+      args.proof !== undefined
+    )
+      ? progress(args.reporter === 'plain')
+      : undefined;
     const project = load();
     const { files, compilerOptions, skipped } = project;
     Object.assign(options, { compilerOptions, otherFiles: skipped });
@@ -202,8 +224,19 @@ export const command = defineCommand({
         : args.review || args.reviewChanges
           ? (paths: string[], config: typeof options) => reviewContracts(paths, config, { changes: args.reviewChanges })
           : verify;
+    if (display) {
+      options.onProgress = display.update;
+      delete options.onSummary;
+    }
     const report = await run(files, options);
-    printReport({ ...report, ...rest }, args.evidence || args.assumptions || json, github, options.warnNumberTypes);
+    display?.clear();
+    printReport(
+      { ...report, ...rest },
+      args.evidence || args.assumptions || json,
+      github,
+      options.warnNumberTypes,
+      display,
+    );
     if (minimum !== undefined) reportCoverage(report, checked, Number(minimum));
   },
 });
