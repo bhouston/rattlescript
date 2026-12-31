@@ -2753,9 +2753,7 @@ export class Methods {
     const id = [cls.getSourceFile().fileName, cls.pos, key, this.checking?.pos].join(' ');
     if (this.problems.has(id)) return this.problems.get(id);
     const problem = this.consult(
-      () =>
-        this.findDisagreement(cls, key, declared) ??
-        (declared && this.misfit(cls, key, undefined, isScalarType(declared))),
+      () => this.findDisagreement(cls, key, declared) ?? (declared && this.misfit(cls, key, undefined, declared)),
     );
     if (!this.resolving.size) this.problems.set(id, problem);
     return problem;
@@ -2875,7 +2873,8 @@ export class Methods {
   }
 
   // A type error of TypeScript in code that stores a value in the field, or in a variable that such code uses.
-  private misfit(cls: ts.ClassDeclaration, key: string, member?: string, scalar = false) {
+  private misfit(cls: ts.ClassDeclaration, key: string, member?: string, declared?: ts.TypeNode) {
+    const scalar = !!declared && isScalarType(declared);
     const { checking } = this;
     const mayCall = (object: ts.Expression, owner: ts.ClassDeclaration) => this.mayHold(object, owner) !== false;
     for (const file of this.filesOf(cls)) {
@@ -2888,7 +2887,11 @@ export class Methods {
         if (member && field?.key !== key) continue;
         const first = misfitOf(node, misfits, { key: member ? undefined : key, scalar, checking, mayCall });
         if (!first || this.mayHold(field?.object ?? object, cls) !== true) continue;
-        if (!member && first.passed && fieldRead(cls, checking, key) === 'cleared') continue;
+        if (!member && first.passed) {
+          const read = fieldRead(cls, checking, key);
+          if (read === 'cleared') continue;
+          if (read === 'null' && normalizesNull(node, declared)) continue;
+        }
         const path = member ? key + '.' + member : key;
         const call = first.passed ? ` from a call in line ${this.lineOf(file, first.start)}` : '';
         return `Field ${path} is given a value of another type in ${this.place(node)}${call}: ${first.message}`;
@@ -3585,13 +3588,45 @@ const isScalarType = (type: ts.TypeNode) =>
   [ts.SyntaxKind.NumberKeyword, ts.SyntaxKind.StringKeyword, ts.SyntaxKind.BooleanKeyword].includes(type.kind) ||
   !!jsdocNumericName(type);
 
+/** A direct constructor assignment of `value || null` cannot store undefined.
+ * For a strict null test, every other value belongs to the same alternative.
+ * Early reads and missing assignments remain separate checks. */
+function normalizesNull(node: ts.Node, declared: ts.TypeNode | undefined): boolean {
+  if (
+    !declared ||
+    !ts.isUnionTypeNode(declared) ||
+    declared.types.length !== 2 ||
+    !declared.types.some(ts.isTypeReferenceNode) ||
+    !nullableDomain(declared)?.null
+  )
+    return false;
+  if (!ts.isPropertyAccessExpression(node) || node.expression.kind !== ts.SyntaxKind.ThisKeyword) return false;
+  const assignment = node.parent;
+  if (
+    !ts.isBinaryExpression(assignment) ||
+    assignment.left !== node ||
+    assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !ts.isExpressionStatement(assignment.parent) ||
+    !ts.isBlock(assignment.parent.parent) ||
+    !ts.isConstructorDeclaration(assignment.parent.parent.parent)
+  )
+    return false;
+  const value = assignment.right;
+  return (
+    ts.isBinaryExpression(value) &&
+    value.operatorToken.kind === ts.SyntaxKind.BarBarToken &&
+    value.right.kind === ts.SyntaxKind.NullKeyword
+  );
+}
+
 /** A method that only clears fields observes their new values. A length getter
- * observes the array itself, but none of its elements. Check the contracts too. */
+ * observes the array itself, but none of its elements. A comparison with null
+ * only needs to distinguish null from all other values. Check the contracts too. */
 export function fieldRead(
   cls: ts.ClassDeclaration,
   member: ts.ClassElement | undefined,
   key: string,
-): 'cleared' | 'length' | 'all' {
+): 'cleared' | 'length' | 'null' | 'all' {
   if (
     !member ||
     !(ts.isMethodDeclaration(member) || ts.isGetAccessorDeclaration(member)) ||
@@ -3611,11 +3646,21 @@ export function fieldRead(
     ts.isPropertyAccessExpression(node.expression) &&
     node.expression.name.text === key &&
     node.expression.expression.kind === ts.SyntaxKind.ThisKeyword;
+  const nullTest = (node: ts.Node) =>
+    ts.isBinaryExpression(node) &&
+    (node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+      node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken) &&
+    node.right.kind === ts.SyntaxKind.NullKeyword &&
+    ts.isPropertyAccessExpression(node.left) &&
+    node.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+    node.left.name.text === key;
+  let nullOnly = false;
   const getter = ts.isGetAccessorDeclaration(member);
   if (getter) {
     const [line, ...rest] = member.body.statements;
-    if (rest.length || !line || !ts.isReturnStatement(line) || !line.expression || !length(line.expression))
-      return 'all';
+    if (rest.length || !line || !ts.isReturnStatement(line) || !line.expression) return 'all';
+    nullOnly = nullTest(line.expression);
+    if (!nullOnly && !length(line.expression)) return 'all';
   } else {
     for (const line of member.body.statements) {
       if (!ts.isExpressionStatement(line) || !ts.isBinaryExpression(line.expression)) return 'all';
@@ -3634,21 +3679,23 @@ export function fieldRead(
   const readsMore = (node: ts.Node): boolean => {
     if (ts.isCallExpression(node) || ts.isElementAccessExpression(node) || node.kind === ts.SyntaxKind.ThisKeyword)
       return true;
+    if (nullOnly && nullTest(node)) return false;
     if (ts.isPropertyAccessExpression(node))
-      return getter
-        ? !length(node)
-        : node.expression.kind !== ts.SyntaxKind.ThisKeyword || !cleared.has(node.name.text);
+      return (
+        nullOnly ||
+        (getter ? !length(node) : node.expression.kind !== ts.SyntaxKind.ThisKeyword || !cleared.has(node.name.text))
+      );
     return !!ts.forEachChild(node, readsMore);
   };
   const tags = ts.getJSDocTags(member);
   if (!tags.some((tag) => tag.tagName.text === 'ensures')) return 'all';
   for (const tag of tags) {
-    if (tag.tagName.text === 'returns') continue;
+    if (['returns', 'return', 'type'].includes(tag.tagName.text)) continue;
     if (tag.tagName.text !== 'ensures' || typeof tag.comment !== 'string') return 'all';
     const { source, diagnostics } = clauseSyntax(tag.comment, tag);
     if (diagnostics.length || readsMore(source)) return 'all';
   }
-  return getter ? 'length' : 'cleared';
+  return nullOnly ? 'null' : getter ? 'length' : 'cleared';
 }
 
 /**
