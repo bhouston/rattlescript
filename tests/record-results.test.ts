@@ -225,3 +225,18 @@ export function f(x: uint8): { readonly v: ${type} } { return { v: x } as never;
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message)).toEqual([message]);
 });
+
+test('empty literal results declared as any still have a proof obligation', async () => {
+  const file = join(dir, 'empty.ts');
+  const source = `/** @ensures true */
+    export function empty(): any { return {}; }`;
+  writeFileSync(file, source);
+  expect(await verify([file])).toMatchObject({ verified: ['empty'], diagnostics: [] });
+  writeFileSync(file, source.replace('true', 'false'));
+  expect((await verify([file])).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: expect.any(Object),
+  });
+  writeFileSync(file, source.replace('true', 'result.count === 1'));
+  expect((await verify([file])).diagnostics.length).toBeGreaterThan(0);
+});

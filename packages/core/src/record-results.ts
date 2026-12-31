@@ -256,6 +256,14 @@ export function objectResult(
     const pair = inferredPair(node, checker, policy);
     return pair && { sort: pair };
   }
+  if (type.kind === ts.SyntaxKind.AnyKeyword) {
+    let found = false;
+    const empty = returnsLiterals(node, (literal) => {
+      found = true;
+      return !literal.properties.length;
+    });
+    if (found && empty) return { sort: [] };
+  }
   const whole = checker.getTypeFromTypeNode(type);
   const nil = nilOf(whole);
   const missing = nil.null || nil.undefined;
