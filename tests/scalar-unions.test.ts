@@ -1173,6 +1173,31 @@ export function g(n: number): ${type} { return 1 as never; }`);
   expect(messages.length).toBeGreaterThan(0);
 });
 
+test('an optional boolean or a record of optional flags', async () => {
+  const code = `type InteractiveOptions = { noInteractive?: boolean; interactive?: boolean };
+/** @ensures typeof value !== 'boolean' || result === value
+ * @ensures typeof value === 'boolean' || result === (value?.noInteractive === true || value?.interactive === false)
+ */
+export function resolveNoInteractive(value?: boolean | InteractiveOptions): boolean {
+  if (typeof value === 'boolean') return value;
+  return value?.noInteractive === true || value?.interactive === false;
+}
+`;
+  expect(await check(code)).toEqual({ verified: ['resolveNoInteractive'], messages: [] });
+  for (const wrong of [
+    code.replace('return value;', 'return !value;'),
+    code.replace('return value?.noInteractive', 'return value?.interactive'),
+  ])
+    expect((await check(wrong)).messages).toContain('Postcondition failed');
+  expect(
+    (
+      await check(
+        code.replace(' * @ensures typeof value ===', ' * @ensures value !== undefined\n * @ensures typeof value ==='),
+      )
+    ).messages,
+  ).toContain('Postcondition failed');
+});
+
 test('an object beside a scalar can be a function', async () => {
   const { verified } = await check(`type L = { min: number };
 /** @ensures typeof result === 'object' */
