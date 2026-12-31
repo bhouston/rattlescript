@@ -257,3 +257,66 @@ test('a point target is fresh only when omitted and can otherwise be an element 
     'Path.getPoint',
   );
 });
+
+async function writeParameter(
+  claim: string,
+  bounds = '0 <= offset && offset < array.length',
+  body = 'array[offset] = this.x;',
+) {
+  const path = join(directory, 'case' + ++index + '.js');
+  writeFileSync(
+    path,
+    `export class Vector {
+  constructor() { this.x = 0; }
+  /**
+   * @param {Array<float64>} array
+   * @param {int} offset
+   * @requires ${bounds}
+   * @ensures target: ${claim}
+   */
+  toArray(array, offset) { ${body} }
+}`,
+  );
+  return verify([path], { isolated: true, numericMode: 'float64' });
+}
+
+test('a method writes a number array parameter at a bounded index', async () => {
+  const claim = 'Object.is(array[offset], this.x)';
+  expect(await writeParameter(claim)).toEqual({ verified: ['Vector.toArray'], diagnostics: [] });
+  expect((await writeParameter('!' + claim)).diagnostics).toMatchObject([
+    {
+      line: 7,
+      clause: 'target',
+      message: 'Postcondition failed',
+      counterexample: { offset: expect.any(String) },
+    },
+  ]);
+  expect((await writeParameter('true', 'offset === array.length')).diagnostics[0]?.message).toMatch(/out of bounds/);
+  expect((await writeParameter('true', undefined, 'array[offset] = this.x = 1;')).diagnostics[0]?.message).toMatch(
+    /only fields/,
+  );
+});
+
+test('a second indexed write can overwrite the first at the same offset', async () => {
+  const body = 'array[offset] = this.x; array[other] = 1;';
+  const path = join(directory, 'case' + ++index + '.js');
+  writeFileSync(
+    path,
+    `class Vector {
+    constructor() { this.x = 0; }
+    /**
+     * @param {Array<float64>} array
+     * @param {int} offset
+     * @param {int} other
+     * @requires 0 <= offset && offset < array.length && 0 <= other && other < array.length
+     * @ensures saved: Object.is(array[offset], this.x)
+     */
+    write(array, offset, other) { ${body} }
+  }`,
+  );
+  const report = await verify([path], { isolated: true, numericMode: 'float64' });
+  expect(report.diagnostics).toMatchObject([{ clause: 'saved', message: 'Postcondition failed' }]);
+  const model = report.diagnostics[0]!.counterexample!;
+  expect(model.offset).toBeDefined();
+  expect(model.other).toBe(model.offset);
+});
