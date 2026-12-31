@@ -29,6 +29,17 @@ function functionDeclaration(param: ts.ParameterDeclaration, checker: ts.TypeChe
   const signatures = checker.getSignaturesOfType(type, ts.SignatureKind.Call);
   if (!signatures.length) return;
   const [signature] = signatures;
+  // A generic function can be inspected as a value. Only an application
+  // would need an instantiation of its signature and a purity guarantee.
+  if (
+    signatures.length === 1 &&
+    !type.isUnion() &&
+    signature?.typeParameters?.length &&
+    !type.getProperties().length &&
+    !type.getConstructSignatures().length &&
+    !pureParameters(param.parent).includes(param.name.getText())
+  )
+    return;
   if (
     signatures.length > 1 ||
     // TypeScript gives a union one signature, with the declaration of its first member.
