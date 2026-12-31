@@ -242,7 +242,7 @@ export function scalarUnion(
   nil = nilOf(type),
   dates = false,
   arrays = false,
-  held?: ts.Type,
+  held?: ts.Type[],
   templateInput = false,
 ): string | undefined {
   const { Null, Undefined, Void, BigIntLike, NumberLike, BooleanLike, StringLike } = ts.TypeFlags;
@@ -263,7 +263,7 @@ export function scalarUnion(
   for (const t of type.isUnion() ? type.types : [type]) {
     if (t.flags & (Null | Undefined | Void) || (dated && isDate(t)) || (array && isArray(t))) continue;
     if (called && isFunction(t)) continue;
-    if (t === held) continue;
+    if (held?.includes(t)) continue;
     if (dates && t.flags & ts.TypeFlags.NonPrimitive) {
       object = true;
       continue;

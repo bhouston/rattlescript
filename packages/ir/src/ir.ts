@@ -802,6 +802,8 @@ export interface FunctionType {
   /** The sort of a collection stands for a Map parameter. */
   params: (Sort | ArraySort | CollectionSort)[];
   sort: Sort;
+  /** For a readonly pair, sort describes the first item. */
+  second?: Sort;
   /** The generic alternatives for a callback argument such as T | U. */
   alternatives?: Record<number, Sort[]>;
   void?: true;

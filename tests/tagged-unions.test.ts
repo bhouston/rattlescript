@@ -390,6 +390,32 @@ test.each([
   expect(messages).toEqual([expect.stringContaining(message)]);
 });
 
+test('a shared field may be any or a nullable array of any', async () => {
+  const code = `interface ObjectState {
+  type: 0
+  modified: boolean
+  copy: any
+}
+interface ListState {
+  type: 1
+  modified: boolean
+  copy: any[] | null
+}
+/** @ensures implies(!state.modified, result === false) */
+export function isCopied(state: ObjectState | ListState): boolean {
+  return state.modified && state.copy !== null
+}
+`;
+  expect(await check(code)).toEqual({ verified: ['isCopied'], messages: [] });
+  for (const value of ['true', 'false']) {
+    const wrong = code.replace(
+      '!state.modified, result === false',
+      'state.type === 1 && state.modified, result === ' + value,
+    );
+    expect(await check(wrong)).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  }
+});
+
 // The type says nothing about a field that a member of a union without a tag leaves out.
 const click = 'type Click = { native: boolean; x: number }; type Move = { x: number };\n';
 test.each([

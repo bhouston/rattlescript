@@ -513,6 +513,20 @@ export function binary(
       expr: { loc, kind: 'binary', op: operator, left: side(a, leftNode), right: side(b, rightNode) },
     };
   }
+  if (/^[<>]=?$/.test(operator) && isGeneric(a.sort) && isGeneric(b.sort)) {
+    // Ask the solver to prove that both values are strings at the comparison.
+    // JavaScript could invoke user code for an object.
+    const textOf = (value: Typed, at: ts.Expression): Expr => ({
+      kind: 'convert',
+      target: 'string',
+      operand: convert(value, 'unknown', at, fail),
+      loc: value.expr.loc,
+    });
+    return {
+      sort: 'boolean',
+      expr: { kind: 'binary', op: operator, left: textOf(a, leftNode), right: textOf(b, rightNode), loc },
+    };
+  }
   for (const { sort } of [a, b])
     if (isGeneric(sort) && operator !== '===' && operator !== '!==') fail(node, opaque(operator, sort));
   // Loose equality is strict equality once both operands share a primitive sort (common() rejects mixed sorts).

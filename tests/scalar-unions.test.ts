@@ -1227,6 +1227,44 @@ export function field(o: { v: O }): number { return typeof o.v === 'number' ? 1 
   );
 });
 
+test('scalars beside multiple records or a tuple', async () => {
+  const source = `/** @typedef {{space:string,alpha:number}} Plain */
+/** @typedef {{spaceId:string,alpha:number}} Named */
+/**
+ * @param {string | Plain | Named} color
+ * @returns {number}
+ * @ensures typeof color !== 'string' || result === 1
+ */
+export function alphaOf(color) {
+  return typeof color === 'string' ? 1 : color.alpha;
+}
+/**
+ * @param {string | [number, number]} name
+ * @returns {boolean}
+ * @ensures typeof name !== 'string' || !result
+ */
+export function isPair(name) {
+  return Array.isArray(name);
+}`;
+  expect(await check(source, 'js')).toEqual({ verified: ['alphaOf', 'isPair'], messages: [] });
+  expect(
+    (await check(source.replace("!== 'string'", "=== 'string'").replace('|| !result', '|| result'), 'js')).verified,
+  ).toEqual([]);
+});
+
+test('a scalar or several records with a shared field can also be omitted', async () => {
+  const code = `type A = { a: string; visible: boolean };
+type B = { b: string; visible: boolean };
+/** @ensures value !== undefined || result === false
+ * @ensures value === undefined || typeof value === 'string' || result === value.visible
+ */
+export function visible(value?: string | A | B): boolean {
+  return value === undefined || typeof value === 'string' ? false : value.visible;
+}`;
+  expect(await check(code)).toEqual({ verified: ['visible'], messages: [] });
+  expect((await check(code.replace('result === false', 'result === true'))).messages).toContain('Postcondition failed');
+});
+
 test('symbols in string results preserve the identity of a local constant', async () => {
   const source = `const INVALID = Symbol('invalid');
 /** @ensures text !== '' || result === INVALID */

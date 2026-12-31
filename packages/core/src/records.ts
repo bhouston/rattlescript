@@ -696,6 +696,8 @@ export interface Reading {
   keys?: () => Keys | undefined;
   /** Reject a type with a field that cannot be read. */
   all?: boolean;
+  /** A plain array field at the outer level of a union may be tested as an unknown value. */
+  opaqueArrays?: boolean;
   /** Whether a field can be an array: in a parameter that is one object, and in the objects that it always has. */
   arrays?: boolean;
   /** A required parameter can have a function in place of the entire record. */
@@ -824,7 +826,7 @@ function shapeOf(
   type: ts.TypeNode,
   checker: ts.TypeChecker,
   policy: Policy,
-  { open, budget, all, keys, arrays, lengths, unions, freshResult, follow }: Reading = reading(),
+  { open, budget, all, keys, arrays, lengths, unions, freshResult, follow, opaqueArrays }: Reading = reading(),
 ): Shape | undefined {
   if (!found) return;
   const { owner, list } = found;
@@ -862,6 +864,7 @@ function shapeOf(
             ...(all && { all }),
             ...(inner && { keys: inner }),
             ...(arrays && { arrays }),
+            ...(opaqueArrays && { opaqueArrays }),
             ...(lengths && { lengths }),
             ...(unions && { unions }),
           },
@@ -1065,7 +1068,16 @@ function recordField(
         ...mark,
       };
   }
-  const array = written ? !!arrayType(list, checker) : checker.isArrayType(checker.getNonNullableType(whole));
+  const explicitArray = written && arrayType(list, checker);
+  const array = written ? !!explicitArray : checker.isArrayType(checker.getNonNullableType(whole));
+  if (
+    explicitArray &&
+    reading?.opaqueArrays &&
+    reading.open.length === 1 &&
+    !policy.changes &&
+    anything(checker.getTypeFromTypeNode(explicitArray.element))
+  )
+    return { name, sort: 'unknown', ...mark };
   // An array inside an element is an object of which only the length is known.
   const length: Shape = [{ name: 'length', sort: 'number', refinement: 'uint32' }];
   const nested =
@@ -1704,13 +1716,14 @@ export function arrayUnion(
 
 /**
  * The object in a union with scalars, such as `{ min: number } | number | undefined`, and the kinds of all members for
- * `predicate`. There is none for more than one object type.
+ * `predicate`. For a parameter, several objects can share the same scalar fields.
  */
 export function objectUnion(
   type: ts.TypeNode | undefined,
   checker: ts.TypeChecker,
   policy: Policy,
   reading?: Reading,
+  parameter = false,
 ): { sort: Shape; nil: 'unknown'; kinds: string } | undefined {
   const given = type && checker.getTypeFromTypeNode(type);
   if (!given?.isUnion()) return;
@@ -1731,23 +1744,35 @@ export function objectUnion(
     return { sort, nil: 'unknown', kinds: 'Function|NonCallableObject' };
   }
   const objects = given.types.filter((t) => t.flags & ts.TypeFlags.Object);
-  const [held] = objects;
-  if (objects.length !== 1 || !isObject(held!, checker) || held!.getCallSignatures().length) return;
-  // A type of the platform such as Date is no plain object. `scalarUnion` knows those that can be in a union.
-  if (held!.getSymbol()?.declarations?.some(builtIn)) return;
-  // A scalar in the place of the object would not have the kind `object`.
+  if (!objects.length || (!parameter && objects.length !== 1)) return;
   const nil = nilOf(given);
   if (reading?.omitted) nil.undefined = true;
-  const kinds = scalarUnion(given, nil, false, false, held);
-  // An optional parameter already has an explicit missing case. Fields may
-  // all be optional there if no primitive is assignable to the record.
-  if (takesScalar(held!, checker) || (!reading?.omitted && canBeFalse(held!, checker))) return;
-  const members = kinds ? membersOf(type!, checker) : [];
+  const kinds = scalarUnion(given, nil, false, false, objects);
+  if (!kinds) return;
+  for (const held of objects) {
+    if (!isObject(held, checker) || held.getCallSignatures().length) return;
+    if (held.getSymbol()?.declarations?.some(builtIn)) return;
+    // A scalar in the place of the object would not have the kind `object`.
+    // An optional parameter already has an explicit missing case. Fields may
+    // all be optional there if no primitive is assignable to the record.
+    if (takesScalar(held, checker) || (!reading?.omitted && canBeFalse(held, checker))) return;
+  }
+  const members = membersOf(type!, checker);
   const object = members.filter((member) => checker.getTypeFromTypeNode(member).flags & ts.TypeFlags.Object);
-  if (!kinds || object.length !== 1) return;
-  const sort = recordShape(object[0], checker, policy, reading);
-  if (!sort) return;
-  for (const member of members) if (member !== object[0]) refuseRestricted(member, checker, policy);
+  if (object.length !== objects.length) return;
+  const shapes = object.map((member) => recordShape(member, checker, policy, reading));
+  const [first, ...others] = shapes;
+  if (!first || others.includes(undefined)) return;
+  // A member missing a field can supply any value at that key. Keep only identical scalar fields.
+  const sort = !others.length
+    ? first
+    : first.filter(
+        (field) =>
+          typeof field.sort === 'string' &&
+          others.every((shape) => shape!.some((other) => JSON.stringify(field) === JSON.stringify(other))),
+      );
+  if (others.length && !sort.length) return;
+  for (const member of members) if (!object.includes(member)) refuseRestricted(member, checker, policy);
   return { sort, nil: 'unknown', kinds };
 }
 

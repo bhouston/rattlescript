@@ -552,6 +552,33 @@ test('a generic callback must take every input that contributes to the same type
   }
 });
 
+test('pure callback pair projections keep each item distinct', async () => {
+  const source = `/**
+ * @param {(x: number) => readonly [number, number]} fn
+ * @param {number} seed
+ * @returns {number}
+ * @pure fn
+ * @ensures Object.is(result, fn(seed)[0])
+ */
+export function first(fn, seed) {
+  const pair = fn(seed);
+  return pair[0];
+}`;
+  expect(await check(source, 'js')).toEqual({ verified: ['first'], messages: '' });
+  expect((await check(source.replace('pair[0]', 'pair[1]'), 'js')).verified).toEqual([]);
+});
+
+test('pure callback pair items can have different sorts', async () => {
+  expect(
+    await check(`/** @pure fn
+    * @ensures result === fn(seed)[1] */
+    export function second(fn:(x:string)=>readonly [boolean,string],seed:string):string {
+      const pair = fn(seed);
+      return pair[1];
+    }`),
+  ).toEqual({ verified: ['second'], messages: '' });
+});
+
 test.each([
   'isMissing(iteratee?: ((value: number) => unknown) | [string, number])',
   'isMissing<T extends object>(iteratee?: ((value: T) => boolean) | keyof T)',
