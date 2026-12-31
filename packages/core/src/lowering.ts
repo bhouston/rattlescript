@@ -1141,6 +1141,9 @@ export class Lowering {
     const omitted = !!parameter && !parameter.initializer && nilOf(this.checker.getTypeAtLocation(parameter)).undefined;
     const nil = nilOf(known);
     const kinds = scalarUnion(known, { ...nil, undefined: nil.undefined || omitted }, true);
+    // In a choice like string | T, parameterizedSort keeps T opaque even when its
+    // constraint is Uint8Array. Only the concrete union carries the view invariant.
+    if (kinds === 'string|Uint8Array' && value?.isUnion() && generic(value)) return;
     return kinds ?? literalValues(this.checker.getNonNullableType(known));
   }
 
