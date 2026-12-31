@@ -1538,20 +1538,27 @@ export class Methods {
       const parent = ts.isIdentifier(base)
         ? this.declaration({ file: cls.getSourceFile(), name: base.text }, ts.isClassDeclaration)
         : undefined;
+      const emitter =
+        ts.isSourceFile(cls.parent) &&
+        ts.isIdentifier(base) &&
+        this.checked?.generated?.get(resolve(cls.getSourceFile().fileName))?.emitterBases.get(base.text);
       // These constructors always return the receiver. Keep inherited state out of the
       // model and exclude collisions anywhere in the chain, including parameter fields.
       if (
         !parent &&
         ts.isIdentifier(base) &&
-        (base.text === 'Error' || base.text === 'EventTarget') &&
-        globalName({ file: cls.getSourceFile(), name: base.text }) &&
-        !hides(base, base.text)
+        (emitter ||
+          ((base.text === 'Error' || base.text === 'EventTarget') &&
+            globalName({ file: cls.getSourceFile(), name: base.text }) &&
+            !hides(base, base.text)))
       ) {
-        const reserved = new Set(
-          base.text === 'Error'
-            ? ['name', 'message', 'stack', 'cause', 'fileName', 'lineNumber', 'columnNumber', 'toString']
-            : ['addEventListener', 'removeEventListener', 'dispatchEvent'],
-        );
+        const reserved =
+          emitter ||
+          new Set(
+            base.text === 'Error'
+              ? ['name', 'message', 'stack', 'cause', 'fileName', 'lineNumber', 'columnNumber', 'toString']
+              : ['addEventListener', 'removeEventListener', 'dispatchEvent'],
+          );
         for (const child of seen)
           for (const member of child.members) {
             if (isStaticMember(member)) continue;
