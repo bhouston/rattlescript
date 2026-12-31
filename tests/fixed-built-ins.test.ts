@@ -306,3 +306,22 @@ export function joined(xs) { return xs.join(','); }`;
   const fresh = source('Array.prototype').replace('return o;', 'this.option = o;');
   expect(await verified({ 'a.js': fresh }, true)).toContain('joined');
 });
+
+test('a direct Error alias in an imported file changes stack values (#2253)', async () => {
+  const files = save({
+    'a.ts': `import { where } from './set.js';
+export class D {
+  t: string = '';
+  mark(): void { this.t = where(); }
+  /** @ensures result === true */
+  ok(): boolean { return typeof this.t === 'string'; }
+}`,
+    'set.ts': `const f: any = (_: any, sites: any) => sites;
+export function where(): any {
+  const E: any = Error;
+  E.prepareStackTrace = f;
+  return new Error('x').stack ?? '';
+}`,
+  });
+  expect((await verify([files[0]!])).verified).not.toContain('D.ok');
+});
