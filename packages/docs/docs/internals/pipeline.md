@@ -157,6 +157,8 @@ The ordinary checks for early reads, hidden type errors and writes still run. Th
 
 ## 3. Lower to the intermediate representation
 
+When an `@ensures` comment would hide a parameter named `result`, `lowerBody` reports the parameter. An explicit `ensures` callback can give the return value another name and refer to both values.
+
 For a constant whose type gives an arrow its signature, `signature-types.ts` reads the parameter and result annotations. When the alias declares an array of a type parameter, it substitutes the argument from the use of the alias and checks that TypeScript reads exactly the instantiated array type. The copy keeps the element annotation in its original scope.
 
 The `--closed-regex-imports` option adds an explicit assumption to module proofs. Every consumer of an exported regular expression must be in the supplied program and use static ES imports. In `module-scope.ts`, `regexProblem` and `otherUse` follow named imports through TypeScript symbols, including renamed bindings, across checked and unchecked files. They reject escapes, re-exports, changes and stateful patterns. The proof inventory records this assumption. Isolated projections cannot establish these uses.
