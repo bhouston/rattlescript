@@ -7,6 +7,17 @@ sidebar_label: Koa
 
 [Koa](https://github.com/koajs/koa) provides HTTP request and response objects. We checked how it selects a protocol behind a proxy, formats a query and extracts a media type. We verified **13 of 174 functions and methods** on the study branch.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/koa.git
+cd koa
+npm ci
+npm run verify
+```
+
+The check verifies 13 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 We found no bugs.
@@ -66,14 +77,3 @@ The proofs of `getMediaType` and `hostWithoutPort` cover the rewritten code with
 The two regular expressions are private to the helper module. If they were exported, the check would need the option [`--closed-regex-imports`](../strings.md#name-a-regular-expression).
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 9 of the 13 contracts allow only one result for each permitted input, and 4 of these repeat the body of the function. Another 4 allow more than one result for some input.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/koa.git
-cd koa
-npm ci
-npm run verify
-```
-
-The check verifies 13 functions. Last checked with VerifyScript 0.0.24.

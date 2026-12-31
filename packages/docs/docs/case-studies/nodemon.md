@@ -7,6 +7,17 @@ sidebar_label: nodemon
 
 [nodemon](https://github.com/remy/nodemon) restarts programs when files change. We extracted fourteen helpers from argument parsing, extension selection, watcher rules and process launch. We also checked the function that compares the types of two settings. We verified **15 of 200 functions and methods** on the study branch.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/nodemon.git
+cd nodemon
+npm ci
+npm run verify
+```
+
+The check verifies 15 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                | Affected               |
@@ -87,14 +98,3 @@ The table lists all 185 functions that are not verified. Some have more than one
 ## Scope
 
 Fourteen of the checks apply to logic that we extracted into helpers on the fork, and `typesMatch` is an original function. Each proof assumes the declared input types and preconditions of its function. The checks do not cover file system lookups, child processes and the state of the watchers. The 57 CLI and matcher tests passed in a checkout outside a hidden directory.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/nodemon.git
-cd nodemon
-npm ci
-npm run verify
-```
-
-The check verifies 15 functions. Last checked with VerifyScript 0.0.24.

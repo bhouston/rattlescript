@@ -7,6 +7,17 @@ sidebar_label: Math.js
 
 [Math.js](https://github.com/josdejong/mathjs) is a math library with an expression parser, matrices, units, complex numbers and big numbers. We verified contracts on **160 of 3,293 functions and methods** and found that `toString` can drop parentheses that change the value of an expression, that `isPrime(2.5)` is true, and that `setDifference` fails for an empty second array.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/mathjs.git
+cd mathjs
+npm ci
+npm run verify
+```
+
+The check verifies 160 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                            | Affected                                                    |
@@ -212,14 +223,3 @@ Some functions come from other projects: the sparse matrix helpers (`cs…`) fro
 The number functions call `Math.cbrt`, `Math.log2` and similar functions directly, without the fallback for old browsers.
 
 The counterexamples above come from contracts on such calculations. Where a function on the branch has a contract, a `@requires` clause excludes the input. We confirmed every bug by calling the original code. All 6,723 unit tests of the project pass with and without our changes.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/mathjs.git
-cd mathjs
-npm ci
-npm run verify
-```
-
-The check verifies 160 functions. Last checked with VerifyScript 0.0.24.

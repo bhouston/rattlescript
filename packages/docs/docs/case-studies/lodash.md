@@ -7,6 +7,19 @@ sidebar_label: lodash
 
 [lodash](https://github.com/lodash/lodash) provides JavaScript utilities for arrays, objects and strings. We verified contracts on **113 of 479 functions** (23.6%), not counting 11 trusted helpers, and found one bug: `_.lastIndexOf([1, 2], undefined)` returns 2, which is no index of the array.
 
+## Run it yourself
+
+```sh
+git clone --branch rattlescript-contracts https://github.com/bhouston/lodash.git
+cd lodash
+npm ci
+npm run verify
+```
+
+The check verifies 113 functions. Last checked with VerifyScript 0.0.24.
+
+Some of the contracts are [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/lodash). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks them together with the branch.
+
 ## Bugs found
 
 | Bug                                                                                                                                     | Affected                        |
@@ -99,19 +112,6 @@ The fork of the [ES module build of lodash](https://github.com/bhouston/lodash/t
 - **`sum`.** The numeric contract rules out `undefined` and checks exact results for lengths zero through two, so `Object.is(sum([-0]), -0)` holds. It leaves the precise sum of longer arrays open.
 
 The total counts the named function declarations at the top level of the files on the study branch. The [original ES module build](https://github.com/bhouston/lodash/tree/es) has 478, because the branch wraps the `Array.isArray` alias in a function. The total leaves out 213 other functions: callbacks, functions inside another function, and functions that a file assigns to a variable or passes to a helper, such as `sortBy`.
-
-## Run it yourself
-
-```sh
-git clone --branch rattlescript-contracts https://github.com/bhouston/lodash.git
-cd lodash
-npm ci
-npm run verify
-```
-
-The check verifies 113 functions. Last checked with VerifyScript 0.0.24.
-
-Some of the contracts are [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/lodash). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks them together with the branch.
 
 ## Why coverage stops here
 

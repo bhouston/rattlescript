@@ -7,6 +7,17 @@ sidebar_label: Color.js
 
 [Color.js](https://github.com/color-js/color.js) converts, interpolates and serializes colors. We verified **28 of 388 functions and methods** across the [numeric utilities](https://github.com/bhouston/color.js/blob/verifyscript-contracts/src/util.js), color spaces and contrast functions.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/color.js.git
+cd color.js
+npm install
+npm run verify
+```
+
+The check verifies 28 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                      | Affected                                                           |
@@ -95,14 +106,3 @@ Other limitations made us rewrite code or drop a claim:
 The study branch also spells out two coordinate reads and compares missing values directly with `null`. The [comparison script](https://github.com/bhouston/color.js/blob/verifyscript-contracts/verifyscript-equivalence.mjs) checked 10,284 results against the original source. The proofs assume ordinary number inputs and arrays with standard iteration. The contract of `constrain` covers angles that are safe integers. The proofs leave the full conversion pipeline and the rounding scale in `toPrecision` unchecked.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 5 of the 28 contracts allow only one result for each permitted input, and 1 of these repeats the body of the function. Another 20 allow more than one result for some input. The review gives no answer for the other 3.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/color.js.git
-cd color.js
-npm install
-npm run verify
-```
-
-The check verifies 28 functions. Last checked with VerifyScript 0.0.24.

@@ -239,8 +239,66 @@ const scalarKeywords = new Set([
 const initialize =
   'Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pass its value as a parameter';
 
-/** String literals and earlier string constants in a module-level RegExp constructor. */
-function constructedRegex(node: ts.Expression, checker: ts.TypeChecker, constants: Constants) {
+/** The longest text that `constantText` calculates. */
+const longest = 10_000;
+
+/**
+ * The text of an expression of string literals, templates, sums, `join`, the source of regular expressions and
+ * constants. The initializer of a constant gives the position `before` which the constants of its file have to be
+ * initialized. A module can run before one that it imports, so it cannot use imported ones.
+ */
+export function constantText(
+  given: ts.Expression,
+  checker: ts.TypeChecker,
+  constants: Constants,
+  before?: number,
+): string | undefined {
+  const node = unwrap(given);
+  const recurse = (e: ts.Expression) => constantText(e, checker, constants, before);
+  const joined = (parts: (string | undefined)[], separator = '') => {
+    const text = parts.includes(undefined) ? undefined : parts.join(separator);
+    return text !== undefined && text.length <= longest ? text : undefined;
+  };
+  const constantOf = (e: ts.Expression) => {
+    const d = namedConstant(unwrap(e), checker, constants);
+    return d && (before === undefined || (d.getSourceFile() === e.getSourceFile() && d.end <= before)) ? d : undefined;
+  };
+  // A number has its text only next to a text.
+  const part = (e: ts.Expression) =>
+    recurse(e) ??
+    (ts.isNumericLiteral(unwrap(e)) || constantOf(e) ? integer(unwrap(e), checker, constants)?.toString() : undefined);
+  if (ts.isStringLiteralLike(node)) return node.text;
+  const named = constantOf(node);
+  if (named) return named.initializer && constantText(named.initializer, checker, constants);
+  if (ts.isTemplateExpression(node))
+    return joined([
+      node.head.text,
+      ...node.templateSpans.flatMap((span) => [part(span.expression), span.literal.text]),
+    ]);
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken)
+    return recurse(node.left) === undefined && recurse(node.right) === undefined
+      ? undefined
+      : joined([part(node.left), part(node.right)]);
+  if (ts.isPropertyAccessExpression(node) && node.name.text === 'source' && !node.questionDotToken) {
+    const pattern = unwrap(node.expression);
+    const literal =
+      ts.isRegularExpressionLiteral(pattern) || constantOf(pattern) ? regexOf(pattern, checker, constants) : undefined;
+    return literal?.text.slice(1, literal.text.lastIndexOf('/'));
+  }
+  if (!ts.isCallExpression(node) || ts.isOptionalChain(node) || node.arguments.length > 1) return;
+  const { expression: callee } = node;
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'join') return;
+  const list = unwrap(callee.expression);
+  const table = constantOf(list) ? constantTable(list, checker, constants) : tableOf({ initializer: list });
+  if (typeof table !== 'object' || table.kind !== 'array') return;
+  const separator = node.arguments[0] ? recurse(node.arguments[0]) : ',';
+  if (separator === undefined) return;
+  const parts = table.entries.map((entry) => entry.part ?? part(entry.value));
+  return joined(parts, separator);
+}
+
+/** The literal of a RegExp constructor in a module-level constant, whose arguments have a known text. */
+function constructedRegex(node: ts.Expression, checker: ts.TypeChecker, constants: Constants, before?: number) {
   if (
     !ts.isNewExpression(node) ||
     !ts.isIdentifier(node.expression) ||
@@ -251,24 +309,10 @@ function constructedRegex(node: ts.Expression, checker: ts.TypeChecker, constant
     node.arguments.length > 2
   )
     return;
-  const literal = (e: ts.Expression) => {
-    const declaration = namedConstant(e, checker, constants);
-    if (declaration && (declaration.getSourceFile() !== node.getSourceFile() || declaration.end > node.pos)) return;
-    const value = unwrap(declaration?.initializer ?? e);
-    return ts.isStringLiteralLike(value) ? value.text : undefined;
-  };
   const [pattern, flags] = node.arguments;
   if (!pattern) return;
-  let source = literal(pattern);
-  if (ts.isTemplateExpression(pattern)) {
-    source = pattern.head.text;
-    for (const span of pattern.templateSpans) {
-      const part = literal(span.expression);
-      if (part === undefined) return;
-      source += part + span.literal.text;
-    }
-  }
-  const options = flags ? literal(flags) : '';
+  const source = constantText(pattern, checker, constants, before);
+  const options = flags ? constantText(flags, checker, constants, before) : '';
   if (source === undefined || options === undefined) return;
   try {
     return ts.factory.createRegularExpressionLiteral(new RegExp(source, options).toString());
@@ -278,10 +322,10 @@ function constructedRegex(node: ts.Expression, checker: ts.TypeChecker, constant
 }
 
 /** The regular expression that a value writes out, also in `Object.freeze(/a/)`. */
-function writtenRegex(given: ts.Expression, checker: ts.TypeChecker, constants: Constants) {
+function writtenRegex(given: ts.Expression, checker: ts.TypeChecker, constants: Constants, before?: number) {
   const node = frozenValue(given)?.node;
   if (!node) return;
-  return ts.isRegularExpressionLiteral(node) ? node : constructedRegex(node, checker, constants);
+  return ts.isRegularExpressionLiteral(node) ? node : constructedRegex(node, checker, constants, before);
 }
 
 /** The regular expression literal that a top-level constant holds. */
@@ -293,7 +337,7 @@ export function regexOf(given: ts.Expression, checker: ts.TypeChecker, constants
 }
 
 const regexConstant = (d: ts.VariableDeclaration, checker: ts.TypeChecker, constants: Constants) =>
-  ts.isIdentifier(d.name) && d.initializer ? writtenRegex(d.initializer, checker, constants) : undefined;
+  ts.isIdentifier(d.name) && d.initializer ? writtenRegex(d.initializer, checker, constants, d.pos) : undefined;
 
 /** Methods of a string whose result is a string. */
 const textMethods = new Set(
@@ -303,10 +347,11 @@ const textMethods = new Set(
 );
 
 /** Whether a function has a contract of its own, so that every caller has to pass values of the declared types. */
-const hasContract = (fn: ts.Node, checker: ts.TypeChecker) =>
+const hasContract = (fn: ts.Node, checker?: ts.TypeChecker) =>
   ts.isFunctionLike(fn) &&
   (ts.getJSDocTags(fn).some(({ tagName }) => contractTag.test('@' + tagName.text)) ||
-    ('body' in fn &&
+    (!!checker &&
+      'body' in fn &&
       !!fn.body &&
       ts.isBlock(fn.body) &&
       fn.body.statements.some(
@@ -315,7 +360,7 @@ const hasContract = (fn: ts.Node, checker: ts.TypeChecker) =>
       )));
 
 /** Whether the code shows that a value is a string. Its type is no proof, since a value of type `any` has every type. */
-function isText(given: ts.Expression, checker: ts.TypeChecker, seen = new Set<ts.Node>()): boolean {
+function isText(given: ts.Expression, checker?: ts.TypeChecker, seen = new Set<ts.Node>()): boolean {
   const recurse = (node: ts.Expression) => isText(node, checker, seen);
   const node = unwrap(given);
   if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) return true;
@@ -356,6 +401,14 @@ function isText(given: ts.Expression, checker: ts.TypeChecker, seen = new Set<ts
 // Each of them leaves lastIndex alone, or sets it to 0 for the g flag, which `test` does not take.
 const readers = new Set(['replace', 'replaceAll', 'split', 'search', 'match']);
 
+/** `re.lastIndex = 0` with a number. A `test` converts another value, which can run code. */
+const setsIndex = (node: ts.PropertyAccessExpression, checker: ts.TypeChecker) =>
+  node.name.text === 'lastIndex' &&
+  ts.isBinaryExpression(node.parent) &&
+  node.parent.left === node &&
+  node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+  !!(checker.getTypeAtLocation(node.parent.right).flags & ts.TypeFlags.NumberLike);
+
 const patternChanges = new WeakMap<ts.SourceFile, boolean>();
 /**
  * Whether a file has a name that lets an object change what a regular expression matches. The type of `s` in
@@ -376,6 +429,38 @@ function changesPatterns(file: ts.SourceFile) {
   });
   patternChanges.set(file, found);
   return found;
+}
+
+/** The text `s` of `s.replace(re, t)` and the like, for the argument `re`. */
+function searchedText(use: ts.Node) {
+  const { parent } = use;
+  if (!ts.isCallExpression(parent) || parent.arguments[0] !== use) return;
+  const { expression: callee } = parent;
+  return ts.isPropertyAccessExpression(callee) && readers.has(callee.name.text) ? callee.expression : undefined;
+}
+
+/**
+ * Whether each use of a regular expression in its file only reads it, as far as the code shows without types. The check
+ * of an isolated function trusts that `s.replace(re, t)` calls the method of a string.
+ */
+export function onlyReads(name: ts.Identifier) {
+  const file = name.getSourceFile();
+  const names = namesOf(file);
+  return (
+    !names.has('eval') &&
+    names.get(name.text)!.every((id) => {
+      if (id === name || onlyTested(id)) return true;
+      const text = searchedText(id);
+      return text
+        ? isText(text) || !changesPatterns(file)
+        : ts.isTypeOfExpression(id.parent) ||
+            (ts.isPropertyAccessExpression(id.parent) &&
+              id.parent.expression === id &&
+              id.parent.name.text === 'source' &&
+              !assigned(id.parent) &&
+              !ts.isDeleteExpression(id.parent.parent));
+    })
+  );
 }
 
 /**
@@ -414,21 +499,20 @@ function regexProblem(
     if (ts.isPropertyAccessExpression(parent) && parent.expression === use)
       return (
         (parent.name.text === 'source' && !assigned(parent) && !ts.isDeleteExpression(parent.parent)) ||
+        (!closedExport && setsIndex(parent, checker)) ||
         onlyTested(node)
       );
     if (onlyTested(node)) return true;
     // An unchecked receiver could implement its own search or replace and retain the mutable pattern.
     if (closedExport) return false;
+    const text = searchedText(use);
     return (
-      ts.isCallExpression(parent) &&
-      parent.arguments[0] === use &&
-      ts.isPropertyAccessExpression(parent.expression) &&
-      readers.has(parent.expression.name.text) &&
-      !!(checker.getTypeAtLocation(parent.expression.expression).flags & ts.TypeFlags.StringLike) &&
-      (isText(parent.expression.expression, checker) || !running.some(changesPatterns))
+      !!text &&
+      !!(checker.getTypeAtLocation(text).flags & ts.TypeFlags.StringLike) &&
+      (isText(text, checker) || !running.some(changesPatterns))
     );
   };
-  const direct = `${name.text}.source, typeof ${name.text}, ${name.text}.test(s) and (test ? ${name.text} : other).test(s)`;
+  const direct = `${name.text}.source, typeof ${name.text}, ${name.text}.test(s), ${name.text}.exec(s), ${name.text}.lastIndex = 0 and (test ? ${name.text} : other).test(s)`;
   const inStrings = `s.replace(${name.text}, t), s.split(${name.text}), s.search(${name.text}) and s.match(${name.text})`;
   const needsText =
     'If a file of the project can change a pattern, as with the name compile, setPrototypeOf or Symbol.replace, the code has to show that s is a string, as for a string parameter of a function with a contract';
@@ -724,6 +808,9 @@ export function closed(
     node.kind === ts.SyntaxKind.FalseKeyword
   )
     return true;
+  // A string that gets too long throws, and nothing says that a default runs.
+  if (ts.isTemplateExpression(node))
+    return node.templateSpans.every((span) => closed(span.expression, checker, constants, imports));
   if (ts.isParenthesizedExpression(node)) return recurse(node.expression);
   // Only the default of a parameter can be null.
   if (imports && node.kind === ts.SyntaxKind.NullKeyword) return true;
@@ -946,6 +1033,7 @@ export function constant(
     const known =
       !!d.initializer &&
       (closed(d.initializer, checker, constants) ||
+        constantText(d.initializer, checker, constants, d.pos) !== undefined ||
         (kind === ts.NodeFlags.Const &&
           ts.isPropertyAccessExpression(d.initializer) &&
           d.initializer.getText() === 'Array.isArray' &&

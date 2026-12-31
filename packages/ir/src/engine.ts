@@ -5210,7 +5210,12 @@ class Execution {
         return { sort: 'bigint', z: apply.call(...args) as Arith };
       }
       case 'apply': {
-        const args = e.args.map((x) => evaluate(x));
+        const args = e.args.map((x): Term => {
+          const value = e.name.startsWith('#RegExp.') ? this.anyExpr(x, env, path) : evaluate(x);
+          if (value.sort !== 'unknown') return value as Term;
+          // A property such as the source belongs to the object.
+          return { sort: 'bigint', z: value.identity ?? this.ctx.Int.const('#identity' + this.fresh++) };
+        });
         // Each optional field has two stable functions of the same receiver. Evaluate the receiver only once.
         if (e.name.startsWith('.') && isNullable(e.sort)) {
           const missing = this.apply({ ...e, name: '.?' + e.name, sort: 'boolean' }, args);
@@ -7040,6 +7045,7 @@ class Execution {
     const limits = this.loopLimits.used();
     return {
       fn,
+      functions: this.functions,
       args,
       heap,
       domains,

@@ -7,6 +7,17 @@ sidebar_label: Underscore
 
 [Underscore](https://github.com/jashkenas/underscore) provides collection operations and utility functions. We verified contracts on **7 of 193 functions and methods**.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/underscore.git
+cd underscore
+npm ci
+npm run verify
+```
+
+The check verifies 7 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                      | Affected      |
@@ -81,14 +92,3 @@ Other limitations narrow what the contracts cover:
 - For `tap`, the proof assumes that the callback changes nothing, always returns and gives the same result for the same argument.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 6 of the 7 contracts allow only one result for each permitted input, and 3 of these repeat the body of the function. One more allows more than one result for some input.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/underscore.git
-cd underscore
-npm ci
-npm run verify
-```
-
-The check verifies 7 functions. Last checked with VerifyScript 0.0.24.

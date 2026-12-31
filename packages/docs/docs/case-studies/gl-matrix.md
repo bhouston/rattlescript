@@ -7,6 +7,17 @@ sidebar_label: glMatrix
 
 [glMatrix](https://github.com/toji/gl-matrix) supplies vector and matrix arithmetic for graphics. We verified **237 of 306 functions and methods**.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/gl-matrix.git
+cd gl-matrix
+npm ci
+npm run verify
+```
+
+The check verifies 237 functions and the 135 output routines. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                       | Affected                                           |
@@ -103,14 +114,3 @@ The contracts describe [ordinary dense arrays](../supported/arrays.md) of exact 
 A [study script](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/verification/writes.mjs) also copies the statements before the final `return out` of 135 routines into typed functions that return nothing, and checks the writes there. These copies are **excluded from the verified function count**. They include the three vector `scale` functions.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 11 of the 237 contracts allow only one result for each permitted input, and 8 of these repeat the body of the function. Another 45 allow more than one result for some input. The review gives no answer for the other 181.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/gl-matrix.git
-cd gl-matrix
-npm ci
-npm run verify
-```
-
-The check verifies 237 functions and the 135 output routines. Last checked with VerifyScript 0.0.24.
