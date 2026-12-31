@@ -1,0 +1,120 @@
+---
+title: Verifying Threeify with VerifyScript
+sidebar_label: Threeify
+---
+
+# Verifying Threeify with VerifyScript
+
+[Threeify](https://github.com/bhouston/threeify) provides TypeScript math and rendering tools for 3D graphics. We verified contracts on **8 of 16 functions and methods** in the scalar math and number formatting code. A single small number can turn into two values when the library reads its own output.
+
+## Run it yourself
+
+```sh
+git clone https://github.com/bhouston/threeify.git
+cd threeify
+pnpm install --frozen-lockfile
+pnpm verify
+node --test verifyscript.test.mjs
+```
+
+The [CI checks](https://github.com/bhouston/threeify/pull/327) verify 8 functions and run generated inputs separately. We last checked with VerifyScript 0.0.24 and Node 26.
+
+## Bugs found
+
+| Bug                                                                                                                                      | Affected                            |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| **Invalid text bypasses the fallback.** Parsing `'invalid'` with fallback 42 gives `NaN`. The same happens to the token `'+'` in a list. | `parseSafeFloat`, `parseSafeFloats` |
+| **An exponent becomes a separate value.** Reading `[1e-7]` gives two entries.                                                            | `parseSafeFloats`                   |
+| **A large odd integer passes the power-of-two test.** The first integer above 2³² passes.                                                | `isPow2`                            |
+| **Wrapping a small integer changes it.** With the unusually large period `Number.MAX_SAFE_INTEGER`, 2 becomes 1.                         | `positiveModulo`                    |
+
+### A saved number splits in two
+
+**The contract.** Reading the output of `toSafeString` should preserve each finite value and its position.
+
+**The error.** Build the public package with `pnpm --filter @threeify/math exec tsc` and run the examples as ES modules from the project root. The separator pattern treats the letter `e` as a delimiter.
+
+```js
+import { parseSafeFloats, toSafeString } from './packages/math/dist/index.js';
+
+const saved = toSafeString([1e-7]); // "[1e-7]"
+parseSafeFloats(saved); // [1, -7]
+```
+
+**The correct behavior.** The result should contain exactly one value, `0.0000001`.
+
+### The fallback never runs for invalid text
+
+**The contract.** The fallback argument supplies the value to use when a token cannot be parsed.
+
+**The error.** The code catches exceptions, but `Number.parseFloat` returns `NaN` on these inputs.
+
+```js
+import { parseSafeFloat, parseSafeFloats } from './packages/math/dist/index.js';
+
+parseSafeFloat('invalid', 42); // NaN
+parseSafeFloats('[+]', 42); // [NaN]
+```
+
+**The correct behavior.** The scalar result should be 42 and the list should contain 42.
+
+### Large integers lose their high bits
+
+**The contract.** Every integer power of two above one is even.
+
+**The error.** JavaScript converts both operands of the bitwise test to 32 bits. The test sees 1 and 0.
+
+```js
+import { isPow2 } from './packages/math/dist/index.js';
+
+isPow2(2 ** 32 + 1); // true
+```
+
+**The correct behavior.** This odd safe integer should fail the test.
+
+### Adding a period changes an in-range value
+
+**The contract.** Euclidean modulo preserves every integer from zero up to the period, excluding the period itself.
+
+**The error.** Adding the period to the first remainder produces 2⁵³ + 1, which rounds to 2⁵³ before the second remainder.
+
+```js
+import { positiveModulo } from './packages/math/dist/index.js';
+
+positiveModulo(2, Number.MAX_SAFE_INTEGER); // 1
+```
+
+**The correct behavior.** Both inputs are safe integers and 2 is already in range. The result should be 2.
+
+## Why coverage stops here
+
+The list parser filters tokens with `Boolean` and calls the scalar parser inside a callback. The inventory counts that callback separately.
+
+| Limitation                                          | Functions | Example                 | Issue                                                                                                                        |
+| --------------------------------------------------- | --------: | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Filtering tokens and parsing them inside a callback |         2 | `parseSafeFloats`       | [#2243](https://github.com/bhouston/verifyscript/issues/2243), [#2413](https://github.com/bhouston/verifyscript/issues/2413) |
+| Bounding a rounded base-two logarithm               |         2 | `ceilPow2`, `floorPow2` | [#3406](https://github.com/bhouston/verifyscript/issues/3406)                                                                |
+| Invalid text breaks the fallback promise            |         1 | `parseSafeFloat`        | See the fallback example above                                                                                               |
+| Joining a numeric array as text                     |         1 | `toSafeString`          | [#3405](https://github.com/bhouston/verifyscript/issues/3405)                                                                |
+| Ruling out odd values in a 32-bit test              |         1 | `isPow2`                | [#3407](https://github.com/bhouston/verifyscript/issues/3407)                                                                |
+| Bounding a floating-point remainder                 |         1 | `positiveModulo`        | [#2552](https://github.com/bhouston/verifyscript/issues/2552)                                                                |
+
+Replay returns 4 for `ceilPow2(3)` and 2 for `floorPow2(2)`. Both results are correct, so the two solver warnings do not count as bugs.
+
+## Example contract
+
+For finite inputs, the difference must lie strictly inside the tolerance interval. Equality at either boundary fails the test.
+
+```ts
+/**
+ * @requires Number.isFinite(a) && Number.isFinite(b)
+ * @ensures result === (-tolerance < a - b && a - b < tolerance)
+ */
+export function equalsTolerance(a: number, b: number, tolerance: number = EPSILON): boolean {
+  return Math.abs(a - b) < tolerance;
+}
+```
+
+## Scope
+
+We studied [Functions.ts](https://github.com/bhouston/threeify/blob/main/packages/math/src/Functions.ts). The rest of the repository is outside this study. Of the 8 verified contracts, 3 determine a single result, none repeat the body and 5 allow multiple results. For example, the angle contracts check signs, zero, one unit and a half turn. The [generated tests](https://github.com/bhouston/threeify/blob/main/verifyscript.test.mjs) also check round trips at other angles.
