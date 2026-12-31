@@ -291,9 +291,11 @@ export function wherePresent(when: When | undefined, condition: Expr, inputs: re
 /** The values of a tag, for a message. */
 export const tagValues = ({ sort, values }: When) =>
   sort === 'unknown'
-    ? values === 'object'
-      ? 'an object'
-      : 'an array'
+    ? values === 'NonCallableObject'
+      ? 'a non-callable object'
+      : values === 'object'
+        ? 'an object'
+        : 'an array'
     : listed(values)!
         .map((value) => (typeof value === 'bigint' ? value + 'n' : JSON.stringify(value)))
         .join(' or ');
