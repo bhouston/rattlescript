@@ -146,6 +146,8 @@ For indexed writes and appends to a scalar array parameter, `indexedStore` route
 
 `object-writes.ts` and `method-lowering.ts` lower the operand of `old` with reads directed to the entry heap. `checkEntryValue` in `entry-value.ts` rejects a bare object reference such as `old(b)`. An index outside that expression would read the current heap. A field read can still yield the reference held in the field on entry, even if the body replaces it.
 
+`oneType` in `object-writes.ts` permits different sets of fields below the same name when the functions sharing the heap are synchronous and only assign scalars to named fields. It still compares the types of individual fields. Replacing an object anywhere along a path could invalidate a field read through an alias.
+
 A tuple parameter of such a function is an object in the heap with the fields `0`, `1` and so on. `declare` in `object-writes.ts` refuses a function that has both such a parameter and another array, because the elements of the two would be in different heap fields. A write at a calculated index writes every one of these fields, and all but the one at the index keep their value.
 
 A `let` local initialized with an array literal can take another literal, including a spread. `lower-locals.ts` checks the same element sort on every replacement. The engine evaluates the new array before updating the local in the path environment. Other bindings keep their old array, and a loop forgets the replaced value before checking the invariant.

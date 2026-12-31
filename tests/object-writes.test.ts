@@ -1,3 +1,4 @@
+import { expectProofPair } from './proof-pair.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -1234,4 +1235,33 @@ test('old cannot snapshot the receiver or an object parameter of a method', asyn
 }`;
   const report = await verify([save(source)]);
   expect(messages(report)).toEqual(Array(2).fill(expect.stringContaining('old(b[i]) or old(o.n)')));
+});
+
+test('different nested fields under the same name allow scalar writes', async () => {
+  await expectProofPair({
+    source: `interface Range { min: number; max: number }
+interface Change { translate: number; scale: number }
+/** @ensures target: Object.is(box.x.min, old(box.x.min) + delta.x.translate) */
+export function subject(box: { x: Range }, delta: { x: Change }): void {
+  box.x.min += delta.x.translate;
+}`,
+    property: 'Object.is(box.x.min, old(box.x.min) + delta.x.translate)',
+    replacement: 'Object.is(box.x.min, old(box.x.min))',
+    witness: { 'delta.x.translate': expect.any(String) },
+  });
+});
+
+test('a helper that replaces an ancestor can invalidate different nested fields', async () => {
+  const report = await verify([
+    save(`type A = { x: { a: number } };
+type B = { x: { b: number } };
+/** @ensures true */
+function replace(root: { child: A }, other: A): void { root.child = other; }
+/** @ensures true */
+export function subject(left: { child: A }, right: { child: B }, other: A): number {
+  replace(left, other);
+  return right.child.x.b;
+}`),
+  ]);
+  expect(messages(report).join()).toContain('Declare the same fields');
 });

@@ -810,6 +810,24 @@ export class ObjectWrites {
     return shape;
   }
 
+  private scalarStores?: boolean;
+
+  /** Replacing even an ancestor can change the fields seen through a second path. */
+  private onlyScalarStores(): boolean {
+    return (this.scalarStores ??= [...this.changing, ...this.called].every((node) => {
+      const fn = node as Callable;
+      if (isAsync(fn)) return false;
+      return !some(fn.body, (part) => {
+        const target = written(part);
+        if (!target || ts.isIdentifier(target)) return false;
+        if (!ts.isPropertyAccessExpression(target)) return true;
+        const scalar =
+          ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.StringLike | ts.TypeFlags.BooleanLike;
+        return !(this.checker.getTypeAtLocation(target).flags & scalar);
+      });
+    }));
+  }
+
   /**
    * Refuses a field name with two types, also for a field that no function reads. TypeScript lets an object with an
    * `int` field be passed or stored where the field is a `number`, and a write there would break the first type.
@@ -839,7 +857,14 @@ export class ObjectWrites {
           parameter = ` (parameter ${at.name.getText()}${label ? ' of ' + label.getText() : ''})`;
         }
         this.declared.set(name, { type, parameter });
-      } else if (JSON.stringify(first.type) !== JSON.stringify(type)) {
+      } else if (
+        JSON.stringify(first.type) !== JSON.stringify(type) &&
+        !(
+          nested &&
+          this.onlyScalarStores() &&
+          JSON.stringify({ ...first.type, children: type.children }) === JSON.stringify(type)
+        )
+      ) {
         const declared = first.type;
         if (type.sort === 'object' && declared.sort === 'object')
           fail(
