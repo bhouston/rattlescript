@@ -577,6 +577,13 @@ export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | u
     return utilities.has(symbol.name) ? utilityMembers(type, symbol.name, checker) : undefined;
   }
   const given = checker.getTypeFromTypeNode(type);
+  // A JSDoc name such as Number can resolve to the platform interface,
+  // while TypeScript gives the annotation the primitive type.
+  if (
+    type.flags & ts.NodeFlags.JSDoc &&
+    given.flags & (ts.TypeFlags.Number | ts.TypeFlags.String | ts.TypeFlags.Boolean)
+  )
+    return;
   // `Array` alone in a comment.
   if (checker.isArrayType(given)) return;
   if (ts.isInterfaceDeclaration(declaration)) return interfaceMembers(type, given, symbol, [type], checker);

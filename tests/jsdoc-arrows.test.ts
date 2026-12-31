@@ -372,3 +372,32 @@ describe('checked exports (#2144)', () => {
     expect(report.outputs).toEqual([]);
   });
 });
+
+test.each(['Number', 'String', 'Boolean'])('isolated JSDoc %s denotes the primitive the checker sees', async (type) => {
+  const source = `/**
+    * @param {${type}} a
+    * @return {${type}}
+    * @ensures target: Object.is(result, a)
+    */
+    export const identity = (a) => a;`;
+  const options = { isolated: true };
+  expect(await check(source, options)).toEqual({ verified: ['identity'], diagnostics: [] });
+  const wrong = await check(source.replace('Object.is(', '!Object.is('), options);
+  expect(wrong.diagnostics).toMatchObject([{ line: 4, clause: 'target', message: 'Postcondition failed' }]);
+  const boxed = await check(
+    `/** @ensures typeof a === '${type.toLowerCase()}' */
+    export function wrong(a: ${type}): ${type} { return a; }`,
+    {},
+    'ts',
+  );
+  expect(boxed.verified).toEqual([]);
+  expect(boxed.diagnostics[0]?.message).toContain('built-in object');
+});
+
+test('JSDoc Number supports numeric comparisons on an isolated arrow', async () => {
+  const code = `/** @param {Number} a
+   * @return {Number}
+   * @ensures implies(a >= 0, result === a) */
+  export const positive = (a) => (a < 0 ? 0 : a);`;
+  expect(await check(code, { isolated: true })).toEqual({ verified: ['positive'], diagnostics: [] });
+});
