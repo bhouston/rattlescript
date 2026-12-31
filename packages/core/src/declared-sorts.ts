@@ -719,7 +719,16 @@ function parameterizedSort(
   if (!parameter) return;
   const beside = members.filter((t) => t !== parameter);
   const absent = ts.TypeFlags.Undefined | ts.TypeFlags.Void;
-  if (beside.some((t) => !(t.flags & (ts.TypeFlags.Null | absent))))
+  const present = beside.filter((t) => !(t.flags & (ts.TypeFlags.Null | absent)));
+  if (
+    present.length &&
+    ts.isFunctionLike(node) &&
+    present.every((t) => t.flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.StringLike))
+  ) {
+    refuseRestricted(annotation, checker, policy);
+    return 'unknown';
+  }
+  if (present.length)
     fail(
       written(node),
       `A type parameter can only be joined with null or undefined, found ${checker.typeToString(type)}. Give each type a parameter of its own`,
