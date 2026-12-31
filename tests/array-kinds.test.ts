@@ -65,7 +65,7 @@ test.each([
   ['rows: number[] | number[][]', 'rows[0] = 1;', 'Array parameter rows is changed here'],
   ['rows: number[] | number[][]', 'const other = rows; other[0] = 1;', 'declare each array in its type as readonly'],
   ['rows: number[][] | string[][]', '', 'found an array'],
-  ['rows: number[] | { a: number }[]', '', 'found an array'],
+  ['rows: number[] | { a: number }[]', 'if (typeof rows[0] === "number") return 1;', 'found an array'],
 ])('refuses f(%s) { %s }', async (param, statement, message) => {
   const { verified, diagnostics } = await verify([
     save(`export function f(${param}): number { ${statement} return rows.length; }`),

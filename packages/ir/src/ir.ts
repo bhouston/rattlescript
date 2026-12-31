@@ -846,8 +846,8 @@ export interface Fn {
   // The result type is `T[]`, so code that is not checked can change the array. Every return gives a new one.
   newArray?: true;
   /**
-   * The same type, but a return gives a parameter itself, so the caller can have this array already. Callers never take
-   * it for a new one. See `returnsInput`.
+   * A return gives an array parameter itself, possibly as one arm of a union result. The caller can have this array
+   * already. Callers never take it for a new one. See `returnsInput`.
    */
   sharesInput?: true;
   /** A call gives a promise, and the contract describes its value. */
