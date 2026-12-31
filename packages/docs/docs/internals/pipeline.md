@@ -612,6 +612,8 @@ For a class field with a numeric inline record type, `checkRecordRange` in `meth
 
 A TypeScript method that returns fresh object literals can name an imported alias as the result type. `freshResult` in `ts-classes.ts` asks TypeScript for the required scalar fields and gives them to the inline record checker. This includes a shape inferred from a schema. It gives no facts about schema validation or parsing.
 
+`dataName` in `records.ts` accepts quoted property names in record types and literals, including hyphenated headers. It excludes `__proto__` and quoted names containing dots, which separate fields in a nested path.
+
 When a class has numeric constructor properties, `untrusted.ts` can isolate checked getters and methods from conflicting declarations behind unrelated fields. It checks every contracted member's body and postconditions. A rectangle method can return a fresh record of numeric literals and direct property reads. The engine evaluates fields in declaration order, so `recordValues` permits numeric literals to move past reads while preserving the relative order of other initializers.
 
 The class lookup in `methods.ts` stops at the global `Error` and `EventTarget` constructors. It assumes they preserve the receiver, excludes collisions with their instance members and supplies no facts about inherited fields.
