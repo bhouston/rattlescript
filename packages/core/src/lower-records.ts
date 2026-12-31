@@ -1583,10 +1583,11 @@ export function recordArgument(
     return guarded(value, needed, onlyIf(path.name, path.when));
   };
   const project = (source: RecordPath, want: Shape): Expr[] =>
-    withInput(want).flatMap(({ name, sort, nil, when, array, optional, refinement, cases }) => {
+    withInput(want).flatMap(({ name, sort, nil, when, array, optional, refinement, cases, absentInMember }) => {
       // A union member need not declare the other members' fields. Structural
       // typing still allows the object to have an arbitrary value there.
       if (
+        absentInMember &&
         optional &&
         sort === 'unknown' &&
         !array &&

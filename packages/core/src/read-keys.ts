@@ -161,6 +161,9 @@ export function dictionaryPresence(param: ts.ParameterDeclaration, checker: ts.T
   const type = checker.getTypeAtLocation(param);
   if (
     !type.isUnion() ||
+    // A single nullable record already carries a presence input. Its callers
+    // still have to prove that evaluating the argument is safe.
+    type.types.filter((t) => !(t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined))).length < 2 ||
     // Strings and arrays have a numeric index too. Keep their scalar or array
     // representation, including the runtime guards for checked exports.
     !type.types.some(

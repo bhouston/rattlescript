@@ -72,7 +72,14 @@ const mixed = (shapes: Shape[], names: string[], policy: Policy): Shape =>
     if (fields.some((f) => f && typeof f.sort !== 'string')) return [];
     const all = fields.map((f) => f && !f.optional && kinds(f, policy));
     const refinement = all.every(Boolean) && [...new Set(all)].join('|');
-    return [{ name, sort: 'unknown', ...(refinement ? { refinement } : { optional: true }) }];
+    return [
+      {
+        name,
+        sort: 'unknown',
+        ...(refinement ? { refinement } : { optional: true }),
+        ...(fields.some((field) => !field || field.optional) && { absentInMember: true as const }),
+      },
+    ];
   });
 
 /** The fields of a tagged union of object types, or undefined for any other type. With `nil`, null and undefined can be beside them. */

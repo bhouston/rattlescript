@@ -744,6 +744,8 @@ export type Shape = {
   nil?: Nullable;
   /** A key of an index signature. TypeScript leaves the undefined of an absent one out of its type. */
   indexed?: true;
+  /** An untagged object union has a member that permits omitting this field. */
+  absentInMember?: true;
   tag?: true;
   when?: When;
   cases?: { refinement: string; when: When }[];
