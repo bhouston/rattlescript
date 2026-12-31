@@ -106,7 +106,7 @@ test('strict store checking is opt-in through check and its config', () => {
   expect(check('--no-strict-stores')).toEqual(check('--no-config'));
 }, 60000);
 
-test('checked frames accept a proved call through both the config and the CLI', () => {
+test('checked frames accept a proved call by default', () => {
   const { write, run } = fixture();
   write(
     'point.js',
@@ -124,18 +124,13 @@ test('checked frames accept a proved call through both the config and the CLI', 
   write('verify.config.js', 'export default ' + JSON.stringify(config));
   const sites = (...flags: string[]) => JSON.parse(run('check', '--study-metrics', ...flags).stdout).metrics.sites;
   expect(sites()).toMatchObject([{ callee: 'Point.clear' }]);
-  expect(sites('--no-checked-frames')).toEqual([]);
-  write('verify.config.js', 'export default ' + JSON.stringify({ ...config, checkedFrames: false }));
-  expect(sites()).toEqual([]);
-  expect(sites('--checked-frames')).toHaveLength(1);
+  expect(run('check', '--no-checked-frames').status).toBe(2);
   const checked = JSON.parse(run('check').stdout);
   expect(checked).toMatchObject({ verified: ['Point.clear', 'Point.run'], diagnostics: [] });
-  expect(
-    JSON.parse(run('check', '--no-config', '--isolated', '--checked-frames', '--json', 'point.js').stdout),
-  ).toEqual(checked);
+  expect(JSON.parse(run('check', '--no-config', '--isolated', '--json', 'point.js').stdout)).toEqual(checked);
 }, 60000);
 
-test('store identity refines strict stores through config and CLI', () => {
+test('strict stores tracks confined objects through config and CLI', () => {
   const { write, run } = fixture();
   write(
     'local.js',
@@ -161,11 +156,6 @@ test('store identity refines strict stores through config and CLI', () => {
   write('verify.config.js', 'export default ' + JSON.stringify(config));
   const check = (...args: string[]) => JSON.parse(run('check', ...args).stdout);
   expect(check()).toMatchObject({ verified: ['Counter.ok'], diagnostics: [] });
-  expect(check('--no-store-identity').verified).toEqual([]);
-  write('verify.config.js', 'export default ' + JSON.stringify({ ...config, storeIdentity: false }));
-  expect(check().verified).toEqual([]);
-  expect(check('--store-identity').verified).toEqual(['Counter.ok']);
-  expect(
-    check('--no-config', '--isolated', '--strict-stores', '--store-identity', '--json', 'local.js').verified,
-  ).toEqual(['Counter.ok']);
+  expect(run('check', '--no-store-identity').status).toBe(2);
+  expect(check('--no-config', '--isolated', '--strict-stores', '--json', 'local.js').verified).toEqual(['Counter.ok']);
 }, 60000);

@@ -87,9 +87,7 @@ export async function configArguments(args: string[]): Promise<Settings> {
     return command === 'check';
   }
   for (const [key, value] of Object.entries(flags)) {
-    // These checks default to enabled. Keep explicit opt-outs while leaving
-    // disabled opt-in flags absent for yargs conflict checks.
-    if (!applies(key) || (!value && key !== 'checkedFrames' && key !== 'storeIdentity')) continue;
+    if (!applies(key) || !value) continue;
     defaults[key] = key === 'outDir' ? path(String(value)) : value;
   }
   // Let CI request annotations even when local runs default to JSON.

@@ -6,7 +6,7 @@ import { location } from './unsupported.js';
 
 // A field name is shared by all possible aliases, including objects seen through a structural type. Do not use
 // TypeScript to exclude an alias here: it might be precisely the type that an unchecked operation has broken.
-function index(files: readonly ts.SourceFile[], identity: boolean) {
+function index(files: readonly ts.SourceFile[]) {
   const local = new Set<ts.Node>();
   type Problem = { node: ts.Node; reason: string };
   const uncertain = new Map<string | undefined, Map<string, Problem>>();
@@ -36,8 +36,7 @@ function index(files: readonly ts.SourceFile[], identity: boolean) {
   // passing an object to unknown code. A new expression kind has to be classified before a proof can use it.
   const visit = (node: ts.Node): void => {
     if (ts.isTypeNode(node)) return;
-    if (identity && ts.isBlock(node) && ts.isFunctionLike(node.parent))
-      for (const key of localStores(node)) local.add(key);
+    if (ts.isBlock(node) && ts.isFunctionLike(node.parent)) for (const key of localStores(node)) local.add(key);
     if (ts.isPropertyDeclaration(node) || ts.isPropertyAssignment(node)) store(node.name, node.initializer);
     else if (
       ts.isShorthandPropertyAssignment(node) ||
@@ -111,7 +110,7 @@ function index(files: readonly ts.SourceFile[], identity: boolean) {
 }
 
 /** An extra proof condition evaluated before solving, shared by the ordinary and method passes. */
-export function strictStores(files: () => readonly ts.SourceFile[], identity = true) {
+export function strictStores(files: () => readonly ts.SourceFile[]) {
   let check: ReturnType<typeof index> | undefined;
   return (fn: Fn, reasons?: Set<string>) => {
     let first: string | undefined;
@@ -134,7 +133,7 @@ export function strictStores(files: () => readonly ts.SourceFile[], identity = t
         continue;
       }
       if (first && !reasons) break;
-      const problem = (check ??= index(files(), identity))(name, sort, reasons);
+      const problem = (check ??= index(files()))(name, sort, reasons);
       if (!problem || first) continue;
       const { file, line, column } = location(problem.node);
       first =

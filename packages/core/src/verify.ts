@@ -102,12 +102,8 @@ export interface Options {
   inlineCalls?: boolean;
   /** Assume all consumers of exported regular expressions are supplied and use static ES module imports. */
   closedRegexImports?: boolean;
-  /** With strictStores, separate writes confined to fresh local data objects by default. */
-  storeIdentity?: boolean;
   /** Experimentally require evidence of understood stores for proofs that depend on fields. */
   strictStores?: boolean;
-  /** Use proved method contracts at eligible calls. Defaults to true for verify and verification sessions. */
-  checkedFrames?: boolean;
   /** A call selected for a checked summary during lowering. A retry can report the same site again. */
   onCheckedFrame?: (call: {
     file: string;
@@ -168,7 +164,6 @@ export async function verify(paths: string[], config: Options = {}): Promise<Rep
 // A summary may hide a fact that expansion proves. Keep each report and its successful
 // declarations together. Never mix proof cache entries from different lowering modes.
 async function checkWithFrames(paths: string[], config: Options, session?: { pass: ProofPass }) {
-  if (config.checkedFrames === false) return analyze(paths, false, config, session);
   const { onSummary, onChecked, onCheckedFrame, onFrameRetry, onProgress } = config;
   const summaries: ContractSummary[] = [];
   const progress: Parameters<NonNullable<Options['onProgress']>>[0][] = [];
@@ -176,7 +171,6 @@ async function checkWithFrames(paths: string[], config: Options, session?: { pas
   let selections = 0;
   const options: Options = {
     ...config,
-    checkedFrames: true,
     onProgress: onProgress && ((event) => progress.push(event)),
     onSummary: onSummary && ((summary) => summaries.push(summary)),
     onChecked: onChecked && ((count) => counts.push(count)),
@@ -185,16 +179,11 @@ async function checkWithFrames(paths: string[], config: Options, session?: { pas
       onCheckedFrame?.(site);
     },
   };
-  const first = await analyze(paths, false, options, session);
+  const first = await analyze(paths, false, options, { ...session, useFrames: true });
   if (selections > 0 && first.diagnostics.some((d) => d.abstract)) {
     onFrameRetry?.();
     if (session) session.pass = new ProofPass();
-    return analyze(
-      paths,
-      false,
-      { ...options, checkedFrames: false, onCheckedFrame: undefined, onSummary, onChecked, onProgress },
-      session,
-    );
+    return analyze(paths, false, { ...options, onCheckedFrame: undefined, onSummary, onChecked, onProgress }, session);
   }
   if (onProgress) for (const event of progress) onProgress(event);
   if (onChecked) for (const count of counts) onChecked(count);
@@ -351,8 +340,6 @@ export function createVerificationSession() {
         inlineCalls: config.inlineCalls,
         closedRegexImports: config.closedRegexImports,
         strictStores: config.strictStores,
-        storeIdentity: config.storeIdentity ?? true,
-        checkedFrames: config.checkedFrames ?? true,
         requireCertificates: config.requireCertificates,
         failFast: config.failFast,
         requirePostconditions: config.requirePostconditions,
@@ -381,7 +368,8 @@ export function createVerificationSession() {
         session,
       );
       const { pass } = session;
-      previous = { options: initial === pass ? options : { ...options, checkedFrames: false }, proofs: pass.next };
+      // Expansion proofs cannot be reused by the next summary pass.
+      previous = initial === pass ? { options, proofs: pass.next } : undefined;
       const { reused, checked, declarations } = pass;
       return { ...report, reused, checked, declarations };
     },

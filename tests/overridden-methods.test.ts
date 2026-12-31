@@ -1989,10 +1989,8 @@ export class H {
   });
 });
 
-test.each([false, true])(
-  'isolated calls account for skipped overrides with checkedFrames=%s (#2508)',
-  async (checkedFrames) => {
-    const point = `export class Point {
+test('isolated calls account for skipped overrides (#2508)', async () => {
+  const point = `export class Point {
   x=0;
   /** @reads none
    * @writes this.x
@@ -2001,28 +1999,27 @@ test.each([false, true])(
   /** @ensures this.x===0 */
   run(){ this.clear(); }
 }`;
-    const bad = `export class Bad extends Point { clear(){ this.x=1; } }`;
-    const { Bad } = evaluate(point + '\n' + bad, 'Bad');
-    const instance = new Bad();
-    instance.run();
-    expect(instance.x).toBe(1);
+  const bad = `export class Bad extends Point { clear(){ this.x=1; } }`;
+  const { Bad } = evaluate(point + '\n' + bad, 'Bad');
+  const instance = new Bad();
+  instance.run();
+  expect(instance.x).toBe(1);
 
-    const override = "import {Point} from './point.js';\n" + bad;
-    const [file, other] = write({ 'point.js': point, 'other.js': override });
-    const session = createVerificationSession();
-    const check = () => session.verify([file!], { isolated: true, checkedFrames, otherFiles: [other!] });
-    const rejected = async () => {
-      const result = await check();
-      expect(result.verified).toEqual(['Point.clear']);
-      expect(result.diagnostics).toMatchObject([
-        { message: expect.stringContaining('Point.clear is overridden in Bad') },
-      ]);
-    };
-    await rejected();
-    writeFileSync(other!, 'export class Unrelated { clear(){} }');
-    expect((await check()).verified.toSorted()).toEqual(['Point.clear', 'Point.run']);
-    expect((await check()).reused).toBe(2);
-    writeFileSync(other!, override);
-    await rejected();
-  },
-);
+  const override = "import {Point} from './point.js';\n" + bad;
+  const [file, other] = write({ 'point.js': point, 'other.js': override });
+  const session = createVerificationSession();
+  const check = () => session.verify([file!], { isolated: true, otherFiles: [other!] });
+  const rejected = async () => {
+    const result = await check();
+    expect(result.verified).toEqual(['Point.clear']);
+    expect(result.diagnostics).toMatchObject([
+      { message: expect.stringContaining('Point.clear is overridden in Bad') },
+    ]);
+  };
+  await rejected();
+  writeFileSync(other!, 'export class Unrelated { clear(){} }');
+  expect((await check()).verified.toSorted()).toEqual(['Point.clear', 'Point.run']);
+  expect((await check()).reused).toBe(2);
+  writeFileSync(other!, override);
+  await rejected();
+});

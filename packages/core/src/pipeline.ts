@@ -1113,7 +1113,7 @@ async function checkProgram(
       const inputs = [...loaded.files, ...loaded.others];
       const original = sourceProgram([...new Set(inputs)], loaded.options, loaded.sourceHost);
       return original.getSourceFiles().filter(isImplementation(original));
-    }, config.storeIdentity);
+    });
   }
   if (pass && !classes) pass.declarations = loaded.declarationFiles;
   const trusted = describe && declarationIndex(loaded.contracts);
@@ -1823,10 +1823,15 @@ export async function analyze(
   build: boolean,
   config: CompileOptions,
   // `kinds` keeps the kind of each solver failure in the report.
-  { source: proposal, kinds, ...collectors }: Collectors & { source?: string; kinds?: boolean } = {},
+  {
+    source: proposal,
+    kinds,
+    useFrames,
+    ...collectors
+  }: Collectors & { source?: string; kinds?: boolean; useFrames?: boolean } = {},
 ): Promise<CompileReport> {
   validate(paths, build, config);
-  const settings = checkSettings(config);
+  const settings = { ...checkSettings(config), useFrames };
   const {
     verified,
     trusted,
@@ -1875,7 +1880,7 @@ export async function analyze(
   if (selected.classes.roots.length) {
     const methods = await checkClasses(
       selected.classes,
-      { ...checkSettings(config, true), storePolicy: settings.storePolicy },
+      { ...checkSettings(config, true), useFrames, storePolicy: settings.storePolicy },
       collectors,
       found.cases.length,
       checked,

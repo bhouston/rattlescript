@@ -1,6 +1,6 @@
 # Reusing checked method contracts
 
-Ordinary checks and verification sessions use checked contracts by default for eligible calls. Pass `--no-checked-frames` to expand them. [Pilot #2494](https://github.com/bhouston/verifyscript/issues/2494) tested whether callers can use the verified postcondition and keep facts about fields outside the write set. A method that sets `x` to zero but promises only `x >= 0` illustrates the cost. A caller that needs zero can get an abstract counterexample even though the implementation always writes zero. When a summary was selected and an abstract counterexample occurs, plain verification and incremental sessions retry once with expansion. See [the regression tests](../../tests/checked-frames.test.ts).
+Ordinary checks and verification sessions use checked contracts by default for eligible calls. [Pilot #2494](https://github.com/bhouston/verifyscript/issues/2494) tested whether callers can use the verified postcondition and keep facts about fields outside the write set. A method that sets `x` to zero but promises only `x >= 0` illustrates the cost. A caller that needs zero can get an abstract counterexample even though the implementation always writes zero. When a summary was selected and an abstract counterexample occurs, plain verification and incremental sessions retry once with expansion. See [the regression tests](../../tests/checked-frames.test.ts).
 
 ## Inferring simple effects
 
@@ -16,7 +16,7 @@ Six calls to `Vec3.copy` selected a summary, two each in Ray, Plane and Bounding
 
 ### Reusing exact values and non-null facts
 
-[Experiment #2515](https://github.com/bhouston/verifyscript/issues/2515) uses exact floating-point copy guarantees and avoids a null check when its negation is already an unconditional fact in the same query stream. Measure with `check --json --study-metrics --isolated` on those four files, alternating runs with `--no-checked-frames` and `--checked-frames`. Check the selected sites, proof names, diagnostics and retries before comparing cost.
+[Experiment #2515](https://github.com/bhouston/verifyscript/issues/2515) uses exact floating-point copy guarantees and avoids a null check when its negation is already an unconditional fact in the same query stream. Measure with `check --json --study-metrics --isolated` on those four files, alternating the baseline verifier and the current verifier. Check the selected sites, proof names, diagnostics and retries before comparing cost.
 
 Three pairs of fresh Node 26.3 processes on the optimized branch selected seven sites and kept the same 39 verified names with zero diagnostics. The median time fell from 18.092 to 10.721 seconds, peak RSS from 585.6 to 569.9 MiB, attempts from 1,069 to 302 and resource units from 1,926,385 to 1,775,966. These times describe one slice.
 

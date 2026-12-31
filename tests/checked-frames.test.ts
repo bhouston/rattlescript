@@ -95,8 +95,6 @@ test('checked frames leave calls without guarantees and conditional returns on e
 
 test('expand once after a weak summary, publishing only the final counts and proofs', async () => {
   const source = point(leaf.replace('Object.is(this.x, 0)', 'this.x>=0'), '@ensures this.x===0');
-  const counts: number[] = [];
-  const baseline = await check(source, { isolated: true, checkedFrames: false, onChecked: (n) => counts.push(n) });
   const actual: number[] = [];
   const names: string[] = [];
   const progress: string[] = [];
@@ -112,9 +110,9 @@ test('expand once after a weak summary, publishing only the final counts and pro
   expect(retries).toBe(1);
   expect(progress.filter((s) => s === 'verified')).toHaveLength(2);
   expect(progress).not.toContain('failed');
-  expect(actual).toEqual(counts);
-  expect(names.toSorted()).toEqual(baseline.verified.toSorted());
-  expect(result.verified).toEqual(baseline.verified);
+  expect(actual.reduce((sum, n) => sum + n, 0)).toBe(2);
+  expect(names.toSorted()).toEqual(['Point.clear', 'Point.run']);
+  expect(result.verified.toSorted()).toEqual(names.toSorted());
   expect(result.diagnostics).toEqual([]);
   const wrong = await check(source.replace('this.x===0', 'this.x===1'), options);
   expect(retries).toBe(2);
@@ -161,7 +159,7 @@ test('an independent failure does not suppress expansion of a weak contract', as
 
 test('checked frames keep strict store refusals', async () => {
   const source = point(leaf, '@ensures this.x===0');
-  const result = await check(source, { isolated: true, checkedFrames: true, strictStores: true });
+  const result = await check(source, { isolated: true, strictStores: true });
   expect(result.verified).not.toContain('Point.run');
   expect(result.diagnostics.map((d) => d.message)).toContainEqual(expect.stringMatching(/^Strict stores:/));
 });

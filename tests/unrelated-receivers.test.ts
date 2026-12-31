@@ -37,13 +37,13 @@ const empty = texture + 'Texture.EMPTY = new Texture();\nTexture.EMPTY.destroy =
 const keep = 'export declare class Keep { constructor(o?: object) }\n';
 
 let runs = 0;
-async function check(writes: string, more: Record<string, string> = {}, checkedFrames?: boolean) {
+async function check(writes: string, more: Record<string, string> = {}) {
   const dir = mkdtempSync(join(root, `${runs++}-`));
   const imports = "import { Ticker } from './ticker.js';\nimport { Job } from './job.js';\nexport { Ticker, Job };\n";
   const files = { 'ticker.ts': ticker, 'job.ts': job, 'writes.ts': imports + contract + writes, ...more };
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
   const paths = Object.keys(files).map((name) => join(dir, name));
-  const { verified, diagnostics } = await verify(paths, { contractsOnly: true, checkedFrames });
+  const { verified, diagnostics } = await verify(paths, { contractsOnly: true });
   return { verified: verified.filter((name) => name !== 'same'), messages: diagnostics.map(({ message }) => message) };
 }
 const all = ['Ticker.destroy', 'Ticker.restart', 'Ticker.start'];
@@ -276,13 +276,8 @@ describe('a write to a method name of a class in another file', () => {
     const wrong = ticker.replace('@ensures this.count === 1', '@ensures this.count === 2');
     const { verified, messages } = await check(writes, { 'ticker.ts': wrong });
     expect(verified).not.toContain('Ticker.start');
-    // restart relies on start's contract by default. Expansion can prove
-    // restart independently, but must still reject the false contract.
+    // restart relies on start's contract and cannot use a failed proof.
     expect(verified).not.toContain('Ticker.restart');
     expect(messages).toEqual(['Postcondition failed', 'Unverified callee Ticker.start']);
-    const expanded = await check(writes, { 'ticker.ts': wrong }, false);
-    expect(expanded.verified).toContain('Ticker.restart');
-    expect(expanded.verified).not.toContain('Ticker.start');
-    expect(expanded.messages).toEqual(['Postcondition failed']);
   });
 });

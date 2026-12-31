@@ -450,7 +450,6 @@ test('checked frames preserve unrelated fields and respect receiver aliases', as
     const calls: string[] = [];
     const report = await check(code, {
       isolated: true,
-      checkedFrames: true,
       onCheckedFrame: (site) => calls.push(site.callee),
     });
     expect(calls).toEqual(['Point.clear']);
