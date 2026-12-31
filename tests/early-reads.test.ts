@@ -1101,6 +1101,7 @@ describe('a value that TypeScript does not see is missing', () => {
   const cls = (code: string) => `export class C { ${code}\n${member}}\n${reader}`;
   test.each([
     ['undefined!', cls('y: number = undefined!;')],
+    ['a conditional replacement', cls('y: number = undefined!; constructor(a: boolean) { if (a) this.y = 1; }')],
     ['undefined as any', cls('y: number = undefined as any;')],
     ['null!', cls('y: number = null!;')],
     ['two casts', cls('y: number = undefined as unknown as number;')],

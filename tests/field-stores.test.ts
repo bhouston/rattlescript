@@ -789,6 +789,8 @@ export function put(s: ${given}, name: string): void { ${change}; }
 });
 
 test.each([
+  ["function put<T>(s: T): void { const k: string = 'width'; (s as any)[k] = 'x'; }", false],
+  ["function put<T>(s: T): void { const k: string = 'height'; (s as any)[k] = 'x'; }", true],
   ["function put<T>(s: T, k: `w${string}`): void { (s as any)[k] = 'x'; }", false],
   ["function put<T>(s: T, k: `h${string}`): void { (s as any)[k] = 'x'; }", true],
   ["function put<O, K extends keyof O>(o: O, k: K, name: string): void { (o[k] as any)[name] = 'a'; }", false],
