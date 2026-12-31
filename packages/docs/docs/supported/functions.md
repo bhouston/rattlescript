@@ -359,6 +359,6 @@ The same rules apply to `@overload` in JSDoc comments.
 - The checker does not rely on an overload that the implementation does not keep. If the implementation returns `number | null` and the overload says `number`, a call must prove that the result is not `null`, from the contract of the implementation.
 - A call is rejected if the overload says more about the result than that, such as `0 | 1`, `never` or the type of a field, and the implementation does not declare it. So is an argument that the implementation does not take.
 - The checker does not test an overload itself. Code outside the check that calls the function sees its types without a proof.
-- A type such as `uint8` or `int` in an overload must also be in the implementation. An implementation with a contract about `result` must declare its result type.
+- A type such as `uint8` or `int` in an overload must also be in the implementation. If the implementation omits its result annotation, the verifier infers the result from its body. TypeScript checks the contract with `result` of type `unknown`, so a test such as `typeof result === typeof value` works. Declare the result type for operations that require it, such as `result > 0`.
 - For a [type parameter](generics.md), a literal as the argument gives the result a literal type. Write `f<number>(5)`.
 - `.vts` files cannot declare overloads.
