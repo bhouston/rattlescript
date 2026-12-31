@@ -456,7 +456,18 @@ export function readKeys(parameter: ts.BindingName, checker: ts.TypeChecker, ret
     if ((ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === node) {
       if (passedOn(parent, checker)) return new Map();
       const key = literalKey(parent);
-      return new Map(key === undefined ? [] : [[key, ofValue(parent)]]);
+      if (key !== undefined) return new Map([[key, ofValue(parent)]]);
+      if (ts.isElementAccessExpression(parent)) {
+        // A key narrowed to a finite set can read any one of these fields.
+        // chosenField still checks that the actual key belongs to the set.
+        const given = checker.getTypeAtLocation(parent.argumentExpression);
+        const options = given.isUnion() ? given.types : [given];
+        if (options.every((t) => t.isStringLiteral())) {
+          const nested = ofValue(parent);
+          return new Map(options.map((t) => [t.value, nested]));
+        }
+      }
+      return new Map();
     }
     if (ts.isVariableDeclaration(parent) && parent.initializer === node) return ofName(parent.name);
     if ((ts.isPropertyAssignment(parent) && parent.initializer === node) || ts.isShorthandPropertyAssignment(parent))

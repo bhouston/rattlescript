@@ -624,6 +624,11 @@ function takesMissing(lowering: Lowering, { expression: callee }: ts.CallExpress
   if (!target || target.trusted?.package)
     return (
       stopsTimer(callee, lowering.checker) ||
+      (ts.isPropertyAccessExpression(callee) &&
+        ts.isIdentifier(callee.expression) &&
+        callee.expression.text === 'Object' &&
+        callee.name.text === 'is' &&
+        builtIn(lowering.checker.getSymbolAtLocation(callee.expression)?.valueDeclaration)) ||
       (ts.isIdentifier(callee) &&
         callee.text === 'Boolean' &&
         builtIn(lowering.checker.getSymbolAtLocation(callee)?.valueDeclaration))
