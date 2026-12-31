@@ -630,3 +630,17 @@ export class A {
     },
   );
 });
+
+test('a getter returns an array of a numeric literal union by reference', async () => {
+  const source = `type Digit = 0 | 1 | 2;
+  export class Digits {
+    #values: Array<Digit> = [];
+    /** @ensures result.length === this.#values.length */
+    get values(): Array<Digit> { return this.#values; }
+  }`;
+  expect(await check(source)).toEqual({ verified: ['Digits.get.values'], messages: [] });
+  expect(await check(source.replace('===', '!=='))).toEqual(failed);
+  expect((await check(source.replace('0 | 1 | 2', "0 | 'x'"))).messages[0]).toContain(
+    'Arrays of Digit are unsupported here',
+  );
+});
