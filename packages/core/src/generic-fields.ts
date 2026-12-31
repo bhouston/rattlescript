@@ -18,7 +18,7 @@ import {
 } from '@verifyscript/ir';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
-import { executable, narrowTo, type Lowering, type Mode } from './lowering.js';
+import { executable, narrowTo, convert, nothing, type Lowering, type Mode } from './lowering.js';
 import { closed, constantTable, valueSymbol } from './module-scope.js';
 import { parameterName, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
@@ -100,14 +100,118 @@ function readSort(lowering: Lowering, node: ts.Node, type: ts.Type, field: strin
   return sort;
 }
 
+/** A constraint such as `{ session: { used: number } | null }` supplies a null test and separate
+ * scalar projections. Never treat the session itself as a scalar or give it an invented identity. */
+function nestedField(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  const test =
+    ts.isBinaryExpression(node) &&
+    node.right.kind === ts.SyntaxKind.NullKeyword &&
+    /^(===|!==)$/.test(node.operatorToken.getText());
+  const access = test
+    ? node.left
+    : ts.isPropertyAccessExpression(node) && !node.questionDotToken
+      ? node.expression
+      : undefined;
+  if (
+    !access ||
+    !ts.isPropertyAccessExpression(access) ||
+    access.questionDotToken ||
+    !ts.isIdentifier(access.expression) ||
+    lowering.methods
+  )
+    return;
+  const { checker } = lowering;
+  const own = receiverSort(lowering, access.expression);
+  if (!own) return;
+  const declaration = checker.getTypeAtLocation(access.expression).getProperty(access.name.text)?.valueDeclaration;
+  if (
+    !declaration ||
+    !ts.isPropertySignature(declaration) ||
+    declaration.questionToken ||
+    !declaration.type ||
+    !ts.isUnionTypeNode(declaration.type)
+  )
+    return;
+  const members = declaration.type.types;
+  const object = members.find(ts.isTypeLiteralNode);
+  if (!object || members.length !== 2 || !members.some((m) => checker.getTypeFromTypeNode(m).flags & ts.TypeFlags.Null))
+    return;
+  lowering.fn.constrained = true;
+  const receiver = lowering.expected(access.expression, scope, mode, own);
+  const loc = location(node);
+  const base = '.' + access.name.text + '.';
+  const missing: Expr = { kind: 'apply', name: base + '#null', sort: 'boolean', args: [receiver], loc };
+  if (test)
+    return {
+      sort: 'boolean',
+      expr:
+        node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+          ? missing
+          : { kind: 'unary', op: '!', operand: missing, loc },
+    };
+  if (!ts.isPropertyAccessExpression(node)) return;
+  const sort = readSort(lowering, node, checker.getTypeFromTypeNode(object), node.name.text);
+  if (!['float64', 'string', 'bigint', 'boolean'].includes(sort))
+    return fail(node, 'A nested generic field needs a required scalar');
+  const held = nullable(sort, { null: true, undefined: false });
+  const field: Typed = { sort, expr: { kind: 'apply', name: base + node.name.text, sort, args: [receiver], loc } };
+  return narrowTo(
+    {
+      sort: held,
+      expr: {
+        kind: 'conditional',
+        test: missing,
+        yes: convert(nothing(null, loc), held, node),
+        else: convert(field, held, node),
+        loc,
+      },
+    },
+    sort,
+    access.getText() + ' can be null',
+  );
+}
+
 /**
  * `x.id` where `x` has the type of a type parameter whose constraint declares `id`. The field is a function of the
  * value that nothing else is known of, like a parameter with `@pure`: the same value has the same field, as for a
  * record parameter, whose fields are assumed to be own data properties that do not change during the call.
  */
 export function genericField(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
-  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
+  const nested = nestedField(lowering, node, scope, mode);
+  if (nested) return nested;
+  if (!ts.isPropertyAccessExpression(node)) return;
   const type = lowering.checker.getTypeAtLocation(node.expression);
+  if (node.questionDotToken) {
+    if (!ts.isIdentifier(node.expression)) return;
+    const declaration = lowering.checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+    if (!declaration || !ts.isParameter(declaration)) return;
+    const declared = lowering.checker.getTypeAtLocation(declaration);
+    if (!(declared.flags & ts.TypeFlags.TypeParameter)) return;
+    const constraint = declared.getConstraint();
+    const held = constraint && lowering.checker.getNonNullableType(constraint);
+    if (!held?.symbol || !(held.flags & ts.TypeFlags.Object)) return;
+    const receiver = lowering.expression(node.expression, scope, mode);
+    if (!isGeneric(receiver.sort)) return;
+    const field = readSort(lowering, node, held, node.name.text);
+    if (!['float64', 'string', 'bigint', 'boolean'].includes(field))
+      return fail(node, 'An optional chain on a type parameter needs a required field');
+    const loc = location(node);
+    const sort = nullable(field, { null: false, undefined: true });
+    const value: Typed = {
+      sort: field,
+      expr: { kind: 'apply', loc, name: '.' + node.name.text, sort: field, args: [receiver.expr] },
+    };
+    return {
+      sort,
+      expr: {
+        kind: 'conditional',
+        loc,
+        test: { kind: 'binary', op: '==', loc, left: receiver.expr, right: nothing(null, loc).expr },
+        yes: convert(nothing(undefined, loc), sort, node),
+        else: convert(value, sort, node),
+      },
+    };
+  }
   if (ts.isIdentifier(node.expression) && scope.get(lowering.nameOf(node.expression)) === identitySort && type.symbol) {
     const prop = type.getProperty(node.name.text)?.valueDeclaration;
     if (
