@@ -201,7 +201,6 @@ Other limitations made us rewrite code or drop a claim:
 
 - An array callback cannot call most functions of the project ([#2419](https://github.com/bhouston/verifyscript/issues/2419), [#2576](https://github.com/bhouston/verifyscript/issues/2576)), so the contract of `buildLayerDetectionPrompt` says nothing about the list of files.
 - The flag `u` in a regular expression ([#2415](https://github.com/bhouston/verifyscript/issues/2415)) and a module variable that changes stop the functions that split a text into words for the search.
-- After an error in a called function, VerifyScript also prints a wrong message about malformed code ([#2525](https://github.com/bhouston/verifyscript/issues/2525)).
 - A class with a parameter property is [refused on purpose](../unsupported.md#parameter-properties). `GraphIndex`, `GraphCache`, `QuerySession` and `FigmaApiSource` have one. Without it, their methods stop at a limitation of the table.
 
 ## Example contract

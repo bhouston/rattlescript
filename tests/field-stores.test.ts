@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
+import { loadProject } from '../packages/core/src/project.js';
 import { verify } from '../packages/core/src/verify.js';
 
 // A method without a contract can store a value of another type than the declared one. Every proof about the field
@@ -1634,4 +1635,94 @@ test.each([
     export const result = claim({ width: 1 });`,
   });
   expect(result.verified, JSON.stringify(result.messages)).toContain('claim');
+});
+
+function fieldFiles(files: Record<string, string>) {
+  const folder = join(dir, String(++index));
+  mkdirSync(folder);
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text);
+  return folder;
+}
+
+function fieldProject(files: Record<string, string>) {
+  const folder = fieldFiles(files);
+  writeFileSync(
+    join(folder, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        target: 'es2018',
+        module: 'nodenext',
+        lib: ['es2023', 'dom'],
+        types: [],
+        noEmit: true,
+        skipLibCheck: true,
+      },
+      include: ['*.ts'],
+    }),
+  );
+  const project = loadProject([], { project: folder });
+  return verify(project.files, { compilerOptions: project.compilerOptions });
+}
+
+test.each(["''", '42', '42 as unknown as string'])(
+  'checks a write of %s to an instantiated generic field (#2291)',
+  async (value) => {
+    const files = {
+      'read.ts': `import type { Change } from './types.js';
+import { clear } from './write.js';
+/** @ensures result === change.value.length */
+export function size(change: Change<string>): number { return change.value.length; }
+export function clearAll(changes: Change<string>[]): void { changes.forEach(clear); }`,
+      'types.ts': 'export interface Change<V> { value: V; count: number }',
+      'write.ts': `import type { Change } from './types.js';
+export function clear(change: Change<string>): void { change.value = ${value}; }`,
+    };
+    const result = await fieldProject(files);
+    expect(result.verified.includes('size'), JSON.stringify(result)).toBe(value === "''");
+  },
+);
+
+test.each<[string, string, string, boolean, string?]>([
+  ['', 'globalThis', '', true],
+  ['', 'canvas', '', false],
+  ['', 'globalThis', 'const alias = saved; alias.push({target:new Canvas(),key:"width"});', false],
+  ['', 'globalThis', '', true, 'gpu'],
+  ['', 'globalThis', '', false, 'width'],
+  ['export ', 'globalThis', '', false],
+  ['', 'globalThis', "saved.push({target:new Canvas(),key:'width'});", false],
+])('checks targets in %srestore with %s and %s (case %#, #2406)', async (prefix, source, change, accepts, extra) => {
+  const files = {
+    'canvas.ts': `export class Canvas {
+  constructor(public width = 300) {}
+  /** @ensures result === this.width */
+  get clientWidth(): number { return this.width; }
+}`,
+    'index.ts': `${extra ? '/// <reference lib="es2023.array" />' : ''}
+import { Canvas } from './canvas.js';
+type Saved = { target: object; key: PropertyKey };
+${prefix}const restore = (saved: Saved[]): void => {
+  ${change}
+  for (const { target, key } of saved${extra ? '.toReversed()' : ''}) Reflect.deleteProperty(target, key);
+};
+export const setup = (): void => {
+  const canvas = new Canvas();
+  const target = ${source};
+  ${
+    extra
+      ? `const entries: Saved[] = [];
+  entries.push({target, key:'gpu'+canvas.clientWidth});
+  entries.push({target: canvas as object, key: '${extra}'});
+  restore(entries);`
+      : "restore([{ target, key: 'gpu' + canvas.clientWidth }]);"
+  }
+};`,
+  };
+  const folder = fieldFiles(files);
+  const result = await verify(
+    Object.keys(files).map((name) => join(folder, name)),
+    { numericMode: 'safe-integer' },
+  );
+  if (!accepts) expect(result.diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining('Field width'));
+  expect(result.verified.includes('Canvas.get.clientWidth'), JSON.stringify(result)).toBe(accepts);
 });

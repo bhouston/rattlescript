@@ -84,6 +84,8 @@ class Validator {
   private readonly held = new Set<string>();
   /** The results of calls to functions that were refused earlier. Only their names are known. */
   private readonly open: string[] = [];
+  /** A refused call can also supply an unnamed result, for example the array in f().slice(2). */
+  private missingCallee = false;
 
   constructor(
     private readonly functions: ReadonlyMap<string, Fn>,
@@ -293,7 +295,7 @@ class Validator {
     const wanted = sort && isArray(sort) ? fn.arrayResult : fn.sort;
     if (!agree(sort, wanted ?? fn.sort)) refuse(expr.loc, `Expected ${wanted ?? fn.sort} for the result, got ${sort}`);
     // The sorts of what a refused function gives are not known.
-    if (this.open.length) return;
+    if (this.open.length || (this.missingCallee && [sort, ...sorts].includes(undefined))) return;
     const isList = (one: AnySort | undefined) => !!one && isArray(one);
     const parts = [
       [sorts.filter((one) => !isList(one)), (fn.fields ?? []).map((field) => field.sort)],
@@ -349,7 +351,10 @@ class Validator {
       else this.open.push(e.bind);
     }
     // The engine says that the callee has no proof.
-    if (!callee) return;
+    if (!callee) {
+      this.missingCallee = true;
+      return;
+    }
     return instantiateSort(callee.arrayResult ?? callee.sort, types);
   }
 
