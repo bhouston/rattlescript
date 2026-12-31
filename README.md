@@ -65,22 +65,6 @@ checkout.js:8:13  Postcondition failed
 
 `@requires` limits the coupon and the credit to the price, so each is valid alone. Used together, they make the shop owe the customer.
 
-Keep the comment and stop at zero in the function body:
-
-```js
-export function amountDue(price, coupon, credit) {
-  const due = price - coupon - credit;
-  return due > 0n ? due : 0n;
-}
-```
-
-```console
-$ npm run verify -- checkout.js
-✓ amountDue
-  2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
-1 verified, 0 diagnostics
-```
-
 VerifyScript runs locally on Node.js 22.12 or later. It checks a [subset of JavaScript and TypeScript](https://verifyscript.org/docs/supported). JSDoc contracts add no runtime cost.
 
 ## Why formal verification?
