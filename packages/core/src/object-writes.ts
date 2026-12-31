@@ -1481,13 +1481,13 @@ export class ObjectWrites {
       lowering: Lowering,
       update: ts.Expression,
       scope: Scope,
-      returning = false,
+      returning: boolean | { name: string; sort: Sort } = false,
       part?: { target: ts.Expression; value: ts.Expression },
     ): Stmt[] | undefined => {
       const target = part?.target ?? written(update);
       if (!target) return;
       if (ts.isArrayLiteralExpression(target)) {
-        const all = stores(lowering, update as ts.BinaryExpression, target, scope, returning);
+        const all = stores(lowering, update as ts.BinaryExpression, target, scope, !!returning);
         if (all) return all;
       }
       if (
@@ -1579,7 +1579,25 @@ export class ObjectWrites {
           const supplied = object(lowering, from, scope, {});
           checkFields(from, supplied.shape, field.shape);
           stored = supplied.value;
-        } else stored = { sort: field.sort, expr: lowering.expected(from, scope, {}, field.sort) };
+        } else {
+          // Save each owner before descending into the right side. The inner store binds its
+          // result for the outer store, even if the right side changes a path to an owner.
+          const right = unwrap(from);
+          if (
+            !part &&
+            ts.isBinaryExpression(right) &&
+            right.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+            ts.isPropertyAccessExpression(right.left) &&
+            refers(lowering, right.left.expression, scope)
+          ) {
+            if (waitsToStore(right)) return fail(right, 'Give the awaited value a name first, then assign the fields');
+            const result = { name: '#assigned' + id, sort: field.sort };
+            const inner = store(lowering, right, scope, result);
+            if (!inner) return fail(right, 'Write each field in a separate statement');
+            before.push(...inner);
+            stored = { sort: field.sort, expr: name('#assigned') };
+          } else stored = { sort: field.sort, expr: lowering.expected(from, scope, {}, field.sort) };
+        }
       } else {
         if (field.shape) fail(update, 'Expected a number, bigint or string');
         const value = combined(lowering, update, scope, target, field.sort, operand);
@@ -1628,8 +1646,10 @@ export class ObjectWrites {
       // Assignment expressions yield the stored scalar. A call on the right
       // can replace the path to its owner, so reading the field again is wrong.
       if (returning) {
-        const expr = convert({ sort: field.sort, expr: name('#stored') }, lowering.fn.sort, update);
-        writes.push({ kind: 'return', expr, loc });
+        const sort = returning === true ? lowering.fn.sort : returning.sort;
+        const expr = convert({ sort: field.sort, expr: name('#stored') }, sort, update);
+        if (returning === true) writes.push({ kind: 'return', expr, loc });
+        else writes.push({ kind: 'const', name: returning.name, expr, loc });
       }
       return writes;
     };

@@ -1,9 +1,9 @@
+import { expectProofPair } from './proof-pair.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { expectProofPair } from './proof-pair.js';
 import { compile, verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-object-writes-'));
@@ -1288,4 +1288,42 @@ test('an object default cannot stand for a scalar', async () => {
   const report = await verify([save(source)]);
   expect(report.verified).toEqual([]);
   expect(messages(report).join()).toContain('Use a scalar literal as the default');
+});
+
+test('chained assignments store the same value in both fields', async () => {
+  await expectProofPair({
+    source: `interface Point { x: number; y: number }
+    /** @requires point.x === 4 && point.y === 3
+     * @ensures target: point.x === 1 && point.y === 1 */
+    export function subject(point: Point): void { point.x = point.y = 1; }`,
+    property: 'point.x === 1 && point.y === 1',
+    replacement: 'point.x === 4 || point.y === 3',
+    witness: { 'point.x': '4', 'point.y': '3' },
+  });
+});
+
+test('a chained write evaluates the right hand side once', async () => {
+  const source = `type Pair = { x: bigint; y: bigint };
+  /** @ensures p.x === old(p.y) + 1n && p.x === p.y && result === p.x */
+  export function advance(p: Pair): bigint { return p.x = p.y = p.y + 1n; }`;
+  expect(await verify([save(source)])).toEqual({ verified: ['advance'], diagnostics: [] });
+});
+
+test('a chained write keeps the outer owner across a call on the right', async () => {
+  const source = `type Box = { value: bigint };
+  type Parent = { child: Box; copy: bigint };
+  function swap(p: Parent, next: Box): bigint { p.child = next; next.value++; return 1n; }
+  /** @requires p.child !== next
+   * @ensures next.value === old(next.value) + 1n
+   * @ensures old(p.child).value === 1n && p.copy === 1n */
+  export function update(p: Parent, next: Box): void {
+    p.child.value = p.copy = swap(p, next);
+  }`;
+  expect(await verify([save(source)])).toEqual({ verified: ['swap', 'update'], diagnostics: [] });
+});
+
+test('a chained write cannot use an arbitrary assignment expression', async () => {
+  const source = `/** @ensures true */
+  export function unsupported(p: { x: bigint; y: bigint }): void { p.x = (p.y = 1n) + 2n; }`;
+  expect(messages(await verify([save(source)]))).toEqual([expect.stringContaining('in a statement of its own')]);
 });
