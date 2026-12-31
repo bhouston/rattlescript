@@ -95,20 +95,14 @@ Use these in `package.json` scripts. To run one directly in a terminal, put `npx
 
 ```sh
 vsc check                          # check the functions with contracts in the project of the nearest tsconfig.json
-vsc check --all                    # check the other functions too
 vsc check file.js                  # check a JavaScript, TypeScript or .vts file
 vsc check --isolated file.js       # check only the annotated functions in an existing .js file
 vsc check --watch file.js          # check again whenever a file changes
 vsc check --format github file.js  # also annotate failures in GitHub Actions
-vsc check --json file.js           # print the report as JSON
-vsc check --warn-number-types      # also list the numbers without a type such as int or float64
-vsc check --review file.js         # see whether a contract allows wrong results
-vsc check --clause-coverage file.js # see which promises got a proof
-vsc replay file.js                 # run a counterexample in Node, for code you trust
-vsc suggest --ensures --loops file.js # suggest guarantees and loop invariants
 vsc build file.vts                 # verify a .vts module, then write JavaScript and .d.ts files with its contracts to build/
-vsc build --checked-exports file.js # verify a module, then write a copy to build/ whose exports check their contracts
 ```
+
+The [CLI reference](https://verifyscript.org/docs/cli) lists every command and option.
 
 With a `tsconfig.json`, `vsc` uses your `paths`, `lib`, `types` and other settings. See [TypeScript projects](https://verifyscript.org/docs/tsconfig).
 
