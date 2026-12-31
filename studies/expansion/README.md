@@ -71,3 +71,12 @@ In Study coverage, choose one `effects` value. It takes precedence over `strict_
 Each artifact contains the raw JSON checks and `effects.json`. Compare `lost` and `gained` by declaration, and inspect new `diagnostics` and `resolved` diagnostics separately. Each side contains distinct selected call sites, even if proof failed, and counts only verified declarations with nontrivial postconditions. The runner uses `check --json --study-metrics` to sum solver attempts, resource units and elapsed verification milliseconds across invocations. Peak RSS is the largest process high-water mark in KiB. Run several pairs on comparable workers before drawing conclusions about speed.
 
 To inspect permission inference on a single check, run `vsc check --json --study-metrics` with the usual project or file arguments. Each entry in `metrics.sites` includes `reads` and `writes` relative to the callee. The corresponding `readsSource` and `writesSource` values are `inferred` or `declared`. A declared list can allow more than the body uses. Review inferred fields before pinning a dependency boundary with `@reads` or `@writes`. An empty declared list means `none`. The `retries` count records checks repeated with expansion after an abstract failure. Solver measurements include both attempts.
+
+To compare the two proof levels and four review outcomes, download the artifacts of a Study coverage run that reports proof levels. Give each later run its own directory. The last report for a project takes precedence.
+
+```sh
+gh run download "$run" --dir results
+node studies/expansion/review-counts.mjs results
+```
+
+The counter joins on file and function name because review order can differ from solver order. It omits helpers without a nontrivial postcondition and filters the fork reports to the inventory. It counts exact results separately according to whether the contract repeats the body. An unsupported or inconclusive review goes in `undecided`. A missing proof contributes to neither level and has no review outcome. Check both totals against the page before publishing them.
