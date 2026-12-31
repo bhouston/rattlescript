@@ -136,7 +136,15 @@ test('the fields of a type limit how much is read', async () => {
   const source =
     names.map((x) => `interface N${x} { v: bigint; ${fields} }`).join('\n') +
     '\n/** @ensures true */\nexport function f(a: Na): bigint { return a.v; }';
-  expect(messages(await verify([save(source)]))).toEqual([expect.stringContaining('too many nested fields')]);
+  const readsOne = source.replace('@ensures true', '@ensures field: result === a.v');
+  expect(await verify([save(readsOne)])).toMatchObject({ verified: ['f'], diagnostics: [] });
+  const wrong = await verify([save(readsOne.replace('result ===', 'result !=='))]);
+  expect(wrong.diagnostics).toMatchObject([
+    { clause: 'field', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  // Without a set of fields to project, the full shape still has a limit.
+  const over = source.replace('return a.v;', 'return 0n;');
+  expect(messages(await verify([save(over)]))).toEqual([expect.stringContaining('too many nested fields')]);
   const list = `interface N { v: bigint; next: N }
 /** @ensures result === n.v */
 export function f(n: N): bigint { return n.v; }
