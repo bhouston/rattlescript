@@ -1,7 +1,9 @@
 import ts from 'typescript';
 import { numericConstructor, numericGetters } from './untrusted.js';
 import { commentText as type } from './contract-docs.js';
-import { arrayType } from './declared-sorts.js';
+import { aliased, arrayType } from './declared-sorts.js';
+import { returnsLiterals } from './record-results.js';
+import { jsdocFields } from './records.js';
 import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { hasContractTag, trustedBody } from './contract-expression.js';
 import { contractClass, isStaticMember, otherClass, plainClass } from './methods.js';
@@ -502,7 +504,14 @@ export function classesAsJavaScript(
         remove(param.type, param.type.getFullStart() - 1);
       }
       if (method.type) {
-        tags.push('@returns {' + annotation(method.type, same.type) + '}');
+        // A fresh object with only scalar fields can use the inline result
+        // form. Keep the named type when a return can share an input object.
+        const alias = ts.isMethodDeclaration(same) && same.type && aliased(same.type, checker);
+        const result =
+          alias && jsdocFields(alias, 'float64') && returnsLiterals(same)
+            ? type(alias)
+            : annotation(method.type, same.type);
+        tags.push('@returns {' + result + '}');
         remove(method.type, method.type.getFullStart() - 1);
       }
       document(method, tags);

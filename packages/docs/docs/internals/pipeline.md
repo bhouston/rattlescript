@@ -459,6 +459,8 @@ Grouping files for a call can introduce nullable parameters in unrelated methods
 
 **Classes in ordinary modules** take a second pass. The first pass skips them. Then `analyze` calls `checkClasses`, which runs the same stages with isolated checking on the files that contain contract classes. `classInputs` chooses those files, and `classesAsJavaScript` converts TypeScript classes to JavaScript with JSDoc types. `checkClasses` maps the results back to the TypeScript source.
 
+For a method returning an object literal on every path, `classesAsJavaScript` can write the fields of a type alias directly in the JSDoc result. It resolves the alias with the TypeScript checker before removing imports. `jsdocFields` limits this step to required scalar fields. If a method can return an existing object, the result keeps its name so the verifier can track identity.
+
 ## Where a mistake can cause a false proof
 
 VerifyScript has no verified backend and no proof that its translation is correct. A bug in any of these can produce a wrong "verified":

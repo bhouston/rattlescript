@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/index.js';
+import { expectProofPair } from './proof-pair.js';
 
 const root = mkdtempSync(join(tmpdir(), 'verifyscript-types-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -17,6 +18,42 @@ async function check(files: Files) {
   const report = await verify([join(dir, Object.keys(files)[0]!)]);
   return { verified: report.verified.toSorted(), messages: report.diagnostics.map((d) => d.message) };
 }
+
+const factory = `import type { Model as Item } from './model.js';
+export class Factory {
+  /** @ensures target: result.name === name */
+  make(name: string): Item { return { name }; }
+}`;
+
+test('a method returns a fresh object with an imported type alias (#2437)', async () => {
+  await expectProofPair({
+    name: 'Factory.make',
+    files: { 'model.ts': 'export type Model = { name: string };' },
+    source: factory,
+    property: 'result.name === name',
+    replacement: "result.name !== 'Ada'",
+    witness: { '$result.name': '"Ada"' },
+  });
+});
+
+test('a method returning its argument keeps the identity of the imported object', async () => {
+  const source = `import type { Model } from './model.js';
+export class Factory {
+  /** @ensures result === input */
+  keep(input: Model): Model { return input; }
+}`;
+  expect(await check({ 'a.ts': source, 'model.ts': 'export type Model = { name: string };' })).toEqual({
+    verified: ['Factory.keep'],
+    messages: [],
+  });
+});
+
+test('an optional field does not become required in an imported result', async () => {
+  expect(await check({ 'a.ts': factory, 'model.ts': 'export type Model = { name?: string };' })).toEqual({
+    verified: [],
+    messages: ['Unsupported expression: ObjectLiteralExpression'],
+  });
+});
 
 const example = `import type { Kind } from './b.js';
 
