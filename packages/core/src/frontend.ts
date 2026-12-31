@@ -3436,6 +3436,7 @@ export function lower(
                 : objectUnion(type, checker, numericPolicy, {
                     ...reading(keys),
                     ...withUnions(checker, numericPolicy),
+                    besideFunction: !omitted && !param.initializer,
                   });
             if (held) {
               const what = 'A parameter that can be a scalar or an object';

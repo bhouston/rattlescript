@@ -407,8 +407,8 @@ const readCell = (lowering: Lowering, path: RecordPath, cell: Expr, loc: Locatio
 };
 
 /** When a path to an object leads to one, and so to its fields. */
-const whenOf = ({ name, state = name, nil, when }: RecordPath): When | undefined =>
-  nil ? whenObject(state, nil) : when;
+const whenOf = ({ name, state = name, nil, when, kinds }: RecordPath): When | undefined =>
+  nil ? whenObject(state, nil, kinds) : when;
 
 export function fieldOf(object: RecordPath, field: Shape[number]): RecordPath {
   const { name, index, optional, claimable } = object;

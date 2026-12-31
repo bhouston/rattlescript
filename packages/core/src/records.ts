@@ -620,6 +620,8 @@ export interface Reading {
   all?: boolean;
   /** Whether a field can be an array: in a parameter that is one object, and in the objects that it always has. */
   arrays?: boolean;
+  /** A required parameter can have a function in place of the entire record. */
+  besideFunction?: boolean;
   /** In an element of an array, the fields with an array whose length can be read. */
   lengths?: () => Set<string>;
   /** The fields of a field whose type is a tagged union. See `taggedShape`. */
@@ -1502,6 +1504,22 @@ export function objectUnion(
 ): { sort: Shape; nil: 'unknown'; kinds: string } | undefined {
   const given = type && checker.getTypeFromTypeNode(type);
   if (!given?.isUnion()) return;
+  // A callback need not supply any of the record fields. Keep a separate
+  // presence test for them, even though TypeScript's object includes functions.
+  if (
+    reading?.besideFunction &&
+    given.types.length === 2 &&
+    given.types.some((t) => scalarUnion(t, undefined, true) === 'Function')
+  ) {
+    const members = membersOf(type!, checker);
+    const record = members.find((m) => !checker.getTypeFromTypeNode(m).getCallSignatures().length);
+    if (!record || members.length !== 2) return;
+    const held = checker.getTypeFromTypeNode(record);
+    if (!isObject(held, checker) || takesScalar(held, checker) || held.getSymbol()?.declarations?.some(builtIn)) return;
+    const sort = recordShape(record, checker, policy, reading);
+    if (!sort?.length || sort.some((f) => typeof f.sort !== 'string' || f.array || f.when)) return;
+    return { sort, nil: 'unknown', kinds: 'Function|NonCallableObject' };
+  }
   const objects = given.types.filter((t) => t.flags & ts.TypeFlags.Object);
   const [held] = objects;
   if (objects.length !== 1 || !isObject(held!, checker) || held!.getCallSignatures().length) return;

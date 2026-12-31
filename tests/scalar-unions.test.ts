@@ -1201,3 +1201,29 @@ export function field(o: { v: O }): number { return typeof o.v === 'number' ? 1 
     'Checked exports cannot check a value that can be a scalar or an object',
   );
 });
+
+test('typeof separates a callback from a record with optional fields', async () => {
+  const code = `interface Options { readonly context?: number }
+  /** @ensures none: typeof options !== 'function' || result === 4 */
+  export function contextOf(options: Options | (() => void)): number {
+    return typeof options === 'function' ? 4 : options.context ?? 4;
+  }`;
+  expect(await check(code)).toEqual({ verified: ['contextOf'], messages: [] });
+  expect(
+    await check(
+      code.replace(
+        "typeof options !== 'function' || result === 4",
+        "typeof options === 'function' || typeof options === 'object'",
+      ),
+    ),
+  ).toEqual({ verified: ['contextOf'], messages: [] });
+  expect(await check(code.replace('result === 4', 'result === 5'))).toEqual({
+    verified: [],
+    messages: ['Postcondition failed'],
+  });
+  expect(await check(code.replace('!==', '==='))).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  expect(
+    (await check(code.replace("typeof options === 'function' ? 4 : options.context", '(options as Options).context')))
+      .verified,
+  ).toEqual([]);
+});

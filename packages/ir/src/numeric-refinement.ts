@@ -58,7 +58,7 @@ function oneOf(type: string, value: Expr): Expr | undefined {
       return { kind: 'binary', op: '&&', left: object, right, loc };
     }
     // The type `object` of TypeScript also has functions, but not null, for which typeof gives 'object'.
-    if (text === 'object') {
+    if (text === 'object' || text === 'NonCallableObject') {
       const [object, called] = ['object', 'function'].map((of): Expr => ({
         kind: 'test',
         test: 'typeof',
@@ -68,13 +68,8 @@ function oneOf(type: string, value: Expr): Expr | undefined {
       })) as [Expr, Expr];
       const nothing: Expr = { kind: 'literal', value: null, loc };
       const there: Expr = { kind: 'binary', op: '!==', left: value, right: nothing, loc };
-      return {
-        kind: 'binary',
-        op: '||',
-        left: { kind: 'binary', op: '&&', left: object, right: there, loc },
-        right: called,
-        loc,
-      };
+      const record: Expr = { kind: 'binary', op: '&&', left: object, right: there, loc };
+      return text === 'NonCallableObject' ? record : { kind: 'binary', op: '||', left: record, right: called, loc };
     }
     if (text === 'Function') return { kind: 'test', test: 'typeof', of: 'function', operand: value, loc };
     if (text === 'Array') return { kind: 'test', test: 'isArray', of: text, operand: value, loc };

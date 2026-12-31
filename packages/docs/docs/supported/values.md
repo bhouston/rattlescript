@@ -281,6 +281,7 @@ export function pointFor(n: number): { x: number } | false {
 }
 ```
 
+- **A function or a record.** A required parameter can have a type such as `{ readonly context?: number } | (() => void)`. Test `typeof options === 'function'` and read the record in the other branch. The record needs scalar fields and must exclude primitive values. Calling the function is unsupported.
 - **Functions.** TypeScript also accepts a function or a class that has the fields. So test for the scalars, as in `typeof range === 'number'`. After `typeof range !== 'object'` the value can still be a function, unless a precondition such as `@requires typeof range !== 'function'` excludes it.
 - **Tests.** Use `typeof x`, a comparison or `if (x)`. Each read of a field needs a proof that there is an object, and reports `range.min can be read only if range is an object` otherwise.
 - **Calls.** A checked function can pass a scalar, a record, a fresh literal or a parameter of its own with such a type.
