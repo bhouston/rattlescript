@@ -49,7 +49,7 @@ function isNext({ checker }: Lowering, node: ts.Node): node is ts.CallExpression
 const firstForm =
   'match and exec with a pattern of the type RegExp are supported only as the value of a const, as in const m = s.match(pattern)';
 const patternUse =
-  'A pattern of the type RegExp can only be tested, passed on and given to match or replace, as in pattern.test(s), const m = s.match(pattern) and s.replace(pattern, t). Its text, flags and lastIndex are unknown';
+  'A pattern of the type RegExp can only be tested, passed on and given to match or replace, as in pattern.test(s), const m = s.match(pattern) and s.replace(pattern, t). Code can also read its source and flags. Its lastIndex is unknown';
 const firstReads =
   'Use the result of match only as a condition, in a comparison with null, or as m[0], m[1] or m?.[1] with the number of a group';
 
@@ -178,11 +178,13 @@ const partOfText = (loc: Location): Expr => {
   return { kind: 'string', method: 'includes', args: [text!, result!], loc };
 };
 
+const notPattern = 'The pattern may not be a RegExp here';
+
 /** `body` after the value of a pattern, which has to be a RegExp. */
 const withPattern = (lowering: Lowering, value: Expr, loc: Location, body: Expr): Expr => {
   const name = lowering.freshCallbackBinding();
   const expr = predicate('RegExp', { kind: 'var', name, loc }, 'unknown')!;
-  return { kind: 'binding', name, value, check: { expr, message: 'The pattern may not be a RegExp here' }, body, loc };
+  return { kind: 'binding', name, value, check: { expr, message: notPattern }, body, loc };
 };
 
 /** A new value of a sort at each evaluation, of which only `ensures` is known. It is about `result` and the strings `text`, … */
@@ -384,6 +386,36 @@ export function patternArgument(lowering: Lowering, node: ts.Expression, scope: 
   return { sort: 'unknown', expr: someValue('RegExp', 'unknown', loc, { ensures }) };
 }
 
+/** `pattern.source` and the like for a pattern of the type RegExp. They are unknown and never change. */
+function patternProperty(lowering: Lowering, node: ts.AccessExpression, scope: Scope, mode: Mode): Typed | undefined {
+  const { parent } = node;
+  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
+  if (ts.isCallExpression(parent) && parent.expression === node) return;
+  const name = node.name.text;
+  const isText = name === 'source' || name === 'flags';
+  if (!isText && !patternFlags.has(name)) return;
+  const loc = location(node);
+  const sort = isText ? 'string' : 'boolean';
+  const value = lowering.freshCallbackBinding();
+  const read: Expr = { kind: 'apply', name: '#RegExp.' + name, sort, args: [{ kind: 'var', name: value, loc }], loc };
+  const { expr } = lowering.expression(node.expression, scope, mode);
+  const check = { expr: predicate('RegExp', { kind: 'var', name: value, loc }, 'unknown')!, message: notPattern };
+  const text = (of: string): Expr => ({ kind: 'literal', value: of, loc });
+  // The source of an empty pattern is not empty.
+  const body: Expr =
+    name === 'source'
+      ? {
+          kind: 'conditional',
+          test: { kind: 'binary', op: '===', left: read, right: text(''), loc },
+          yes: text('(?:)'),
+          else: read,
+          loc,
+        }
+      : read;
+  return { sort, expr: { kind: 'binding', name: value, value: expr, check, body, loc } };
+}
+const patternFlags = new Set('global ignoreCase multiline sticky unicode dotAll hasIndices unicodeSets'.split(' '));
+
 /** A use of the result of `firstMatch`. */
 function firstRead(
   lowering: Lowering,
@@ -399,7 +431,8 @@ function firstRead(
   if (isAccess(access)) {
     const { expression: pattern } = access;
     const opaque = ts.isIdentifier(pattern) && isRegExp(checker.getTypeAtLocation(pattern));
-    if (opaque && scope.get(lowering.irName(pattern)) === 'unknown') return fail(node, patternUse);
+    if (opaque && scope.get(lowering.irName(pattern)) === 'unknown')
+      return patternProperty(lowering, access, scope, mode) ?? fail(node, patternUse);
   }
   if (!firstMatches.size) return;
   const matchOf = (given: ts.Expression) => {

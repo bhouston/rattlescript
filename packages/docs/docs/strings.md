@@ -361,7 +361,7 @@ export function firstMatch(text: string, pattern: RegExp): string | null {
 - `pattern.test(text)` is an unknown boolean. `text.replace(pattern, by)` and `text.replaceAll(pattern, by)` give an unknown string, which is not longer than `text` if `by` is `''`. The replacement cannot be a function.
 - Two calls with the same pattern can have different answers, because a call with the `g` or `y` flag changes `lastIndex`. So these calls are unsupported in contracts and callbacks.
 - Each of these calls can throw, as with a frozen pattern that has the `g` flag.
-- The properties of such a pattern, and `split`, `search` and `matchAll` with it, are unsupported.
+- `pattern.source` is an unknown text that is not empty, `pattern.flags` an unknown text, and `pattern.global` and the like unknown booleans. They stay the same for one pattern, also in contracts. Its `lastIndex`, and `split`, `search` and `matchAll` with it, are unsupported.
 - The proof assumes that the pattern comes from a literal or `new RegExp`. An object of a class that extends `RegExp` can have an `exec` of its own.
 - A checked function can pass on its own pattern or a literal, as in `firstMatch(text, /a+/)`. It cannot pass a [top-level constant](#name-a-regular-expression).
 
