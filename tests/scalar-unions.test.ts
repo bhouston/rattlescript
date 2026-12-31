@@ -1173,6 +1173,31 @@ export function g(n: number): ${type} { return 1 as never; }`);
   expect(messages.length).toBeGreaterThan(0);
 });
 
+test('an optional boolean or a record of optional flags', async () => {
+  const code = `type InteractiveOptions = { noInteractive?: boolean; interactive?: boolean };
+/** @ensures typeof value !== 'boolean' || result === value
+ * @ensures typeof value === 'boolean' || result === (value?.noInteractive === true || value?.interactive === false)
+ */
+export function resolveNoInteractive(value?: boolean | InteractiveOptions): boolean {
+  if (typeof value === 'boolean') return value;
+  return value?.noInteractive === true || value?.interactive === false;
+}
+`;
+  expect(await check(code)).toEqual({ verified: ['resolveNoInteractive'], messages: [] });
+  for (const wrong of [
+    code.replace('return value;', 'return !value;'),
+    code.replace('return value?.noInteractive', 'return value?.interactive'),
+  ])
+    expect((await check(wrong)).messages).toContain('Postcondition failed');
+  expect(
+    (
+      await check(
+        code.replace(' * @ensures typeof value ===', ' * @ensures value !== undefined\n * @ensures typeof value ==='),
+      )
+    ).messages,
+  ).toContain('Postcondition failed');
+});
+
 test('an object beside a scalar can be a function', async () => {
   const { verified } = await check(`type L = { min: number };
 /** @ensures typeof result === 'object' */
@@ -1221,6 +1246,32 @@ export function g(args: readonly string[]): string | undefined | typeof INVALID 
   expect((await check(two)).messages).toContain('Postcondition failed');
   const shadowed = 'function Symbol(description: string) {return description;}\n' + source;
   expect((await check(shadowed)).verified).not.toContain('f');
+});
+
+test('typeof separates a callback from a record with optional fields', async () => {
+  const code = `interface Options { readonly context?: number }
+  /** @ensures none: typeof options !== 'function' || result === 4 */
+  export function contextOf(options: Options | (() => void)): number {
+    return typeof options === 'function' ? 4 : options.context ?? 4;
+  }`;
+  expect(await check(code)).toEqual({ verified: ['contextOf'], messages: [] });
+  expect(
+    await check(
+      code.replace(
+        "typeof options !== 'function' || result === 4",
+        "typeof options === 'function' || typeof options === 'object'",
+      ),
+    ),
+  ).toEqual({ verified: ['contextOf'], messages: [] });
+  expect(await check(code.replace('result === 4', 'result === 5'))).toEqual({
+    verified: [],
+    messages: ['Postcondition failed'],
+  });
+  expect(await check(code.replace('!==', '==='))).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  expect(
+    (await check(code.replace("typeof options === 'function' ? 4 : options.context", '(options as Options).context')))
+      .verified,
+  ).toEqual([]);
 });
 
 test('a JavaScript number or array result can return its input by name', async () => {

@@ -698,6 +698,10 @@ export interface Reading {
   all?: boolean;
   /** Whether a field can be an array: in a parameter that is one object, and in the objects that it always has. */
   arrays?: boolean;
+  /** A required parameter can have a function in place of the entire record. */
+  besideFunction?: boolean;
+  /** The parameter itself may be omitted even when its annotation excludes undefined. */
+  omitted?: boolean;
   /** In an element of an array, the fields with an array whose length can be read. */
   lengths?: () => Set<string>;
   /** The fields of a field whose type is a tagged union. See `taggedShape`. */
@@ -1710,14 +1714,34 @@ export function objectUnion(
 ): { sort: Shape; nil: 'unknown'; kinds: string } | undefined {
   const given = type && checker.getTypeFromTypeNode(type);
   if (!given?.isUnion()) return;
+  // A callback need not supply any of the record fields. Keep a separate
+  // presence test for them, even though TypeScript's object includes functions.
+  if (
+    reading?.besideFunction &&
+    given.types.length === 2 &&
+    given.types.some((t) => scalarUnion(t, undefined, true) === 'Function')
+  ) {
+    const members = membersOf(type!, checker);
+    const record = members.find((m) => !checker.getTypeFromTypeNode(m).getCallSignatures().length);
+    if (!record || members.length !== 2) return;
+    const held = checker.getTypeFromTypeNode(record);
+    if (!isObject(held, checker) || takesScalar(held, checker) || held.getSymbol()?.declarations?.some(builtIn)) return;
+    const sort = recordShape(record, checker, policy, reading);
+    if (!sort?.length || sort.some((f) => typeof f.sort !== 'string' || f.array || f.when)) return;
+    return { sort, nil: 'unknown', kinds: 'Function|NonCallableObject' };
+  }
   const objects = given.types.filter((t) => t.flags & ts.TypeFlags.Object);
   const [held] = objects;
   if (objects.length !== 1 || !isObject(held!, checker) || held!.getCallSignatures().length) return;
   // A type of the platform such as Date is no plain object. `scalarUnion` knows those that can be in a union.
   if (held!.getSymbol()?.declarations?.some(builtIn)) return;
   // A scalar in the place of the object would not have the kind `object`.
-  if (canBeFalse(held!, checker) || takesScalar(held!, checker)) return;
-  const kinds = scalarUnion(given, nilOf(given), false, false, held);
+  const nil = nilOf(given);
+  if (reading?.omitted) nil.undefined = true;
+  const kinds = scalarUnion(given, nil, false, false, held);
+  // An optional parameter already has an explicit missing case. Fields may
+  // all be optional there if no primitive is assignable to the record.
+  if (takesScalar(held!, checker) || (!reading?.omitted && canBeFalse(held!, checker))) return;
   const members = kinds ? membersOf(type!, checker) : [];
   const object = members.filter((member) => checker.getTypeFromTypeNode(member).flags & ts.TypeFlags.Object);
   if (!kinds || object.length !== 1) return;

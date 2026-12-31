@@ -433,8 +433,8 @@ const readCell = (lowering: Lowering, path: RecordPath, cell: Expr, loc: Locatio
 };
 
 /** When a path to an object leads to one, and so to its fields. */
-const whenOf = ({ name, state = name, nil, when }: RecordPath): When | undefined =>
-  nil ? whenObject(state, nil) : when;
+const whenOf = ({ name, state = name, nil, when, kinds }: RecordPath): When | undefined =>
+  nil ? whenObject(state, nil, kinds) : when;
 
 export function fieldOf(object: RecordPath, field: Shape[number]): RecordPath {
   const { name, index, optional, claimable } = object;
@@ -1781,7 +1781,42 @@ export function recordArgument(
     return guarded(value, needed, onlyIf(path.name, path.when));
   };
   const project = (source: RecordPath, want: Shape): Expr[] =>
-    withInput(want).flatMap(({ name, sort, nil, when, array }) => {
+    withInput(want).flatMap(({ name, sort, nil, when, array, optional, refinement, cases, absentInMember }) => {
+      // A union member need not declare the other members' fields. Structural
+      // typing still allows the object to have an arbitrary value there.
+      if (
+        absentInMember &&
+        optional &&
+        sort === 'unknown' &&
+        !array &&
+        !when &&
+        !refinement &&
+        !cases &&
+        typeof source.sort !== 'string' &&
+        !source.sort.some((field) => field.name === name) &&
+        !lowering.proofContext(mode) &&
+        !mode.inCallback &&
+        !mode.quantified &&
+        !mode.loopTest
+      ) {
+        return [
+          {
+            kind: 'external',
+            receiver: '',
+            spec: {
+              name: '',
+              params: [],
+              fields: new Set<string>(),
+              float64: true,
+              sort: 'unknown',
+              requires: [],
+              ensures: [],
+            },
+            args: [],
+            loc,
+          } satisfies Expr,
+        ];
+      }
       if (typeof sort === 'string' && !array) return [scalar(source, name, sort, when)];
       const field =
         typeof source.sort === 'string'
