@@ -298,6 +298,21 @@ export function stringOperation(
       const from = optional(2);
       const needle = text(1);
       const found = from ? s.indexOf(needle, clamp(from)).ge(0) : s.contains(needle);
+      // A single code unit found in a nonempty suffix occurs at the first position or in the remaining suffix.
+      if (!from && ctx.isApp(s) && s.decl().kind() === Op.Z3_OP_SEQ_EXTRACT && constant(needle)?.length === 1) {
+        const [source, start, count] = s.children() as [Seq, Arith, Arith];
+        if (count.eqIdentity(source.length().sub(start))) {
+          const next = start.add(1);
+          const tail = source.extract(next, source.length().sub(next));
+          lemma(
+            found
+              .and(needle.length().eq(1))
+              .and(start.ge(0))
+              .and(start.lt(source.length()))
+              .implies(source.at(start).toCode().eq(needle.toCode()).or(tail.contains(needle))),
+          );
+        }
+      }
       // A match of a concatenation witnesses a match of each part, even
       // when a helper's contract hides the position of the whole match.
       if (ctx.isApp(needle) && needle.decl().kind() === Op.Z3_OP_SEQ_CONCAT) {
