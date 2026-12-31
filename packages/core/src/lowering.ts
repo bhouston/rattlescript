@@ -1,3 +1,4 @@
+import { builtIn } from './extensions.js';
 import ts from 'typescript';
 import type {
   ArraySort,
@@ -1274,7 +1275,23 @@ export class Lowering {
     const { flags } = type;
     // A wrong type predicate can lead here. TypeScript accepts such a value for every type and leaves it out of a union.
     // A value of a type parameter stays opaque.
-    if (flags & ts.TypeFlags.Never && !isGeneric(sortParts(value.sort).base) && reliedOn(node, this.checker, proved))
+    // String(x) converts the lowered value even if a bad predicate makes TypeScript consider x unreachable.
+    const converted = (at: ts.Node) => {
+      const call = at.parent;
+      return (
+        value.sort === 'string' &&
+        ts.isCallExpression(call) &&
+        call.arguments[0] === at &&
+        ts.isIdentifier(call.expression) &&
+        call.expression.text === 'String' &&
+        builtIn(this.checker.getSymbolAtLocation(call.expression)?.valueDeclaration)
+      );
+    };
+    if (
+      flags & ts.TypeFlags.Never &&
+      !isGeneric(sortParts(value.sort).base) &&
+      reliedOn(node, this.checker, (at) => proved(at) || converted(at))
+    )
       fail(
         node,
         'TypeScript finds that no value can get here, which the checker does not prove. If that is right, write a throw here',
