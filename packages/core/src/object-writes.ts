@@ -595,7 +595,7 @@ export class ObjectWrites {
         if (async) fail(param, `Other code can change ${id} during an await. Pass the values that the function needs`);
         this.declareView(view);
         known.set(id, { shape: [], path: id, view } as Reference);
-        params.push({ name: id, sort: 'object' });
+        params.push({ name: id, sort: 'object', arrayKind: 'view' });
         continue;
       }
       if (isObject(type, checker)) {
@@ -655,6 +655,7 @@ export class ObjectWrites {
         );
         known.set(input.name, { shape: [], path: input.name, dense } as Reference);
         input.sort = 'object';
+        input.arrayKind = 'ordinary';
       }
     this.shareLength();
     // Another name for the same array could change its elements or its length. No function can write a field `length`.
