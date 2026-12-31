@@ -266,12 +266,9 @@ The types do not count if a cast, a type guard or a value of the type `any` can 
 
 A store in an element of an array or a `Map` counts for all such collections with elements of that type, and one in a record for all records. A store under a calculated name, in a record that comes from a cast or in an object of the type `any`, `unknown` or `object`, rejects every class whose fields other code can change.
 
-These ways to a field are not found if only code outside the project connects the class with the code that has the wrong value, so a contract of the class can be reported as verified although it is false:
+An outside caller can pass a value between exported functions. VerifyScript follows members of returned object literals, values in returned arrays and maps, yielded values, and writes under a unique symbol. It also checks a direct call such as `return build()` or `callback(build())` when the result of `build` has a hidden type error. Another exported function or callback can store a parameter of the same scalar type in a field. A method can be called through an interface too.
 
-- A function returns the value, or an array, a `Map` or a generator with it, and code outside the project passes the result on.
-- A method, a function or a getter that the code makes gives the value, as in `{ size() { return build(); } }`, or a constructor stores it from a parameter.
-- The code passes the value to a function or a method that it gets as a parameter, as in `callback(build())` and `box.setSize(build())`.
-- The name of the field is a symbol.
+These checks have limits. A value passed on by outside code can still escape through a wrapper that changes the type, an alias of a callback, a computed key without a known symbol or an indirect copy of a parameter. Callers outside the project must pass arguments of the declared types.
 
 With `--isolated`, VerifyScript compares the arguments of the calls in the file with the parameters that a method stores. So `loader.setName(build())` rejects the methods that read `name`, and so does a call without the argument.
 

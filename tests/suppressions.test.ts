@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
 import { verify, type Options } from '../packages/core/src/verify.js';
 
@@ -1272,42 +1273,125 @@ test('a checked method that gives a setter a text reports the call, and stops th
 
 // Two exported functions can share a value even when their names never occur together in the project.
 const outsideCalls: [string, string, string][] = [
-  ["A getter in a literal", "export function make(): Box { return { get x() { return build(); } }; }\nexport function use(l: L, b: Box): void { l.n = b.x; }", "const l = new L(); use(l, make()); l.bad()"],
-  ["A method in a literal", "export function make(): F { return { f() { return build(); } }; }\nexport function use(l: L, b: F): void { l.n = b.f(); }", "const l = new L(); use(l, make()); l.bad()"],
-  ["A function that is stored", "export function put(b: F): void { b.f = () => build(); }\nexport function use(l: L, b: F): void { l.n = b.f(); }", "const l = new L(); const b = { f: () => 1 }; put(b); use(l, b); l.bad()"],
-  ["A variable that two closures share", "export function make(): F & { set(): void } { let v = 0; return { set: () => { v = build(); }, f: () => v }; }\nexport function use(l: L, b: F): void { l.n = b.f(); }", "const l = new L(); const b = make(); b.set(); use(l, b); l.bad()"],
-  ["A getter of a class", "class G implements Box { get x(): number { return build(); } }\nexport function make(): Box { return new G(); }\nexport function use(l: L, b: Box): void { l.n = b.x; }", "const l = new L(); use(l, make()); l.bad()"],
-  ["An argument of a constructor", "class G implements Box { x: number; constructor(x: number) { this.x = x; } }\nexport function make(): Box { return new G(build()); }\nexport function use(l: L, b: Box): void { l.n = b.x; }", "const l = new L(); use(l, make()); l.bad()"],
-  ["A new array", "export function make(): number[] { return [build()]; }\nexport function use(l: L, b: number[]): void { l.n = b[0]!; }", "const l = new L(); use(l, make()); l.bad()"],
-  ["The result of map", "export function make(): number[] { return [1].map(() => build()); }\nexport function use(l: L, b: number[]): void { l.n = b[0]!; }", "const l = new L(); use(l, make()); l.bad()"],
-  ["A new Map", "export function make(): Map<string, number> { return new Map([['a', build()]]); }\nexport function use(l: L, b: Map<string, number>): void { l.n = b.get('a')!; }", "const l = new L(); use(l, make()); l.bad()"],
-  ["A generator", "export function* make(): Generator<number> { yield build(); }\nexport function use(l: L, b: Iterable<number>): void { for (const v of b) l.n = v; }", "const l = new L(); use(l, make()); l.bad()"],
-  ["An argument of a callback", "export function each(f: (v: number) => void): void { f(build()); }\nexport function use(l: L): (v: number) => void { return (v) => { l.n = v; }; }", "const l = new L(); each(use(l)); l.bad()"],
-  ["A list of callbacks", "export function fire(fs: ((v: number) => void)[]): void { for (const f of fs) f(build()); }\nexport function use(l: L, fs: ((v: number) => void)[]): void { fs.push((v) => { l.n = v; }); }", "const l = new L(); const fs = []; use(l, fs); fire(fs); l.bad()"],
-  ["A symbol as the key", "export const S: unique symbol = Symbol();\nexport interface K { [S]: number }\nexport function put(b: K): void { b[S] = build(); }\nexport function use(l: L, b: K): void { l.n = b[S]; }", "const l = new L(); const b = { [S]: 0 }; put(b); use(l, b); l.bad()"],
-  ["The result of an exported function", "export function make(): number { return build(); }\nexport function use(l: L, x: number): void { l.n = x; }", "const l = new L(); use(l, make()); l.bad()"],
-  ["A method that an interface calls", "export function put(b: { to(v: number): void }): void { b.to(build()); }", "const l = new L(); put(l); l.bad()"],
+  [
+    'A getter in a literal',
+    'export function make(): Box { return { get x() { return build(); } }; }\nexport function use(l: L, b: Box): void { l.n = b.x; }',
+    'const l = new L(); use(l, make()); l.bad()',
+  ],
+  [
+    'A method in a literal',
+    'export function make(): F { return { f() { return build(); } }; }\nexport function use(l: L, b: F): void { l.n = b.f(); }',
+    'const l = new L(); use(l, make()); l.bad()',
+  ],
+  [
+    'A function that is stored',
+    'export function put(b: F): void { b.f = () => build(); }\nexport function use(l: L, b: F): void { l.n = b.f(); }',
+    'const l = new L(); const b = { f: () => 1 }; put(b); use(l, b); l.bad()',
+  ],
+  [
+    'A variable that two closures share',
+    'export function make(): F & { set(): void } { let v = 0; return { set: () => { v = build(); }, f: () => v }; }\nexport function use(l: L, b: F): void { l.n = b.f(); }',
+    'const l = new L(); const b = make(); b.set(); use(l, b); l.bad()',
+  ],
+  [
+    'A getter of a class',
+    'class G implements Box { get x(): number { return build(); } }\nexport function make(): Box { return new G(); }\nexport function use(l: L, b: Box): void { l.n = b.x; }',
+    'const l = new L(); use(l, make()); l.bad()',
+  ],
+  [
+    'An argument of a constructor',
+    'class G implements Box { x: number; constructor(x: number) { this.x = x; } }\nexport function make(): Box { return new G(build()); }\nexport function use(l: L, b: Box): void { l.n = b.x; }',
+    'const l = new L(); use(l, make()); l.bad()',
+  ],
+  [
+    'A new array',
+    'export function make(): number[] { return [build()]; }\nexport function use(l: L, b: number[]): void { l.n = b[0]!; }',
+    'const l = new L(); use(l, make()); l.bad()',
+  ],
+  [
+    'The result of map',
+    'export function make(): number[] { return [1].map(() => build()); }\nexport function use(l: L, b: number[]): void { l.n = b[0]!; }',
+    'const l = new L(); use(l, make()); l.bad()',
+  ],
+  [
+    'A new Map',
+    "export function make(): Map<string, number> { return new Map([['a', build()]]); }\nexport function use(l: L, b: Map<string, number>): void { l.n = b.get('a')!; }",
+    'const l = new L(); use(l, make()); l.bad()',
+  ],
+  [
+    'A generator',
+    'export function* make(): Generator<number> { yield build(); }\nexport function use(l: L, b: Iterable<number>): void { for (const v of b) l.n = v; }',
+    'const l = new L(); use(l, make()); l.bad()',
+  ],
+  [
+    'An argument of a callback',
+    'export function each(f: (v: number) => void): void { f(build()); }\nexport function use(l: L): (v: number) => void { return (v) => { l.n = v; }; }',
+    'const l = new L(); each(use(l)); l.bad()',
+  ],
+  [
+    'A list of callbacks',
+    'export function fire(fs: ((v: number) => void)[]): void { for (const f of fs) f(build()); }\nexport function use(l: L, fs: ((v: number) => void)[]): void { fs.push((v) => { l.n = v; }); }',
+    'const l = new L(); const fs = []; use(l, fs); fire(fs); l.bad()',
+  ],
+  [
+    'A symbol as the key',
+    'export const S: unique symbol = Symbol();\nexport interface K { [S]: number }\nexport function put(b: K): void { b[S] = build(); }\nexport function use(l: L, b: K): void { l.n = b[S]; }',
+    'const l = new L(); const b = { [S]: 0 }; put(b); use(l, b); l.bad()',
+  ],
+  [
+    'The result of an exported function',
+    'export function make(): number { return build(); }\nexport function use(l: L, x: number): void { l.n = x; }',
+    'const l = new L(); use(l, make()); l.bad()',
+  ],
+  [
+    'A method that an interface calls',
+    'export function put(b: { to(v: number): void }): void { b.to(build()); }',
+    'const l = new L(); put(l); l.bad()',
+  ],
 ];
-test.each(outsideCalls)('a hidden value passed by outside code through %s', async (_, code) => {
-  const frame = `import type { L } from './a.js';
-${boxes}export interface F { f: () => number }
-`;
+test.each(outsideCalls)('a hidden value passed by outside code through %s', async (_, code, caller) => {
+  const frame = `import type { L } from './a.js';\n${boxes}export interface F { f: () => number }\n`;
   const cls = closed('n: number = 0;', 'to(v: number): void { this.n = v; }');
-  const run = (start: string) => check({ 'a.ts': cls, 'b.ts': frame + start + code }, { contractsOnly: true });
-  const good = code.replace('get x() { return build(); }', 'x: build()');
-  expect((await check({'a.ts': cls, 'b.ts': frame + 'function build(): number { return 1; }' + good}, {contractsOnly: true})).verified).toContain('L.bad');
-  expect((await run(wrong)).verified).not.toContain('L.bad');
+  for (const holds of [false, true]) {
+    // An interface promises a data property. The correct variant must supply one, even when a getter would return 1.
+    const body = holds ? code.replace('get x() { return build(); }', 'x: build()') : code;
+    const start = holds ? 'function build(): number { return 1; }' : wrong;
+    const result = await check({ 'a.ts': cls, 'b.ts': frame + start + body }, { contractsOnly: true });
+    expect(result.verified.includes('L.bad'), result.problems.join()).toBe(holds);
+    const program = `${cls}\n${boxes}\n${start}\n${body}\n${caller.replace('l.bad()', 'export const actual = l.bad()')}`;
+    const { outputText } = ts.transpileModule(program, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+    });
+    const { actual } = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputText));
+    expect(actual).toBe(holds);
+  }
+});
+
+test('a hidden number cannot reach a string parameter through an outside caller', async () => {
+  const cls = closed("text: string = '';", '', "typeof this.text === 'string'");
+  const result = await check(
+    {
+      'a.ts': cls,
+      'b.ts': im + wrong + 'export function make(): number { return build(); }' + use('s: string', 'l.text = s;'),
+    },
+    { contractsOnly: true },
+  );
+  expect(result.verified).toContain('L.bad');
 });
 
 test.each([
   ["const o: any = { x: 'a' }; return o;", false],
-  ["const o: any = { x: 1 }; return o;", true],
-  ["wide(b); return b;", false],
+  ['const o: any = { x: 1 }; return o;', true],
+  ['wide(b); return b;', false],
 ] as const)('an interface returned by another file: %s', async (body, holds) => {
   const cls = 'export interface Of { x: number }\n' + closed('n: number = 0;', 'copy(b: Of): void { this.n = b.x; }');
   const other = `import type { Of } from './a.js';
 ${body.includes('wide') ? "function wide(b: { x: number | string }): void { b.x = 'a'; }" : ''}
 export function make(b: Of): Of { ${body} }`;
-  const result = await check({ 'a.ts': cls, 'b.ts': other }, dir => ({ contractsOnly: true, otherFiles: [join(dir, 'b.ts')] }), ['a.ts']);
+  const result = await check(
+    { 'a.ts': cls, 'b.ts': other },
+    (dir) => ({ contractsOnly: true, otherFiles: [join(dir, 'b.ts')] }),
+    ['a.ts'],
+  );
   expect(result.verified, result.problems.join()).toEqual(holds ? ['L.bad'] : []);
 });

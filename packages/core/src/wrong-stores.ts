@@ -891,19 +891,20 @@ export function wrongStores(
   const returnedLiterals = (key: string) => {
     if (!returned) {
       returned = new Map();
-      for (const source of [...files, ...apart]) visitAll(source, (node) => {
-        if (!ts.isReturnStatement(node) || !node.expression || !isAny(node.expression)) return;
-        const expression = literalOf(node.expression);
-        const type = expression && checker.getContextualType(node.expression);
-        if (!expression || !type || type.flags & ts.TypeFlags.Any) return;
-        const actual = checker.getTypeAtLocation(expression);
-        if (checker.isTypeAssignableTo(actual, type)) return;
-        for (const member of checker.getPropertiesOfType(type)) {
-          const values = returned!.get(member.name) ?? [];
-          values.push({ expression, type, actual });
-          returned!.set(member.name, values);
-        }
-      });
+      for (const source of [...files, ...apart])
+        visitAll(source, (node) => {
+          if (!ts.isReturnStatement(node) || !node.expression || !isAny(node.expression)) return;
+          const expression = literalOf(node.expression);
+          const type = expression && checker.getContextualType(node.expression);
+          if (!expression || !type || type.flags & ts.TypeFlags.Any) return;
+          const actual = checker.getTypeAtLocation(expression);
+          if (checker.isTypeAssignableTo(actual, type)) return;
+          for (const member of checker.getPropertiesOfType(type)) {
+            const values = returned!.get(member.name) ?? [];
+            values.push({ expression, type, actual });
+            returned!.set(member.name, values);
+          }
+        });
     }
     return returned.get(key) ?? [];
   };
@@ -1031,8 +1032,13 @@ export function wrongStores(
       for (const { expression, type, actual } of returnedLiterals(key)) {
         if (!checker.isTypeAssignableTo(type, literal)) continue;
         const member = checker.getPropertyOfType(actual, key);
-        const problem = mismatchAt(member ? checker.getTypeOfSymbol(member) : checker.getUndefinedType(), target, from ?? []);
-        if (problem) return `Field ${key} of the object returned through any ${at(expression)} has another type. ${problem.message}`;
+        const problem = mismatchAt(
+          member ? checker.getTypeOfSymbol(member) : checker.getUndefinedType(),
+          target,
+          from ?? [],
+        );
+        if (problem)
+          return `Field ${key} of the object returned through any ${at(expression)} has another type. ${problem.message}`;
       }
     all ??= [...files, ...apart].map((source) => ({ source, stores: fieldChanges(source) }));
     extending ??= [...files, ...apart].flatMap(derivedClasses);
@@ -1105,13 +1111,14 @@ export function wrongStores(
           subclasses.includes(member.parent)
             ? mismatch(checker.getTypeAtLocation(member.initializer), target)
             : undefined;
-        const wrong: { message: string; start?: number; passed?: boolean } | undefined = (isApart.has(source)
-          ? misfitOf(
-              store.node,
-              misfits.filter((misfit) => !unread(misfit, store.node)),
-              { ...asks, value: placeValue(store) },
-            )
-          : misfitOf(store.node, misfits, asks)) ?? (target && !generic ? widerStore(store, key, target) : undefined);
+        const wrong: { message: string; start?: number; passed?: boolean } | undefined =
+          (isApart.has(source)
+            ? misfitOf(
+                store.node,
+                misfits.filter((misfit) => !unread(misfit, store.node)),
+                { ...asks, value: placeValue(store) },
+              )
+            : misfitOf(store.node, misfits, asks)) ?? (target && !generic ? widerStore(store, key, target) : undefined);
         const value = placeValue(store);
         // An object of a generic class says which types its parameters stand for.
         const object = generic && !ts.isClassLike(store.object) ? origin(store.object) : store.object;

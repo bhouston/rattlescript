@@ -185,7 +185,8 @@ function readsOf(code: ts.Node, checker: ts.TypeChecker): Reads {
         const object = checker.getTypeAtLocation(node.expression);
         const key = symbolKey(node.argumentExpression, checker);
         if (!key) reads.objects.add(object);
-        else if (!assigned(node)) reads.names.set(key, [{ object, type: checker.getTypeAtLocation(node), certain: true }]);
+        else if (!assigned(node))
+          reads.names.set(key, [{ object, type: checker.getTypeAtLocation(node), certain: true }]);
       }
     } else if (ts.isCallExpression(node)) {
       if (node.arguments.length && callsObject(node, checker))
@@ -1647,8 +1648,8 @@ function giftsOf(
   };
   // An outside caller can pass an exported result to another function. Keep the declared member and
   // collection types so a wrong number in an array cannot affect an unrelated string property.
-  const exported = !everywhere && ts.isFunctionDeclaration(code) &&
-    !!(ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Export);
+  const exported =
+    !everywhere && ts.isFunctionDeclaration(code) && !!(ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Export);
   const returned = (value: ts.Expression) => {
     if (ts.isArrayLiteralExpression(value) || ts.isCallExpression(value) || ts.isNewExpression(value)) hold(value);
     if (!ts.isObjectLiteralExpression(value) && !ts.isNewExpression(value)) return;
@@ -1663,7 +1664,12 @@ function giftsOf(
   visitAll(
     code,
     (node) => {
-      if (exported && ts.isReturnStatement(node) && node.expression && ts.findAncestor(node, ts.isFunctionLike) === code)
+      if (
+        exported &&
+        ts.isReturnStatement(node) &&
+        node.expression &&
+        ts.findAncestor(node, ts.isFunctionLike) === code
+      )
         returned(node.expression);
       if (exported && ts.isYieldExpression(node) && node.expression && !isOwn(node.expression))
         gifts.elements.add(checker.getTypeAtLocation(node.expression));
@@ -1674,8 +1680,15 @@ function giftsOf(
         const { parent } = target;
         const counts = ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent);
         const value = ts.isBinaryExpression(parent) && parent.left === target ? parent.right : undefined;
-        if (counts || (isOwn(value) && !(exported && value && ts.isFunctionLike(value))) || ts.isDeleteExpression(parent)) return;
-        const key = ts.isPropertyAccessExpression(node) ? node.name.text : literalKey(node.argumentExpression) ?? symbolKey(node.argumentExpression, checker);
+        if (
+          counts ||
+          (isOwn(value) && !(exported && value && ts.isFunctionLike(value))) ||
+          ts.isDeleteExpression(parent)
+        )
+          return;
+        const key = ts.isPropertyAccessExpression(node)
+          ? node.name.text
+          : (literalKey(node.argumentExpression) ?? symbolKey(node.argumentExpression, checker));
         give(node.expression, key);
       } else if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
         if (assigned(node) || (ts.isPropertyAssignment(node) && isOwn(node.initializer))) return;
@@ -1704,7 +1717,11 @@ function giftsOf(
         const callee = node.expression;
         if (ts.isPropertyAccessExpression(callee) && !node.arguments.every(isOwn)) {
           if (adding.has(callee.name.text)) hold(callee.expression);
-          else if (exported && ts.isIdentifier(callee.expression) && ts.isParameter(symbolAt(callee.expression, checker)?.valueDeclaration ?? node))
+          else if (
+            exported &&
+            ts.isIdentifier(callee.expression) &&
+            ts.isParameter(symbolAt(callee.expression, checker)?.valueDeclaration ?? node)
+          )
             give(callee.expression, callee.name.text);
         }
         const name = reflected(node);
@@ -2161,6 +2178,9 @@ export function untrustedStatements(
   type Code = { code: ts.Node; node: ts.Node };
   const makeIndex = () => {
     const names = new Map<string, [Code, Read[]][]>();
+    // Outside code can pass a scalar result to an exported function, or pass an exported callback back in.
+    const parameters = new Map<ts.Type, Set<Code>>();
+    const callbacks = new Map<ts.Type, Set<Code>>();
     const [objects, copied, elements, entries] = [0, 0, 0, 0].map(() => new Map<ts.Type, Set<Code>>());
     const put = (index: Map<ts.Type, Set<Code>>, types: Iterable<ts.Type>, code: Code) => {
       for (const type of types) index.set(type, (index.get(type) ?? new Set()).add(code));
@@ -2177,7 +2197,22 @@ export function untrustedStatements(
           }
           put(objects!, reads.objects, place);
           put(copied!, reads.copied, place);
+          const exported =
+            ts.isFunctionDeclaration(code) && !!(ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Export);
           visitAll(code, (inner) => {
+            if (
+              exported &&
+              ts.isBinaryExpression(inner) &&
+              inner.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+              (ts.isPropertyAccessExpression(inner.left) || ts.isElementAccessExpression(inner.left)) &&
+              ts.isIdentifier(inner.right)
+            ) {
+              const parameter = symbolAt(inner.right, checker)?.valueDeclaration;
+              if (parameter && ts.isParameter(parameter)) {
+                const type = checker.getTypeAtLocation(parameter);
+                if (scalarType(type)) put(parameter.parent === code ? parameters : callbacks, [type], place);
+              }
+            }
             if (
               ts.isPartOfTypeNode(inner) ||
               isTag(inner) ||
@@ -2189,7 +2224,7 @@ export function untrustedStatements(
             put(entries!, held.entries, place);
           });
         }
-    return { names, objects: objects!, copied: copied!, elements: elements!, entries: entries! };
+    return { names, objects: objects!, copied: copied!, elements: elements!, entries: entries!, parameters, callbacks };
   };
   let index: ReturnType<typeof makeIndex> | undefined;
   /** The code that can read a member of this name, or one that a gift reaches. */
@@ -2321,6 +2356,23 @@ export function untrustedStatements(
           ) {
             reject(cls, origin);
           }
+      }
+      if (node && ts.isFunctionDeclaration(node) && ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export) {
+        // Only a direct return or callback argument of the offending call can carry the scalar unchanged.
+        visitAll(node, (call) => {
+          if (!ts.isCallExpression(call) || checker.getResolvedSignature(call)?.declaration !== origin) return;
+          const type = checker.getTypeAtLocation(call);
+          if (!scalarType(type)) return;
+          const parent = call.parent;
+          const direct = ts.isReturnStatement(parent) && ts.findAncestor(call, ts.isFunctionLike) === node;
+          if (
+            !direct &&
+            !(ts.isCallExpression(parent) && parent.arguments.includes(call) && ts.isIdentifier(parent.expression))
+          )
+            return;
+          const kind = direct ? 'parameters' : 'callbacks';
+          follow(`${kind} ${numberOf(type)}`, () => (index ??= makeIndex())[kind].get(type) ?? [], origin);
+        });
       }
       for (const code of node ? [node, ...(changes ? reachable(part) : [])] : []) spreadGifts(giftsIn(code), origin);
       // An object that all code shares can now hold the value, for all code that names it.
