@@ -7,6 +7,17 @@ sidebar_label: VerifyScript
 
 [VerifyScript](https://github.com/bhouston/verifyscript) checks JavaScript and TypeScript functions against contracts and reports how much of a project those contracts cover. We verified contracts on **43 of 2,462 declarations** in its intermediate language, core and CLI packages and found that moving one function into a file of its own raised the reported coverage from 50% to 100%.
 
+## Run it yourself
+
+```sh
+git clone https://github.com/bhouston/verifyscript.git
+cd verifyscript
+pnpm install --frozen-lockfile
+pnpm check:core
+```
+
+The command verifies 43 functions, counts the declarations and prints both numbers. It uses the verifier that it builds from the same checkout, and GitHub Actions runs it for each pull request.
+
 ## Bugs found
 
 | Bug                                                                                                           | Affected    |
@@ -69,14 +80,3 @@ The contracts cover individual helpers. They leave the behavior of the underlyin
 ## Scope
 
 The count covers the packages `ir`, `core` and `cli`, with 547, 1,866 and 49 declarations. It includes top-level functions with a name, class methods, getters and setters. It leaves out constructors, functions inside other functions, arrow functions and declaration files.
-
-## Run it yourself
-
-```sh
-git clone https://github.com/bhouston/verifyscript.git
-cd verifyscript
-pnpm install --frozen-lockfile
-pnpm check:core
-```
-
-The command verifies 43 functions, counts the declarations and prints both numbers. It uses the verifier that it builds from the same checkout, and GitHub Actions runs it for each pull request.

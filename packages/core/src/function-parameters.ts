@@ -2,6 +2,7 @@ import ts from 'typescript';
 import { mapShape, parameterSort, scalarSort, type Policy } from './declared-sorts.js';
 import {
   isArray,
+  isGeneric,
   isCollection,
   isNullable,
   type CollectionSort,
@@ -29,6 +30,17 @@ function functionDeclaration(param: ts.ParameterDeclaration, checker: ts.TypeChe
   const signatures = checker.getSignaturesOfType(type, ts.SignatureKind.Call);
   if (!signatures.length) return;
   const [signature] = signatures;
+  // A generic function can be inspected as a value. Only an application
+  // would need an instantiation of its signature and a purity guarantee.
+  if (
+    signatures.length === 1 &&
+    !type.isUnion() &&
+    signature?.typeParameters?.length &&
+    !type.getProperties().length &&
+    !type.getConstructSignatures().length &&
+    !pureParameters(param.parent).includes(param.name.getText())
+  )
+    return;
   if (
     signatures.length > 1 ||
     // TypeScript gives a union one signature, with the declaration of its first member.
@@ -71,24 +83,39 @@ export function functionType(
   };
   const refuse = (node: ts.Node, sort: string) =>
     fail(node, `A value of the type ${sort} is unsupported as an argument or a result of a function parameter`);
-  const params = declaration.parameters.map((p) => {
+  const alternatives: NonNullable<FunctionType['alternatives']> = {};
+  // Represent only the required prefix. Every checked call must omit the same
+  // trailing arguments, even if their types would otherwise be supported.
+  let count = declaration.parameters.length;
+  while (declaration.parameters[count - 1]?.questionToken) count--;
+  const params = declaration.parameters.slice(0, count).map((p, index) => {
     // `function(number): boolean` in a comment has no names.
     if ((p as { name?: ts.Node }).name) parameterName(p);
     else if (p.dotDotDotToken) fail(p, 'Only simple required parameters are supported');
     plain(p.type, p);
     const map = mapShape(p.type ?? commentType(p), checker, policy);
     if (map) return mapSort(map);
+    const type = checker.getTypeAtLocation(p);
+    if (type.isUnion() && type.types.every((member) => member.flags & ts.TypeFlags.TypeParameter)) {
+      const choices = type.types.map((member) => scalarSort(member, p, undefined, checker, policy));
+      if (choices.every(isGeneric)) {
+        alternatives[index] = choices;
+        return choices[0]!;
+      }
+    }
     const sort = parameterSort(p, checker, policy, true);
     if (sort === 'unknown' || sort === 'object' || isCollection(sort) || isNullable(sort) || sort === 'float32')
       return refuse(p, sort);
     return sort;
   });
+  const input = { params, ...(Object.keys(alternatives).length && { alternatives }) };
   const result = checker.getReturnTypeOfSignature(signature);
-  if (result.flags & ts.TypeFlags.Void) return { params, sort: 'boolean', void: true };
+  if (result.flags & ts.TypeFlags.Void) return { ...input, sort: 'boolean', void: true };
   plain(declaration.type, declaration);
   const sort = scalarSort(result, declaration, declaration.type, checker, policy);
-  if (sort === 'unknown' || isNullable(sort) || sort === 'float32') return refuse(declaration, sort);
-  return { params, sort };
+  if (sort === 'unknown' || (isNullable(sort) && sort !== 'boolean|undefined') || sort === 'float32')
+    return refuse(declaration, sort);
+  return { ...input, sort };
 }
 
 /** The name of the parameter that a call calls, if it is one of the function that is checked. */
@@ -113,10 +140,18 @@ export function parameterCall(
   const type = fn.functions![name]!;
   if (type.void && !statement) fail(node, 'Void functions cannot be used as values');
   if (node.questionDotToken || node.arguments.length !== type.params.length || node.arguments.some(ts.isSpreadElement))
-    fail(node, `Pass exactly the ${type.params.length} arguments that the type of ${name} declares`);
+    fail(node, `Pass exactly the ${type.params.length} required arguments of ${name} and omit optional arguments`);
   const arrays: string[] = [];
   const args = node.arguments.flatMap((arg, i): Expr[] => {
     const sort = type.params[i]!;
+    const choices = type.alternatives?.[i];
+    if (choices) {
+      const value = lowering.expression(arg, scope, mode);
+      if (!choices.includes(value.sort)) return fail(arg, 'Expected a value of a declared type parameter');
+      // Distinct type parameters need not share the same representation.
+      arrays.push(i + ' type ' + value.sort);
+      return [value.expr];
+    }
     if (isCollection(sort)) {
       const map = lowering.mapOf(arg);
       if (!map || mapSort(map.sort as Shape) !== sort)

@@ -7,6 +7,19 @@ sidebar_label: Hono
 
 [Hono](https://github.com/honojs/hono) is a web framework built on standard JavaScript APIs such as `Request` and `Response`. We verified contracts on **44 of 1,135 functions and methods**.
 
+## Run it yourself
+
+```sh
+git clone --branch rattlescript-contracts https://github.com/bhouston/hono.git
+cd hono
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 42 functions. Last checked with VerifyScript 0.0.24.
+
+Some of the contracts are [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/hono). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks them together with the branch.
+
 ## Bugs found
 
 We found no bugs.
@@ -31,19 +44,6 @@ The renderer preserves strings. A boolean, `null` or `undefined` contributes no 
 - `parseQuality` returns a value between 0 and 1. An absent or empty quality parameter gives 1. The literal string `'NaN'` gives 0.
 - When `parseCidrPrefix` returns, the prefix contains one to three decimal digits. If the parsed value and the maximum are both numbers other than `NaN`, the value is at most the maximum. The proof does not establish the exact number represented by the digits.
 - `getMediaType` returns an empty string for a missing or empty header. It preserves the two bare form types `multipart/form-data` and `application/x-www-form-urlencoded`.
-
-## Run it yourself
-
-```sh
-git clone --branch rattlescript-contracts https://github.com/bhouston/hono.git
-cd hono
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 42 functions. Last checked with VerifyScript 0.0.24.
-
-Some of the contracts are [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/hono). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks them together with the branch.
 
 ## Why coverage stops here
 

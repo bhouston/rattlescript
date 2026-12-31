@@ -7,6 +7,17 @@ sidebar_label: Day.js
 
 [Day.js](https://github.com/iamkun/dayjs) implements date, time and duration operations. We verified contracts on **97 of 523 functions and methods**.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/dayjs.git
+cd dayjs
+npm ci
+npm run verify
+```
+
+The check verifies 97 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                            | Affected                                                                                |
@@ -128,14 +139,3 @@ The study covers all functions under `src`. We tried a contract on every top-lev
 - The duration formatter checks the sign of integer components and omits zero components. The big integer plugin checks the primitive type.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 60 of the 97 contracts allow only one result for each permitted input, and 7 of these repeat the body of the function. Another 35 allow more than one result for some input. The review gives no answer for the other 2.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/dayjs.git
-cd dayjs
-npm ci
-npm run verify
-```
-
-The check verifies 97 functions. Last checked with VerifyScript 0.0.24.

@@ -7,6 +7,17 @@ sidebar_label: Archify
 
 [Archify](https://github.com/tt-a1i/archify) lets AI agents draw architecture, workflow, sequence and other diagrams from JSON, and checks the layout of each diagram. We verified contracts on **128 of 1,778 functions and methods** and found that a label on a connector with two points sits near the start instead of the middle, so that a valid diagram is rejected, that a rounding error reports a diagram of the requested text size as too small, and that an output file with a reserved Windows name is accepted.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/archify.git
+cd archify
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 128 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                                                                                                                                       | Affected                                                                                       |
@@ -136,14 +147,3 @@ The total covers the folder `archify/renderers/shared`, which all renderers use.
 The branch moves small functions out of larger ones where they use no variables of the outer function, and the original code calls them. The tests of the project give the same results before and after these changes: 6,538 pass, 258 browser tests are skipped, and one test fails on our computer with the original code too.
 
 The file `verifyscript.test.mjs` on the branch states 52 more properties, most of them of functions that `vsc check` cannot verify yet, and checks them with generated inputs from VerifyScript. They do not add to the number of verified functions.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/archify.git
-cd archify
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 128 functions. Last checked with VerifyScript 0.0.24.

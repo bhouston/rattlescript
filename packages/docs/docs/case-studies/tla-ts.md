@@ -7,6 +7,17 @@ sidebar_label: TLA-ts
 
 [TLA-ts](https://github.com/aidenybai/tla-ts) checks TypeScript programs with TLA+. It translates a program into a TLA+ module and contains its own model checker and prover. We verified contracts on **330 of 25,780 functions and methods** and found that it writes names that start with `WF_` or `SF_` into TLA+, where they mean fairness, and that a model file with a dot in its name becomes a module that does not parse.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/tla-ts.git
+cd tla-ts
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 330 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                               | Affected  |
@@ -97,14 +108,3 @@ The contracts cover hashes and fingerprints, comparison, binary searches, bit op
 The branch also calls the functions with [generated inputs](../generated-inputs.md): 467 of the functions with a contract, which includes 137 that the solver does not prove, and 24 functions of `values.ts` that compare, hash and combine TLA+ values. All of them keep their contracts.
 
 We found no change in the results of the project's unit tests. On our computer, 127 of the 12,611 tests fail without our changes. The same tests fail on the branch, and one more ran into its time limit of 30 seconds, which passes when it runs alone.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/tla-ts.git
-cd tla-ts
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 330 functions. Last checked with VerifyScript 0.0.24.

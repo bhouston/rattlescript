@@ -73,6 +73,7 @@ import { calledParameter, functionType } from './function-parameters.js';
 import { genericField, resultField } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
+import { classCaller } from './ts-classes.js';
 import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
 import { classStandIns, standInForClass } from './class-types.js';
 import {
@@ -261,6 +262,7 @@ import {
   taggedShape,
   withUnions,
   takesNever,
+  throwingHelper,
 } from './tagged-unions.js';
 import { fail, findJsx, literalResult, location, replacesNames, Unsupported } from './unsupported.js';
 import {
@@ -288,6 +290,7 @@ import {
   isModuleValue,
   loadsNothing,
   moduleValue,
+  constantText,
   namedConstant,
   mathBinding,
   resolveSymbol,
@@ -655,7 +658,13 @@ function isTested(node: ts.Expression): boolean {
 /** `left ?? right` for a left operand that can be null or undefined. */
 function coalesce(node: ts.BinaryExpression, left: Typed, right: Typed): Typed {
   const { base, ...nil } = sortParts(left.sort);
-  const sort = base ? either(base, right.sort, node, fail) : right.sort;
+  const other = sortParts(right.sort).base;
+  const sort =
+    base && other && base !== other && isGeneric(base) && (isGeneric(other) || other === 'string')
+      ? 'unknown'
+      : base
+        ? either(base, right.sort, node, fail)
+        : right.sort;
   const from = convert(left, nullable(sortParts(sort).base, nil), node.left);
   const expr: Expr = {
     kind: 'binary',
@@ -805,6 +814,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const named = namedConstant(node, checker, constants);
   if (named) {
     wholeTable(lowering, node);
+    const value = constantText(named.initializer!, checker, constants);
+    if (value !== undefined) return { sort: 'string', expr: { kind: 'literal', value, loc } };
     return lowering.expression(named.initializer!, new Map(), mode);
   }
   const power = constantPower(node, checker, constants);
@@ -915,6 +926,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   )
     return lowering.expression(node.right, scope, mode);
   if (ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText())) {
+    const nested = genericField(lowering, node, scope, mode);
+    if (nested) return nested;
     const differs = node.operatorToken.getText()[0] === '!';
     const same = returnsArray(lowering, node, scope, mode) ?? sameElement(lowering, node.left, node.right, scope, mode);
     if (same) return differs ? { sort: 'boolean', expr: { kind: 'unary', op: '!', operand: same.expr, loc } } : same;
@@ -2344,7 +2357,8 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
             !(resultType.flags & ts.TypeFlags.Unknown)
           ) {
             const [given, own] = [
-              sortParts(fn.sort).base === identitySort && resultType === returnType(lowering.declaration, checker)
+              (fn.sort === 'unknown' || sortParts(fn.sort).base === identitySort) &&
+              resultType === returnType(lowering.declaration, checker)
                 ? fn.sort
                 : scalarSort(resultType, param, undefined, checker, lowering.policy, true),
               fn.sort,
@@ -3039,6 +3053,11 @@ export function lower(
           return fail(node, unsupportedStatement(node, isNative(file)));
         }
         if (!external) checkOverloads(node, checker);
+        if (!external && !isNative(file) && ts.isFunctionDeclaration(node) && classCaller(node)) {
+          classes = true;
+          unread.add(file);
+          return;
+        }
         const name = names.get(functionBinding(node))!;
         if (signatures.has(name)) fail(node, 'Duplicate function');
         owner = name;
@@ -3055,7 +3074,10 @@ export function lower(
         let callback: string | undefined;
         const callbackContract = callbacks.get(node.parameters[0]);
         const callbackContext = ts.isFunctionDeclaration(node) ? genericStep(node, checker) : undefined;
-        const uncallable = !external && !proofOnly(node) && node.parameters.some((p) => takesNever(p, checker));
+        const uncallable =
+          !external &&
+          !proofOnly(node) &&
+          ((throwingHelper(node) && !contracted(node, checker)) || node.parameters.some((p) => takesNever(p, checker)));
         if (uncallable && contracted(node, checker))
           fail(
             node,
@@ -3254,6 +3276,26 @@ export function lower(
           if (!external && unreadParameter(param, checker)) {
             firstOrder(param, 'Function parameters');
             continue;
+          }
+          if (!trusted && !external && !param.questionToken && !param.initializer) {
+            const value = checker.getTypeAtLocation(param);
+            const symbol = value.getSymbol();
+            if (
+              (symbol?.name === 'Function' && symbol.declarations?.every(builtIn)) ||
+              (value.flags & ts.TypeFlags.Object && value.getCallSignatures().length && !value.getProperties().length)
+            ) {
+              const keys = readKeys(param.name, checker);
+              const fields: Shape = [];
+              if (keys.has('name')) fields.push({ name: 'name', sort: 'string' });
+              if (keys.has('length')) fields.push({ name: 'length', sort: 'float64' });
+              if (fields.length) {
+                firstOrder(param, 'Function properties');
+                fixed(param, 'A function with inspected properties');
+                records.push({ name: id, sort: fields });
+                params.push(...inputsOf(id, fields));
+                continue;
+              }
+            }
           }
           const called = trusted
             ? undefined
@@ -3944,6 +3986,8 @@ export function lower(
   let exposedString: boolean | undefined;
   let exposedRegex: boolean | undefined;
   const mayBeBuiltin = (given: ts.Expression, key: string) => {
+    // Each regular expression has a lastIndex of its own, and no prototype has one.
+    if (key === 'lastIndex') return false;
     const object = unwrap(given);
     const code = ts.isPropertyAccessExpression(object) && object.name.text === 'prototype' && codeOf(object.expression);
     if (code)

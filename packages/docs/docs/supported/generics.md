@@ -35,6 +35,7 @@ export function firstPositive(xs: readonly number[]): number {
 ```
 
 - **Comparisons.** Values of the same type parameter can be compared with `===`, `!==` and `Object.is`, with `null` and `undefined`, and with `??`.
+- **Fallback values.** A function can return `value ?? fallback` with a result type such as `T | D` or `T | string`. The proof uses the runtime value of the chosen argument.
 - **Same value.** A value of type `T` can be anything, including `NaN`, `null` and `undefined`. So `result === x` is false for `NaN`. Write `Object.is(result, x)` to say that a function returns the same value.
 - **Arrays.** `xs[i]`, `length`, `includes`, `indexOf`, `slice`, spread, `push` and callbacks work as for other elements. An array parameter can also have elements such as `T | null`, as in `xs: readonly (T | null)[]`.
 - **Constraints.** A constraint that is one scalar type, as in `T extends number` or `T extends 'a' | 'b'`, allows what that scalar allows. Other constraints say which of `null`, `undefined` and numbers are impossible, and which [fields](#fields-of-a-type-parameter) a function can read. This holds in class methods too, also for a type parameter with the name of a class.

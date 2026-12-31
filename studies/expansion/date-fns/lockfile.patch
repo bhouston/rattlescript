@@ -3,3 +3,9 @@
 @@ -1690 +1690 @@
 -    resolution: {integrity: sha512-+qrrma5/bL+hcG20mfaEeC8SLopqoyd1RjcKFMRu++3SAXyrTKuvuIjBJCn/NyN7X+kV+QrJG67BCHX38Rzw+g==, tarball: https://npm.jsr.io/~/11/@jsr/deno__graph/0.86.9.tgz}
 +    resolution: {integrity: sha512-LGBEIC0BkOXRyouISXJezux42QvvXIVkyN2TiA8sy5O9h5PWXAy+emasgYEopvi2nAbSCzlidDw67JBgnNu3sQ==, tarball: https://npm.jsr.io/@jsr/deno__graph/-/deno__graph-0.86.9.tgz}
+@@ -1702 +1702 @@
+-    resolution: {integrity: sha512-fmD6yKep/sMnB2yPQU/REZG7Z4N9SZwcUBNnceo4QkXk67l3JEfxHoROQ/YHeVSOmq6x55Ra6nuMjz2ib3nj3g==, tarball: https://npm.jsr.io/~/11/@jsr/std__internal/1.0.10.tgz}
++    resolution: {integrity: sha512-6ktLH24uN7nvtBP6wpFxx3O4NQwhZSTjPS6g8Bngy5nNSCjyjxJ+YWSYMbN3d1BMe7Hq68gxF631C4CaV5ppPA==, tarball: https://npm.jsr.io/@jsr/std__internal/-/std__internal-1.0.10.tgz}
+@@ -1708 +1708 @@
+-    resolution: {integrity: sha512-+x5LgcNUSpMzOZIRmFSjqrMTCxHlgXjWzK8ZFr7lwgHfWZxoVXeis3MFQlkR5mN5uQ61Y1P30Li1PU0yx9uluA==, tarball: https://npm.jsr.io/~/11/@jsr/std__path/1.1.1.tgz}
++    resolution: {integrity: sha512-5rwmOzT9wvPmf27EGBSJCa3Fjc0Js/u2qlVXKs5E9k0W58t9gPQTOSq6B59ORePnRBu6Nt5vJJd3J7yWI4JmYg==, tarball: https://npm.jsr.io/@jsr/std__path/-/std__path-1.1.1.tgz}

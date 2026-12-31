@@ -7,6 +7,17 @@ sidebar_label: gltf-progressive
 
 [gltf-progressive](https://github.com/needle-tools/gltf-progressive) loads the meshes and textures of a glTF file in three.js at the level of detail (LOD) that the view needs. We verified contracts on **36 of 194 functions and methods** and found that textures lose their UV channel and rotation when a sharper version loads, that a mesh can keep its most detailed version when it is far away, and that LOD files with a path as in the project's documentation are requested from the wrong folder.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/gltf-progressive.git
+cd gltf-progressive
+npm ci
+npm run verify
+```
+
+The check verifies 36 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                               | Affected                                                                  |
@@ -174,14 +185,3 @@ The contracts cover the choice of mesh and texture levels, the size and position
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 5 contracts determine the result completely. These 5 say much the same as the short functions that they describe. Another 29 are loose, because they state only part of the behavior, such as a range or the result for a special value. The review gives no answer for 2 others.
 
 The project has no unit tests. The TypeScript compiler reports no errors before and after the changes, and the linter reports the same 5. Our reproductions give the same output with the original and with the branch. The contract for a bug often looks at the calculation alone, in a small model. We confirmed each bug by calling the original library in Node, with stand-ins for the renderer, the page and the network. We did not render anything.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/gltf-progressive.git
-cd gltf-progressive
-npm ci
-npm run verify
-```
-
-The check verifies 36 functions. Last checked with VerifyScript 0.0.24.

@@ -7,6 +7,17 @@ sidebar_label: Matter.js
 
 [Matter.js](https://github.com/liabru/matter-js) is a 2D physics engine for the web. We verified contracts on **76 of 359 functions and methods** and found that moving a composite leaves its nested composites behind, that a body with a time scale of 0 gets the position `NaN`, and that nine more inputs give wrong results.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/matter-js.git
+cd matter-js
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 76 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                   | Affected                                                                                                                                        |
@@ -200,14 +211,3 @@ The counterexamples above come from contracts on such extracted calculations. Wh
 Some contracts are partial. For example, the one for `Vertices.contains` covers the edge from the last vertex to the first, the exact value of `Vertices.area` is checked for triangles, and the averages are checked for at most one element. The contract for the snapped frame rate allows any whole number from 1, because a closer bound is inconclusive.
 
 The test suite compares 46 example simulations with the previous release. It gives the same result with and without our changes. We did not run the browser demos.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/matter-js.git
-cd matter-js
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 76 functions. Last checked with VerifyScript 0.0.24.

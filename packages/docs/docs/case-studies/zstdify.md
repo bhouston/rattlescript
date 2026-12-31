@@ -7,6 +7,17 @@ sidebar_label: zstdify
 
 [zstdify](https://github.com/bhouston/zstdify) compresses and decompresses data with Zstandard in JavaScript and can train a dictionary from examples. We verified contracts on **11 of 172 functions** and found that a 64-byte dictionary limit returned 256 bytes.
 
+## Run it yourself
+
+```sh
+git clone https://github.com/bhouston/zstdify.git
+cd zstdify
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 11 functions. The project uses VerifyScript 0.0.21. VerifyScript 0.0.24 verifies the same functions, but its check fails, because it also reports an error for the claim about all elements of a typed array in the contracts of `histogramsEqual` and `bytesEqual`. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                           | Affected             |
@@ -82,14 +93,3 @@ The total of 172 counts top-level functions, methods, getters and setters. It le
 The 16-bit and 32-bit readers require complete input. Truncated buffers and the 64-bit reader remain unchecked.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 4 of the 11 contracts allow only one result for each permitted input. Another 4 allow more than one result for some input. The review gives no answer for the other 3.
-
-## Run it yourself
-
-```sh
-git clone https://github.com/bhouston/zstdify.git
-cd zstdify
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 11 functions. The project uses VerifyScript 0.0.21. VerifyScript 0.0.24 verifies the same functions, but its check fails, because it also reports an error for the claim about all elements of a typed array in the contracts of `histogramsEqual` and `bytesEqual`. Last checked with VerifyScript 0.0.24.

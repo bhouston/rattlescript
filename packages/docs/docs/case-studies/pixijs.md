@@ -7,6 +7,19 @@ sidebar_label: PixiJS
 
 [PixiJS](https://github.com/pixijs/pixijs) is a 2D rendering library for the web that uses shapes such as rectangles to describe the space objects occupy. We verified contracts on **105 of 2,763 functions and methods** and found that a matrix multiplied by itself comes out wrong and that a dot in a query string can make the resolver choose the wrong file.
 
+## Run it yourself
+
+```sh
+git clone --branch rattlescript-contracts https://github.com/bhouston/pixijs.git
+cd pixijs
+npm ci
+npm run verify
+```
+
+The check verifies 103 functions and reports `Rectangle.containsRect`, which another module can replace. Last checked with VerifyScript 0.0.24.
+
+Some of the contracts are [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/pixijs). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks them together with the branch.
+
 ## Bugs found
 
 | Bug                                                                                                                                   | Affected                                  |
@@ -102,19 +115,6 @@ PixiJS compiles without `strictNullChecks`. The fork corrects four places that f
 
 - `Bounds._rectangle`, `Transform.observer` and `UboBatch.data` can be empty, but their types did not say so. `UboBatch` also got two guards, which throw where the code throws today.
 - `Pool.clear` looks only whether the first object has a `destroy` method and then calls it on every object. If a class gives `destroy` only to some of its objects, this throws and the pool is not cleared. The fork calls `destroy?.()`.
-
-## Run it yourself
-
-```sh
-git clone --branch rattlescript-contracts https://github.com/bhouston/pixijs.git
-cd pixijs
-npm ci
-npm run verify
-```
-
-The check verifies 103 functions and reports `Rectangle.containsRect`, which another module can replace. Last checked with VerifyScript 0.0.24.
-
-Some of the contracts are [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/pixijs). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks them together with the branch.
 
 ## Why coverage stops here
 
