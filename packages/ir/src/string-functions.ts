@@ -222,6 +222,14 @@ export function replacedMatches(s: Seq, result: Seq, text: string, literal: stri
   const { ctx } = s;
   const { min, max, units } = matchFacts(literal);
   const facts: Bool[] = [];
+  // A nonempty match that needs the entire input leaves no prefix, suffix or second match.
+  if (min > 0)
+    facts.push(
+      s
+        .length()
+        .eq(min)
+        .implies(result.eq(stringLiteral(ctx, text))),
+    );
   // Each match changes the length in the same direction, or not at all.
   if (!global || text.length <= min) facts.push(result.length().le(s.length().add(text.length - min)));
   if (global ? text.length >= max : max < Infinity) facts.push(result.length().ge(s.length().add(text.length - max)));
