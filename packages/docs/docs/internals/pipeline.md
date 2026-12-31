@@ -284,7 +284,7 @@ A constructor call packs its trailing scalar arguments into a sequence. When the
 
 For a rest parameter of records, `lower-calls.ts` forms the same columns as an array parameter, including an identity column. Only literal data fields can be regrouped this way. A single named spread copies all columns and carries the argument-count exception on the first one.
 
-For a generic rest parameter, `instantiation` in `lower-calls.ts` infers the element sort from each remaining argument and named spread. It keeps the lowered scalar arguments for `joined` or the IR element list so each argument is lowered once.
+For a generic rest parameter, `instantiation` in `lower-calls.ts` infers the element sort from each remaining argument and named spread. It keeps the lowered scalar arguments for `joined` or the IR element list so each argument is lowered once. A rest parameter can itself supply that spread. `array-reads.ts` allows it in a direct call and lowering checks the callee.
 
 **Properties of a global.** For `window.gtag`, `pageSignature` in [page-globals.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/page-globals.ts) gives the function one more input, a reference to `window` that can be absent. [heap.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/heap.ts) holds its properties, each with the sort `unknown`. The declared type, or `undefined`, is a fact at entry and an obligation at each write. No statement of the body may run code that is not lowered, because that could change a property.
 
