@@ -336,6 +336,30 @@ describe('a function that is the fallback for a built-in', () => {
   });
 });
 
+test.each([{}, { isolated: true }])('an anonymous default declaration with %j', async (options) => {
+  const code = `/**
+   * @param {number} a
+   * @param {number} b
+   * @returns {number}
+   * @requires a >= 0 && b >= 0
+   * @ensures kept: result >= 0
+   */
+  export default function (a, b) {
+    return Math.max(a, b);
+  }`;
+  expect(await check(code, options)).toEqual({ verified: ['vsDefault'], diagnostics: [] });
+  const bad = await check(code.replace('result >=', 'result <'), options);
+  expect(bad.verified).toEqual([]);
+  expect(bad.diagnostics).toMatchObject([
+    {
+      line: 6,
+      clause: 'kept',
+      message: 'Postcondition failed',
+      counterexample: { a: expect.any(String), b: expect.any(String) },
+    },
+  ]);
+});
+
 describe('checked exports (#2144)', () => {
   const contract = '@param {number} x\n * @returns {number}\n * @requires x > 0\n * @ensures result === x\n */\n';
   const build = (source: string) => {
@@ -350,6 +374,7 @@ describe('checked exports (#2144)', () => {
     ['one in a var', 'export var sign = function (x) { return x; };', 'sign'],
     ['one with another exported name', 'const sign = function (x) { return x; };\nexport { sign as other };', 'other'],
     ['one that is the default export', 'const sign = function (x) { return x; };\nexport default sign;', 'default'],
+    ['an anonymous declaration', 'export default function (x) { return x; }', 'default'],
     ['an arrow that is the default export', 'export default (x) => x;', 'default'],
   ])('check the calls of %s', async (_, code, name) => {
     const { diagnostics, outputs } = await build(`/** ${contract}${code}`);
