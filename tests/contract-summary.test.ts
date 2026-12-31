@@ -134,3 +134,26 @@ test.each([{}, { isolated: true }])('keeps the locations in a JavaScript file wi
     ['Clock.getTime', 'clock.js', 'getTime() { return this.time }'],
   ]);
 });
+
+test('progress publishes each result before checking the next caller', async () => {
+  const file = join(dir, 'progress.ts');
+  writeFileSync(
+    file,
+    `
+    /** @ensures result === x */
+    export function identity(x: bigint): bigint { return x; }
+    /** @ensures result !== x */
+    export function broken(x: bigint): bigint { return identity(x); }
+  `,
+  );
+  const events: string[] = [];
+  const report = await verify([file], {
+    onProgress(event) {
+      events.push(event.status + ' ' + event.name);
+      if (event.status === 'verified') expect(event.summary.name).toBe(event.name);
+    },
+  });
+  expect(events).toEqual(['checking identity', 'verified identity', 'checking broken', 'failed broken']);
+  expect(report.verified).toEqual(['identity']);
+  expect(report.diagnostics).toHaveLength(1);
+});

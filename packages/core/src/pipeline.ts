@@ -852,7 +852,19 @@ async function checkGroup(
       fn.refused = message;
       refusals.set(diagnosticKey({ ...fn.loc, message }), fn);
     }
+  const throws = mayThrow(functions);
+  const { onProgress } = config;
   const { verified, diagnostics: failures } = await solve(functions, config, {
+    onProgress:
+      onProgress &&
+      ((id, status) => {
+        const name = displayName(id, config);
+        onProgress(
+          status === 'verified'
+            ? { name, status, summary: summarize(signatures.get(id)!.fn), mayThrow: throws.has(id) }
+            : { name, status },
+        );
+      }),
     pass,
     review: review && { ...review, summarize },
     evidence: goals,
@@ -888,7 +900,7 @@ async function checkGroup(
           ownTrusted(signatures.get(name)),
       )
       .map(({ name }) => name),
-    throws: mayThrow(functions),
+    throws,
     patchedClasses,
     replacedMembers,
     overriders,
@@ -1555,8 +1567,11 @@ async function checkClasses(
   };
   const offset = collectors.clauses?.goals.length ?? 0;
   // The caller gets each summary at once and not in the result, so give it its place here.
-  const { onSummary, onCheckedFrame } = config;
+  const { onSummary, onProgress, onCheckedFrame } = config;
   if (onCheckedFrame) config.onCheckedFrame = (site) => onCheckedFrame(locate(site));
+  if (onProgress)
+    config.onProgress = (event) =>
+      onProgress(event.status === 'verified' ? { ...event, summary: locate(event.summary) } : event);
   if (onSummary) config.onSummary = (summary) => onSummary(locate(summary));
   const result = await checkProgram(classes.roots, config, collectors, {
     contractHelper(file, name) {

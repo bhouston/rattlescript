@@ -122,6 +122,14 @@ RATTLE_SEED=191 RATTLE_ROUNDS=1 pnpm exec vitest run tests/generated-differentia
 
 Unsupported, inconclusive and rejected programs fail the test separately from runtime mismatches. For a verified program that throws or returns an unexpected value, the harness keeps the first failing input in corpus order, the original source and executable module in `build/differential-*/`. CI uploads these directories as `differential-repros` on failure. Restore the directory under the checkout and run `node build/differential-<id>/replay.mjs` after building. The replay records the seed, expected and observed values and preserves aliases and signed zeros. This finite input search can expose false proofs but cannot establish soundness.
 
+### Regular expression conformance
+
+Run `pnpm exec vitest run tests/regex-conformance.test.ts` to compare VerifyScript with Node on a fixed set of small strings. The failing test name gives the operation, pattern and input. Use `-t 'split'`, for example, to focus the output on one operation. All cases share a single verifier run.
+
+Add a row to `rows` with a pattern, inputs and operations. For example, `[/ab/, ['', 'ab', 'abab'], ['test', 'match', 'replace']]` generates nine cases. Keep the inputs short and the patterns safe for Node. For a new operation, add both a direct JavaScript computation and the corresponding TypeScript body to `operation`.
+
+Each case fixes the input with a precondition. The verifier must prove the JavaScript result and give a counterexample for its negation with that same input and result. If a form is unsupported, put the exact reason in the fourth column and check both diagnostics. Keep known discrepancies such as [#2423](https://github.com/bhouston/verifyscript/issues/2423) separate. When a discrepancy is fixed, remove its special expectation so both ordinary checks apply.
+
 ### Test both outcomes of a proof
 
 For each new verifier feature, include a program that verifies and a negative control with one deliberately false claim on a reachable input. Keep the implementation and assumptions fixed. Check the failing clause, location and counterexample. A parser error, an unrelated failure or an inconclusive check cannot establish that the verifier caught the false claim. Test unsupported constructs separately.

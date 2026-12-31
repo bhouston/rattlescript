@@ -31,6 +31,7 @@ module.exports = {
             'case-studies/dayjs',
             'case-studies/decimaljs',
             'case-studies/es-toolkit',
+            'case-studies/excalidraw',
             'case-studies/express',
             'case-studies/fabricjs',
             'case-studies/fastify',

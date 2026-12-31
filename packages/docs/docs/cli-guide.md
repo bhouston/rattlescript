@@ -42,6 +42,12 @@ vsc check search.js
 
 [Diagnostics](diagnostics.md) explains each kind of result.
 
+### Follow a check
+
+In a terminal, `vsc check` rewrites one line with the current function. Finished results stay visible. A green ✓ means the proof passed, a red ✗ means the function could not be verified, and warnings appear in orange or yellow. The final report includes source locations and counterexamples. A diagnostic can also mean that verification stopped before a proof began.
+
+For an append-only log without colors or cursor movement, use `vsc check --reporter plain`. The default reporter does this automatically in CI or when either output stream is redirected. Set `NO_COLOR=1` to keep the live line without colors. Structured output, solver tracing, watch, review, coverage, test generation and loop proof commands keep their own output formats.
+
 ### Name files with globs
 
 `check`, `build`, `replay`, `suggest` and `vsc test` accept globs in place of file names. Put them in quotes, so that the shell does not expand them in its own way:

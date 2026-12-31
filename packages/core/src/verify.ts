@@ -60,6 +60,12 @@ export interface Options {
   onQuery?: (timing: QueryTiming) => void;
   /** Receive the number of non-trusted source functions submitted for verification in each group. */
   onChecked?: (count: number) => void;
+  /** Follow source functions in proof order. Diagnostics and warnings are in the final report. */
+  onProgress?: (
+    event:
+      | { name: string; status: 'checking' | 'failed' }
+      | { name: string; status: 'verified'; summary: ContractSummary; mayThrow: boolean },
+  ) => void;
   /** Receive clause counts for each verified declaration, including reused proofs. */
   onSummary?: (summary: ContractSummary) => void;
   /** Require an explicit ensures clause other than literal true on every executable value-returning function. */
@@ -308,6 +314,7 @@ export function createVerificationSession() {
           ...options,
           otherFiles,
           onQuery: config.onQuery,
+          onProgress: config.onProgress,
           onSummary: config.onSummary,
           onCheckedFrame: config.onCheckedFrame,
         },
