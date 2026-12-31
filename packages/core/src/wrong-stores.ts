@@ -1854,6 +1854,15 @@ export function wrongStores(
         if ([object, from].some((node) => mayFit(node, literal!, checker, !declares(node)))) return true;
         // A wider receiver matters when an object of the checked type reaches it in this program.
         if (ts.isClassLike(from) || !checker.isTypeAssignableTo(owner, checker.getTypeAtLocation(from))) return false;
+        // Copies into a fresh constant can supply its members, but cannot supply the object itself.
+        const initial = constantBinding(from, checker)?.declaration.initializer;
+        // A caller that uses the result of Object.assign can still get a narrower alias of the target.
+        if (
+          initial &&
+          ts.isObjectLiteralExpression(initial) &&
+          othersOf(initial).every((use) => use && ts.isExpressionStatement(outermost(use).parent))
+        )
+          return false;
         return flows()
           .originsOf(from)
           .some((node) => {

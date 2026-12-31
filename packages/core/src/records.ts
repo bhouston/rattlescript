@@ -610,6 +610,8 @@ export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | u
 
 /** The object types around a field, and how many fields may still be read. */
 export interface Reading {
+  /** Every return makes a new literal from scalar inputs. Its outer fields cannot have been changed. */
+  freshResult?: boolean;
   open: ts.Node[];
   budget: { left: number };
   /** The keys that the function reads. Without them, a key of an index signature cannot be read. */
@@ -675,7 +677,7 @@ function shapeOf(
   type: ts.TypeNode,
   checker: ts.TypeChecker,
   policy: Policy,
-  { open, budget, all, keys, arrays, lengths, unions }: Reading = reading(),
+  { open, budget, all, keys, arrays, lengths, unions, freshResult }: Reading = reading(),
 ): Shape | undefined {
   if (!found) return;
   const { owner, list } = found;
@@ -706,6 +708,7 @@ function shapeOf(
           policy,
           {
             open: [...open, owner],
+            ...(freshResult && { freshResult }),
             budget,
             ...(all && { all }),
             ...(inner && { keys: inner }),
@@ -837,7 +840,7 @@ function recordField(
   if (!indexed && (!id || !ts.isIdentifier(id) || id.text === '__proto__'))
     return unsupported(prop, 'Expected a plain field name other than __proto__');
   const name = indexed?.name ?? (id as ts.Identifier).text;
-  if (indexed || (isData(prop) && !isClassField(prop))) {
+  if (!reading?.freshResult && (indexed || (isData(prop) && !isClassField(prop)))) {
     const { parent } = prop;
     const own =
       given.keys ??
@@ -1372,7 +1375,7 @@ export function objectShape(
   type: ts.TypeNode | undefined,
   checker: ts.TypeChecker,
   policy: Policy,
-  also: Pick<Reading, 'lengths' | 'unions'> = {},
+  also: Pick<Reading, 'lengths' | 'unions' | 'freshResult'> = {},
 ): Shape | undefined {
   const arrays = type && onlyArrays(checker.getTypeFromTypeNode(type), checker);
   if (arrays && ![...arrays].some((name) => also.lengths?.().has(name))) return [];

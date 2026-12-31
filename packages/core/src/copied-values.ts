@@ -165,6 +165,9 @@ export function copiedValues(
     );
     return [method, ...others];
   };
+  // Resolve receivers together with argument flows below. Looking one up here can ask for
+  // the same method again, as in r = r.next() or r = wrap(r.next).
+  const receivers = new Map<ts.Expression, Set<ts.Expression>>();
   /**
    * The methods that a call through the type `any`, or through a cast, can run: those of the objects that the code gives the
    * receiver. A calculated name can select any compatible method on that object.
@@ -173,8 +176,9 @@ export function copiedValues(
     if (!isAccess(access)) return [];
     const name = ts.isPropertyAccessExpression(access) ? access.name.text : constantKey(access.argumentExpression);
     if (!isAny(access.expression) && unwrap(access.expression) === access.expression) return [];
-    return findOrigins(access.expression).flatMap((origin) => {
-      if (isAny(origin)) return [];
+    const origins = receivers.get(access.expression) ?? new Set<ts.Expression>();
+    receivers.set(access.expression, origins);
+    return [...origins].flatMap((origin) => {
       const member = partsOf(typeOf(origin)).flatMap((type) =>
         name !== undefined ? (checker.getPropertyOfType(type, name) ?? []) : checker.getPropertiesOfType(type),
       );
@@ -638,6 +642,12 @@ export function copiedValues(
   do {
     before = count;
     calls.forEach(pass);
+    // Calls supply new receiver origins. Each new origin can reveal further calls.
+    for (const [receiver, origins] of receivers) {
+      const size = origins.size;
+      for (const origin of findOrigins(receiver)) if (!isAny(origin)) origins.add(origin);
+      count += origins.size - size;
+    }
   } while (count > before);
 
   const origins = new Map<ts.Expression, ts.Expression[]>();
