@@ -1050,6 +1050,37 @@ export function symbolConstant(d: ts.VariableDeclaration, checker: ts.TypeChecke
   );
 }
 
+// A private instance cannot acquire an own segment method or escape to unchecked code.
+function privateSegmenter(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
+  const made = d.initializer;
+  const file = d.getSourceFile();
+  if (
+    !made ||
+    !ts.isNewExpression(made) ||
+    !ts.isIdentifier(d.name) ||
+    !ts.isExternalModule(file) ||
+    ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export ||
+    !ts.isPropertyAccessExpression(made.expression) ||
+    made.expression.getText() !== 'Intl.Segmenter' ||
+    !globalObject(made.expression.expression, checker) ||
+    !builtIn(checker.getSymbolAtLocation(made.expression.name)?.valueDeclaration)
+  )
+    return false;
+  return namesOf(file)
+    .get(d.name.text)
+    ?.every((use) => {
+      if (use === d.name || !bindingsOf(use).includes(d.name as ts.Identifier)) return true;
+      const access = use.parent;
+      return (
+        ts.isPropertyAccessExpression(access) &&
+        access.expression === use &&
+        access.name.text === 'segment' &&
+        ts.isCallExpression(access.parent) &&
+        access.parent.expression === access
+      );
+    });
+}
+
 /** Add the constants of a statement whose value is known, and give `unknown` the other declarations. */
 export function constant(
   node: ts.VariableStatement,
@@ -1088,7 +1119,8 @@ export function constant(
       unknown(d, 'Only top-level const declarations are supported');
     else if (!kind && varProblem(d, checker)) unknown(d, varProblem(d, checker)!);
     else if (lost) unknown(d, lost);
-    else if (kind === ts.NodeFlags.Const && !type && symbolConstant(d, checker)) constants.add(d);
+    else if (kind === ts.NodeFlags.Const && !type && (symbolConstant(d, checker) || privateSegmenter(d, checker)))
+      constants.add(d);
     else if (regex) {
       const problem = regexProblem(d, regex, checker, running, closedImports);
       if (problem) unknown(d, problem);
