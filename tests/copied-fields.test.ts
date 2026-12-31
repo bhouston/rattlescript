@@ -568,6 +568,19 @@ export class P {
     expect(await claims(given, body, fields)).toBe(false);
   });
 
+  test.each(['out[0] = x;', 'out.push(x);'])(
+    'checks guard callbacks before writes to an alias in %s',
+    async (write) => {
+      const store = (test: string) => `
+      function use(x: number | string, guard: (v: number | string) => v is number, out: number[]) {
+        if (guard(x)) ${write}
+      }
+      use(v, (x): x is number => ${test}, this.xs);`;
+      expect(await claims('v: number | string', store('x !== 0'))).toBe(false);
+      expect(await claims('v: number', store('x !== 0').replaceAll('number | string', 'number'))).toBe(true);
+    },
+  );
+
   test('accepts direct primitive tests and guards whose bodies match the predicate', async () => {
     const fields = `xs: number[] = []; isNum(x: number | string): x is number { return typeof x === 'number'; }`;
     expect(await claims('v: number | string', 'if (this.isNum(v)) this.xs.push(v);', fields)).toBe(true);
