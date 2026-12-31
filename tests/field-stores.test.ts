@@ -1,9 +1,11 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterAll, expect, test } from 'vitest';
+import { afterAll, expect, test, vi } from 'vitest';
 import { loadProject } from '../packages/core/src/project.js';
 import { verify } from '../packages/core/src/verify.js';
+import ts from 'typescript';
+import { wrongStores } from '../packages/core/src/wrong-stores.js';
 
 // A method without a contract can store a value of another type than the declared one. Every proof about the field
 // relies on that type, so the methods that read the field are rejected.
@@ -1889,4 +1891,38 @@ test.each([
 
   expect(r.verified.includes('Box.valid')).toBe(ok);
   expect(r.messages.join()).toMatch(ok ? /^$/ : /^Field width/);
+});
+
+test('repeated writes compare receiver types once without hiding a mismatched value (#3133)', () => {
+  const file = join(dir, 'receivers.ts');
+  writeFileSync(
+    file,
+    `
+interface Box { value: number }
+interface Wide { value: number | string }
+declare const box: Box;
+const wide: Wide = box;
+${'wide.value = 1;'.repeat(30)}
+wide.value = 'bad';
+`,
+  );
+  const program = ts.createProgram([file], { noLib: true, strict: true });
+  const source = program.getSourceFile(file)!;
+  const checker = program.getTypeChecker();
+  const box = checker.getTypeAtLocation(source.statements[0]!);
+  const wide = checker.getTypeAtLocation(source.statements[1]!);
+  const widen = vi.spyOn(checker, 'getWidenedType');
+  const wrong = wrongStores(
+    program,
+    [source],
+    (name) => name,
+    (loc) => loc,
+    new Map(),
+    [],
+    () => undefined,
+  );
+  const message = wrong(box, 'value');
+  const calls = widen.mock.calls.filter(([input]) => input === wide);
+  expect(message).toContain('another type');
+  expect(calls.length).toBeLessThan(5);
 });

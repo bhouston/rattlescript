@@ -19,6 +19,7 @@ module.exports = {
           items: [
             'case-studies/animejs',
             'case-studies/archify',
+            'case-studies/astryx',
             'case-studies/axios',
             'case-studies/axios-eventsource',
             'case-studies/chartjs',
@@ -79,6 +80,7 @@ module.exports = {
             'case-studies/recharts',
             'case-studies/recordly',
             'case-studies/simple-statistics',
+            'case-studies/t3code',
             'case-studies/tanstack-router-ga4',
             'case-studies/threejs',
             'case-studies/tla-ts',

@@ -1,0 +1,149 @@
+diff --git a/src/datetime.js b/src/datetime.js
+index 4835dce..e4f9d01 100644
+--- a/src/datetime.js
++++ b/src/datetime.js
+@@ -786,5 +786,5 @@ export default class DateTime {
+    * @param {string} [options.locale] - a locale to set on the resulting DateTime instance
+-   * @param {string} options.outputCalendar - the output calendar to set on the resulting DateTime instance
+-   * @param {string} options.numberingSystem - the numbering system to set on the resulting DateTime instance
+-   * @param {string} options.weekSettings - the week settings to set on the resulting DateTime instance
++   * @param {string} [options.outputCalendar] - the output calendar to set on the resulting DateTime instance
++   * @param {string} [options.numberingSystem] - the numbering system to set on the resulting DateTime instance
++   * @param {string} [options.weekSettings] - the week settings to set on the resulting DateTime instance
+    * @return {DateTime}
+@@ -814,5 +814,5 @@ export default class DateTime {
+    * @param {string} [options.locale] - a locale to set on the resulting DateTime instance
+-   * @param {string} options.outputCalendar - the output calendar to set on the resulting DateTime instance
+-   * @param {string} options.numberingSystem - the numbering system to set on the resulting DateTime instance
+-   * @param {string} options.weekSettings - the week settings to set on the resulting DateTime instance
++   * @param {string} [options.outputCalendar] - the output calendar to set on the resulting DateTime instance
++   * @param {string} [options.numberingSystem] - the numbering system to set on the resulting DateTime instance
++   * @param {string} [options.weekSettings] - the week settings to set on the resulting DateTime instance
+    * @return {DateTime}
+@@ -834,16 +834,16 @@ export default class DateTime {
+    * @param {Object} obj - the object to create the DateTime from
+-   * @param {number} obj.year - a year, such as 1987
+-   * @param {number} obj.month - a month, 1-12
+-   * @param {number} obj.day - a day of the month, 1-31, depending on the month
+-   * @param {number} obj.ordinal - day of the year, 1-365 or 366
+-   * @param {number} obj.weekYear - an ISO week year
+-   * @param {number} obj.weekNumber - an ISO week number, between 1 and 52 or 53, depending on the year
+-   * @param {number} obj.weekday - an ISO weekday, 1-7, where 1 is Monday and 7 is Sunday
+-   * @param {number} obj.localWeekYear - a week year, according to the locale
+-   * @param {number} obj.localWeekNumber - a week number, between 1 and 52 or 53, depending on the year, according to the locale
+-   * @param {number} obj.localWeekday - a weekday, 1-7, where 1 is the first and 7 is the last day of the week, according to the locale
+-   * @param {number} obj.hour - hour of the day, 0-23
+-   * @param {number} obj.minute - minute of the hour, 0-59
+-   * @param {number} obj.second - second of the minute, 0-59
+-   * @param {number} obj.millisecond - millisecond of the second, 0-999
++   * @param {number} [obj.year] - a year, such as 1987
++   * @param {number} [obj.month] - a month, 1-12
++   * @param {number} [obj.day] - a day of the month, 1-31, depending on the month
++   * @param {number} [obj.ordinal] - day of the year, 1-365 or 366
++   * @param {number} [obj.weekYear] - an ISO week year
++   * @param {number} [obj.weekNumber] - an ISO week number, between 1 and 52 or 53, depending on the year
++   * @param {number} [obj.weekday] - an ISO weekday, 1-7, where 1 is Monday and 7 is Sunday
++   * @param {number} [obj.localWeekYear] - a week year, according to the locale
++   * @param {number} [obj.localWeekNumber] - a week number, between 1 and 52 or 53, depending on the year, according to the locale
++   * @param {number} [obj.localWeekday] - a weekday, 1-7, where 1 is the first and 7 is the last day of the week, according to the locale
++   * @param {number} [obj.hour] - hour of the day, 0-23
++   * @param {number} [obj.minute] - minute of the hour, 0-59
++   * @param {number} [obj.second] - second of the minute, 0-59
++   * @param {number} [obj.millisecond] - millisecond of the second, 0-999
+    * @param {Object} opts - options for creating this DateTime
+@@ -851,5 +851,5 @@ export default class DateTime {
+    * @param {string} [opts.locale='system\'s locale'] - a locale to set on the resulting DateTime instance
+-   * @param {string} opts.outputCalendar - the output calendar to set on the resulting DateTime instance
+-   * @param {string} opts.numberingSystem - the numbering system to set on the resulting DateTime instance
+-   * @param {string} opts.weekSettings - the week settings to set on the resulting DateTime instance
++   * @param {string} [opts.outputCalendar] - the output calendar to set on the resulting DateTime instance
++   * @param {string} [opts.numberingSystem] - the numbering system to set on the resulting DateTime instance
++   * @param {string} [opts.weekSettings] - the week settings to set on the resulting DateTime instance
+    * @example DateTime.fromObject({ year: 1982, month: 5, day: 25}).toISODate() //=> '1982-05-25'
+@@ -906,2 +906,3 @@ export default class DateTime {
+       defaultValues,
++      /** @type {ReturnType<typeof tsToObj> | ReturnType<typeof gregorianToWeek> | ReturnType<typeof gregorianToOrdinal>} */
+       objNow = tsToObj(tsNow, offsetProvis);
+@@ -1005,5 +1006,5 @@ export default class DateTime {
+    * @param {string} [opts.locale='system's locale'] - a locale to set on the resulting DateTime instance
+-   * @param {string} opts.outputCalendar - the output calendar to set on the resulting DateTime instance
+-   * @param {string} opts.numberingSystem - the numbering system to set on the resulting DateTime instance
+-   * @param {string} opts.weekSettings - the week settings to set on the resulting DateTime instance
++   * @param {string} [opts.outputCalendar] - the output calendar to set on the resulting DateTime instance
++   * @param {string} [opts.numberingSystem] - the numbering system to set on the resulting DateTime instance
++   * @param {string} [opts.weekSettings] - the week settings to set on the resulting DateTime instance
+    * @example DateTime.fromRFC2822('25 Nov 2016 13:23:12 GMT')
+@@ -1026,5 +1027,5 @@ export default class DateTime {
+    * @param {string} [opts.locale='system's locale'] - a locale to set on the resulting DateTime instance
+-   * @param {string} opts.outputCalendar - the output calendar to set on the resulting DateTime instance
+-   * @param {string} opts.numberingSystem - the numbering system to set on the resulting DateTime instance
+-   * @param {string} opts.weekSettings - the week settings to set on the resulting DateTime instance
++   * @param {string} [opts.outputCalendar] - the output calendar to set on the resulting DateTime instance
++   * @param {string} [opts.numberingSystem] - the numbering system to set on the resulting DateTime instance
++   * @param {string} [opts.weekSettings] - the week settings to set on the resulting DateTime instance
+    * @example DateTime.fromHTTP('Sun, 06 Nov 1994 08:49:37 GMT')
+@@ -1048,5 +1049,5 @@ export default class DateTime {
+    * @param {string} [opts.locale='en-US'] - a locale string to use when parsing. Will also set the DateTime to this locale
+-   * @param {string} opts.numberingSystem - the numbering system to use when parsing. Will also set the resulting DateTime to this numbering system
+-   * @param {string} opts.weekSettings - the week settings to set on the resulting DateTime instance
+-   * @param {string} opts.outputCalendar - the output calendar to set on the resulting DateTime instance
++   * @param {string} [opts.numberingSystem] - the numbering system to use when parsing. Will also set the resulting DateTime to this numbering system
++   * @param {string} [opts.weekSettings] - the week settings to set on the resulting DateTime instance
++   * @param {string} [opts.outputCalendar] - the output calendar to set on the resulting DateTime instance
+    * @return {DateTime}
+@@ -1087,5 +1088,5 @@ export default class DateTime {
+    * @param {string} [opts.locale='en-US'] - a locale string to use when parsing. Will also set the DateTime to this locale
+-   * @param {string} opts.numberingSystem - the numbering system to use when parsing. Will also set the resulting DateTime to this numbering system
+-   * @param {string} opts.weekSettings - the week settings to set on the resulting DateTime instance
+-   * @param {string} opts.outputCalendar - the output calendar to set on the resulting DateTime instance
++   * @param {string} [opts.numberingSystem] - the numbering system to use when parsing. Will also set the resulting DateTime to this numbering system
++   * @param {string} [opts.weekSettings] - the week settings to set on the resulting DateTime instance
++   * @param {string} [opts.outputCalendar] - the output calendar to set on the resulting DateTime instance
+    * @example DateTime.fromSQL('2017-05-15')
+@@ -1108,3 +1109,3 @@ export default class DateTime {
+    * @param {string} reason - simple string of why this DateTime is invalid. Should not contain parameters or anything else data-dependent.
+-   * @param {string} [explanation=null] - longer explanation, may include parameters and other useful debugging information
++   * @param {string|null} [explanation=null] - longer explanation, may include parameters and other useful debugging information
+    * @return {DateTime}
+@@ -2334,3 +2335,3 @@ export default class DateTime {
+    * @param {string} [options.style="long"] - the style of units, must be "long", "short", or "narrow"
+-   * @param {string|string[]} options.unit - use a specific unit or array of units; if omitted, or an array, the method will pick the best unit. Use an array or one of "years", "quarters", "months", "weeks", "days", "hours", "minutes", or "seconds"
++   * @param {string|string[]} [options.unit] - use a specific unit or array of units; if omitted, or an array, the method will pick the best unit. Use an array or one of "years", "quarters", "months", "weeks", "days", "hours", "minutes", or "seconds"
+    * @param {boolean} [options.round=true] - whether to round the numbers in the output.
+@@ -2338,4 +2339,4 @@ export default class DateTime {
+    * @param {number} [options.padding=0] - padding in milliseconds. This allows you to round up the result if it fits inside the threshold. Don't use in combination with {round: false} because the decimal output will include the padding.
+-   * @param {string} options.locale - override the locale of this DateTime
+-   * @param {string} options.numberingSystem - override the numberingSystem of this DateTime. The Intl system may choose not to honor this
++   * @param {string} [options.locale] - override the locale of this DateTime
++   * @param {string} [options.numberingSystem] - override the numberingSystem of this DateTime. The Intl system may choose not to honor this
+    * @example DateTime.now().plus({ days: 1 }).toRelative() //=> "in 1 day"
+@@ -2370,5 +2371,5 @@ export default class DateTime {
+    * @param {DateTime} [options.base=DateTime.now()] - the DateTime to use as the basis to which this time is compared. Defaults to now.
+-   * @param {string} options.locale - override the locale of this DateTime
+-   * @param {string} options.unit - use a specific unit; if omitted, the method will pick the unit. Use one of "years", "quarters", "months", "weeks", or "days"
+-   * @param {string} options.numberingSystem - override the numberingSystem of this DateTime. The Intl system may choose not to honor this
++   * @param {string} [options.locale] - override the locale of this DateTime
++   * @param {string} [options.unit] - use a specific unit; if omitted, the method will pick the unit. Use one of "years", "quarters", "months", "weeks", or "days"
++   * @param {string} [options.numberingSystem] - override the numberingSystem of this DateTime. The Intl system may choose not to honor this
+    * @example DateTime.now().plus({ days: 1 }).toRelativeCalendar() //=> "tomorrow"
+diff --git a/src/duration.js b/src/duration.js
+index 1318745..a85bf5c 100644
+--- a/src/duration.js
++++ b/src/duration.js
+@@ -263,2 +263,4 @@ export default class Duration {
+      * @access private
++     * @readonly
++     * @type {true}
+      */
+@@ -320,3 +322,3 @@ export default class Duration {
+    *
+-   * @param {Object | number | Duration} durationLike
++   * @param {(object & {isLuxonDuration?: never}) | number | Duration} durationLike
+    * One of:
+@@ -422,4 +424,4 @@ export default class Duration {
+    * Check if an object is a Duration. Works across context boundaries
+-   * @param {object} o
+-   * @return {boolean}
++   * @param {object & {isLuxonDuration?: boolean}} o
++   * @return {o is object & {isLuxonDuration: true}}
+    */
