@@ -260,6 +260,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **String transformations.** `castResult` permits a generic function to return a string cast to a mapping such as `Uppercase<T>` or a conditional that widens it to `string`. The proof checks the string expression against its contract. A caller cannot use the cast as evidence of a literal result, even for a literal argument.
 
+**Conditional scalars.** `scalarSort` accepts a conditional input bounded by a union of scalar kinds and checks the function for that whole union. For a distributive result such as `T extends string ? string : number` on `T extends string | number`, `widenedParameter` checks that each branch widens its own kind. A cast of the corresponding parameter preserves the original value.
+
 **Type assertions.** `lower-unknown.ts` checks the value behind both `x as T` and `<T>x`. A literal union needs proof that the value belongs to it. For a return cast to a string type parameter, `refuseCastResult` in `declared-sorts.ts` stops callers from assuming a narrower result.
 
 **Boolean conversion to a number.** `conversion` in `lower-math.ts` lowers a call to the global `Number(b)` on a boolean to `b ? 1 : 0`. The test evaluates the argument once and `integer` gives the result the numeric sort of the current mode.
