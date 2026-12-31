@@ -3439,6 +3439,7 @@ export function lower(
               external || trusted
                 ? undefined
                 : objectUnion(type, checker, numericPolicy, {
+                    omitted,
                     ...reading(keys),
                     ...withUnions(checker, numericPolicy),
                     besideFunction: !omitted && !param.initializer,

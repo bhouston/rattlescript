@@ -244,6 +244,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **Opaque union parameters.** When a callback appears beside a tuple or a generic key, `opaqueUnion` in `declared-sorts.ts` checks the parameter as an arbitrary JavaScript value. The proof can compare it with `undefined` without gaining a callable signature or knowledge of the tuple elements.
 
+**Optional scalar or record parameters.** `objectUnion` in `records.ts` includes `undefined` in the input kinds for a parameter with `?`, even though its annotation omits that member. The missing case has no fields. This also works for records of optional flags when TypeScript accepts no primitive for the record.
+
 **Evaluation order.** For arithmetic returns, `lower-updates.ts` emits a leading prefix or compound update before the expression that reads the new value. For a conditional update it saves the condition in a temporary and branches on it. The lowering also recognizes a function parameter by its declaration for a `typeof` guard, and preserves the time value of a copied Date through unary plus.
 
 **Classifying products.** When a conditional selects a factor, `arithmetic` in `float64.ts` can decide `Number.isNaN(a * b)` from the operands. The product is `NaN` exactly when an operand is `NaN` or a signed zero multiplies an infinity. This handles a scale factor chosen from a table. With ordinary factors, the NaN check uses the product itself, so a loop invariant can share the same term with a sign comparison. The engine builds this test only on demand, so an unrelated interpolation proof gets no extra terms. Checks of the numeric result still use the rounded multiplication.

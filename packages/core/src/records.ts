@@ -622,6 +622,8 @@ export interface Reading {
   arrays?: boolean;
   /** A required parameter can have a function in place of the entire record. */
   besideFunction?: boolean;
+  /** The parameter itself may be omitted even when its annotation excludes undefined. */
+  omitted?: boolean;
   /** In an element of an array, the fields with an array whose length can be read. */
   lengths?: () => Set<string>;
   /** The fields of a field whose type is a tagged union. See `taggedShape`. */
@@ -1526,8 +1528,12 @@ export function objectUnion(
   // A type of the platform such as Date is no plain object. `scalarUnion` knows those that can be in a union.
   if (held!.getSymbol()?.declarations?.some(builtIn)) return;
   // A scalar in the place of the object would not have the kind `object`.
-  if (canBeFalse(held!, checker) || takesScalar(held!, checker)) return;
-  const kinds = scalarUnion(given, nilOf(given), false, false, held);
+  const nil = nilOf(given);
+  if (reading?.omitted) nil.undefined = true;
+  const kinds = scalarUnion(given, nil, false, false, held);
+  // An optional parameter already has an explicit missing case. Fields may
+  // all be optional there if no primitive is assignable to the record.
+  if (takesScalar(held!, checker) || (!reading?.omitted && canBeFalse(held!, checker))) return;
   const members = kinds ? membersOf(type!, checker) : [];
   const object = members.filter((member) => checker.getTypeFromTypeNode(member).flags & ts.TypeFlags.Object);
   if (!kinds || object.length !== 1) return;
