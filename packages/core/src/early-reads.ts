@@ -1023,6 +1023,8 @@ function walk(
   };
   /** The body of the code that runs, if it certainly runs on the new object. */
   let body: ts.Node | undefined;
+  /** A synchronous method called as a statement, whose return value the caller discards. */
+  let discarded: Code | undefined;
   /** Whether a member that is checked runs. Its proof takes in the code of the members that it calls. */
   let checked = false;
   let emptyReturn: ts.Node | undefined;
@@ -1609,7 +1611,14 @@ function walk(
       return;
     }
     if (args.some(isObject) || self) sources.add(code.getSourceFile());
+    const ignoresResult =
+      !!call &&
+      ts.isExpressionStatement(call.parent) &&
+      ts.isMethodDeclaration(code) &&
+      !isGenerator(code) &&
+      !(ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async);
     const id = [
+      ignoresResult,
       patched,
       leaked,
       capturing.size,
@@ -1662,13 +1671,14 @@ function walk(
     const previous = argumentsOf.get(code);
     argumentsOf.set(code, args);
     const start = copy(set);
-    const outer = [exits, breaks, body, checked, setterValue, emptyReturn, caught, omittedIn] as const;
+    const outer = [exits, breaks, body, checked, setterValue, emptyReturn, caught, omittedIn, discarded] as const;
     caught ||= !!(ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async);
     emptyReturn = checked || invariant ? undefined : emptyReturnGuard(code);
     omittedIn = emptySuper ? code : undefined;
     setterValue = present;
     checked ||= isChecked(code);
     body = sure ? code.body : undefined;
+    discarded = ignoresResult ? code : undefined;
     exits = [];
     breaks = [];
     const known = new Set(strangers);
@@ -1692,7 +1702,7 @@ function walk(
     if (ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async || isGenerator(code)) set = both(start, set);
     // Another function, which does not throw, can run instead of this one.
     if (guess) set ??= start;
-    [exits, breaks, body, checked, setterValue, emptyReturn, caught, omittedIn] = outer;
+    [exits, breaks, body, checked, setterValue, emptyReturn, caught, omittedIn, discarded] = outer;
     strangers = known;
     if (previous) argumentsOf.set(code, previous);
     else argumentsOf.delete(code);
@@ -2087,6 +2097,7 @@ function walk(
 
   function call(node: ts.CallExpression | ts.NewExpression, self: boolean) {
     const sharedBeforeCall = escaped;
+    const leakedBeforeCall = leaked;
     const callee = unwrap(node.expression);
     // `f(...[a, b])` is `f(a, b)`.
     const args = [...(node.arguments ?? [])].flatMap((arg) =>
@@ -2125,6 +2136,8 @@ function walk(
     } else if (!target) visit(callee, self);
     for (const arg of args) if (!isFunctionValue(arg)) look(arg, self);
     if (!set) return;
+    // An argument can expose the object during evaluation, as in callback(this.start()).
+    if (wide && !leakedBeforeCall && leaked) outside(node, self);
     const values = passed(args, self, typeof target === 'object' ? [target, ...(target.also ?? [])] : []);
     if (wide && isAccess(callee)) {
       if (callbacks.size) {
@@ -2356,6 +2369,9 @@ function walk(
       return parent.initializer !== node || (!!symbol && isFixed(symbol, checker));
     }
     if (ts.isExpressionStatement(parent) || ts.isTypeOfExpression(parent)) return true;
+    // A fluent method can return this without giving any other code access to it.
+    if (discarded && ts.isReturnStatement(parent) && ts.findAncestor(parent, ts.isFunctionLike) === discarded)
+      return true;
     if (ts.isBinaryExpression(parent)) {
       const { kind } = parent.operatorToken;
       return equal.includes(kind) || unequal.includes(kind);
@@ -2614,7 +2630,11 @@ function walk(
         const from = isSuper ? chain.indexOf(ts.findAncestor(node, ts.isClassLike)!) + 1 : 0;
         if (key !== undefined && isSuper) get(node, key, from);
         else if (key !== undefined) through(node.expression, self, () => get(node, key));
-        else if (wide) for (const one of reached!().step(node).reads) readAll(one.node);
+        else if (wide)
+          for (const { node: at, key: name } of reached!().step(node).reads) {
+            if (name === undefined) readAll(at);
+            else maybe(() => get(at, name, from));
+          }
       }
     } else if (ts.isBinaryExpression(node)) {
       const op = node.operatorToken.kind;
