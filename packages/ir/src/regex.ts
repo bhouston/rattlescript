@@ -372,6 +372,54 @@ export function matchFacts(literal: string): { min: number; max: number; units: 
   return { min, max, units: units.union(...sets) };
 }
 
+/** What is known of a pattern as the separator of `split`. */
+export interface Separator {
+  /**
+   * The strings that a match can be, if `parseMatch` cannot tell the match. A match starts at the first of `units`, and
+   * its text is the first of `texts` that the string has there, if these are given.
+   */
+  loose?: { choices: Regex; texts?: string[] };
+  /** Each match has one of these units, and no part has any, which already says that no match is left in a part. */
+  units?: CharSet;
+  /** Each match ends with one of `units`, so the last part is what follows the last of them. */
+  ends: boolean;
+}
+
+/** Parse the separator of a split, or throw an Error that says why it is unsupported. */
+export function parseSeparator(literal: string): Separator {
+  const pattern = parsed(literal);
+  const match = exactMatch(literal);
+  const { units } = matchFacts(literal);
+  if (match && !match.start && !match.end) {
+    const ends = match.pivot.length === 1 && match.tail.every((run) => run.units.isSubsetOf(units));
+    return { ...(match.pivot.length === 1 && { units }), ends };
+  }
+  if (pattern.membershipOnly) unsupported(literal, pattern.membershipOnly);
+  const { branches } = pattern;
+  if (branches.some(({ start, end }) => start || end)) unsupported(literal, 'the anchors ^ and $ in split');
+  visitRegExpAST(new RegExpParser().parsePattern(literal.slice(1, literal.lastIndexOf('/'))), {
+    onCapturingGroupEnter: () =>
+      unsupported(literal, 'a capturing group in split, which adds its text to the parts. Use (?:...)'),
+  });
+  const items = branches.map((branch): Regex => ({ kind: 'seq', items: branch.items }));
+  const choices: Regex = { kind: 'alt', items };
+  if (!lengthsOf(choices)[0]) unsupported(literal, 'a pattern that can match an empty string');
+  // Texts that start and end with a unit that is a match by itself. If none of the texts of an alternative starts another
+  // one, the place where a match starts and the alternative tell its text.
+  const texts = items.map(textsOf);
+  const known = (codes: number[]) => units.has(codes[0]!) && units.has(codes.at(-1)!);
+  const starts = (a: number[], b: number[]) => a !== b && a.length <= b.length && a.every((code, i) => b[i] === code);
+  const ordered = texts.every((all) =>
+    all?.every((a) => known(a) && !all.some((b) => starts(a, b) && a.length < b.length)),
+  );
+  if (!ordered) return { loose: { choices }, ends: false };
+  return {
+    loose: { choices, texts: texts.flatMap((all) => all!.map((codes) => String.fromCharCode(...codes))) },
+    units,
+    ends: true,
+  };
+}
+
 /** The arguments of a `slice` of the input. */
 export type Place = { from: number; to?: number };
 /**
@@ -583,10 +631,6 @@ export function fixedText({ start, end, runs }: Match): string | undefined {
   });
   return start || end || !codes.length || codes.includes(-1) ? undefined : String.fromCharCode(...codes);
 }
-
-/** Whether each unit that can be in a match starts one, so that nothing in a set of units is left between matches. */
-export const coversSet = ({ start, end, lead, pivot, tail }: Match): boolean =>
-  !start && !end && !lead && pivot.length === 1 && tail.every((run) => run.units.isSubsetOf(pivot[0]!));
 
 /** The strings that some runs match, one after the other. */
 export const runsRegex = (runs: Run[]): Regex => ({

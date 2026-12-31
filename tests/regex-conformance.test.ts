@@ -6,7 +6,16 @@ import { verify } from '../packages/core/src/verify.js';
 
 // Keep Node's computation independent of the code that the verifier reads. In particular, do not use
 // the verifier's pattern parser to select cases or decide what results to expect.
-type Operation = 'test' | 'match' | 'match[1]' | 'split[0]' | 'split[1]' | 'replace' | 'replace capture' | 'normalize';
+type Operation =
+  | 'test'
+  | 'match'
+  | 'match[1]'
+  | 'split[0]'
+  | 'split[1]'
+  | 'split.at(-1)'
+  | 'replace'
+  | 'replace capture'
+  | 'normalize';
 function operation(kind: Operation, pattern: RegExp, input: string) {
   const re = new RegExp(pattern);
   switch (kind) {
@@ -20,6 +29,8 @@ function operation(kind: Operation, pattern: RegExp, input: string) {
       return { body: `return input.split(${re})[0];`, value: input.split(re)[0]! };
     case 'split[1]':
       return { body: `return input.split(${re})[1] ?? '!';`, value: input.split(re)[1] ?? '!' };
+    case 'split.at(-1)':
+      return { body: `return input.split(${re}).at(-1)!;`, value: input.split(re).at(-1)! };
     default: {
       const replacement = kind === 'replace' ? '-' : kind === 'replace capture' ? '$2-$1' : '\n';
       return {
@@ -42,7 +53,9 @@ const rows: [RegExp, string[], Operation[], string?][] = [
   [/a+b+$/, ['aabb'], membership],
   [/a+b+$/, ['aabb'], ['replace'], 'a match at the end that can start in several places'],
   [/a*/, ['a'], ['split[0]'], 'a pattern that can match an empty string'],
-  [/,|;/, ['a;b'], ['split[0]'], 'alternatives'],
+  [/,|;/, ['a;b'], ['split[0]', 'split[1]', 'split.at(-1)']],
+  [/\r\n|\n|\r/, ['a\r\nb', '\n'], ['split[0]', 'split[1]', 'split.at(-1)']],
+  [/(?:,)|(;)/, ['a;b'], ['split[0]'], 'a capturing group in split, which adds its text to the parts. Use (?:...)'],
   [/\ba/, ['a'], membership, 'word boundaries'],
   [/^.$/u, ['😀'], membership, 'the u flag'],
   [/\r\n?/g, ['\r'], ['normalize']],

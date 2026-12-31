@@ -2820,7 +2820,7 @@ class Execution {
     const owner = ctx.Function.declare('flatOwner' + id, ctx.Int.sort(), ctx.Int.sort()).call(at) as Arith;
     const input = (source.read(owner) as StringTerm).z;
     const part = (parts.read(at) as StringTerm).z;
-    const separator = stringLiteral(ctx, e.body.separator);
+    const { z: separator } = this.expr(e.body.separator, env, path) as StringTerm;
     const inside = at.ge(0).and(at.lt(length));
     const facts = ctx.And(
       owner.ge(0),
@@ -3184,18 +3184,28 @@ class Execution {
       }
       case 'matchLengths':
       case 'parts': {
+        const text = (x: Expr) => (this.expr(x, env, path) as StringTerm).z;
         const { z } = this.expr(e.operand, env, path) as StringTerm;
         // Only facts about the parts are known, so a counterexample can be impossible.
         this.fresh++;
         const define = (assume: Bool) => this.queries.push({ assume });
         const array =
           e.kind === 'parts'
-            ? splitParts(this.ctx, z, e, define)
+            ? splitParts(this.ctx, z, text(e.separator), e.regex, define)
             : matchLengths(this.ctx, z, e.regex, e.floating, define);
         // JavaScript throws a RangeError for more parts than an array can hold.
         this.reach('string', lengthBound({ sort: 'string', z }), path, e.loc, this.short(z));
         this.queries.push({ assume: array.length.le(z.length().add(1)) });
-        return this.locally(array, path, e.loc);
+        if (e.kind !== 'parts' || !e.limit) return this.locally(array, path, e.loc);
+        // §22.1.3.23: ToUint32 of the limit, which JavaScript converts after the separator.
+        const most = (this.expr(e.limit, env, path) as IntegerTerm).z;
+        const limit = this.ctx.isIntVal(most)
+          ? this.ctx.Int.val(BigInt.asUintN(32, most.value()))
+          : (most.mod(2 ** 32) as Arith);
+        // No array has more parts than this.
+        if (this.ctx.isIntVal(limit) && limit.value() >= maxLength) return this.locally(array, path, e.loc);
+        const { parts: _, length, ...first } = array;
+        return this.locally({ ...first, length: this.ctx.If(length.le(limit), length, limit) }, path, e.loc);
       }
       case 'record': {
         const ids = this.array(e.elements!, env);
@@ -4738,9 +4748,11 @@ class Execution {
           init.kind === 'call' &&
           this.functions.some((fn) => fn.name === init.name && fn.lemma);
         if (proof && this.starting) throw new Unsupported(loc, 'A started call cannot contain a proof');
-        const value = proof
+        const value: AnyTerm | Shared | undefined = proof
           ? this.unexecuted(() => this.call(init, env, path, true).result)
-          : this.anyExpr(init, env, path);
+          : this.isArrayExpr(init)
+            ? { sort: 'shared', array: this.arrayValue(init, env, path) }
+            : this.anyExpr(init, env, path);
         // A call in it can change fields, so it runs in this state and not in a copy.
         const before = env.get(e.name);
         env.set(e.name, value);

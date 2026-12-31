@@ -104,16 +104,14 @@ test.each([
   expect(report.diagnostics[0]!.abstract).toBe(true);
 });
 
-const split = 'The index is a literal from 0 to 8, or -1';
-const separator = 'split needs a string literal or a regular expression as the separator, without a limit';
 test.each([
-  ['s.split(s)[0]', separator],
-  ["s.split(',')[n]", split],
-  ["s.split(',')[9]", split],
-  ["s.split(',')[0.5]", split],
-  ["s.split(',', 2)[0]", separator],
+  ['s.split(s)[0]', 's.split(s)[0] can be undefined'],
+  ["s.split(',')[n]", 'Array index out of bounds'],
+  ["s.split(',')[9]", 'Array index out of bounds'],
+  ["s.split(',')[0.5]", 'Conversion to int requires a safe integer'],
+  ["s.split(',', n)[0]", "s.split(',', n)[0] can be undefined"],
   ["s.split(',')", 'TS2322'],
-  ['s.split(/,|;/)[0]', 'Unsupported regular expression /,|;/: alternatives'],
+  ['s.split(/,|;/)[1]', 's.split(/,|;/)[1] can be undefined'],
   ["s.split('')[0]", "s.split('')[0] can be undefined"],
   ["s.split(',')[1]", "s.split(',')[1] can be undefined"],
   ["s.padStart(3, 'ab')", 'String method padStart needs a string literal of one code unit to pad with'],

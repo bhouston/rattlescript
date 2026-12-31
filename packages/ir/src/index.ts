@@ -28,7 +28,6 @@ export type { Premise, Support } from './premises.js';
 export {
   type Match,
   countDelimiter,
-  coversSet,
   exactMatch,
   fixedText,
   literalParts,
@@ -41,6 +40,7 @@ export {
   type Place,
   parseMatch,
   parseRegex,
+  parseSeparator,
 } from './regex.js';
 export {
   type ReplayInput,

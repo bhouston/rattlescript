@@ -6,11 +6,13 @@ import {
   matchFacts,
   parseMatch,
   parseRegex,
+  parseSeparator,
   regexTerm,
   runsRegex,
   without,
   type Regex,
   type Run,
+  type Separator,
 } from './regex.js';
 import { stringLiteral } from './terms.js';
 
@@ -250,15 +252,21 @@ export function partsTerm(ctx: Context, s: Seq, separator: Seq): Arith {
   return ctx.Function.declare('#string.parts', string, string, int).call(s, separator) as Arith;
 }
 
-/** §22.1.3.23: the length of `s.split(separator)` for a nonempty constant separator. */
-export function partCount(ctx: Context, s: Seq, separator: Seq, assume: Assume): Arith {
+/** §22.1.3.23: the length of `s.split(separator)` for a separator that is not empty. `known` says that it is a constant. */
+export function partCount(ctx: Context, s: Seq, separator: Seq, assume: Assume, known = true): Arith {
   const count = partsTerm(ctx, s, separator);
   const [n, width] = [s.length(), separator.length()];
   // Without the matches, which do not overlap, the string is shorter by their length.
-  const rest = s.replaceAll(separator, ctx.String.val(''));
-  assume(count.sub(1).mul(width).eq(n.sub(rest.length())));
+  if (known)
+    assume(
+      count
+        .sub(1)
+        .mul(width)
+        .eq(n.sub(s.replaceAll(separator, ctx.String.val('')).length())),
+    );
   assume(count.ge(1));
-  assume(count.sub(1).mul(width).le(n));
+  // The product of two unknown lengths is hard for the solver.
+  assume((known ? count.sub(1).mul(width) : count.sub(1)).le(n));
   // The solver knows little about replaceAll, so state how the first matches relate to the count.
   let start: Arith = ctx.Int.val(0);
   let found = ctx.Bool.val(true);
@@ -269,6 +277,44 @@ export function partCount(ctx: Context, s: Seq, separator: Seq, assume: Assume):
     start = at.add(width);
   }
   return count;
+}
+
+/** The first match of a separator of which mainly the matching strings are known, and the text on both sides. */
+function looseMatch(ctx: Context, s: Seq, literal: string, { loose, units }: Separator, assume: Assume) {
+  const { choices, texts } = loose!;
+  const none = ctx.String.val('');
+  const [before, match, after] = ['before', 'match', 'after'].map((name) => declare(ctx, `${name} ${literal}`)(s)) as [
+    Seq,
+    Seq,
+    Seq,
+  ];
+  assume(s.eq(before.concat(match).concat(after)));
+  if (!texts) {
+    const found = matches(s, literal);
+    assume(matches(before, literal).not());
+    assume(found.not().implies(before.eq(s)));
+    assume(found.implies(ctx.InRe(match, regexTerm(ctx, choices))));
+    return { found, before, match: ctx.If(found, match, none), after };
+  }
+  // Each of the units is a match, and no match starts elsewhere. So there is one if more than the text before it is left.
+  const [n, at] = [s.length(), before.length()];
+  const found = at.lt(n);
+  const rest = match.concat(after);
+  const terms = texts.map((text) => stringLiteral(ctx, text));
+  assume(ctx.InRe(before, regexTerm(ctx, without(units!))));
+  assume(found.implies(ctx.Or(...terms.map((text) => text.prefixOf(rest)))));
+  const first = terms.reduceRight((other, text) => ctx.If(text.prefixOf(rest), text, other));
+  assume(match.eq(ctx.If(found, first, none)));
+  // The solver finds the parts of a known string by their places.
+  let place: Arith = n;
+  for (const text of texts.filter(({ length }) => length === 1)) {
+    const next = s.indexOf(stringLiteral(ctx, text), 0);
+    place = ctx.If(next.ge(0).and(next.lt(place)), next, place);
+  }
+  assume(at.eq(place));
+  const end = at.add(match.length());
+  assume(before.eq(s.extract(0, at)).and(after.eq(s.extract(end, n.sub(end)))));
+  return { found, before, match, after };
 }
 
 /** The first match of a regular expression, and the text on both sides. Without one, all of the string is before it and the match is empty. */
@@ -356,6 +402,12 @@ export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume
   };
 }
 
+/** The first match of the separator of a split. */
+export function splitMatch(ctx: Context, s: Seq, literal: string, assume: Assume) {
+  const separator = parseSeparator(literal);
+  return separator.loose ? looseMatch(ctx, s, literal, separator, assume) : firstMatch(ctx, s, literal, assume);
+}
+
 /** The index of the first match for a pattern of which only the matching strings are known. */
 export function matchIndex(ctx: Context, s: Seq, literal: string, assume: Assume): Arith {
   // oxlint-disable-next-line unicorn/no-array-sort
@@ -364,9 +416,9 @@ export function matchIndex(ctx: Context, s: Seq, literal: string, assume: Assume
   return at;
 }
 
-/** What comes after the last match, for a pattern whose matches are all the units of one set. */
+/** What comes after the last match, for a separator whose matches all end with one of its units, which no part has. */
 export function lastPart(ctx: Context, s: Seq, literal: string, assume: Assume): Seq {
-  const set: Regex = { kind: 'units', units: parseMatch(literal).pivot[0]! };
+  const set: Regex = { kind: 'units', units: parseSeparator(literal).units! };
   const [start, last] = ['toLast', 'last'].map((name) => declare(ctx, `${name} ${literal}`)(s)) as [Seq, Seq];
   assume(s.eq(start.concat(last)));
   assume(ctx.InRe(last, regexTerm(ctx, without(set.units))));
@@ -382,7 +434,7 @@ export function matchCount(ctx: Context, s: Seq, literal: string, assume: Assume
   assume(partsOf(s).le(s.length().add(1)));
   let rest = s;
   for (let k = 0; k < 3; k++) {
-    const { found, before, after } = firstMatch(ctx, rest, literal, assume);
+    const { found, before, after } = splitMatch(ctx, rest, literal, assume);
     lengths?.push(rest.length().sub(before.length()).sub(after.length()));
     assume(partsOf(rest).eq(ctx.If(found, partsOf(after).add(1), ctx.Int.val(1))));
     assume(partsOf(after).ge(1));

@@ -20,19 +20,19 @@ import {
   startAlternative,
   type Place,
   countDelimiter,
-  coversSet,
   endAlternatives,
   exactMatch,
   fixedText,
   literalParts,
   parseMatch,
   parseRegex,
+  parseSeparator,
   type Match,
   maxRepeat,
   overlaps,
 } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
-import { convert, executable, narrowTo, once, type Lowering, type Mode } from './lowering.js';
+import { convert, executable, narrowTo, nothing, once, type Lowering, type Mode } from './lowering.js';
 import { optionalPath } from './lower-records.js';
 import { tableRead } from './lower-tables.js';
 import { constantTable, namedConstant, regexOf, valueSymbol } from './module-scope.js';
@@ -81,8 +81,10 @@ export const constantRegExp = (lowering: Lowering, node: ts.Expression) =>
 // the array needs all parts, of which less is known.
 const maxPart = 8;
 const separatorForm =
-  'split needs a string literal or a regular expression as the separator, without a limit. Take the first parts with slice, as in const parts = s.split(","); const some = parts.slice(0, 2)';
-const splitForm = `To use the array of a split in a loop, a callback or with a variable index, give it a name, as in const parts = s.split(','). Without a name, only [index], .length, .at(index), .pop() and .shift() are supported. The index is a literal from 0 to ${maxPart}, or -1 in .at(-1)`;
+  'split needs a string or a regular expression as the separator, and at most an integer as the limit. A regular expression is a literal in the call or a constant';
+const splitForm = `The array of a split without a name supports [index], .length, .at(index), .pop(), .shift(), join and the searches of an array. The index of .at(index) is a literal from 0 to ${maxPart}, or -1. For another use, give it a name, as in const parts = s.split(',')`;
+const splitInCallback =
+  'Inside a callback or a quantifier, only a part at a literal index can be read from a split, with a string as the separator and without a limit';
 const namedForm = `Only shift() can change the named array of a split, so .pop() needs a split without a name. The index of .at(index) is a literal from 0 to ${maxPart}, or -1. For another one, test the length and use parts[index]`;
 
 /** Whether a call is `s.split(...)` on a string. */
@@ -118,8 +120,9 @@ function patternOf(
         : original;
     // Less is known of the result than for a match that is exact.
     if (replaces && hasAlternatives(regex)) return { text: regex, regex };
-    const match = parseMatch(regex);
-    const value = fixedText(match);
+    if (!replaces) parseSeparator(regex);
+    const match = replaces ? parseMatch(regex) : exactMatch(regex);
+    const value = match && fixedText(match);
     return value === undefined ? { text: regex, regex, match } : { text: value };
   } catch (error) {
     return fail(node, (error as Error).message);
@@ -218,13 +221,24 @@ function replaceFirst(
   return yes && no && { kind: 'conditional', test: test(alternatives[0]), yes, else: no, loc };
 }
 
-/** The separator of a supported split. */
-function separatorOf(lowering: Lowering, node: ts.CallExpression): Pattern {
-  const [separator] = node.arguments;
-  if (ts.isOptionalChain(node) || node.typeArguments || node.arguments.length !== 1) return fail(node, separatorForm);
-  const pattern = patternOf(lowering, separator, true) ?? fail(node, separatorForm);
-  if (pattern.match?.start || pattern.match?.end) fail(node, 'split needs a regular expression without ^ and $');
+/** The separator of a supported split, or undefined for a string that is not a constant. */
+function separatorOf(lowering: Lowering, node: ts.CallExpression): Pattern | undefined {
+  const [separator, , extra] = node.arguments;
+  if (ts.isOptionalChain(node) || node.typeArguments || !separator || extra || node.arguments.some(ts.isSpreadElement))
+    return fail(node, separatorForm);
+  const pattern = patternOf(lowering, separator, true);
+  if (!pattern && !stringType(lowering.checker.getTypeAtLocation(separator))) fail(node, separatorForm);
   return pattern;
+}
+
+/**
+ * The separator of a split whose parts at a literal index are reads of its string. Undefined for one that only its array
+ * describes: with a limit, or with a separator whose text or match is unknown.
+ */
+function directSeparator(lowering: Lowering, node: ts.CallExpression): Pattern | undefined {
+  const pattern = separatorOf(lowering, node);
+  if (node.arguments.length > 1 || !pattern) return;
+  return !pattern.regex || pattern.match || parseSeparator(pattern.regex).loose?.texts ? pattern : undefined;
 }
 
 /** The split that a const local holds, whose string is in a local of its own. One that `shift` changes has only the array. */
@@ -251,13 +265,12 @@ export function splitLocal(
   const split = splitOf(lowering.checker, d.name as ts.Identifier);
   if (!split) return;
   checkArrayBinding(d);
-  separatorOf(lowering, split);
   const { expression: source } = split.expression as ts.PropertyAccessExpression;
   const expr = lowering.expected(source, scope, executable, 'string');
   const loc = location(d);
   const symbol = lowering.checker.getSymbolAtLocation(d.name);
   if (symbol && lowering.shifted.has(symbol)) {
-    const parts = partsOf(lowering, split, expr);
+    const parts = partsOf(lowering, split, expr, scope, executable);
     const first = '#parts' + d.pos;
     scope.set(name, parts.sort);
     lowering.mutable.add(name);
@@ -266,28 +279,85 @@ export function splitLocal(
       { loc, kind: 'let', name, expr: { kind: 'array', name: first, loc } },
     ];
   }
+  if (!directSeparator(lowering, split)) {
+    const parts = partsOf(lowering, split, expr, scope, executable);
+    scope.set(name, parts.sort);
+    return [{ loc, kind: 'const', name, expr: parts.expr }];
+  }
   const kept = splitSource(name);
   scope.set(kept, 'string');
   const made: Stmt[] = [{ loc, kind: 'const', name: kept, expr }];
   const uses = namesOf(d.getSourceFile()).get((d.name as ts.Identifier).text)!;
   if (uses.some((use) => use !== d.name && valueSymbol(use, lowering.checker) === symbol && !readsPart(use))) {
-    const parts = partsOf(lowering, split, { kind: 'var', name: kept, loc });
+    const parts = partsOf(lowering, split, { kind: 'var', name: kept, loc }, scope, executable);
     scope.set(name, parts.sort);
     made.push({ loc, kind: 'const', name, expr: parts.expr });
   }
   return made;
 }
 
-function partsOf(lowering: Lowering, split: ts.CallExpression, operand: Expr): { sort: ArraySort; expr: Expr } {
-  const { text: separator, regex } = separatorOf(lowering, split);
-  if (operand.kind === 'literal' && typeof operand.value === 'string' && regex === undefined) {
-    const values = operand.value.split(separator).map((value): Expr => ({ kind: 'literal', loc: operand.loc, value }));
+type Parts = { sort: ArraySort; expr: Expr };
+
+function partsOf(lowering: Lowering, split: ts.CallExpression, operand: Expr, scope: Scope, mode: Mode): Parts {
+  const { text, regex } = separatorOf(lowering, split) ?? {};
+  const [given, most] = split.arguments;
+  if (operand.kind === 'literal' && typeof operand.value === 'string' && text !== undefined && !regex && !most) {
+    const values = operand.value.split(text).map((value): Expr => ({ kind: 'literal', loc: operand.loc, value }));
     if (values.length <= maxPart)
       return { sort: 'string[]', expr: { kind: 'elements', values, sort: 'string[]', loc: location(split) } };
   }
+  const separator: Expr =
+    text === undefined
+      ? lowering.expected(given!, scope, mode, 'string')
+      : { kind: 'literal', loc: location(given!), value: text };
+  let limit = most && lowering.expected(most, scope, mode, 'number');
+  // The solver need not calculate the remainder of a literal such as -1.
+  if (limit?.kind === 'unary' && limit.op === '-' && limit.operand.kind === 'literal')
+    limit = { ...limit.operand, value: 0 - Number(limit.operand.value) };
   return {
     sort: 'string[]',
-    expr: { kind: 'parts', loc: location(split), operand, separator, ...(regex && { regex }) },
+    expr: {
+      kind: 'parts',
+      loc: location(split),
+      operand,
+      separator,
+      ...(regex && { regex }),
+      ...(limit && { limit }),
+    },
+  };
+}
+
+/** Evaluate the array of a split that has no name once, and give it one for `body`. */
+function withParts(
+  lowering: Lowering,
+  node: ts.Node,
+  { sort, expr }: Parts,
+  scope: Scope,
+  mode: Mode,
+  body: (name: string, inner: Scope) => Typed,
+): Typed {
+  if (mode.quantified || mode.inCallback) fail(node, splitInCallback);
+  const name = lowering.freshCallbackBinding();
+  const result = body(name, new Map(scope).set(name, sort));
+  return { ...result, expr: { kind: 'binding', loc: location(node), name, value: expr, body: result.expr } };
+}
+
+/** The element of the array of a split at a literal index, or the last one for -1. It is undefined if there is none. */
+function elementOf(node: ts.Node, name: string, part: number): Typed {
+  const loc = location(node);
+  const length: Expr = { kind: 'length', name, loc };
+  const literal = (value: number): Expr => ({ kind: 'literal', value, loc });
+  const index: Expr = part < 0 ? { kind: 'binary', op: '-', left: length, right: literal(1), loc } : literal(part);
+  const read: Typed = { sort: 'string', expr: { kind: 'index', name, index, loc } };
+  return {
+    sort: optional,
+    expr: {
+      kind: 'conditional',
+      test: { kind: 'binary', op: '<', left: literal(Math.max(part, 0)), right: length, loc },
+      yes: convert(read, optional, node),
+      else: convert(nothing(undefined, loc), optional, node),
+      loc,
+    },
   };
 }
 
@@ -295,7 +365,7 @@ function partsOf(lowering: Lowering, split: ts.CallExpression, operand: Expr): {
 export function splitArray(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode) {
   if (!isSplit(node, lowering.checker)) return;
   const { expression: source } = node.expression as ts.PropertyAccessExpression;
-  return partsOf(lowering, node, lowering.expected(source, scope, mode, 'string'));
+  return partsOf(lowering, node, lowering.expected(source, scope, mode, 'string'), scope, mode);
 }
 
 /** Whether a use of the name of a split reads one part, the length or a pattern of parts, which need no array. */
@@ -319,12 +389,17 @@ export function splitPattern(lowering: Lowering, d: ts.VariableDeclaration, scop
   if (!split) return;
   const loc = location(d);
   const made: Stmt[] = [];
+  const direct = directSeparator(lowering, split);
   let name = '#split' + d.pos;
-  if (local) name = splitSource(lowering.irName(value as ts.Identifier));
-  else {
+  if (local) {
+    name = lowering.irName(value as ts.Identifier);
+    if (direct) name = splitSource(name);
+  } else {
     const { expression: source } = split.expression as ts.PropertyAccessExpression;
-    made.push({ loc, kind: 'const', name, expr: lowering.expected(source, scope, executable, 'string') });
-    scope.set(name, 'string');
+    const string = lowering.expected(source, scope, executable, 'string');
+    const parts = direct ? undefined : partsOf(lowering, split, string, scope, executable);
+    made.push({ loc, kind: 'const', name, expr: parts?.expr ?? string });
+    scope.set(name, parts?.sort ?? 'string');
   }
   const kind = d.parent.flags & ts.NodeFlags.Const ? 'const' : 'let';
   for (const [k, element] of d.name.elements.entries()) {
@@ -334,7 +409,7 @@ export function splitPattern(lowering: Lowering, d: ts.VariableDeclaration, scop
         element,
         `The pattern for a split takes a name for each of at most ${maxPart + 1} parts. For the rest, name the array and use slice, as in const parts = s.split(','); const rest = parts.slice(1)`,
       );
-    const part = partOf(lowering, element, split, { kind: 'var', name, loc }, k);
+    const part = direct ? partOf(element, direct, { kind: 'var', name, loc }, k) : elementOf(element, name, k);
     let { sort, expr } = part;
     if (element.initializer) {
       const right = lowering.expected(element.initializer, scope, executable, 'string');
@@ -378,11 +453,21 @@ function splitRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: 
   const access = ts.isCallExpression(node) ? node.expression : node;
   if (!ts.isElementAccessExpression(access) && !ts.isPropertyAccessExpression(access)) return;
   const array = access.expression;
+  // See `withParts`.
+  if (lowering.parts.has(array)) return;
   const local = splitOfLocal(lowering, array);
   const split = local ?? (isSplit(array, lowering.checker) ? array : undefined);
   if (!split) return;
   const loc = location(node);
   const { expression: source } = split.expression as ts.PropertyAccessExpression;
+  const direct = directSeparator(lowering, split);
+  if (local && !direct) {
+    const own = lowering.irName(array as ts.Identifier);
+    const part = partIndex(node, true);
+    return part === undefined || lowering.mutable.has(own) || !isArray(scope.get(own))
+      ? undefined
+      : elementOf(node, own, part);
+  }
   const name = local && splitSource(lowering.irName(array as ts.Identifier));
   if (name && !scope.has(name)) return;
   const string: Expr = name ? { kind: 'var', loc, name } : lowering.expected(source, scope, mode, 'string');
@@ -392,7 +477,22 @@ function splitRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: 
   // The array has a value of its own, with all other reads.
   if (whole && part === undefined && (length || ts.isElementAccessExpression(access) || !changes.has(access.name.text)))
     return;
-  const { text: separator, regex, match } = separatorOf(lowering, split);
+  const ofArray = (body: (name: string, inner: Scope) => Typed) =>
+    withParts(lowering, node, partsOf(lowering, split, string, scope, mode), scope, mode, body);
+  if (!local && (!direct || part === undefined) && !(direct && length)) {
+    if (part !== undefined) return ofArray((own) => elementOf(node, own, part));
+    if (access !== node && ts.isPropertyAccessExpression(access) && changes.has(access.name.text))
+      fail(node, splitForm);
+    return ofArray((own, inner) => {
+      lowering.parts.set(array, { name: own });
+      try {
+        return lowering.expression(node, inner, mode);
+      } finally {
+        lowering.parts.delete(array);
+      }
+    });
+  }
+  const { text: separator, regex, match } = direct!;
   if (length && access === node && !ts.isOptionalChain(node)) {
     if (match && string.kind === 'literal' && typeof string.value === 'string') {
       const value = literalParts(string.value, match);
@@ -407,22 +507,17 @@ function splitRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: 
       ...(regex && !delimiter && { regex }),
     });
   }
-  const found = partOf(lowering, node, split, string, part ?? fail(node, local ? namedForm : splitForm));
+  if (part === undefined) return fail(node, local ? namedForm : splitForm);
+  if (part < 0 && !(regex ? parseSeparator(regex).ends : !overlaps(separator)))
+    return ofArray((own) => elementOf(node, own, part));
+  const found = partOf(node, direct!, string, part);
   // A call such as pop() has the type string | undefined.
   return access === node ? found : { sort: optional, expr: convert(found, optional, node) };
 }
 
 /** The part of a string at an index, which is undefined if the string has fewer parts. */
-function partOf(lowering: Lowering, node: ts.Node, split: ts.CallExpression, string: Expr, part: number): Typed {
-  const { text: separator, regex, match } = separatorOf(lowering, split);
+function partOf(node: ts.Node, { text: separator, regex }: Pattern, string: Expr, part: number): Typed {
   const loc = location(node);
-  if (part < 0 && match && !coversSet(match))
-    fail(node, 'The last part of a split is supported only for a regular expression that is one set of characters');
-  if (part < 0 && !match && overlaps(separator))
-    fail(
-      node,
-      `The last part of a split is unsupported for the separator ${JSON.stringify(separator)}, because two of its matches could overlap`,
-    );
   const index: Expr = { kind: 'literal', loc, value: part };
   // An empty separator gives the code units, and no part at all for an empty string.
   const expr: Expr = {
@@ -992,6 +1087,7 @@ export function text(
     const inner = access.expression;
     if (
       ts.isCallExpression(inner) &&
+      !lowering.parts.has(inner) &&
       ts.isPropertyAccessExpression(inner.expression) &&
       stringType(checker.getTypeAtLocation(inner.expression.expression))
     )
