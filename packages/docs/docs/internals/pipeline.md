@@ -144,6 +144,8 @@ body:     if (x < low) return low
 
 `recordValue` in `lower-records.ts` keeps the possibility of a missing element in `items[i]?.value` so that a fallback can handle it even when TypeScript gives the field a definite type.
 
+For an unannotated empty local array in JavaScript or TypeScript, `pushedSort` in `lower-arrays.ts` looks for a common scalar kind across direct pushes when the result type gives no array type. Each push and indexed assignment still checks its value.
+
 For indexed writes and appends to a scalar array parameter, `indexedStore` routes the function and callers through the object heap. This keeps old values and aliasing visible when two indices coincide. In isolated functions a write inside a nested callback alone leaves the function with the read-only array parameter checker, which rejects the write at its source. A tuple result selects mixed mode for its fixed positions. A returned array reference retains its identity. `writeArray` checks the length limit for an append and checks that an index computed from the length before evaluating the right side still equals the length.
 
 `object-writes.ts` and `method-lowering.ts` lower the operand of `old` with reads directed to the entry heap. `checkEntryValue` in `entry-value.ts` rejects a bare object reference such as `old(b)`. An index outside that expression would read the current heap. A field read can still yield the reference held in the field on entry, even if the body replaces it.

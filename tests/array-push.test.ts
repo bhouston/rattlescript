@@ -533,3 +533,21 @@ export function f(p: P, c: boolean): number { const r = [5, ...(${array})]; retu
   expect(await messages(code(one, '1'), 'ts')).toEqual(['Postcondition failed']);
   expect(await messages(code(both, '2'), 'ts')).toEqual(['Postcondition failed']);
 });
+
+test('an initially empty array infers a common scalar type from pushes on different paths', async () => {
+  const source = (claim: string) => `/** @ensures target: ${claim} */
+  export function lines(count: number): string {
+    const src = [];
+    if (count === 1) src.push('one');
+    else src.push('many');
+    return src.join('\\n');
+  }`;
+  expect(await check(source('result.length > 0'), 'ts')).toMatchObject({ verified: ['lines'], diagnostics: [] });
+  expect(await check(source("result !== 'one'"), 'ts')).toMatchObject({
+    verified: [],
+    diagnostics: [{ clause: 'target', message: 'Postcondition failed', counterexample: { count: '1' } }],
+  });
+  expect(await messages(source('true').replace("'many'", '2'), 'ts')).toEqual([
+    expect.stringContaining('Annotate the element type'),
+  ]);
+});
