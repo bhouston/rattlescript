@@ -635,7 +635,7 @@ export function label(n: int): string {
 
 ## Decode a URI component
 
-`decodeURIComponent(value)` keeps text without a percent sign unchanged. Other inputs may throw a `URIError`. A normal return has at most the input length. The verifier leaves the decoded characters unspecified when an escape occurs. Use the call in executable code outside callbacks.
+`decodeURIComponent(value)` keeps text without a percent sign unchanged. Other inputs may throw a `URIError`. A normal return has at most the input length. The verifier leaves the decoded characters unspecified when an escape occurs. Use the call in executable code. It can be in a callback, as in `parts.map((part) => decodeURIComponent(part))`.
 
 ## Encode a URI component
 
@@ -652,7 +652,7 @@ export function encode(value) {
 }
 ```
 
-For any other input the percent escapes are not computed. An unpaired surrogate can throw a `URIError`, so these guarantees apply on normal return. Calls inside contracts and callbacks are unsupported.
+For any other input the percent escapes are not computed. An unpaired surrogate can throw a `URIError`, so these guarantees apply on normal return. The callback of an array method can call it, as in `path.split('/').map((part) => encodeURIComponent(part)).join('/')`. There the verifier does not know that the result is at least as long as the input, nor the escape of a single character. Calls inside contracts are unsupported.
 
 ## Turn a value into JSON
 

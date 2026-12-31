@@ -157,7 +157,14 @@ import {
   type Z3_ast_vector,
 } from 'z3-solver';
 import { exactMatch, matchBounds, parseRegex, regexTerm } from './regex.js';
-import { casedTest, literalPattern, matchTest, replacedLengths, type Cased } from './string-functions.js';
+import {
+  casedTest,
+  componentTerm,
+  literalPattern,
+  matchTest,
+  replacedLengths,
+  type Cased,
+} from './string-functions.js';
 import {
   constant as constantText,
   decimal,
@@ -5110,6 +5117,10 @@ class Execution {
             throw new Unsupported(loc, `String method ${e.method} is unsupported in a quantifier or an array callback`);
           lemma(fact);
         };
+        if (this.quantifierDepth && (e.method === 'encodeURIComponent' || e.method === 'decodeURIComponent')) {
+          this.fresh++;
+          return { sort: 'string', z: componentTerm(this.ctx, args[0]!.z as Seq, e.method) };
+        }
         // The part of a split or the code unit is undefined in these cases. The frontend obliges it to be there where
         // that matters.
         const missing: Bool[] = [];

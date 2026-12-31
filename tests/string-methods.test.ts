@@ -561,6 +561,41 @@ export function component(id: string): string {
   expect((await one('s', 'encodeURIComponent(s) === result')).messages[0]).toContain('can throw');
 });
 
+test('a callback can encode and decode each element', async () => {
+  const map = (name: string) => `return xs.map((x) => ${name}(x));`;
+  const [encode, decode] = [map('encodeURIComponent'), map('decodeURIComponent')];
+  const cases: [name: string, type: string, claim: string, body: string][] = [
+    [
+      'joined',
+      'string',
+      "s !== '' || result === ''",
+      "return s.split('/').map((x) => encodeURIComponent(x)).join('/');",
+    ],
+    ['safe', 'readonly string[]', "result.length === xs.length && result.every((x) => !x.includes('/'))", encode],
+    ['plain', 'readonly string[]', "xs.length === 0 || xs[0] !== 'a-b' || result[0] === 'a-b'", encode],
+    ['decoded', 'readonly string[]', "xs.length === 0 || xs[0].includes('%') || result[0] === xs[0]", decode],
+    ['wrongEncoded', 'readonly string[]', "xs.length === 0 || xs[0] !== 'a b' || result[0] === 'a b'", encode],
+    ['wrongLength', 'readonly string[]', 'xs.length === 0 || result[0] === xs[0]', decode],
+    // A callback that throws ends the call of map.
+    [
+      'wrongCatch',
+      'boolean',
+      'result',
+      'try { const ys = xs.map((x) => decodeURIComponent(x)); return ys.length >= 0; } catch { return false; }',
+    ],
+  ];
+  const source = cases.map(
+    ([name, type, claim, body]) =>
+      `/** @ensures ${claim} */\nexport function ${name}(s: string, xs: readonly string[]): ${type} { ${body} }`,
+  );
+  const report = await check(source.join('\n'));
+  expect(report.verified).toEqual(cases.map(([name]) => name).filter((name) => !name.startsWith('wrong')));
+  expect(report.messages).toEqual(['Postcondition failed', 'Postcondition failed', 'Postcondition failed']);
+  const contract = `/** @ensures xs.every((x) => encodeURIComponent(x) !== '/') */
+export function f(xs: readonly string[]): number { return 0; }`;
+  expect((await check(contract)).messages[0]).toContain('can throw');
+}, 120_000);
+
 // The helpers of startsWith and endsWith in Lodash, with the contracts that the study gives them.
 const positions = `/**
  * @param {number} value

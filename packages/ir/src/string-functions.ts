@@ -94,6 +94,22 @@ export function encodedComponent(ctx: Context, source: Seq, assume: Assume): Seq
 }
 
 /**
+ * The result of encodeURIComponent or decodeURIComponent in the body of a quantifier, where nothing can be assumed. What
+ * is known of the result is written into the term, so it holds for every value of the abstract function.
+ */
+export function componentTerm(ctx: Context, source: Seq, method: 'encodeURIComponent' | 'decodeURIComponent'): Seq {
+  const result = declare(ctx, method)(source);
+  if (method === 'decodeURIComponent')
+    return ctx.If(
+      source.contains('%'),
+      ctx.If(result.length().le(source.length()), result, ctx.String.val('')),
+      source,
+    );
+  const known = ctx.If(matches(result, "/^[A-Za-z0-9_.!~*'()%-]*$/"), result, ctx.String.val('%'));
+  return ctx.If(matches(source, "/^[A-Za-z0-9_.!~*'()-]*$/"), source, known);
+}
+
+/**
  * ECMA-262 §25.5.2.3 QuoteJSONString. It escapes the quote, the backslash, the control characters and each surrogate
  * without its pair. Any other code unit stays, and no escape has more than six units.
  */

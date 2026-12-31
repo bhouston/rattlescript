@@ -933,8 +933,8 @@ export function text(
     )
       fail(node, `Expected ${node.expression.text}(x) with the global ${node.expression.text} and one argument`);
     if (node.expression.text === 'encodeURIComponent' || node.expression.text === 'decodeURIComponent') {
-      if (mode.inContract || mode.inCallback || mode.quantified || mode.inAssertion)
-        fail(node, `${node.expression.text} can throw a URIError. Use it in executable code outside a callback`);
+      if (mode.inContract || mode.inAssertion || (mode.quantified && !mode.inCallback))
+        fail(node, `${node.expression.text} can throw a URIError. Use it in executable code`);
       const input = lowering.expected(arg!, scope, mode, 'string');
       return { sort: 'string', expr: { kind: 'string', loc, method: node.expression.text, args: [input] } };
     }
