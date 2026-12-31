@@ -14,6 +14,8 @@ const inFirst = (params: string, claim: string, type: string, body: string) =>
   `${first}/** @ensures ${claim} */\nexport function f(${params}): ${type} { ${body} }`;
 const m = 'const m = text.match(pattern);';
 const input = 'text: string, pattern: RegExp';
+const list = 'text: string, patterns: readonly RegExp[]';
+const anyOf = 'for (const pattern of patterns) if (pattern.test(text)) return true;';
 
 test.each<Options>([{}, { isolated: true }])('a match is a part of the text with options %j', async (options) => {
   const source = (claim: string) => `/** @param {string} text
@@ -55,6 +57,20 @@ test.each([
   [input, 'result.length <= text.length', 'string', "return text.replaceAll(pattern, '');"],
   [input, 'result.length >= 0', 'string', "return text.replace(pattern, '$1-');"],
   [input, 'result || !result', 'boolean', 'return pattern.test(text);'],
+  [input, 'result >= -1 && result <= text.length', 'number', 'return text.search(pattern);'],
+  [list, 'patterns.length !== 0 || !result', 'boolean', `${anyOf} return false;`],
+  [
+    'text: string, patterns: RegExp[]',
+    'patterns.length !== 0 || result === undefined',
+    'RegExp | undefined',
+    'for (const pattern of patterns) if (text.search(pattern) !== -1) return pattern; return;',
+  ],
+  [
+    list,
+    'result === undefined || result instanceof RegExp',
+    'RegExp | undefined',
+    'return patterns.length > 0 ? patterns[0] : undefined;',
+  ],
   [input, 'result === null || text.includes(result)', 'string | null', `${m} return m ? (m[1] ?? null) : null;`],
   [input, 'text.includes(result)', 'string', "const m = pattern.exec(text); return m?.[2] ?? '';"],
   [input, 'result', 'boolean', `${m} return m ? m[1] === m[1] : true;`],
@@ -82,7 +98,7 @@ test.each([
 });
 
 const reads = /^Use the result of match only as a condition/;
-const uses = /^A pattern of the type RegExp can only be tested, passed on and given to match or replace/;
+const uses = /^A pattern of the type RegExp can only be tested, passed on and given to match, search or replace/;
 const form = /^match and exec with a pattern of the type RegExp are supported only as the value of a const/;
 const running = /^A pattern of the type RegExp can only be used in code that runs/;
 test.each<[string, string, string, string, RegExp]>([
@@ -118,7 +134,30 @@ test.each<[string, string, string, string, RegExp]>([
   ['a let', input, 'boolean', 'let m = text.match(pattern); return m !== null;', form],
   ['no name', input, 'boolean', 'return text.match(pattern) !== null;', form],
   ['exec without a name', input, 'boolean', 'return pattern.exec(text) !== null;', form],
-  ['search', input, 'boolean', 'return text.search(pattern) >= -1;', /./],
+  ['a search that finds something', input, 'boolean', 'return text.search(pattern) >= 0;', /^Postcondition failed/],
+  ['a search after the text', input, 'boolean', 'return text.search(pattern) < text.length;', /^Postcondition failed/],
+  [
+    'the same search twice',
+    input,
+    'boolean',
+    'return text.search(pattern) === text.search(pattern);',
+    /^Postcondition failed/,
+  ],
+  [
+    'a search that throws',
+    input,
+    'boolean',
+    'try { return text.search(pattern) < 9 || true; } catch { return false; }',
+    /^Postcondition failed/,
+  ],
+  ['a list without a match', list, 'boolean', `${anyOf} return false;`, /^Postcondition failed/],
+  [
+    'a list of other objects',
+    'text: string, given: readonly unknown[]',
+    'boolean',
+    'const pattern = given[0] as RegExp; return pattern.test(text) || true;',
+    /./,
+  ],
   ['split', input, 'boolean', 'return text.split(pattern).length > 0;', /./],
   ['a missing group', input, 'boolean', `${m} return m ? (m[1] ?? null) !== null : true;`, /^Postcondition failed/],
   ['a group of no match', input, 'boolean', `${m} return (m![1] ?? '') === '' || true;`, /^There may be no match here/],

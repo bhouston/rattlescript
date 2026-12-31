@@ -14,7 +14,7 @@ import {
 } from '@verifyscript/ir';
 import { isRegExp } from './declared-sorts.js';
 import type { Scope } from './loop-inference.js';
-import { constantRegExp, isMatchAll, matchAllPattern, parsed, stringType, textAt } from './lower-strings.js';
+import { constantRegExp, integer, isMatchAll, matchAllPattern, parsed, stringType, textAt } from './lower-strings.js';
 import { convert, executable, narrowTo, nothing, once, type Lowering, type Mode } from './lowering.js';
 import { namedConstant, regexOf, valueSymbol } from './module-scope.js';
 import { isAccess } from './module-writes.js';
@@ -49,7 +49,7 @@ function isNext({ checker }: Lowering, node: ts.Node): node is ts.CallExpression
 const firstForm =
   'match and exec with a pattern of the type RegExp are supported only as the value of a const, as in const m = s.match(pattern)';
 const patternUse =
-  'A pattern of the type RegExp can only be tested, passed on and given to match or replace, as in pattern.test(s), const m = s.match(pattern) and s.replace(pattern, t). Code can also read its source and flags. Its lastIndex is unknown';
+  'A pattern of the type RegExp can only be tested, passed on and given to match, search or replace, as in pattern.test(s), const m = s.match(pattern), s.search(pattern) and s.replace(pattern, t). Code can also read its source and flags. Its lastIndex is unknown';
 const firstReads =
   'Use the result of match only as a condition, in a comparison with null, or as m[0], m[1] or m?.[1] with the number of a group';
 
@@ -61,7 +61,7 @@ function patternCall(lowering: Lowering, node: ts.Expression) {
   const [first, ...others] = node.arguments;
   if (!first || ts.isSpreadElement(first)) return;
   const ofPattern = name.text === 'test' || name.text === 'exec';
-  if (!ofPattern && !['match', 'replace', 'replaceAll'].includes(name.text)) return;
+  if (!ofPattern && !['match', 'search', 'replace', 'replaceAll'].includes(name.text)) return;
   const [text, pattern] = ofPattern ? [first, receiver] : [receiver, first];
   const value = unwrap(pattern);
   if (
@@ -307,7 +307,7 @@ export function lastIndexStore(lowering: Lowering, node: ts.Expression, scope: S
   return numeric(value.sort) ? value : fail(node.right, 'The lastIndex of a regular expression must be a number');
 }
 
-/** `pattern.test(s)` and `s.replace(pattern, t)` for a pattern of the type RegExp, which give a new value in each call. */
+/** `pattern.test(s)`, `s.search(pattern)` and `s.replace(pattern, t)` for a pattern of the type RegExp, which give a new value in each call. */
 function patternResult(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   const call = patternCall(lowering, node);
   if (!call) return;
@@ -316,7 +316,7 @@ function patternResult(lowering: Lowering, node: ts.Expression, scope: Scope, mo
   const [replacement] = others;
   const test = method === 'test';
   if (!runs(lowering, mode) && ts.isNewExpression(unwrap(pattern))) return;
-  if (!plain || others.length !== (test ? 0 : 1)) return fail(node, patternUse);
+  if (!plain || others.length !== (test || method === 'search' ? 0 : 1)) return fail(node, patternUse);
   if (!runs(lowering, mode))
     return fail(node, 'A pattern of the type RegExp can only be used in code that runs, outside callbacks');
   if (replacement && ts.isFunctionLike(replacement))
@@ -345,6 +345,16 @@ function patternResult(lowering: Lowering, node: ts.Expression, scope: Scope, mo
     return { kind: 'string', method: 'length', args: [{ kind: 'var', name, loc }], loc };
   });
   const shorter: Expr = { kind: 'binary', op: '<=', left: after!, right: before!, loc };
+  if (method === 'search') {
+    // A match can start at the end of the text.
+    const result: Expr = { kind: 'var', name: 'result', loc };
+    const least: Expr = { kind: 'binary', op: '<=', left: { kind: 'literal', value: -1, loc }, right: result, loc };
+    const most: Expr = { kind: 'binary', op: '<=', left: result, right: before!, loc };
+    return once(lowering, operand(text), ({ expr: source }) => {
+      const found = someValue('String.search', 'number', loc, { args: [source], ensures: [least, most], throws: true });
+      return integer(lowering, withPattern(lowering, expr, loc, found));
+    });
+  }
   return once(lowering, operand(text), (source) => ({
     sort: 'string',
     expr: withPattern(

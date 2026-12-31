@@ -1177,6 +1177,8 @@ export function arraySort(
     if (plain !== 'local' && flags & ts.TypeFlags.Boolean) return of('boolean');
     if (flags & ts.TypeFlags.Number || annotationSort(value, checker))
       return of(declared('number', value, checker, policy) as Scalar);
+    // The refinement of the parameter says what each element is.
+    if (plain === 'parameter' && !policy.method && isRegExp(checker.getTypeFromTypeNode(element))) return 'unknown[]';
     const type = checker.getNonNullableType(checker.getTypeFromTypeNode(element));
     if (plain !== 'local' && !policy.method && literalValues(type))
       return of(declared(primitive(type, element), value, checker, policy) as Scalar);

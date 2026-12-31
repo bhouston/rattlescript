@@ -347,7 +347,7 @@ export function path(url: string): string {
 
 ### Match a pattern from a caller
 
-A parameter, result or local of a top-level function can have the type `RegExp`, also beside `undefined`, `null` or scalars. Its text and flags are unknown, so a match is only known to be some part of the string:
+A parameter, result or local of a top-level function can have the type `RegExp`, also beside `undefined`, `null` or scalars. A parameter or a result can also be a list of them, such as `RegExp[]`. The text and flags of a pattern are unknown, so a match is only known to be some part of the string:
 
 ```ts
 /** @ensures result === null || text.includes(result) */
@@ -358,10 +358,10 @@ export function firstMatch(text: string, pattern: RegExp): string | null {
 ```
 
 - Store the result of `text.match(pattern)` or `pattern.exec(text)` in a `const`. Use it as a condition, compare it with `null`, or read `match[0]`, `match[1]` or `match?.[1]`. Each other element than the first is a part of the text or `undefined`, so write `match[1] ?? ''`. The `index` and `length` are unsupported.
-- `pattern.test(text)` is an unknown boolean. `text.replace(pattern, by)` and `text.replaceAll(pattern, by)` give an unknown string, which is not longer than `text` if `by` is `''`. The replacement cannot be a function.
+- `pattern.test(text)` is an unknown boolean. `text.replace(pattern, by)` and `text.replaceAll(pattern, by)` give an unknown string, which is not longer than `text` if `by` is `''`. The replacement cannot be a function. `text.search(pattern)` is an unknown whole number from -1 to `text.length`.
 - Two calls with the same pattern can have different answers, because a call with the `g` or `y` flag changes `lastIndex`. So these calls are unsupported in contracts and callbacks.
 - Each of these calls can throw, as with a frozen pattern that has the `g` flag.
-- `pattern.source` is an unknown text that is not empty, `pattern.flags` an unknown text, and `pattern.global` and the like unknown booleans. They stay the same for one pattern, also in contracts. Its `lastIndex`, and `split`, `search` and `matchAll` with it, are unsupported.
+- `pattern.source` is an unknown text that is not empty, `pattern.flags` an unknown text, and `pattern.global` and the like unknown booleans. They stay the same for one pattern, also in contracts. Its `lastIndex`, and `split` and `matchAll` with it, are unsupported.
 - The proof assumes that the pattern comes from a literal or `new RegExp`. An object of a class that extends `RegExp` can have an `exec` of its own.
 - A checked function can pass on its own pattern or a literal, as in `firstMatch(text, /a+/)`. It cannot pass a [top-level constant](#name-a-regular-expression).
 
