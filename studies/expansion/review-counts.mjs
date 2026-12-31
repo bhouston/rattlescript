@@ -17,7 +17,7 @@ export function reviewCounts(reports, { proofs, strip = [], upstreamProofs } = {
         .replace(/^.*\/target\//, '')
         .replace(/\.ts\.js$/, '.ts');
       const source = strip.find((item) => item.output === path)?.source ?? path;
-      return source + '#' + name;
+      return source + '#' + name.replace(/ \(.*\)$/, '');
     };
     const levels = new Map(report.proofLevels.map((item) => [id(item), item.level]));
     const strengths = new Map(report.strength.map((item) => [id(item), item]));
@@ -49,7 +49,15 @@ function summarize(dir) {
     const reports = readdirSync(path)
       .filter((f) => /^strength\d*\.json$/.test(f))
       .map((f) => read(join(path, f)));
-    if (reports.length) counts[name] = reviewCounts(reports, projects[name]);
+    if (!reports.length) continue;
+    if (name === 'date-fns' || name === 'es-toolkit') {
+      const saved = read(join(import.meta.dirname, '../projects', name + '.json'));
+      const proofs = [...saved.verified, ...saved.blocked].map(
+        (item) => saved.source + '/' + item.file + '#' + item.name,
+      );
+      if (name === 'es-toolkit') proofs.push('src/function/noop.ts#noop', 'src/function/asyncNoop.ts#asyncNoop');
+      counts[name] = reviewCounts(reports, { proofs });
+    } else counts[name] = reviewCounts(reports, projects[name]);
   }
   const extra = join(dir, 'reviews');
   if (existsSync(extra)) {

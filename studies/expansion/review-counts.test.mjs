@@ -38,3 +38,13 @@ test('rejects repeats and incomplete joins', () => {
   expect(() => reviewCounts([{ ...report, strength: [] }])).toThrow(/Missing review/);
   expect(() => reviewCounts([{ ...report, proofLevels: [] }])).toThrow(/Missing proof level/);
 });
+
+test('matches a name that the CLI qualified with its filename', () => {
+  const item = { ...a, name: 'f (a.ts)' };
+  expect(
+    reviewCounts(
+      [{ summaries: [item], proofLevels: [{ ...item, level: 'core' }], strength: [{ ...item, status: 'exact' }] }],
+      { proofs: ['a.ts#f'] },
+    ),
+  ).toMatchObject({ core: 1, independent: 1 });
+});
