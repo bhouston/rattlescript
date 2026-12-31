@@ -409,6 +409,14 @@ export function classesAsJavaScript(
     else edits.push({ start: node.getStart(), end: node.getStart(), text: '\n/**\n' + lines + ' */\n' });
   }
   const classArrays = new Set<ts.TypeAliasDeclaration>();
+  // A union of numeric literals can use the number heap. A read may give any number.
+  function numericArray(same: ts.TypeNode | undefined) {
+    if (!same || !ts.isTypeReferenceNode(same)) return;
+    const array = arrayType(same, checker);
+    if (!array || array.type !== same || array.readonly || !ts.isTypeReferenceNode(array.element)) return;
+    const items = checker.getTypeFromTypeNode(array.element);
+    if (items.isUnion() && items.types.every((item) => item.isNumberLiteral())) return 'Array<number>';
+  }
   // The names of the program have symbols. The numeric types mean the same in every file.
   function stringBound(node: ts.TypeNode, same: ts.TypeNode | undefined): string | undefined {
     if (!same) return;
@@ -534,8 +542,25 @@ export function classesAsJavaScript(
         if (member.exclamationToken) remove(member.exclamationToken);
         if (member.questionToken) remove(member.questionToken);
         if (member.type) {
-          const field = twin.members[cls.members.indexOf(member)] as ts.PropertyDeclaration;
-          const code = stringBound(member.type, field.type) ?? type(member.type);
+          const same = twin.members[cls.members.indexOf(member)] as ts.PropertyDeclaration;
+          const ref = same.type;
+          const alias =
+            ref && ts.isTypeReferenceNode(ref) && !ref.typeArguments
+              ? resolveSymbol(ref.typeName, checker)?.declarations
+              : undefined;
+          const declaration = alias?.length === 1 ? alias[0] : undefined;
+          const body =
+            declaration && ts.isTypeAliasDeclaration(declaration) && !declaration.typeParameters
+              ? declaration.type
+              : undefined;
+          const code =
+            stringBound(member.type, ref) ??
+            numericArray(ref) ??
+            (body &&
+            ts.isUnionTypeNode(body) &&
+            body.types.every((t) => ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal))
+              ? type(body)
+              : type(member.type));
           const whole = ts.isFunctionOrConstructorTypeNode(member.type) || ts.isConditionalTypeNode(member.type);
           const declared = member.questionToken ? `${whole ? `(${code})` : code}|undefined` : code;
           document(member, [`@type {${declared}}`]);
@@ -574,13 +599,21 @@ export function classesAsJavaScript(
           edits.push({ start: param.initializer.getStart(), end: param.initializer.end, text: helper.getText() });
         const optional = param.questionToken;
         if (optional) remove(optional);
-        if (!param.type) continue;
+        if (!param.type) {
+          if (param.initializer && ts.isIdentifier(param.name)) {
+            const inferred = checker.getTypeAtLocation(same.parameters[i]!);
+            if (inferred.flags & ts.TypeFlags.Number) tags.push('@param {number} ' + param.name.text);
+            else if (inferred.flags & ts.TypeFlags.String) tags.push('@param {string} ' + param.name.text);
+            else if (inferred.flags & ts.TypeFlags.Boolean) tags.push('@param {boolean} ' + param.name.text);
+          }
+          continue;
+        }
         const given = annotation(param.type, same.parameters[i]!.type);
         tags.push('@param {' + (optional ? `(${given})|undefined` : given) + '} ' + param.name.getText());
         remove(param.type, param.type.getFullStart() - 1);
       }
       if (method.type) {
-        tags.push('@returns {' + annotation(method.type, same.type) + '}');
+        tags.push('@returns {' + (numericArray(same.type) ?? annotation(method.type, same.type)) + '}');
         remove(method.type, method.type.getFullStart() - 1);
       }
       document(method, tags);
