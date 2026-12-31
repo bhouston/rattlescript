@@ -344,7 +344,7 @@ import type { LibraryImport, LibraryImports, LibraryUse } from './library-import
 import { predicateClaims } from './type-predicates.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import type { browserArguments, BuiltinWrite } from './wrong-stores.js';
-import { checkVars, isModule, numberVariable } from './var-scope.js';
+import { checkVars, isModule, moduleRecord, numberVariable } from './var-scope.js';
 import {
   isParse,
   namesType,
@@ -2913,7 +2913,8 @@ export function lower(
         sources.includes(d.getSourceFile()) &&
         isModuleValue(d) &&
         !constants.has(d) &&
-        numberVariable(d, checker) !== undefined
+        numberVariable(d, checker) !== undefined &&
+        (projected || !moduleRecord(d, checker))
       )
         if (
           !ts.findAncestor(node, ts.isTypeNode) &&
