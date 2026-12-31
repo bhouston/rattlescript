@@ -215,3 +215,22 @@ test.each(['return ok?p:null;', "return ok?{x:'bad' as unknown as number,y:0}:nu
     expect(report.diagnostics.map((d) => d.message).join()).toMatch(/Field x/);
   },
 );
+
+test.each([true, false])('validates an unknown coordinate with a finite check: %s', async (guard) => {
+  const report = await check(`
+function copy<T extends {id:string}>(item:T, previous:T) {
+  const captured = {...item};
+  for (const key of Object.keys(item) as (keyof T)[]) captured[key] = previous[key];
+  return captured;
+}
+type Point = {x:number};
+/** @ensures result === null || Number.isFinite(result.x) */
+export function bounds(source?: {id:string; x?:unknown} | null): Point | null {
+  if (!source) return null;
+  const {x} = source;
+  if (typeof x !== 'number'${guard ? ' || !Number.isFinite(x)' : ''}) return null;
+  return {x};
+}`);
+  if (guard) expect(report).toMatchObject({ verified: ['bounds'], diagnostics: [] });
+  else expect(report.diagnostics.map((d) => d.message)).toContain('Postcondition failed');
+});
