@@ -78,6 +78,7 @@ module.exports = {
             'case-studies/simple-statistics',
             'case-studies/tanstack-router-ga4',
             'case-studies/threejs',
+            'case-studies/tla-ts',
             'case-studies/turf',
             'case-studies/tweenjs',
             'case-studies/underscore',
