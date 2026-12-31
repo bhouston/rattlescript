@@ -1,0 +1,91 @@
+diff --git a/packages/core/src/colorLuts.ts b/packages/core/src/colorLuts.ts
+index 72cc4f012..06723cac9 100644
+--- a/packages/core/src/colorLuts.ts
++++ b/packages/core/src/colorLuts.ts
+@@ -91 +91,4 @@ function validateDomain(domainMin: CubeLutVec3, domainMax: CubeLutVec3): void {
+-/** @ensures implies(line === "" || line === "LUT_3D_SIZE 2", result === null) */
++/**
++ * @ensures implies(line === "", result === null)
++ * @ensures implies(line === "LUT_3D_SIZE 2", result === null)
++ */
+diff --git a/packages/core/src/runtime/bridge.ts b/packages/core/src/runtime/bridge.ts
+index 4d23633a1..b6a582677 100644
+--- a/packages/core/src/runtime/bridge.ts
++++ b/packages/core/src/runtime/bridge.ts
+@@ -130,3 +130,3 @@ function readNumber(value: unknown, fallback: number): number | null {
+  */
+-function isBoundedString(value: unknown): value is string {
++function isBoundedString(value: unknown): boolean {
+   return typeof value === "string" && value.length <= MAX_SELECTOR_LENGTH;
+diff --git a/packages/core/src/runtime/captionOverrides.ts b/packages/core/src/runtime/captionOverrides.ts
+index 3036b7726..460f94406 100644
+--- a/packages/core/src/runtime/captionOverrides.ts
++++ b/packages/core/src/runtime/captionOverrides.ts
+@@ -32,3 +32,3 @@ interface CaptionOverride {
+ /** @ensures result === (typeof value === "object" && value !== null && !Array.isArray(value)) */
+-function isCaptionOverride(value: unknown): value is CaptionOverride {
++function isCaptionOverride(value: unknown): boolean {
+   return typeof value === "object" && value !== null && !Array.isArray(value);
+diff --git a/packages/core/src/runtime/editing/captionTransform.ts b/packages/core/src/runtime/editing/captionTransform.ts
+index 1ebc3eca9..6517c45a2 100644
+--- a/packages/core/src/runtime/editing/captionTransform.ts
++++ b/packages/core/src/runtime/editing/captionTransform.ts
+@@ -31,3 +31,3 @@ export const MAX_CAPTION_TRANSFORM = 100_000;
+  */
+-const isBounded = (value: unknown): value is number =>
++const isBounded = (value: unknown): boolean =>
+   Number.isFinite(value) && Math.abs(value as number) <= MAX_CAPTION_TRANSFORM;
+diff --git a/packages/core/src/runtime/editing/editElement.ts b/packages/core/src/runtime/editing/editElement.ts
+index 74dcd8ce0..a9806b7cc 100644
+--- a/packages/core/src/runtime/editing/editElement.ts
++++ b/packages/core/src/runtime/editing/editElement.ts
+@@ -72,3 +72,3 @@ const EDIT_KEYS = new Set([
+  */
+-const isOptionalMarkup = (value: unknown): value is string | undefined =>
++const isOptionalMarkup = (value: unknown): boolean =>
+   value === undefined || (typeof value === "string" && value.length <= MAX_TEXT_MARKUP);
+diff --git a/packages/core/src/runtime/editing/textEdit.ts b/packages/core/src/runtime/editing/textEdit.ts
+index 8eed3feab..8fb18f4fb 100644
+--- a/packages/core/src/runtime/editing/textEdit.ts
++++ b/packages/core/src/runtime/editing/textEdit.ts
+@@ -118,3 +118,3 @@ const isStyle = (value: unknown): value is Style =>
+  */
+-const isShortText = (value: unknown): value is string =>
++const isShortText = (value: unknown): boolean =>
+   typeof value === "string" && value.length <= MAX_STYLE_VALUE;
+diff --git a/packages/core/src/runtime/editingPort.ts b/packages/core/src/runtime/editingPort.ts
+index 8f2f8ccd5..20a1c48c4 100644
+--- a/packages/core/src/runtime/editingPort.ts
++++ b/packages/core/src/runtime/editingPort.ts
+@@ -655,3 +655,3 @@ function layerParams(params: unknown): EditingParams<"layers"> | null {
+  */
+-const isDraftPx = (value: unknown, min: number): value is number =>
++const isDraftPx = (value: unknown, min: number): boolean =>
+   Number.isFinite(value) && (value as number) >= min && Math.abs(value as number) <= MAX_DRAFT_PX;
+diff --git a/packages/core/src/vfx.ts b/packages/core/src/vfx.ts
+index 4f13ea494..fa2385dde 100644
+--- a/packages/core/src/vfx.ts
++++ b/packages/core/src/vfx.ts
+@@ -628,3 +628,3 @@ interface RawVfxNode {
+ /** @ensures result === (typeof v === "object" && v !== null) */
+-function isPlainObject(v: unknown): v is Record<string, unknown> {
++function isPlainObject(v: unknown): boolean {
+   return typeof v === "object" && v !== null;
+diff --git a/packages/parsers/src/colorGradingContract.ts b/packages/parsers/src/colorGradingContract.ts
+index 3f0e2b283..75373cceb 100644
+--- a/packages/parsers/src/colorGradingContract.ts
++++ b/packages/parsers/src/colorGradingContract.ts
+@@ -184,3 +184,3 @@ function isRecord(value: unknown): value is Record<string, unknown> {
+ /** @ensures implies(typeof value !== "string", !result) */
+-export function isColorGradingVariableRef(value: unknown): value is string {
++export function isColorGradingVariableRef(value: unknown): boolean {
+   return typeof value === "string" && VARIABLE_REF.test(value.trim());
+diff --git a/packages/parsers/src/slideshow/parseSlideshow.ts b/packages/parsers/src/slideshow/parseSlideshow.ts
+index 22b34154a..5afbb88cd 100644
+--- a/packages/parsers/src/slideshow/parseSlideshow.ts
++++ b/packages/parsers/src/slideshow/parseSlideshow.ts
+@@ -77,3 +77,3 @@ function isOptionalNumberArray(v: unknown): boolean {
+  */
+-function isOptionalFiniteNumber(v: unknown): v is number | undefined {
++function isOptionalFiniteNumber(v: unknown): boolean {
+   return v === undefined || (typeof v === "number" && Number.isFinite(v));
