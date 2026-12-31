@@ -239,6 +239,8 @@ export interface ObjectForms {
 export type PageChange = 'state' | 'page';
 
 export interface Signature {
+  /** The result can depend on data on the function itself, outside the arguments. */
+  readsFunctionFields?: boolean;
   /** The global queue to which a strict function only appends its native arguments object. */
   nativeQueuePush?: string;
   /** Present only when the result is an opaque JSX element or null. */
@@ -1114,6 +1116,8 @@ export class Lowering {
   signatureOf(node: ts.Node | undefined) {
     const name = this.functionName(node);
     const signature = name ? this.signatures.get(name) : undefined;
+    if (signature?.readsFunctionFields && node)
+      fail(node, 'A checked call cannot rely on properties of the function itself. Pass the properties as arguments');
     if (signature && node) refuseCastResult(node, signature.declaration, this.checker);
     // A JSX presence flag cannot be exposed as a scalar to another function.
     if (signature?.fn.rowInputs && node) fail(node, 'Calls taking nested arrays are unsupported');

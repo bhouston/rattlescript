@@ -285,6 +285,8 @@ import {
   declarations,
   functionBinding,
   functionNames,
+  functionStrings,
+  functionStringStore,
   implementation,
   importUse,
   inexactPower,
@@ -794,6 +796,15 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (use.position) return recordCall(lowering, node as ts.CallExpression, scope, mode)!;
   const ofModule = moduleVariable(lowering, node, scope, mode);
   if (ofModule) return ofModule;
+  if (
+    ts.isPropertyAccessExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    valueSymbol(node.expression, checker)?.valueDeclaration === lowering.declaration &&
+    functionStrings(lowering.declaration, checker)?.has(node.name.text)
+  ) {
+    const name = `#function-field ${node.expression.text}.${node.name.text}`;
+    return { sort: 'string', expr: { kind: 'apply', name, sort: 'string', args: [], loc: location(node) } };
+  }
   const methodThere = methodTest(node, checker);
   if (methodThere !== undefined)
     return { sort: 'boolean', expr: { kind: 'literal', value: methodThere, loc: location(node) } };
@@ -3102,6 +3113,7 @@ export function lower(
             return;
           }
         }
+        if (functionStringStore(node, checker)) return;
         // `export default f` only names a declaration or an import of this file. A global could be a getter.
         if (
           ts.isExportAssignment(node) &&
@@ -3972,6 +3984,7 @@ export function lower(
           fail(node, 'Object map parameters require a function that does not change its arguments');
         signatures.set(name, {
           declaration: node,
+          ...(functionStrings(node, checker) && { readsFunctionFields: true }),
           policy: numericPolicy,
           returnsVoid,
           ...(uncallable && { uncallable }),
