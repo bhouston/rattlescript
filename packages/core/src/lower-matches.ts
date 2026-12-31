@@ -1,9 +1,11 @@
 import ts from 'typescript';
 import { unwrap } from './constant-tables.js';
+import { arrayIterator } from './array-reads.js';
 import { always } from './evaluation-order.js';
 import { builtIn } from './extensions.js';
 import {
   groupPlaces,
+  isArray,
   nullable,
   predicate,
   type Expr,
@@ -605,9 +607,9 @@ function matchFrom(lowering: Lowering, d: ts.VariableDeclaration, regex: string,
   return [saved, ...foundMatch(lowering, d, name, found, [], scope, nonempty)];
 }
 
-/** `const it = s.matchAll(/a+/g)`, and `const m = it.next()`, whose call `matchReads` has lowered. */
+/** Local iterators of arrays and matchAll, and the matches that `matchReads` has lowered. */
 export function matchLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
-  const { checker, matches, matchIterators } = lowering;
+  const { checker, matches, iterators } = lowering;
   const value = d.initializer && unwrap(d.initializer);
   if (!value) return;
   const first = firstMatch(lowering, d, value, scope);
@@ -637,7 +639,15 @@ export function matchLocal(lowering: Lowering, d: ts.VariableDeclaration, scope:
     matches.set(checker.getSymbolAtLocation(d.name)!, found);
     return [];
   }
-  if (!isMatchAll(value, checker)) return;
+  const sourceArray =
+    ts.isCallExpression(value) && !ts.isOptionalChain(value) && !value.arguments.length
+      ? arrayIterator(value.expression, checker)
+      : undefined;
+  const match = isMatchAll(value, checker) ? value : undefined;
+  if (!match && !sourceArray) return;
+  const form = sourceArray
+    ? 'Name an array iterator in a const of its own, as in const it = xs[Symbol.iterator]()'
+    : createForm;
   const { fn } = lowering;
   if (
     !isConst ||
@@ -646,9 +656,9 @@ export function matchLocal(lowering: Lowering, d: ts.VariableDeclaration, scope:
     fn.spec ||
     fn.lemma
   )
-    return fail(d, createForm);
-  if (!ts.isVariableStatement(d.parent.parent) || ts.isOptionalChain(value)) return fail(d, createForm);
-  const regex = matchAllPattern(value, checker);
+    return fail(d, form);
+  if (!ts.isVariableStatement(d.parent.parent) || ts.isOptionalChain(value)) return fail(d, form);
+  const regex = match && matchAllPattern(match, checker);
   const own = ts.findAncestor(d, ts.isFunctionLike);
   const symbol = checker.getSymbolAtLocation(d.name)!;
   const check = (node: ts.Node): void => {
@@ -661,18 +671,27 @@ export function matchLocal(lowering: Lowering, d: ts.VariableDeclaration, scope:
   };
   check(d.parent.parent.parent);
   const loc = location(d);
+  if (sourceArray) {
+    const array = lowering.irName(sourceArray);
+    if (!isArray(scope.get(array)) || lowering.missing(sourceArray))
+      fail(sourceArray, 'Expected a dense array parameter with the standard iterator');
+    const name = '#remaining' + d.pos;
+    scope.set(name, 'number');
+    iterators.set(symbol, { name });
+    return [{ loc, kind: 'let', name, expr: { kind: 'length', name: array, loc } }];
+  }
   const name = '#matches' + d.pos;
-  const { expression: source } = value.expression;
+  const { expression: source } = match!.expression;
   const expr = lowering.expected(source, scope, executable, 'string');
   scope.set(name, 'string');
-  matchIterators.set(symbol, { name, regex });
+  iterators.set(symbol, { name, regex });
   return [{ loc, kind: 'let', name, expr }];
 }
 
 /** Lower each `it.next()` in a statement before it. They run in the order of the source, and nothing else sees them. */
 export function matchReads(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] {
-  const { checker, matches, matchIterators } = lowering;
-  if (!matchIterators.size) return [];
+  const { checker, matches, iterators } = lowering;
+  if (!iterators.size) return [];
   const part =
     ts.isIfStatement(node) || ts.isReturnStatement(node) || ts.isExpressionStatement(node)
       ? node.expression
@@ -684,7 +703,7 @@ export function matchReads(lowering: Lowering, node: ts.Statement, scope: Scope)
     ts.forEachChild(call, visit);
     if (!isNext(lowering, call)) return;
     const { expression: receiver } = call.expression as ts.PropertyAccessExpression;
-    const iterator = matchIterators.get(checker.getSymbolAtLocation(receiver)!);
+    const iterator = iterators.get(checker.getSymbolAtLocation(receiver)!);
     if (!iterator || !scope.has(iterator.name)) return;
     // What a chain starts with always runs, as in `it.next().value?.[0]`.
     let head: ts.Node = call;
@@ -696,6 +715,22 @@ export function matchReads(lowering: Lowering, node: ts.Statement, scope: Scope)
     const { name, regex } = iterator;
     const loc = location(call);
     const rest: Expr = { kind: 'var', name, loc };
+    if (regex === undefined) {
+      const read = call.parent;
+      if (!ts.isPropertyAccessExpression(read) || read.name.text !== 'done' || ts.isOptionalChain(read))
+        fail(call, 'Read an array iterator as it.next().done');
+      const zero: Expr = { kind: 'literal', value: 0, loc };
+      const one: Expr = { kind: 'literal', value: 1, loc };
+      const done = '#done' + call.pos;
+      const test: Expr = { kind: 'var', name: done, loc };
+      const advance: Expr = { kind: 'binary', op: '-', left: rest, right: one, loc };
+      made.push(
+        { kind: 'const', name: done, expr: { kind: 'binary', op: '===', left: rest, right: zero, loc }, loc },
+        { kind: 'assign', name, expr: { kind: 'conditional', test, yes: zero, else: advance, loc }, loc },
+      );
+      lowering.updates.set(read, { sort: 'boolean', expr: test });
+      return;
+    }
     const args: Expr[] = [rest, { kind: 'literal', value: regex, loc }];
     const text = '#match' + call.pos;
     made.push(
@@ -719,7 +754,7 @@ export function matchRead(
 ): Typed | undefined {
   const first = firstRead(lowering, node, scope, mode, condition);
   if (first) return first;
-  const { checker, matches, matchIterators } = lowering;
+  const { checker, matches, iterators } = lowering;
   if (isMatchAll(node, checker)) return fail(node, createForm);
   // Only a name can stand for a result or an iterator.
   const symbolOf = (of: ts.Expression) =>
@@ -733,7 +768,7 @@ export function matchRead(
     const receiver = unwrap((of.expression as ts.PropertyAccessExpression).expression);
     if (isMatchAll(receiver, checker)) return fail(receiver, createForm);
     const iterator = symbolOf(receiver);
-    return iterator && matchIterators.has(iterator) ? fail(of, nextForm) : undefined;
+    return iterator && iterators.has(iterator) ? fail(of, nextForm) : undefined;
   };
   const valueOf = (given: ts.Expression) => {
     const value = unwrap(given);
