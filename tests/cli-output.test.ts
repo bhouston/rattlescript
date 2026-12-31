@@ -144,26 +144,35 @@ test('watch rechecks after a save, a replaced file and an edited import', async 
   const leaf = join(dir, 'leaf.js');
   writeFileSync(file, source('1n'));
   const { child, interrupt } = watchCLI(file);
-  let output = '';
-  child.stdout.on('data', (data) => (output += data));
-  child.stderr.on('data', (data) => (output += data));
-  const next = async (pattern: RegExp) => {
-    await vi.waitFor(() => expect(output).toMatch(/Watching for changes/), { timeout: 30000, interval: 50 });
-    expect(output).toMatch(pattern);
-    output = '';
+  // The watch prompt on stdout can arrive before the counterexample on stderr.
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (data) => (stdout += data));
+  child.stderr.on('data', (data) => (stderr += data));
+  const next = async (summary: RegExp | undefined, diagnostic?: RegExp) => {
+    await vi.waitFor(
+      () => {
+        expect(stdout).toContain('Watching for changes');
+        if (summary) expect(stdout).toMatch(summary);
+        if (diagnostic) expect(stderr).toMatch(diagnostic);
+      },
+      { timeout: 30000, interval: 50 },
+    );
+    stdout = '';
+    stderr = '';
   };
   try {
     await next(/1 verified, 0 diagnostics/);
     writeFileSync(file, source('2n'));
-    await next(/Postcondition failed[^]*Counterexample[^]*0 verified, 1 diagnostics/);
+    await next(/0 verified, 1 diagnostics/, /Postcondition failed[^]*Counterexample/);
     // Many editors save by renaming a temporary file over the original.
     writeFileSync(file + '.tmp', `import { leaf } from './leaf.js';\n` + source('leaf()'));
     renameSync(file + '.tmp', file);
-    await next(/0 verified, \d+ diagnostics/);
+    await next(/0 verified, \d+ diagnostics/, /leaf/);
     writeFileSync(leaf, source('1n').replace('one', 'leaf'));
     await next(/2 verified, 0 diagnostics/);
     rmSync(file);
-    await next(/Cannot read input file/);
+    await next(undefined, /Cannot read input file/);
     writeFileSync(file, source('1n'));
     await next(/1 verified, 0 diagnostics/);
     expect(await interrupt()).toEqual([0, null]);
