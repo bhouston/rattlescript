@@ -25,6 +25,14 @@ For projects with a `proofs` list, the `verifyscript-contracts` branch contains 
 
 The glMatrix job also checks the [output writes](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/verification/writes.mjs) on dense arrays. Its separate `writes.json` records checks of typed function bodies that omit the final return. These checks do not contribute to the verified function total.
 
+## Runtime predicates on study copies
+
+A TypeScript type guard makes a claim about both branches. The following studies use `predicates.patch` to check the runtime contracts with boolean return types where the declared type does not describe exactly the accepted values. The verifier still checks both branches of every remaining type guard. These proofs do not establish the original narrowing annotations.
+
+- anime rejects `NaN`, Luxon rejects nonintegers and orca rejects strings outside a hexadecimal format. The callers in Luxon and orca repeat a `typeof` check already implied by success so TypeScript can narrow their arguments.
+- gods-eye-view checks coordinate limits that the point type does not express.
+- es-toolkit accepts some boxed primitives, excludes some numbers and checks both Blob and File. The weak collection predicates retain their type guards with the full `WeakKey` domain. The two type tests that expect a number after `isFinite` or `isSafeInteger` rely on the original annotations and do not type-check on this disposable copy.
+
 ## Contracts on the original project
 
 An `upstreamProofs` list names the verified functions on the pinned revision of the original project. The runner requires a nontrivial postcondition for each, checks the complete list, rejects diagnostics and saves `upstream.json`. The node-prewarm report counts named top-level functions in `src`, excluding nested callbacks.
