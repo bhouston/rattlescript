@@ -5218,10 +5218,12 @@ class Execution {
         return { sort: 'bigint', z: apply.call(...args) as Arith };
       }
       case 'apply': {
-        const args = e.args.map((x) => {
+        const args = e.args.map((x): Term | UnknownTerm => {
           const value = this.anyExpr(x, env, path);
           if (value.sort === 'nullable') throw new Unsupported(x.loc, 'Expected a value, not null or undefined');
-          return value;
+          // RegExp properties depend only on object identity. Callback arguments retain all primitive views.
+          if (value.sort !== 'unknown' || !e.name.startsWith('#RegExp.')) return value;
+          return { sort: 'bigint', z: value.identity ?? this.ctx.Int.const('#identity' + this.fresh++) };
         });
         // Each optional field has two stable functions of the same receiver. Evaluate the receiver only once.
         if (e.name.startsWith('.') && isNullable(e.sort)) {

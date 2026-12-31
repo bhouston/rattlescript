@@ -287,6 +287,7 @@ import {
   isModuleValue,
   loadsNothing,
   moduleValue,
+  constantText,
   namedConstant,
   mathBinding,
   resolveSymbol,
@@ -804,6 +805,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const named = namedConstant(node, checker, constants);
   if (named) {
     wholeTable(lowering, node);
+    const value = constantText(named.initializer!, checker, constants);
+    if (value !== undefined) return { sort: 'string', expr: { kind: 'literal', value, loc } };
     return lowering.expression(named.initializer!, new Map(), mode);
   }
   const power = constantPower(node, checker, constants);
@@ -3941,6 +3944,8 @@ export function lower(
   let exposedString: boolean | undefined;
   let exposedRegex: boolean | undefined;
   const mayBeBuiltin = (given: ts.Expression, key: string) => {
+    // Each regular expression has a lastIndex of its own, and no prototype has one.
+    if (key === 'lastIndex') return false;
     const object = unwrap(given);
     const code = ts.isPropertyAccessExpression(object) && object.name.text === 'prototype' && codeOf(object.expression);
     if (code)
