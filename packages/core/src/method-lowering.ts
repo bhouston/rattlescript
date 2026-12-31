@@ -4770,6 +4770,7 @@ function lowerWith(
       refers,
       expression,
       statement,
+      step: store,
       update,
       returnedFields,
       declare,
