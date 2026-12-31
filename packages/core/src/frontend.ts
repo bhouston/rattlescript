@@ -1421,8 +1421,7 @@ function standardError(node: ts.Expression, checker: ts.TypeChecker) {
   );
 }
 
-// Only an empty, undecorated subclass has the inherited constructor and
-// no field initializers or other application code to run on the throw path.
+// Plain static methods do not change the inherited constructor or run on the throw path.
 function inheritedError(node: ts.Identifier, checker: ts.TypeChecker) {
   const call = node.parent;
   if (!ts.isNewExpression(call) || call.expression !== node || !ts.isThrowStatement(call.parent)) return;
@@ -1433,7 +1432,13 @@ function inheritedError(node: ts.Identifier, checker: ts.TypeChecker) {
     !cls.name ||
     !ts.isSourceFile(cls.parent) ||
     cls.parent.isDeclarationFile ||
-    cls.members.length ||
+    cls.members.some(
+      (m) =>
+        !ts.isMethodDeclaration(m) ||
+        !ts.isIdentifier(m.name) ||
+        !m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) ||
+        ts.getDecorators(m)?.length,
+    ) ||
     ts.getDecorators(cls)?.length ||
     cls.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)
   )

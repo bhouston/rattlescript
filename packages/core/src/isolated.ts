@@ -405,6 +405,18 @@ function objectFunctions(source: ts.SourceFile, known: Methods) {
     for (const type of [...fn.parameters.map((p) => commentType(p)), commentReturnType(fn)]) if (type) signature(type);
     if (trusted) continue;
     function visit(node: ts.Node) {
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+        const owner = node.expression.expression;
+        const binding = ts.isIdentifier(owner) && bindingOf(owner)?.parent;
+        if (binding && importsOne(binding) && classes.has(owner.getText())) {
+          try {
+            known.resolve({ file: source, name: owner.getText() }, true);
+            stateful.add(fn);
+          } catch {
+            // An imported constant can also have methods.
+          }
+        }
+      }
       if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && ts.isIdentifier(node.expression)) {
         const target = bindingOf(node.expression)?.parent;
         // A throw needs only the inherited constructor, checked by inheritedError.

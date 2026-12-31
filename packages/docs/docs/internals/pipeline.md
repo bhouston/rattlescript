@@ -700,6 +700,8 @@ For a lemma used only in comments, the projection keeps a named import from a re
 
 For a function parameter that names a type through JSDoc `@import`, `Methods.importedRecord` loads the relative script and looks up a single matching `@typedef`. An inline numeric record there uses the same heap and accessor checks as a record written on the parameter.
 
+`objectFunctions` selects a function that directly calls a static method of a class imported from a relative script. `staticOwner` checks the binding again, and `staticChange` guards the call against replacement before the method checker runs its body. When that body throws a new error, `inheritedError` allows plain static methods on the subclass because they never run during construction.
+
 For a direct throw of an imported error, `Methods.importedError` checks the original module for a stable, empty subclass of the global `Error`. The projection keeps that class under its imported name. The ordinary throw checker still checks the message and constructor.
 
 An isolated function that writes to an object parameter without a class takes the ordinary path through `ObjectWrites`. No class is known there, so `keepClasses` in `isolated.ts` first refuses writes to a field that a class invariant of the run reads, or that a class of the run declares with a narrower type (`narrowerField` in `methods.ts`). A function with a class parameter, and its callers, go to `lowerMethod`, which checks the invariants itself and calls `narrowerField` for each write to an object without a class. For TypeScript interfaces and object aliases, it reads the field type from the generated structural class. An optional field includes `undefined` in that type.
