@@ -397,6 +397,7 @@ function rewriteProgram(
     classes?.browserObject,
     classes?.replacedNames,
     config.checkedFrames ? config : undefined,
+    projected && !classes && inputs.others.length ? [...inputs.files, ...inputs.others] : undefined,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
