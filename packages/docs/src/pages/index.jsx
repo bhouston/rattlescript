@@ -324,7 +324,7 @@ export default function Home() {
           <h2 id="case-studies">Bugs found in open-source projects</h2>
           <p>
             We used VerifyScript to check 67 open-source projects. We found{' '}
-            <strong>560 bugs affecting 846 functions and methods</strong> in 60 of them.
+            <strong>561 bugs affecting 847 functions and methods</strong> in 60 of them.
           </p>
           <table className={styles.studies}>
             <thead>
