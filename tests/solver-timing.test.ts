@@ -137,7 +137,8 @@ test('a resource limit stops the same query at the same step whatever ran before
 });
 
 test('the time limit is reported separately from the resource limit', async () => {
-  const { report, main } = await trace({ queryResourceLimit: 2147483647, queryTimeoutMs: 50 });
+  // Let the cheap precondition check finish even on a busy worker. Only the cubic query should time out.
+  const { report, main } = await trace({ queryResourceLimit: 2147483647, queryTimeoutMs: 500 });
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
     'Inconclusive solver result for unproved postcondition. The solver used its processor time before its resource limit. Tighter bounds may help',

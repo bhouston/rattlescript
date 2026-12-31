@@ -205,7 +205,7 @@ export function call(): number { return range({ gap: 1, level: 255 }); }
 export function outside(): number { return range({ gap: 1, level: 256 }); }
 `;
   const report = await verify([save(source)]);
-  expect(report.verified).toEqual(['right', 'range', 'call']);
+  expect(report.verified).toEqual(['inferred', 'right', 'range', 'call']);
   const failed = messages(report).filter((m) => /failed/.test(m));
   expect(failed).toEqual(['Postcondition failed', 'Postcondition failed', 'Precondition failed calling range']);
 });

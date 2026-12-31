@@ -74,16 +74,22 @@ test('invalid percentages never reach GitHub', async () => {
 });
 
 test.each([
-  ['refs/heads/main', true],
-  ['refs/heads/other', false],
-])('a manual run on %s publishes: %s', async (ref, publishes) => {
+  ['workflow_dispatch', 'refs/heads/next', '', true],
+  ['workflow_dispatch', 'refs/heads/main', '', false],
+  ['workflow_dispatch', 'refs/heads/main', 'main', true],
+  ['workflow_dispatch', 'refs/heads/next', 'main', false],
+  ['push', 'refs/heads/main', 'main', true],
+  ['push', 'refs/heads/next', 'main', false],
+  ['push', 'refs/tags/main', 'main', false],
+])('%s on %s with branch "%s" publishes: %s', async (kind, ref, branch, publishes) => {
   const event = join(mkdtempSync(join(tmpdir(), 'badge-')), 'event.json');
-  writeFileSync(event, JSON.stringify({ repository: { default_branch: 'main' } }));
+  writeFileSync(event, JSON.stringify({ repository: { default_branch: 'next' } }));
   const body = { object: { sha: 'old' }, tree: { sha: 'base' }, sha: 'new' };
   const fetch = vi.fn(async () => Response.json(body));
   vi.stubGlobal('fetch', fetch);
   for (const [name, value] of Object.entries({
-    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    GITHUB_EVENT_NAME: kind,
+    INPUT_BRANCH: branch,
     GITHUB_EVENT_PATH: event,
     GITHUB_REF: ref,
     INPUT_COVERAGE: '98.99',
@@ -92,12 +98,12 @@ test.each([
   }))
     vi.stubEnv(name, value);
   try {
-    const run = import('./index.mjs?ref=' + ref);
+    const run = import('./index.mjs?case=' + [kind, ref, branch].join('-'));
     if (publishes) {
       await run;
       expect(fetch.mock.calls.at(-1)[1].method).toBe('PATCH');
     } else {
-      await expect(run).rejects.toThrow('default branch');
+      await expect(run).rejects.toThrow('publishing branch');
       expect(fetch).not.toHaveBeenCalled();
     }
   } finally {
@@ -113,7 +119,7 @@ test('the action rejects pull requests before calling the API', async () => {
   vi.stubEnv('GITHUB_EVENT_NAME', 'pull_request');
   vi.stubEnv('GITHUB_EVENT_PATH', 'package.json');
   try {
-    await expect(import('./index.mjs')).rejects.toThrow('default branch');
+    await expect(import('./index.mjs')).rejects.toThrow('publishing branch');
     expect(fetch).not.toHaveBeenCalled();
   } finally {
     vi.unstubAllGlobals();

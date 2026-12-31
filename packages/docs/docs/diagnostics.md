@@ -290,6 +290,18 @@ Download [scan.vts](https://github.com/bhouston/verifyscript/blob/main/examples/
 - `repeats the body` means that a clause has the form `result === E`, where `E` is the returned expression. Names of local constants and the choice between `if` and `?:` make no difference.
 - An example marked `may be abstract` depends on something that the solver knows only through a contract, so real code may not reach it.
 
+**Require strength in CI**
+
+`vsc check --require-strength` runs the review and exits with code 1 if a contract is loose or repeats the body. It leaves contracts without guarantees, inconclusive checks and unsupported cases out of this policy. Use `--require-postconditions` too if you need an explicit guarantee.
+
+Accept a deliberate exception with its source file and the name in the review. Repeat the option for each exception. An accepted function still counts in the summary. For a project with existing loose contracts, list those you have reviewed so that a new one fails CI.
+
+```sh
+vsc check --require-strength --allow-weak src/search.ts#findNonzero
+```
+
+You can also put `requireStrength: true` and `allowWeak: ['src/search.ts#findNonzero']` in the [configuration](config.md). Paths there are relative to the configuration file.
+
 **Replacements**
 
 - The candidates are a constant (zero or one, false or true, `""` or `"a"`), a parameter of the result type, or an array length for an integer result.
@@ -298,8 +310,11 @@ Download [scan.vts](https://github.com/bhouston/verifyscript/blob/main/examples/
 
 **Scope**
 
-- The review checks return values only. It never executes application code.
-- Functions with an object, array or no result, functions that change an object or [may throw](supported/statements.md#functions-that-throw), functions with a recursion measure, async functions, methods, specifications and lemmas are `unsupported`.
+- Static methods without heap state are reviewed like free functions. The review checks return values only. It never executes application code.
+- For a function that [may throw](supported/statements.md#functions-that-throw), `exact` means that the contract determines the result whenever the function returns. It says nothing about which inputs throw. The review skips replacement bodies in this case.
+- For a record with scalar fields, the solver compares all field values together. Two objects with the same values count as one result. It can compare nested records and distinguish a missing result from a present one. For a direct record literal, the review checks if equalities repeat every field. It skips replacement bodies for records.
+- For fixed-length tuples of scalars, the review compares corresponding elements and shows both tuples when the contract is loose.
+- Variable-length arrays, records with array fields or conditional fields, functions without a result, functions that change an object, functions with a recursion measure, async functions, instance methods, specifications and lemmas are `unsupported`.
 - Use `--review` separately from `build` and `--gen-tests`. It does not change the normal verification exit code.
 - `--json` or `reviewContracts(paths, options)` from `@verifyscript/core` lists the status, example and preconditions of each function in `strength`. It lists every replacement in `review`: `allowed` (with a model where results differ, which may be abstract), `equivalent` (equality proved), `rejected` (the candidate failed verification) or `inconclusive`. The CLI shows allowed and inconclusive cases.
 
