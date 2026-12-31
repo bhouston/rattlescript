@@ -917,7 +917,17 @@ function recordField(
       : filledArray(member, propType, checker, policy);
     return { name, ...elements, array: true, ...(names && { nil: admit('boolean') as Nullable }), ...mark };
   }
-  return scalarField(name, propType, member, { written, names, admit, ...mark }, checker, policy, defaulted);
+  const templateInput = !!reading?.keys && member.readonly && !policy.changes;
+  return scalarField(
+    name,
+    propType,
+    member,
+    { written, names, admit, ...mark },
+    checker,
+    policy,
+    defaulted,
+    templateInput,
+  );
 }
 
 /** Whether the elements of an array are browser objects, or can also be null or undefined. */
@@ -941,6 +951,7 @@ function scalarField(
   checker: ts.TypeChecker,
   policy: Policy,
   defaulted = false,
+  templateInput = false,
 ): Shape[number] {
   const whole = member.type ?? checker.getTypeFromTypeNode(propType);
   const refuseHidden = () => {
@@ -954,7 +965,7 @@ function scalarField(
     if (values.length) return { name, sort: 'unknown', refinement: values.join('|'), ...mark };
   }
   const type = checker.getNonNullableType(whole);
-  const union = scalarUnion(type, sortParts(admit('boolean')));
+  const union = scalarUnion(type, sortParts(admit('boolean')), false, false, undefined, templateInput);
   if (union) {
     refuseHidden();
     refuseRestricted(written, checker, policy);

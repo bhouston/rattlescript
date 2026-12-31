@@ -243,6 +243,7 @@ export function scalarUnion(
   dates = false,
   arrays = false,
   held?: ts.Type,
+  templateInput = false,
 ): string | undefined {
   const { Null, Undefined, Void, BigIntLike, NumberLike, BooleanLike, StringLike } = ts.TypeFlags;
   const { Number, String, BigInt, ESSymbol } = ts.TypeFlags;
@@ -271,7 +272,11 @@ export function scalarUnion(
     }
     // Only a whole symbol type admits every symbol. A unique symbol names one identity.
     const kind = [NumberLike, StringLike, BigIntLike, BooleanLike, ESSymbol].find((flags) => t.flags & flags);
-    const whole = [Number, String, BigInt, ESSymbol].findIndex((flag) => t.flags & flag);
+    // A template in a readonly input can safely admit every string. Do not
+    // weaken an obligation on a result or a stored value this way.
+    const whole = [Number, String | (templateInput ? ts.TypeFlags.TemplateLiteral : 0), BigInt, ESSymbol].findIndex(
+      (flag) => t.flags & flag,
+    );
     const text = whole < 0 ? literalText(t) : scalarKinds[whole];
     if (!kind || !text) return;
     kinds.add(kind);
