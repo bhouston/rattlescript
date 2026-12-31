@@ -58,3 +58,18 @@ test.each([
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('negating an optional object guards the following field read', async () => {
+  await expectProofPair({
+    source: `${point}
+    /** @ensures target: implies(anchor === undefined, target.x === 0)
+     * @ensures implies(anchor !== undefined, Object.is(target.x, old(anchor.x))) */
+    export function subject(target: Point, anchor: Point | undefined): void {
+      if (!anchor) { target.x = 0; return; }
+      target.x = anchor.x;
+    }`,
+    property: 'implies(anchor === undefined, target.x === 0)',
+    replacement: 'implies(anchor === undefined, target.x === 1)',
+    witness: { anchor: 'undefined' },
+  });
+});

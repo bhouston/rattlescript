@@ -1630,6 +1630,10 @@ export class ObjectWrites {
       nullable: true,
       refers,
       expression: (lowering, node, scope, mode) => {
+        if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
+          const found = optionalReference(lowering, node.operand, scope);
+          if (found) return { sort: 'boolean', expr: found.compare('===') };
+        }
         if (ts.isBinaryExpression(node)) {
           const op = node.operatorToken.getText();
           if (op === '===' || op === '!==') {
