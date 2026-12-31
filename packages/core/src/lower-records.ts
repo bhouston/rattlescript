@@ -100,7 +100,7 @@ const isLength = (node: ts.Expression) => ts.isPropertyAccessExpression(node) &&
 
 const otherLength = 'This array needs the length that its type has here';
 
-const pairUses =
+export const pairUses =
   'An array with a fixed length supports only a read by a literal index, as in p[0], a pattern such as const [a, b] = p, length, and calls that take a value of the same type';
 
 export const unsupportedCall = (method: string) =>

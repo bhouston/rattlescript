@@ -67,6 +67,7 @@ import {
   there,
   unsupportedCall,
   visitedPath,
+  pairUses,
 } from './lower-records.js';
 import { codePoints, mappedMatchLengths, splitArray, stringType } from './lower-strings.js';
 import { numeric, untested, type Typed } from './scalar.js';
@@ -998,7 +999,9 @@ function joinable(
   const own = source && scope.get(source.name);
   if (source && !source.records && isArray(own))
     return { sort: own, expr: { kind: 'array', name: source.name, loc: location(whole) } as const };
-  return source ? fail(whole, message) : arrayValue(lowering, node, scope, mode, undefined, true);
+  const value = source ? undefined : arrayValue(lowering, node, scope, mode, undefined, true);
+  if (!value && lowering.checker.isTupleType(lowering.checker.getTypeAtLocation(node))) fail(node, pairUses);
+  return source ? fail(whole, message) : value;
 }
 
 const listForm =
