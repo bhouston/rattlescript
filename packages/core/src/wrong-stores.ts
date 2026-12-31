@@ -40,6 +40,7 @@ import type { MethodSources, Misfit } from './method-source.js';
 import { anyArguments, canName, changes, keyOf, outsideStores } from './outside-stores.js';
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
+import { sharedArrays } from './shared-arrays.js';
 import { testedCast } from './tested-casts.js';
 import { element, hiddenIn, lostMember, typeErrors, unsetField, unsetNames, wrongCopy } from './undone-checks.js';
 import { visitAll } from './untrusted.js';
@@ -684,6 +685,39 @@ export function wrongStores(
     }
     return found.filter(({ object }) => !writtenHere(object, checker));
   };
+  /** The problem of what the code gives an element, or what a call such as `xs.push(1)` adds to an array. */
+  const misfitAt = (place: ts.Expression, target: ts.Type) => {
+    const values = ts.isElementAccessExpression(place) && replaces(place) ? undefined : addedValues(place);
+    if (!values) return replacedBy(place, placeValue({ node: place, object: place }), target);
+    const added = values.map((value) => {
+      const type = checker.getTypeAtLocation(ts.isSpreadElement(value) ? value.expression : value);
+      return ts.isSpreadElement(value) ? (memberType(type, undefined) ?? checker.getUnknownType()) : type;
+    });
+    return added.map((type) => mismatch(type, target)).find((found) => found);
+  };
+  const shared = sharedArrays([...files, ...apart], checker, misfitAt);
+  // The copied element can come directly from a parameter, without a field that holds the collection.
+  const copiedElement = (value: ts.Expression) => {
+    let node = unwrap(value);
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'get'
+    ) {
+      node = unwrap(node.expression.expression);
+      if (!['Map', 'ReadonlyMap'].includes(checker.getTypeAtLocation(node).symbol?.name ?? '')) return;
+    } else if (ts.isElementAccessExpression(node)) {
+      do node = unwrap(node.expression);
+      while (ts.isElementAccessExpression(node));
+    } else return;
+    const symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node);
+    return symbol && shared(symbol, checker.getTypeAtLocation(node));
+  };
+  const sharedProblem = (key: string, found: NonNullable<ReturnType<typeof shared>>) => {
+    const place = placeOf(found.store.getSourceFile(), found.store.getStart());
+    const type = checker.typeToString(found.element);
+    return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${found.message}. The collection of ${type} can be the one that this line changes. Give the code there a copy`;
+  };
   let all: { source: ts.SourceFile; stores: FieldChange[]; misfits?: ReturnType<typeof find> }[] | undefined;
   let extending: ts.ClassLikeDeclaration[] | undefined;
   const elsewhere = apart.length ? outsideStores(files, checker, generated, apart) : undefined;
@@ -1076,7 +1110,11 @@ export function wrongStores(
                   mismatchAt(checker.getTypeAtLocation(unwrap(value)), target, from!))) ??
                 lostIn(value ? [value] : (addedValues(changedElement(store).node) ?? []), path))
             : misfit);
-        if (!read && !copy) continue;
+        if (!read && !copy) {
+          const other = !path?.length && value && copiedElement(value);
+          if (other) return sharedProblem(key, other);
+          continue;
+        }
         const place = placeOf(source, store.node.getStart());
         const where = `in line ${place.line} of ${basename(place.file)}`;
         return read
@@ -1090,6 +1128,9 @@ export function wrongStores(
         const place = placeOf(source, node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
+    // A copy of a member, such as a length, has no element in it.
+    const found = property && target && (!from?.length || from[0] === element) ? shared(property, target) : undefined;
+    if (found) return sharedProblem(key, found);
     for (const type of target ? literals(target, seen) : [])
       for (const { name: member } of checker.getPropertiesOfType(type)) {
         if (path && member !== path[0]) continue;
