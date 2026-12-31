@@ -135,11 +135,15 @@ function foundMatch(
   scope.set(name, 'string').set(name + '#found', 'boolean');
   firstMatches.set(symbol, { name, places });
   const read = new Set<string>();
+  const indexed = new Set<string>();
   const visit = (node: ts.Node): void => {
     if (ts.isElementAccessExpression(node) && ts.isNumericLiteral(node.argumentExpression)) {
       const of = unwrap(node.expression);
       const { text } = node.argumentExpression;
-      if (ts.isIdentifier(of) && !places[Number(text)] && checker.getSymbolAtLocation(of) === symbol) read.add(text);
+      if (ts.isIdentifier(of) && !places[Number(text)] && checker.getSymbolAtLocation(of) === symbol) {
+        read.add(text);
+        if (ts.isElementAccessExpression(node.parent) && node.parent.expression === node) indexed.add(text);
+      }
     }
     ts.forEachChild(node, visit);
   };
@@ -150,24 +154,22 @@ function foundMatch(
   });
   return [
     { kind: 'const', name: name + '#found', expr: found, loc },
-    ...[...read].flatMap((index): Stmt[] => [
-      { kind: 'const', name: name + '#part' + index, expr: part, loc },
-      {
-        kind: 'const',
-        name: name + '#there' + index,
+    ...[...read].flatMap((index): Stmt[] => {
+      const text: Stmt = { kind: 'const', name: name + '#part' + index, expr: part, loc };
+      const there = name + '#there' + index;
+      // Indexing a capture needs a lower bound on its length. For other reads, a separate
+      // presence flag keeps string comparisons out of unrelated loop invariant proofs.
+      if (!indexed.has(index) || !nonempty?.has(Number(index)))
+        return [{ kind: 'const', name: there, expr: someValue('String.match', 'boolean', loc, {}), loc }, text];
+      const present: Expr = {
+        kind: 'binary',
+        op: '!==',
+        left: { kind: 'var', name: text.name, loc },
+        right: { kind: 'literal', value: '', loc },
         loc,
-        // A participating group that consumes a unit can only be a nonempty substring.
-        expr: nonempty?.has(Number(index))
-          ? {
-              kind: 'binary',
-              op: '!==',
-              left: { kind: 'var', name: name + '#part' + index, loc },
-              right: { kind: 'literal', value: '', loc },
-              loc,
-            }
-          : someValue('String.match', 'boolean', loc, {}),
-      },
-    ]),
+      };
+      return [text, { kind: 'const', name: there, expr: present, loc }];
+    }),
   ];
 }
 
