@@ -861,8 +861,8 @@
   "tween.js": {
     "upstream": "tweenjs/tween.js",
     "base": "09f2a635d7021d4f0c6be50a182ebc5be79ee2ba",
-    "ref": "417e40183acf6d19663744dd895e3ca51a7dca32",
-    "args": ["-p", "verifyscript.tsconfig.json"],
+    "ref": "43d9bbdeac4a23119d8fea3628a290346d5ff1a7",
+    "args": [],
     "roots": [
       "src/Curve.ts",
       "src/Easing.ts",
@@ -879,7 +879,9 @@
     ],
     "total": 191,
     "proofs": [
+      "src/Curve.ts#catmullRomInterpolate",
       "src/Curve.ts#cubicBezier",
+      "src/Curve.ts#nonUniformCatmullRomInterpolate",
       "src/Curve.ts#quadraticBezier",
       "src/Easing.ts#backIn",
       "src/Easing.ts#backInOut",
@@ -915,6 +917,7 @@
       "src/Easing.ts#quinticIn",
       "src/Easing.ts#quinticInOut",
       "src/Easing.ts#quinticOut",
+      "src/Easing.ts#sinusoidalIn",
       "src/Easing.ts#sinusoidalInOut",
       "src/Easing.ts#sinusoidalOut",
       "src/Interpolation.ts#linearInterpolation",
@@ -926,20 +929,13 @@
   "underscore": {
     "upstream": "jashkenas/underscore",
     "base": "6b47c22d0271cc166391de342a71b024a609a48c",
-    "ref": "2980c3317031b6b89d4347ca98619b0e21d17d0b",
-    "args": [
-      "--isolated",
-      "modules/identity.js",
-      "modules/isNull.js",
-      "modules/isObject.js",
-      "modules/isUndefined.js",
-      "modules/random.js",
-      "modules/tap.js"
-    ],
+    "ref": "2eb7438f5f728262ce9ee7fd1ce34731355abe5b",
+    "args": [],
     "roots": ["modules"],
     "total": 193,
     "proofs": [
       "modules/identity.js#identity",
+      "modules/isElement.js#isElement",
       "modules/isNull.js#isNull",
       "modules/isObject.js#isObject",
       "modules/isUndefined.js#isUndefined",
