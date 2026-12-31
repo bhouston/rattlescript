@@ -70,7 +70,7 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 **Details**
 
 - Numeric arguments must be safe integers. A helper can calculate one in a `number` parameter or result, such as a position limited to `0..s.length`. Its contract must say when it returns its argument, for example `implies(low <= x && x <= high, result === x)`, and the caller must require `Number.isSafeInteger(x)`.
-- The separator of `split` must be a string literal or a [regular expression](#replace-and-split-with-a-regular-expression). The filler of `padStart` and `padEnd` must be a string literal of one code unit. A top-level `const` with a string literal as its value counts as a literal.
+- The separator of `split` must be a string literal or a [regular expression](#replace-and-split-with-a-regular-expression). The filler of `padStart` and `padEnd` must be a string literal of one code unit. A top-level `const` whose text VerifyScript can calculate, such as `'-' + '-'`, counts as a literal.
 - Iterate with an index `while` loop or a [counted `for` loop](vts/loops.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
 - Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat` and `localeCompare`. `x?.toString()` is rejected too.
 - Inside a quantifier or an array callback, these report `String method X is unsupported in a quantifier or an array callback`: `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `normalize`, `padStart`, `padEnd`, the `length` of a split, `repeat` with a count that is not a literal, and `replace`, `split` and `search` with a character class or quantifier in a regular expression.
@@ -246,10 +246,10 @@ As in JavaScript, the pattern matches UTF-16 code units, and without anchors it 
 
 Everything else reports `Unsupported regular expression`:
 
-- The `g` and `y` flags on `test`, which make it depend on `lastIndex`, and the `u`, `v` and `d` flags.
+- The `g` and `y` flags on `test` of a literal or in a contract, because the answer depends on `lastIndex`. A constant with such a flag has [rules of its own](#patterns-with-a-lastindex). Also the `u`, `v` and `d` flags.
 - Lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, and Annex B forms such as a literal `{` or `]`.
 - An anchor or a lookahead in a group that can repeat, as in `/(?:(?!--).)*/`.
-- A regular expression in a local variable, unless the code [only tests it](#choose-between-regular-expressions), `exec` and the properties of a regular expression other than [`source`](#name-a-regular-expression).
+- A regular expression in a local variable, unless the code [only tests it](#choose-between-regular-expressions), and the properties of a regular expression other than [`source`](#name-a-regular-expression).
 
 ### Name a regular expression
 
@@ -264,17 +264,36 @@ export function isSlug(s: string): boolean {
 }
 ```
 
-The constant stands for its literal in `slug.source`, `typeof slug`, `slug.test(s)`, `s.replace(slug, t)`, `s.replaceAll(slug, t)`, `s.split(slug)`, `s.search(slug)` and `s.match(slug)`.
+The constant stands for its literal in `slug.source`, `typeof slug`, `slug.test(s)`, `const m = slug.exec(s)`, `s.replace(slug, t)`, `s.replaceAll(slug, t)`, `s.split(slug)`, `s.search(slug)` and `s.match(slug)`.
 
 - Parentheses and type assertions around the literal or the name change nothing, as in `const slug = /^[a-z]+$/ as RegExp`.
 - A regular expression is an object that other code can change, so the file cannot export it or use it in any other way, and needs an `import` or `export` of its own.
 - The type of `s` in `s.search(slug)` can hide another object, as in `const s: string = liar` with `liar` of type `any`, whose method `search` changes the pattern. So if a file that the check reads has the name `compile`, `setPrototypeOf`, `__proto__`, `defineProperties` or a symbol such as `Symbol.replace`, or the text `'flags'`, the code has to show that `s` is a string. It does for a string literal, a template, a sum with `+`, a parameter with the type `string` of a function with a contract, a local variable that only gets such values, and the result of a method such as `trim` or `slice` on one of these.
 - To export it with arbitrary consumers, write `export const slug = Object.freeze(/^[a-z]+$/)`, without the `g` or `y` flag. Functions in other files can then use it, also under another name, through a re-export or as `m.slug`. `Object.freeze` does not stop the old method [`compile`](verification.md#changes-to-built-ins-prototypes-and-methods), so no file that the check reads can use `slug` in another way, such as `const other = slug` or `find(slug)`, pass on the module as a whole, load it with `import('./slug.js')` or use `eval`.
 - In an application where you control all consumers, `vsc check -p tsconfig.json --closed-regex-imports` lets you use `export const slug = /^[a-z]+$/` with a static named import such as `import { slug as segment } from './constants.js'`. The API option is `closedRegexImports: true`. This assumes every consumer is in the supplied program. A tsconfig alone makes no such promise. Do not use it when a plugin or external package can reach the pattern. Use only `segment.test(s)`, `segment.source` and `typeof segment`. Passing the mutable pattern to a string method could expose it to a custom receiver. The checker refuses re-exports, namespace imports of the exporting module, dynamic loading, escaping aliases, writes and stateful patterns. The assumption appears in `--assumptions` and `--evidence`.
-- With the `g` or `y` flag, `test` depends on earlier calls and is rejected.
-- Class methods and `--isolated` functions need the literal.
+- The constant can hold `new RegExp(text, flags)`, if VerifyScript can calculate both texts. They can use string literals, templates, `+`, whole numbers in a text, `join` on a constant list, the `source` of another constant pattern, and earlier constants of the file with such a value, as in ``new RegExp(`^(?:${words.join('|')})$`)``.
+- An `--isolated` function can use a constant with a literal that the file does not export. The check trusts that `t.split(slug)` in other code of the file calls the method of a string, unless the file has one of the names above.
 - The `source` property keeps the pattern text and escapes without the delimiters or flags. The value of `typeof slug` is `"object"`.
-- A fresh `new RegExp(pattern, flags).test(s)` can use string literals and module string constants. The flags are optional. A fresh global expression starts at zero. A sticky expression must match at zero, and cannot also use multiline mode.
+- A fresh `new RegExp(pattern, flags).test(s)` can use the same texts. The flags are optional. A fresh global expression starts at zero. A sticky expression must match at zero, and cannot also use multiline mode.
+
+### Patterns with a lastIndex
+
+`test` and `exec` of a constant with the `g` or `y` flag start at its `lastIndex`, which each call changes. The usual way is to set it first:
+
+```ts
+const word = /[a-z]+/y;
+
+/** @ensures implies(text === '', !result) */
+export function wordAt(text: string, at: number): boolean {
+  word.lastIndex = at;
+  return word.test(text);
+}
+```
+
+- A match is only known to need one somewhere in the text. So the result is `false` if `/[a-z]+/` does not match `text`, and otherwise unknown. The parts of the result of `exec` are parts of the text.
+- After `word.lastIndex = 0`, the result is exact if the call is the first work of the next statement and its argument is a name or a string literal, as in `word.lastIndex = 0; return word.test(text)`. With the `y` flag the match starts at the start of the text.
+- Code can only assign a number to `lastIndex`, in a statement of its own. A checked function cannot read it.
+- These calls are unsupported in contracts, callbacks and loop conditions.
 
 ### Choose between regular expressions
 

@@ -35,7 +35,7 @@ import type { Scope } from './loop-inference.js';
 import { convert, executable, narrowTo, once, type Lowering, type Mode } from './lowering.js';
 import { optionalPath } from './lower-records.js';
 import { tableRead } from './lower-tables.js';
-import { constantTable, namedConstant, regexOf, valueSymbol } from './module-scope.js';
+import { constantTable, constantText, namedConstant, regexOf, valueSymbol } from './module-scope.js';
 import { isAccess } from './module-writes.js';
 import { namesOf } from './scopes.js';
 import { numeric, toText, untested, type Typed } from './scalar.js';
@@ -67,15 +67,16 @@ const stringMethods: Partial<Record<StringMethod, { args: Sort[]; required: numb
   normalize: { args: ['string'], required: 0, result: 'string' },
 };
 
-/** The value of a string literal in the source, or of a constant that is one. */
-function written({ checker, constants }: Lowering, node: ts.Expression | undefined) {
-  const value = node && unwrap(namedConstant(node, checker, constants)?.initializer ?? node);
-  return value && (ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value)) ? value.text : undefined;
-}
+/** The value of a string literal in the source, or of a constant whose text is known. Both lower to a literal. */
+const written = ({ checker, constants }: Lowering, node: ts.Expression | undefined) =>
+  node && (ts.isStringLiteralLike(unwrap(node)) || namedConstant(unwrap(node), checker, constants))
+    ? constantText(node, checker, constants)
+    : undefined;
 
 /** Whether an expression is a `new RegExp` whose arguments are constants. */
 export const constantRegExp = (lowering: Lowering, node: ts.Expression) =>
-  ts.isNewExpression(node) && !!node.arguments?.every((arg) => written(lowering, arg) !== undefined);
+  ts.isNewExpression(node) &&
+  !!node.arguments?.every((arg) => constantText(arg, lowering.checker, lowering.constants) !== undefined);
 
 // A read of one part of `s.split(',')` is a read of the string. Each part before it costs a search. Only another use of
 // the array needs all parts, of which less is known.
@@ -571,7 +572,7 @@ const matchForm =
   'match is supported only with a regular expression literal, or a constant that holds one, where its result is compared with null or is a condition, as in s.match(/a/) !== null';
 
 /** A regular expression that test() can take, or the reason why not. */
-function parsed(regex: string, node: ts.Node): string {
+export function parsed(regex: string, node: ts.Node): string {
   try {
     parseRegex(regex);
     return regex;
@@ -874,8 +875,8 @@ export function text(
     call.arguments.length === 1
   ) {
     const args = made.arguments ?? [];
-    const pattern = written(lowering, args[0]);
-    const flags = args.length < 2 ? '' : written(lowering, args[1]);
+    const pattern = args[0] && constantText(args[0], checker, lowering.constants);
+    const flags = args[1] ? constantText(args[1], checker, lowering.constants) : '';
     if (pattern === undefined || flags === undefined || args.length > 2 || made.typeArguments)
       return fail(made, 'Use a constant string pattern and constant flags with new RegExp');
     // This fresh receiver has lastIndex zero. A sticky match must start there,
