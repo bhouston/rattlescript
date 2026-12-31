@@ -613,6 +613,8 @@ export interface Reading {
   /** Every return makes a new literal from scalar inputs or expressions. Only the latter still need cast checks. */
   freshResult?: 'inputs' | 'expressions';
   open: ts.Node[];
+  /** A nullable readonly edge with a finite set of reads below it. */
+  follow?: boolean;
   budget: { left: number };
   /** The keys that the function reads. Without them, a key of an index signature cannot be read. */
   keys?: () => Keys | undefined;
@@ -677,11 +679,11 @@ function shapeOf(
   type: ts.TypeNode,
   checker: ts.TypeChecker,
   policy: Policy,
-  { open, budget, all, keys, arrays, lengths, unions, freshResult }: Reading = reading(),
+  { open, budget, all, keys, arrays, lengths, unions, freshResult, follow }: Reading = reading(),
 ): Shape | undefined {
   if (!found) return;
   const { owner, list } = found;
-  if (open.includes(owner)) unsupported(type, 'Recursive record types are unsupported');
+  if (open.includes(owner) && !(follow && keys?.()?.size)) unsupported(type, 'Recursive record types are unsupported');
   if (!list.length) unsupported(type, 'Expected a record with at least one field');
   const shape: Shape = [];
   let problem: Unsupported | undefined;
@@ -902,7 +904,9 @@ function recordField(
           value,
           checker,
           policy,
-          reading && names ? { ...reading, arrays: false } : reading,
+          reading && names
+            ? { ...reading, arrays: false, follow: member.readonly && !indexed && !policy.changes }
+            : reading,
         ));
   if (nested && names) {
     const nil = admit('boolean');
