@@ -7089,6 +7089,7 @@
   },
   "OpenSpec": {
     "upstream": "Fission-AI/OpenSpec",
+    "manager": "pnpm@10.34.5",
     "base": "7c853de78c51fc31a2728296f38eae754b9798d5",
     "ref": "88fdb9a1deea42cc02b7cb7c0c51663340f72eb4",
     "args": [],
