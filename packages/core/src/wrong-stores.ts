@@ -41,7 +41,17 @@ import { anyArguments, canName, changes, keyOf, outsideStores } from './outside-
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
 import { testedCast } from './tested-casts.js';
-import { element, hiddenIn, lostMember, typeErrors, unsetField, unsetNames, wrongCopy } from './undone-checks.js';
+import {
+  element,
+  heldArray,
+  hiddenIn,
+  literalProperty,
+  lostMember,
+  typeErrors,
+  unsetField,
+  unsetNames,
+  wrongCopy,
+} from './undone-checks.js';
 import { visitAll } from './untrusted.js';
 import type { Location } from '@verifyscript/ir';
 
@@ -411,8 +421,41 @@ export function wrongStores(
       }
       return;
     }
+    if (
+      ts.isBinaryExpression(value) &&
+      [ts.SyntaxKind.CommaToken, ts.SyntaxKind.EqualsToken].includes(value.operatorToken.kind)
+    )
+      return among(value.right);
     const variable = ts.isIdentifier(value) && bindingOf(value)?.parent;
-    if (variable && ts.isVariableDeclaration(variable) && variable.initializer) return among(variable.initializer);
+    if (variable && ts.isVariableDeclaration(variable) && ts.isIdentifier(variable.name)) {
+      const initial = variable.initializer && among(variable.initializer);
+      if (initial) return initial;
+      for (const assigned of reassigned(variable.name) ?? []) {
+        const found = among(assigned);
+        if (found) return found;
+      }
+    }
+    if (variable && ts.isBindingElement(variable)) {
+      const pattern = variable.parent;
+      if (ts.isObjectBindingPattern(pattern)) {
+        const property = literalProperty(value, checker);
+        if (property) return among(property);
+      } else {
+        const list = pattern.parent.initializer;
+        const item = list && ts.isArrayLiteralExpression(list) && list.elements[pattern.elements.indexOf(variable)];
+        if (item) return among(item);
+      }
+    }
+    // Check the element type of the array before the cast, even when a loop supplies the element.
+    const list = heldArray(value, checker);
+    if (list && choosesPart(list) && !testedCast(list, checker)) {
+      const type = checker.getTypeAtLocation(unwrap(list));
+      for (const part of partsOf(type)) {
+        const item = memberType(part, undefined);
+        const found = item && mismatchAt(item, target, path);
+        if (found) return found;
+      }
+    }
   };
   const isParameter = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.TypeParameter);
   const isAny = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Any);
