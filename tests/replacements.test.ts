@@ -142,9 +142,6 @@ const wrong = [
   ['result.length <= s.length', "return s.replace(/<(a+)>/g, '$1$1');"],
   ['result.length >= s.length', "return s.replace(/<(a+)>/g, '$1');"],
   ['result === s', "return s.replace(/([ab])([ab])/, '$2-$1');"],
-  // `$1` puts the removed unit back.
-  ["!result.includes('b')", "return s.replace(/(b)/g, '$1$1').split('/')[0]!;"],
-  ["!result.includes('b')", "return s.replace(/(b)+/g, '$1').split('/')[0]!;"],
   // The groups of a match can be missing.
   ["!s.includes('b') || result.length >= s.length", "return s.replace(/(?:(a)|b)c?/g, '$1$1');"],
   ["!result.includes('foo')", String.raw`return s.replace(/\bfoo\b/g, '');`],
@@ -355,6 +352,17 @@ test('agrees with Node.js on random inputs', async () => {
   expect(report.verified.filter((name) => name.startsWith('wrong'))).toEqual([]);
   expect(right.length).toBeGreaterThan(10);
 }, 300_000);
+
+test('a replacement text with $& can put a removed character back into the split parts', async () => {
+  const report = await check(`
+/** @ensures !result.includes('b') */
+export function long(s: string): string {
+  const parts = s.replace(/b+/g, '$&').split('/');
+  for (const part of parts) if (part.length > 2) return part;
+  return '';
+}`);
+  expect(report.verified).toEqual([]);
+});
 
 test('global replacement excludes a character from all retained split parts (#3133)', async () => {
   const code = String.raw`
