@@ -389,3 +389,21 @@ describe('calls and choices of optional records', () => {
     expect(new Function('f', 'return ' + example)(f)).toBe(false);
   });
 });
+
+test('isolated JSDoc results can be a fresh record or null', async () => {
+  const file = join(root, 'wrapped.js');
+  const source = `/** @param {number} x
+    * @returns {{ value: number } | null}
+    * @requires Number.isFinite(x)
+    * @ensures present: (result === null) === (x < 0)
+    */
+    export function wrapped(x) { return x < 0 ? null : { value: x }; }`;
+  writeFileSync(file, source);
+  expect(await verify([file], { isolated: true })).toMatchObject({ verified: ['wrapped'], diagnostics: [] });
+  writeFileSync(file, source.replace('=== (x', '!== (x'));
+  expect((await verify([file], { isolated: true })).diagnostics[0]).toMatchObject({
+    clause: 'present',
+    message: expect.stringMatching(/^Postcondition failed/),
+    counterexample: expect.any(Object),
+  });
+});

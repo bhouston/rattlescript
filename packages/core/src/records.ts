@@ -30,6 +30,7 @@ import {
   scalarAnnotation,
   canBeFalse,
   scalarUnion,
+  scalarSort,
   takesScalar,
   type Policy,
 } from './declared-sorts.js';
@@ -214,6 +215,38 @@ export function intersectionFields(type: ts.IntersectionTypeNode, checker: ts.Ty
     }
   }
   return fields;
+}
+
+/** Required scalar properties of an inferred TypeScript result made by a literal at every return. */
+export function inferredFields(type: ts.Type, checker: ts.TypeChecker, numeric: Sort): Field[] | undefined {
+  if (!(type.flags & ts.TypeFlags.Object) || checker.getIndexInfosOfType(type).length) return;
+  const fields: Field[] = [];
+  for (const field of type.getProperties()) {
+    const member = field.valueDeclaration;
+    if (
+      !member ||
+      !(ts.isPropertyAssignment(member) || ts.isShorthandPropertyAssignment(member)) ||
+      !ts.isIdentifier(member.name) ||
+      field.name === '__proto__' ||
+      field.name !== member.name.getText() ||
+      field.flags & ts.SymbolFlags.Optional
+    )
+      return;
+    const { flags } = checker.getTypeOfSymbol(field);
+    const sort =
+      flags & ts.TypeFlags.Number
+        ? numeric
+        : flags & ts.TypeFlags.String
+          ? 'string'
+          : flags & ts.TypeFlags.Boolean
+            ? 'boolean'
+            : flags & ts.TypeFlags.BigInt
+              ? 'bigint'
+              : undefined;
+    if (!sort) return;
+    fields.push({ name: field.name, sort });
+  }
+  return fields.length ? fields : undefined;
 }
 
 /** Required scalar data properties of an inline JSDoc type.
@@ -952,6 +985,18 @@ function recordField(
   const sort = numericSort(numericType);
   if (sort) return { name, sort: admit(sort), ...refined(numericType), ...mark };
   const whole = member.type ?? checker.getTypeFromTypeNode(propType);
+  if (
+    whole.flags & ts.TypeFlags.TypeParameter &&
+    !whole.getConstraint() &&
+    !optional &&
+    !indexed &&
+    !defaulted &&
+    !policy.changes &&
+    !policy.method &&
+    !reading?.all
+  ) {
+    return { name, sort: scalarSort(whole, prop, written, checker, policy) };
+  }
   // A package function could change an object in the field, or call a function there. A field that the function does not
   // read has no input, so that a caller can pass a value of any type there. In an object that can change, a field has one
   // type in all functions, and a write could end what a test has found.
