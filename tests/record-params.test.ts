@@ -239,7 +239,7 @@ export function forwarded(q) { return f(q); }
 });
 
 test.each([
-  ['whole record as a value', 'let q = p; return q.x;', 'A name for an object must be const'],
+  ['a mutable destructuring pattern', 'let {x} = p; return x;', 'Names for the fields of an object must be const'],
   ['missing literal field', 'return g({ x: 1 });', 'TS2345'],
   ['extra literal field', 'return g({ x: 1, y: 2, z: 3 });', 'TS2353'],
   ['spread argument', 'return g({ ...p });', 'Expected a named data field'],
@@ -300,4 +300,50 @@ test('two empty parameter patterns keep their own field types and evaluate both 
   expect((await verify([save(source.replace('a: true', 'a: 1n / n === 1n'))])).diagnostics[0]?.message).toContain(
     'Division by zero',
   );
+});
+
+test('a let can switch between object parameters in JavaScript', async () => {
+  const source = `/** @typedef {{ size: number }} Item */
+  /**
+   * @param {Item} first
+   * @param {Item} second
+   * @param {boolean} useSecond
+   * @returns {number}
+   * @ensures target: useSecond || Object.is(result, first.size)
+   * @ensures !useSecond || Object.is(result, second.size)
+   */
+  export function sizeOf(first, second, useSecond) {
+    let item = first;
+    if (useSecond) item = second;
+    return item.size;
+  }`;
+  expect(await verify([save(source, 'js')])).toEqual({ verified: ['sizeOf'], diagnostics: [] });
+  const wrong = source.replace('useSecond || Object.is(result, first.size)', 'Object.is(result, first.size)');
+  const result = await verify([save(wrong, 'js')]);
+  expect(result.diagnostics).toMatchObject([
+    {
+      clause: 'target',
+      line: 7,
+      message: 'Postcondition failed',
+      counterexample: { useSecond: 'true' },
+    },
+  ]);
+});
+
+test('a saved record keeps the original parameter after reassignment', async () => {
+  const source = `type T = { size: bigint };
+  /** @ensures result === first.size + second.size */
+  export function sum(first: T, second: T): bigint {
+    let current = first;
+    const saved = current;
+    current = second;
+    return saved.size + current.size;
+  }`;
+  expect(await verify([save(source, 'ts')])).toEqual({ verified: ['sum'], diagnostics: [] });
+});
+
+test('a native let can read a field of an object parameter', async () => {
+  const source = `type P = { readonly x: int; readonly y: int };
+  export function f(p: P): int ensures result === p.x; { let q = p; return q.x; }`;
+  expect(await verify([save(source)])).toEqual({ verified: ['f'], diagnostics: [] });
 });
