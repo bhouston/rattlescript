@@ -72,7 +72,7 @@ import {
 import { callbackContracts } from './callback-contract.js';
 import { genericStep } from './callback-context.js';
 import { calledParameter, functionType, parameterCall } from './function-parameters.js';
-import { genericField, resultField, projectedIdentity } from './generic-fields.js';
+import { genericField, resultField, projectedIdentity, indexedProjection } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
 import { classCaller } from './ts-classes.js';
@@ -3297,6 +3297,7 @@ export function lower(
               fail(name, what + ' cannot be assigned. Store the new value in a local');
           });
         };
+        const lookup = !external && !trusted && !isAsync(node) && !proofOnly(node) && indexedProjection(node, checker);
         // Its parameters have no meaning, and its body never runs.
         for (const param of uncallable ? [] : node.parameters) {
           if (isDestructured(param)) {
@@ -3394,6 +3395,11 @@ export function lower(
           }
           if (!external && unreadParameter(param, checker)) {
             firstOrder(param, 'Function parameters');
+            continue;
+          }
+          if (lookup && lookup.key === param) {
+            firstOrder(param, 'Generic lookup keys');
+            params.push({ name: id, sort: 'unknown', refinement: 'number|string|symbol' });
             continue;
           }
           if (!external && !trusted && dictionaryPresence(param, checker)) {
@@ -3918,7 +3924,7 @@ export function lower(
               ? 'number'
               : returnsVoid || fields
                 ? (object?.nil ?? 'boolean')
-                : sentinel || scalarOrArray
+                : sentinel || scalarOrArray || lookup
                   ? 'unknown'
                   : projection
                     ? scalarSort(checker.getTypeFromTypeNode(projection), node, projection, checker, numericPolicy)
