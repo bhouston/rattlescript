@@ -26,6 +26,7 @@ import {
   accessorsOfObjects,
   browserAttribute,
   classPlace,
+  fieldRead,
   misfitOf,
   type ClassRef,
 } from './methods.js';
@@ -1891,12 +1892,25 @@ export function wrongStores(
             (hiding(store)
               ? { message: `${placeValue(store)!.getText()} hides that the value is missing` }
               : undefined));
+      const elementWrite = () => {
+        const { node, keys } = changedElement(store);
+        return (
+          addedValues(node) !== undefined ||
+          (keys.length === 1 &&
+            ts.isElementAccessExpression(node) &&
+            !!(checker.getTypeAtLocation(node.argumentExpression).flags & ts.TypeFlags.NumberLike))
+        );
+      };
       // `target[key] = options[key]` gives `target.x` what `options.x` holds.
-      const copy = !named
-        ? undefined
-        : sameKey(store)
-          ? (copyIn(store.node, []) ?? copyIn(store.node, [key, ...(from ?? [])], true))
-          : copyIn(store.node, from);
+      const observed = !from && cls && asking ? fieldRead(cls, asking, key) : 'all';
+      const copy =
+        !named ||
+        observed === 'cleared' ||
+        (observed === 'length' && target && checker.isArrayType(target) && elementWrite())
+          ? undefined
+          : sameKey(store)
+            ? (copyIn(store.node, []) ?? copyIn(store.node, [key, ...(from ?? [])], true))
+            : copyIn(store.node, from);
       // The error of a value does not say which of its members is wrong. A wrong element can be the one that is copied.
       const read =
         (target && pickedStore(store, wanted!, from)) ??

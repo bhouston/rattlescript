@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { isClause } from './contract-expression.js';
 import { isLabel } from './constant-tables.js';
 import { modifies } from './field-types.js';
 import { unwrap, wrapper } from './module-writes.js';
@@ -236,7 +237,9 @@ function primitiveTest(signature: ts.Signature, predicate: ts.TypePredicate) {
   const fn = signature.declaration;
   if (!fn || !('body' in fn) || !fn.body || predicate.kind !== ts.TypePredicateKind.Identifier) return false;
   const body = fn.body;
-  const only = ts.isBlock(body) && body.statements.length === 1 ? body.statements[0] : undefined;
+  // Generated contract clauses are comments in the original predicate.
+  const statements = ts.isBlock(body) ? body.statements.filter((statement) => !isClause(statement)) : [];
+  const only = statements.length === 1 ? statements[0] : undefined;
   const result = only && ts.isReturnStatement(only) ? only.expression : body;
   if (!result || !ts.isBinaryExpression(result) || result.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken)
     return false;
