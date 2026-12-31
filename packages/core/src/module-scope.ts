@@ -218,7 +218,8 @@ function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker:
         (value) =>
           closed(value, checker, constants) ||
           (table.kind === 'object' &&
-            (ts.isRegularExpressionLiteral(value) ||
+            (value.kind === ts.SyntaxKind.NullKeyword ||
+              ts.isRegularExpressionLiteral(value) ||
               importedArray(value, checker) ||
               !!arrowIn(value) ||
               (!isNative(d.getSourceFile()) &&
