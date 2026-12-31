@@ -66,6 +66,17 @@ declare module 'acme' {
 - [What is supported](#what-is-supported) lists what such a declaration can contain.
 - With `node` in `types`, `existsSync` from `node:fs` has [a contract](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/node/README.md#functions-that-you-import). The other functions of Node.js modules have none, so an import such as `randomInt` from `node:crypto` is rejected until you describe it. Write the module name exactly as in the import. With `node` in `types`, `declare module 'node:crypto'` takes the place of what `@types/node` re-exports there. If `@types/node` declares the function in the same module, as it does in `crypto`, the function has several declarations and is rejected.
 
+For an overloaded Node function, you can keep the original types and describe just the calls your project makes. Include a declaration file in the project with the module name prefixed by `verifyscript:` in place of any `node:` prefix. For example, if your code makes a call to `exec(command)` as a statement, this contract describes that call with its result discarded.
+
+```ts
+declare module 'verifyscript:child_process' {
+  /** @requires true */
+  export function exec(command: string): void;
+}
+```
+
+This trusts the call to return or throw without changing the state of the program that the verifier tracks. The contract says nothing about the effects of the command or the safety of its text. One declaration must cover every checked call. A call with an options argument or callback does not match this example. A bundled contract takes precedence.
+
 ### Limit what is trusted
 
 Every package is trusted by default. `--approved-contracts` names the only contracts to trust.
