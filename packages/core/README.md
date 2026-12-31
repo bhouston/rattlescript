@@ -85,5 +85,3 @@ VerifyScript checks a [subset of JavaScript and TypeScript](https://verifyscript
 ## What "verified" means
 
 The solver found no permitted input that breaks the stated contract or the built-in checks, under [these assumptions](https://verifyscript.org/docs/verification#what-you-still-have-to-trust). A weak contract can still pass on wrong code, so keep your tests. You are trusting the translator, Z3, any library contracts used, the JavaScript emitter and the runtime. If you get a wrong "verified" result, please [report it](https://github.com/bhouston/verifyscript/security/policy).
-
-VerifyScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle). It is an independent project, not affiliated with or endorsed by Anthropic, and unlike Rattle it has no verified backend.

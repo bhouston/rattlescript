@@ -72,7 +72,3 @@ Yes. A mistake in the translation of your code into formulas could let a false c
 ## Is it ready for production?
 
 Start with small functions that have clear contracts, and keep regression tests for the behavior your application depends on. Pin the VerifyScript version in CI because language support, diagnostics and the API can change.
-
-## Is this made by Anthropic?
-
-No. VerifyScript is an independent project, not affiliated with or endorsed by Anthropic. It is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle), a research preview of a Rust-like language with a verified backend. VerifyScript checks source code and has no verified backend. See the [comparison](verification.md#how-it-compares-with-rattle).

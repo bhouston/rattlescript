@@ -106,10 +106,6 @@ Under [these assumptions](https://verifyscript.org/docs/verification#what-you-st
 
 You are trusting VerifyScript's translation of your code, Z3, any library contracts used and the JavaScript runtime. A wrong "verified" result is a serious bug. Please [report it](SECURITY.md).
 
-## Relationship to Rattle
-
-VerifyScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle). It is an independent project, not affiliated with or endorsed by Anthropic, and unlike Rattle it has no verified backend. See the [detailed comparison](https://verifyscript.org/docs/verification#how-it-compares-with-rattle).
-
 ## Packages and contributing
 
 | Package                                                         | Use it to                                                                    | Guide                                                |

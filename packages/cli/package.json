@@ -1,7 +1,7 @@
 {
   "name": "verifyscript",
   "version": "0.1.0",
-  "description": "JSDoc-powered formal verification tool for JavaScript and TypeScript inspired by Anthropic's Rattle.",
+  "description": "JSDoc-powered formal verification tool for JavaScript and TypeScript.",
   "keywords": [
     "cli",
     "contracts",
