@@ -117,6 +117,18 @@
   gap: 2rem clamp(2rem, 4vw, 4rem);
 }
 
+.why {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
+  gap: 1.5rem clamp(2rem, 4vw, 4rem);
+}
+.why h3 {
+  text-wrap: balance;
+}
+.why p {
+  margin-bottom: 0;
+}
+
 .studies {
   display: table;
   width: 100%;

@@ -5,7 +5,7 @@ sidebar_label: tanstack-router-ga4
 
 # Verifying tanstack-router-ga4 with VerifyScript
 
-[tanstack-router-ga4](https://github.com/bhouston/tanstack-router-ga4) connects TanStack Router to Google Analytics 4 and sends a page view when a visitor navigates to a different pathname. We verified contracts on **4 of 11 functions** and found that page views could reach a previous analytics stream.
+[tanstack-router-ga4](https://github.com/bhouston/tanstack-router-ga4) connects TanStack Router to Google Analytics 4 and sends a page view when a visitor navigates to a different pathname. We verified contracts on **5 of 11 functions** and found that page views could reach a previous analytics stream.
 
 ## Bugs found
 
@@ -33,16 +33,15 @@ sidebar_label: tanstack-router-ga4
 
 The contracts check event construction, duplicate detection and loader URLs. They leave the React effects and delivery to the external analytics service unchecked. The local tests use mocks and send no analytics events to Google.
 
-Five of the seven other functions are React components and hooks. VerifyScript checks the calculations that they use as functions of their own. It can also check `getGtag`, which creates the queue of events, in a project without the types of TanStack Router.
+Five of the six other functions are React components and hooks. VerifyScript checks the calculations that they use as functions of their own. It can also check `getGtag`, which creates the queue of events, in a project without the types of TanStack Router.
 
-The table lists all 7 functions that are not verified. Some have more than one blocker, and the table counts them once.
+The table lists all 6 functions that are not verified. Some have more than one blocker, and the table counts them once.
 
 | Limitation                                                                                  | Functions | Example              | Issue                                                                                                           |
 | ------------------------------------------------------------------------------------------- | --------- | -------------------- | --------------------------------------------------------------------------------------------------------------- |
 | React components, which return JSX with components and properties                           | 3         | `GoogleAnalytics`    | [By design](../supported/files.md#jsx)                                                                          |
 | Hooks, which call functions of React without a contract. One returns an object of functions | 2         | `useGoogleAnalytics` | [By design](../contracts.md#contracts-of-packages), [#491](https://github.com/bhouston/verifyscript/issues/491) |
 | A type of `Window` to which the router adds a member that is named by a constant            | 1         | `getGtag`            | [#2950](https://github.com/bhouston/verifyscript/issues/2950)                                                   |
-| No limitation. VerifyScript can check this function, which has no contract yet              | 1         | `gtag`               | None                                                                                                            |
 
 ## Example contract
 
@@ -76,7 +75,7 @@ The [study contracts](https://github.com/bhouston/tanstack-router-ga4/blob/main/
 
 The total counts the functions in `packages/tanstack-router-ga4/src`. It leaves out callbacks and functions inside other functions, such as the commands that `useGoogleAnalytics` returns.
 
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 2 of the 4 contracts allow only one result for each permitted input. The review gives no answer for the other 2.
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 2 of the 5 contracts allow only one result for each permitted input. The review gives no answer for the other 3.
 
 ## Run it yourself
 
@@ -87,4 +86,4 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 4 functions. The project uses VerifyScript 0.0.21. We last checked it with 0.0.24, with the same result.
+The check verifies 5 functions. Last checked with VerifyScript 0.0.24.

@@ -5,7 +5,7 @@ sidebar_label: ies-tools
 
 # Verifying ies-tools with VerifyScript
 
-[ies-tools](https://github.com/bhouston/ies-tools) converts and charts IES photometric files, which describe how much light a fixture emits in different directions. We verified contracts on **21 of 102 functions** and found that a logarithmic chart could loop forever.
+[ies-tools](https://github.com/bhouston/ies-tools) converts and charts IES photometric files, which describe how much light a fixture emits in different directions. We verified contracts on **38 of 102 functions** and found that a logarithmic chart could loop forever.
 
 ## Bugs found
 
@@ -48,17 +48,16 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 21 functions. The project uses VerifyScript 0.0.21. We last checked it with 0.0.24, with the same result.
+The check verifies 38 functions. Last checked with VerifyScript 0.0.24.
 
 ## Why coverage stops here
 
 The blockers are spread over many small forms. The numeric code stops at powers of ten and at lists of lists, and the conversion code at module constants, at the error classes of the project and at parameters that take one of three kinds of profile.
 
-The table lists all 81 functions that are not verified. Some have more than one blocker, and the table counts them once. The total covers `packages/core/src` with the methods of its classes, but without constructors and functions inside other functions.
+The table lists all 64 functions that are not verified. Some have more than one blocker, and the table counts them once. The total covers `packages/core/src` with the methods of its classes, but without constructors and functions inside other functions.
 
 | Limitation                                                                                                                                         | Functions | Example                  | Issue                                                                                                                                                                                                                                                                                                                     |
 | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No limitation: VerifyScript can check these functions, some of them with a precondition or a loop invariant, and they have no contract yet         | 17        | `lineRange`              | None                                                                                                                                                                                                                                                                                                                      |
 | A module constant whose contents are unknown: a `WeakMap`, a table with `null` or with lists, a `Map` built from a list, or an `Intl.NumberFormat` | 8         | `diagnoseIES`            | [#2783](https://github.com/bhouston/verifyscript/issues/2783), [#2785](https://github.com/bhouston/verifyscript/issues/2785), [#2803](https://github.com/bhouston/verifyscript/issues/2803), [#2987](https://github.com/bhouston/verifyscript/issues/2987), [#2988](https://github.com/bhouston/verifyscript/issues/2988) |
 | Powers such as `10 ** power` and `x ** 3`, some in a `for` loop without a condition                                                                | 7         | `logTicks`               | [#2556](https://github.com/bhouston/verifyscript/issues/2556), [#2676](https://github.com/bhouston/verifyscript/issues/2676), [#2989](https://github.com/bhouston/verifyscript/issues/2989), [#2990](https://github.com/bhouston/verifyscript/issues/2990)                                                                |
 | Errors of the project: functions that never return, `new` and `instanceof` with an error class, and its parameter properties                       | 7         | `validateIES`            | [#2425](https://github.com/bhouston/verifyscript/issues/2425), [#2459](https://github.com/bhouston/verifyscript/issues/2459), [#2495](https://github.com/bhouston/verifyscript/issues/2495), [#2594](https://github.com/bhouston/verifyscript/issues/2594), [#2728](https://github.com/bhouston/verifyscript/issues/2728) |
@@ -84,4 +83,4 @@ The table lists all 81 functions that are not verified. Some have more than one 
 
 The contracts on conversion and validation leave the termination of the tick loop open.
 
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 8 of the 21 contracts allow only one result for each permitted input, and 1 of these repeats the body of the function. Another 7 allow more than one result for some input. The review gives no answer for the other 6.
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 8 of the 38 contracts allow only one result for each permitted input, and 1 of these repeats the body of the function. Another 16 allow more than one result for some input. The review gives no answer for the other 14.
