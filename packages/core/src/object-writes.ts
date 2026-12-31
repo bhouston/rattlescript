@@ -887,8 +887,10 @@ export class ObjectWrites {
     // An array has a length that a write changes together with its elements.
     if (key === 'length') fail(node, 'A field named length is unsupported in an object that can change');
     if (found.array) {
+      if (typeof found.sort !== 'string')
+        fail(node, 'Leave the array of records untouched in a function that changes an object');
       if (!this.heap.some(({ name }) => name === key)) this.heap.push({ name: key, sort: 'object' });
-      return { sort: 'object', shape: [], dense: found.sort as Sort };
+      return { sort: 'object', shape: [], dense: found.sort };
     }
     const nested = typeof found.sort === 'string' ? undefined : found.sort;
     const sort = nested ? 'object' : (found.sort as Sort);

@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
+import { expectProofPair } from './proof-pair.js';
 import { runCases } from './record-cases.js';
 
 // An array in a field of an object parameter, as in `order.items` (#598). In the repository, `zod` resolves.
@@ -19,6 +20,37 @@ const messages = async (source: string) => {
   expect(report.verified).not.toContain('f');
   return report.diagnostics.map((d) => d.message).join('\n');
 };
+
+test('an object writer leaves an array of records untouched', async () => {
+  await expectProofPair({
+    source: `type Item = { id: string; width: number }
+type Diagram = { items: Item[]; width: number }
+/** @ensures target: diagram.width === 0 */
+export function subject(diagram: Diagram): void {
+  diagram.width = 0
+}`,
+    property: 'diagram.width === 0',
+    replacement: 'diagram.width !== 0',
+    witness: {},
+  });
+});
+
+test.each(['diagram.items = [];', 'diagram.width = diagram.items.length;'])(
+  'an array of records stays inaccessible to the writer: %s',
+  async (body) => {
+    const found = await messages(`type Diagram = { items: {id: string}[]; width: number };
+/** @ensures true */
+export function f(diagram: Diagram): void { diagram.width = 0; ${body} }`);
+    expect(found).toContain('Leave the array of records untouched');
+  },
+);
+
+test('an empty array of records can also be a scalar array parameter', async () => {
+  const found = await messages(`type Diagram = { items: {id: string}[]; width: number };
+/** @ensures true */
+export function f(diagram: Diagram, xs: number[]): void { diagram.width = 0; xs.push(1); }`);
+  expect(found).toContain('could alias a scalar array');
+});
 
 const types = `interface Item { price: number }
 interface Order { id: number; items: Item[]; tags: readonly string[] }
