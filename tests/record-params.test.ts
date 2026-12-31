@@ -239,7 +239,7 @@ export function forwarded(q) { return f(q); }
 });
 
 test.each([
-  ['whole record as a value', 'let q = p; return q.x;', 'A name for an object must be const'],
+  ['a mutable destructuring pattern', 'let {x} = p; return x;', 'Names for the fields of an object must be const'],
   ['missing literal field', 'return g({ x: 1 });', 'TS2345'],
   ['extra literal field', 'return g({ x: 1, y: 2, z: 3 });', 'TS2353'],
   ['spread argument', 'return g({ ...p });', 'Expected a named data field'],
@@ -300,4 +300,98 @@ test('two empty parameter patterns keep their own field types and evaluate both 
   expect((await verify([save(source.replace('a: true', 'a: 1n / n === 1n'))])).diagnostics[0]?.message).toContain(
     'Division by zero',
   );
+});
+
+test('checked exports guard unread arrays and optional records, including their numeric ranges', async () => {
+  const file = save(
+    `import type { uint8 } from '@verifyscript/core';
+/** @ensures result >= 0 */
+export function g(o: { readonly xs: readonly uint8[]; readonly ys?: readonly uint8[] }): number {
+  return o.xs.length;
+}
+/** @ensures result === o.a */
+export function f(o: { readonly a: uint8; readonly d?: { readonly e: uint8 } | null }): number {
+  return o.a;
+}
+/** @ensures result === 1 */
+export function required(o: { readonly ys: readonly { readonly n: uint8 }[] }): number {
+  return 1;
+}
+/** @ensures result === 2 */
+export function nested(o: { readonly data: { readonly xs: readonly uint8[] } }): number {
+  return 2;
+}`,
+    'ts',
+  );
+  const result = await compile([file], { checkedExports: true });
+  expect(result.diagnostics).toEqual([]);
+  const { javascript, arrayScans } = result.outputs[0];
+  const { g, f, required, nested } = await load(javascript);
+  expect(g({ xs: [] })).toBe(0);
+  expect(g({ xs: [1], ys: undefined })).toBe(1);
+  expect(g({ xs: [], ys: [0, 255] })).toBe(0);
+  for (const ys of [7, null, [300], Array(1)]) expect(() => g({ xs: [], ys })).toThrow(/invalid argument o.ys/);
+  expect(() =>
+    g({
+      xs: [],
+      get ys() {
+        throw new Error('getter ran');
+      },
+    }),
+  ).toThrow(/invalid argument o.ys/);
+  expect(f({ a: 1 })).toBe(1);
+  for (const d of [undefined, null, { e: 255 }]) expect(f({ a: 1, d })).toBe(1);
+  for (const d of [7, {}, { e: 300 }]) expect(() => f({ a: 1, d })).toThrow(/invalid argument o.d/);
+  expect(required({ ys: [{ n: 255 }] })).toBe(1);
+  for (const o of [{}, { ys: 7 }, { ys: [{ n: -1 }] }]) expect(() => required(o)).toThrow(/invalid argument o.ys/);
+  expect(nested({ data: { xs: [0] } })).toBe(2);
+  for (const data of [{}, { xs: 7 }, { xs: [300] }])
+    expect(() => nested({ data })).toThrow(/invalid argument o.data.xs/);
+  expect(arrayScans).toEqual(['g.o.xs', 'g.o.ys', 'required.o.ys', 'nested.o.data.xs']);
+});
+
+test('a let can switch between object parameters in JavaScript', async () => {
+  const source = `/** @typedef {{ size: number }} Item */
+  /**
+   * @param {Item} first
+   * @param {Item} second
+   * @param {boolean} useSecond
+   * @returns {number}
+   * @ensures target: useSecond || Object.is(result, first.size)
+   * @ensures !useSecond || Object.is(result, second.size)
+   */
+  export function sizeOf(first, second, useSecond) {
+    let item = first;
+    if (useSecond) item = second;
+    return item.size;
+  }`;
+  expect(await verify([save(source, 'js')])).toEqual({ verified: ['sizeOf'], diagnostics: [] });
+  const wrong = source.replace('useSecond || Object.is(result, first.size)', 'Object.is(result, first.size)');
+  const result = await verify([save(wrong, 'js')]);
+  expect(result.diagnostics).toMatchObject([
+    {
+      clause: 'target',
+      line: 7,
+      message: 'Postcondition failed',
+      counterexample: { useSecond: 'true' },
+    },
+  ]);
+});
+
+test('a saved record keeps the original parameter after reassignment', async () => {
+  const source = `type T = { size: bigint };
+  /** @ensures result === first.size + second.size */
+  export function sum(first: T, second: T): bigint {
+    let current = first;
+    const saved = current;
+    current = second;
+    return saved.size + current.size;
+  }`;
+  expect(await verify([save(source, 'ts')])).toEqual({ verified: ['sum'], diagnostics: [] });
+});
+
+test('a native let can read a field of an object parameter', async () => {
+  const source = `type P = { readonly x: int; readonly y: int };
+  export function f(p: P): int ensures result === p.x; { let q = p; return q.x; }`;
+  expect(await verify([save(source)])).toEqual({ verified: ['f'], diagnostics: [] });
 });

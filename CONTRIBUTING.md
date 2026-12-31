@@ -88,6 +88,7 @@ The rules that keep this working:
 - **Checks run on groups and on ready pull requests, not on drafts.** They test the pull request's own branch, not its merge with `next`.
 - **Fix forward.** A red group is fixed on its `integration/` branch, and a red `next` is fixed on `next`. Do not revert a merge to get back to green.
 - **Use merge commits.** They keep each pull request's commits intact, so GitHub marks a pull request as merged when its group lands on `next`.
+- **Studies run on `next`, not on groups.** A group's pull request gets the ci and self-verification checks only. See [Open a pull request](#open-a-pull-request) for how to run the studies.
 - **Grouping is recommended, not required.** To land a pull request on its own, mark it ready with `gh pr ready`, wait for its checks and merge it into `next`. Prefer a group when related pull requests are waiting. It keeps their conflicts off `next`, and it checks them all with one CI run.
 
 ### Build a group
@@ -127,6 +128,18 @@ Use `pnpm format` and `pnpm lint:fix` to apply routine fixes.
 
 Coverage is optional. `pnpm test --coverage` runs the full suite with the thresholds in [vitest.config.ts](vitest.config.ts). CI does not measure coverage. To measure it on GitHub, run `gh workflow run coverage.yml --ref main`. On `main`, the [coverage workflow](.github/workflows/coverage.yml) also updates the badge in the README. Replace `main` with another branch name to measure that branch.
 
+Run the study coverage on `next`, not on a group. The [studies workflow](.github/workflows/studies.yml) checks every case study against the verifier. With no input it starts one job for each study, each of which can run for up to an hour, and on an `integration/` branch those jobs take the runners that the group's own checks are waiting for. Once the groups that change the verifier have landed, run it once on `next`:
+
+```sh
+gh workflow run studies.yml --ref next
+```
+
+Check first that one is not already running there. On a branch of your own, run only the studies you are changing, by name:
+
+```sh
+gh workflow run studies.yml --ref docs/case-study-example -f studies=example
+```
+
 Solver budgets count Z3's steps, so they do not depend on machine load. The message says which limit stopped the solver. Only the 60-second wall-clock backstop and Vitest's own test timeouts depend on load. The budgets in [solver-limits.ts](packages/ir/src/solver-limits.ts) are calibrated for one Z3 version. After a `z3-solver` upgrade, run the full suite and `pnpm check:core`, and compare `resources` with `resourceLimit` in `--trace-solver` output if a proof becomes inconclusive.
 
 What to test depends on the change:
@@ -148,6 +161,8 @@ The Pages workflow publishes the site from each published GitHub release tag. Se
 ## Self-verification
 
 You need this section when you change a `verified-*.js` file or when `pnpm check:core` fails.
+
+The [static CI job](.github/workflows/ci.yml) runs the certificate checks and inventory on the same runner as type checking and linting. Download its `self-coverage` artifact for the report. Promotion from `next` requires the static checks, every test shard, soundness and Windows checks to pass. Pull requests finish with those checks. After promotion, the [badge workflow](.github/workflows/verify.yml) reads that report from the `next` run for the exact commit on `main`.
 
 Run `pnpm check:core` to verify production helpers in `verified-*.js`. Arithmetic, typed window bounds, contract range checks and linear certificate helpers require checked linear certificates and use no trusted packs. The [report](https://github.com/bhouston/verifyscript/blob/main/scripts/check-core.ts) writes JSON and Markdown to `coverage/self/`. It counts top-level named functions with bodies, class methods and accessors in the intermediate language, core and CLI. It excludes nested functions, arrow functions, constructors and declaration files. Proofs cover helper bodies under their input contracts. Callers remain outside those proofs.
 

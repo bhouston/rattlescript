@@ -1,10 +1,6 @@
-name: Self-verification
+name: Publish self-verification badge
 
 on:
-  # Draft pull requests are not checked. See ci.yml.
-  pull_request:
-    branches: [next, 'integration/**']
-    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -16,43 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    outputs:
-      coverage: ${{ steps.inventory.outputs.coverage }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # A pull request is tested as its own branch, not merged into next, which may be red.
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-      - name: Check the certificate-backed helpers with the local action
-        uses: ./
-        with:
-          version: workspace
-          minimum-coverage: 100
-          args: --safe-integer --approved-contracts none --require-certificates
-          files: |
-            packages/core/src/verified-arithmetic.js
-            packages/core/src/verified-ranges.js
-      # One check reads the files of one project.
-      - name: Check the certificate checker with the local action
-        uses: ./
-        with:
-          version: workspace
-          minimum-coverage: 100
-          args: --safe-integer --approved-contracts none --require-certificates
-          files: packages/ir/src/verified-certificates.js
-      # The badge includes the entire inventory of the IR, core and CLI, beyond the selected helpers.
-      - name: Verify all self-check contracts and measure declaration coverage
-        id: inventory
-        run: pnpm exec tsx scripts/check-core.ts
-
   badge:
-    needs: verify
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     # The coverage workflow updates the same branch.
@@ -60,13 +20,25 @@ jobs:
       group: publish-badge
       cancel-in-progress: false
     permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: badge
+      # Promotion fast-forwards main to the exact commit tested on next.
+      - name: Read the inventory from the promoting CI run
+        id: inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=next&event=push&head_sha=$GITHUB_SHA" \
+            --jq '.workflow_runs[0].id // empty')
+          test -n "$run" || { echo "::error::No CI run on next for $GITHUB_SHA"; exit 1; }
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name self-coverage --dir "$RUNNER_TEMP/inventory"
+          jq -er '.coverage | numbers | "coverage=\(.)"' "$RUNNER_TEMP/inventory/report.json" >> "$GITHUB_OUTPUT"
       - uses: ./badge
         with:
           branch: main
-          coverage: ${{ needs.verify.outputs.coverage }}
+          coverage: ${{ steps.inventory.outputs.coverage }}

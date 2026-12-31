@@ -17,7 +17,7 @@ import { arrayChange } from './object-array-writes.js';
 import { listTextCalls } from './lower-arrays.js';
 import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
-import { onlyTested, privateRows, tableOf, tableProblem, type Table } from './constant-tables.js';
+import { privateRows, tableOf, tableProblem, type Table } from './constant-tables.js';
 import { viewClause } from './lower-views.js';
 import {
   classInvariants,
@@ -32,13 +32,20 @@ import {
   type Overridable,
   isBoolean,
 } from './methods.js';
-import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } from './module-writes.js';
+import {
+  contractCalls,
+  isAccess,
+  mentionsPrototype,
+  moduleWrites,
+  refuseTrustedCode,
+  wrapper,
+} from './module-writes.js';
 import { fieldChanges } from './field-types.js';
 import { written } from './object-writes.js';
 import { refuseChanges } from './local-functions.js';
 import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
-import { boundArrow, importsOne, mathPattern, unstableArrow, type CheckedFunction } from './module-scope.js';
+import { boundArrow, importsOne, mathPattern, onlyReads, unstableArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { mathConstant } from './numeric-limits.js';
 import { bindingOf, bindingsFrom, bindingsOf, isGlobal, namesOf, scopeOf } from './scopes.js';
@@ -200,6 +207,7 @@ function constantExpression(node: ts.Expression, earlier: Set<ts.VariableDeclara
       ? ids.length === 1 && ts.isVariableDeclaration(id.parent) && earlier.has(id.parent)
       : node.text === 'parseFloat';
   }
+  if (ts.isTemplateExpression(node)) return node.templateSpans.every((span) => accepts(span.expression));
   if (ts.isParenthesizedExpression(node)) return accepts(node.expression);
   if (ts.isPrefixUnaryExpression(node)) return node.operator === minus && accepts(node.operand);
   if (ts.isBinaryExpression(node))
@@ -222,19 +230,13 @@ function constantExpression(node: ts.Expression, earlier: Set<ts.VariableDeclara
 
 // The projection drops unannotated code. Inspect every reference here,
 // including those outside checked functions, before sharing a pattern.
-function privateTest(d: ts.VariableDeclaration, stmt: ts.VariableStatement) {
-  if (
-    !ts.isIdentifier(d.name) ||
-    !d.initializer ||
-    !ts.isRegularExpressionLiteral(d.initializer) ||
-    /[gy][a-z]*$/.test(d.initializer.text) ||
-    stmt.modifiers?.length ||
-    /[$\\]/.test(d.name.getText())
-  )
-    return false;
-  const names = namesOf(stmt.getSourceFile());
-  return !names.has('eval') && names.get(d.name.text)!.every((id) => id === d.name || onlyTested(id));
-}
+const privatePattern = (d: ts.VariableDeclaration, stmt: ts.VariableStatement) =>
+  ts.isIdentifier(d.name) &&
+  !!d.initializer &&
+  ts.isRegularExpressionLiteral(d.initializer) &&
+  !stmt.modifiers?.length &&
+  !/[$\\]/.test(d.name.getText()) &&
+  onlyReads(d.name);
 
 // Copy the initializers of scalar constants, and the numbers of imported consts. The copies stand
 // outside the functions, as the constants do in the file, so a parameter or a local with the same name hides one in the
@@ -300,7 +302,7 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
             parts.push({ origin: entry.getStart(), text: 'const {' + entry.getText() + '} = Math;\n' });
         }
       }
-      if (names.has(d.name.getText()) && privateTest(d, stmt)) {
+      if (names.has(d.name.getText()) && privatePattern(d, stmt)) {
         parts.push({ origin: d.getStart(), text: copied(d) + 'export {};\n' });
         continue;
       }
@@ -420,6 +422,42 @@ function objectFunctions(source: ts.SourceFile, known: Methods) {
   for (const fn of stateful) selected.add(fn);
   for (const fn of selected) for (const caller of callers.get(fn) ?? []) selected.add(caller);
   return { selected, stateful };
+}
+
+// The isolated projection has no checker. Require both the field and the assigned value
+// to be explicitly declared as text, and neither parameter to have been rebound.
+function textExec(object: ts.Expression): boolean {
+  const access = object.parent;
+  if (!ts.isIdentifier(object) || !ts.isPropertyAccessExpression(access) || access.name.text !== 'exec') return false;
+  const store = access.parent;
+  if (!ts.isBinaryExpression(store) || store.left !== access || store.operatorToken.kind !== ts.SyntaxKind.EqualsToken)
+    return false;
+  const source = object.getSourceFile();
+  const fn = ts.findAncestor(store, ts.isFunctionLike);
+  // A local caller could pass an actual RegExp and a function despite the annotations.
+  if (
+    !fn ||
+    !ts.isFunctionDeclaration(fn) ||
+    fn.parent !== source ||
+    !fn.name ||
+    namesOf(source).get(fn.name.text)?.length !== 1
+  )
+    return false;
+  const { bindings } = moduleWrites(source);
+  const parameter = (id: ts.Expression) => {
+    if (!ts.isIdentifier(id) || bindings.has(id.text)) return;
+    const p = bindingOf(id)?.parent;
+    if (p && ts.isParameter(p) && p.parent === fn && !p.initializer && !p.dotDotDotToken) return commentType(p);
+  };
+  const type = parameter(object);
+  return (
+    !!type &&
+    ts.isTypeLiteralNode(type) &&
+    type.members.some(
+      (m) => ts.isPropertySignature(m) && m.name.getText() === 'exec' && m.type?.kind === ts.SyntaxKind.StringKeyword,
+    ) &&
+    (ts.isStringLiteralLike(store.right) || parameter(store.right)?.kind === ts.SyntaxKind.StringKeyword)
+  );
 }
 
 // The checker gives `xs.every(...)` its standard meaning. A file that writes a
@@ -811,6 +849,7 @@ function project(
     return { helper, text: `import { ${exportedAs(helper.name.text)} as ${name.text} } from ${specifier};\n` };
   }
   let replacesText = false;
+  let textOnlyExec: boolean | undefined;
   /** The text of a function, with the constants and the imported helpers that it uses. */
   function functionPieces(statement: ts.Statement, arrow?: ts.ArrowFunction): Piece[] {
     const body = trustedBody(statement);
@@ -819,8 +858,11 @@ function project(
     const jsx = findJsx(statement);
     if (jsx) fail(jsx, jsxUnsupported);
     if (ts.isFunctionDeclaration(statement)) stable(statement);
-    const { properties } = moduleWrites(source);
-    standardCalls(statement, properties);
+    const { properties, foreign, own, added } = moduleWrites(source);
+    const exec = foreign.get('exec');
+    textOnlyExec ??=
+      !!exec?.length && !own.has('exec') && !added.has('exec') && exec.every(textExec) && !mentionsPrototype(source);
+    standardCalls(statement, textOnlyExec ? { has: (key) => key !== 'exec' && properties.has(key) } : properties);
     replacesText = listTextCalls.some((name) => properties.has(name));
     const lost = lostType(fn);
     if (lost) fail(lost.node, lost.message);

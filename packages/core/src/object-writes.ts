@@ -726,6 +726,16 @@ export class ObjectWrites {
         fail(node, 'Return an array parameter with the same unrefined element type');
       reference = { shape: [], dense };
       sort = 'object';
+    } else if (
+      !async &&
+      !this.recursive.has(node) &&
+      this.changing.has(node) &&
+      annotation &&
+      isObject(result, checker) &&
+      !checker.isTupleType(result)
+    ) {
+      reference = { shape: this.shape(annotation, result, annotation, policy) };
+      sort = 'object';
     } else if (!returnsVoid) {
       try {
         sort = scalarSort(result, node, annotation, checker, policy, false);
@@ -933,8 +943,10 @@ export class ObjectWrites {
     // An array has a length that a write changes together with its elements.
     if (key === 'length') fail(node, 'A field named length is unsupported in an object that can change');
     if (found.array) {
+      if (typeof found.sort !== 'string')
+        fail(node, 'Leave the array of records untouched in a function that changes an object');
       if (!this.heap.some(({ name }) => name === key)) this.heap.push({ name: key, sort: 'object' });
-      return { sort: 'object', shape: [], dense: found.sort as Sort };
+      return { sort: 'object', shape: [], dense: found.sort };
     }
     const nested = typeof found.sort === 'string' ? undefined : found.sort;
     const sort = nested ? 'object' : (found.sort as Sort);
@@ -1700,6 +1712,10 @@ export class ObjectWrites {
       nullable: true,
       refers,
       expression: (lowering, node, scope, mode) => {
+        if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
+          const found = optionalReference(lowering, node.operand, scope);
+          if (found) return { sort: 'boolean', expr: found.compare('===') };
+        }
         if (ts.isBinaryExpression(node)) {
           const op = node.operatorToken.getText();
           if (op === '===' || op === '!==') {
@@ -1785,8 +1801,17 @@ export class ObjectWrites {
         if (ts.isReturnStatement(node) && node.expression && !lowering.returnsVoid && !isAsync(lowering.declaration)) {
           const assignment = unwrap(node.expression);
           if (lowering.fn.sort === 'object') {
+            const output = lowering.methods?.result as Reference;
+            if (!output.dense && !output.view) {
+              const input = ts.isIdentifier(assignment) && checker.getSymbolAtLocation(assignment)?.valueDeclaration;
+              if (!input || !ts.isParameter(input) || input.parent !== lowering.declaration)
+                return fail(assignment, 'Return an object parameter directly');
+              const { value, shape } = object(lowering, assignment, scope, {});
+              checkFields(assignment, shape, output.shape);
+              return [{ kind: 'return', expr: value.expr, loc: location(node) }];
+            }
             const kind = newViewOf(assignment, checker);
-            const wanted = (lowering.methods?.result as Reference | undefined)?.view;
+            const wanted = output.view;
             if (kind && kind === wanted) {
               const name = '#new' + this.temporaries++;
               const loc = location(node);

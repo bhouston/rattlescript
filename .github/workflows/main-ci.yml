@@ -19,13 +19,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # The push starts this workflow while the promote job can still be running.
-          # Check the completed gate, not the conclusion of the entire run.
+          # Promotion only starts after every required job has passed.
           api="repos/$GITHUB_REPOSITORY/actions"
           runs=$(gh api "$api/workflows/ci.yml/runs?event=push&branch=next&head_sha=$GITHUB_SHA" --jq '.workflow_runs[].id')
           for run in $runs; do
-            gate=$(gh api "$api/runs/$run/jobs?per_page=100" --jq '.jobs[] | select(.name == "ci" and .conclusion == "success") | .html_url')
-            if [ -n "$gate" ]; then
-              echo "[$GITHUB_SHA passed CI on next]($gate)" >> "$GITHUB_STEP_SUMMARY"
+            promotion=$(gh api "$api/runs/$run/jobs?per_page=100" --jq '.jobs[] | select(.name == "promote" and (.status == "in_progress" or .conclusion == "success")) | .html_url')
+            if [ -n "$promotion" ]; then
+              echo "[$GITHUB_SHA passed CI on next]($promotion)" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
           done
