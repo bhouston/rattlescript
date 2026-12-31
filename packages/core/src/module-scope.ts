@@ -19,6 +19,7 @@ import {
 import { knownNumericType, lostConstantType } from './jsdoc-numeric.js';
 import type { LoweredMethod } from './method-lowering.js';
 import type { LibraryImports } from './library-imports.js';
+import { mapEntries } from './module-maps.js';
 import { wrapper } from './module-writes.js';
 import { bindingOf, bindingsOf, namesOf } from './scopes.js';
 import { assigned } from './untrusted.js';
@@ -130,10 +131,28 @@ function moduleTable(
     const n = Number(digits.text);
     return Number.isSafeInteger(n) ? String(negative ? -n : n) : undefined;
   };
-  return tableOf(d, numericKey, (value) => {
+  const table = tableOf(d, numericKey, (value) => {
     const file = namedConstant(value, checker, constants)?.getSourceFile();
     return file === d.getSourceFile() ? constantTable(value, checker, constants) : undefined;
   });
+  const init = d.initializer;
+  if (
+    typeof table === 'string' &&
+    init &&
+    ts.isNewExpression(init) &&
+    init.expression.getText() === 'Map' &&
+    init.arguments?.length === 1
+  ) {
+    const entries = mapEntries(unwrap(init.arguments[0]!), (id) => {
+      const source = namedConstant(id, checker, constants);
+      if (!source || source.end > d.pos || source.getSourceFile() !== d.getSourceFile()) return;
+      // Only expand direct literal tables. Chaining repeated spreads can grow exponentially.
+      const input = tableOf(source);
+      return typeof input === 'object' ? input : undefined;
+    });
+    if (entries) return { kind: 'Map', entries, frozen: false };
+  }
+  return table;
 }
 
 /** Whether an expression reads a field of a constant object by its name, and the value of the field is known. */
