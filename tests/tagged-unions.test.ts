@@ -994,3 +994,62 @@ test('a type assertion cannot select the object half of a mixed field', async ()
   expect(report.verified).toEqual([]);
   expect(report.messages.join()).toContain('Unsupported expression: PropertyAccessExpression');
 });
+
+test.each([
+  [
+    'scalar switch',
+    '',
+    "k: 'square' | 'none'",
+    "k === 'square' ? 1n : 0n",
+    "switch (k) { case 'square': return 1n; case 'none': return 0n; }",
+  ],
+  [
+    'tagged switch',
+    '',
+    's: Shape',
+    "s.kind === 'square' ? s.side : 0n",
+    "switch (s.kind) { case 'square': return s.side; case 'none': return 0n; }",
+  ],
+  ['tagged input', '', 's: Shape', "s.kind === 'square' ? s.side : 0n", "return s.kind === 'square' ? s.side : 0n;"],
+  [
+    'tagged helper',
+    "/** @ensures result === (s.kind === 'square' ? s.side : 0n) */\nfunction side(s: Shape): bigint { return s.kind === 'square' ? s.side : 0n; }",
+    's: Shape',
+    "s.kind === 'square' ? s.side : 0n",
+    'return side(s);',
+  ],
+])('a class method checks a %s', async (_, helper, parameter, claim, body) => {
+  const source = `${helper}
+export class Reader {
+  /** @ensures result === (${claim}) */
+  read(${parameter}): bigint { ${body} }
+}`;
+  expect(await check(source)).toEqual({ verified: [...(helper ? ['side'] : []), 'Reader.read'], messages: [] });
+  expect(
+    (await check(source.replace('result === (' + claim + ') */\n  read', 'result !== (' + claim + ') */\n  read')))
+      .messages,
+  ).toContain('Postcondition failed');
+});
+
+test('a method must establish the precondition of a tagged helper', async () => {
+  const text = `/** @requires s.kind === 'square'
+ * @ensures result === 1n */
+function side(s:Shape):bigint { return 1n; }
+export class Reader {
+  /** @ensures result === 1n */
+  read(s: Shape): bigint { return side(s); }
+}`;
+  expect((await check(text)).messages).toContainEqual(expect.stringContaining('Precondition failed'));
+});
+
+test('a tagged parameter cannot hide a getter from a method', async () => {
+  const text = `export class Reader {
+    /** @ensures result === (s.kind === 'none') */
+    read(s:Shape):boolean { return s.kind === 'none'; }
+  }
+  export function hidden() {
+    const input = {get kind(): 'none' { return 'none'; }};
+    return new Reader().read(input);
+  }`;
+  expect((await check(text)).verified).not.toContain('Reader.read');
+});
