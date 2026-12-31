@@ -530,6 +530,17 @@ test.each([
   expect(await check(code('const other = a.id;', ''))).toMatchObject({ verified: ['f'], messages: '' });
 });
 
+test('a generic spread can drop an inherited property required by the constraint', async () => {
+  const source = `type State = { a: number }
+ /** @ensures Object.is(result.a, state.a) */
+ export function f<T extends State>(state:T):T { const next={...state}; return next; }`;
+  const state = Object.create({ a: 3 });
+  expect(run(source)(state).a).toBeUndefined();
+  const report = await check(source);
+  expect(report.verified).toEqual([]);
+  expect(report.messages).toContain('enumerable');
+});
+
 test('generic fields behind nullable receiver tests', async () => {
   const source = `type Window = { end: number }
 /** @ensures window !== null || result === null */

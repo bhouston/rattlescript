@@ -44,10 +44,27 @@ export function known(lowering: Lowering, node: ts.Expression, value: Typed): Ty
   // typeof and a comparison with a literal have an answer for every value, so nothing has to be proved for them.
   if (ts.isTypeOfExpression(outer(node).parent) || besideLiteral(outer(node))) return value;
   const type = lowering.checker.getTypeAtLocation(node);
-  const sort = knownSort(type) ?? equalSort(lowering, node);
+  const sort = knownSort(type) ?? equalSort(lowering, node) ?? requiredSort(lowering, value.expr);
   if (!sort) return value;
   const { loc } = value.expr;
   return { sort, kinds: allKinds(type), expr: { kind: 'convert', target: sort, operand: value.expr, loc } };
+}
+
+/** Use a precondition to select a conversion. The solver still checks the tag at
+ * each use, including after an assignment to the parameter. */
+function requiredSort(lowering: Lowering, value: Expr) {
+  if (value.kind !== 'var') return;
+  function hint(expr: Expr, name: string): 'float64' | 'string' | 'boolean' | 'bigint' | undefined {
+    if (expr.kind === 'binary' && expr.op === '&&') return hint(expr.left, name) ?? hint(expr.right, name);
+    if (expr.kind !== 'test' || expr.test !== 'typeof' || expr.operand?.kind !== 'var' || expr.operand.name !== name)
+      return;
+    if (expr.of === 'number') return 'float64';
+    if (expr.of === 'string' || expr.of === 'boolean' || expr.of === 'bigint') return expr.of;
+  }
+  for (const condition of lowering.fn.requires) {
+    const sort = hint(condition, value.name);
+    if (sort) return sort;
+  }
 }
 
 /**
@@ -370,6 +387,10 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
     // It only keeps the type of a literal.
     if (ts.isConstTypeReference(node.type)) return value;
     const type = checker.getTypeAtLocation(node);
+    // Indexed integer reads still carry their bounds checks. A plain number assertion
+    // needs no conversion from an exact integer or a rounded float.
+    if ((value.sort === 'number' || value.sort === 'float32') && node.type.kind === ts.SyntaxKind.NumberKeyword)
+      return value;
     if (value.sort === 'string' && castResult(node, checker)) return value;
     // After a test, `x as number` states what the checker knows already.
     const same = value.sort === knownSort(type);

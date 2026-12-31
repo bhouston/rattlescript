@@ -419,10 +419,7 @@ export function size(x: unknown): number { return isArrayLike(x) ? x.length : 0;
   expect({ verified: verified.toSorted(), messages }).toEqual({
     // Rejecting a negative length does not rule out the structural type { length: number }.
     verified: ['isLength'],
-    messages: [
-      'The checker cannot prove that the value has this type. Return a boolean instead',
-      'Unverified callee isArrayLike',
-    ],
+    messages: ['Return type invariant failed: value is { length: number; }', 'Unverified callee isArrayLike'],
   });
 });
 
@@ -1383,4 +1380,48 @@ export function symbolGuard(x: unknown): x is symbol { return typeof x === 'symb
     'Return type invariant failed: x is number',
     'Return type invariant failed: x is symbol',
   ]);
+});
+
+test('a typeof precondition cannot justify arithmetic after the parameter changes type', async () => {
+  const report = await check(`/** @requires typeof value === 'number'
+ * @ensures true */
+export function half(value: any): number { value = 'bad'; return value / 2; }`);
+  expect(report.verified).toEqual([]);
+  expect(report.messages[0]).toMatch(/can be something other than number/);
+});
+
+test.each(['', "if (value === undefined) throw new TypeError('missing');"])(
+  'diagnoses an unchecked record result after %s',
+  async (guard) => {
+    const report = await check(`type Command = { name: string };
+/** @ensures ${guard ? 'value !== undefined' : 'Object.is(result, value)'} */
+export function define(value: unknown): Command { ${guard} return value as Command; }`);
+    expect(report.verified).toEqual([]);
+    expect(report.messages).toEqual([expect.stringMatching(/Test the value and its fields/)]);
+  },
+);
+
+test('diagnoses a dictionary assertion after an object test', async () => {
+  const report = await check(`/** @ensures !result || value !== null */
+export function flag(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && (value as Record<string, unknown>).flag === true;
+}`);
+  expect(report.verified).toEqual([]);
+  expect(report.messages).toEqual([expect.stringMatching(/unknown object cast to a dictionary/)]);
+});
+
+test('a parameter reset to undefined after shifting arguments has no later reader', async () => {
+  const code = `/** @ensures Object.is(result, other === undefined ? value : other) */
+export function pick(value: number, other?: number): number {
+  if (other === undefined) {
+    other = value;
+    value = undefined as any;
+  }
+  return other;
+}`;
+  await verifies(code);
+  expect((await check(code.replace('Object.is', '!Object.is'))).messages).toEqual(['Postcondition failed']);
+  expect((await check(code.replace('return other;', 'return value;'))).messages.join()).toContain(
+    'as is supported only',
+  );
 });

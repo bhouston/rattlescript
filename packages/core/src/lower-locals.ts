@@ -1,3 +1,4 @@
+import { marker } from './contract-expression.js';
 import ts from 'typescript';
 import { innerDeclaration } from './local-functions.js';
 import { aliased, arraySort, arrayType, declared, nilOf, primitive, refuseAny, scalarSort } from './declared-sorts.js';
@@ -55,7 +56,7 @@ import {
 } from './record-results.js';
 import { patternLocal, splitLocal, splitPattern } from './lower-strings.js';
 import { storedTypeof, typeofLocal } from './lower-unknown.js';
-import { contract, convert, executable, nothing, type Lowering } from './lowering.js';
+import { contract, convert, executable, isUndefined, nothing, type Lowering } from './lowering.js';
 import { binary as scalarBinary, common, compoundOperator, numeric, truth, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
@@ -365,6 +366,33 @@ function unset(lowering: Lowering, d: ts.VariableDeclaration, id: ts.Identifier,
   return { loc, kind: 'let', name, expr: convert(nothing(undefined, loc), sort, d) };
 }
 
+/** A parameter is a local copy. After its last read a reset to undefined
+ * has no observable effect. Postconditions see the entry value. */
+function unusedReset(lowering: Lowering, statement: ts.ExpressionStatement, left: ts.Identifier, scope: Scope) {
+  const update = statement.expression;
+  if (
+    !ts.isBinaryExpression(update) ||
+    update.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !ts.isAsExpression(update.right) ||
+    update.right.type.kind !== ts.SyntaxKind.AnyKeyword ||
+    !isUndefined(lowering, update.right.expression, scope)
+  )
+    return false;
+  const { body } = lowering.declaration;
+  if (!body || lowering.methods) return false;
+  // No back edge or finally block can bring execution back to an earlier read.
+  for (let part: ts.Node = statement; part !== body; part = part.parent) {
+    if (!ts.isExpressionStatement(part) && !ts.isBlock(part) && !ts.isIfStatement(part)) return false;
+  }
+  // A closure can run later even if it appears before the write.
+  const observed = (part: ts.Node): boolean =>
+    (ts.isFunctionLike(part) &&
+      !(ts.isCallExpression(part.parent) && marker(lowering.checker, part.parent) === 'ensures')) ||
+    (ts.isIdentifier(part) && part.text === left.text && part.pos >= statement.end) ||
+    !!ts.forEachChild(part, observed);
+  return !observed(body);
+}
+
 // Returns undefined when `update` is not an assignment, ++ or -- expression.
 export function assign(
   lowering: Lowering,
@@ -557,6 +585,14 @@ export function assign(
   let expr: Expr;
   let value: Typed;
   if (assignment && (logical || assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken)) {
+    if (
+      !saved &&
+      ts.isParameter(binding) &&
+      ts.isExpressionStatement(node) &&
+      node.expression === update &&
+      unusedReset(lowering, node, left, scope)
+    )
+      return [];
     value = saved ?? lowering.expression(assignment.right, scope, executable);
     // A direct store in the declaring block removes the extra undefined from an unset local.
     // T itself can still include undefined, so a non-null check would reject a valid value of T.
