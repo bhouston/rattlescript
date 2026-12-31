@@ -1706,3 +1706,22 @@ test.each([
   expect(report.verified).not.toContain('hasDrive');
   expect(report.diagnostics.map((d) => d.message).join()).toContain('The method match may be replaced');
 });
+
+test('a caller of the verifier sees its API beside contract helpers', async () => {
+  const run = (claim: string) =>
+    check({
+      'a.ts': `import { verify } from '@verifyscript/core';
+/** @ensures ${claim} */
+export function some(files: number): boolean {
+  return files > 0;
+}
+export const run = () => verify(['a.ts']);`,
+      'tsconfig.json': config({ module: 'esnext', moduleResolution: 'bundler', lib: ['esnext', 'dom'] }),
+      'node_modules/@verifyscript/core/index.d.ts': fake,
+    });
+  expect(await run('result === (files > 0)')).toEqual({
+    verified: ['some'],
+    messages: [expect.stringContaining('found Promise')],
+  });
+  expect((await run('result !== (files > 0)')).messages.join()).toContain('Postcondition failed');
+});

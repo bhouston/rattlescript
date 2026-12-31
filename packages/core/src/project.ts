@@ -5,6 +5,7 @@ import ts from 'typescript';
 import { loadsNothing } from './module-scope.js';
 import { proofImport } from './proof-imports.js';
 import { anything } from './declared-sorts.js';
+import * as helpers from './annotations.js';
 import { markers } from './emit.js';
 import {
   builtIn,
@@ -320,6 +321,26 @@ export function resolveImports(
   native: ReadonlyMap<string, unknown>,
 ) {
   const annotations = fileURLToPath(new URL('./annotations', import.meta.url));
+  const api = fileURLToPath(new URL('../dist/index.d.ts', import.meta.url));
+  // The full declaration graph includes the verifier itself. Load it only for callers of the API.
+  const needsApi = (source: ts.SourceFile) =>
+    source.statements.some((node) => {
+      if (
+        !ts.isImportDeclaration(node) ||
+        !ts.isStringLiteral(node.moduleSpecifier) ||
+        node.moduleSpecifier.text !== core
+      )
+        return false;
+      const bindings = node.importClause?.namedBindings;
+      return (
+        bindings &&
+        ts.isNamedImports(bindings) &&
+        bindings.elements.some((specifier) => {
+          const name = (specifier.propertyName ?? specifier.name).text;
+          return !Object.hasOwn(helpers, name) && !knownNumericType(name) && !markers.has(name);
+        })
+      );
+    });
   const found = (path: string, extension: ts.Extension) => ({
     resolvedModule: { resolvedFileName: path.replaceAll('\\', '/'), extension },
   });
@@ -332,6 +353,13 @@ export function resolveImports(
   host.getModuleResolutionCache = () => cache;
   host.resolveModuleNameLiterals = (literals, from, redirected, _, source) =>
     literals.map((literal) => {
+      if (
+        literal.text === core &&
+        needsApi(source) &&
+        host.fileExists(api) &&
+        withoutAliases(literal, source, options, host)
+      )
+        return found(api, ts.Extension.Dts);
       if (literal.text === core)
         return host.fileExists(annotations + '.d.ts')
           ? found(annotations + '.d.ts', ts.Extension.Dts)
