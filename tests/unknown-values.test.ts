@@ -1384,3 +1384,11 @@ export function symbolGuard(x: unknown): x is symbol { return typeof x === 'symb
     'Return type invariant failed: x is symbol',
   ]);
 });
+
+test('a typeof precondition cannot justify arithmetic after the parameter changes type', async () => {
+  const report = await check(`/** @requires typeof value === 'number'
+ * @ensures true */
+export function half(value: any): number { value = 'bad'; return value / 2; }`);
+  expect(report.verified).toEqual([]);
+  expect(report.messages[0]).toMatch(/can be something other than number/);
+});
