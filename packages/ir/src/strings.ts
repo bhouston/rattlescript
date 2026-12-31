@@ -3,10 +3,13 @@ import { fromWhole } from './float64.js';
 import type { ArrayValue } from './arrays.js';
 import { normalForms, type StringMethod } from './ir.js';
 import {
+  anything,
   capturePattern,
   countDelimiter,
   exactMatch,
   matchElements,
+  matchFacts,
+  matchForm,
   removedUnit,
   parseMatch,
   parseRegex,
@@ -751,6 +754,54 @@ export function joinedText(
   return { z: all, exact: false };
 }
 
+/**
+ * §22.2.6.8: the texts of the matches of a pattern with the g flag, which is not in `literal`. The first ones are exact if
+ * the first match of the pattern is. Every other one only has what each match has.
+ */
+export function matchTexts(ctx: Context, s: Seq, literal: string, assume: (fact: Bool) => void): ArrayValue {
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const [string, int] = [ctx.String.sort(), ctx.Int.sort()];
+  const texts = ctx.Function.declare('#string.match ' + literal, string, int, string);
+  const at = (index: Arith) => texts.call(s, index) as Seq;
+  const { min, max } = matchFacts(literal);
+  const { text, once } = matchForm(literal);
+  const exact = exactMatch(literal);
+  let length: Arith;
+  if (exact && !exact.start && !exact.end) {
+    let k = 0;
+    const count = matchCount(ctx, s, literal, assume, ({ found, match }) => {
+      assume(found.implies(at(ctx.Int.val(k++)).eq(match)));
+    });
+    length = count.sub(1);
+  } else {
+    length = ctx.Function.declare('#string.matches ' + literal, string, int).call(s) as Arith;
+    assume(length.ge(0));
+    if (once) assume(length.le(1));
+    if (exact?.start) {
+      const { found, match } = firstMatch(ctx, s, literal, assume);
+      assume(found.implies(at(ctx.Int.val(0)).eq(match)));
+    }
+  }
+  assume(length.gt(0).eq(ctx.InRe(s, regexTerm(ctx, parseRegex(literal)))));
+  // An empty match can also be at the end.
+  assume(min ? length.mul(min).le(s.length()) : length.le(s.length().add(1)));
+  const k = ctx.Int.const('#match');
+  const part = at(k);
+  const facts = [s.contains(part), part.length().le(s.length()), part.length().ge(min)];
+  if (max < Infinity) facts.push(part.length().le(max));
+  if (text !== anything) facts.push(ctx.InRe(part, regexTerm(ctx, text)));
+  assume(
+    ctx.ForAll(
+      [k],
+      k
+        .ge(0)
+        .and(k.lt(length))
+        .implies(ctx.And(...facts)),
+    ),
+  );
+  return { length, sort: 'string', read: (index) => ({ sort: 'string', z: at(index) }) };
+}
+
 /** Each nonempty match adds one part to split. The same prefix decomposition gives its UTF-16 length. */
 export function matchLengths(
   ctx: Context,
@@ -760,7 +811,10 @@ export function matchLengths(
   assume: (fact: Bool) => void,
 ): ArrayValue {
   const prefix: Arith[] = [];
-  const length = matchCount(ctx, s, literal, assume, prefix).sub(1);
+  const count = matchCount(ctx, s, literal, assume, ({ before, after }, rest) => {
+    prefix.push(rest.length().sub(before.length()).sub(after.length()));
+  });
+  const length = count.sub(1);
   // Later matches are abstract. Repeated reads must agree, including for a second copy from the same string.
   // oxlint-disable-next-line unicorn/no-array-sort
   const later = ctx.Function.declare(

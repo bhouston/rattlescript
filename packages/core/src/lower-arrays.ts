@@ -12,6 +12,7 @@ import {
   primitive,
   refuseAny,
   scalarAnnotation,
+  isList,
 } from './declared-sorts.js';
 import { builtIn } from './extensions.js';
 import { promiseAll, refuseStarted, startedMap } from './lower-await.js';
@@ -930,7 +931,7 @@ export function count(lowering: Lowering, node: ts.Expression, scope: Scope, mod
 export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
   const { expression: object, name } = node.expression;
-  if (name.text !== 'join' || !lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(object))) return;
+  if (name.text !== 'join' || !isList(lowering.checker.getTypeAtLocation(object), lowering.checker)) return;
   const [separator, extra] = node.arguments;
   if (ts.isOptionalChain(node) || node.typeArguments || extra || (separator && ts.isSpreadElement(separator)))
     fail(node, 'Expected join(separator) with at most one argument');
@@ -1088,6 +1089,7 @@ export function arrayValue(
   } else if (
     ts.isIdentifier(node) ||
     lowering.fieldArray(node) ||
+    (ts.isCallExpression(node) && lowering.optionalArrays.has(lowering.parts.get(node)?.name ?? '')) ||
     (ts.isPropertyAccessExpression(node) &&
       node.expression.kind === ts.SyntaxKind.ThisKeyword &&
       lowering.parts.has(node))
@@ -1271,7 +1273,9 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
     case 'external':
       return isArray(expr.spec.sort as Sort);
     default:
-      return ['elements', 'join', 'slice', 'matchLengths', 'parts', 'keys', 'pick', 'sorted'].includes(expr.kind);
+      return ['elements', 'join', 'slice', 'matchLengths', 'matches', 'parts', 'keys', 'pick', 'sorted'].includes(
+        expr.kind,
+      );
   }
 }
 

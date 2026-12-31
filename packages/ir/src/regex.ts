@@ -240,7 +240,7 @@ function lower(literal: string, within = false): Pattern {
   /** The code units that each group with a backreference has consumed. */
   type Texts = ReadonlyMap<AST.CapturingGroup, number[]>;
   const plainGroup = (node: AST.Group | AST.CapturingGroup) => {
-    if (node.type === 'Group' ? node.modifiers : node.name) refuse('named groups and modifiers');
+    if (node.type === 'Group' && node.modifiers) refuse('modifiers');
   };
   /** One unit of the text of a group again. */
   function again(code: number): Regex {
@@ -526,6 +526,10 @@ function canBeEmpty(node: AST.Element): boolean {
   return node.type === 'Assertion' || node.type === 'Backreference';
 }
 
+/** Whether some match of a pattern can be empty. A backreference counts as one that can. */
+export const hasEmptyMatch = (literal: string): boolean =>
+  parsePattern(literal).alternatives.some(({ elements }) => elements.every(canBeEmpty));
+
 /** Whether a pattern matches the empty string. */
 function nullable(regex: Regex): boolean {
   switch (regex.kind) {
@@ -688,6 +692,13 @@ function widthOf(regex: Regex): number | undefined {
   return min === max ? min : undefined;
 }
 
+/** What the text of each match has the form of, and whether only the start of the input can have one. */
+export function matchForm(literal: string): { text: Regex; once: boolean } {
+  const { branches, multiline } = parsed(literal);
+  const text = branches.length ? alternatives(branches.map(({ items }) => ({ kind: 'seq', items }))) : anything;
+  return { text, once: !multiline && !!branches.length && branches.every(({ start }) => start) };
+}
+
 /** The capturing groups of a pattern, in the order of their numbers, and the elements of its first alternative. */
 function groupsOf(literal: string): { groups: AST.CapturingGroup[]; elements: AST.Element[] } {
   const groups: AST.CapturingGroup[] = [];
@@ -730,17 +741,22 @@ export function wholeMatch(literal: string): { whole: string; min: number } | un
 
 /**
  * The parts of a replacement text such as `<$1>` for a pattern with this number of groups: texts, and the numbers of
- * groups, where 0 is the match. Undefined for a `$` that can stand for something else.
+ * groups, where 0 is the match. Undefined for a `$` that can stand for something else, such as `$<name>` for a name that
+ * is not that of one group.
  */
-export function templateParts(text: string, groups: number): (string | number)[] | undefined {
+export function templateParts(text: string, groups: number, names?: Groups['names']): (string | number)[] | undefined {
   // With ten groups, `$10` would not be the first group and a 0.
   if (groups > 9) return;
   const parts: (string | number)[] = [];
   let at = 0;
-  for (const { 0: part, 1: sign, 2: group, index } of text.matchAll(/\$(?:([$&])|0?([1-9]))|\$(?![`'<\d])|[^$]+/g)) {
-    if (index !== at || Number(group ?? 0) > groups) return;
+  const each = /\$(?:([$&])|0?([1-9])|<([^>]*)>)|\$(?![`'<\d])|[^$]+/g;
+  for (const { 0: part, 1: sign, 2: number, 3: name, index } of text.matchAll(each)) {
+    const [named, ...others] = (name !== undefined && names?.get(name)) || [];
+    if (name !== undefined && (!named || others.length)) return;
+    const group = Number(number ?? named ?? 0);
+    if (index !== at || group > groups) return;
     at += part.length;
-    parts.push(group ? Number(group) : sign === '&' ? 0 : (sign ?? part));
+    parts.push(group || (sign === '&' ? 0 : (sign ?? part)));
   }
   return at < text.length ? undefined : parts;
 }
@@ -866,7 +882,7 @@ export type Place = { from: number; to?: number };
  * the index 0. The place of a group follows from what has a fixed width between it and `^` or `$`. A group inside
  * another element has no place, because it may not take part in the match. Record top-level groups that
  * consume at least one code unit in `nonempty`, even when their exact place is unknown. With `inMatch`, the places are
- * those in the text of the match.
+ * those in the text of the match itself.
  */
 export function groupPlaces(
   literal: string,
@@ -901,6 +917,29 @@ export function groupPlaces(
       return index < 0 ? undefined : place(index, 1);
     }),
   ];
+}
+
+/** What a pattern says of its groups, by their numbers. */
+export interface Groups {
+  /** Those that have a text in each match: no alternative, quantifier or negative lookahead can leave them out. */
+  certain: Set<number>;
+  /** Those with a name. Groups in several alternatives can share one. */
+  names: Map<string, number[]>;
+}
+export function groupFacts(literal: string): Groups {
+  const certain = new Set<number>();
+  const names = new Map<string, number[]>();
+  const always = (node: AST.Node): boolean => {
+    if (node.type === 'Quantifier' && !node.min) return false;
+    if (node.type === 'Assertion' && 'negate' in node && node.negate) return false;
+    if ('alternatives' in node && node.alternatives.length > 1) return false;
+    return !node.parent || always(node.parent);
+  };
+  for (const [i, { name, parent }] of groupsOf(literal).groups.entries()) {
+    if (always(parent)) certain.add(i + 1);
+    if (name) names.set(name, [...(names.get(name) ?? []), i + 1]);
+  }
+  return { certain, names };
 }
 
 /**
@@ -1095,7 +1134,8 @@ export function fixedText({ start, end, runs }: Match): string | undefined {
 /** The text that `$` patterns in `text` give for a match that is always `match`, unless a part of it is not known. */
 export function fixedReplacement(match: string, text: string, literal?: string): string | undefined {
   const { elements, groups } = literal === undefined ? { elements: [], groups: 0 } : matchElements(literal);
-  const texts = templateParts(text, groups)?.map((part) => {
+  const names = literal === undefined ? undefined : groupFacts(literal).names;
+  const texts = templateParts(text, groups, names)?.map((part) => {
     if (typeof part === 'string') return part;
     if (part === 0) return match;
     const at = elements.findIndex(({ group }) => group === part);

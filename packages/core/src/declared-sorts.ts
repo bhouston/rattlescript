@@ -232,6 +232,14 @@ const named = (type: ts.Type, names: string[]) => {
   );
 };
 
+/** Whether a type is an array, also `[]` and that of a global match, whose interface TypeScript does not count as one. */
+export function isList(type: ts.Type, checker: ts.TypeChecker): boolean {
+  if (type.isUnion()) return type.types.every((part) => isList(part, checker));
+  if (checker.isTupleType(type)) return !checker.getTypeArguments(type as ts.TypeReference).length;
+  const symbol = type.getSymbol();
+  return checker.isArrayType(type) || (symbol?.name === 'RegExpMatchArray' && !!symbol.declarations?.every(builtIn));
+}
+
 /** Whether a type is the RegExp of the platform. A subclass can have an `exec` of its own. */
 export const isRegExp = (type: ts.Type) => named(type, ['RegExp']);
 /** Whether a type is the Error of the platform. TypeScript also accepts a plain object with a name and a message. */

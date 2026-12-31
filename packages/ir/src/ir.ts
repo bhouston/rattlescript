@@ -404,6 +404,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'sorted'; name: string; descending: boolean; values?: true }
   // Array.from consumes a fresh matchAll iterator and maps each whole match to its length.
   | { kind: 'matchLengths'; operand: Expr; regex: string; floating: boolean }
+  // The texts of all matches in a string, as `s.match(/a/g)` gives them. Without a match there are none.
+  | { kind: 'matches'; operand: Expr; regex: string }
   // The parts of a string between the matches of a separator, which is the literal of a RegExp if `regex` is given.
   // At most `limit` parts are kept, modulo 2^32.
   | { kind: 'parts'; operand: Expr; separator: Expr; regex?: string; limit?: Expr }
@@ -497,6 +499,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'unary':
     case 'increase':
     case 'matchLengths':
+    case 'matches':
       return { ...e, operand: f(e.operand) };
     case 'parts':
       return {

@@ -506,19 +506,26 @@ export function lastPart(ctx: Context, s: Seq, literal: string, assume: Assume):
 }
 
 /** The length of `s.split(regex)`. Only the first parts are counted one by one. */
-export function matchCount(ctx: Context, s: Seq, literal: string, assume: Assume, lengths?: Arith[]): Arith {
+export function matchCount(
+  ctx: Context,
+  s: Seq,
+  literal: string,
+  assume: Assume,
+  each?: (match: ReturnType<typeof splitMatch>, rest: Seq) => void,
+): Arith {
   // oxlint-disable-next-line unicorn/no-array-sort
   const count = ctx.Function.declare('#string.parts ' + literal, ctx.String.sort(), ctx.Int.sort());
   const partsOf = (z: Seq) => count.call(z) as Arith;
   assume(partsOf(s).le(s.length().add(1)));
   let rest = s;
   for (let k = 0; k < 3; k++) {
-    const { found, before, after } = splitMatch(ctx, rest, literal, assume);
-    lengths?.push(rest.length().sub(before.length()).sub(after.length()));
+    const match = splitMatch(ctx, rest, literal, assume);
+    const { found, after } = match;
+    each?.(match, rest);
     assume(partsOf(rest).eq(ctx.If(found, partsOf(after).add(1), ctx.Int.val(1))));
     assume(partsOf(after).ge(1));
     // Every remaining match consumes at least one unit. Bound the suffix as well as the full input.
-    if (lengths) assume(partsOf(after).le(after.length().add(1)));
+    if (each) assume(partsOf(after).le(after.length().add(1)));
     rest = after;
   }
   return partsOf(s);
