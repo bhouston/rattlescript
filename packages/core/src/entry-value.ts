@@ -2,6 +2,15 @@
 // `annotate` declares it at the end of the text that TypeScript checks, which gives `old(e)` the type of `e`.
 import ts from 'typescript';
 import { javascriptFile } from './extensions.js';
+import type { Typed } from './scalar.js';
+import { fail } from './unsupported.js';
+
+/** A field can change which object it holds. A bare reference gives no snapshot of the object's contents. */
+export function checkEntryValue(node: ts.Node, value: Typed): Typed {
+  if (value.sort === 'object' && value.expr.kind !== 'field')
+    fail(node, 'old() cannot snapshot a whole object or array. Put the read inside old(), as in old(b[i]) or old(o.n)');
+  return value;
+}
 
 export const entryOnly = 'old() is available only in @ensures';
 

@@ -61,7 +61,7 @@ import { builtIn } from './extensions.js';
 import { schemaPart } from './schemas.js';
 import { trustedBody } from './contract-expression.js';
 import { isScalar } from './local-functions.js';
-import { isEntryCall, scalarSnapshot } from './entry-value.js';
+import { checkEntryValue, isEntryCall, scalarSnapshot } from './entry-value.js';
 import { handedOver } from './read-keys.js';
 import { isLemma, proofOnly, commentReturnType, commentType } from './syntax.js';
 import { fail, location, Unsupported } from './unsupported.js';
@@ -1599,7 +1599,7 @@ export class ObjectWrites {
         const entry = entryOf(node);
         if (entry) {
           if (!mode.post) fail(node, 'old() is available only in @ensures');
-          return lowering.expression(entry, scope, { ...mode, entry: true });
+          return checkEntryValue(node, lowering.expression(entry, scope, { ...mode, entry: true }));
         }
         if (ts.isCallExpression(node) && marker(checker, node) === 'snapshot') {
           // It stands before the body, so the fields still have their values at entry.

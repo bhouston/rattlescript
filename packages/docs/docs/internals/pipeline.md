@@ -122,6 +122,8 @@ body:     if (x < low) return low
 
 For indexed writes and appends to a scalar array parameter, `indexedStore` routes the function and callers through the object heap. This keeps old values and aliasing visible when two indices coincide. In isolated functions a write inside a nested callback alone leaves the function with the read-only array parameter checker, which rejects the write at its source. A tuple result selects mixed mode for its fixed positions. A returned array reference retains its identity. `writeArray` checks the length limit for an append and checks that an index computed from the length before evaluating the right side still equals the length.
 
+`object-writes.ts` and `method-lowering.ts` lower the operand of `old` with reads directed to the entry heap. `checkEntryValue` in `entry-value.ts` rejects a bare object reference such as `old(b)`. An index outside that expression would read the current heap. A field read can still yield the reference held in the field on entry, even if the body replaces it.
+
 A tuple parameter of such a function is an object in the heap with the fields `0`, `1` and so on. `declare` in `object-writes.ts` refuses a function that has both such a parameter and another array, because the elements of the two would be in different heap fields. A write at a calculated index writes every one of these fields, and all but the one at the index keep their value.
 
 A `let` local initialized with an array literal can take another literal, including a spread. `lower-locals.ts` checks the same element sort on every replacement. The engine evaluates the new array before updating the local in the path environment. Other bindings keep their old array, and a loop forgets the replaced value before checking the invariant.
