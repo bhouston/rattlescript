@@ -305,6 +305,18 @@ function namesGeneric(alias: ts.Declaration): boolean {
   return !!type && ts.isTypeReferenceNode(type) && !!type.typeArguments && !arrayNames.has(type.typeName.getText());
 }
 
+/** Intersecting string with an empty record leaves all strings admissible. */
+function openString(type: ts.Type) {
+  return (
+    type.isIntersection() &&
+    type.types.some((t) => t.flags & ts.TypeFlags.String) &&
+    type.types.every(
+      (t) =>
+        t.flags & ts.TypeFlags.String || (t.flags & ts.TypeFlags.Object && !t.getProperties().length && harmless(t)),
+    )
+  );
+}
+
 /** The sort of a scalar type. `nil` names the null or undefined beside it, which the caller has removed. */
 export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
   refuseEnum(type, node);
@@ -331,7 +343,7 @@ export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
   if (type.flags & ts.TypeFlags.BigIntLike) return 'bigint';
   if (type.flags & ts.TypeFlags.NumberLike) return 'number';
   if (type.flags & ts.TypeFlags.BooleanLike) return 'boolean';
-  if (type.flags & ts.TypeFlags.StringLike) return 'string';
+  if (type.flags & ts.TypeFlags.StringLike || openString(type)) return 'string';
   if (
     type.isIntersection() &&
     (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)) &&
@@ -602,6 +614,30 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
   visit(node);
 }
 
+/** A string constraint can also carry a phantom brand. A cast proves only the string. */
+function brandedString(type: ts.Type) {
+  return (
+    type.isIntersection() &&
+    type.types.some((t) => t.flags & ts.TypeFlags.String) &&
+    type.types.every(
+      (t) =>
+        t.flags & ts.TypeFlags.String ||
+        (t.flags & ts.TypeFlags.Object &&
+          t
+            .getSymbol()
+            ?.declarations?.every(
+              (d) =>
+                ts.isTypeLiteralNode(d) &&
+                d.members.every(
+                  (m) =>
+                    ts.isPropertySignature(m) &&
+                    m.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ReadonlyKeyword),
+                ),
+            )),
+    )
+  );
+}
+
 /**
  * Whether `x as T` is a result of a function `f<T extends string>(...): T`. It claims only that the result is a string,
  * and `refuseCastResult` keeps callers from a claim about T.
@@ -625,7 +661,10 @@ export function castResult(node: ts.AssertionExpression, checker: ts.TypeChecker
   const signature = checker.getSignatureFromDeclaration(code);
   // Not the constraint 'a' | 'b', and no name of a type, which could be a numeric one.
   return (
-    own?.kind === ts.SyntaxKind.StringKeyword && !!signature && checker.getReturnTypeOfSignature(signature) === type
+    (own?.kind === ts.SyntaxKind.StringKeyword ||
+      (!!own && ts.isIntersectionTypeNode(own) && brandedString(checker.getTypeFromTypeNode(own)))) &&
+    !!signature &&
+    checker.getReturnTypeOfSignature(signature) === type
   );
 }
 
@@ -733,6 +772,8 @@ function parameterizedSort(
   const constraint = parameter.getConstraint();
   const own = constraint ? nilOf(constraint) : { null: true, undefined: true };
   const value = constraint && checker.getNonNullableType(constraint);
+  if (value && brandedString(value))
+    return nullable('string', { null: nil.null || own.null, undefined: nil.undefined || own.undefined });
   const scalars = (value?.isUnion() ? value.types : [value]).map((t) =>
     [ts.TypeFlags.BigIntLike, ts.TypeFlags.NumberLike, ts.TypeFlags.BooleanLike, ts.TypeFlags.StringLike].find(
       (flags) => t && t.flags & flags,
