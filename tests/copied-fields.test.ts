@@ -1,7 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, test } from 'vitest';
+import ts from 'typescript';
+import { afterAll, describe, expect, test, vi } from 'vitest';
+import { copiedValues } from '../packages/core/src/copied-values.js';
 import { verify } from '../packages/core/src/verify.js';
 
 // TypeScript accepts `this` as an object with an optional `size`, so `this.options` can lose its size without an error.
@@ -1237,4 +1239,35 @@ test('an unset field copied through an array (#2168)', async () => {
 }`;
   expect((await check(program('x!: number;'), 'ts')).verified).not.toContain('P.ok');
   expect((await check(program('x: number = 1;'), 'ts')).verified).toContain('P.ok');
+});
+
+test('a cyclic indexed receiver follows all four members without expanding a fifth level (#3148)', () => {
+  const file = join(directory, 'tree.ts');
+  writeFileSync(
+    file,
+    `
+interface Tree { a: Tree; b: Tree; c: Tree; d: Tree; e: Tree; f: Tree }
+function walk(x: Tree, key: keyof Tree) { x = x[key]; (x as any).run(); }
+`,
+  );
+  const program = ts.createProgram([file], { noLib: true, strict: true });
+  const source = program.getSourceFile(file)!;
+  const checker = program.getTypeChecker();
+  const members = vi.spyOn(checker, 'getPropertiesOfType');
+  const graph = copiedValues(
+    [source],
+    checker,
+    () => '',
+    () => undefined,
+  );
+  const walk = source.statements[1] as ts.FunctionDeclaration;
+  const x = walk.parameters[0]!.name as ts.Identifier;
+  expect(graph.originsOf(x).map((node) => node.getText())).toEqual(['x', 'x[key]', 'x']);
+  const copied = graph.copied(
+    (symbol, path) => (symbol.name === 'f' && path.join('.') === 'e.d.c' ? 'wrong value' : undefined),
+    () => true,
+  );
+  expect(copied(x)).toBe('wrong value');
+  // Each walk needs the keys for 1 + 6 + 36 + 216 paths. Another level costs 1296 more per walk.
+  expect(members.mock.calls.length).toBeLessThan(2000);
 });

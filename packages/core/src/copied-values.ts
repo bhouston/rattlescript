@@ -431,13 +431,14 @@ export function copiedValues(
     ts.TypeFlags.Void |
     ts.TypeFlags.Undefined |
     ts.TypeFlags.Null;
+  const maxMemberDepth = 4;
   /** How many members a path can read from a value of a type: none if the type shows that the first one is not there. */
   const depthOf = (type: ts.Type, name: string, level = 0): number => {
     if (type.isUnion()) return Math.max(...type.types.map((part) => depthOf(part, name, level)));
     if (type.flags & nothing) return 0;
     const member = checker.getPropertyOfType(type, name);
     // ponytail: a type that contains itself has no longest path, so this follows four members, and two of a package.
-    if (member) return member.declarations?.some((d) => !d.getSourceFile().isDeclarationFile) ? 4 : 2;
+    if (member) return member.declarations?.some((d) => !d.getSourceFile().isDeclarationFile) ? maxMemberDepth : 2;
     const inside = type.getNumberIndexType() ?? type.getStringIndexType();
     if (inside) return level < 5 ? depthOf(inside, name, level + 1) : 0;
     const own = !!type.symbol?.declarations?.some((d) => !platformFile(d.getSourceFile()));
@@ -460,13 +461,15 @@ export function copiedValues(
     return (flows.get(d) ?? []).filter((flow) => flow.index === undefined || flow.index === place);
   };
   /** The reads of a member whose name is not known, or of an element. */
-  const anyMember = (value: ts.Expression, path: readonly string[]): Read[] => [
-    [value, path],
-    ...checker
-      .getPropertiesOfType(typeOf(value))
-      .filter((member) => !declaredInPlatform(member))
-      .map(({ name }): Read => [value, [name, ...path]]),
-  ];
+  const anyMember = (value: ts.Expression, path: readonly string[]): Read[] => {
+    const reads: Read[] = [[value, path]];
+    // Both walks discard longer paths in depthOf. A cyclic read such as x = x[key] would
+    // otherwise queue a fifth level of every combination of keys just to discard it.
+    if (path.length < maxMemberDepth)
+      for (const member of checker.getPropertiesOfType(typeOf(value)))
+        if (!declaredInPlatform(member)) reads.push([value, [member.name, ...path]]);
+    return reads;
+  };
   /** Whether a name is only a key of a dictionary, and no member of its type. */
   const inDictionary = (type: ts.Type, name: string) =>
     !checker.getPropertyOfType(type, name) && !!type.getStringIndexType();
