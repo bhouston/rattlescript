@@ -65,6 +65,7 @@ module.exports = {
             'case-studies/node-prewarm',
             'case-studies/node-semver',
             'case-studies/nodemon',
+            'case-studies/openclaw',
             'case-studies/opencode',
             'case-studies/openlayers',
             'case-studies/openspec',
