@@ -913,7 +913,7 @@ function recordField(
   if (nested) return { name, sort: nested };
   if (array && reading?.arrays) {
     const elements = written
-      ? arrayField(list!, propType, checker, policy)
+      ? arrayField(list!, propType, checker, policy, reading)
       : filledArray(member, propType, checker, policy);
     return { name, ...elements, array: true, ...(names && { nil: admit('boolean') as Nullable }), ...mark };
   }
@@ -1034,8 +1034,12 @@ function arrayField(
   type: ts.TypeNode,
   checker: ts.TypeChecker,
   policy: Policy,
+  reading: Reading,
 ): Pick<Shape[number], 'sort' | 'refinement'> {
   if (policy.floating && !policy.mixed) unsupported(type, 'Array parameters are unsupported in float64 mode');
+  const item = arrayType(written, checker)?.element;
+  const tagged = item && reading.unions?.(item, { open: reading.open, budget: reading.budget }, false);
+  if (tagged) return { sort: elementFields(tagged, item!) };
   const shape = elementShape(written, checker, policy);
   if (shape) return { sort: shape };
   const array = arraySort(written, checker, policy, 'parameter');
