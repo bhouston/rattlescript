@@ -4,13 +4,13 @@ title: Case studies
 
 # Case studies
 
-We used VerifyScript to find **438 bugs in 58 of 68 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
+We used VerifyScript to find **444 bugs in 59 of 69 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
 
 We count a mistake once, even if it affects several functions. We reproduce each bug through the original project’s public API. We list suspected bugs separately and exclude them from the totals.
 
 ## Open source case studies
 
-We checked forks of 55 open-source projects. We found **404 bugs affecting 651 functions and methods** in 47 of them. Some bugs require unusual inputs or extreme values.
+We checked forks of 56 open-source projects. We found **410 bugs affecting 662 functions and methods** in 48 of them. Some bugs require unusual inputs or extreme values.
 
 | Project                                   | Bugs | Functions affected | What we found                                                                                                                                           |
 | ----------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -54,6 +54,7 @@ We checked forks of 55 open-source projects. We found **404 bugs affecting 651 f
 | [nodemon](nodemon.md)                     |    2 |                  2 | Quoted words swallowed CLI options and fractional milliseconds were read as seconds.                                                                    |
 | [OpenCode](opencode.md)                   |   18 |                 18 | An inline formula shows (a/b)² as a/b², and a patch changes the line endings of Windows files.                                                          |
 | [OpenLayers](openlayers.md)               |   11 |                 18 | The interior point of a polygon could lie outside it, simplifying a polygon with heights could give only NaN, and padding moved a rotated map.          |
+| [OpenSpec](openspec.md)                   |    6 |                 11 | A change can remove a requirement, and `openspec archive` reports success but keeps it.                                                                 |
 | [PixiJS](pixijs.md)                       |    5 |                  7 | A matrix multiplied by itself was wrong and query strings changed asset formats.                                                                        |
 | [PlayCanvas](playcanvas.md)               |   24 |                 40 | An animation could miss its exit time and loop forever, a 1D blend tree froze outside its points, and an exported texture could have no rows.           |
 | [Pretext](pretext.md)                     |    1 |                  3 | Text with emoji measured too wide if the font size was written as `calc(24px / 2)` or `12PX`.                                                           |
