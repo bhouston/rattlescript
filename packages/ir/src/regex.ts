@@ -349,8 +349,71 @@ function widthOf(regex: Regex): number | undefined {
   return min === max ? min : undefined;
 }
 
-/** Whether a pattern has alternatives at its top level, of which the first match can be any. */
-export const hasAlternatives = (literal: string): boolean => parsed(literal).branches.length > 1;
+/** The capturing groups of a pattern, in the order of their numbers, and the elements of its first alternative. */
+function groupsOf(literal: string): { groups: AST.CapturingGroup[]; elements: AST.Element[] } {
+  const groups: AST.CapturingGroup[] = [];
+  const pattern = new RegExpParser().parsePattern(literal.slice(1, literal.lastIndexOf('/')));
+  visitRegExpAST(pattern, { onCapturingGroupEnter: (group) => void groups.push(group) });
+  return { groups, elements: pattern.alternatives[0]!.elements };
+}
+export const hasGroups = (literal: string): boolean => groupsOf(literal).groups.length > 0;
+
+/**
+ * The parts of a replacement text such as `<$1>` for a pattern with this number of groups: texts, and the numbers of
+ * groups, where 0 is the match. Undefined for a `$` that can stand for something else.
+ */
+export function templateParts(text: string, groups: number): (string | number)[] | undefined {
+  // With ten groups, `$10` would not be the first group and a 0.
+  if (groups > 9) return;
+  const parts: (string | number)[] = [];
+  let at = 0;
+  for (const { 0: part, 1: sign, 2: group, index } of text.matchAll(/\$(?:([$&])|0?([1-9]))|\$(?![`'<\d])|[^$]+/g)) {
+    if (index !== at || Number(group ?? 0) > groups) return;
+    at += part.length;
+    parts.push(group ? Number(group) : sign === '&' ? 0 : (sign ?? part));
+  }
+  return at < text.length ? undefined : parts;
+}
+
+/** A part of a pattern that each match has: the fewest and the most units, and the number of the group that it is. */
+export type MatchElement = { min: number; max: number; group?: number };
+/**
+ * How many parts the match of a pattern has, of which each match has all, and how many groups. A pattern with
+ * alternatives, or of which only the matching strings are known, is one part.
+ */
+export function matchElements(literal: string): { elements: MatchElement[]; groups: number } {
+  const { branches } = parsed(literal);
+  const { groups } = groupsOf(literal);
+  const [branch, ...others] = branches;
+  if (!branch || others.length) {
+    const { min, max } = matchFacts(literal);
+    return { elements: [{ min, max }], groups: groups.length };
+  }
+  const elements = branch.items.map((item): MatchElement => {
+    const [min, max] = lengthsOf(item);
+    return { min, max };
+  });
+  for (const [i, group] of groups.entries())
+    if (group.parent.type === 'Alternative' && group.parent.parent.type === 'Pattern')
+      elements[group.parent.elements.indexOf(group) - Number(branch.start)]!.group = i + 1;
+  return { elements, groups: groups.length };
+}
+
+/** What a match consists of, if more than the matching strings are known. */
+export function matchShape(literal: string): { start: boolean; end: boolean; match?: Regex; first?: CharSet } {
+  const { branches, multiline } = parsed(literal);
+  if (!branches.length) return { start: false, end: false };
+  const at = (side: 'start' | 'end') => !multiline && branches.every((branch) => branch[side]);
+  const [branch, ...others] = branches;
+  const run = others.length || branch!.start ? undefined : branch!.items.flatMap(flat)[0];
+  return {
+    start: at('start'),
+    end: at('end'),
+    match: alternatives(branches.map(({ items }) => ({ kind: 'seq', items }))),
+    // One more unit before a match gives another match, so the first match has none before it.
+    ...(run?.kind === 'repeat' && run.max === Infinity && run.body.kind === 'units' && { first: run.body.units }),
+  };
+}
 
 /**
  * What holds for each match of a pattern, also of one with alternatives: the fewest and the most units, and the units
@@ -364,7 +427,7 @@ export function matchFacts(literal: string): { min: number; max: number; units: 
   // An alternative that can match an empty string can win over the one for a unit, and the search then skips the unit.
   if (!min) return { min, max, units };
   const sets = branches.flatMap(({ start, end, items }) => {
-    const [part, ...others] = start || end ? [] : items.filter((item) => lengthsOf(item)[0]);
+    const [part, ...others] = start || end ? [] : items.flatMap(flat).filter((item) => lengthsOf(item)[0]);
     if (!part || others.length) return [];
     const one = part.kind === 'repeat' && part.min === 1 ? part.body : part;
     return one.kind === 'units' ? [one.units] : [];
@@ -385,10 +448,8 @@ export function groupPlaces(literal: string, nonempty?: Set<number>): (Place | u
   const [branch, ...others] = branches;
   if (multiline || !branch || others.length) return;
   const { start, end, items } = branch;
-  const groups: AST.CapturingGroup[] = [];
-  const pattern = new RegExpParser().parsePattern(literal.slice(1, literal.lastIndexOf('/')));
-  visitRegExpAST(pattern, { onCapturingGroupEnter: (group) => void groups.push(group) });
-  const elements = pattern.alternatives[0]!.elements.slice(start ? 1 : 0);
+  const { groups, elements: all } = groupsOf(literal);
+  const elements = all.slice(start ? 1 : 0);
   const widths = items.map(widthOf);
   const sum = (some: (number | undefined)[]) =>
     some.reduce((all, width) => (all === undefined || width === undefined ? undefined : all + width), 0);
@@ -481,6 +542,21 @@ export type Match = {
   tail: Run[];
 };
 
+/** A part of a pattern without the groups around it, which do not change what matches. */
+function flat(item: Regex): Regex[] {
+  if (item.kind === 'seq') return item.items.flatMap(flat);
+  if (item.kind === 'repeat') {
+    const [body, ...others] = flat(item.body);
+    return [body?.kind === 'units' && !others.length ? { ...item, body } : item];
+  }
+  if (item.kind !== 'alt') return [item];
+  const sets = item.items.flatMap((branch) => {
+    const [part, ...others] = flat(branch);
+    return part?.kind === 'units' && !others.length ? [part.units] : [];
+  });
+  return [sets.length < item.items.length ? item : { kind: 'units', units: CharSet.empty(0xffff).union(...sets) }];
+}
+
 const maxPivot = 20;
 const meet = (a: CharSet, b: CharSet) => !a.isDisjointWith(b);
 
@@ -497,7 +573,7 @@ function extract(literal: string, { branches, lazy, multiline, membershipOnly }:
   if (lazy) refuse('a lazy quantifier');
   if (branches.length !== 1) refuse('alternatives');
   const { start, end, items } = branches[0]!;
-  const runs = items.map((item): Run => {
+  const runs = items.flatMap(flat).map((item): Run => {
     if (item.kind === 'units') return { units: item.units, min: 1, max: 1 };
     if (item.kind === 'repeat' && item.body.kind === 'units') return { ...item, units: item.body.units };
     return refuse('a group');
@@ -510,7 +586,9 @@ function extract(literal: string, { branches, lazy, multiline, membershipOnly }:
     const fixed = runs.every(({ min, max }) => min === max);
     // No later unit can start another match.
     const once = first?.min === 1 && first.max === 1 && !rest.some(({ units: later }) => meet(first.units, later));
-    if (!start && !one && !fixed && !once) refuse('a match at the end that can start in several places');
+    // Only the last run of the first set can start one, and `firstMatch` takes all of it.
+    const run = !!first?.min && first.max === Infinity && !rest.some(({ units: later }) => meet(first.units, later));
+    if (!start && !one && !fixed && !once && !run) refuse('a match at the end that can start in several places');
     return whole;
   }
   if (start) {
@@ -582,6 +660,19 @@ export function fixedText({ start, end, runs }: Match): string | undefined {
     return min === 1 && max === 1 && set.size === 1 ? set.ranges[0]!.min : -1;
   });
   return start || end || !codes.length || codes.includes(-1) ? undefined : String.fromCharCode(...codes);
+}
+
+/** The text that `$` patterns in `text` give for a match that is always `match`, unless a part of it is not known. */
+export function fixedReplacement(match: string, text: string, literal?: string): string | undefined {
+  const { elements, groups } = literal === undefined ? { elements: [], groups: 0 } : matchElements(literal);
+  const texts = templateParts(text, groups)?.map((part) => {
+    if (typeof part === 'string') return part;
+    if (part === 0) return match;
+    const at = elements.findIndex(({ group }) => group === part);
+    const from = elements.slice(0, at).reduce((sum, { min }) => sum + min, 0);
+    return at < 0 ? undefined : match.slice(from, from + elements[at]!.min);
+  });
+  return texts?.includes(undefined) ? undefined : texts?.join('');
 }
 
 /** Whether each unit that can be in a match starts one, so that nothing in a set of units is left between matches. */

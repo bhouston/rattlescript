@@ -6,6 +6,7 @@ import { getContext } from '../packages/ir/src/engine.js';
 import { compile, verify } from '../packages/core/src/index.js';
 import { replacedMatches } from '../packages/ir/src/string-functions.js';
 import { stringLiteral } from '../packages/ir/src/terms.js';
+import { expectProofPair } from './proof-pair.js';
 
 // replace and replaceAll whose result is not modeled exactly: the replacement is not a literal or has a `$`, or each
 // match of a regular expression is replaced that matches several texts.
@@ -56,6 +57,21 @@ const yes = [
   ['/ab|c/.test(s) || result === s', 'return s.replace(/ab|c/g, v) + s.replace(/ab|c/, v).slice(s.length);'],
   ['result.length <= s.length', "return s.replace(/x*|y/g, '');"],
   ['result === s.replace(/ab|c/, (x) => t + x)', 'return s.replace(/ab|c/, (m) => t + m);'],
+  // A pattern whose match is not known exactly.
+  ['s.startsWith(result)', "return s.replace(/(?:ab|c)+$/, '');"],
+  ["result === s || result.endsWith('-')", "return s.replace(/a+[ab]c$/, '-');"],
+  ['result.length <= s.length', "return s.replace(/a+?b/, 'a');"],
+  ['/^a$/m.test(s) || result === s', 'return s.replace(/^a$/gm, v);'],
+  ["s.includes('ab') || result === s", 'return s.replace(/a(?=b)/g, v);'],
+  // The match and its groups in the text.
+  ['result === s || result.length === s.length + 2', "return s.replace(/x+/, '<$&>');"],
+  ["!s.startsWith('ab') || result.startsWith('b-a')", "return s.replace(/([ab])([ab])/, '$2-$1');"],
+  ['result.length <= s.length', "return s.replace(/<(a+)>/g, '$1');"],
+  ['result.length >= s.length', "return s.replace(/(a+)b(c*)/g, '$1$2$1$$');"],
+  ["result === s.replaceAll('b', '[b]')", "return s.replace(/(b)/g, '[$1]');"],
+  ["result === s.replaceAll('b', 'bb')", "return s.replaceAll('b', '$&$&');"],
+  ["result === 'a$c'", "return 'abc'.replace('b', '$$');"],
+  ["result === 'abc'", "return 'abc'.replace('b', '$&');"],
   // The same call gives the same text.
   ['result === s.replaceAll(t, v)', 'return s.replaceAll(t, v);'],
   ['result === s.replaceAll(/a/g, (x) => t + x + v)', 'return s.replaceAll(/a/g, (m) => t + (m + v));'],
@@ -73,7 +89,6 @@ const wrong = [
   ['result === s', 'return s.replaceAll(t, v);'],
   ["result.includes(v) || !s.includes('a')", "return s.replaceAll('a', v);"],
   ["result === 'a' + v + 'c'", "return 'abc'.replace('b', v);"],
-  ["result === 'a$&c'", "return 'abc'.replace('b', '$&');"],
   // The empty string occurs everywhere, also in the empty string.
   ["s !== '' || result === ''", 'return s.replaceAll(t, v);'],
   ["t !== '' || result === s", "return s.replaceAll(t, '-');"],
@@ -93,6 +108,13 @@ const wrong = [
   ['result.length <= s.length', "return s.replace(/x*|y/g, '-');"],
   ['result.length < s.length', "return s.replace(/ab|c/g, '');"],
   ["result === s.replace(/ab|c/g, '')", "return s.replace(/ab|c/, '');"],
+  ["result.startsWith('a') || s === ''", "return s.replace(/a+[ab]c$/, '-');"],
+  ["!result.endsWith('a')", "return s.replace(/a+?b/, '');"],
+  ['result.length <= s.length', "return s.replace(/<(a+)>/g, '$1$1');"],
+  ['result.length >= s.length', "return s.replace(/<(a+)>/g, '$1');"],
+  ['result === s', "return s.replace(/([ab])([ab])/, '$2-$1');"],
+  // The groups of a match can be missing.
+  ["!s.includes('b') || result.length >= s.length", "return s.replace(/(?:(a)|b)c?/g, '$1$1');"],
 ] as const;
 test('rejects contracts that some replacement breaks, and marks the counterexample', async () => {
   const report = await check(wrong.map(print).join(''));
@@ -102,6 +124,51 @@ test('rejects contracts that some replacement breaks, and marks the counterexamp
     abstract: wrong.map(() => true),
   });
 }, 60_000);
+
+test.each([
+  // #2729
+  ["s.replace(/([A-Z])/g, '-$1')", "implies(s === '', result === '')", 'result === s', {}],
+  [String.raw`s.replace(/\\(.)/g, '$1')`, String.raw`implies(!s.includes('\\'), result === s)`, 'result === s', {}],
+  [String.raw`s.replace(/(\\)/g, '/')`, String.raw`implies(!s.includes('\\'), result === s)`, 'result === s', {}],
+  // #2432
+  [
+    "s.replace(/(a)(ab)/g, '$1-$2')",
+    "s !== 'aab' || result === 'a-ab'",
+    "s !== 'aab' || result === 'aa-b'",
+    { s: '"aab"' },
+  ],
+  // #2628
+  [
+    String.raw`s.replace(/Version\s*=\s*\{[^}]*\};/g, '')`,
+    "implies(s === '', result === '')",
+    'result.length < s.length',
+    {},
+  ],
+  // #2417
+  [
+    "s.replace(/a+b+$/, '')",
+    'result.length <= s.length',
+    "s !== 'xaabb' || result !== 'x'",
+    { s: '"xaabb"', $result: '"x"' },
+  ],
+  // #2570
+  [
+    String.raw`s.replace(/"[^"\\]*(?:\\.[^"\\]*)*"/g, '""')`,
+    "s !== '' || result === ''",
+    "s !== '\"\"' || result === ''",
+    { s: String.raw`"\"\""` },
+  ],
+  // #2837
+  [
+    String.raw`s.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')`,
+    'result.length >= s.length',
+    "s !== '.' || result.length === 1",
+    { s: '"."' },
+  ],
+] as const)('proves and refutes %s', async (call, property, replacement, witness) => {
+  const source = `/** @ensures target: ${property} */\nexport function subject(s: string): string { return ${call}; }\n`;
+  await expectProofPair({ source, property, replacement, witness });
+});
 
 const form = 'A function as the replacement is supported only as (match) => open + match + close';
 test.each([
@@ -144,6 +211,18 @@ test('states only facts that hold for what Node.js gives', async () => {
   for (let k = 0; k < 3; k++) strings = ['', ...strings.flatMap((s) => alphabet.map((c) => s + c))];
   const patterns = ['a+', '[ab]', '[ab]+', '[^a]', 'ab*', 'ba+', 'b?a', '\\s+', '[\\n\\\\]{2}', '[ab]a*', 'a{2,3}'];
   const pinned = ['^a+', '^a*', 'a$', '[ab]+$', 'a*$', '^[ab]*$', 'a?$'];
+  const grouped = [
+    '(a)(b)',
+    '(a+)(b?)',
+    '(?:(a)|b)',
+    '((a)b*)',
+    '(a)?b',
+    '^(a+)b',
+    '(a)b$',
+    '(a|bb)(a)',
+    '(b)|a',
+    'a(?=(b))',
+  ];
   const several = [
     'a|b',
     'ab|a',
@@ -159,8 +238,26 @@ test('states only facts that hold for what Node.js gives', async () => {
     'a+?|bb',
   ];
   let count = 0;
-  for (const pattern of [...patterns, ...pinned, ...several])
-    for (const text of ['', 'a', 'c', '\\', '\n', 'ab', 'ccc', '\ud83d']) {
+  for (const pattern of [...patterns, ...pinned, ...several, ...grouped])
+    for (const text of [
+      '',
+      'a',
+      'c',
+      '\\',
+      '\n',
+      'ab',
+      'ccc',
+      '\ud83d',
+      '$&',
+      '\\$&',
+      '$1',
+      '$2$1',
+      '$1$1$1',
+      '$$',
+      '$01-$&$&',
+      "$'",
+      '$3',
+    ]) {
       const matched = strings.filter((s) => new RegExp(pattern).test(s));
       const facts = matched.flatMap((s) =>
         [true, false].flatMap((global) => {
