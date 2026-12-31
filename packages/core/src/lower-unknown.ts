@@ -1,6 +1,15 @@
 import ts from 'typescript';
 import { isArrayTest } from './array-reads.js';
-import { allKinds, castResult, isAny, knownSort, literalValues, plain, reliedOn } from './declared-sorts.js';
+import {
+  allKinds,
+  castResult,
+  isAny,
+  knownSort,
+  literalValues,
+  plain,
+  reliedOn,
+  widenedParameter,
+} from './declared-sorts.js';
 import { isArray, isGeneric, isNullable, predicate, sortParts, type Expr, type Stmt, tags } from '@verifyscript/ir';
 import { platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
@@ -434,6 +443,17 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
     return value.sort === 'unknown' ? known(lowering, node, value) : value;
   }
   if (ts.isAssertionExpression(node)) {
+    // A double assertion to a widening conditional keeps the operand's actual type.
+    const parameter = widenedParameter(checker.getTypeAtLocation(node));
+    if (parameter) {
+      const source =
+        ts.isAssertionExpression(node.expression) && node.expression.type.kind === ts.SyntaxKind.UnknownKeyword
+          ? node.expression.expression
+          : node.expression;
+      const declaration = ts.isIdentifier(source) && checker.getSymbolAtLocation(source)?.valueDeclaration;
+      if (declaration && ts.isParameter(declaration) && checker.getTypeAtLocation(declaration) === parameter)
+        return lowering.expression(source, scope, mode);
+    }
     const value = lowering.expression(node.expression, scope, mode);
     // It only keeps the type of a literal.
     if (ts.isConstTypeReference(node.type)) return value;
