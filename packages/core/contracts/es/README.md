@@ -70,7 +70,11 @@ In float64 and mixed mode, VerifyScript checks these additional calls in executa
 
 "Has the sign of `x`" allows a zero result for any `x`.
 
-[ECMAScript Math functions](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-function-properties-of-the-math-object) can use implementation-dependent approximations. The specification fixes only special cases, such as [Math.exp](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.exp) at zero and at the infinities. Elsewhere these contracts trust the host's approximation to preserve the listed ranges, which follow from the mathematical function and mostly leave room for error. The exact limits at 0, 1 and −1 leave none. The contracts claim no monotonicity and no accuracy. A bound that approximation could cross from above, such as `Math.exp(x) >= 1` for positive `x`, is widened to 0.5.
+[ECMAScript Math functions](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-function-properties-of-the-math-object) can use implementation-dependent approximations. The specification fixes only special cases, such as [Math.exp](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.exp) at zero and at the infinities. Elsewhere these contracts trust the host's approximation to preserve the listed ranges, which follow from the mathematical function and mostly leave room for error. The exact limits at 0, 1 and −1 leave none. The contracts assume no monotonicity or accuracy beyond those bounds. A bound that approximation could cross from above, such as `Math.exp(x) >= 1` for positive `x`, is widened to 0.5.
+
+[Math.atan2](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.atan2) returns zero for a zero first argument and a positive second argument. The contract leaves the sign of that zero open.
+
+For a positive normal `x`, the checker also bounds [Math.log2](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.log2) by the exponent of `x`. For example, for `1024 <= x && x < 1536` it assumes a result strictly between 9 and 11.
 
 A sign guarantee alone permits infinity, for example when `Math.exp` overflows or `Math.log` receives zero.
 
@@ -94,7 +98,7 @@ A sign guarantee alone permits infinity, for example when `Math.exp` overflows o
 
 The specification fixes the results for an exponent of 0 and for a base of 0. For a finite `x`, it leaves the powers `x ** 1` and `1 ** y` to the engine, and these contracts trust the engine to return them exactly. For an exponent of 1 the sign of a zero is not stated.
 
-A negative base has no other guarantee, except for an exponent of 2, because a fractional exponent gives NaN. A zero base with a negative exponent can give either infinity, since `-0 >= 0`.
+For `y === 3` and `-1e100 <= x && x <= 1e100` the result lies strictly between −1e301 and 1e301. The pack gives no general bound for negative bases because a fractional exponent gives NaN. A zero base with a negative exponent can give either infinity, since `-0 >= 0`.
 
 ### Numbers from text
 

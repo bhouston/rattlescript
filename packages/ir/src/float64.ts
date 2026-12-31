@@ -881,6 +881,23 @@ export function square(base: FloatTerm): FloatTerm {
   };
 }
 
+/**
+ * A positive normal x is m * 2^e. For m below 1.5, log2(m) lies in [0, 0.585).
+ * Otherwise it lies in (0.584, 1). Allow the engine ample approximation error in either case.
+ */
+export function log2Bounds(x: FP, result: FP): Bool {
+  const { ctx } = x;
+  const bits = x.toIEEEBV();
+  const e = bits.extract(62, 52).zeroExt(1).sub(1023);
+  const middle = e.add(bits.extract(51, 51).zeroExt(11));
+  const limit = (offset: number) =>
+    ctx.substitute(conversions(ctx).smallInteger, [ctx.BitVec.const('value', 12), middle.add(offset)]) as FP;
+  return x
+    .isNormal()
+    .and(x.isPositive())
+    .implies(result.gt(limit(-1)).and(result.lt(limit(1))));
+}
+
 /** The binary64 value of 2 ** n for an n from -1074 to 1023. */
 const fromExponent = (n: BitVec<12>): FP => {
   const { ctx } = n;
@@ -1055,7 +1072,9 @@ export function displayFloat(ctx: Context, model: Model, x: FP): string {
 // A signed 54-bit vector represents the entire safe integer interval.
 const templates = new WeakMap<
   Context,
-  Record<'promote' | 'widen' | 'fround' | 'round' | 'ceil' | 'floor' | 'trunc' | 'exponent', FP> & { signed: Expr }
+  Record<'promote' | 'widen' | 'fround' | 'round' | 'ceil' | 'floor' | 'trunc' | 'exponent' | 'smallInteger', FP> & {
+    signed: Expr;
+  }
 >();
 function conversions(ctx: Context) {
   let result = templates.get(ctx);
@@ -1071,6 +1090,7 @@ function conversions(ctx: Context) {
     const cut = ctx.ast_from_string(
       '(declare-const value (_ FloatingPoint 11 53))(assert (= ((_ fp.to_sbv 12) RTZ value) (_ bv0 12)))',
     ) as Bool;
+    let smallInteger: FP | undefined;
     result = {
       signed: cut.arg(0),
       // Below 2^-1022, a power is subnormal: one bit of the significand is set.
@@ -1080,6 +1100,10 @@ function conversions(ctx: Context) {
           (fp #b0 (_ bv0 11) (bvshl (_ bv1 52) ((_ sign_extend 40) (bvadd value (_ bv1074 12)))))
           (fp #b0 ((_ extract 10 0) (bvadd value (_ bv1023 12))) (_ bv0 52)))`,
       ),
+      // Allocate the extra terms only for log2. Term numbering can change the search in unrelated proofs.
+      get smallInteger() {
+        return (smallInteger ??= parse('(_ BitVec 12)', '((_ to_fp 11 53) RNE value)'));
+      },
       promote: parse('Int', '((_ to_fp 11 53) RNE ((_ int_to_bv 54) value))'),
       floor: parse('(_ FloatingPoint 11 53)', '(fp.roundToIntegral RTN value)'),
       ceil: parse('(_ FloatingPoint 11 53)', '(fp.roundToIntegral RTP value)'),

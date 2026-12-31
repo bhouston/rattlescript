@@ -14,6 +14,18 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 type Row = [string, string, string, string, string, string];
 
 const math: Row[] = [
+  ['x: float64', 'x > 0', 'float64', 'Math.atan2(0, x)', 'result === 0', 'result > 0'],
+  ['x: float64', 'x < 0', 'float64', 'Math.atan2(0, x)', 'Number.isFinite(result)', 'result === 0'],
+  [
+    'x: float64',
+    '1 <= x && x <= 16384',
+    'float64',
+    'Math.log2(x)',
+    'implies(x === 1024, 9 < result && result < 11)',
+    'result < 10',
+  ],
+  ['x: float64', 'x === 0.75', 'float64', 'Math.log2(x)', '-1 < result && result < 1', 'result >= 0'],
+  ['x: float64', 'x === 1e150', 'float64', 'Math.pow(x, 3)', 'result >= 0', 'Number.isFinite(result)'],
   ['x: float64', 'x > 0', 'float64', 'Math.sinh(x)', 'result >= 0', 'result > x'],
   ['x: float64', '-709 <= x && x <= 709', 'float64', 'Math.sinh(x)', 'Number.isFinite(result)', 'result >= 0'],
   ['x: float64', '-5 <= x && x <= 5', 'float64', 'Math.cosh(x)', 'Number.isFinite(result) && result > 0', 'result > 1'],
@@ -54,7 +66,7 @@ const math: Row[] = [
   ['x: float64', '0 <= x && x <= 1.57', 'float64', 'Math.tan(x)', 'result >= 0', 'result > 0'],
   ['x: float64', '-1.57 <= x && x <= 0', 'float64', 'Math.tan(x)', 'result <= 0', 'result < 0'],
   ['x: float64', '-9 <= x && x <= 9', 'float64', 'Math.pow(x, 2)', 'result >= 0', 'result > 0'],
-  ['x: float64', '-9 <= x && x <= 9', 'float64', 'Math.pow(x, 3)', 'true', 'result >= 0'],
+  ['x: float64', '-9 <= x && x <= 9', 'float64', 'Math.pow(x, 3)', 'Number.isFinite(result)', 'result >= 0'],
 ];
 
 const buffers: Row[] = [

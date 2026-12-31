@@ -502,6 +502,11 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
     const values = (i: number) => corners(rangeOf(t.arg(i)));
     const kind = kindOf(t)!;
     if (kind === Op.Z3_OP_ITE) return hull([...values(1), ...values(2)]);
+    if (kind === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) {
+      // Every rounding mode preserves both signed zeros and NaN.
+      const input = rangeOf(t.arg(1));
+      if (input.min === 0 && input.max === 0) return input;
+    }
     if (kind === Op.Z3_OP_FPA_NEG) return hull(values(0).map((x) => -x));
     if (kind === Op.Z3_OP_FPA_ABS) return hull(values(0).map(Math.abs));
     const op = arithmetic.get(kind);
