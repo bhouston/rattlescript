@@ -187,7 +187,7 @@ test.each([
 
 test('a helper needs a contract of its own', async () => {
   const report = await check('function f(n){return n;}\n' + caller('result === m'));
-  expect(report.diagnostics[0]?.message).toContain("Cannot find name 'f'");
+  expect(report.diagnostics[0]?.message).toContain('f has no contract. Add a contract to f');
 });
 
 test('a range is a condition on a field and in a class invariant', async () => {

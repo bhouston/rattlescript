@@ -7,6 +7,17 @@ sidebar_label: Fastify
 
 [Fastify](https://github.com/fastify/fastify) builds HTTP routes from plugins. We checked how it joins route prefixes, selects a forwarded header value and detects a closed HTTP/2 stream. We verified **20 of 533 functions and methods** on the study branch.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/fastify.git
+cd fastify
+npm ci
+npm run verify
+```
+
+The check verifies 20 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 We found no bugs.
@@ -93,14 +104,3 @@ Seven checked functions exist in the original code. We extracted the other thirt
 The caller checks for a missing error before passing it to `chooseErrorStatus`. On a required record, `err?.statusCode` reads the same field as `err.statusCode`. A missing error still needs a separate case.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 13 of the 20 contracts allow only one result for each permitted input, and 4 of these repeat the body of the function. Another 6 allow more than one result for some input. The review gives no answer for the other one.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/fastify.git
-cd fastify
-npm ci
-npm run verify
-```
-
-The check verifies 20 functions. Last checked with VerifyScript 0.0.24.

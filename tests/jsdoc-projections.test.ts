@@ -223,16 +223,28 @@ test.each([
   expect((await check(source, { isolated: true })).verified).toEqual([]);
 });
 
-test.each(['const numeric = /a/g;', 'const numeric = /a/y;', 'let numeric = /a/;'])(
-  'reject stateful or mutable isolated pattern %s',
-  async (declaration) => {
-    const source = `${declaration}
+test('reject a mutable isolated pattern', async () => {
+  const source = `let numeric = /a/;
  /** @param {string} s
   * @ensures true */
  function check(s){ return numeric.test(s); }`;
-    expect((await check(source, { isolated: true })).verified).toEqual([]);
-  },
-);
+  expect((await check(source, { isolated: true })).verified).toEqual([]);
+});
+
+// Each call changes `lastIndex`, so the result says that the text has a match and not that it has none.
+test.each(['g', 'y'])('an isolated pattern with the flag %s depends on its lastIndex', async (flag) => {
+  const source = `const pattern = /a/${flag};
+ /** @param {string} s
+  * @ensures !result || s.includes('a') */
+ function found(s){ return pattern.test(s); }
+ /** @param {string} s
+  * @ensures result || !s.startsWith('a') */
+ function missed(s){ return pattern.test(s); }
+ /** @param {string} s
+  * @ensures result */
+ function same(s){ const first = pattern.test(s); return first === pattern.test(s); }`;
+  expect((await check(source, { isolated: true })).verified).toEqual(['found']);
+});
 
 test.each<Options>([{}, { isolated: true }])('reject a shadowed platform alias %j', async (options) => {
   const source = `const Array = {isArray: () => true};

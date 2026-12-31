@@ -70,7 +70,7 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 **Details**
 
 - Numeric arguments must be safe integers. A helper can calculate one in a `number` parameter or result, such as a position limited to `0..s.length`. Its contract must say when it returns its argument, for example `implies(low <= x && x <= high, result === x)`, and the caller must require `Number.isSafeInteger(x)`.
-- The separator of `split` must be a string literal or a [regular expression](#replace-and-split-with-a-regular-expression). The filler of `padStart` and `padEnd` must be a string literal of one code unit. A top-level `const` with a string literal as its value counts as a literal.
+- The separator of `split` must be a string literal or a [regular expression](#replace-and-split-with-a-regular-expression). The filler of `padStart` and `padEnd` must be a string literal of one code unit. A top-level `const` whose text VerifyScript can calculate, such as `'-' + '-'`, counts as a literal.
 - Iterate with an index `while` loop or a [counted `for` loop](vts/loops.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
 - Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat` and `localeCompare`. `x?.toString()` is rejected too.
 - Inside a quantifier or an array callback, these report `String method X is unsupported in a quantifier or an array callback`: `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `normalize`, `padStart`, `padEnd`, the `length` of a split, `repeat` with a count that is not a literal, and `replace`, `split` and `search` with a character class or quantifier in a regular expression.
@@ -222,18 +222,20 @@ export function joinSlug(a: string, b: string): string {
 
 Import `requires` and `ensures` from `@verifyscript/core` to check this function. Join with `'--'` instead and the checker reports `a = "0", b = "0"`.
 
-As in JavaScript, the pattern matches UTF-16 code units, and without anchors it succeeds if any substring matches, so `/[0-9]+/.test(s)` does not imply `/^[0-9]+$/.test(s)`.
+As in JavaScript, the pattern matches UTF-16 code units, or code points with the `u` flag, and without anchors it succeeds if any substring matches, so `/[0-9]+/.test(s)` does not imply `/^[0-9]+$/.test(s)`.
 
-`test`, `match` and `search` take every pattern listed below. `replace` and `split` take [fewer](#replace-and-split-with-a-regular-expression).
+`test`, `match`, `search` and `replace` take every pattern listed below. `split` takes fewer, and the result of `replace` is [exact](#replace-and-split-with-a-regular-expression) for the same ones.
 
 **Supported patterns**
 
-- Literal characters, the escapes `\t \n \v \f \r \0 \xHH \uHHHH`, escaped syntax characters, `\d \D \w \W \s \S` and `.`, which excludes `\n`, `\r`, U+2028 and U+2029.
+- Literal characters, also `]`, `{` and `}` without a backslash, the escapes `\t \n \v \f \r \0 \xHH \uHHHH`, escaped syntax characters, `\d \D \w \W \s \S` and `.`, which excludes `\n`, `\r`, U+2028 and U+2029.
 - Character classes with ranges and negation. A negated class such as `[^a]` matches any other code unit, including a lone surrogate.
 - Groups `(...)` and `(?:...)`, and alternation.
 - The greedy or lazy quantifiers `*`, `+`, `?`, `{m}`, `{m,}` and `{m,n}` with counts up to 1000.
-- `^` and `$`, also inside groups, as in `/(^|,)a(,|$)/`. `^` cannot come after another part, as in `/a?^b/`.
+- `^` and `$`, also inside groups, as in `/(^|,)a(,|$)/`.
+- Word boundaries `\b` and `\B`, as in `/\bimport\b/`.
 - Lookahead `(?=...)` and `(?!...)`. For example, `/^(?!00)[0-9]{2}$/` accepts two digits other than `00`.
+- Lookbehind `(?<=...)` and `(?<!...)`. At the start of the pattern it can hold any part without an assertion, and `^`, as in `/(?<=^|: )[a-z]+/`. After another part each alternative is a single character, a class or `^`.
 - A backreference such as `\1` to a group that can match at most 64 texts, as in `/^\d+([-:])\d+\1\d+$/`. The group must always be matched before the backreference, so `/(a)?\1/` is refused.
 
 **Supported flags**
@@ -241,15 +243,17 @@ As in JavaScript, the pattern matches UTF-16 code units, and without anchors it 
 - `s`, so that `.` matches every code unit.
 - `m`, so that `^` and `$` also match next to a line terminator.
 - `i` uses UTF-16 case pairs, including `é` and `É`. Without `u`, `/k/i` does not match the Kelvin sign.
+- `u`, so that `.` and `[^a]` match a whole surrogate pair, and with the escapes `\u{...}` and `\p{...}`. A property can have at most 16 ranges of characters, such as `\p{ASCII}` and `\p{White_Space}`, and has the characters that it has in the Node.js version that runs `vsc`. Without the flag, `/^.$/` matches no emoji.
 
 **Rejected**
 
 Everything else reports `Unsupported regular expression`:
 
-- The `g` and `y` flags on `test`, which make it depend on `lastIndex`, and the `u`, `v` and `d` flags.
-- Lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, and Annex B forms such as a literal `{` or `]`.
-- An anchor or a lookahead in a group that can repeat, as in `/(?:(?!--).)*/`.
-- A regular expression in a local variable, unless the code [only tests it](#choose-between-regular-expressions), `exec` and the properties of a regular expression other than [`source`](#name-a-regular-expression).
+- The `g` and `y` flags on `test` of a literal or in a contract, because the answer depends on `lastIndex`. A constant with such a flag has [rules of its own](#patterns-with-a-lastindex). Also the `v` and `d` flags.
+- Named groups, modifiers, larger properties such as `\p{L}`, `\cX`, octal escapes, an escape of a character that needs none, as in `\q`, and a range with a class at its end, as in `[\d-z]`.
+- An anchor, a word boundary, a lookahead or a lookbehind in a group that can repeat, as in `/(?:(?!--).)*/`.
+- With the `u` flag, a class with surrogates, such as `.` or `[^a]`, in a group that can repeat or in a lookbehind of several characters. Also a pattern that can match an empty string at a word boundary, a lookahead or a lookbehind, as in `/\B/u`, because Node.js can find such a match inside a surrogate pair.
+- A regular expression in a local variable, unless the code [only tests it](#choose-between-regular-expressions), and the properties of a regular expression other than [`source`](#name-a-regular-expression).
 
 ### Name a regular expression
 
@@ -264,17 +268,36 @@ export function isSlug(s: string): boolean {
 }
 ```
 
-The constant stands for its literal in `slug.source`, `typeof slug`, `slug.test(s)`, `s.replace(slug, t)`, `s.replaceAll(slug, t)`, `s.split(slug)`, `s.search(slug)` and `s.match(slug)`.
+The constant stands for its literal in `slug.source`, `typeof slug`, `slug.test(s)`, `const m = slug.exec(s)`, `s.replace(slug, t)`, `s.replaceAll(slug, t)`, `s.split(slug)`, `s.search(slug)` and `s.match(slug)`.
 
 - Parentheses and type assertions around the literal or the name change nothing, as in `const slug = /^[a-z]+$/ as RegExp`.
 - A regular expression is an object that other code can change, so the file cannot export it or use it in any other way, and needs an `import` or `export` of its own.
 - The type of `s` in `s.search(slug)` can hide another object, as in `const s: string = liar` with `liar` of type `any`, whose method `search` changes the pattern. So if a file that the check reads has the name `compile`, `setPrototypeOf`, `__proto__`, `defineProperties` or a symbol such as `Symbol.replace`, or the text `'flags'`, the code has to show that `s` is a string. It does for a string literal, a template, a sum with `+`, a parameter with the type `string` of a function with a contract, a local variable that only gets such values, and the result of a method such as `trim` or `slice` on one of these.
 - To export it with arbitrary consumers, write `export const slug = Object.freeze(/^[a-z]+$/)`, without the `g` or `y` flag. Functions in other files can then use it, also under another name, through a re-export or as `m.slug`. `Object.freeze` does not stop the old method [`compile`](verification.md#changes-to-built-ins-prototypes-and-methods), so no file that the check reads can use `slug` in another way, such as `const other = slug` or `find(slug)`, pass on the module as a whole, load it with `import('./slug.js')` or use `eval`.
 - In an application where you control all consumers, `vsc check -p tsconfig.json --closed-regex-imports` lets you use `export const slug = /^[a-z]+$/` with a static named import such as `import { slug as segment } from './constants.js'`. The API option is `closedRegexImports: true`. This assumes every consumer is in the supplied program. A tsconfig alone makes no such promise. Do not use it when a plugin or external package can reach the pattern. Use only `segment.test(s)`, `segment.source` and `typeof segment`. Passing the mutable pattern to a string method could expose it to a custom receiver. The checker refuses re-exports, namespace imports of the exporting module, dynamic loading, escaping aliases, writes and stateful patterns. The assumption appears in `--assumptions` and `--evidence`.
-- With the `g` or `y` flag, `test` depends on earlier calls and is rejected.
-- Class methods and `--isolated` functions need the literal.
+- The constant can hold `new RegExp(text, flags)`, if VerifyScript can calculate both texts. They can use string literals, templates, `+`, whole numbers in a text, `join` on a constant list, the `source` of another constant pattern, and earlier constants of the file with such a value, as in ``new RegExp(`^(?:${words.join('|')})$`)``.
+- An `--isolated` function can use a constant with a literal that the file does not export. The check trusts that `t.split(slug)` in other code of the file calls the method of a string, unless the file has one of the names above.
 - The `source` property keeps the pattern text and escapes without the delimiters or flags. The value of `typeof slug` is `"object"`.
-- A fresh `new RegExp(pattern, flags).test(s)` can use string literals and module string constants. The flags are optional. A fresh global expression starts at zero. A sticky expression must match at zero, and cannot also use multiline mode.
+- A fresh `new RegExp(pattern, flags).test(s)` can use the same texts. The flags are optional. A fresh global expression starts at zero. A sticky expression must match at zero, and cannot also use multiline mode.
+
+### Patterns with a lastIndex
+
+`test` and `exec` of a constant with the `g` or `y` flag start at its `lastIndex`, which each call changes. The usual way is to set it first:
+
+```ts
+const word = /[a-z]+/y;
+
+/** @ensures implies(text === '', !result) */
+export function wordAt(text: string, at: number): boolean {
+  word.lastIndex = at;
+  return word.test(text);
+}
+```
+
+- A match is only known to need one somewhere in the text. So the result is `false` if `/[a-z]+/` does not match `text`, and otherwise unknown. The parts of the result of `exec` are parts of the text.
+- After `word.lastIndex = 0`, the result is exact if the call is the first work of the next statement and its argument is a name or a string literal, as in `word.lastIndex = 0; return word.test(text)`. With the `y` flag the match starts at the start of the text.
+- Code can only assign a number to `lastIndex`, in a statement of its own. A checked function cannot read it.
+- These calls are unsupported in contracts, callbacks and loop conditions.
 
 ### Choose between regular expressions
 
@@ -342,7 +365,7 @@ export function firstMatch(text: string, pattern: RegExp): string | null {
 - `pattern.test(text)` is an unknown boolean. `text.replace(pattern, by)` and `text.replaceAll(pattern, by)` give an unknown string, which is not longer than `text` if `by` is `''`. The replacement cannot be a function.
 - Two calls with the same pattern can have different answers, because a call with the `g` or `y` flag changes `lastIndex`. So these calls are unsupported in contracts and callbacks.
 - Each of these calls can throw, as with a frozen pattern that has the `g` flag.
-- The properties of such a pattern, and `split`, `search` and `matchAll` with it, are unsupported.
+- `pattern.source` is an unknown text that is not empty, `pattern.flags` an unknown text, and `pattern.global` and the like unknown booleans. They stay the same for one pattern, also in contracts. Its `lastIndex`, and `split`, `search` and `matchAll` with it, are unsupported.
 - The proof assumes that the pattern comes from a literal or `new RegExp`. An object of a class that extends `RegExp` can have an `exec` of its own.
 - A checked function can pass on its own pattern or a literal, as in `firstMatch(text, /a+/)`. It cannot pass a [top-level constant](#name-a-regular-expression).
 
@@ -392,27 +415,39 @@ export function fileName(path: string): string {
 }
 ```
 
-A match starts as far to the left as it can, and each quantifier takes as much as it can. VerifyScript models this exactly, so it accepts only patterns where the choice is clear:
+A match starts as far to the left as it can, and each quantifier takes as much as it can. VerifyScript knows the match exactly for patterns where the choice is clear:
 
-- Characters and classes, each with a greedy quantifier or none.
+- Characters and classes, each with a greedy quantifier or none. A group with one alternative counts as its parts, as in `/(a)(ab)/`, if it has no quantifier of its own.
 - Without `$`, one optional part such as `\s*`, then a part of fixed length, then optional parts, as in `/\s*,\s*/`, `/\s+/` and `/\r?\n/`. The first optional part must not match the character after it. After `^`, all parts can be optional.
 - With `^`, a single variable-length part followed by a required delimiter outside its character class. The rest must have fixed length. For example, `name.replace(/^@[^/]+\//, '')` strips an npm scope up to and including the first slash.
-- With `$`, a single part as in `/\/+$/`, a fixed length as in `/\.js$/`, or a first character that no later part matches, as in `/\.[^.]*$/`. With both `^` and `$`, any sequence of parts.
+- With `$`, a single part as in `/\/+$/`, a fixed length as in `/\.js$/`, or a first part that no later part can match and that is one character or can repeat without a limit, as in `/\.[^.]*$/` and `/a+b+$/`. With both `^` and `$`, any sequence of parts.
 
-`replace` takes two more forms:
+`split` needs such a pattern, without capturing groups. For `replace`, the result is also exact for these forms:
 
 - Alternatives of which all but the last start with `^`, without the `g` flag, as in `/^0\.?0*|\./`. Each alternative is a pattern from the list above.
 - Single characters as alternatives, as in `/a|b/`, which is the same as `/[ab]/`.
 - With a string literal as the replacement, any pattern whose match and groups have a [known place](#search-and-match). The replacement can use `$1` to `$9`, `$&` and `$$`. So `s.replace(/^"(.+)"$/, '$1')` removes the quotes around a text.
 
-For other alternatives, such as `/ab|c/`, the result is an unknown string, of which [some facts](#computed-replacements) are known. If the replacement is a string literal without `$`, its length is known too, up to the difference between the shortest and the longest match.
+`replace` takes every other pattern that [`test`](#regular-expressions) takes, such as `/ab|c/`, `/<.*?>/`, `/(^|&)a/`, `/^a/m` and `/a(?=b)/`. The result then has an unknown part of the string, which the pattern matches, replaced. [Some facts](#computed-replacements) are known of it:
 
-The `i` and `s` flags work as in `test`. `split` ignores the `g` flag, and takes no `^` or `$`. Its last part needs a pattern that is one character class, as in `/[\\/]/` or `/\s+/`.
+```ts
+/** @ensures pem.includes('-') || result === pem */
+export function withoutHeader(pem: string): string {
+  return pem.replace(/-+BEGIN.*?-+/, '');
+}
+```
 
-With the `g` flag, `replace` and `replaceAll` change every match. The result is exact for a pattern that matches a single text, as in `s.replace(/_/g, '-')`. With a string literal without `$`, it is also exact for one alternative at the start and one at the end, as in `s.replace(/^\/+|\/+$/g, '')`, if neither can match an empty string. For other patterns it is an unknown string, of which [some facts](#computed-replacements) are known. If the replacement is a string literal without `$`, there are two more:
+For a pattern with a word boundary, a lookahead, a lookbehind, a backreference or an anchor between other parts, or with a class such as `[^a]` and the `u` flag, the length of a match counts as unknown.
 
-- how the length can change, from the lengths of the replacement and of the shortest and longest match.
-- which characters are left, for a pattern that matches each character of a class alone, as `/[<>]/` and `/a+|b|cd/` do. Those are the characters outside the class and those of the replacement. No alternative can match an empty string.
+A `$&` or `$1` in the literal gives the text of the match or the group. The text is exact if the match is, and if the group and the parts before it have a fixed length, as in `s.replace(/([ab])(c)/, '$2$1')`.
+
+The `i`, `s` and `u` flags work as in `test`, but with `u` a class such as `[^a]` has no exact match. `split` ignores the `g` flag, and takes no `^` or `$`. Its last part needs a pattern that is one character class, as in `/[\\/]/` or `/\s+/`.
+
+With the `g` flag, `replace` and `replaceAll` change every match. The result is exact for a pattern that matches a single text, as in `s.replace(/_/g, '-')`. With a string literal without `$`, it is also exact for one alternative at the start and one at the end, as in `s.replace(/^\/+|\/+$/g, '')`, if neither can match an empty string. For other patterns it is an unknown string, of which [some facts](#computed-replacements) are known. If the replacement is a string literal, there are more:
+
+- how the length can change, from the lengths of the replacement and of the shortest and longest match. `$&` and `$1` count with the length of the match or the group, so `s.replace(/[.*]/g, '\\$&')` is at least as long as `s`.
+- the whole result, if the string is a match of the shortest length. So `s.replace(/([A-Z]+)([A-Z][a-z])/g, '$1-$2')` is `'A-Bc'` for `'ABc'`.
+- which characters are left, if the literal has no `$` and the pattern matches each character of a class alone, as `/[<>]/` and `/a+|b|cd/` do. Those are the characters outside the class and those of the replacement. No alternative can match an empty string.
 
 ```ts
 /** @ensures /^[a-z0-9-]*$/.test(result) */
@@ -425,7 +460,7 @@ A contract that needs more, such as `!result.includes('--')` for this function, 
 
 ## Computed replacements
 
-The result of `replace` or `replaceAll` is an unknown string if the replacement contains `$` or is not a string literal, because `$&`, `$1` and other `$` patterns stand for a part of the string. The exception is a literal with `$1` or `$&` whose text has a [known place](#replace-and-split-with-a-regular-expression).
+The result of `replace` or `replaceAll` is an unknown string if the replacement contains `$` or is not a string literal, because `$&`, `$1` and other `$` patterns stand for a part of the string. The exception is a [literal with `$1` or `$&`](#replace-and-split-with-a-regular-expression) whose text is known.
 
 ```ts
 /** @ensures result.startsWith(open) && result.endsWith(close) */
@@ -438,8 +473,8 @@ export function wrapAnsi(open: string, close: string, text: string): string {
 The same holds for `replaceAll` with a pattern that is empty or not a string literal, and for a [regular expression with the `g` flag](#replace-and-split-with-a-regular-expression) that matches more than one text. VerifyScript then knows only that:
 
 - without a match, the result is the string itself. An empty pattern always has a match.
-- `replace` changes only the first match, and a replacement without `$` is put there as it is. For [alternatives](#replace-and-split-with-a-regular-expression) that can start in several places, only the length is known.
-- `replaceAll` does not make the string shorter if the pattern is a string and the replacement is at least as long and has no `$`, or if the replacement is a function that keeps the whole match.
+- `replace` changes only the first match, and a replacement without `$` is put there as it is. The text before and after the match stays. For a pattern whose match is not known exactly, that match can be any part of the string that the pattern matches.
+- `replaceAll` does not make the string shorter if the pattern is a string and the replacement is at least as long and has no `$`, or if the replacement is a function that keeps the whole match. `replace` with such a function adds at least the length of its other texts, and exactly that if it uses the match once.
 - the same call gives the same result.
 
 A replacement function such as `(match) => open + match + close` can surround the whole match with string literals or variables. A global pattern can also capture a single run between two one-character delimiters outside the run. Use the second parameter once, as in `text.replace(/&(\d+);/g, (match, digits) => '<' + digits + '>')`. For `"&123;"` this gives `"<123>"`. If no match occurs the input stays unchanged. Where matches cover only part of the string, the proof leaves the result unspecified. A failed contract shows a solver model that may be impossible, because the text of the result is unknown.

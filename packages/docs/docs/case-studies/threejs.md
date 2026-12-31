@@ -7,6 +7,21 @@ sidebar_label: Three.js
 
 [Three.js](https://github.com/mrdoob/three.js) is a JavaScript library for rendering 3D scenes in a browser. Its math classes often let callers reuse an object to store the result. We verified contracts on **903 of 3,909 eligible declarations** (23.1%), including 381 of the 541 functions and methods in `src/math` (70.4%), and found 50 methods that give a wrong result when an object is used twice in one call.
 
+## Run it yourself
+
+On the [study branch](https://github.com/bhouston/three.js/tree/proofscript-math), run `npm ci` and `npm run verify` to check `Line3.js`. `verify.config.js` holds the options.
+
+For the full study, run these commands from the root of the [fork](https://github.com/bhouston/three.js/tree/proofscript-math).
+
+```sh
+cd verification
+npm ci
+npm test
+npm run check
+```
+
+The example verifies twelve methods of `Line3`, and `npm run check` reports 903 functions and methods. Last checked with VerifyScript 0.0.24. To see a failure, replace the body of `at` or `set` in a temporary copy of the source with the upstream body [below](#bugs-found) or put the brackets back in `Matrix3.js`, then check the copy with `npm run vsc -- check --isolated --float64 path/to/Line3.js`.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                         | Affected                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -283,21 +298,6 @@ The separate check of the static method `LoaderUtils.extractUrlBase` verifies th
 - **Projection conversions.** For each of the [two conversions](https://github.com/bhouston/three.js/pull/440/files), the contract checks all 16 matrix entries against the original matrix.
 - **`fromArray`.** [Five contracts](https://github.com/bhouston/three.js/pull/441/files) cover any valid offset in a large enough array. For example, `Vector3.fromArray([9, 1, 2, 3], 1)` must read 1, 2 and 3.
 - **Line curves.** [Six contracts](https://github.com/bhouston/three.js/pull/443/files) cover `getPointAt`, `getTangent` and `getTangentAt` on the 2D and 3D line curves. The wrappers require a supplied target. The tangent contracts compare each component with the normalized difference of the original endpoints.
-
-## Run it yourself
-
-On the [study branch](https://github.com/bhouston/three.js/tree/proofscript-math), run `npm ci` and `npm run verify` to check `Line3.js`. `verify.config.js` holds the options.
-
-For the full study, run these commands from the root of the [fork](https://github.com/bhouston/three.js/tree/proofscript-math).
-
-```sh
-cd verification
-npm ci
-npm test
-npm run check
-```
-
-The example verifies twelve methods of `Line3`, and `npm run check` reports 903 functions and methods. Last checked with VerifyScript 0.0.24. To see a failure, replace the body of `at` or `set` in a temporary copy of the source with the upstream body above or put the brackets back in `Matrix3.js`, then check the copy with `npm run vsc -- check --isolated --float64 path/to/Line3.js`.
 
 ## Why coverage stops here
 

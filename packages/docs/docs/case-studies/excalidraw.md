@@ -7,6 +7,17 @@ sidebar_label: Excalidraw
 
 [Excalidraw](https://github.com/excalidraw/excalidraw) is a whiteboard for drawings with a hand-drawn look, as an app and as a React component. We verified contracts on **259 of 6,685 functions and methods** and found that the resize cursor disappears over some rotated elements, that a cell without digits puts `NaN` into a chart, and that two different objects can count as equal.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/excalidraw.git
+cd excalidraw
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 259 functions. Last checked with VerifyScript 0.0.22.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                            | Affected                         |
@@ -188,14 +199,3 @@ The contracts cover points, vectors, ranges, colors, keys, bounds, the types of 
 The branch gives many functions a plain record as a parameter, with only the fields that they read. The packages import each other by relative paths there, and stand-ins replace three modules with global types or WebAssembly while the check runs. The tests of the project give the same results before and after these changes: 3,364 pass.
 
 VerifyScript cannot check most of the functions with bugs as a whole, so each contract there describes the calculation in question on a small model. VerifyScript refuted it, and we confirmed each bug by calling the original function.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/excalidraw.git
-cd excalidraw
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 259 functions. Last checked with VerifyScript 0.0.22.
