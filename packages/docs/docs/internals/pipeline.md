@@ -485,6 +485,8 @@ Plain `verify` and incremental verification in `verify.ts` retry the entire inpu
 
 ### JavaScript bindings and isolated checks
 
+For an inline record parameter, `parameterRecord` in `method-lowering.ts` gives the heap the numeric fields. It can omit nested object fields, including nullable ones, because `data` refuses any read or write of a key outside that map.
+
 In isolated checks, `MethodSources.auditInputs` includes the original roots and the skipped files in `otherFiles`. The method checker scans both for subclasses that may override a call target before choosing expansion or a checked summary. Only the roots belong to `MethodSources.inputs`, so the audit does not request proofs for skipped files. In an isolated check, `Methods.program` follows imports in both directions to see whether a syntax error can affect the method. A file outside that group still contributes its recovered syntax to the audit. Reading that file as a dependency always fails.
 
 The scan for ignored tags skips a detached line comment with `@requires` followed by a dependency name, a comma and prose that fails to parse as an expression. A direct write to a module object keeps its values unknown. The diagnostic explains how to move the state into a parameter for a postcondition.
