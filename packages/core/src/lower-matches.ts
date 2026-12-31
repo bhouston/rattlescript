@@ -80,7 +80,7 @@ function patternCall(lowering: Lowering, node: ts.Expression) {
 }
 
 /** Code that runs, where each evaluation of a pattern can have another answer. */
-const runs = ({ fn }: Lowering, mode: Mode) =>
+export const runs = ({ fn }: Lowering, mode: Mode) =>
   !mode.inContract && !mode.inCallback && !mode.quantified && !mode.inAssertion && !fn.spec && !fn.lemma;
 
 /**
@@ -186,7 +186,7 @@ const withPattern = (lowering: Lowering, value: Expr, loc: Location, body: Expr)
 };
 
 /** A new value of a sort at each evaluation, of which only `ensures` is known. It is about `result` and the strings `text`, … */
-const someValue = (
+export const someValue = (
   name: string,
   sort: Sort,
   loc: Location,
