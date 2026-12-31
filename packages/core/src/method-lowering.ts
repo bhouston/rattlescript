@@ -389,6 +389,31 @@ function present(type: ts.TypeNode): ts.TypeNode | undefined {
   return rest.length === 1 ? rest[0] : undefined;
 }
 
+// Expose only numeric keys to the record heap. A read or write of any omitted key fails in data().
+function parameterRecord(node: ts.TypeLiteralNode) {
+  const keys = new Set<string>();
+  const record = new Map<string, ts.TypeNode>();
+  for (const member of node.members) {
+    if (
+      !ts.isPropertySignature(member) ||
+      !ts.isIdentifier(member.name) ||
+      member.questionToken ||
+      member.modifiers?.length ||
+      !member.type ||
+      member.name.text === '__proto__' ||
+      member.name.text !== member.name.getText() ||
+      keys.has(member.name.text)
+    )
+      return;
+    keys.add(member.name.text);
+    const inner = present(member.type);
+    if (inner && ts.isTypeLiteralNode(inner)) continue;
+    if (member.type.kind !== ts.SyntaxKind.NumberKeyword) return;
+    record.set(member.name.text, member.type);
+  }
+  if (record.size) return { file: node.getSourceFile(), name: '<record>', record };
+}
+
 /** `a ?? b` or `a || b`. */
 const isFallback = (node: ts.Node): node is ts.BinaryExpression =>
   ts.isBinaryExpression(node) && /^(?:\?\?|\|\|)$/.test(node.operatorToken.getText());
@@ -789,6 +814,13 @@ function lowerWith(
     };
   }
 
+  // Object keys carry identity alone. An empty record makes every field access fail.
+  function objectKey(node: ts.TypeNode | undefined): Declared | undefined {
+    if (node?.kind === ts.SyntaxKind.ObjectKeyword)
+      return { sort: 'object', known: true, type: { file: node.getSourceFile(), name: '<object>', record: new Map() } };
+    return declaredType(node);
+  }
+
   /** The type of a field, which can also be a map. A parameter with such a type is a value of its own. */
   function fieldType(node: ts.TypeNode | undefined): Declared | undefined {
     if (
@@ -807,7 +839,7 @@ function lowerWith(
     const declared = declaredType(node);
     const type = !declared && node && present(node);
     if (!type || canBeUndefined(node)) return declared;
-    const map = mapType(type, plainSort, declaredType);
+    const map = mapType(type, plainSort, objectKey);
     if (!map || methods.kindOfName(namedType(type)!) !== map.name) return;
     return { sort: 'object', map, known: true, ...(unionMembers(node!).includes('null') && { nullable: true }) };
   }
@@ -845,6 +877,10 @@ function lowerWith(
       }
     }
     if (!node) return;
+    if (param && node.kind === ts.SyntaxKind.UnknownKeyword && ts.isMethodDeclaration(method)) {
+      const declared: Declared = { sort: 'unknown' };
+      return { declared, supported: true, problem: undefined };
+    }
     // Readonly changes the type of a reference without copying the returned instance.
     if (!param && ts.isTypeReferenceNode(node) && node.typeArguments?.length === 1) {
       const wrapper = namedType(node);
@@ -872,10 +908,9 @@ function lowerWith(
       ts.isTypeLiteralNode(node) &&
       !defaultOf(method, param) &&
       !canBeOmitted(param) &&
-      jsdocFields(node, 'float64');
-    if (inline && inline.every((field) => field.sort === 'float64')) {
-      const type = classFieldType(node);
-      if (!type || typeof type === 'string' || !type.record) return;
+      parameterRecord(node);
+    if (inline) {
+      const type = inline;
       // Use the ordinary object heap so the argument can alias the receiver.
       for (const key of type.record.keys()) methods.checkRecordField(key, param);
       const declared: Declared = { sort: 'object', type };
@@ -888,14 +923,14 @@ function lowerWith(
       return { declared, supported: declared?.sort === 'object', problem: undefined };
     }
     const nil = param && (!param.initializer || isNullByDefault(param)) && missingKind(param);
-    const object = nil && declaredType(present(node));
+    const object = nil && objectKey(present(node));
     if (object && object.type && object.known && !object.union && !object.unsure)
       return { declared: { ...object, nil, nullable: nil === 'null' }, supported: true, problem: undefined };
     const { declaration, checker } = withContract(sources, method);
     const copy = param ? declaration.parameters[method.parameters.indexOf(param)]! : declaration;
     const array = arrayType(param ? commentType(copy) : returnType(copy), checker);
     if (!array) {
-      const declared = declaredType(node);
+      const declared = param ? objectKey(node) : declaredType(node);
       const problem = some(node, ts.isImportTypeNode)
         ? 'Types of other files are unsupported here. Write the type out, or import a class with `@import`'
         : undefined;
@@ -911,7 +946,23 @@ function lowerWith(
     if (declared?.elements) declared.elements.file = node.getSourceFile();
     const text = element.getText();
     if (numeric) elementTypes.add(text);
-    const scalar = !!numeric || scalars.has(element.kind);
+    // The copy includes contract clauses as statements. Check every use before admitting a generic array.
+    const generic =
+      !!param &&
+      readonly &&
+      ts.isMethodDeclaration(declaration) &&
+      ts.isClassDeclaration(declaration.parent) &&
+      !!declaration.parent.typeParameters?.length &&
+      !!(checker.getTypeFromTypeNode(element).flags & ts.TypeFlags.TypeParameter) &&
+      !!declaration.body &&
+      !some(
+        declaration.body,
+        (n) =>
+          ts.isIdentifier(n) &&
+          n.text === param.name.getText() &&
+          !(ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n && n.parent.name.text === 'length'),
+      );
+    const scalar = !!numeric || scalars.has(element.kind) || generic;
     const named = namedType(element);
     const objects =
       named && methods.hasNoForm(named)
@@ -1298,11 +1349,14 @@ function lowerWith(
     const { type, array, sequence, elements, items, view } = value.object ?? {};
     const arrays = (array && !sequence && declared.array) || (view && view === declared.view);
     const [a, b] = arrays ? [elements, declared.elements] : [type, declared.type];
-    const same = declared.union
-      ? !!a && declared.union.some((other) => methods.sameType(a, other))
-      : a && b
-        ? methods.sameType(a, b) || (!arrays && methods.derives(a, b))
-        : arrays && a === b && items === declared.items;
+    const same =
+      declared.type?.name === '<object>'
+        ? type?.name === '<object>'
+        : declared.union
+          ? !!a && declared.union.some((other) => methods.sameType(a, other))
+          : a && b
+            ? methods.sameType(a, b) || (!arrays && methods.derives(a, b))
+            : arrays && a === b && items === declared.items;
     if (value.expr.kind === 'null' ? !declared.nullable : !same) fail(node, 'Expected the declared class');
     return value.expr;
   }

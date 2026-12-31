@@ -89,7 +89,7 @@ test.each([
   [dictionary, 'return Object.keys(o)[0].length;', 'Array index out of bounds'],
   ['(o: readonly number[])', count(), 'no extra enumerable string keys'],
   ['(o: string)', count(), kind],
-  ['(o: any)', count(), kind],
+  ['(o: any)', count(), 'may not be an object'],
   ['<T extends object>(o: T | null)', count('o!'), kind],
   [point, 'for (const k of Object.keys(o)) o.x = 1; return 1;', kind],
   [dictionary, 'return Object.values(o).length;', 'Object.values is unsupported'],

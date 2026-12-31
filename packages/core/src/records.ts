@@ -678,7 +678,9 @@ export interface Reading {
   /** Every return makes a new literal from scalar inputs or expressions. Only the latter still need cast checks. */
   freshResult?: 'inputs' | 'expressions';
   open: ts.Node[];
-  budget: { left: number };
+  /** A nullable readonly edge with a finite set of reads below it. */
+  follow?: boolean;
+  budget: { left: number; selected?: boolean };
   /** The keys that the function reads. Without them, a key of an index signature cannot be read. */
   keys?: () => Keys | undefined;
   /** Reject a type with a field that cannot be read. */
@@ -717,7 +719,29 @@ export const recordShape = (
   checker: ts.TypeChecker,
   policy: Policy,
   reading?: Reading,
-): Shape | undefined => type && shapeOf(members(type, checker), type, checker, policy, reading);
+): Shape | undefined => {
+  if (!type) return;
+  const found = members(type, checker);
+  const limit = reading?.budget.left;
+  try {
+    return shapeOf(found, type, checker, policy, reading);
+  } catch (e) {
+    // An imported interface can have thousands of nested fields. Retry only a
+    // top-level input with known reads, keeping the same limit on the projection.
+    if (
+      !(e instanceof Unsupported) ||
+      !reading?.keys ||
+      reading.open.length ||
+      reading.all ||
+      policy.changes ||
+      reading.budget.left >= 0 ||
+      !limit ||
+      !reading.keys()?.size
+    )
+      throw e;
+    return shapeOf(found, type, checker, policy, { ...reading, budget: { left: limit, selected: true } });
+  }
+};
 
 /** Only for callers that already represent absence separately. A generic alias
  * or an indexed access can hide a union with null or undefined inside one node. */
@@ -787,11 +811,11 @@ function shapeOf(
   type: ts.TypeNode,
   checker: ts.TypeChecker,
   policy: Policy,
-  { open, budget, all, keys, arrays, lengths, unions, freshResult, opaqueArrays }: Reading = reading(),
+  { open, budget, all, keys, arrays, lengths, unions, freshResult, follow, opaqueArrays }: Reading = reading(),
 ): Shape | undefined {
   if (!found) return;
   const { owner, list } = found;
-  if (open.includes(owner)) unsupported(type, 'Recursive record types are unsupported');
+  if (open.includes(owner) && !(follow && keys?.()?.size)) unsupported(type, 'Recursive record types are unsupported');
   if (!list.length) unsupported(type, 'Expected a record with at least one field');
   const shape: Shape = [];
   let problem: Unsupported | undefined;
@@ -812,6 +836,7 @@ function shapeOf(
       const name = key ?? keyName(member.node)?.getText();
       try {
         const inner = keys && name !== undefined ? () => keys()?.get(name) : undefined;
+        if (budget.selected && keys && !inner?.()) continue;
         // A call has to give a package function its optional fields too. See `packageRecord`.
         const field = recordField(
           member,
@@ -1005,9 +1030,9 @@ function recordField(
   // type in all functions, and a write could end what a test has found.
   if (anything(whole) && !policy.changes && !reading?.all && (!reading?.keys || reading.keys()))
     return { name, sort: 'unknown', ...mark };
-  // An indexed read can expose the kind of an array without giving its elements.
-  // Keep a missing key beside the declared value alternatives.
-  if (indexed && written && !policy.changes && !reading?.all) {
+  // Preserve array alternatives in a readonly field or an indexed read.
+  // For an index signature, keep a missing key beside the declared alternatives.
+  if (written && !policy.changes && !reading?.all && (indexed || reading?.arrays)) {
     const kinds = scalarUnion(whole, sortParts(admit('boolean')), false, true);
     if (kinds) {
       refuseRestricted(written, checker, policy);
@@ -1050,7 +1075,9 @@ function recordField(
           value,
           checker,
           policy,
-          reading && names ? { ...reading, arrays: false } : reading,
+          reading && names
+            ? { ...reading, arrays: false, follow: member.readonly && !indexed && !policy.changes }
+            : reading,
         ));
   if (nested && names) {
     const nil = admit('boolean');
@@ -1061,7 +1088,7 @@ function recordField(
   if (nested) return { name, sort: nested };
   if (array && reading?.arrays) {
     const elements = written
-      ? arrayField(list!, propType, checker, policy)
+      ? arrayField(list!, propType, checker, policy, reading)
       : filledArray(member, propType, checker, policy);
     return { name, ...elements, array: true, ...(names && { nil: admit('boolean') as Nullable }), ...mark };
   }
@@ -1193,8 +1220,12 @@ function arrayField(
   type: ts.TypeNode,
   checker: ts.TypeChecker,
   policy: Policy,
+  reading: Reading,
 ): Pick<Shape[number], 'sort' | 'refinement'> {
   if (policy.floating && !policy.mixed) unsupported(type, 'Array parameters are unsupported in float64 mode');
+  const item = arrayType(written, checker)?.element;
+  const tagged = item && reading.unions?.(item, { open: reading.open, budget: reading.budget }, false);
+  if (tagged) return { sort: elementFields(tagged, item!) };
   const shape = elementShape(written, checker, policy);
   if (shape) return { sort: shape };
   const array = arraySort(written, checker, policy, 'parameter');
@@ -1582,6 +1613,18 @@ export function elementShape(
  */
 export function rowShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
   const row = arrayType(type, checker)?.element;
+  if (row) {
+    const given = checker.getTypeFromTypeNode(row);
+    const nil = nilOf(given);
+    if ((nil.null || nil.undefined) && checker.isArrayType(checker.getNonNullableType(given))) {
+      // Expose only the length under a presence guard. A cell read would also
+      // have to guard the row identity before indexing it.
+      return maybeElement(
+        [{ name: 'length', sort: 'number', refinement: 'NonNegativeInteger' }],
+        nullable('boolean', nil) as Nullable,
+      );
+    }
+  }
   const element = arrayType(row, checker)?.element;
   if (!element) return;
   // Nothing would check the range where a call passes such an array.

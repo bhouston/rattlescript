@@ -1382,6 +1382,53 @@ export function symbolGuard(x: unknown): x is symbol { return typeof x === 'symb
   ]);
 });
 
+test('guarded membership and a field of unknown type', () =>
+  verifies(`
+/** @ensures !result || input !== null */
+export function hasName(input: unknown): boolean {
+  return typeof input === 'object' && input !== null && 'name' in input && input.name === 'a';
+}`));
+
+test('membership alone does not determine a field value', async () => {
+  const { messages } = await check(`
+/** @ensures result */
+export function hasName(input: unknown): boolean {
+  return !(typeof input === 'object' && input !== null && 'name' in input) || input.name === 'a';
+}`);
+  expect(messages.join()).toContain('Postcondition failed');
+});
+
+test('membership needs an object even when typeof admits null', async () => {
+  const { messages } = await check(`
+/** @ensures true */
+export function unsafe(input: any): boolean {
+  return typeof input === 'object' && 'name' in input;
+}`);
+  expect(messages.join()).toContain('may not be an object');
+});
+
+test('unknown object keys and iterator reads', () =>
+  verifies(`
+/** @requires typeof value === 'object' && value !== null
+ * @ensures true */
+export function isEmpty(value: any, key: string): boolean { return value[key] === undefined; }
+/** @ensures true */
+export function count(value: any): number {
+  if (typeof value !== 'object' || value === null) return 0;
+  return Object.keys(value).length;
+}
+/** @ensures true */
+export function isIterable(value: unknown): boolean {
+  return value != null && typeof (value as { [Symbol.iterator]?: unknown })[Symbol.iterator] === 'function';
+}`));
+test('unknown object keys can have different values on successive reads', async () => {
+  const { messages } = await check(`
+/** @requires typeof value === 'object' && value !== null
+ * @ensures result */
+export function same(value: any,key: string): boolean { return Object.is(value[key],value[key]); }`);
+  expect(messages.join()).toContain('Postcondition failed');
+});
+
 test('a typeof precondition cannot justify arithmetic after the parameter changes type', async () => {
   const report = await check(`/** @requires typeof value === 'number'
  * @ensures true */

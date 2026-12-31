@@ -182,6 +182,13 @@ function isUnread(param: ts.ParameterDeclaration, checker: ts.TypeChecker): bool
       ((!!t.getSymbol() && !!(t.symbol.flags & ts.SymbolFlags.Class)) ||
         (builtIn(t) && !['Map', 'ReadonlyMap', 'Set', 'ReadonlySet', 'Promise'].includes(t.symbol.name))),
   );
+  const optionalInstance =
+    absent &&
+    instance &&
+    members.every(
+      (t) =>
+        t.symbol.declarations?.some(ts.isInterfaceDeclaration) && t.symbol.declarations.some(ts.isClassDeclaration),
+    );
   let forwarded = false;
   const callable = members.some(isCallable);
   const uses = (part: ts.Node): boolean => {
@@ -203,7 +210,7 @@ function isUnread(param: ts.ParameterDeclaration, checker: ts.TypeChecker): bool
     (callable || (trusted && unused) || instance) &&
     !pureParameters(parent).includes(name.text) &&
     !readParts(parent as ts.FunctionLikeDeclaration).some(uses) &&
-    (trusted || forwarded || callable)
+    (trusted || forwarded || callable || optionalInstance)
   );
 }
 

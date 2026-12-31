@@ -1,3 +1,4 @@
+import { written as writtenUse } from './array-reads.js';
 import ts from 'typescript';
 import { allKinds, anything, canBeFalse, isAny, nilOf, onlyNil, scalarUnion, takesScalar } from './declared-sorts.js';
 import {
@@ -242,6 +243,27 @@ export function optionalPath(
     if (ts.isPropertyAccessExpression(node) && !lowering.skips(node) && node.name.text === 'length') return;
     if (lowering.skips(node) || !ts.isElementAccessExpression(node))
       return fail(node, `Read an array of objects by index, as in ${name}[i]. This form is unsupported`);
+    const { checker } = lowering;
+    if (
+      typeof parent.sort !== 'string' &&
+      maybeOf(parent.sort) &&
+      checker.isArrayType(checker.getNonNullableType(checker.getTypeAtLocation(node)))
+    ) {
+      // Only integral keys can name a row of a dense array. Represent a
+      // non-index by the same absent element as an out-of-bounds read.
+      const index = lowering.expression(node.argumentExpression, scope, mode);
+      const loc = location(node);
+      const yes = convert(index, 'number', node.argumentExpression);
+      if (index.sort === 'float64')
+        return elementPath(parent, {
+          kind: 'conditional',
+          test: { kind: 'math', method: 'isSafeInteger', args: [index.expr], loc },
+          yes,
+          else: { kind: 'literal', value: -1, loc },
+          loc,
+        });
+      return elementPath(parent, yes);
+    }
     const at = lowering.expected(node.argumentExpression, scope, mode, 'number');
     return elementPath(parent, at);
   }
@@ -929,8 +951,74 @@ export function boundField(path: RecordPath, shape: Shape, element: ts.BindingEl
   return missing(element, symbol, checker);
 }
 
+/** Project a conditional array to its length only if every use reads that field.
+ * The singleton arm still evaluates its element under the original guard.
+ */
+function chosenLength(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  const { checker } = lowering;
+  const choice = d.initializer;
+  if (
+    !choice ||
+    !ts.isConditionalExpression(choice) ||
+    !ts.isIdentifier(d.name) ||
+    d.type ||
+    !(d.parent.flags & ts.NodeFlags.Const)
+  )
+    return;
+  const { whenTrue: single, whenFalse: field } = choice;
+  if (
+    !ts.isArrayLiteralExpression(single) ||
+    single.elements.length !== 1 ||
+    !ts.isPropertyAccessExpression(single.elements[0]!) ||
+    !ts.isPropertyAccessExpression(field) ||
+    !checker.isArrayType(checker.getTypeAtLocation(field))
+  )
+    return;
+  const symbol = checker.getSymbolAtLocation(d.name);
+  if (!symbol) return;
+  let seen = false;
+  const other = (node: ts.Node): boolean => {
+    if (ts.isIdentifier(node) && node !== d.name && valueSymbol(node, checker) === symbol) {
+      const access = node.parent;
+      seen = true;
+      return (
+        !ts.isPropertyAccessExpression(access) ||
+        access.expression !== node ||
+        access.name.text !== 'length' ||
+        writtenUse(access)
+      );
+    }
+    return !!ts.forEachChild(node, other);
+  };
+  if (other(d.parent.parent.parent) || !seen) return;
+  const value = recordValue(lowering, field, scope, executable);
+  if (value?.sort !== 'unknown') return;
+  const test = lowering.condition(choice.condition, scope, executable);
+  const item = lowering.expression(single.elements[0]!, scope, executable);
+  const loc = location(choice);
+  const yes: Expr = {
+    kind: 'binding',
+    name: lowering.freshCallbackBinding(),
+    value: item.expr,
+    body: { kind: 'literal', value: 1, floating: true, loc },
+    loc,
+  };
+  const no: Expr = {
+    kind: 'convert',
+    target: 'float64',
+    operand: { kind: 'lengthOf', operand: value.expr, array: true, loc },
+    loc,
+  };
+  const name = lowering.freshCallbackBinding();
+  bindPath(lowering, d.name, { name, sort: [{ name: 'length', sort: 'float64' }] }, scope);
+  scope.set(name + '.length', 'float64');
+  return [{ kind: 'const', name: name + '.length', expr: { kind: 'conditional', test, yes, else: no, loc }, loc }];
+}
+
 /** `const item = xs[i]`, `const { price } = xs[i]` or `const margin = view.margin`. Undefined if the value is no record. */
 export function recordLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  const length = chosenLength(lowering, d, scope);
+  if (length) return length;
   const path = optionalPath(lowering, d.initializer!, scope, executable, true);
   const pattern = !ts.isIdentifier(d.name);
   if (!path || (typeof path.sort === 'string' && !path.array)) return;
@@ -1490,6 +1578,30 @@ export function objectKeys(lowering: Lowering, node: ts.Expression, scope: Scope
       node,
       'Object.keys on an array needs every index to be an enumerable own property and no extra enumerable string keys. The array type alone does not guarantee this. Use length to count elements',
     );
+  if (
+    sort === 'unknown' &&
+    object &&
+    ts.isIdentifier(object) &&
+    !lowering.methods &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === 'keys'
+  ) {
+    const value = lowering.expression(object, scope, mode);
+    if (value.sort === 'unknown') {
+      const name = lowering.freshCallbackBinding();
+      const test = predicate('object', { kind: 'var', name, loc }, 'unknown')!;
+      return keys([
+        {
+          kind: 'binding',
+          name,
+          value: value.expr,
+          check: { expr: test, message: 'The value may not be an object' },
+          body: { kind: 'literal', value: true, loc },
+          loc,
+        },
+      ]);
+    }
+  }
   // Every value but null and undefined has an array of keys.
   if (
     ts.isPropertyAccessExpression(node.expression) &&
@@ -1766,11 +1878,10 @@ export function recordArgument(
         : 'Expected a record parameter or a fresh record literal',
     );
   if (ts.isObjectLiteralExpression(arg) && returnedSpread(arg)) {
-    // Restrict copies to complete, flat parameter records. A narrower
-    // structural type could hide another field which the spread overwrites.
+    // The parameter must declare every result field that survives projection.
+    // An optional field may be absent and leave a previous value in place.
     const values = new Map<string, Expr>();
-    const flat = (fields: Shape) =>
-      fields.every((f) => typeof f.sort === 'string' && !f.optional && !f.when && !f.array && !f.nil);
+    const flat = (fields: Shape) => fields.every((f) => typeof f.sort === 'string' && !f.when && !f.array && !f.nil);
     for (const p of arg.properties) {
       if (ts.isSpreadAssignment(p)) {
         const id = p.expression;
@@ -1794,12 +1905,18 @@ export function recordArgument(
         lowering.fn.spread = location(p);
         for (const field of shape) {
           const prior = values.get(field.name);
+          if (prior && fields.some((f) => f.name === field.name && f.optional))
+            fail(p, 'An optional spread field can leave an earlier value in place');
           if (prior) unread.push(prior);
           values.set(field.name, scalar(source, field.name, field.sort as Sort));
         }
       } else {
         const [name, value] = namedField(p);
         const field = shape.find((f) => f.name === name);
+        if (!field && shape.some((f) => f.optional) && ts.isSpreadAssignment(arg.properties.at(-1)!)) {
+          unread.push(lowering.expression(value, scope, mode).expr);
+          continue;
+        }
         if (!field || typeof field.sort !== 'string' || field.array) fail(p, 'Expected a scalar result field');
         const prior = values.get(name);
         if (prior) unread.push(prior);
