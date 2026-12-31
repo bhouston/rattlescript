@@ -44,9 +44,11 @@ For prices 1 and 500 and `selected = 1`, the result is 1. The contract requires 
 
 The checker automatically tries short arrays of numeric records. It uses the field bounds in `every` and tries lengths from zero through eight, repeated values, and the first and last indices. It rejects inputs that fail any precondition. If solving is inconclusive, the checker can also try seeded inputs. Both searches use an internal evaluator, and the solver must confirm a candidate against the original postcondition query. Missing a failure proves nothing. The checker never imports your source.
 
-For functions with only numeric parameters, the checker draws numbers in the same way as `vsc test` if solving is inconclusive. This covers locals, branches and several postconditions, but no loops or calls of other functions.
+For numeric results, the checker also tries up to 16,384 inputs when solving is inconclusive. It draws numbers as `vsc test` does. Alongside them it tries booleans, short strings, short arrays of these types or numbers, and plain record fields. The limit is eight parameters after splitting records into fields.
 
-The search in arrays covers a single numeric return expression with one postcondition, one dense array of numeric records and optional numeric index parameters. The array and index can also be fields of a record. The limit of eight flattened parameters counts each numeric column, the record identity column and each index. Other checks continue to use the solver. A model marked abstract still needs confirmation on the real function.
+The evaluator follows branches, switches, loops and calls to helpers with scalar arguments. It skips unsupported operations, stops after 512 statements and expressions per input, and follows at most eight nested calls. The solver must confirm both the input and the calculated result against the failing query. This matters when a loop invariant or a helper contract leaves several possible results.
+
+The separate search in arrays of records covers a single numeric return expression with one postcondition, one dense array of numeric records and optional numeric index parameters. The array and index can also be fields of a record. The limit of eight flattened parameters counts each numeric column, the record identity column and each index. Other checks continue to use the solver. A model marked abstract still needs confirmation on the real function.
 
 ## Test a trusted function in Node
 

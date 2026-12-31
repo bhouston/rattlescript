@@ -317,6 +317,8 @@ export type Simpler = Omit<Diagnostic, 'message' | keyof Location>;
 /** The queries built for one function, in order, and what answering them needs to know about their terms. */
 export interface Problem {
   fn: Fn;
+  /** Lowered declarations available to the sample evaluator. */
+  functions: Fn[];
   /** The term of each parameter. */
   args: (AnyTerm | Coll)[];
   /** The objects of a method at entry. */
@@ -725,20 +727,50 @@ export class Answering {
             limit = originalLimit;
             return structured;
           }
-          const facts = [...solver.assertions(), q.formula];
           const values = random ? undefined : numericSample(fn);
-          for (const row of random ? boundedSamples(fn, q.loc) : values ? [values] : []) {
+          const candidates = random
+            ? boundedSamples(fn, q.loc, problem.functions)
+            : values
+              ? [{ row: values, result: undefined }]
+              : [];
+          for (const { row, result } of candidates) {
+            const facts = [...solver.assertions(), q.formula];
             const chosen: [Z3Expr, Z3Expr][] = [];
-            for (const [i, arg] of args.entries()) {
-              if ((arg.sort !== 'float64' && arg.sort !== 'number') || !this.ctx.isConst(arg.z)) return false;
-              const { Float, Int, Bool } = this.ctx;
-              chosen.push([arg.z, arg.sort === 'number' ? Int.val(row[i]!) : Float.val(row[i]!, Float.sort64())]);
-              if (arg.sort === 'number' && arg.negativeZero) chosen.push([arg.negativeZero, Bool.val(false)]);
-            }
-            const violation = [
-              ...facts.map((f) => this.ctx.substitute(f, ...chosen) as Bool),
-              ...chosen.map(([a, b]) => a.eq(b) as Bool),
-            ];
+            const { Float, Int, Bool } = this.ctx;
+            const bind = (arg: AnyTerm | Coll, value: string | boolean | number, parameter = false) => {
+              const fix = (term: Z3Expr, literal: Z3Expr) => {
+                if (parameter && this.ctx.isConst(term) && term.decl().kind() === Op.Z3_OP_UNINTERPRETED)
+                  chosen.push([term, literal]);
+                else facts.push(term.eq(literal) as Bool);
+              };
+              if (arg.sort === 'float64' && typeof value === 'number') fix(arg.z, Float.val(value, Float.sort64()));
+              else if (arg.sort === 'number' && typeof value === 'number' && Number.isSafeInteger(value)) {
+                fix(arg.z, Int.val(value));
+                if (arg.negativeZero) fix(arg.negativeZero, Bool.val(Object.is(value, -0)));
+                else if (Object.is(value, -0)) return false;
+              } else if (arg.sort === 'boolean' && typeof value === 'boolean') fix(arg.z, Bool.val(value));
+              else if (arg.sort === 'string' && typeof value === 'string') fix(arg.z, stringLiteral(this.ctx, value));
+              else return false;
+              return true;
+            };
+            // A loop or call can leave the result underspecified in the query.
+            // Require the concrete result as well as the full candidate input.
+            if (result !== undefined && (!q.result || !bind(q.result, result))) continue;
+            const bound = args.every((arg, i) => {
+              const value = row[i]!;
+              if (!Array.isArray(value)) return bind(arg, value, true);
+              const column = problem.arrays.get(fn.params[i]!.name);
+              return (
+                column && bind(arg, value.length, true) && value.every((item, k) => bind(column.read(Int.val(k)), item))
+              );
+            });
+            if (!bound) continue;
+            const violation = chosen.length
+              ? [
+                  ...facts.map((f) => this.ctx.substitute(f, ...chosen) as Bool),
+                  ...chosen.map(([a, b]) => a.eq(b) as Bool),
+                ]
+              : facts;
             if ((await search(violation, resourceLimits.sample)) === 'sat') return true;
           }
           return false;
