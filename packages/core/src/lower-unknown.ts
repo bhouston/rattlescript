@@ -92,7 +92,7 @@ export function unknownRead(lowering: Lowering, node: ts.Expression, scope: Scop
   const element = ts.isElementAccessExpression(node) && node;
   if (!(length || element) || node.questionDotToken) return;
   let object = inner(node.expression);
-  while (ts.isAsExpression(object)) object = inner(object.expression);
+  while (ts.isAssertionExpression(object)) object = inner(object.expression);
   if (!ts.isIdentifier(object) || scope.get(lowering.nameOf(object)) !== 'unknown') return;
   if (lowering.unionArray(object)) return;
   const { expr: operand, sort } = lowering.expression(node.expression, scope, mode);
@@ -318,7 +318,7 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
     const value = lowering.expression(node.expression, scope, mode);
     return value.sort === 'unknown' ? known(lowering, node, value) : value;
   }
-  if (ts.isAsExpression(node)) {
+  if (ts.isAssertionExpression(node)) {
     const value = lowering.expression(node.expression, scope, mode);
     // It only keeps the type of a literal.
     if (ts.isConstTypeReference(node.type)) return value;

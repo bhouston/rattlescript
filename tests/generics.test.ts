@@ -728,3 +728,11 @@ test.each([
   expect(verified).toEqual(['one']);
   expect(messages).toEqual([expect.stringContaining(message)]);
 });
+
+test('angle bracket casts cannot promise a generic string result to callers', async () => {
+  const code = mirror.replace("text.replace('a', 'b') as T", "<T>text.replace('a', 'b')");
+  const { verified, messages } = await check(`${code}
+    export function wrong(): 'abc' { return mirror('abc'); }`);
+  expect(verified).toEqual(['mirror']);
+  expect(messages).toEqual([expect.stringContaining(provesNothing)]);
+});
