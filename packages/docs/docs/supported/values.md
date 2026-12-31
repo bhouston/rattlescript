@@ -462,11 +462,11 @@ export function assertText(x: unknown): asserts x is string {
 - After `asserts x is T`, `x` has to be a `T`. For a scalar parameter, `asserts x` requires a truthy value on return. The function can throw for other values too.
 - The type can consist of `number`, `string`, `boolean`, `bigint`, `symbol`, `null`, `undefined`, `object`, `{}`, `Function`, literal strings and booleans, `any[]`, and classes of the platform such as `Date`, `Uint8Array` and `Map<any, any>`, for which `instanceof` decides.
 - It can also be any part of the type of the parameter that a test for the other parts tells apart, as in `x is T` for `x: T | null` and `x is Point` for `x: Point | number`.
-- For `Record<string, unknown>`, `Record<string, any>`, `ReadonlyMap<unknown, unknown>` and `ReadonlySet<unknown>`, the check proves only that the value is an object, a `Map` or a `Set` after the result `true`. TypeScript also gives these types to other values, such as a function or an object of your own, and the check does not report a result that is `false` for one of them.
 
 **Limits.**
 
-- For a value of type `unknown` or `any`, the check trusts a predicate with another object type, such as `x is Point`, `x is string[]`, `x is Map<string, number>` or `x is { length: number }`. A wrong one is not reported ([#2294](https://github.com/bhouston/verifyscript/issues/2294)).
+- A guard must distinguish all values of its target type in both branches. For example, an `instanceof Map` check can miss a user-defined implementation of `ReadonlyMap`. The checker refuses guards for `ReadonlyMap`, `ReadonlySet` and string-indexed records when it cannot establish the negative branch.
+- For a value of type `unknown` or `any`, a predicate like `x is Point`, `x is string[]` or `x is Map<string, number>` requires facts about fields or elements that the checker cannot prove. It reports the predicate as unsupported.
 - With any other type, such as `x is 0 | 1`, or `x is int` where the parameter is not an `int`, the check reports `The checker cannot prove that the value has this type`. Return a `boolean` there.
 - The parameter cannot have a default. A class method cannot have a type predicate and a contract. Use a scalar parameter for `asserts x`.
 - A class that stores a value after a guard that was refused or not checked, such as a method or a callback of `filter`, can still verify ([#2294](https://github.com/bhouston/verifyscript/issues/2294)).
