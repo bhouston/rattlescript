@@ -1369,3 +1369,40 @@ function walk(key: keyof Tree, first: Tree, second: Tree, old: Tree, later: Tree
   // Expanding the seven names independently at each step takes over 1,500 lookups.
   expect(lookups.mock.calls.length).toBeLessThan(500);
 });
+
+test('a cycle through named fields resolves each access once while retaining fourth-level writes (#3148)', () => {
+  const file = join(directory, 'named-cycle.ts');
+  writeFileSync(
+    file,
+    `
+interface Tree { a: Tree; b: Tree; c: Tree; d: Tree; e: Tree; f: Tree; value: Tree }
+function walk(tree: Tree, item: Tree) {
+  tree = tree.a;
+  tree = tree.b;
+  tree = tree.c;
+  tree = tree.d;
+  tree = tree.e;
+  tree = tree.f;
+  tree.a.b.c.value = item;
+  return tree.value;
+}`,
+  );
+  const program = ts.createProgram([file], { noLib: true, strict: true });
+  const checker = program.getTypeChecker();
+  const source = program.getSourceFile(file)!;
+  const graph = copiedValues(
+    [source],
+    checker,
+    () => '',
+    () => undefined,
+  );
+  const walk = source.statements[1] as ts.FunctionDeclaration;
+  const result = walk.body!.statements.at(-1) as ts.ReturnStatement;
+  const lookups = vi.spyOn(checker, 'getSymbolAtLocation');
+  expect(graph.originsOf(result.expression!).map((node) => node.getText())).toEqual(['tree.value', 'item']);
+  const fields = lookups.mock.calls.filter(
+    ([node]) => ts.isPropertyAccessExpression(node.parent) && node.parent.name === node,
+  );
+  // Resolving each access for every suffix would need more than 1,500 lookups.
+  expect(fields).toHaveLength(7);
+});

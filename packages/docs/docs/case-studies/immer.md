@@ -7,6 +7,17 @@ sidebar_label: Immer
 
 [Immer](https://github.com/immerjs/immer) creates immutable updates from operations on a draft. We verified contracts on **13 of 197 functions and methods** and found that `slice` with a fraction gives empty elements if a plugin is enabled.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/immer.git
+cd immer
+yarn install --frozen-lockfile
+yarn verify
+```
+
+The check verifies 13 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                      | Affected             |
@@ -105,14 +116,3 @@ Many of these functions also compare with `ArchType`, an enum. VerifyScript leav
 ## Scope
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 7 of the 13 contracts allow only one result for each permitted input, and 4 of these repeat the body of the function. Another 2 allow more than one result for some input. The review gives no answer for the other 4.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/immer.git
-cd immer
-yarn install --frozen-lockfile
-yarn verify
-```
-
-The check verifies 13 functions. Last checked with VerifyScript 0.0.24.

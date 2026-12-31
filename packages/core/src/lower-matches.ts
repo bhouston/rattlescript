@@ -14,11 +14,11 @@ import {
 } from '@verifyscript/ir';
 import { isRegExp } from './declared-sorts.js';
 import type { Scope } from './loop-inference.js';
-import { constantRegExp, isMatchAll, matchAllPattern, stringType, textAt } from './lower-strings.js';
+import { constantRegExp, isMatchAll, matchAllPattern, parsed, stringType, textAt } from './lower-strings.js';
 import { convert, executable, narrowTo, nothing, once, type Lowering, type Mode } from './lowering.js';
-import { regexOf, valueSymbol } from './module-scope.js';
+import { namedConstant, regexOf, valueSymbol } from './module-scope.js';
 import { isAccess } from './module-writes.js';
-import type { Typed } from './scalar.js';
+import { numeric, type Typed } from './scalar.js';
 import { proofOnly } from './syntax.js';
 import { checked } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';
@@ -49,7 +49,7 @@ function isNext({ checker }: Lowering, node: ts.Node): node is ts.CallExpression
 const firstForm =
   'match and exec with a pattern of the type RegExp are supported only as the value of a const, as in const m = s.match(pattern)';
 const patternUse =
-  'A pattern of the type RegExp can only be tested, passed on and given to match or replace, as in pattern.test(s), const m = s.match(pattern) and s.replace(pattern, t). Its text, flags and lastIndex are unknown';
+  'A pattern of the type RegExp can only be tested, passed on and given to match or replace, as in pattern.test(s), const m = s.match(pattern) and s.replace(pattern, t). Code can also read its source and flags. Its lastIndex is unknown';
 const firstReads =
   'Use the result of match only as a condition, in a comparison with null, or as m[0], m[1] or m?.[1] with the number of a group';
 
@@ -178,11 +178,13 @@ const partOfText = (loc: Location): Expr => {
   return { kind: 'string', method: 'includes', args: [text!, result!], loc };
 };
 
+const notPattern = 'The pattern may not be a RegExp here';
+
 /** `body` after the value of a pattern, which has to be a RegExp. */
 const withPattern = (lowering: Lowering, value: Expr, loc: Location, body: Expr): Expr => {
   const name = lowering.freshCallbackBinding();
   const expr = predicate('RegExp', { kind: 'var', name, loc }, 'unknown')!;
-  return { kind: 'binding', name, value, check: { expr, message: 'The pattern may not be a RegExp here' }, body, loc };
+  return { kind: 'binding', name, value, check: { expr, message: notPattern }, body, loc };
 };
 
 /** A new value of a sort at each evaluation, of which only `ensures` is known. It is about `result` and the strings `text`, … */
@@ -207,6 +209,103 @@ const someValue = (
   args,
   loc,
 });
+
+/** The literal of a constant that has the g or y flag. Any code of the file can set its lastIndex. */
+function statefulConstant({ checker, constants }: Lowering, given: ts.Expression) {
+  const node = unwrap(given);
+  const literal = ts.isRegularExpressionLiteral(node) ? undefined : regexOf(node, checker, constants)?.text;
+  return literal && /[gy][a-z]*$/.test(literal) ? literal : undefined;
+}
+
+/** Whether a call is the first work of its statement, which directly follows `re.lastIndex = 0` for its receiver `re`. */
+function afterReset({ checker, constants }: Lowering, call: ts.CallExpression) {
+  const [text] = call.arguments;
+  if (!text || !(ts.isIdentifier(text) || ts.isStringLiteralLike(text))) return false;
+  let first: ts.Node = call;
+  while (
+    ts.isParenthesizedExpression(first.parent) ||
+    ts.isPrefixUnaryExpression(first.parent) ||
+    (ts.isBinaryExpression(first.parent) && first.parent.left === first) ||
+    (ts.isConditionalExpression(first.parent) && first.parent.condition === first)
+  )
+    first = first.parent;
+  const list = first.parent.parent;
+  if (ts.isVariableDeclarationList(list) && list.declarations[0] === first.parent) first = list;
+  const { parent: statement } = first;
+  if (
+    !ts.isReturnStatement(statement) &&
+    !ts.isExpressionStatement(statement) &&
+    !ts.isVariableStatement(statement) &&
+    !(ts.isIfStatement(statement) && statement.expression === first)
+  )
+    return false;
+  if (!ts.isBlock(statement.parent)) return false;
+  const { statements } = statement.parent;
+  const before = statements[statements.indexOf(statement) - 1];
+  const store = before && ts.isExpressionStatement(before) ? before.expression : undefined;
+  if (!store || !ts.isBinaryExpression(store) || store.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false;
+  const constantOf = (node: ts.Expression) =>
+    ts.isPropertyAccessExpression(node) ? namedConstant(unwrap(node.expression), checker, constants) : undefined;
+  return (
+    ts.isPropertyAccessExpression(store.left) &&
+    store.left.name.text === 'lastIndex' &&
+    store.right.getText() === '0' &&
+    constantOf(store.left) === constantOf(call.expression)
+  );
+}
+
+/**
+ * The pattern of `WORD.test(s)` or `WORD.exec(s)` for a constant with the g or y flag, without these flags. It is
+ * `exact` if the search starts at 0. Another lastIndex is unknown.
+ */
+function statefulCall(lowering: Lowering, call: ts.CallExpression) {
+  const literal = statefulConstant(lowering, (call.expression as ts.PropertyAccessExpression).expression);
+  if (!literal) return;
+  const end = literal.lastIndexOf('/');
+  const flags = literal.slice(end + 1).replace(/[gy]/g, '');
+  const sticky = literal.includes('y', end);
+  const exact = afterReset(lowering, call) && !(sticky && flags.includes('m'));
+  const source = literal.slice(1, end);
+  return { regex: '/' + (exact && sticky ? `^(?:${source})` : source) + '/' + flags, exact };
+}
+
+/**
+ * Whether a constant with the g or y flag matches from its lastIndex, which is unknown here. Without a match anywhere in
+ * the text there is none from there. The answer is new in each call.
+ */
+const matchesFrom = (text: Expr, regex: string, loc: Location): Expr => ({
+  kind: 'binary',
+  op: '&&',
+  left: { kind: 'string', method: 'test', regex, args: [text], loc },
+  right: someValue('RegExp.test', 'boolean', loc, {}),
+  loc,
+});
+
+/** `WORD.test(s)` for `const WORD = /[a-z]/y`. */
+function statefulTest(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
+  const { name, expression: pattern } = node.expression;
+  const known = name.text === 'test' && runs(lowering, mode) ? statefulCall(lowering, node) : undefined;
+  if (!known) return;
+  const [text, ...others] = node.arguments;
+  if (!text || others.length || ts.isOptionalChain(node) || node.typeArguments)
+    return fail(node, 'Test a regular expression as in pattern.test(s)');
+  const value: Typed = { sort: 'string', expr: lowering.expected(text, scope, mode, 'string') };
+  const regex = parsed(known.regex, pattern);
+  const loc = location(node);
+  if (known.exact) return { sort: 'boolean', expr: { kind: 'string', method: 'test', regex, args: [value.expr], loc } };
+  return once(lowering, value, ({ expr }) => ({ sort: 'boolean', expr: matchesFrom(expr, regex, loc) }));
+}
+
+/** `WORD.lastIndex = at` for such a constant. The value is no object, and each later call takes any lastIndex. */
+export function lastIndexStore(lowering: Lowering, node: ts.Expression, scope: Scope): Typed | undefined {
+  if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
+  const target = unwrap(node.left);
+  if (!ts.isPropertyAccessExpression(target) || target.name.text !== 'lastIndex') return;
+  if (!statefulConstant(lowering, target.expression)) return;
+  const value = lowering.expression(node.right, scope, executable);
+  return numeric(value.sort) ? value : fail(node.right, 'The lastIndex of a regular expression must be a number');
+}
 
 /** `pattern.test(s)` and `s.replace(pattern, t)` for a pattern of the type RegExp, which give a new value in each call. */
 function patternResult(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
@@ -287,6 +386,36 @@ export function patternArgument(lowering: Lowering, node: ts.Expression, scope: 
   return { sort: 'unknown', expr: someValue('RegExp', 'unknown', loc, { ensures }) };
 }
 
+/** `pattern.source` and the like for a pattern of the type RegExp. They are unknown and never change. */
+function patternProperty(lowering: Lowering, node: ts.AccessExpression, scope: Scope, mode: Mode): Typed | undefined {
+  const { parent } = node;
+  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
+  if (ts.isCallExpression(parent) && parent.expression === node) return;
+  const name = node.name.text;
+  const isText = name === 'source' || name === 'flags';
+  if (!isText && !patternFlags.has(name)) return;
+  const loc = location(node);
+  const sort = isText ? 'string' : 'boolean';
+  const value = lowering.freshCallbackBinding();
+  const read: Expr = { kind: 'apply', name: '#RegExp.' + name, sort, args: [{ kind: 'var', name: value, loc }], loc };
+  const { expr } = lowering.expression(node.expression, scope, mode);
+  const check = { expr: predicate('RegExp', { kind: 'var', name: value, loc }, 'unknown')!, message: notPattern };
+  const text = (of: string): Expr => ({ kind: 'literal', value: of, loc });
+  // The source of an empty pattern is not empty.
+  const body: Expr =
+    name === 'source'
+      ? {
+          kind: 'conditional',
+          test: { kind: 'binary', op: '===', left: read, right: text(''), loc },
+          yes: text('(?:)'),
+          else: read,
+          loc,
+        }
+      : read;
+  return { sort, expr: { kind: 'binding', name: value, value: expr, check, body, loc } };
+}
+const patternFlags = new Set('global ignoreCase multiline sticky unicode dotAll hasIndices unicodeSets'.split(' '));
+
 /** A use of the result of `firstMatch`. */
 function firstRead(
   lowering: Lowering,
@@ -296,13 +425,14 @@ function firstRead(
   condition: boolean,
 ): Typed | undefined {
   const { checker, firstMatches } = lowering;
-  const result = patternResult(lowering, node, scope, mode);
+  const result = patternResult(lowering, node, scope, mode) ?? statefulTest(lowering, node, scope, mode);
   if (result) return result;
   const access = ts.isCallExpression(node) ? node.expression : node;
   if (isAccess(access)) {
     const { expression: pattern } = access;
     const opaque = ts.isIdentifier(pattern) && isRegExp(checker.getTypeAtLocation(pattern));
-    if (opaque && scope.get(lowering.irName(pattern)) === 'unknown') return fail(node, patternUse);
+    if (opaque && scope.get(lowering.irName(pattern)) === 'unknown')
+      return patternProperty(lowering, access, scope, mode) ?? fail(node, patternUse);
   }
   if (!firstMatches.size) return;
   const matchOf = (given: ts.Expression) => {
@@ -366,16 +496,37 @@ function firstRead(
 }
 
 /** The pattern and the text of `/a/.exec(s)` or `s.match(/a/)`. With the g flag, `match` gives no groups. */
-function matchCall({ checker, constants }: Lowering, node: ts.Expression) {
+function matchCall(lowering: Lowering, node: ts.Expression) {
+  const { checker, constants } = lowering;
   if (!ts.isCallExpression(node) || ts.isOptionalChain(node) || node.typeArguments) return;
   const { expression: callee } = node;
   const [argument, ...others] = node.arguments;
   if (!ts.isPropertyAccessExpression(callee) || !argument || others.length || ts.isSpreadElement(argument)) return;
   const { expression: receiver, name } = callee;
-  if (name.text === 'exec' && ts.isRegularExpressionLiteral(receiver)) return { regex: receiver.text, text: argument };
+  if (name.text === 'exec') {
+    const call = statefulCall(lowering, node);
+    const regex = call?.regex ?? regexOf(receiver, checker, constants)?.text;
+    return regex === undefined ? undefined : { regex, text: argument, stateful: call?.exact === false };
+  }
   if (name.text !== 'match' || !stringType(checker.getTypeAtLocation(receiver))) return;
   const literal = regexOf(argument, checker, constants);
-  return literal && { regex: literal.text, text: receiver };
+  return literal && { regex: literal.text, text: receiver, stateful: false };
+}
+
+/** `const m = WORD.exec(s)` for `const WORD = /[a-z]/y`. The first match in the text can be before lastIndex. */
+function matchFrom(lowering: Lowering, d: ts.VariableDeclaration, regex: string, text: ts.Expression, scope: Scope) {
+  const nonempty = new Set<number>();
+  try {
+    groupPlaces(regex, nonempty);
+  } catch (error) {
+    return fail(d.initializer!, (error as Error).message);
+  }
+  const loc = location(d);
+  const name = '#exec' + d.pos;
+  const expr = lowering.expected(text, scope, executable, 'string');
+  const found = matchesFrom({ kind: 'var', name, loc }, regex, loc);
+  const saved: Stmt = { kind: 'const', name, expr, loc };
+  return [saved, ...foundMatch(lowering, d, name, found, [], scope, nonempty)];
 }
 
 /** `const it = s.matchAll(/a+/g)`, and `const m = it.next()`, whose call `matchReads` has lowered. */
@@ -387,6 +538,7 @@ export function matchLocal(lowering: Lowering, d: ts.VariableDeclaration, scope:
   if (first) return first;
   const isConst = (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
   const known = isConst && ts.isIdentifier(d.name) && matchCall(lowering, value);
+  if (known && known.stateful) return matchFrom(lowering, d, known.regex, known.text, scope);
   if (known) {
     const { regex, text } = known;
     const nonempty = new Set<number>();

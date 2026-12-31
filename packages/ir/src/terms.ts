@@ -116,14 +116,18 @@ export function anyValue(value: GenericTerm): UnknownTerm {
   const is = (special: Parameters<typeof isValue>[1]) => isValue(value, special);
   const tag = (name: string) => Int.val(tags.indexOf(name));
   const float = (x: number) => Float.val(x, Float.sort64());
-  const zero = ctx.If(is(0), float(0), ctx.If(is('-0'), float(-0), own.views.number!.z as FP));
+  // Only the distinguished codes denote null, undefined or NaN. A coalescing operation
+  // must see the same special values before and after conversion to unknown.
+  const ordinary = ctx.If(hasTag(own, 'null', 'undefined'), tag('object'), own.tag);
+  const raw = own.views.number!.z as FP;
+  const zero = ctx.If(is(0), float(0), ctx.If(is('-0'), float(-0), ctx.If(raw.isNaN(), float(1), raw)));
   const number = ctx.Or(is('NaN'), is(0), is('-0'));
   return {
     ...own,
     tag: ctx.If(
       is('undefined'),
       tag('undefined'),
-      ctx.If(is('null'), tag('null'), ctx.If(number, tag('number'), own.tag)),
+      ctx.If(is('null'), tag('null'), ctx.If(number, tag('number'), ordinary)),
     ),
     views: { ...own.views, number: { sort: 'float64', z: ctx.If(is('NaN'), float(NaN), zero) } },
   };

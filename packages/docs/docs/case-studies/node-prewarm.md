@@ -7,6 +7,17 @@ sidebar_label: node-prewarm
 
 [node-prewarm](https://github.com/bhouston/node-prewarm) warms up Node’s compile cache by starting an application, waiting for it to accept connections and shutting it down. We verified contracts on **8 of 19 functions** and found that the probe could use the wrong port or hang past the listen timeout.
 
+## Run it yourself
+
+```sh
+git clone https://github.com/bhouston/node-prewarm.git
+cd node-prewarm
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 8 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                       | Affected  |
@@ -84,14 +95,3 @@ The [additional study contracts](https://github.com/bhouston/node-prewarm/blob/m
 The total counts the named top-level functions in `src`. It leaves out callbacks and functions inside other functions.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 5 of the 8 contracts allow only one result for each permitted input. The other 3 allow more than one result for some input.
-
-## Run it yourself
-
-```sh
-git clone https://github.com/bhouston/node-prewarm.git
-cd node-prewarm
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 8 functions. Last checked with VerifyScript 0.0.24.

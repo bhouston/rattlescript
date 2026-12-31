@@ -39,6 +39,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./clause-syntax": {
+      "types": "./dist/clause-syntax.d.ts",
+      "default": "./dist/clause-syntax.js"
+    },
     "./generated-inputs": {
       "types": "./dist/generated-inputs.d.ts",
       "default": "./dist/generated-inputs.js"

@@ -73,6 +73,8 @@ test.each([
   ['text: string, chars: string', 'result || !result', 'boolean', 'const p = new RegExp(chars); return p.test(text);'],
   ['text: string, chars: string', 'text.includes(result)', 'string', "return first(text, new RegExp(chars)) ?? '';"],
   ['pattern: RegExp', 'result === pattern && pattern instanceof RegExp', 'RegExp', 'return pattern;'],
+  ['pattern: RegExp', "result === pattern.source && result !== ''", 'string', 'return pattern.source;'],
+  ['pattern: RegExp', "!result || pattern.flags === 'g'", 'boolean', "return pattern.global && pattern.flags === 'g';"],
 ])('accepts (%s) with %s', async (params, claim, type, body) => {
   const report = await check(inFirst(params, claim, type, body), {}, 'ts');
   expect(report.diagnostics).toEqual([]);
@@ -201,7 +203,21 @@ test.each<[string, string, string, string, RegExp]>([
     /^The pattern may not be a RegExp here/,
   ],
   ['lastIndex', input, 'boolean', 'return pattern.lastIndex >= 0;', uses],
-  ['source', input, 'boolean', "return pattern.source !== '';", uses],
+  [
+    'the source of two patterns',
+    'a: RegExp, b: RegExp',
+    'boolean',
+    'return a.source === b.source;',
+    /^Postcondition failed/,
+  ],
+  ['a known source', 'pattern: RegExp', 'boolean', "return pattern.source !== 'a';", /^Postcondition failed/],
+  [
+    'the source of another object',
+    'given: unknown',
+    'boolean',
+    "const pattern = given as RegExp; return pattern.source !== '';",
+    /^The pattern may not be a RegExp here/,
+  ],
   [
     'another object',
     'text: string, pattern: object',
