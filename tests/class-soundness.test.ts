@@ -4939,3 +4939,39 @@ test.each([
   const { verified } = await check({ name: '', ext: 'ts', source, extra: { 'key.ts': extra } });
   expect(verified.toSorted()).toEqual(valid ? ['C.f', 'read'] : []);
 });
+
+const indirectAccessors = [
+  ['a type alias parameter', `type B = { a: number };
+/** @ensures result === true */
+export function same(b: B): boolean { return Object.is(b.a, b.a); }
+export const lit: B = { GET };`, 'same'],
+  ['an inline method parameter', `export class C {
+  /** @ensures result === true */
+  same(b: { a: number }): boolean { return Object.is(b.a, b.a); }
+}
+export const lit = { GET, d: 1 };
+export const r = (): boolean => new C().same(lit);`, 'C.same'],
+  ...[
+    ['a descriptor added later', 'const members: PropertyDescriptorMap = {}; members.a = { PROP };', 'Object.create(null, members)'],
+    ['a key parameter', "function build(key: keyof B) { return Object.defineProperty({ a: 1, c: 1 }, key, { PROP }); }", "build('a')"],
+    ['an arrow result', "const mk = () => ({ GET, c: 1 }); const w: any = mk();", 'w'],
+    ['a cast through an array', 'const lit = { GET, d: 1 };', '([lit] as unknown as B[])[0]!'],
+    ['a guard', 'const lit = { GET, d: 1 }; function isB(x: object): x is B { return true; }', 'isB(lit) ? lit : { a: 1, c: 1 }'],
+    ['a cast of a function result', 'type A = { a: number; d: number }; function mk(): A & { e: number } { return Object.assign<A, { e: number }>({ GET, d: 1 }, { e: 1 }); }', 'mk() as unknown as B'],
+  ].map(([name, before, value]) => [name, `type B = { a: number; c: number };
+${before}
+export class C {
+  b: B = ${value};
+  /** @ensures result === true */
+  same(): boolean { return Object.is(this.b.a, this.b.a); }
+}`, 'C.same']),
+];
+test.each(indirectAccessors)('finds a getter through %s (#2298)', async (_, program, name) => {
+  const run = async (getter: boolean) => {
+    const source = 'let n = 0;\n' + program!.replace('GET', getter ? 'get a() { return n++; }' : 'a: 1').replace('PROP', getter ? 'get: () => n++' : 'value: 1');
+    const { verified } = await check({ name: '', ext: 'ts', source });
+    return verified.includes(name!);
+  };
+  expect(await run(true)).toBe(false);
+  expect(await run(false)).toBe(true);
+});
