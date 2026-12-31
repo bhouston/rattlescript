@@ -13,3 +13,13 @@ test.each(['readonly (string | number)[]', 'ReadonlyArray<{ value: unknown }>', 
     });
   },
 );
+
+test('return the length of a union of number and record arrays', async () => {
+  await expectProofPair({
+    source: `/** @ensures target: result === rows.length */
+export function subject(rows: number[] | { a: number }[]): number { return rows.length; }`,
+    property: 'result === rows.length',
+    replacement: 'result > 0',
+    witness: {},
+  });
+});
