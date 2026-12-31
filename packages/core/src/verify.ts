@@ -95,7 +95,17 @@ export interface Options {
   /** Experimentally use proved contracts with inferred or explicit field effects at simple method calls. */
   checkedFrames?: boolean;
   /** A call selected for a checked summary during lowering. A retry can report the same site again. */
-  onCheckedFrame?: (call: { file: string; line: number; column: number; callee: string }) => void;
+  onCheckedFrame?: (call: {
+    file: string;
+    line: number;
+    column: number;
+    callee: string;
+    /** Effective permissions relative to the callee. A declared limit can include unused fields. */
+    reads: readonly string[];
+    writes: readonly string[];
+    readsSource: 'declared' | 'inferred';
+    writesSource: 'declared' | 'inferred';
+  }) => void;
   /** A plain check will expand once to validate an abstract postcondition failure. */
   onFrameRetry?: () => void;
   /** Verify only JSDoc annotated JavaScript functions and instance methods. */

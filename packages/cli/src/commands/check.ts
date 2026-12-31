@@ -226,6 +226,8 @@ export const command = defineCommand({
           : verify;
     if (args.studyMetrics) {
       const sites = new Map<string, Parameters<NonNullable<typeof options.onCheckedFrame>>[0]>();
+      let retries = 0;
+      options.onFrameRetry = () => retries++;
       let attempts = 0;
       let resources = 0;
       options.onQuery = (q) => {
@@ -236,6 +238,7 @@ export const command = defineCommand({
       const start = performance.now();
       const report = await run(files, options);
       const metrics = {
+        retries,
         attempts,
         resources,
         sites: [...sites.values()],

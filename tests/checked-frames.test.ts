@@ -187,3 +187,21 @@ test('checked frames keep nested calls on the existing path', async () => {
   );
   expect((await framed(source, 0)).diagnostics).toEqual([]);
 });
+
+test('report each permission source without handing the observer a mutable proof input', async () => {
+  const source = point(bump.replace('@writes this.x', ''), '@ensures this.x===3', 'this.x=1; this.clear();');
+  const sites: unknown[] = [];
+  const result = await check(source, {
+    isolated: true,
+    checkedFrames: true,
+    onCheckedFrame(site) {
+      sites.push({ ...site, reads: [...site.reads], writes: [...site.writes] });
+      (site.writes as string[]).pop();
+      (site.reads as string[]).pop();
+    },
+  });
+  expect(sites).toMatchObject([
+    { callee: 'Point.clear', reads: ['this.x'], writes: ['this.x'], readsSource: 'declared', writesSource: 'inferred' },
+  ]);
+  expect(result.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+});

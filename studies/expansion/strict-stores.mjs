@@ -43,6 +43,7 @@ export function compareStores(project, cwd, baseline, strict) {
 export function compareEffects(project, cwd, before, after) {
   function metrics(reports, proofs) {
     const sites = new Map();
+    let retries = 0;
     let attempts = 0,
       resources = 0,
       elapsedMs = 0,
@@ -52,12 +53,13 @@ export function compareEffects(project, cwd, before, after) {
         const local = { ...site, file: relative(cwd, site.file) };
         sites.set(JSON.stringify(local), local);
       }
+      retries += m.retries ?? 0;
       attempts += m.attempts;
       resources += m.resources;
       elapsedMs += m.elapsedMs;
       peakRSSKiB = Math.max(peakRSSKiB, m.peakRSSKiB);
     }
-    return { proofs, attempts, resources, elapsedMs, peakRSSKiB, sites: [...sites.values()] };
+    return { proofs, retries, attempts, resources, elapsedMs, peakRSSKiB, sites: [...sites.values()] };
   }
   const { baseline, strict, lost, gained, diagnostics } = compareStores(project, cwd, before, after);
   return {
