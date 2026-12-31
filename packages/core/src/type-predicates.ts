@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { isGeneric, predicate, presenceOf, sortParts, type Expr, type Sort } from '@verifyscript/ir';
-import { allOfOneKind, anything, arrayPredicate, literalValues, plain } from './declared-sorts.js';
+import { allOfOneKind, anything, arrayPredicate, literalValues } from './declared-sorts.js';
 import { builtIn } from './extensions.js';
 import { platformFile } from './library.js';
 import { convert, type Lowering } from './lowering.js';
@@ -114,8 +114,6 @@ type Claim = { result: string; expr: Expr; refinement: string };
  * What the type predicate of a function says about its result, which its body has to prove. TypeScript narrows the
  * argument in both branches, so the result has to be true exactly for the values of the type. After `asserts x is T`,
  * only values of the type are left. TypeScript infers a predicate only from a body that proves it.
- *
- * A structural object claim on an opaque input still relies on the declaration (#2294).
  */
 export function predicateClaims(lowering: Lowering, result: string, written: ts.TypeNode | undefined): Claim[] {
   const { checker, declaration, fn } = lowering;
@@ -130,9 +128,6 @@ export function predicateClaims(lowering: Lowering, result: string, written: ts.
       loc,
     });
   const holds: Expr = { kind: 'var', name: result, loc };
-  const exactly = ({ yes, no }: { yes: Expr; no?: Expr }): Expr =>
-    no ? { kind: 'conditional', test: holds, yes, else: not(no), loc } : either(not(holds), yes);
-
   const claim = (signature: ts.SignatureDeclaration | ts.JSDocSignature): Claim[] => {
     const claimed = checker.getSignatureFromDeclaration(signature as ts.SignatureDeclaration);
     const found = claimed && checker.getTypePredicateOfSignature(claimed);
@@ -201,16 +196,12 @@ export function predicateClaims(lowering: Lowering, result: string, written: ts.
         test = there && { yes: there, no: there };
       }
     }
-    if (!test) {
-      // Preserve the existing assumption only for structural object claims on opaque inputs.
-      if (anything(given) && plain(type, true) && wanted.every((t) => t.flags & ts.TypeFlags.Object)) return [];
-      return fail(at, unproved);
-    }
+    if (!test) return fail(at, unproved);
     if (found.kind === AssertsIdentifier) return [{ result, expr: test.yes, refinement }];
-    if (fn.sort !== 'boolean') return fail(at, unproved);
+    if (fn.sort !== 'boolean' || !test.no) return fail(at, unproved);
     // An overload says nothing about the values that it does not take.
     const taken = signature === declaration ? undefined : value && isOne(given, value, checker);
-    const expr = exactly(test);
+    const expr: Expr = { kind: 'conditional', test: holds, yes: test.yes, else: not(test.no), loc };
     return [{ result, expr: taken?.no ? either(not(taken.no), expr) : expr, refinement }];
   };
 
