@@ -719,7 +719,16 @@ function parameterizedSort(
   if (!parameter) return;
   const beside = members.filter((t) => t !== parameter);
   const absent = ts.TypeFlags.Undefined | ts.TypeFlags.Void;
-  if (beside.some((t) => !(t.flags & (ts.TypeFlags.Null | absent))))
+  const present = beside.filter((t) => !(t.flags & (ts.TypeFlags.Null | absent)));
+  if (
+    present.length &&
+    ts.isFunctionLike(node) &&
+    present.every((t) => t.flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.StringLike))
+  ) {
+    refuseRestricted(annotation, checker, policy);
+    return 'unknown';
+  }
+  if (present.length)
     fail(
       written(node),
       `A type parameter can only be joined with null or undefined, found ${checker.typeToString(type)}. Give each type a parameter of its own`,
@@ -1160,6 +1169,16 @@ export function arraySort(
     const { element } = array;
     if (!policy.method && (element === array.type || anything(checker.getTypeFromTypeNode(element))))
       return 'unknown[]';
+    const item = checker.getTypeFromTypeNode(element);
+    if (
+      !policy.method &&
+      plain !== 'local' &&
+      item.isUnion() &&
+      item.types.every((member) => member.flags & ts.TypeFlags.TypeParameter)
+    ) {
+      refuseRestricted(element, checker, policy);
+      return 'unknown[]';
+    }
     if (policy.method) refuseNil(element, checker, 'Array elements in a method');
     const nil = nilIn(element, checker);
     const sort = parameterizedSort(checker.getTypeFromTypeNode(element), element, element, checker, policy);

@@ -999,3 +999,18 @@ export function other(m: { x: number }): boolean { return native(m); }`;
     messages: [expect.stringContaining('reading it could run a getter')],
   });
 });
+
+test('a throwing helper without a never parameter requires an unreachable call', async () => {
+  const source = `function fail(message: string): never { throw new Error(message); }
+  /** @ensures result >= 0n */
+  export function area(s: Shape): bigint {
+    if (s.kind === 'square') return s.side * s.side;
+    if (s.kind === 'none') return 0n;
+    return fail('bad shape');
+  }`;
+  expect(await check(source)).toEqual({ verified: ['area'], messages: [] });
+  expect(await check(source.replace("if (s.kind === 'none') return 0n;", ''))).toEqual({
+    verified: [],
+    messages: [never],
+  });
+});

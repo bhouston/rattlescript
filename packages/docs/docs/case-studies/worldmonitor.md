@@ -7,6 +7,17 @@ sidebar_label: World Monitor
 
 [World Monitor](https://github.com/koala73/worldmonitor) is a dashboard that shows news, markets and infrastructure on a live map. We verified contracts on **314 of 3,581 functions and methods** in its shared code and utilities. We found 10 bugs. For example, in a brief with several bold words, the bold and the plain text change places.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/worldmonitor.git
+cd worldmonitor
+npm ci --ignore-scripts
+npm run verify
+```
+
+The check verifies 314 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                               | Affected                                                                                                                                                                                                                            |
@@ -178,14 +189,3 @@ The branch rewrites some code so that VerifyScript can check it:
 `verifyscript-types/runtime.d.ts` stands in for the application runtime, which one checked file imports. No verified function calls it.
 
 We ran the project's tests that belong to the chosen folders: 7,433 tests with Node and 877 for the page. The results are the same before and after the changes. One test fails in both cases, because it compares generated files that are out of date. The branch also checks more functions with generated inputs, which are samples and not a proof.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/worldmonitor.git
-cd worldmonitor
-npm ci --ignore-scripts
-npm run verify
-```
-
-The check verifies 314 functions. Last checked with VerifyScript 0.0.24.

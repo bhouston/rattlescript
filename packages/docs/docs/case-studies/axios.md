@@ -7,6 +7,17 @@ sidebar_label: Axios
 
 [Axios](https://github.com/axios/axios) is an HTTP client for browsers and Node.js. We verified contracts on **43 of 599 functions and methods**.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/axios.git
+cd axios
+npm ci
+npm run verify
+```
+
+The check verifies 43 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 We found no bugs in the checked behavior. An empty input to `stripBOM` prompted a verifier diagnostic because `charCodeAt(0)` yields `NaN`. Running the helper with that input returns the empty string unchanged. The comparison against the byte order mark simply fails.
@@ -77,14 +88,3 @@ The [query encoder](https://github.com/bhouston/axios/blob/verifyscript-contract
 In the [proxy bypass](https://github.com/bhouston/axios/blob/verifyscript-contracts/lib/helpers/shouldBypassProxy.js), `isInSubnet` accepts every address for a prefix of 0 bits. If it accepts an address, all whole bytes of the prefix are equal. The contract leaves the remaining bits unchecked.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 15 of the 43 contracts allow only one result for each permitted input, and 3 of these repeat the body of the function. Another 26 allow more than one result for some input. The review gives no answer for the other 2.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/axios.git
-cd axios
-npm ci
-npm run verify
-```
-
-The check verifies 43 functions. Last checked with VerifyScript 0.0.24.

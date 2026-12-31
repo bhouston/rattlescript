@@ -7,6 +7,17 @@ sidebar_label: tween.js
 
 [tween.js](https://github.com/tweenjs/tween.js) animates values along curves. We verified **45 of 191 functions and methods**, including easing formulas, interpolation and clock accessors.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/tween.js.git
+cd tween.js
+npm ci
+npm run verify
+```
+
+The check verifies 45 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                            | Affected                                                |
@@ -81,14 +92,3 @@ Other limitations narrow what the contracts cover:
 The original inventory included 188 functions and methods. The branch moves the 31 fixed easing formulas from object literals into named functions, splits nested assignments into statements and uses three additional helpers for the configurable power curves. A separate [comparison script](https://github.com/bhouston/tween.js/blob/verifyscript-contracts/verifyscript-equivalence.mjs) matched 109,021 results against the original source, including signed zero, infinities and random inputs. This compares numeric behavior only. Moving functions changes their JavaScript names.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 4 of the 45 contracts allow only one result for each permitted input, by repeating the body of the function. Another 38 allow more than one result for some input. The review gives no answer for the other 3.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/tween.js.git
-cd tween.js
-npm ci
-npm run verify
-```
-
-The check verifies 45 functions. Last checked with VerifyScript 0.0.24.

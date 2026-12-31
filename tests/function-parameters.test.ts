@@ -609,6 +609,34 @@ export function same(a: any, b: any, f: (x: any) => unknown): boolean { return f
   expect(await check(code.replace('f(b)', 'f(a)'))).toEqual({ verified: [], messages: 'Postcondition failed' });
 });
 
+test('read function metadata as declared scalar fields', async () => {
+  const code = `/** @ensures result === fn.name */
+export const nameOf = (fn: Function): string => fn.name
+/** @ensures result === (handler.length > 1) */
+export const isMiddleware = (handler: (...args: unknown[]) => unknown): boolean => handler.length > 1`;
+  expect(await check(code)).toEqual({ verified: ['nameOf', 'isMiddleware'], messages: '' });
+  expect((await check(code.replaceAll('result ===', 'result !=='))).verified).toEqual([]);
+});
+
+test('get a string or Function in a class', async () => {
+  const source = `export class Node {
+  tag: string | Function = 'a'
+  /** @ensures true */
+  get type(): string | Function { return this.tag }
+}`;
+  expect(await check(source)).toMatchObject({ messages: '' });
+  expect((await check(source.replace('@ensures true', '@ensures false'))).verified).toEqual([]);
+});
+
+test('reading metadata does not authorize calling an unchecked handler', async () => {
+  expect(
+    (
+      await check(`/** @ensures true */
+export function invoke(handler:()=>number):number {return handler.length>1?1:handler();}`)
+    ).verified,
+  ).toEqual([]);
+});
+
 test('calls omit trailing optional arguments of a pure function', async () => {
   const code = `type Translate = (key: string, fallback: string, options?: object) => string
 /** @pure translate

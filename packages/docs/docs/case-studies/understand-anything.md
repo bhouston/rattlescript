@@ -7,6 +7,17 @@ sidebar_label: Understand-Anything
 
 [Understand-Anything](https://github.com/KnowifyLab/Understand-Anything) turns a codebase into a graph of its files, functions and concepts, and shows it in a dashboard. We verified contracts on **109 of 1,122 functions and methods** in the core package, the helpers of the dashboard and the source of the plugin. We found 51 bugs. For example, steps of two flows that have the same name become one step in the graph.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/Understand-Anything.git
+cd Understand-Anything
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 109 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                                        | Affected                                                                                                                                                |
@@ -234,14 +245,3 @@ The branch rewrites some code so that VerifyScript can check it:
 - Some constant lists are frozen, and some values that can be missing have a default.
 
 The project has 1,398 tests for the core package, and all of them pass before and after these changes. Of the other tests, 1,428 pass, 7 fail and 3 test files do not load, also before and after. The branch also checks 38 properties of public functions with generated inputs, which are samples and not a proof.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/Understand-Anything.git
-cd Understand-Anything
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 109 functions. Last checked with VerifyScript 0.0.24.

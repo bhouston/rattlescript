@@ -7,6 +7,17 @@ sidebar_label: Moment.js
 
 [Moment.js](https://github.com/moment/moment) parses, validates, changes and displays dates in more than 100 languages. We verified contracts on **393 of 869 functions and methods** and found that Turkish, Turkmen and Azerbaijani show the 40th day as `NaN`, 24 locales reject 24-hour times with a day period, and several languages use the wrong ending for numbers above 100.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/moment.git
+cd moment
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 393 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                               | Affected                                                                           |
@@ -184,14 +195,3 @@ Time zones range from 12 hours behind UTC to 14 hours ahead. The contract accept
 - Some contracts name limits that callers can exceed, such as an hour from 1 to 12 for `meridiemHour`. Without these limits, the check reports the bugs described above. [VERIFYSCRIPT.md](https://github.com/bhouston/moment/blob/verifyscript-contracts/VERIFYSCRIPT.md) lists them.
 - Checked callbacks and methods are named functions on the branch, and some calculations and tables are declarations of their own. The project's 3,944 tests pass before and after these changes, with the time zone UTC.
 - The study covers the folder `src` without its tests.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/moment.git
-cd moment
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 393 functions. Last checked with VerifyScript 0.0.24.

@@ -7,6 +7,17 @@ sidebar_label: Fabric.js
 
 [Fabric.js](https://github.com/fabricjs/fabric.js) draws shapes, text and images on an HTML canvas and lets people move, scale and edit them. We verified contracts on **184 of 2,064 functions and methods** and found 41 bugs. For example, an animation with a duration of 0 ends at `NaN`, a rotated canvas leaves out visible objects, and a filter for resizing shows only a part of the image.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/fabric.js.git
+cd fabric.js
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 184 functions. Last checked with VerifyScript 0.0.22.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                          | Affected                                                                                                   |
@@ -246,14 +257,3 @@ Many contracts state a range or a special value and not the exact result. Most o
 The counterexamples above come from contracts on the calculations inside the functions. Where a function on the branch has a contract, a `@requires` clause excludes the input. We confirmed every bug by calling the original code in Chrome.
 
 The project's tests give the same results with and without our changes in Chrome with hardware rendering: 2,269 pass, and one test for finding objects by pixels fails in both cases. We did not run the end-to-end tests.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/fabric.js.git
-cd fabric.js
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 184 functions. Last checked with VerifyScript 0.0.22.
