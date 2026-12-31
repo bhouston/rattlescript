@@ -167,7 +167,7 @@ export function copiedValues(
   };
   // Resolve receivers together with argument flows below. Looking one up here can ask for
   // the same method again, as in r = r.next() or r = wrap(r.next).
-  const receivers = new Map<ts.Expression, Set<ts.Expression>>();
+  const receivers = new Map<ts.Expression, { name: string | undefined; members: Set<ts.Symbol> }>();
   /**
    * The methods that a call through the type `any`, or through a cast, can run: those of the objects that the code gives the
    * receiver. A calculated name can select any compatible method on that object.
@@ -176,28 +176,37 @@ export function copiedValues(
     if (!isAccess(access)) return [];
     const name = ts.isPropertyAccessExpression(access) ? access.name.text : constantKey(access.argumentExpression);
     if (!isAny(access.expression) && unwrap(access.expression) === access.expression) return [];
-    const origins = receivers.get(access.expression) ?? new Set<ts.Expression>();
-    receivers.set(access.expression, origins);
-    return [...origins].flatMap((origin) => {
-      const member = partsOf(typeOf(origin)).flatMap((type) =>
-        name !== undefined ? (checker.getPropertyOfType(type, name) ?? []) : checker.getPropertiesOfType(type),
-      );
-      return member.flatMap((symbol) =>
-        (symbol.declarations ?? []).flatMap((d) => {
-          if (hasBody(d)) return withOverrides(d, symbol.name);
-          const value = (d as { initializer?: ts.Expression }).initializer;
-          return value ? functionsOf(value, visited) : [];
-        }),
-      );
-    });
+    const receiver = receivers.get(access.expression) ?? { name, members: new Set<ts.Symbol>() };
+    receivers.set(access.expression, receiver);
+    return [...receiver.members].flatMap((symbol) =>
+      (symbol.declarations ?? []).flatMap((d) => {
+        if (hasBody(d)) return withOverrides(d, symbol.name);
+        const value = (d as { initializer?: ts.Expression }).initializer;
+        return value ? traceFunctions(value, visited) : [];
+      }),
+    );
   };
   const constantKey = (key: ts.Expression) => {
     const type = checker.getTypeAtLocation(key);
     return type.isStringLiteral() ? type.value : literalKey(key);
   };
 
-  /** The functions that an expression can hold. */
-  const functionsOf = (given: ts.Expression, visited = new Set<ts.Node>()): Code[] => {
+  // Cache only complete searches. A recursive step in a cycle can see a partial result.
+  const functions = new Map<ts.Expression, Code[]>();
+  let knownCount = 0;
+  /** The functions that an expression can hold, until a call supplies another argument or member. */
+  const functionsOf = (given: ts.Expression): Code[] => {
+    if (knownCount !== count) {
+      functions.clear();
+      knownCount = count;
+    }
+    const known = functions.get(given);
+    if (known) return known;
+    const found = traceFunctions(given, new Set());
+    functions.set(given, found);
+    return found;
+  };
+  const traceFunctions = (given: ts.Expression, visited: Set<ts.Node>): Code[] => {
     const node = unwrap(given);
     if (visited.has(node)) return [];
     visited.add(node);
@@ -217,7 +226,7 @@ export function copiedValues(
       ...hidden,
       ...(hasBody(d) ? withOverrides(d, name!.text) : []),
       ...written,
-      ...inner.flatMap((value) => functionsOf(value, visited)),
+      ...inner.flatMap((value) => traceFunctions(value, visited)),
     ];
   };
   const declarations = new Map<ts.Node, ts.SignatureDeclaration | ts.JSDocSignature | undefined>();
@@ -645,11 +654,22 @@ export function copiedValues(
   do {
     before = count;
     calls.forEach(pass);
-    // Calls supply new receiver origins. Each new origin can reveal further calls.
-    for (const [receiver, origins] of receivers) {
-      const size = origins.size;
-      for (const origin of findOrigins(receiver)) if (!isAny(origin)) origins.add(origin);
-      count += origins.size - size;
+    // Many origins can have the very same member. Only a new method or initializer
+    // can change the functions that hiddenMethods finds for this access.
+    for (const [receiver, { name, members }] of receivers) {
+      const size = members.size;
+      const addMember = (symbol: ts.Symbol | undefined) => {
+        if (symbol?.declarations?.some((d) => hasBody(d) || (d as { initializer?: ts.Expression }).initializer))
+          members.add(symbol);
+      };
+      const types = new Set<ts.Type>();
+      for (const origin of findOrigins(receiver))
+        if (!isAny(origin)) for (const part of partsOf(typeOf(origin))) types.add(part);
+      for (const type of types) {
+        if (name !== undefined) addMember(checker.getPropertyOfType(type, name));
+        else checker.getPropertiesOfType(type).forEach(addMember);
+      }
+      count += members.size - size;
     }
   } while (count > before);
 

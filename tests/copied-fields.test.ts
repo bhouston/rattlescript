@@ -1241,6 +1241,35 @@ test('an unset field copied through an array (#2168)', async () => {
   expect((await check(program('x: number = 1;'), 'ts')).verified).toContain('P.ok');
 });
 
+test('unchecked calls resolve shared receiver methods once per type and follow late arguments (#3133)', () => {
+  const file = join(directory, 'receivers.ts');
+  writeFileSync(
+    file,
+    `
+class Sink { put(value: number) { return value; } }
+function run(sink: Sink, actual: string) {
+  let receiver: any = sink;
+  ${'receiver = sink;'.repeat(40)}
+  receiver.put(actual);
+}`,
+  );
+  const program = ts.createProgram([file], { noLib: true, strict: true });
+  const source = program.getSourceFile(file)!;
+  const checker = program.getTypeChecker();
+  const lookups = vi.spyOn(checker, 'getPropertyOfType');
+  const graph = copiedValues(
+    [source],
+    checker,
+    () => '',
+    () => undefined,
+  );
+  const sink = source.statements[0] as ts.ClassDeclaration;
+  const put = sink.members[0] as ts.MethodDeclaration;
+  const parameter = put.parameters[0]!.name as ts.Identifier;
+  expect(graph.originsOf(parameter).map((node) => node.getText())).toEqual(['value', 'actual']);
+  expect(lookups.mock.calls.filter(([, name]) => name === 'put').length).toBeLessThan(10);
+});
+
 test('a cyclic indexed receiver follows all four members without expanding a fifth level (#3148)', () => {
   const file = join(directory, 'tree.ts');
   writeFileSync(
