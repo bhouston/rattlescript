@@ -483,8 +483,8 @@ export class Lowering {
   readonly setResults = new Set<ts.Symbol>();
   /** The local Dates in scope, whose sort is that of their time value, and whether each is no Date of a subclass. */
   readonly dates = new Map<string, boolean>();
-  /** The local iterators of `matchAll`: the local that has the text which is left, and the regular expression. */
-  readonly matchIterators = new Map<ts.Symbol, { name: string; regex: string }>();
+  /** A local iterator keeps the remaining text of matchAll or the count left in an array. */
+  readonly iterators = new Map<ts.Symbol, { name: string; regex?: string }>();
   /** The calls of `next` and the constants with their results, by the local that has the text of the match. */
   readonly matches = new Map<ts.Node | ts.Symbol, string>();
   /** The constants with one of some regular expressions, by the local that has its position in the list. */
