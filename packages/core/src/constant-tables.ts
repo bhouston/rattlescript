@@ -8,7 +8,7 @@ import { assigned } from './untrusted.js';
 /** The contents of a table, in the order of the source. An entry of a Map or an object has a key. */
 export interface Table {
   kind: 'Set' | 'Map' | 'array' | 'object';
-  entries: { name?: string; key?: ts.Expression; value: ts.Expression; part?: string }[];
+  entries: { name?: string; key?: ts.Expression; value: ts.Expression; part?: string; row?: Table }[];
   /** Whether `Object.freeze` protects the contents, which are scalars. */
   frozen: boolean;
 }
@@ -34,6 +34,65 @@ export function frozenValue(initializer: ts.Expression) {
   if (reflected(node) !== 'freeze') return { node, frozen: false };
   const { expression, arguments: args } = node as ts.CallExpression;
   return ofObject(expression) && args.length === 1 ? { node: unwrap(args[0]!), frozen: true } : undefined;
+}
+
+// A literal matrix mapped to frozen records by a destructuring arrow.
+// Retain the original cell expressions for evaluation and diagnostics.
+function mappedRows(node: ts.Expression): Table['entries'] | undefined {
+  if (
+    !ts.isCallExpression(node) ||
+    !ts.isPropertyAccessExpression(node.expression) ||
+    node.expression.name.text !== 'map' ||
+    node.arguments.length !== 1
+  )
+    return;
+  const rows = unwrap(node.expression.expression);
+  const map = node.arguments[0]!;
+  if (
+    !ts.isArrayLiteralExpression(rows) ||
+    rows.elements.length > limit ||
+    !ts.isArrowFunction(map) ||
+    map.modifiers?.length ||
+    map.parameters.length !== 1 ||
+    ts.isBlock(map.body)
+  )
+    return;
+  const param = map.parameters[0]!;
+  if (param.initializer || param.dotDotDotToken || !ts.isArrayBindingPattern(param.name)) return;
+  const names: string[] = [];
+  for (const binding of param.name.elements) {
+    if (
+      !ts.isBindingElement(binding) ||
+      binding.initializer ||
+      binding.dotDotDotToken ||
+      !ts.isIdentifier(binding.name)
+    )
+      return;
+    names.push(binding.name.text);
+  }
+  const record = frozenValue(map.body);
+  if (!record?.frozen || !ts.isObjectLiteralExpression(record.node)) return;
+  const columns: number[] = [];
+  for (const field of record.node.properties) {
+    if (!ts.isShorthandPropertyAssignment(field) || field.objectAssignmentInitializer) return;
+    const index = names.indexOf(field.name.text);
+    if (index < 0) return;
+    columns.push(index);
+  }
+  // Every cell must pass the table's ordinary value checks.
+  if (new Set(columns).size !== names.length || columns.length > limit) return;
+  const entries: Table['entries'] = [];
+  for (const value of rows.elements) {
+    if (
+      !ts.isArrayLiteralExpression(value) ||
+      value.elements.length !== names.length ||
+      value.elements.some((e) => ts.isSpreadElement(e) || ts.isOmittedExpression(e))
+    )
+      return;
+    const fields = columns.map((i) => ({ name: names[i]!, value: value.elements[i]! }));
+    entries.push({ value, row: { kind: 'object', frozen: true, entries: fields } });
+  }
+  return entries;
 }
 
 /** The table that an initializer creates, or why its contents are unknown. Any other value is undefined. */
@@ -74,6 +133,8 @@ export function tableOf(
       text.text.split(node.arguments[0].text, limit + 1).map((part) => ({ value: text, part })),
     );
   }
+  const rows = mappedRows(node);
+  if (rows) return found('array', rows);
   if (ts.isArrayLiteralExpression(node))
     return found(
       'array',
@@ -310,7 +371,7 @@ export function tableProblem(
 ): string | undefined {
   const file = d.getSourceFile();
   const knownEntry = (value: ts.Expression) => {
-    if (kind === 'object') {
+    if (kind === 'object' || kind === 'array') {
       const inner = tableOf({ initializer: value });
       if (typeof inner === 'object' && inner.kind === 'object' && inner.frozen)
         return inner.entries.every((entry) => known(entry.value));
@@ -318,7 +379,7 @@ export function tableProblem(
     return known(value);
   };
   const unknown = entries
-    .flatMap(({ key, value }) => (key ? [key, value] : [value]))
+    .flatMap(({ key, value, row }) => (row ? row.entries.map((e) => e.value) : key ? [key, value] : [value]))
     .find((value) => !knownEntry(value));
   if (unknown)
     return (
