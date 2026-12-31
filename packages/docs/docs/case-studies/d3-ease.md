@@ -49,9 +49,11 @@ A separate attempt to bound `quadOut` over the whole interval reached the solver
 
 ## Run it yourself
 
-From the [study branch](https://github.com/bhouston/d3-ease/tree/verifyscript-contracts), run the contract check and the separate runtime check.
-
 ```sh
-vsc check -p verifyscript.tsconfig.json
-node --input-type=module -e 'import * as ease from "./src/index.js"; for (const [name, f] of Object.entries(ease)) if (f(0) !== 0 || f(1) !== 1) throw Error(name)'
+git clone --branch verifyscript-contracts https://github.com/bhouston/d3-ease.git
+cd d3-ease
+pnpm install --frozen-lockfile
+pnpm verify
 ```
+
+The check verifies 25 functions. Last checked with VerifyScript 0.0.24.

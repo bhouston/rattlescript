@@ -39,12 +39,14 @@ The [study contracts](https://github.com/bhouston/hdrify/tree/main/packages/hdri
 
 ## Run it yourself
 
-Run the same contract checks as CI from the project root.
-
 ```sh
+git clone https://github.com/bhouston/hdrify.git
+cd hdrify
 pnpm install --frozen-lockfile
 pnpm verify
 ```
+
+The check verifies 46 functions. Last checked with VerifyScript 0.0.21.
 
 ## Limits to further coverage
 

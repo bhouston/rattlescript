@@ -172,6 +172,11 @@ Many contracts state part of the behavior, such as a range or the result for a s
 
 ## Run it yourself
 
-From the [study branch](https://github.com/bhouston/floating-ui/tree/verifyscript-contracts), run the command in [`VERIFYSCRIPT.md`](https://github.com/bhouston/floating-ui/blob/verifyscript-contracts/VERIFYSCRIPT.md). It verifies 71 functions.
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/floating-ui.git
+cd floating-ui
+pnpm install --frozen-lockfile
+pnpm verify
+```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 71 functions. Last checked with VerifyScript 0.0.24.

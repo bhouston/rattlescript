@@ -64,8 +64,11 @@ We scanned the production tree and probed 49 unannotated declarations in isolati
 
 ## Run it yourself
 
-From the root of the [nodemon study branch](https://github.com/bhouston/nodemon/tree/verifyscript-contracts), run the VerifyScript CLI.
-
 ```sh
-vsc check --isolated --safe-integer lib/cli/parse.js lib/config/command.js lib/cli/index.js lib/config/exec.js lib/monitor/match.js lib/monitor/run.js lib/utils/index.js
+git clone --branch verifyscript-contracts https://github.com/bhouston/nodemon.git
+cd nodemon
+npm ci
+npm run verify
 ```
+
+The check verifies 14 functions. Last checked with VerifyScript 0.0.24.

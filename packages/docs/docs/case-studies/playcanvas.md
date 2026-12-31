@@ -233,10 +233,11 @@ The project's Node tests pass as before: 5,617 pass and 78 are skipped. We did n
 
 ## Run it yourself
 
-Use the [PlayCanvas study branch](https://github.com/bhouston/engine/tree/verifyscript-contracts). [`VERIFYSCRIPT.md`](https://github.com/bhouston/engine/blob/verifyscript-contracts/VERIFYSCRIPT.md) contains the command for all files. To check one file, run:
-
 ```sh
-npx verifyscript@0.0.22 check --isolated src/platform/graphics/texture-utils.js
+git clone --branch verifyscript-contracts https://github.com/bhouston/engine.git
+cd engine
+npm ci
+npm run verify
 ```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 437 functions. Last checked with VerifyScript 0.0.24.

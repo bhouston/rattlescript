@@ -208,10 +208,11 @@ The counterexamples above come from contracts on such calculations. We called th
 
 ## Run it yourself
 
-Use the [Anime.js study branch](https://github.com/bhouston/anime/tree/verifyscript-contracts). [`VERIFYSCRIPT.md`](https://github.com/bhouston/anime/blob/verifyscript-contracts/VERIFYSCRIPT.md) contains the command for all files. To check one file, run:
-
 ```sh
-npx verifyscript@0.0.22 check --isolated src/timer/timer.js
+git clone --branch verifyscript-contracts https://github.com/bhouston/anime.git
+cd anime
+npm ci
+npm run verify
 ```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 89 functions and reports 2 diagnostics because of [#2402](https://github.com/bhouston/verifyscript/issues/2402) in VerifyScript 0.0.24. Release 0.0.22 verifies 91 functions without diagnostics.

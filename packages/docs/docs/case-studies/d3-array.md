@@ -61,9 +61,11 @@ The [comparison script](https://github.com/bhouston/d3-array/blob/verifyscript-c
 
 ## Run it yourself
 
-From the [study branch](https://github.com/bhouston/d3-array/tree/verifyscript-contracts), run the verifier and the separate [median reproduction](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/verifyscript-repro.mjs).
-
 ```sh
-vsc check --isolated --mixed -p verifyscript.tsconfig.json
-node verifyscript-repro.mjs
+git clone --branch verifyscript-contracts https://github.com/bhouston/d3-array.git
+cd d3-array
+pnpm install --frozen-lockfile
+pnpm verify
 ```
+
+The check verifies 23 functions. Last checked with VerifyScript 0.0.24.

@@ -117,6 +117,11 @@ VerifyScript cannot check the classes as a whole. We noticed the bugs while we r
 
 ## Run it yourself
 
-From the [study branch](https://github.com/bhouston/cron-parser/tree/verifyscript-contracts), run the command in [`VERIFYSCRIPT.md`](https://github.com/bhouston/cron-parser/blob/verifyscript-contracts/VERIFYSCRIPT.md). It verifies 52 functions.
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/cron-parser.git
+cd cron-parser
+npm ci
+npm run verify
+```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 52 functions. Last checked with VerifyScript 0.0.24.

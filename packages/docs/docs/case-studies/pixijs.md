@@ -105,12 +105,16 @@ PixiJS compiles without `strictNullChecks`. The fork corrects four places that f
 
 ## Run it yourself
 
-The following commands check the fork alone. The study count includes the additional contracts applied to the fork and checked with VerifyScript from this repository.
-
 ```sh
+git clone --branch rattlescript-contracts https://github.com/bhouston/pixijs.git
+cd pixijs
 npm ci
 npm run verify
 ```
+
+The check verifies 103 functions and reports `Rectangle.containsRect`, which another module can replace. Last checked with VerifyScript 0.0.21.
+
+Some of the contracts are [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/pixijs). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks them together with the branch.
 
 ## Limits to further coverage
 

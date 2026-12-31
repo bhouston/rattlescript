@@ -203,10 +203,11 @@ The test suite compares 46 example simulations with the previous release. It giv
 
 ## Run it yourself
 
-Use the [Matter.js study branch](https://github.com/bhouston/matter-js/tree/verifyscript-contracts). [`VERIFYSCRIPT.md`](https://github.com/bhouston/matter-js/blob/verifyscript-contracts/VERIFYSCRIPT.md) contains the command for all files. To check one file, run:
-
 ```sh
-npx verifyscript@0.0.22 check --isolated src/geometry/Vector.js
+git clone --branch verifyscript-contracts https://github.com/bhouston/matter-js.git
+cd matter-js
+pnpm install --frozen-lockfile
+pnpm verify
 ```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 76 functions. Last checked with VerifyScript 0.0.24.

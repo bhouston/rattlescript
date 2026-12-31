@@ -75,11 +75,11 @@ The checks cover dense ordinary arrays with explicit lengths. For example, the m
 
 ## Run it yourself
 
-From the [study branch](https://github.com/bhouston/gl-matrix/tree/verifyscript-contracts), check the contracts and run the endpoint example.
-
 ```sh
-vsc check --isolated src/vec2.js src/vec3.js src/vec4.js src/mat2.js src/mat2d.js src/mat3.js src/mat4.js src/quat.js src/quat2.js src/common.js
-node verification/writes.mjs
-vsc check verification/writes.ts
-node verifyscript-repro.mjs
+git clone --branch verifyscript-contracts https://github.com/bhouston/gl-matrix.git
+cd gl-matrix
+npm ci
+npm run verify
 ```
+
+The check verifies 38 functions and the 135 output routines. Last checked with VerifyScript 0.0.24.

@@ -189,10 +189,11 @@ All 1,611 tests of the project pass with and without our changes, in Chromium wi
 
 ## Run it yourself
 
-Use the [Leaflet study branch](https://github.com/bhouston/Leaflet/tree/verifyscript-contracts). [`VERIFYSCRIPT.md`](https://github.com/bhouston/Leaflet/blob/verifyscript-contracts/VERIFYSCRIPT.md) contains the command for all files. To check one file, run:
-
 ```sh
-npx verifyscript@0.0.22 check --isolated src/layer/tile/GridLayer.js
+git clone --branch verifyscript-contracts https://github.com/bhouston/Leaflet.git
+cd Leaflet
+npm ci
+npm run verify
 ```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 67 functions. Last checked with VerifyScript 0.0.24.

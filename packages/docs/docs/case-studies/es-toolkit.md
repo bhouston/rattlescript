@@ -59,9 +59,18 @@ The compatibility helpers accept values of any type. Their contracts cover primi
 - `toNumber` preserves numbers, including negative zero and `NaN`. A symbol or `undefined` gives `NaN`, `null` and `false` give zero, and `true` gives one.
 - `gt`, `gte`, `lt` and `lte` match the corresponding JavaScript operator for two numbers or two strings. They return `false` when either argument is a symbol.
 
-## How to reproduce the check
+## Run it yourself
 
-The [es-toolkit study fork](https://github.com/bhouston/es-toolkit/tree/rattlescript-contracts) adds contracts and number types and rewrites 16 functions. The [additional es-toolkit contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/es-toolkit) cover conversion and comparison without changing executable code. Follow the [study instructions](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) to check the combined project with `tsconfig.json`.
+```sh
+git clone --branch rattlescript-contracts https://github.com/bhouston/es-toolkit.git
+cd es-toolkit
+yarn install --immutable
+yarn verify
+```
+
+The check verifies 177 functions. Last checked with VerifyScript 0.0.21.
+
+Some of the contracts are [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/es-toolkit). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks them together with the branch.
 
 The denominator is the [saved inventory](https://github.com/bhouston/verifyscript/blob/main/studies/projects/es-toolkit.json) of 641 entries plus the empty functions `noop` and `asyncNoop`, which it [excludes](https://github.com/bhouston/verifyscript/blob/main/studies/projects/README.md#all-of-es-toolkit). A full project run verifies 182 functions with zero diagnostics, including 13 private helpers outside the inventory.
 

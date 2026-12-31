@@ -80,4 +80,11 @@ The [English ordinal formatter](https://github.com/bhouston/dayjs/blob/verifyscr
 
 ## Run it yourself
 
-From the [Day.js study branch](https://github.com/bhouston/dayjs/tree/verifyscript-contracts), run the [full verification command](https://github.com/bhouston/dayjs/blob/verifyscript-contracts/VERIFYSCRIPT.md) with the VerifyScript CLI on your path. To check the example alone, run `vsc check --isolated src/plugin/duration/index.js`.
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/dayjs.git
+cd dayjs
+npm ci
+npm run verify
+```
+
+The check verifies 51 functions. Last checked with VerifyScript 0.0.24.

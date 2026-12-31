@@ -65,12 +65,14 @@ The [additional study contracts](https://github.com/bhouston/node-prewarm/blob/m
 
 ## Run it yourself
 
-Run the same contract checks as CI from the project root.
-
 ```sh
+git clone https://github.com/bhouston/node-prewarm.git
+cd node-prewarm
 pnpm install --frozen-lockfile
 pnpm verify
 ```
+
+The check verifies 8 functions. Last checked with VerifyScript 0.0.21.
 
 ## Limits to further coverage
 

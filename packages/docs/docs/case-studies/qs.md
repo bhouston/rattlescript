@@ -133,12 +133,11 @@ The result is `-1` or the position of a `]` after `open`. A bracket that closes 
 
 ## Run it yourself
 
-The contracts are on the branch [`verifyscript-contracts`](https://github.com/bhouston/qs/tree/verifyscript-contracts):
-
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/qs.git
 cd qs
-npx verifyscript@0.0.22 check --isolated lib/formats.js lib/parse.js lib/stringify.js lib/utils.js
+npm install
+npm run verify
 ```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 30 functions. Last checked with VerifyScript 0.0.24.

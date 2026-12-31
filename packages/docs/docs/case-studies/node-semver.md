@@ -53,8 +53,11 @@ We scanned the production tree and probed 95 unannotated declarations and class 
 
 ## Run it yourself
 
-From the root of the [node-semver study branch](https://github.com/bhouston/node-semver/tree/verifyscript-contracts), run the VerifyScript CLI.
-
 ```sh
-vsc check --isolated internal/trim-comparator-whitespace.js functions/truncate.js classes/range.js internal/identifiers.js classes/semver.js functions/diff.js ranges/subset.js
+git clone --branch verifyscript-contracts https://github.com/bhouston/node-semver.git
+cd node-semver
+npm install
+npm run verify
 ```
+
+The check verifies 18 functions. Last checked with VerifyScript 0.0.24.

@@ -44,8 +44,11 @@ Keeping the two regex bindings private avoids the [exported pattern limitation](
 
 ## Run it yourself
 
-From the root of the [Koa study branch](https://github.com/bhouston/koa/tree/verifyscript-contracts), run the VerifyScript CLI.
-
 ```sh
-vsc check -p tsconfig.verifyscript.json
+git clone --branch verifyscript-contracts https://github.com/bhouston/koa.git
+cd koa
+npm ci
+npm run verify
 ```
+
+The check verifies 13 functions. Last checked with VerifyScript 0.0.24.

@@ -215,10 +215,11 @@ The counterexamples above come from contracts on such calculations. Where a func
 
 ## Run it yourself
 
-Use the [Math.js study branch](https://github.com/bhouston/mathjs/tree/verifyscript-contracts). [`VERIFYSCRIPT.md`](https://github.com/bhouston/mathjs/blob/verifyscript-contracts/VERIFYSCRIPT.md) contains the command for all files. To check one file, run:
-
 ```sh
-npx verifyscript@0.0.22 check --isolated src/function/arithmetic/norm.js
+git clone --branch verifyscript-contracts https://github.com/bhouston/mathjs.git
+cd mathjs
+npm ci
+npm run verify
 ```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 160 functions. Last checked with VerifyScript 0.0.24.

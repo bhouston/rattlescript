@@ -98,6 +98,11 @@ Many contracts state part of the behavior, such as the result for black and whit
 
 ## Run it yourself
 
-From the [study branch](https://github.com/bhouston/chroma.js/tree/verifyscript-contracts), run the command in [`VERIFYSCRIPT.md`](https://github.com/bhouston/chroma.js/blob/verifyscript-contracts/VERIFYSCRIPT.md). It verifies 62 functions.
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/chroma.js.git
+cd chroma.js
+pnpm install --frozen-lockfile
+pnpm verify
+```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 62 functions. Last checked with VerifyScript 0.0.24.

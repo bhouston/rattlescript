@@ -141,6 +141,11 @@ Each contract for a bug looks at the calculation alone, in a small model that is
 
 ## Run it yourself
 
-From the [study branch](https://github.com/bhouston/jsdiff/tree/verifyscript-contracts), run the command in [`VERIFYSCRIPT.md`](https://github.com/bhouston/jsdiff/blob/verifyscript-contracts/VERIFYSCRIPT.md). It verifies 54 functions.
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/jsdiff.git
+cd jsdiff
+yarn install --immutable
+yarn verify
+```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 54 functions. Last checked with VerifyScript 0.0.24.

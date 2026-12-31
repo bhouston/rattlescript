@@ -59,12 +59,14 @@ The [study contracts](https://github.com/bhouston/tanstack-router-ga4/blob/main/
 
 ## Run it yourself
 
-Run the same contract checks as CI from the project root.
-
 ```sh
+git clone https://github.com/bhouston/tanstack-router-ga4.git
+cd tanstack-router-ga4
 pnpm install --frozen-lockfile
 pnpm verify
 ```
+
+The check verifies 4 functions. Last checked with VerifyScript 0.0.21.
 
 ## Limits to further coverage
 

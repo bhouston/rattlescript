@@ -49,8 +49,11 @@ For `forwardedHost`, the study checks length bounds. The [prefix property](https
 
 ## Run it yourself
 
-From the root of the [Express study branch](https://github.com/bhouston/express/tree/verifyscript-contracts), run the VerifyScript CLI.
-
 ```sh
-vsc check --isolated --safe-integer lib/request.js lib/response.js lib/application.js lib/utils.js
+git clone --branch verifyscript-contracts https://github.com/bhouston/express.git
+cd express
+npm ci
+npm run verify
 ```
+
+The check verifies 15 functions. Last checked with VerifyScript 0.0.24.
