@@ -6,9 +6,10 @@ import { unwrap } from './constant-tables.js';
 import { hasContractTag } from './contract-expression.js';
 import { nilOf } from './declared-sorts.js';
 import type { Diagnostic } from '@verifyscript/ir';
+import { lostStatementType } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { classInvariants, isStaticMember } from './methods.js';
-import { isPattern, memberKey, wrapper } from './module-writes.js';
+import { instanceClass, isPattern, literalKey, memberKey, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { isGlobal, isVoidZero } from './scopes.js';
 import { location } from './unsupported.js';
@@ -855,6 +856,19 @@ function walk(
   // TypeScript does not count a store as a declaration if the class declares the field, or with `??=`.
   const stores: { name: ts.MemberName | ts.StringLiteralLike; store: ts.BinaryExpression }[] = [];
   const collect = (node: ts.Node): void => {
+    // TypeScript drops a @type after the opening brace. A bare this.x statement still gives x no value,
+    // even when the field is missing from the instance type altogether.
+    if (ts.isExpressionStatement(node) && isAccess(node.expression) && node.flags & ts.NodeFlags.JavaScriptFile) {
+      const access = node.expression;
+      const key = ts.isPropertyAccessExpression(access) ? access.name.text : literalKey(access.argumentExpression);
+      if (key !== undefined && !instance?.getProperty(key) && lostStatementType(node)) {
+        const owner = instanceClass(access.expression);
+        if (owner && chain.includes(owner)) {
+          const member = ts.findAncestor(node, ts.isClassElement)!;
+          if (!ts.isClassStaticBlockDeclaration(member) && !isStaticMember(member)) fields.add(key);
+        }
+      }
+    }
     if (ts.isBinaryExpression(node) && storing.includes(node.operatorToken.kind)) {
       const left = unwrap(node.left);
       const name = ts.isElementAccessExpression(left)
