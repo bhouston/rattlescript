@@ -1392,3 +1392,23 @@ export function half(value: any): number { value = 'bad'; return value / 2; }`);
   expect(report.verified).toEqual([]);
   expect(report.messages[0]).toMatch(/can be something other than number/);
 });
+
+test.each(['', "if (value === undefined) throw new TypeError('missing');"])(
+  'diagnoses an unchecked record result after %s',
+  async (guard) => {
+    const report = await check(`type Command = { name: string };
+/** @ensures ${guard ? 'value !== undefined' : 'Object.is(result, value)'} */
+export function define(value: unknown): Command { ${guard} return value as Command; }`);
+    expect(report.verified).toEqual([]);
+    expect(report.messages).toEqual([expect.stringMatching(/Test the value and its fields/)]);
+  },
+);
+
+test('diagnoses a dictionary assertion after an object test', async () => {
+  const report = await check(`/** @ensures !result || value !== null */
+export function flag(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && (value as Record<string, unknown>).flag === true;
+}`);
+  expect(report.verified).toEqual([]);
+  expect(report.messages).toEqual([expect.stringMatching(/unknown object cast to a dictionary/)]);
+});
