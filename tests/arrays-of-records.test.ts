@@ -675,6 +675,24 @@ test.each([
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
 });
 
+test.each(['(S & Item)[]', 'Array<S & Item>'])('reads both disjoint readonly parts of %s', async (type) => {
+  const report = await check(`
+export function count(xs: ${type}): int { ensures((r:int)=>r===xs.length); return xs.length; }
+export function field(xs: ${type}): int {
+  requires(xs.length > 0);
+  ensures((r:int)=>r===(xs[0].on ? xs[0].a : xs[0].price));
+  return xs[0].on ? xs[0].a : xs[0].price;
+}
+export function wrong(xs: ${type}): int {
+  requires(xs.length > 0);
+  ensures((r:int)=>r===xs[0].price);
+  return xs[0].a;
+}`);
+  expect(report.verified).toEqual(expect.arrayContaining(['count', 'field']));
+  expect(report.verified).not.toContain('wrong');
+  expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed', counterexample: expect.any(Object) }]);
+});
+
 const changed = 'is changed here, but a checked function can only read it';
 const elements = 'Array parameters need elements that are scalars, or objects of an interface or object type';
 test.each([
@@ -684,8 +702,8 @@ test.each([
   ['xs: { a: int }[]', 'xs[0] = xs[1]; return 1;', changed],
   ['xs: { a: int }[]', 'xs.reverse(); return 1;', changed],
   ['xs: Date[]', 'return xs.length;', 'Date is supported only in parameters and results of top-level functions'],
-  ['xs: (S & Item)[]', 'return xs.length;', 'S & Item is unsupported for the elements of an array'],
-  ['xs: Array<S & Item>', 'return xs.length;', 'S & Item is unsupported for the elements of an array'],
+  ['xs: (S & { readonly a: int })[]', 'return xs.length;', 'is unsupported for the elements of an array'],
+  ['xs: Array<S & { price: int }>', 'return xs.length;', 'is unsupported for the elements of an array'],
   ['xs: { length: int }[]', 'return xs[0] ? 1 : 2;', "TypeScript accepts '' or 0 for the type of this object"],
   ['xs: Item[]', 'return (xs[0]?.pos)!.x;', 'The object behind ?. has no name here'],
   ['xs: readonly S[]', 'return xs === xs ? 1 : 2;', identity],

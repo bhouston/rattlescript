@@ -305,6 +305,27 @@ test('a cast of the result to a type parameter says only that it is a string', a
   expect(messages).toEqual(['Postcondition failed', 'Postcondition failed']);
 });
 
+test('a cast to Uppercase<T> gives no unproved literal to a caller', async () => {
+  const { verified, messages } = await check(`
+    /** @ensures result === text */
+    export function unchanged<T extends string>(text: T): Uppercase<T> { return text as Uppercase<T>; }
+    /** @ensures result === 'A' */
+    export function wrong(): string { return unchanged('a'); }`);
+  expect(verified).toEqual(['unchanged']);
+  expect(messages).toEqual([expect.stringContaining('unchanged casts its result to a type parameter')]);
+});
+
+test('conditional result cannot swap the number and string branches', async () => {
+  const { verified, messages } = await check(`
+    type Inverted<T> = T extends string ? number : string;
+    /** @ensures true */
+    export function wrong<T extends string | number>(value: T): Inverted<T> {
+      return value as unknown as Inverted<T>;
+    }`);
+  expect(verified).toEqual([]);
+  expect(messages).toEqual([expect.stringContaining('Expected bigint, number, boolean or string')]);
+});
+
 test('a cast to a branded string cannot prove the brand for a caller', async () => {
   const { verified, messages } = await check(`
     /** @ensures result === value */
