@@ -251,7 +251,8 @@ export function scalarUnion(
   const dated = dates && hasDate(type);
   const isArray = (t: ts.Type) => {
     const { name = '', declarations } = t.getSymbol() ?? {};
-    return /^(?:Readonly)?Array$/.test(name) && !!declarations?.every(builtIn);
+    // An ambient augmentation does not change the runtime Array.isArray tag.
+    return /^(?:Readonly)?Array$/.test(name) && !!declarations?.some(builtIn);
   };
   const array = arrays && type.isUnion() && type.types.some(isArray);
   const called = dates && (type.isUnion() ? type.types : [type]).some(isFunction);
