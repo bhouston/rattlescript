@@ -31,6 +31,7 @@ module.exports = {
             'case-studies/date-fns',
             'case-studies/dayjs',
             'case-studies/decimaljs',
+            'case-studies/deepseek-harness',
             'case-studies/es-toolkit',
             'case-studies/excalidraw',
             'case-studies/express',
