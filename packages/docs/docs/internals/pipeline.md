@@ -212,6 +212,8 @@ A function can use a top-level `let` that `numberVariable` in `var-scope.ts` acc
 
 For a local initialized by an array-returning call, `mutableLocal` in `lower-arrays.ts` checks the callee's `newArray` flag. The callee must prove that every return produces a new array. A function that can return an input has `sharesInput` instead, so the caller cannot change its result. `mutableCopy` evaluates the call once and applies the usual checks for aliases and bounds on mutable locals.
 
+For a `const` pattern on a literal, `literalPattern` in `lower-locals.ts` saves each scalar element before binding any names. A conditional between two literals saves the test once and uses it to select each element. Skipped positions still evaluate their expressions.
+
 For destructuring assignment into scalar locals declared without an initializer or into initialized `let` locals in an array pattern, `literalStores` matches the pattern against a literal for both type inference and lowering. `assign` saves every value in an IR constant before checking each target and preserves possible interruptions at array iterator steps. For a `const` pattern on an array result, `variables` evaluates the call once, then checks an indexed read for each binding. The contract must establish that these positions exist.
 
 For a local array copy, `checkArrayBinding` checks assignments to the binding before lowering a `let` or `var` to an IR constant. A separate check handles element writes. `objectKeys` diagnoses the additional enumerability and key restrictions needed to count array indexes.

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
+import { expectProofPair } from './proof-pair.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-array-patterns-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -40,4 +41,46 @@ test.each([true, false])('a swap reads both old values before assigning, isolate
   ]);
   expect((await check(text.replace('return low', 'return high'), isolated)).verified).toEqual([]);
   expect((await check(text.replace('let low', 'const low'), isolated)).verified).toEqual([]);
+});
+
+test('an array literal supplies each constant in order', async () => {
+  await expectProofPair({
+    source: `/** @ensures target: result === text + ',' */
+    export const subject = (text: string): string => {
+      const [comma, _dot] = [',', '.'];
+      return text + comma;
+    }`,
+    property: "result === text + ','",
+    replacement: "result === text + '.'",
+    witness: { text: '""' },
+  });
+});
+
+test('a conditional chooses a single array literal', async () => {
+  await expectProofPair({
+    source: `/** @ensures target: result <= 0 */
+    export const subject = (name: string, other: string) => {
+      const [shorter, longer] = name.length <= other.length ? [name, other] : [other, name];
+      return shorter.length - longer.length;
+    };`,
+    property: 'result <= 0',
+    replacement: 'result > 0',
+    witness: { name: expect.any(String), other: expect.any(String) },
+  });
+});
+
+test('a pattern with a default on a literal is refused', async () => {
+  const text = `/** @returns {string}
+   * @ensures true */
+   export function mark(){const [a = 'x'] = ['y'];return a;}`;
+  expect((await check(text, false)).diagnostics[0]?.message).toMatch(/plain names/);
+});
+
+test('a skipped element still checks bounds on the chosen branch', async () => {
+  const text = `/** @param {readonly string[]} xs
+   * @returns {string}
+   * @ensures result === 'y' */
+   export function mark(xs){const [,a] = xs.length ? [xs[0], 'y'] : ['x', 'y'];return a;}`;
+  expect(await check(text, false)).toEqual({ verified: ['mark'], diagnostics: [] });
+  expect((await check(text.replace('xs.length ?', '!xs.length ?'), false)).diagnostics[0]?.message).toMatch(/bounds/);
 });
