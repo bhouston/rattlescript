@@ -1963,9 +1963,30 @@ export function lowerOnce(signature: Signature, environment: Environment, number
   return true;
 }
 
-/** Refuses the call of `assert`, of `invariant` or of a lemma that nothing gets to. It would read as a proved fact. */
-function refuseUnreached(lowering: Lowering, root: ts.Node) {
+/** Check arguments before lowering calls and refuse unreachable assertions, invariants and lemmas. */
+function checkCalls(lowering: Lowering, root: ts.Node) {
   const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+      const { checker } = lowering;
+      for (const arg of node.arguments ?? []) {
+        const type = checker.getTypeAtLocation(arg);
+        const buffer = (type.isUnionOrIntersection() ? type.types : [type]).some((part) => {
+          const symbol = part.getSymbol();
+          return (
+            symbol?.name === 'Buffer' &&
+            symbol.declarations?.some(
+              (d) => platformFile(d.getSourceFile()) || packOf(d.getSourceFile().fileName) === 'node',
+            )
+          );
+        });
+        const expected = buffer && checker.getContextualType(arg);
+        if (expected && viewOf(expected) === 'Uint8Array')
+          fail(
+            arg,
+            'Cannot pass a Buffer to a Uint8Array parameter. Buffer.slice shares memory instead of copying it, and Buffer.fill can throw for out-of-range positions. Pass a plain Uint8Array',
+          );
+      }
+    }
     if (ts.isCallExpression(node) && unreached(node)) {
       const name = marker(lowering.checker, node);
       const states = name === 'assert' || name === 'invariant' || name === 'lemma';
@@ -1983,7 +2004,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     checkVars(signature.declaration, environment.checker);
   }
   const lowering = new Lowering(signature, environment, expression, statement, lowerBody);
-  if (!signature.fn.trusted) refuseUnreached(lowering, signature.declaration);
+  if (!signature.fn.trusted) checkCalls(lowering, signature.declaration);
   lowering.numbers = numbers;
   const { checker, declaration, fn, objects, returnsVoid, fieldsRead, methods } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));

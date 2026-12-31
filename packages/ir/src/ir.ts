@@ -656,7 +656,16 @@ export function expressions(s: Stmt): Expr[] {
     case 'if':
       return [s.test];
     case 'write':
-      return [s.object, s.index, s.value, s.count, s.from?.object, s.from?.index, s.moved?.from, s.moved?.offset].filter((e) => e !== undefined);
+      return [
+        s.object,
+        s.index,
+        s.value,
+        s.count,
+        s.from?.object,
+        s.from?.index,
+        s.moved?.from,
+        s.moved?.offset,
+      ].filter((e) => e !== undefined);
     case 'throw':
     case 'start':
       return s.values;

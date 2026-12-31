@@ -343,7 +343,12 @@ test.each([
   ['an empty source past the end', 'b.length === 3', 'true', 'b.set([], 4);'],
   ['a negative offset', 'a.length === 3', 'true', 'a.set(a, -1);'],
   ['a source that shares memory', 'a.length === 3 && b.length === 5', 'b[2] === a[0]', 'b.set(a, 2);'],
-  ['a contradiction', 'b.length === 4', 'false', 'b.fill(1, 1, 3); const c = b.slice(1); b.set(c, 1); c.fill(3);'],
+  [
+    'a contradiction',
+    'b.length === 4',
+    'false',
+    'b.fill(1, 1, 3); const c = new Uint8Array(b.subarray(1)); b.set(c, 1); c.fill(3);',
+  ],
 ])('a write to a typed array is refused: %s', async (_, requires, ensures, body) => {
   const { verified, messages } = await checkPlain(
     `/** @requires ${requires}\n * @ensures ${ensures} */\nexport function f(a: Uint8Array, b: Uint8Array): void { ${body} }`,
@@ -537,20 +542,20 @@ export function f(b: Uint8Array): void { b.fill(300, 2, 5); }`,
     'a negative start',
     `/** @requires b.length > 5
  * @ensures b.every((x, i) => x === (i < b.length - 2 ? old(b[i]) : 1)) */
-export function f(b: Uint8Array): void { b.fill(1, -2); }`,
+export function f(b: Uint16Array): void { b.fill(1, -2); }`,
     ['fill(1, -2)', 'fill(1, -1)'],
   ],
   [
     'slice',
     `/** @requires b.length === 4
  * @ensures result.length === 2 && result[0] === b[1] && result[1] === b[2] */
-export function f(b: Uint8Array): Uint8Array { return b.slice(1, 3); }`,
-    ['slice(1, 3)', 'slice(0, 2)'],
+export function f(b: Uint8Array): Uint8Array { return new Uint8Array(b.subarray(1, 3)); }`,
+    ['subarray(1, 3)', 'subarray(0, 2)'],
   ],
   [
     'a slice with an end before its start',
     `/** @ensures result.length === 0 */
-export function f(b: Uint8Array): Uint8Array { return b.slice(3, 2); }`,
+export function f(b: Uint8Array): Uint8Array { const c = new Uint8Array(b); return c.slice(3, 2); }`,
     ['slice(3, 2)', 'slice(2, 3)'],
   ],
   [
@@ -586,4 +591,62 @@ export function f(a: Uint8Array, b: Uint8Array): void { b.set(a, 2); }`,
   const wrong = await checkPlain(text.replace(from!, to!));
   expect(wrong.verified).toEqual([]);
   expect(wrong.messages).not.toEqual([]);
+});
+
+test('a Buffer cannot be passed to a Uint8Array parameter', async () => {
+  const report = await check(
+    `
+    function size(b: Uint8Array): number
+      ensures result === b.length;
+    { return b.length; }
+    export function caller(b: Buffer): number
+      ensures result === b.length;
+    { return size(b); }`,
+    'node',
+  );
+  expect(report.diagnostics.map((d) => d.message)).toEqual([expect.stringContaining('Buffer.slice')]);
+  expect(report.verified).not.toContain('caller');
+});
+
+test.each([
+  'const c = b.slice(); b[0] = 1; return c[0]!;',
+  'const c = b.slice(); c[0] = 1; return b[0]!;',
+  'const alias = b; const c = alias.slice(); a.fill(1); return c[0]!;',
+  'b.fill(1, -1); return 0;',
+  'b.fill(1, 0, 5); return 0;',
+])('refuses behavior that differs for a Buffer: %s', async (body) => {
+  const result = await checkPlain(`/** @requires b.length === 4
+   * @ensures true */
+  export function f(a: Uint8Array, b: Uint8Array): number { ${body} }`);
+  expect(result).toEqual({
+    verified: [],
+    messages: [expect.stringContaining(body.startsWith('b.fill') ? 'Buffer.fill' : 'Buffer.slice')],
+  });
+});
+
+test('a slice can be read when no write can change its bytes', async () => {
+  expect(
+    await checkPlain(`/** @requires b.length === 4
+   * @ensures result === b[1] */
+  export function f(b: Uint8Array): number { const c = b.slice(1); return c[0]!; }`),
+  ).toEqual({ verified: ['f'], messages: [] });
+});
+
+test('a slice of a parameter cannot escape as a fresh copy', async () => {
+  const result = await checkPlain(`/** @ensures result.length === b.length */
+    export function f(b: Uint8Array): Uint8Array { return b.slice(); }`);
+  expect(result.messages).toEqual([expect.stringContaining('new Uint8Array(bytes.subarray(start, end))')]);
+});
+
+test('a fresh Uint8Array clamps fill positions and copies sliced bytes', async () => {
+  expect(
+    await checkPlain(`/** @ensures result === 7 */
+    export function f(): number {
+      const b = new Uint8Array(2);
+      b.fill(7, -1, 3);
+      const c = b.slice(1);
+      b[1] = 0;
+      return c[0]!;
+    }`),
+  ).toEqual({ verified: ['f'], messages: [] });
 });
