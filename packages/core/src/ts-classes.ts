@@ -457,7 +457,23 @@ export function classesAsJavaScript(
         if (member.exclamationToken) remove(member.exclamationToken);
         if (member.questionToken) remove(member.questionToken);
         if (member.type) {
-          const code = type(member.type);
+          const same = twin.members[cls.members.indexOf(member)] as ts.PropertyDeclaration;
+          const ref = same.type;
+          const alias =
+            ref && ts.isTypeReferenceNode(ref) && !ref.typeArguments
+              ? resolveSymbol(ref.typeName, checker)?.declarations
+              : undefined;
+          const declaration = alias?.length === 1 ? alias[0] : undefined;
+          const body =
+            declaration && ts.isTypeAliasDeclaration(declaration) && !declaration.typeParameters
+              ? declaration.type
+              : undefined;
+          const code =
+            body &&
+            ts.isUnionTypeNode(body) &&
+            body.types.every((t) => ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal))
+              ? type(body)
+              : type(member.type);
           const whole = ts.isFunctionOrConstructorTypeNode(member.type) || ts.isConditionalTypeNode(member.type);
           const declared = member.questionToken ? `${whole ? `(${code})` : code}|undefined` : code;
           document(member, [`@type {${declared}}`]);
