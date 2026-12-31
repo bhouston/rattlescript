@@ -71,7 +71,11 @@ export function functionType(
   };
   const refuse = (node: ts.Node, sort: string) =>
     fail(node, `A value of the type ${sort} is unsupported as an argument or a result of a function parameter`);
-  const params = declaration.parameters.map((p) => {
+  // Represent only the required prefix. Every checked call must omit the same
+  // trailing arguments, even if their types would otherwise be supported.
+  let count = declaration.parameters.length;
+  while (declaration.parameters[count - 1]?.questionToken) count--;
+  const params = declaration.parameters.slice(0, count).map((p) => {
     // `function(number): boolean` in a comment has no names.
     if ((p as { name?: ts.Node }).name) parameterName(p);
     else if (p.dotDotDotToken) fail(p, 'Only simple required parameters are supported');
@@ -113,7 +117,7 @@ export function parameterCall(
   const type = fn.functions![name]!;
   if (type.void && !statement) fail(node, 'Void functions cannot be used as values');
   if (node.questionDotToken || node.arguments.length !== type.params.length || node.arguments.some(ts.isSpreadElement))
-    fail(node, `Pass exactly the ${type.params.length} arguments that the type of ${name} declares`);
+    fail(node, `Pass exactly the ${type.params.length} required arguments of ${name} and omit optional arguments`);
   const arrays: string[] = [];
   const args = node.arguments.flatMap((arg, i): Expr[] => {
     const sort = type.params[i]!;
