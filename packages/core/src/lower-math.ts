@@ -165,13 +165,14 @@ export function aliasCall(lowering: Lowering, node: ts.CallExpression, scope: Sc
 export function mathCall(
   lowering: Lowering,
   node: ts.CallExpression,
-  receiver: ts.Expression,
+  original: ts.Expression,
   method: string,
   scope: Scope,
   mode: Mode,
 ): Typed | undefined {
   const { checker, libs, mixed, float64, quotients } = lowering;
   const loc = location(node);
+  let receiver = original;
   if (method === 'is') {
     const value = namedConstant(receiver, checker, lowering.constants)?.initializer;
     if (value && ts.isIdentifier(value) && value.text === 'Object') receiver = value;
