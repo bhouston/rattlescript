@@ -960,15 +960,17 @@ export function wrongStores(
     );
   };
   /** The problem of a store in a base class or an interface that gives the field a wider type than the class of the reader. */
-  const widerStore = (store: FieldChange, key: string, target: ts.Type) => {
+  const widerStore = (store: FieldChange, key: string, target: ts.Type, indexed = false) => {
     const value = placeValue(store);
     const given = value ? [checker.getTypeAtLocation(value)] : storedTypes(store.node);
     if (!given || !ts.isExpression(store.node) || ts.isClassLike(store.object)) return;
     // The initializer in the derived class comes after the constructor of the base class.
     const code = store.object.kind === ts.SyntaxKind.ThisKeyword && ts.findAncestor(store.node, ts.isFunctionLike);
     if (code && ts.isConstructorDeclaration(code)) return;
-    const field = checker.getPropertyOfType(checker.getTypeAtLocation(store.object), key);
-    if (!field || checker.isTypeAssignableTo(checker.getTypeOfSymbol(field), target)) return;
+    const receiver = checker.getTypeAtLocation(store.object);
+    const field = checker.getPropertyOfType(receiver, key);
+    const type = field ? checker.getTypeOfSymbol(field) : indexed ? receiver.getStringIndexType() : undefined;
+    if (!type || checker.isTypeAssignableTo(type, target)) return;
     const wrong = given.map((type) => mismatch(type, target)).find((found) => found);
     // The type of a new object does not say that a spread can make a member `undefined`.
     const lost = !wrong && value && lostMember(value, [], checker, target);
@@ -1607,6 +1609,26 @@ export function wrongStores(
     for (const source of [...files, ...apart]) visitAll(source, visit);
     return found.get(literal) ?? [];
   };
+  /** Members whose casts can give a parameter an incorrect value even without a later assignment. */
+  let castMembers: Map<string, ts.PropertyAssignment[]> | undefined;
+  const assertedMembers = (key: string) => {
+    if (!castMembers) {
+      castMembers = new Map();
+      for (const source of [...files, ...apart])
+        visitAll(source, (node) => {
+          if (!ts.isPropertyAssignment(node) || !ts.isObjectLiteralExpression(node.parent)) return;
+          let value = node.initializer;
+          while (ts.isParenthesizedExpression(value) && !castType(value)) value = value.expression;
+          if (!ts.isAssertionExpression(value) && !castType(value)) return;
+          const name = memberKey(node.name);
+          if (name === undefined) return;
+          const list = castMembers!.get(name) ?? [];
+          list.push(node);
+          castMembers!.set(name, list);
+        });
+    }
+    return castMembers.get(key) ?? [];
+  };
   /** New objects that can lose a member even though no code writes directly to that member. */
   const spreads = (source: ts.SourceFile) => {
     const found: { node: ts.Expression; types: ts.Type[]; lost: ReturnType<typeof membersOf> }[] = [];
@@ -1779,7 +1801,8 @@ export function wrongStores(
     const ctor = isStatic && cls?.name && checker.getSymbolAtLocation(cls.name);
     const owner = shape?.type ?? (ctor ? checker.getTypeOfSymbol(ctor) : checker.getTypeAtLocation(cls!));
     const property = checker.getPropertyOfType(owner, key);
-    const declared = property && checker.getTypeOfSymbol(property);
+    const indexType = asked && !property ? owner.getStringIndexType() : undefined;
+    const declared = property ? checker.getTypeOfSymbol(property) : indexType;
     // A function knows nothing about a field of its own type `T`, except the constraint.
     const target = declared && asked ? (checker.getBaseConstraintOfType(declared) ?? declared) : declared;
     if (literal && target && !generic)
@@ -1823,8 +1846,19 @@ export function wrongStores(
       )
         return true;
       const from = ts.isClassLike(object) ? object : origin(object);
-      // The object of a wider type, such as one with only optional members, is rarely the one of the parameter.
-      if (asked) return [object, from].some((node) => mayFit(node, literal!, checker, !declares(node)));
+      if (asked) {
+        if ([object, from].some((node) => mayFit(node, literal!, checker, !declares(node)))) return true;
+        // A wider receiver matters when an object of the checked type reaches it in this program.
+        if (ts.isClassLike(from) || !checker.isTypeAssignableTo(owner, checker.getTypeAtLocation(from))) return false;
+        return flows()
+          .originsOf(from)
+          .some((node) => {
+            if (node === from) return false;
+            // A fresh literal assigned directly to the wider type has no narrower alias yet.
+            const contextual = ts.isObjectLiteralExpression(node) && checker.getContextualType(node);
+            return contextual ? mayFitType(contextual, owner, checker, true) : mayFit(node, owner, checker, true);
+          });
+      }
       const holds = (one: FieldChange['object']) => (cls ? mayHold(one, cls, subclasses, checker) : shape!.fits(one));
       if (holds(object) || (from !== object && holds(from))) return true;
       // A variable or a parameter of type `any` holds what the code gives it.
@@ -1883,7 +1917,8 @@ export function wrongStores(
       const dynamic =
         store.key === undefined &&
         ts.isElementAccessExpression(store.node) &&
-        isCalculated(store.node.argumentExpression, store.node.expression, key);
+        (isCalculated(store.node.argumentExpression, store.node.expression, key) ||
+          (!!indexType && canBe(store.node.argumentExpression, key)));
       if (!dynamic && !changes(store, key, checker)) continue;
       if (dynamic && isUnread(store.object)) continue;
       if (!mayBe(store.object, dynamic)) {
@@ -1911,7 +1946,7 @@ export function wrongStores(
       const plain = !named && value && target && !mismatch(checker.getTypeAtLocation(unwrap(value)), target);
       const wrong: { message: string; start?: number; passed?: boolean } | undefined =
         (plain && !isApart.has(source) ? undefined : misfitAt(store, asks)) ??
-        (target && !generic ? widerStore(store, key, target) : undefined);
+        (target && !generic ? widerStore(store, key, target, !!indexType) : undefined);
       // An object of a generic class says which types its parameters stand for.
       const object = generic && !ts.isClassLike(store.object) ? origin(store.object) : store.object;
       const instance = checker.getPropertyOfType(checker.getNonNullableType(checker.getTypeAtLocation(object)), key);
@@ -2015,6 +2050,12 @@ export function wrongStores(
     if (found) return sharedProblem(key, found);
     // A function gets a new object also without a store. A method compares it with the field that holds it.
     if (asked && target) {
+      for (const field of assertedMembers(key)) {
+        const type = checker.getContextualType(field.parent) ?? checker.getTypeAtLocation(field.parent);
+        if (!mayFitType(type, owner, checker, true)) continue;
+        const problem = pickedMismatch(field.initializer, target, from);
+        if (problem) return `Field ${key} is given a value of another type ${at(field)}: ${problem.message}`;
+      }
       incomplete ??= [...files, ...apart].flatMap(spreads);
       for (const { node, types, lost } of incomplete) {
         const loss = lost.get(key);
