@@ -1,0 +1,5 @@
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -1690 +1690 @@
+-    resolution: {integrity: sha512-+qrrma5/bL+hcG20mfaEeC8SLopqoyd1RjcKFMRu++3SAXyrTKuvuIjBJCn/NyN7X+kV+QrJG67BCHX38Rzw+g==, tarball: https://npm.jsr.io/~/11/@jsr/deno__graph/0.86.9.tgz}
++    resolution: {integrity: sha512-LGBEIC0BkOXRyouISXJezux42QvvXIVkyN2TiA8sy5O9h5PWXAy+emasgYEopvi2nAbSCzlidDw67JBgnNu3sQ==, tarball: https://npm.jsr.io/@jsr/deno__graph/-/deno__graph-0.86.9.tgz}
