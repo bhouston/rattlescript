@@ -239,6 +239,27 @@ export function optionalPath(
     if (ts.isPropertyAccessExpression(node) && !lowering.skips(node) && node.name.text === 'length') return;
     if (lowering.skips(node) || !ts.isElementAccessExpression(node))
       return fail(node, `Read an array of objects by index, as in ${name}[i]. This form is unsupported`);
+    const { checker } = lowering;
+    if (
+      typeof parent.sort !== 'string' &&
+      maybeOf(parent.sort) &&
+      checker.isArrayType(checker.getNonNullableType(checker.getTypeAtLocation(node)))
+    ) {
+      // Only integral keys can name a row of a dense array. Represent a
+      // non-index by the same absent element as an out-of-bounds read.
+      const index = lowering.expression(node.argumentExpression, scope, mode);
+      const loc = location(node);
+      const yes = convert(index, 'number', node.argumentExpression);
+      if (index.sort === 'float64')
+        return elementPath(parent, {
+          kind: 'conditional',
+          test: { kind: 'math', method: 'isSafeInteger', args: [index.expr], loc },
+          yes,
+          else: { kind: 'literal', value: -1, loc },
+          loc,
+        });
+      return elementPath(parent, yes);
+    }
     const at = lowering.expected(node.argumentExpression, scope, mode, 'number');
     return elementPath(parent, at);
   }

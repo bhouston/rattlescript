@@ -1180,6 +1180,8 @@ export function arraySort(
     const type = checker.getNonNullableType(checker.getTypeFromTypeNode(element));
     if (plain !== 'local' && !policy.method && literalValues(type))
       return of(declared(primitive(type, element), value, checker, policy) as Scalar);
+    // Nullable rows are handled by rowShape with a separate presence tag.
+    if (missing && plain === 'parameter' && checker.isArrayType(type)) return;
     // `elementShape` takes objects.
     if (missing && (!(type.flags & ts.TypeFlags.Object) || checker.isArrayLikeType(type)))
       fail(

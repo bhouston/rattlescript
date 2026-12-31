@@ -1416,6 +1416,18 @@ export function elementShape(
  */
 export function rowShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
   const row = arrayType(type, checker)?.element;
+  if (row) {
+    const given = checker.getTypeFromTypeNode(row);
+    const nil = nilOf(given);
+    if ((nil.null || nil.undefined) && checker.isArrayType(checker.getNonNullableType(given))) {
+      // Expose only the length under a presence guard. A cell read would also
+      // have to guard the row identity before indexing it.
+      return maybeElement(
+        [{ name: 'length', sort: 'number', refinement: 'NonNegativeInteger' }],
+        nullable('boolean', nil) as Nullable,
+      );
+    }
+  }
   const element = arrayType(row, checker)?.element;
   if (!element) return;
   // Nothing would check the range where a call passes such an array.
