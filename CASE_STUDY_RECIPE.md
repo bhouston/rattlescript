@@ -3,7 +3,7 @@
 **A case study tests VerifyScript on code that was not written for it.** The worker adds contracts to as many functions as possible and reports three things:
 
 1. The functions that VerifyScript verifies, and why coverage cannot go further.
-2. The bugs that come up while writing the contracts, checking them, replaying counterexamples with `vsc replay` and running the built-in generated inputs.
+2. The bugs that come up while reading the code for the contracts, writing the contracts, checking them, replaying counterexamples with `vsc replay` and running the built-in generated inputs.
 3. The limitations and wrong proofs of VerifyScript, each with a reproduction.
 
 **VerifyScript is the only testing tool.** Use all of it: the proofs, the counterexamples, `vsc replay` and the built-in [generated inputs](packages/docs/docs/generated-inputs.md). Do not use other test tools or write your own random generators, and do not go looking for bugs in any other way.
@@ -171,7 +171,8 @@ For each one, save a reproduction in `<results>/<slug>/`: the smallest file that
 
 A bug is **confirmed** if all of these hold:
 
-- It came up through a contract: `vsc check` or `vsc replay` showed a counterexample, the built-in generated inputs found a failure, a proof needed a precondition that callers do not know about, or no honest contract could be written.
+- It came up during the verification. You noticed it while reading the code to write a contract, `vsc check` or `vsc replay` showed a counterexample, the built-in generated inputs found a failure, a proof needed a precondition that callers do not know about, or no honest contract could be written. All of these count the same, because nobody can work out the right contract and ignore a bug in the code. Do not separate them in the report or the totals.
+- A contract shows it, or you can say why no honest contract can be written.
 - You did not know it from the original project. Do not read its issues or pull requests for ideas. A bug that you read about first does not count, and a contract written for a reported bug does not change that. List such bugs in `rejected`.
 - You saw the original code of the base commit misbehave on that input, through the public API.
 - The expected result follows from the project's documentation, types, tests or name, from a language standard or from a sibling function.
@@ -295,7 +296,7 @@ Write `<results>/<slug>.json`:
       "status": "confirmed | suspected",
       "doubt": "",
       "functions": [""],
-      "found_by": "counterexample | generated input | needed precondition | no honest contract",
+      "found_by": "reading for the contract | counterexample | generated input | needed precondition | no honest contract",
       "evidence": "the output of vsc, or the promise that cannot be stated",
       "input": "",
       "observed": "",
