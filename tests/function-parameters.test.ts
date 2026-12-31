@@ -573,3 +573,25 @@ export function caller(t: Translate): string | null { return note(true, t); }`,
     ),
   ).toEqual({ verified: ['note', 'caller'], messages: '' });
 });
+
+test('a generic handler is a value without a proof of its calls', async () => {
+  const code = `type Handler = <T>(value: T) => T
+/** @ensures result === text */
+export const apply = (text: string, handler: Handler): string => (handler === undefined ? text : text)`;
+  expect(await check(code)).toEqual({ verified: ['apply'], messages: '' });
+  expect(await check(code.replace('result === text', 'result !== text'))).toEqual({
+    verified: [],
+    messages: 'Postcondition failed',
+  });
+  expect(await check(code.replace('result === text', "typeof handler === 'function'"))).toEqual({
+    verified: ['apply'],
+    messages: '',
+  });
+  expect(await check(code.replace('result === text', 'handler === undefined'))).toEqual({
+    verified: [],
+    messages: 'Postcondition failed',
+  });
+  expect((await check(code.replace('? text : text', '? text : handler(text)'))).messages).toContain(
+    'Only direct calls',
+  );
+});
