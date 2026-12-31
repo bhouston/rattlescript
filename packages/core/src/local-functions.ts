@@ -308,14 +308,13 @@ export function refuseChanges(fn: CheckedFunction, checker: ts.TypeChecker, star
     );
 }
 
-/** Reject what no function inside a function can have, whatever its body is. */
-function checkHead(fn: Inner) {
+/** Reject what no function inside a function can have, whatever its body is. With `all`, each parameter gets a value. */
+function checkHead(fn: Inner, all = false) {
   if (fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) || fn.asteriskToken)
     fail(fn, 'A function that is called where it is written, or passed on, cannot be async or a generator');
   if (fn.typeParameters) fail(fn, 'A function inside a function cannot have type parameters');
   for (const p of fn.parameters) {
-    parameterName(p);
-    if (p.questionToken) fail(p, 'Only simple required parameters are supported');
+    parameterName(p, all && !!p.questionToken);
   }
 }
 
@@ -360,8 +359,8 @@ function single({ body }: Inner, checker?: ts.TypeChecker): ts.Expression | unde
  * The one expression that is the body. It is lowered where the function is called, so it can only read. A function of
  * the module comes with a checker. Its body says all that its guarantees do.
  */
-function bodyOf(fn: Inner, checker?: ts.TypeChecker): ts.Expression {
-  checkHead(fn);
+function bodyOf(fn: Inner, checker?: ts.TypeChecker, all = false): ts.Expression {
+  checkHead(fn, all);
   const value = single(fn, checker);
   if (!value)
     return fail(
@@ -429,7 +428,10 @@ function moved(e: Expr, loc: Expr['loc'], node: ts.Node): Expr {
   return { ...mapChildren(e, (child) => moved(child, loc, node)), loc };
 }
 
-/** A call of a function inside the checked one is its body, with the arguments as constants. */
+/**
+ * A call of a function inside the checked one is its body, with the arguments as constants. A built-in function that
+ * calls it gives the `values` of the arguments. Then a body that calls another function gets no object or array.
+ */
 export function inline(
   lowering: Lowering,
   node: ts.CallExpression,
@@ -437,16 +439,18 @@ export function inline(
   scope: Scope,
   mode: Mode,
   use: Use,
+  values?: Typed[],
 ): Typed {
   if (lowering.projected)
     fail(node, 'A function inside a method or inside a function checked with --isolated is unsupported');
-  checkHead(fn);
+  checkHead(fn, !!values);
   const count = fn.parameters.length;
   if (
-    node.questionDotToken ||
-    node.typeArguments ||
-    node.arguments.length !== count ||
-    node.arguments.some(ts.isSpreadElement)
+    !values &&
+    (node.questionDotToken ||
+      node.typeArguments ||
+      node.arguments.length !== count ||
+      node.arguments.some(ts.isSpreadElement))
   )
     fail(node, `Pass exactly the ${count} arguments that the function declares`);
   noteCall(lowering, node, fn);
@@ -456,16 +460,21 @@ export function inline(
       node,
       'A function inside a function cannot call itself. Move it to the top level of the module and give it @decreases',
     );
-  if (!single(fn)) return expand(lowering, node, fn, scope, mode, use);
-  const value = bodyOf(fn);
+  const calls = (at: ts.Node): boolean =>
+    (ts.isCallExpression(at) && (callsInner(lowering, at) || !!lowering.signatureOf(at.expression))) ||
+    !!ts.forEachChild(at, calls);
+  if (!single(fn) || (values && calls(fn.body!))) return expand(lowering, node, fn, scope, mode, use, values);
+  const value = bodyOf(fn, undefined, !!values);
   // JavaScript evaluates every argument before the body, in the scope of the call.
-  const given = node.arguments.map((arg) => {
-    const value = lowering.expression(arg, scope, mode);
-    // An object, an array or a collection has no value that a name could stand for.
-    if (!isScalar(value.sort) || value.object)
-      fail(arg, 'An argument of a function inside a function has to be a number, a bigint, a boolean or a string');
-    return value;
-  });
+  const given =
+    values ??
+    node.arguments.map((arg) => {
+      const value = lowering.expression(arg, scope, mode);
+      // An object, an array or a collection has no value that a name could stand for.
+      if (!isScalar(value.sort) || value.object)
+        fail(arg, 'An argument of a function inside a function has to be a number, a bigint, a boolean or a string');
+      return value;
+    });
   const inner = new Map(scope);
   const params = fn.parameters.map((p, i) => {
     const name = lowering.freshCallbackBinding();
@@ -531,7 +540,15 @@ function captures(lowering: Lowering, fn: Inner, found = new Map<ts.Symbol, ts.I
  * function of its own without a contract, whose body the engine runs at the call. What it reads of the functions around
  * it are more parameters, which get the values that the names have when the call runs. So it cannot write to them.
  */
-function expand(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: Scope, mode: Mode, use: Use): Typed {
+function expand(
+  lowering: Lowering,
+  node: ts.CallExpression,
+  fn: Inner,
+  scope: Scope,
+  mode: Mode,
+  use: Use,
+  values?: Typed[],
+): Typed {
   const { checker, policy } = lowering;
   const root = lowering.outer ?? lowering;
   if (lowering.methods || root.methods)
@@ -542,8 +559,8 @@ function expand(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: S
       'A function inside a function whose body has statements can only be called in code that runs, and not in a contract, an assertion, the test of a loop or a callback',
     );
   const { body } = fn;
-  if (!body || !ts.isBlock(body)) return fail(fn, 'Expected a function with a body');
-  for (const statement of body.statements) {
+  if (!body) return fail(fn, 'Expected a function with a body');
+  for (const statement of ts.isBlock(body) ? body.statements : []) {
     if (clauseOf(checker, statement))
       fail(
         statement,
@@ -589,13 +606,14 @@ function expand(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: S
     const sort = hasDate(checker.getTypeAtLocation(p)) ? undefined : parameterSort(p, checker, policy, true);
     if (!isScalar(sort))
       fail(
-        node.arguments[i]!,
+        node.arguments[i] ?? p,
         'An argument of a function inside a function has to be a number, a bigint, a boolean or a string',
       );
     return { name: p.name.getText(), sort: sort as Sort };
   });
-  const given = node.arguments.map((arg, i) => {
-    const value = lowering.expression(arg, scope, mode);
+  const given = (values ?? node.arguments).map((from, i) => {
+    const arg = values ? fn.parameters[i]! : node.arguments[i]!;
+    const value = 'expr' in from ? from : lowering.expression(arg as ts.Expression, scope, mode);
     if (!isScalar(value.sort) || value.object)
       fail(arg, 'An argument of a function inside a function has to be a number, a bigint, a boolean or a string');
     return convert(value, params[i]!.sort, arg);
@@ -689,9 +707,9 @@ function expand(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: S
   } finally {
     running.delete(fn);
   }
-  const values = reads.flatMap(({ from }): Expr[] => (from ? [{ kind: 'var', name: from, loc }] : []));
-  if (lowered.params.length !== given.length + values.length) fail(node, 'Unsupported parameters');
-  return { sort, expr: { kind: 'call', loc, name, args: [...given, ...values] } };
+  const known = reads.flatMap(({ from }): Expr[] => (from ? [{ kind: 'var', name: from, loc }] : []));
+  if (lowered.params.length !== given.length + known.length) fail(node, 'Unsupported parameters');
+  return { sort, expr: { kind: 'call', loc, name, args: [...given, ...known] } };
 }
 
 /** Whether a call is one of a function inside the checked one, or of a function that is written as the callee. */

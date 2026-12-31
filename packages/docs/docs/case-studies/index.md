@@ -4,18 +4,19 @@ title: Case studies
 
 # Case studies
 
-We used VerifyScript to find **558 bugs in 67 of 76 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
+We used VerifyScript to find **585 bugs in 70 of 79 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
 
 We count a mistake once, even if it affects several functions. We reproduce each bug through the original project’s public API. We list suspected bugs separately and exclude them from the totals.
 
 ## Open source case studies
 
-We checked forks of 63 open-source projects. We found **524 bugs affecting 801 functions and methods** in 56 of them. Some bugs require unusual inputs or extreme values.
+We checked forks of 66 open-source projects. We found **551 bugs affecting 835 functions and methods** in 59 of them. Some bugs require unusual inputs or extreme values.
 
 | Project                                       | Bugs | Functions affected | What we found                                                                                                                                           |
 | --------------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [Anime.js](animejs.md)                        |   12 |                 16 | Random numbers could leave their range, reversing did not turn many endless animations around, and a documented loop value ended an animation at once.  |
 | [Archify](archify.md)                         |    3 |                  5 | The label of a connector with two points sits near the start instead of the middle, so a valid diagram is rejected.                                     |
+| [Astryx](astryx.md)                           |   11 |                 16 | Text after a closed bracket disappears while Markdown streams in, and two headings can get the same id.                                                 |
 | [Axios](axios.md)                             |    0 |                  0 | No bugs found.                                                                                                                                          |
 | [Chart.js](chartjs.md)                        |   10 |                  8 | Hidden slices moved to other data, the hover mode `index` missed points on a reversed axis, and areas in horizontal charts filled to the wrong side.    |
 | [chroma.js](chromajs.md)                      |    2 |                  6 | Mixing two ordinary colors in `hsv` or `hcg` could throw an error.                                                                                      |
@@ -40,6 +41,7 @@ We checked forks of 63 open-source projects. We found **524 bugs affecting 801 f
 | [gltf-progressive](gltf-progressive.md)       |   19 |                 15 | Textures lost their UV channel when a sharper version loaded, and a mesh could keep its most detailed version when it was far away.                     |
 | [God's Eye View](gods-eye-view.md)            |    2 |                  2 | Two aircraft position messages that do not belong together can give a latitude of 145°.                                                                 |
 | [Hono](hono.md)                               |    0 |                  0 | No bugs found.                                                                                                                                          |
+| [HyperFrames](hyperframes.md)                 |   15 |                 17 | Some animations that fade in are read as never visible, and a bent volume curve gets louder than its own points.                                        |
 | [Immer](immer.md)                             |    1 |                  1 | With the plugin for array methods, `slice` with a fraction returned empty elements.                                                                     |
 | [jsdiff](jsdiff.md)                           |    5 |                  7 | Patch emails with Windows line endings did not parse, and a patch could add a stray carriage return to a file.                                          |
 | [Koa](koa.md)                                 |    0 |                  0 | No bugs found.                                                                                                                                          |
@@ -67,6 +69,7 @@ We checked forks of 63 open-source projects. We found **524 bugs affecting 801 f
 | [Recharts](recharts.md)                       |    1 |                  1 | Interpolation missed its endpoint.                                                                                                                      |
 | [Recordly](recordly.md)                       |    5 |                  5 | Chinese captions get spaces between the words, and a GIF that should play once plays twice.                                                             |
 | [Simple Statistics](simple-statistics.md)     |    8 |                  9 | Repeated values broke class breaks and density estimates, and a permutation test missed ties.                                                           |
+| [T3 Code](t3code.md)                          |    1 |                  1 | A duration of almost one second shows as 1000 milliseconds.                                                                                             |
 | [Three.js](threejs.md)                        |   10 |                 85 | Sharing an object broke 50 methods, a scene could lose a subtree and large angles never finished.                                                       |
 | [TLA-ts](tla-ts.md)                           |    2 |                  2 | Names that start with `WF_` or `SF_` give a syntax error in TLA+, and a model file with a dot in its name does not parse.                               |
 | [TradingAgents](tradingagents.md)             |   15 |                 27 | A currency pair cannot be combined with a stock in dollars, and a citation such as `[e7-e7]` makes the program hang.                                    |

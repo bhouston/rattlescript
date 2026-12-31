@@ -112,6 +112,11 @@ const patterns = [
   /^[^\s]$/i,
   /^a$/m,
   /^a$|^b/m,
+  // Punctuation without a backslash. A formatter must not add one.
+  /a]/,
+  /^[^]]$/,
+  /a{,2}/,
+  /^{a}$/,
   /(ab|a)(c|bcd)(d*)$/,
   /^(?:a|ab)(?:c|bcd)$/,
   /^(a*)*b$/,
@@ -149,6 +154,46 @@ const patterns = [
   /^(?:([ab])\1)+$/,
   /([ab])(?!\1)[ab]/,
   /^(([ab])\2)-\1$/,
+  // Word boundaries
+  /\ba/,
+  /a\b/,
+  /\Ba\B/,
+  /^\b$/,
+  /[a-]\b[a-]/,
+  /\b(?:a|-)?\b-/,
+  /\bs/i,
+  // Lookbehind, and ^ after another part
+  /(?<=a)b/,
+  /(?<!a)b/,
+  /(?<=^|-)a/,
+  /(?<!^|-)a/m,
+  /(?<=a|b)$/,
+  /(?<=ab)c/,
+  /(?<!ab|^)c/,
+  /(?<=^a)b/,
+  /(?<=\n)^a/m,
+  /a?^b/,
+  /[^]^b/m,
+  /([ab])(?<=a)\1/,
+  // The u flag
+  /^.$/u,
+  /^.{2}$/u,
+  /^[^a]+$/u,
+  /^😀$/u,
+  /^\u{1f600}|\ud83d$/u,
+  /^\ud83d/u,
+  /\ude00$/u,
+  /[^\u{1f600}]/u,
+  /[😀-😂]/u,
+  /[^a][^a]/u,
+  /k/iu,
+  /\u017f/iu,
+  /^\W$/iu,
+  /[^\W]\b/iu,
+  /^\p{ASCII}+$/u,
+  /\P{ASCII}/u,
+  /\p{White_Space}/u,
+  /^(😀|a)\1$/u,
 ];
 
 // Small deterministic generator over units chosen to separate the cases above.
@@ -224,6 +269,18 @@ test('regex membership agrees with RegExp.prototype.test on random and boundary 
     '\u017f',
     ' \u00a0\u2028\ufeff\u3000',
     'a\nb\n',
+    'a]',
+    'a{,2}',
+    '{a}',
+    '-a',
+    'b-a',
+    'a-b',
+    '\nb',
+    '😀😀',
+    '\ude00\ud83d',
+    '😁',
+    '\ud83da',
+    'k\u017f',
   ];
   for (let i = 0; i < 80; i++) inputs.push(next());
   for (const pattern of patterns) {
@@ -333,7 +390,6 @@ describe('assertions and backreferences', () => {
 test.each([
   ['/a/g', 'Unsupported regular expression /a/g: the g flag makes test() stateful'],
   ['/a/y', 'Unsupported regular expression /a/y: the y flag makes test() stateful'],
-  ['/a/u', 'Unsupported regular expression /a/u: the u flag'],
   ['/a/v', 'Unsupported regular expression /a/v: the v flag'],
   ['/(.)\\1/', 'Unsupported regular expression /(.)\\1/: a backreference to a group that can match more than 64 texts'],
   [
@@ -346,16 +402,20 @@ test.each([
   ]),
   ['/([ab]{3})([ab]{3})([ab]{3})([ab]{3})\\1\\2\\3\\4/', ': too many combinations of its parts'],
   ['/(a)\\2/', 'Unsupported regular expression /(a)\\2/: backreferences'],
-  ['/(?<=a)b/', 'Unsupported regular expression /(?<=a)b/: lookbehind'],
-  ['/(?<!a)b/', 'Unsupported regular expression /(?<!a)b/: lookbehind'],
+  ['/a(?<=ba)/', ': a lookbehind of more than one character after another part'],
+  ['/(?<=(?<=a)b)c/', ': an assertion here'],
+  ['/(?<=(a))\\1/', ': a backreference to a group that is not always matched before it'],
+  ['/(?:\\bx)+/', ': an assertion in a repeated group'],
+  ['/(?:.a)+/u', ': a set such as . or [^a] in a repeated group or a lookbehind with the u flag'],
+  ['/(?<=.a)b/u', ': a set such as . or [^a] in a repeated group or a lookbehind with the u flag'],
+  ['/\\B/u', ': an assertion in a pattern that can match an empty string, with the u flag'],
+  ['/(😀)\\1/iu', ': a backreference to a surrogate pair with the i flag'],
+  ['/^\\p{L}/u', ': a large Unicode property here'],
+  ['/\\-/u', 'Unsupported regular expression'],
   ['/(?:(?!a).)*/', 'Unsupported regular expression /(?:(?!a).)*/: an assertion in a repeated group'],
-  ['/(?=\\bx)/', 'Unsupported regular expression /(?=\\bx)/: word boundaries'],
   ['/(?<x>a)/', 'Unsupported regular expression /(?<x>a)/: named groups and modifiers'],
   ['/(?<x>a)$b/', 'Unsupported regular expression /(?<x>a)$b/: named groups and modifiers'],
-  ['/\\bx/', 'Unsupported regular expression /\\bx/: word boundaries'],
   ['/\\p{L}/', 'Unsupported regular expression /\\p{L}/: the escape \\p'],
-  ['/a{,2}/', 'Unsupported regular expression /a{,2}/: an unescaped {'],
-  ['/a]/', 'Unsupported regular expression /a]/: an unescaped ]'],
   ['/\\012/', 'Unsupported regular expression /\\012/: the escape \\0'],
   ['/\\u{41}/', 'Unsupported regular expression /\\u{41}/: the escape \\u{41}'],
   ['/[\\d-z]/', 'Unsupported regular expression /[\\d-z]/: a range with a class escape'],
@@ -364,7 +424,6 @@ test.each([
   ['/)/', 'Unsupported regular expression /)/: an unbalanced parenthesis'],
   ['/a{3,2}/', 'Unsupported regular expression /a{3,2}/: an out-of-order repetition count'],
   ['/a**/', 'Unsupported regular expression /a**/: a repeated quantifier'],
-  ['/a?^b/', 'Unsupported regular expression /a?^b/: the anchor ^ after another part'],
   ['/(?:a|$)+/', 'Unsupported regular expression /(?:a|$)+/: an assertion in a repeated group'],
 ])('rejects %s', (regex, message) => {
   // TypeScript itself rejects some of these; the parser must not depend on that.
@@ -376,8 +435,8 @@ const matchForm =
 const searchForm = 'search needs one argument, which is a regular expression literal or a constant that holds one';
 
 test('rejected patterns are reported at the literal', async () => {
-  const result = await check(`export function f(s: string): boolean { return /(?<=a)b/.test(s) || /a/g.test(s); }`);
-  expect(result.messages).toEqual(['Unsupported regular expression /(?<=a)b/: lookbehind']);
+  const result = await check(`export function f(s: string): boolean { return /(?<n>a)b/.test(s) || /a/g.test(s); }`);
+  expect(result.messages).toEqual(['Unsupported regular expression /(?<n>a)b/: named groups and modifiers']);
 });
 
 test.each([
@@ -386,15 +445,35 @@ test.each([
   ['Boolean(s.match(/a/))', matchForm],
   ["(s.match(/a/) || s) === 'b'", matchForm],
   ['s.match(/a/y) === null', 'Unsupported regular expression /a/y: the y flag makes test() stateful'],
-  ['s.match(/(?<=a)b/) === null', 'Unsupported regular expression /(?<=a)b/: lookbehind'],
+  ['s.match(/(?<n>a)b/) === null', 'Unsupported regular expression /(?<n>a)b/: named groups and modifiers'],
   ["s.search('a.') === 0", searchForm],
   ['s.search(/a/y) === 0', 'Unsupported regular expression /a/y: the y flag makes test() stateful'],
-  ['s.search(/\\ba/) === 0', 'Unsupported regular expression /\\ba/: word boundaries'],
+  ['s.search(/(?:\\ba)*/) === 0', 'Unsupported regular expression /(?:\\ba)*/: an assertion in a repeated group'],
   ['(/a/g).test(s)', 'Unsupported regular expression /a/g: the g flag makes test() stateful'],
   ['/a/.exec(s) === null', 'Only regex.test(s) with a regular expression literal and a string argument is supported'],
 ])('rejects %s', async (expr, message) => {
   const result = await check(`export function f(s: string): boolean { return ${expr}; }`);
   expect(result.messages).toEqual([message]);
+});
+
+test('a large Unicode property has bounds, which the claims of a contract have to respect', async () => {
+  const claims = [
+    ["implies(result, s !== '')", "implies(result, s !== 'abc')"],
+    ["implies(s === 'été' || s === '日本', result)", "implies(s === '\\u0100', !result)"],
+    ["implies(s.includes(' '), !result)", "implies(s.includes(' '), result)"],
+    // A letter above U+00FF is only known to be possible.
+    ["implies(result, !s.startsWith('-'))", "implies(s === '\\u0101', result)"],
+  ];
+  const f = (claim: string, k: number) =>
+    `/** @ensures ${claim} */\nexport function f${k}(s: string): boolean { return /^[\\p{L}\\p{N}]+$/u.test(s); }\n`;
+  const report = await check(claims.flat().map(f).join(''));
+  expect(report.verified).toEqual(['f0', 'f2', 'f4', 'f6']);
+  expect(report.messages).toEqual(claims.map(() => 'Postcondition failed'));
+  expect(() => parseRegex('/(?!\\p{L})a/u')).toThrow('a large Unicode property in a negative lookahead or lookbehind');
+  // Less is known of a cased string, but nothing wrong.
+  const cased = await check(`/** @ensures implies(s === 'a', !result) */
+export function up(s: string): boolean { return /^\\p{Lu}+$/u.test(s.toUpperCase()); }`);
+  expect(cased.verified).toEqual([]);
 });
 
 test('checked exports evaluate regex preconditions at runtime', async () => {
@@ -450,13 +529,11 @@ test.each([
 });
 
 test.each([
-  ['a flag with a state', 'const re = /\\s/g;', ''],
   ['another value', 'var re = /\\s/;', 'export function h() { re = /x*/; }'],
   ['let', 'let re = /\\s/;', ''],
   ['another method', 'const re = /\\s/;', 're.test = () => true;'],
   ['another method in parentheses', 'const re = (/\\s/);', '(re).test = () => true;'],
   ['a cast', 'const re = /\\s/;', '(/** @type {any} */ (re)).test = () => true;'],
-  ['lastIndex', 'const re = /\\s/;', '(re).lastIndex = 5;'],
   ['source assignment', 'const re = /a/;', "re.source = 'x';"],
   [
     'search of another object',

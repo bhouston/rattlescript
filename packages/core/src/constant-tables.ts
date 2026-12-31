@@ -216,8 +216,8 @@ function onlyReads(id: ts.Identifier, calls: (field: ts.AccessExpression) => boo
 }
 
 /**
- * Whether an expression with a regular expression is only tested: `re.test(s)`, `(a ? re : other).test(s)`, or the value
- * of a const in a function whose uses are only tested. So no other code gets the object.
+ * Whether an expression with a regular expression is only tested: `re.test(s)`, `re.exec(s)`, `(a ? re : other).test(s)`,
+ * or the value of a const in a function whose uses are only tested. So no other code gets the object.
  */
 export function onlyTested(given: ts.Node, seen = new Set<ts.Node>()): boolean {
   let use = given;
@@ -225,7 +225,11 @@ export function onlyTested(given: ts.Node, seen = new Set<ts.Node>()): boolean {
     use = use.parent;
   const { parent } = use;
   if (ts.isPropertyAccessExpression(parent) && parent.expression === use)
-    return parent.name.text === 'test' && ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
+    return (
+      ['test', 'exec'].includes(parent.name.text) &&
+      ts.isCallExpression(parent.parent) &&
+      parent.parent.expression === parent
+    );
   if (!ts.isVariableDeclaration(parent) || !ts.isIdentifier(parent.name) || seen.has(parent)) return false;
   const { name, parent: list } = parent;
   if (!(list.flags & ts.NodeFlags.Const) || !ts.isVariableStatement(list.parent) || ts.isSourceFile(list.parent.parent))
@@ -302,6 +306,7 @@ export function tableProblem(
   reason: (value: ts.Expression) => string | undefined = () => undefined,
   /** The names that a calculated key can have, if its type lists them. */
   keys: (key: ts.Expression) => string[] | undefined = () => undefined,
+  followAliases = false,
 ): string | undefined {
   const file = d.getSourceFile();
   const knownEntry = (value: ts.Expression) => {
@@ -338,12 +343,32 @@ export function tableProblem(
     if (ts.isPropertyAccessExpression(field)) return names.has(field.name.text);
     return !!keys(field.argumentExpression)?.every((name) => names.has(name));
   };
-  const use = namesOf(file)
-    .get(d.name.getText())!
-    .find(
-      (id) =>
-        id !== d.name && !isLabel(id) && bindingsOf(id).includes(d.name as ts.Identifier) && !onlyReads(id, calls),
-    );
+  // A second name for a table exposes every use of that name, including writes and exports.
+  const pending = new Set([d]);
+  let use: ts.Identifier | undefined;
+  for (const binding of pending) {
+    use = namesOf(file)
+      .get((binding.name as ts.Identifier).text)!
+      .find((id) => {
+        if (id === binding.name || isLabel(id) || !bindingsOf(id).includes(binding.name as ts.Identifier)) return false;
+        const alias = id.parent;
+        if (
+          followAliases &&
+          ts.isVariableDeclaration(alias) &&
+          alias.initializer === id &&
+          ts.isIdentifier(alias.name) &&
+          ts.isVariableStatement(alias.parent.parent) &&
+          ts.isSourceFile(alias.parent.parent.parent) &&
+          ts.getCombinedNodeFlags(alias) & ts.NodeFlags.Const &&
+          !(ts.getCombinedModifierFlags(alias) & ts.ModifierFlags.Export)
+        ) {
+          pending.add(alias);
+          return false;
+        }
+        return !onlyReads(id, calls);
+      });
+    if (use) break;
+  }
   if (!use) return;
   const { line } = file.getLineAndCharacterOfPosition(use.getStart());
   if (

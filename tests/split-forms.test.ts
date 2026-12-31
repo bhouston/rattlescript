@@ -258,6 +258,14 @@ export function f(s: string, t: string, n: int, a: readonly string[]): string { 
   expect(report.messages.join('\n')).toContain(message);
 });
 
+test('no part has a character that a replacement removed', async () => {
+  const lines = (text: string) => `const p = s.replace(/\\r\\n?/g, '${text}').split(/\\n|;/); return p;`;
+  const claim = "result.every((line) => !line.includes('\\r') && !line.includes('\\n'))";
+  await prove([['s: string', 'readonly string[]', claim, lines('\\n')]]);
+  const wrong = `/** @ensures ${claim} */\nexport function f(s: string): readonly string[] { ${lines('$&')} }`;
+  expect((await check(wrong)).verified).toEqual([]);
+}, 60_000);
+
 test('works on JavaScript, with the built-in functions only', async () => {
   const code = (own: string) => `${own}
 /** @param {string} s
