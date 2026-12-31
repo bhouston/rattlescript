@@ -388,6 +388,31 @@ function present(type: ts.TypeNode): ts.TypeNode | undefined {
   return rest.length === 1 ? rest[0] : undefined;
 }
 
+// Expose only numeric keys to the record heap. A read or write of any omitted key fails in data().
+function parameterRecord(node: ts.TypeLiteralNode) {
+  const keys = new Set<string>();
+  const record = new Map<string, ts.TypeNode>();
+  for (const member of node.members) {
+    if (
+      !ts.isPropertySignature(member) ||
+      !ts.isIdentifier(member.name) ||
+      member.questionToken ||
+      member.modifiers?.length ||
+      !member.type ||
+      member.name.text === '__proto__' ||
+      member.name.text !== member.name.getText() ||
+      keys.has(member.name.text)
+    )
+      return;
+    keys.add(member.name.text);
+    const inner = present(member.type);
+    if (inner && ts.isTypeLiteralNode(inner)) continue;
+    if (member.type.kind !== ts.SyntaxKind.NumberKeyword) return;
+    record.set(member.name.text, member.type);
+  }
+  if (record.size) return { file: node.getSourceFile(), name: '<record>', record };
+}
+
 /** `a ?? b` or `a || b`. */
 const isFallback = (node: ts.Node): node is ts.BinaryExpression =>
   ts.isBinaryExpression(node) && /^(?:\?\?|\|\|)$/.test(node.operatorToken.getText());
@@ -844,10 +869,9 @@ function lowerWith(
       ts.isTypeLiteralNode(node) &&
       !defaultOf(method, param) &&
       !canBeOmitted(param) &&
-      jsdocFields(node, 'float64');
-    if (inline && inline.every((field) => field.sort === 'float64')) {
-      const type = classFieldType(node);
-      if (!type || typeof type === 'string' || !type.record) return;
+      parameterRecord(node);
+    if (inline) {
+      const type = inline;
       // Use the ordinary object heap so the argument can alias the receiver.
       for (const key of type.record.keys()) methods.checkRecordField(key, param);
       const declared: Declared = { sort: 'object', type };
