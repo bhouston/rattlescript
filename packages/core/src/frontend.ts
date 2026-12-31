@@ -3929,6 +3929,31 @@ export function lower(
         : [],
     )
     .map(codeOf);
+  // The built-in objects with a method of the prototype of a string, or none if code of the project names one of them
+  // other than to call it or as an argument, or can find the prototype of a text.
+  const stringOwners = new Map<string, ts.Type[] | undefined>();
+  const ownersOf = (key: string, file: ts.SourceFile) => {
+    if (stringOwners.has(key)) return stringOwners.get(key);
+    const owners = checker
+      .getSymbolsInScope(file, ts.SymbolFlags.Interface)
+      .filter((one) => one.members?.has(ts.escapeLeadingUnderscores(key)) && one.declarations?.every(builtIn));
+    const called = ({ parent }: ts.Identifier) =>
+      ts.isTypeNode(parent) || ts.isCallExpression(parent) || ts.isNewExpression(parent);
+    const exposed = [...all].some((file) => {
+      if (file.isDeclarationFile) return false;
+      const ids = namesOf(file);
+      return (
+        ['getPrototypeOf', '__proto__', 'constructor'].some((name) => ids.has(name)) ||
+        owners.some(({ name }) => ids.get(name)?.some((id) => !called(id)))
+      );
+    });
+    const types = owners.map((one) => checker.getDeclaredTypeOfSymbol(one));
+    const generic = types.some((type) => (type as ts.InterfaceType).typeParameters?.length);
+    const isText = owners.some(({ name }) => name === 'String');
+    const found = isText && !generic && !exposed ? types : undefined;
+    stringOwners.set(key, found);
+    return found;
+  };
   // Whether a write to a member can replace that of a built-in. It cannot replace it on
   // the prototype of a function or a class of the project, unless code gives that one another prototype, nor on a
   // constant with an object literal. For any other object, neither its type nor `new` is a proof: TypeScript accepts a
@@ -3966,6 +3991,13 @@ export function lower(
       });
       if (!exposedRegex && writes && !(writes instanceof Unsupported) && !writes.bindings.has(given.text)) return false;
     }
+    // Nor on an object whose type does not admit a text, for a method that only texts have.
+    const owners = ownersOf(key, given.getSourceFile());
+    const types = [given, object].map((node) => {
+      const type = checker.getTypeAtLocation(node);
+      return type.flags & ts.TypeFlags.TypeParameter ? (type.getConstraint() ?? checker.getUnknownType()) : type;
+    });
+    if (owners && !owners.some((owner) => types.some((type) => checker.isTypeAssignableTo(owner, type)))) return false;
     return !(
       declared &&
       ts.isVariableDeclaration(declared) &&
