@@ -146,7 +146,9 @@ export function copiedValues(
     const id = to && [idOf(to), idOf(given.value), given.from, '', at, '', more.index].join();
     if (!to || !id || seen.has(id)) return;
     seen.add(id);
-    flows.set(to, [...(flows.get(to) ?? []), { ...given, at, ...more }]);
+    const list = flows.get(to) ?? [];
+    list.push({ ...given, at, ...more });
+    flows.set(to, list);
     count++;
   };
   const overrides = new Map<string, Code[]>();
@@ -414,8 +416,15 @@ export function copiedValues(
             for (const value of values) if (value !== arg) add(p, { value, from: [] });
     }
   };
+  // Only the search for origins groups alternative names at one position of a path.
+  type Keys = readonly string[];
+  type Path<K extends Keys = never> = readonly (string | K)[];
   /** A read of a value, or of what a path of members reads from it. */
-  type Read = readonly [value: ts.Expression | ts.BindingPattern, path: readonly string[], why?: Why | undefined];
+  type Read<K extends Keys = never> = readonly [
+    value: ts.Expression | ts.BindingPattern,
+    path: Path<K>,
+    why?: Why | undefined,
+  ];
   const partsOf = (type: ts.Type) => (type.isUnion() ? type.types : [type]);
   const related = (a: ts.Type, b: ts.Type) => {
     const [first, second] = [a, b].map((type) => checker.getBaseTypeOfLiteralType(type));
@@ -460,14 +469,25 @@ export function copiedValues(
     if (!uses.every((use) => bindingOf(use) !== d.name || isRead(use))) return;
     return (flows.get(d) ?? []).filter((flow) => flow.index === undefined || flow.index === place);
   };
+  const keysByType = new Map<ts.Type, Keys>();
+  const keysOf = (value: ts.Expression) => {
+    const type = typeOf(value);
+    let keys = keysByType.get(type);
+    if (!keys) {
+      keys = checker
+        .getPropertiesOfType(type)
+        .filter((member) => !declaredInPlatform(member))
+        .map((member) => member.name);
+      keysByType.set(type, keys);
+    }
+    return keys;
+  };
   /** The reads of a member whose name is not known, or of an element. */
   const anyMember = (value: ts.Expression, path: readonly string[]): Read[] => {
     const reads: Read[] = [[value, path]];
     // Both walks discard longer paths in depthOf. A cyclic read such as x = x[key] would
     // otherwise queue a fifth level of every combination of keys just to discard it.
-    if (path.length < maxMemberDepth)
-      for (const member of checker.getPropertiesOfType(typeOf(value)))
-        if (!declaredInPlatform(member)) reads.push([value, [member.name, ...path]]);
+    if (path.length < maxMemberDepth) for (const key of keysOf(value)) reads.push([value, [key, ...path]]);
     return reads;
   };
   /** Whether a name is only a key of a dictionary, and no member of its type. */
@@ -510,12 +530,13 @@ export function copiedValues(
     // A default does not count for a later assignment to the variable.
     return !!initializer && value !== initializer && !modifies(value.parent);
   };
+  const allows = (key: string | Keys, name: string) => (typeof key === 'string' ? key === name : key.includes(name));
   /** What a declaration gives the variable of a name, and what other code does. */
-  const givenToVariable = (d: ts.Declaration, path: readonly string[]): Read[] => {
+  const givenToVariable = <K extends Keys>(d: ts.Declaration, path: Path<K>): Read<K>[] => {
     const own = (flows.get(d) ?? [])
       // A read of the whole object also reads the member.
-      .filter(({ at }) => at.every((name, i) => i >= path.length || name === path[i]))
-      .map(({ at, value, from, why }): Read => [value, [...from, ...path.slice(at.length)], why]);
+      .filter(({ at }) => at.every((name, i) => i >= path.length || allows(path[i]!, name)))
+      .map(({ at, value, from, why }): Read<K> => [value, [...from, ...path.slice(at.length)], why]);
     if (ts.isVariableDeclaration(d)) {
       if (ts.isCatchClause(d.parent)) {
         const visit = (node: ts.Node) => {
@@ -538,8 +559,12 @@ export function copiedValues(
     return [...own, ...givenToVariable(d.parent.parent, isNamed ? [name, ...path] : path)];
   };
   /** The places that a read can get its value from. */
-  const sourcesOf = (node: ts.Node, path: readonly string[]): Read[] => {
-    const all = (...values: ts.Expression[]) => values.map((value): Read => [value, path]);
+  const sourcesOf = <K extends Keys = never>(
+    node: ts.Node,
+    path: Path<K>,
+    computed: (value: ts.Expression, path: Path<K>) => Read<K>[],
+  ): Read<K>[] => {
+    const all = (...values: ts.Expression[]) => values.map((value): Read<K> => [value, path]);
     if (ts.isAwaitExpression(node) || ts.isSpreadElement(node)) return all(node.expression);
     if (ts.isConditionalExpression(node)) return all(node.whenTrue, node.whenFalse);
     if (ts.isBinaryExpression(node)) {
@@ -552,7 +577,9 @@ export function copiedValues(
     if (ts.isArrayLiteralExpression(node)) return all(...node.elements);
     if (ts.isObjectLiteralExpression(node)) {
       const [name, ...rest] = path;
-      const found: Read[] = [];
+      if (name !== undefined && typeof name !== 'string')
+        return name.flatMap((key) => sourcesOf<K>(node, [key, ...rest], computed));
+      const found: Read<K>[] = [];
       // The last property with a name replaces the ones before it.
       for (const p of node.properties.toReversed()) {
         if (ts.isSpreadAssignment(p)) {
@@ -563,7 +590,7 @@ export function copiedValues(
         if (name !== undefined && key !== undefined && key !== name) continue;
         const own = ts.isPropertyAssignment(p) ? p.initializer : ts.isShorthandPropertyAssignment(p) ? p.name : p;
         const values = ts.isExpression(own) ? [own] : hasBody(own) ? returned(own) : [];
-        found.push(...values.map((value): Read => [value, rest]));
+        found.push(...values.map((value): Read<K> => [value, rest]));
         if (name !== undefined && key === name) break;
       }
       return found;
@@ -573,14 +600,14 @@ export function copiedValues(
       if (code.length)
         return code.flatMap((fn) => {
           const wrong = wrongResults.get(fn);
-          return returned(fn).map((value): Read => [value, path, wrong ? () => wrong : undefined]);
+          return returned(fn).map((value): Read<K> => [value, path, wrong ? () => wrong : undefined]);
         });
       if (!isGeneric(declared?.type, checker)) return [];
       const [first] = node.arguments;
       const text = node.expression.getText();
       // The text is no part of the value that it describes.
       if (text === 'JSON.parse') return [];
-      if (first && /^Object\.(values|entries)$/.test(text)) return anyMember(first, path);
+      if (first && /^Object\.(values|entries)$/.test(text)) return computed(first, path);
       return all(
         ...receiverOf(node),
         ...node.arguments.filter((arg) => !hasBody(unwrap(arg))),
@@ -595,10 +622,10 @@ export function copiedValues(
     if (!isAccess(node)) return [];
     const key = ts.isPropertyAccessExpression(node) ? node.name.text : literalKey(node.argumentExpression);
     const given = ts.isElementAccessExpression(node) ? argumentsAt(node) : undefined;
-    if (given) return given.map(({ value, from, why }): Read => [value, [...from, ...path], why]);
+    if (given) return given.map(({ value, from, why }): Read<K> => [value, [...from, ...path], why]);
     const isElement = ts.isElementAccessExpression(node) && !ts.isStringLiteralLike(node.argumentExpression);
     if (isElement || key === undefined || inDictionary(typeOf(node.expression), key))
-      return anyMember(node.expression, path);
+      return computed(node.expression, path);
     const symbol = ts.isPropertyAccessExpression(node)
       ? checker.getSymbolAtLocation(node.name)
       : checker.getPropertyOfType(typeOf(node.expression), key);
@@ -610,7 +637,7 @@ export function copiedValues(
     const added = symbol?.valueDeclaration ? (flows.get(symbol.valueDeclaration) ?? []) : [];
     return [
       [node.expression, [key, ...path]],
-      ...added.map(({ value, from }): Read => [value, [...from, ...path]]),
+      ...added.map(({ value, from }): Read<K> => [value, [...from, ...path]]),
       ...all(...(getters ?? []).flatMap(returned)),
     ];
   };
@@ -624,18 +651,47 @@ export function copiedValues(
       !!(d && flows.get(d)?.some(({ members }) => members))
     );
   };
+  // Keep a computed key together until a literal needs to resolve its properties in order.
+  // Independent computed reads would otherwise form the Cartesian product of all the names.
+  const grouped = (value: ts.Expression, path: Path<Keys>): Read<Keys>[] => {
+    const reads: Read<Keys>[] = [[value, path]];
+    if (path.length < maxMemberDepth) {
+      const keys = keysOf(value);
+      if (keys.length) reads.push([value, [keys, ...path]]);
+    }
+    return reads;
+  };
+  const covers = (prefix: string | Keys, key: string | Keys) =>
+    prefix === key || (typeof key === 'string' ? allows(prefix, key) : key.every((name) => allows(prefix, name)));
   /** The expressions that give a value, on the way from its origin to a place. */
   const findOrigins = (value: ts.Expression): ts.Expression[] => {
     const found: ts.Expression[] = [];
-    const reads: Read[] = [[value, []]];
-    const visited = new Set<string>();
+    const reads: Read<Keys>[] = [[value, []]];
+    const visited = new Map<ts.Node, Path<Keys>[]>();
     for (const [given, path] of reads) {
       const node = ts.isExpression(given) ? unwrap(given) : given;
-      const id = [idOf(node), ...path].join();
-      if (visited.has(id) || (path.length && path.length > depthOf(typeOf(node), path[0]!))) continue;
-      visited.add(id);
+      // A whole object follows every source of each member. Only a path that reaches
+      // the empty path contributes an origin. The copy check below observes each step
+      // instead and must still follow every concrete path.
+      const seen = visited.get(node);
+      if (seen?.some((prefix) => prefix.length <= path.length && prefix.every((key, i) => covers(key, path[i]!))))
+        continue;
+      if (seen) seen.push(path);
+      else visited.set(node, [path]);
       if (!path.length && ts.isExpression(node)) found.push(node);
-      reads.push(...sourcesOf(node, path));
+      const first = path[0];
+      if (first !== undefined) {
+        const type = typeOf(node);
+        if (typeof first === 'string') {
+          if (path.length > depthOf(type, first)) continue;
+        } else {
+          const keys = first.filter((key) => path.length <= depthOf(type, key));
+          if (!keys.length) continue;
+          reads.push(...sourcesOf<Keys>(node, [keys, ...path.slice(1)], grouped));
+          continue;
+        }
+      }
+      reads.push(...sourcesOf<Keys>(node, path, grouped));
     }
     return found;
   };
@@ -674,7 +730,7 @@ export function copiedValues(
         const node = ts.isExpression(given) ? unwrap(given) : given;
         if (harmless.has(node)) continue;
         if (ts.isExpression(node) && membersLost(node)) return true;
-        for (const [next, path, why] of sourcesOf(node, [])) {
+        for (const [next, path, why] of sourcesOf(node, [], anyMember)) {
           if (path.some(hasWrong) || why?.([], false)) return true;
           nodes.add(next);
         }
@@ -748,7 +804,7 @@ export function copiedValues(
         const found = inObject(node, path, goal) ?? (ts.isExpression(node) && lost(node, path, isDefined));
         if (found) return found;
         const checked = ts.isIdentifier(node) && path.length <= 1 && checksOf(node)?.(path[0]);
-        for (const next of sourcesOf(node, path)) {
+        for (const next of sourcesOf(node, path, anyMember)) {
           const [source, inner, why] = next;
           const isReplaced = isDefined || !!checked || (!path.length && replacesMissing(node, source));
           const wrong = why?.(inner, isReplaced);

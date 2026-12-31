@@ -1271,3 +1271,36 @@ function walk(x: Tree, key: keyof Tree) { x = x[key]; (x as any).run(); }
   // Each walk needs the keys for 1 + 6 + 36 + 216 paths. Another level costs 1296 more per walk.
   expect(members.mock.calls.length).toBeLessThan(2000);
 });
+
+test('a computed path keeps its suffix, assignments and the last property of each name (#3133)', () => {
+  const file = join(directory, 'keys.ts');
+  writeFileSync(
+    file,
+    `
+interface Tree { a: Tree; b: Tree; c: Tree; d: Tree; e: Tree; f: Tree; value: Tree }
+function walk(key: keyof Tree, first: Tree, second: Tree, old: Tree, later: Tree) {
+  const initial = { a: { value: old }, b: { value: second } };
+  let tree = { ...initial, a: { value: first } } as Tree;
+  tree.c = { value: later } as Tree;
+  tree = tree[key];
+  return tree[key].value;
+}
+`,
+  );
+  const program = ts.createProgram([file], { noLib: true, strict: true });
+  const source = program.getSourceFile(file)!;
+  const checker = program.getTypeChecker();
+  const graph = copiedValues(
+    [source],
+    checker,
+    () => '',
+    () => undefined,
+  );
+  const walk = source.statements[1] as ts.FunctionDeclaration;
+  const result = walk.body!.statements.at(-1) as ts.ReturnStatement;
+  const lookups = vi.spyOn(checker, 'getPropertyOfType');
+  const origins = graph.originsOf(result.expression!).map((node) => node.getText());
+  expect(origins).toEqual(['tree[key].value', 'later', 'first', 'second']);
+  // Expanding the seven names independently at each step takes over 1,500 lookups.
+  expect(lookups.mock.calls.length).toBeLessThan(500);
+});
