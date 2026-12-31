@@ -167,7 +167,8 @@ export function copiedValues(
   };
   // Resolve receivers together with argument flows below. Looking one up here can ask for
   // the same method again, as in r = r.next() or r = wrap(r.next).
-  const receivers = new Map<ts.Expression, { name: string | undefined; members: Set<ts.Symbol> }>();
+  type Member = { declaration: ts.Declaration; name: string };
+  const receivers = new Map<ts.Expression, { name: string | undefined; members: Map<string, Member> }>();
   /**
    * The methods that a call through the type `any`, or through a cast, can run: those of the objects that the code gives the
    * receiver. A calculated name can select any compatible method on that object.
@@ -176,15 +177,13 @@ export function copiedValues(
     if (!isAccess(access)) return [];
     const name = ts.isPropertyAccessExpression(access) ? access.name.text : constantKey(access.argumentExpression);
     if (!isAny(access.expression) && unwrap(access.expression) === access.expression) return [];
-    const receiver = receivers.get(access.expression) ?? { name, members: new Set<ts.Symbol>() };
+    const receiver = receivers.get(access.expression) ?? { name, members: new Map<string, Member>() };
     receivers.set(access.expression, receiver);
-    return [...receiver.members].flatMap((symbol) =>
-      (symbol.declarations ?? []).flatMap((d) => {
-        if (hasBody(d)) return withOverrides(d, symbol.name);
-        const value = (d as { initializer?: ts.Expression }).initializer;
-        return value ? traceFunctions(value, visited) : [];
-      }),
-    );
+    return [...receiver.members.values()].flatMap(({ declaration, name }) => {
+      if (hasBody(declaration)) return withOverrides(declaration, name);
+      const value = (declaration as { initializer?: ts.Expression }).initializer;
+      return value ? traceFunctions(value, visited) : [];
+    });
   };
   const constantKey = (key: ts.Expression) => {
     const type = checker.getTypeAtLocation(key);
@@ -659,8 +658,14 @@ export function copiedValues(
     for (const [receiver, { name, members }] of receivers) {
       const size = members.size;
       const addMember = (symbol: ts.Symbol | undefined) => {
-        if (symbol?.declarations?.some((d) => hasBody(d) || (d as { initializer?: ts.Expression }).initializer))
-          members.add(symbol);
+        // A property of an instantiated type can have a fresh symbol at each lookup.
+        // Use the declaration and the name used to resolve overrides for convergence.
+        if (!symbol) return;
+        for (const declaration of symbol.declarations ?? []) {
+          if (!hasBody(declaration) && !(declaration as { initializer?: ts.Expression }).initializer) continue;
+          const key = idOf(declaration) + ':' + symbol.name;
+          if (!members.has(key)) members.set(key, { declaration, name: symbol.name });
+        }
       };
       const types = new Set<ts.Type>();
       for (const origin of findOrigins(receiver))
