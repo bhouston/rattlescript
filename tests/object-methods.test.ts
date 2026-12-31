@@ -171,3 +171,16 @@ test('an earlier spread and a tag in a string change nothing, and an error is re
     found: ["4:7 TS2322 Type 'string' is not assignable to type 'number'."],
   });
 });
+
+test('a typed object supplies the parameter and result of its arrow field', async () => {
+  const code = `const urls: Record<'main', (name: string) => string> = {
+  /** @ensures result.endsWith(name) */
+  main: name => \`https://main.example/\${name}\`,
+};
+export const all = [urls.main];`;
+  expect(await check(code, false, 'ts')).toEqual({ verified: ['urls.main'], found: [] });
+  expect(await check(code.replace('result.endsWith', '!result.endsWith'), false, 'ts')).toEqual({
+    verified: [],
+    found: ['2:16 Postcondition failed'],
+  });
+});
