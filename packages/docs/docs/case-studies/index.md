@@ -4,13 +4,13 @@ title: Case studies
 
 # Case studies
 
-We used VerifyScript to find **395 bugs in 52 of 62 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
+We used VerifyScript to find **396 bugs in 53 of 63 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
 
 We count a mistake once, even if it affects several functions. We reproduce each bug through the original project’s public API. We list suspected bugs separately and exclude them from the totals.
 
 ## Open source case studies
 
-We checked forks of 49 open-source projects. We found **361 bugs affecting 599 functions and methods** in 41 of them. Some bugs require unusual inputs or extreme values.
+We checked forks of 50 open-source projects. We found **362 bugs affecting 602 functions and methods** in 42 of them. Some bugs require unusual inputs or extreme values.
 
 | Project                                   | Bugs | Functions affected | What we found                                                                                                                                           |
 | ----------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -51,6 +51,7 @@ We checked forks of 49 open-source projects. We found **361 bugs affecting 599 f
 | [OpenLayers](openlayers.md)               |   11 |                 18 | The interior point of a polygon could lie outside it, simplifying a polygon with heights could give only NaN, and padding moved a rotated map.          |
 | [PixiJS](pixijs.md)                       |    5 |                  7 | A matrix multiplied by itself was wrong and query strings changed asset formats.                                                                        |
 | [PlayCanvas](playcanvas.md)               |   24 |                 40 | An animation could miss its exit time and loop forever, a 1D blend tree froze outside its points, and an exported texture could have no rows.           |
+| [Pretext](pretext.md)                     |    1 |                  3 | Text with emoji measured too wide if the font size was written as `calc(24px / 2)` or `12PX`.                                                           |
 | [qs](qs.md)                               |    3 |                  1 | A large parameter limit and very large array indexes lost parameters.                                                                                   |
 | [Ramda](ramda.md)                         |    2 |                 19 | Large moduli changed remainders and 18 functions threw on an object without `hasOwnProperty`.                                                           |
 | [React](react.md)                         |    5 |                  5 | React did not warn about a caption or column outside a table although hydration then failed, and it did not retry an error in hidden content.           |
