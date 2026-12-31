@@ -875,6 +875,15 @@ function recordField(
   // type in all functions, and a write could end what a test has found.
   if (anything(whole) && !policy.changes && !reading?.all && (!reading?.keys || reading.keys()))
     return { name, sort: 'unknown', ...mark };
+  // An indexed read can expose the kind of an array without giving its elements.
+  // Keep a missing key beside the declared value alternatives.
+  if (indexed && written && !policy.changes && !reading?.all) {
+    const kinds = scalarUnion(whole, sortParts(admit('boolean')), false, true);
+    if (kinds) {
+      refuseRestricted(written, checker, policy);
+      return { name, sort: 'unknown', refinement: kinds, ...mark };
+    }
+  }
   const list = names ? presentType(propType, checker) : propType;
   if (written && reading?.arrays && reading.keys && !isClassField(prop) && !indexed) {
     const map = mapShape(list, checker, policy, false, (value) => valueShape(value, checker, policy));
