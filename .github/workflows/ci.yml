@@ -120,25 +120,11 @@ jobs:
           tests/isolated-imports.test.ts tests/cli-output.test.ts tests/obligations.test.ts
           tests/record-params.test.ts tests/dom-pack.test.ts
 
-  ci:
-    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
-    needs: [static, test, sound, windows]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Require every job to succeed
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          echo "$RESULTS"
-          for result in $RESULTS; do
-            [ "$result" = success ] || exit 1
-          done
-
   # The concurrency group above tests one commit of next at a time and keeps only the newest waiting push,
   # so each run promotes the tip as it was when the run started.
   promote:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/next'
-    needs: ci
+    needs: [static, test, sound, windows]
+    if: success() && github.event_name == 'push' && github.ref == 'refs/heads/next'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
