@@ -58,6 +58,7 @@ import {
   reading,
   readableField,
   readsFieldArray,
+  inferredFields,
   jsdocFields,
   recordFields,
   presentType,
@@ -3668,14 +3669,23 @@ export function lower(
               )
           );
         const freshFields =
-          node.flags & ts.NodeFlags.JavaScriptFile &&
+          !written &&
+          !external &&
           !trusted &&
           !callback &&
           !proofOnly(node) &&
-          (newFields || !plain) &&
-          (projected || readonlyResult(commentReturnType(node)))
-            ? jsdocFields(commentReturnType(node), numericPolicy.defaultSort)
-            : undefined;
+          !givesPromise(node) &&
+          !(node.flags & ts.NodeFlags.JavaScriptFile) &&
+          newFields
+            ? inferredFields(result, checker, numericPolicy.defaultSort)
+            : node.flags & ts.NodeFlags.JavaScriptFile &&
+                !trusted &&
+                !callback &&
+                !proofOnly(node) &&
+                (newFields || !plain) &&
+                (projected || readonlyResult(commentReturnType(node)))
+              ? jsdocFields(commentReturnType(node), numericPolicy.defaultSort)
+              : undefined;
         const fields =
           identityResult || factory || uncallable
             ? undefined
