@@ -4,13 +4,13 @@ title: Case studies
 
 # Case studies
 
-We used VerifyScript to find **501 bugs in 62 of 71 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
+We used VerifyScript to find **503 bugs in 63 of 72 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
 
 We count a mistake once, even if it affects several functions. We reproduce each bug through the original project’s public API. We list suspected bugs separately and exclude them from the totals.
 
 ## Open source case studies
 
-We checked forks of 58 open-source projects. We found **467 bugs affecting 716 functions and methods** in 51 of them. Some bugs require unusual inputs or extreme values.
+We checked forks of 59 open-source projects. We found **469 bugs affecting 718 functions and methods** in 52 of them. Some bugs require unusual inputs or extreme values.
 
 | Project                                       | Bugs | Functions affected | What we found                                                                                                                                           |
 | --------------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -66,6 +66,7 @@ We checked forks of 58 open-source projects. We found **467 bugs affecting 716 f
 | [Recharts](recharts.md)                       |    1 |                  1 | Interpolation missed its endpoint.                                                                                                                      |
 | [Simple Statistics](simple-statistics.md)     |    8 |                  9 | Repeated values broke class breaks and density estimates, and a permutation test missed ties.                                                           |
 | [Three.js](threejs.md)                        |   10 |                 85 | Sharing an object broke 50 methods, a scene could lose a subtree and large angles never finished.                                                       |
+| [TLA-ts](tla-ts.md)                           |    2 |                  2 | Names that start with `WF_` or `SF_` give a syntax error in TLA+, and a model file with a dot in its name does not parse.                               |
 | [Turf](turf.md)                               |   21 |                 27 | Mean directions to the west and south were wrong, reducers skipped items, and weights had no effect.                                                    |
 | [tween.js](tweenjs.md)                        |    2 |                  4 | Bézier interpolation returned `NaN` with 172 control values.                                                                                            |
 | [Underscore](underscore.md)                   |    2 |                  2 | A range dropped its last value and a backward search returned an excluded index.                                                                        |
