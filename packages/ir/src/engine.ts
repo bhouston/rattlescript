@@ -7038,6 +7038,7 @@ class Execution {
     const limits = this.loopLimits.used();
     return {
       fn,
+      functions: this.functions,
       args,
       heap,
       domains,

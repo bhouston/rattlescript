@@ -40,6 +40,7 @@ import {
   isGeneric,
   isNullable,
   isPair,
+  holdsPair,
   nullable,
   sortParts,
   numericRefinement,
@@ -633,6 +634,11 @@ export function reading(keys?: () => Keys): Reading {
   return { open: [], budget: { left: 1000 }, ...(keys && { keys: () => (found ??= keys()) }) };
 }
 
+// A checked export validates these fields at the boundary. Leave them out of the proof inputs so that a
+// caller inside the project can still pass an object described by just the fields the function needs.
+const unread = new WeakMap<Shape, Shape>();
+export const unreadFields = (shape: Shape): Shape => unread.get(shape) ?? [];
+
 /** Why a key of an index signature that a function reads is not in the shape. */
 const refused = new WeakMap<Shape, Map<string, string>>();
 export const explain = (shape: Shape, reasons: Map<string, string>) => refused.set(shape, reasons);
@@ -689,6 +695,7 @@ function shapeOf(
   let problem: Unsupported | undefined;
   let indexed = false;
   const reasons = new Map<string, string>();
+  const omitted: Shape = [];
   refused.set(shape, reasons);
   const named = (key: string) =>
     list.some(({ node }) => {
@@ -725,10 +732,14 @@ function shapeOf(
         // An object without an input is there only for the code that names it.
         // One that can be missing is there only for a function that asks. A call could not give it from another type.
         // The same goes for an array, which a call has to give by its name.
-        if ((field.nil || field.array) && keys && !inner?.())
+        if ((field.nil || field.array) && keys && !inner?.()) {
           reasons.set(field.name, `Read ${field.name} by name, as in p.${field.name}`);
-        else if (typeof field.sort === 'string' || field.sort.length || inner?.()) shape.push(field);
-        else indexed = true;
+          if (!collectionFields([field]) && !holdsPair(field.sort)) omitted.push(field);
+        } else if (typeof field.sort === 'string' || field.sort.length || inner?.()) shape.push(field);
+        else {
+          if (unread.has(field.sort)) omitted.push(field);
+          indexed = true;
+        }
       } catch (e) {
         // Only a function that uses the field has to know why it is missing. See `refuseKey`.
         if (!(e instanceof Unsupported) || budget.left < 0 || all) throw e;
@@ -737,6 +748,7 @@ function shapeOf(
       }
     }
   }
+  if (omitted.length) unread.set(shape, omitted);
   // A parameter that the function only passes on or does not use needs no field.
   if (!shape.length && !indexed && !keys) throw problem!;
   return shape;

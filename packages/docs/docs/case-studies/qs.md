@@ -7,6 +7,17 @@ sidebar_label: qs
 
 [qs](https://github.com/ljharb/qs) parses and creates query strings with nested objects and arrays. We verified contracts on **30 of 104 functions and methods** and found that `qs.parse` loses parameters when a limit or an array index is very large.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/qs.git
+cd qs
+npm install
+npm run verify
+```
+
+The check verifies 30 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                              | Affected |
@@ -130,14 +141,3 @@ The result is `-1` or the position of a `]` after `open`. A bracket that closes 
 - Three contracts name limits that a caller of qs can exceed: `getSplitLimit`, `fitsInArray` and `indexAfter`. Without these limits, the check reports the counterexamples described above.
 - Checked functions are function declarations, because VerifyScript does not read contracts on function expressions. Some calculations are functions of their own, and two lookup tables are conditions or replacements. The project's 2,672 test assertions pass before and after these changes.
 - The study covers the folder `lib`.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/qs.git
-cd qs
-npm install
-npm run verify
-```
-
-The check verifies 30 functions. Last checked with VerifyScript 0.0.24.

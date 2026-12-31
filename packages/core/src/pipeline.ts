@@ -56,7 +56,7 @@ import { methodPlan, methodReplay } from './method-replay.js';
 import { regressionCase, replayPath, replayPlan } from './regression.js';
 import { classInvariants, contractClass } from './methods.js';
 import { schemaNames } from './schemas.js';
-import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
+import { classCaller, classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
 import { declaresType, importsHelper, leaveCallers, wordsOf } from './isolated.js';
 import {
   acceptedErrors,
@@ -73,6 +73,7 @@ import { indirectStores, outsideStores } from './outside-stores.js';
 import { namedWrites } from './module-writes.js';
 import { mayDerive, memberPlace, unrelatedObjects, type Overrider } from './patches.js';
 import { browserArguments, browserObjects, otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
+import { namesOf } from './scopes.js';
 import { boundArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
 import { shownName } from './object-methods.js';
 import { findJsx, location } from './unsupported.js';
@@ -284,14 +285,21 @@ const bareArray = (source: ts.SourceFile, error: ts.Diagnostic) =>
   javascriptFile.test(source.fileName) &&
   !inClass(source, error.start!);
 
-// Convert a type error, with a hint for a name whose import an isolated check leaves out.
-function typeError(error: ts.Diagnostic, imported?: ReadonlySet<string>): Diagnostic {
+// Convert a type error, with a hint for a declaration that an isolated check leaves out.
+function typeError(error: ts.Diagnostic, parsed?: Parsed): Diagnostic {
   const found = diagnostic(error);
   const name = errorText(error);
   if (error.code === 2367 && /[^!=][!=]=[^=]/.test(name))
     found.message += ' If the types differ, convert one value first and use === or !==';
-  if (undefinedName(error) && imported?.has(name))
+  if (undefinedName(error) && parsed?.imported?.has(name))
     found.message = `${name} is imported, and isolated functions cannot use imports. Try checking this file without --isolated`;
+  else if (undefinedName(error) && error.file && parsed?.isolatedTags?.get(name)?.length === 0) {
+    const use = namesOf(error.file)
+      .get(name)
+      ?.find((id) => id.getStart() === error.start);
+    if (use && ts.isCallExpression(use.parent) && use.parent.expression === use)
+      found.message = `${name} has no contract. Add a contract to ${name} or check this file without --isolated`;
+  }
   return found;
 }
 
@@ -479,7 +487,7 @@ function checkTypes(
     // The copy of an object method repeats the errors of the original.
     const reported = new Set<string>();
     for (const [i, error] of errors.entries()) {
-      const problem = typeError(error, parsedSource(file)?.imported);
+      const problem = typeError(error, parsedSource(file));
       const key = diagnosticKey(parsedSource(file)?.original(problem) ?? problem);
       if ((!contained || !missing(i)) && !reported.has(key)) diagnostics.push(problem);
       reported.add(key);
@@ -1436,6 +1444,11 @@ function classInputs(
     const names = new Set<string>();
     const checked = program.getSourceFile(file)!;
     for (const node of checked.statements) {
+      if (ts.isFunctionDeclaration(node) && node.name && classCaller(node) && untrusted.has(node)) {
+        // The ordinary pass reports the problem. Never check the projected body a second time.
+        names.add(node.name.text);
+        continue;
+      }
       const distrust = ts.isClassDeclaration(node) && node.name && untrusted.get(node);
       if (!distrust) continue;
       names.add(node.name!.text);

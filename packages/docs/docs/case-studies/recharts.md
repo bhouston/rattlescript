@@ -7,6 +7,19 @@ sidebar_label: Recharts
 
 [Recharts](https://github.com/recharts/recharts) lets React developers build charts from components, with layout helpers that turn chart data into screen coordinates. We verified contracts on **202 of 1,167 functions and methods** and found that interpolation can miss its endpoint.
 
+## Run it yourself
+
+```sh
+git clone --branch rattlescript-contracts https://github.com/bhouston/recharts.git
+cd recharts
+npm ci
+npm run verify
+```
+
+The check verifies 201 functions. It also reports one error for the class `RechartsAnimation`, whose seven contracts are [not proven](#why-coverage-stops-here), so the command ends with a failure. Last checked with VerifyScript 0.0.24.
+
+The contract of one more function, `makeDomainFinite`, is [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/recharts). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks it together with the branch, which gives the 202 verified functions.
+
 ## Bugs found
 
 | Bug                                                                                      | Affected      |
@@ -67,19 +80,6 @@ For `makeDomainFinite`, a lower endpoint of positive infinity becomes zero and a
 The contracts also cover axis direction, viewport and domain endpoints, pie label alignment, stroke widths, corner radii, size parsing, and the length and first two coefficients of the array returned by `cubicBezierFactor`. For example, swapping the endpoints returned by `applyViewportToRange` breaks the requirement that the full viewport preserve both coordinates exactly. For finite inputs, `normalizeAngle` gives a value from 0 inclusive to 180 exclusive. The distance in `distanceBetweenPoints` is nonnegative or NaN. Infinite coordinates can give NaN even when the points are equal.
 
 The denominator counts top-level functions and arrow functions and class methods in `src`, excluding constructors, test files and declarations without a body. It also leaves out 1,136 functions that are nested in another function, passed to a call such as `createSelector`, `createSlice` or `forwardRef`, written in an object literal or assigned to a class field. Some other studies count these functions under [#491](https://github.com/bhouston/verifyscript/issues/491).
-
-## Run it yourself
-
-```sh
-git clone --branch rattlescript-contracts https://github.com/bhouston/recharts.git
-cd recharts
-npm ci
-npm run verify
-```
-
-The check verifies 201 functions. It also reports one error for the class `RechartsAnimation`, whose seven contracts are [not proven](#why-coverage-stops-here), so the command ends with a failure. Last checked with VerifyScript 0.0.24.
-
-The contract of one more function, `makeDomainFinite`, is [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/recharts). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks it together with the branch, which gives the 202 verified functions.
 
 ## Why coverage stops here
 

@@ -145,7 +145,10 @@ export function truth(
   if (object?.known)
     return { kind: 'binary', op: '!==', left: expr, right: { kind: 'null', loc: expr.loc }, loc: expr.loc };
   if (sort === 'object') fail(node, 'An object is unsupported as a condition. Compare it with null or undefined');
-  if (isGeneric(sortParts(sort).base)) fail(node, opaque('A condition', sort));
+  if (isGeneric(sortParts(sort).base)) {
+    if (!isNullable(sort)) fail(node, opaque('A condition', sort));
+    return { loc: expr.loc, kind: 'unary', op: '!!', operand: convert({ sort, expr }, 'unknown', node, fail) };
+  }
   const { loc } = expr;
   const zero = sort === 'string' ? '' : sort === 'bigint' ? 0n : sort === 'number' ? 0 : undefined;
   if (zero === undefined) return { loc, kind: 'unary', op: '!!', operand: expr };

@@ -800,6 +800,8 @@ export interface FunctionType {
   sort: Sort;
   /** For a readonly pair, sort describes the first item. */
   second?: Sort;
+  /** The generic alternatives for a callback argument such as T | U. */
+  alternatives?: Record<number, Sort[]>;
   void?: true;
   /** The parameter is a `Promise<T>` of an async function, and each read of it is a `fresh` call without arguments. */
   promise?: true;

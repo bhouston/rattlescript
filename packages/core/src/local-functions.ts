@@ -1048,6 +1048,7 @@ export function functionArgument(
   const { checker, declaration, fn: caller } = lowering;
   if (!arg) return fail(declaration, `Pass a function for ${parameter}`);
   if (type.second) fail(arg, 'Passing a function that returns a pair is unsupported');
+  if (type.alternatives) fail(arg, 'Passing a callback that takes a union of type parameters is unsupported');
   if (type.promise || type.void || type.params.some((sort) => isArray(sort) || isCollection(sort)))
     fail(
       arg,

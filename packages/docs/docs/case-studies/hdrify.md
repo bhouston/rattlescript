@@ -7,6 +7,17 @@ sidebar_label: HDRify
 
 [HDRify](https://github.com/bhouston/hdrify) reads, writes and converts high dynamic range images such as OpenEXR and Radiance HDR in JavaScript. We verified contracts on **46 of 580 functions** and found that the PIZ codec lost half the bytes of a UINT channel.
 
+## Run it yourself
+
+```sh
+git clone https://github.com/bhouston/hdrify.git
+cd hdrify
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 46 functions. The project uses VerifyScript 0.0.21. VerifyScript 0.0.24 verifies the same functions, but its check fails, because it also reports an error for the claim about all elements of a typed array in the contract of `hasPrefix`. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                          | Affected  |
@@ -70,14 +81,3 @@ The total of 580 counts top-level functions, methods, getters and setters. It le
 The contracts cover individual encoding steps. A complete image round trip also depends on channel order, row alignment and compression.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 16 of the 46 contracts allow only one result for each permitted input, and 4 of these repeat the body of the function. Another 24 allow more than one result for some input. The review gives no answer for the other 6.
-
-## Run it yourself
-
-```sh
-git clone https://github.com/bhouston/hdrify.git
-cd hdrify
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 46 functions. The project uses VerifyScript 0.0.21. VerifyScript 0.0.24 verifies the same functions, but its check fails, because it also reports an error for the claim about all elements of a typed array in the contract of `hasPrefix`. Last checked with VerifyScript 0.0.24.

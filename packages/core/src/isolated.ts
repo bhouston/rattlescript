@@ -907,7 +907,8 @@ function project(
     }
   }
   const functions: { statement: ts.Statement; pieces: Piece[] }[] = [];
-  const objects = classesOnly ? undefined : objectFunctions(source, direct);
+  const projectedCallers = classesOnly && methodSources.generated?.has(resolve(source.fileName));
+  const objects = classesOnly && !projectedCallers ? undefined : objectFunctions(source, direct);
   // The functions that the projections of other files call.
   const wanted = classesOnly ? undefined : methodSources.wanted.get(resolve(source.fileName));
   // A file that only such a call leads to is checked for these functions alone.
@@ -930,7 +931,8 @@ function project(
     if (arrow || ts.isFunctionDeclaration(statement)) {
       const tags = contracts(statement);
       // The ordinary checker owns top-level functions in a class-only pass.
-      if ((!tags.length && !wanted?.has(name!.text)) || classesOnly) continue;
+      if ((!tags.length && !wanted?.has(name!.text)) || (classesOnly && (!projectedCallers || trustedBody(statement))))
+        continue;
       try {
         // The projection leaves out the other code of the file, so look for its assignments here.
         const unstable = arrow && unstableArrow(arrow.parent);

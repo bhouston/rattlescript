@@ -7,6 +7,17 @@ sidebar_label: OpenCode
 
 [OpenCode](https://github.com/anomalyco/opencode) is an AI coding agent for the terminal. We verified contracts on **217 of 2,252 functions and methods** in five of its folders and found that inline formulas lose the parentheses of a fraction, that patches change the line endings of Windows files, and that some languages select the wrong translation.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/opencode.git
+cd opencode
+bun install --frozen-lockfile
+bun run verify
+```
+
+The check verifies 217 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                                                        | Affected                                          |
@@ -180,14 +191,3 @@ The branch rewrites some code without a change in behavior:
 We ran the tests of the studied folders before and after these changes, with the same results: all 249 tests of `packages/util`, 5 of `packages/locale`, 144 of `packages/latex` and 504 of `packages/merman`, and the 121 tests in `test/util` and `test/highlights.test.ts` of `packages/tui`. We did not run the other tests of the project. The type checks of the five packages pass too.
 
 [`verifyscript.test.mjs`](https://github.com/bhouston/opencode/blob/verifyscript-contracts/verifyscript.test.mjs) calls 35 properties with generated inputs, mostly for functions that VerifyScript cannot verify. It finds no failure, which proves nothing.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/opencode.git
-cd opencode
-bun install --frozen-lockfile
-bun run verify
-```
-
-The check verifies 217 functions. Last checked with VerifyScript 0.0.24.

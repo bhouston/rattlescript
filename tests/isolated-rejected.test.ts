@@ -206,7 +206,7 @@ export function positive(xs) { return xs.every((v) => v > 0); }
 describe('a function that is left out', () => {
   test.each([
     ['a type error', 'function bad(x) { return missing; }', "4:33 TS2304 Cannot find name 'missing'."],
-    ['a call of a function without a contract', 'function bad(x) { return other(x); }', '4:33 TS2304'],
+    ['a call of a function without a contract', 'function bad(x) { return other(x); }', '4:33 other has no contract'],
     [
       'an unsupported statement',
       'function bad(x) { a: for (;;) { break a; } return x; }',
@@ -375,6 +375,30 @@ export function f(s) { ${body} }
       expect(problems.join('\n')).toContain('A member name with $, a reserved name or an escape outside a string');
     }
   });
+});
+
+test('an isolated call to a function left out for lack of a contract points at the call', async () => {
+  const source = `function twice(p) { return { x: p.x * 2 }; }
+/** @param {{ readonly x: number }} p
+ * @returns {{ x: number }}
+ * @ensures p.x !== 0 || result.x === 0 */
+export function moved(p) {
+  const q = twice(p);
+  return { x: q.x };
+}
+`;
+  expect(await check(source + same)).toEqual({
+    verified: ['same'],
+    problems: ['6:13 twice has no contract. Add a contract to twice or check this file without --isolated'],
+  });
+});
+
+test('a missing callee and a reference without a call keep their TypeScript diagnostics', async () => {
+  const source = 'function twice(x) { return x * 2; }\n' + fn('function use(x) { return missing(twice); }');
+  expect((await check(source)).problems).toEqual([
+    "5:33 TS2304 Cannot find name 'missing'.",
+    "5:41 TS2304 Cannot find name 'twice'.",
+  ]);
 });
 
 const readOption = `/**

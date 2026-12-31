@@ -174,7 +174,7 @@ const summary = [
 ].join('\n');
 console.log(summary);
 mkdirSync('coverage/self', { recursive: true });
-writeFileSync('coverage/self/report.json', JSON.stringify({ inventory, counts, proofs }, null, 2));
+writeFileSync('coverage/self/report.json', JSON.stringify({ coverage, inventory, counts, proofs }, null, 2));
 writeFileSync('coverage/self/summary.md', summary);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
 if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `coverage=${coverage}\n`);
