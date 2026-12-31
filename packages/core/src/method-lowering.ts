@@ -1407,14 +1407,15 @@ function lowerWith(
     );
   }
 
-  // Opt in only for direct calls from a checked method to a synchronous leaf in the same file.
+  // Opt in only for direct calls from a checked method to a synchronous leaf with its own proof input.
   // The separate body proof runs checkAccess. The summary must name the very same data fields,
   // without dispatch through a getter or a path whose intermediate object might be replaced.
   function frameLeaf(target: ts.MethodDeclaration, receiver: ClassRef): Frame | undefined {
     if (
       !clausesOf(target, 'ensures').length ||
       !target.body ||
-      target.getSourceFile() !== source ||
+      (target.getSourceFile() !== source &&
+        (sources.generated || !sources.inputs.includes(resolve(target.getSourceFile().fileName)))) ||
       isAsync(target) ||
       isStaticMember(target) ||
       trustedBody(target) ||
@@ -3502,10 +3503,24 @@ function lowerWith(
       if (overrides.length && ts.isFunctionDeclaration(root)) fail(node, 'A subclass overrides ' + name);
       // Like a local getter, an ordinary summary needs a proof of the target even without overrides.
       // Select it before lowering the contract so old(...) refers to this call's entry heap.
-      const frameInput = (expr: ts.Expression) =>
+      const frameRoot = (expr: ts.Expression) =>
         expr.kind === ts.SyntaxKind.ThisKeyword ||
         (ts.isIdentifier(expr) &&
           declaration.parameters.some((p) => checker.getSymbolAtLocation(expr)?.valueDeclaration === p));
+      // Limit nested arguments and receivers to a single ordinary data read, with the
+      // evaluated reference passed to the call. A getter could change earlier arguments.
+      const frameInput = (expr: ts.Expression) => {
+        if (frameRoot(expr)) return true;
+        if (
+          !ts.isPropertyAccessExpression(expr) ||
+          expr.questionDotToken ||
+          !ts.isIdentifier(expr.name) ||
+          !frameRoot(expr.expression)
+        )
+          return false;
+        const holder = ts.isIdentifier(expr.expression) ? objects.get(lowering.irName(expr.expression)) : self.object;
+        return !!holder?.type && methods.dataField(holder.type, expr.name.text);
+      };
       const frame =
         sources.frames &&
         !overrides.length &&

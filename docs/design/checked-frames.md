@@ -8,6 +8,12 @@ Keep expanding ordinary calls by default. [Pilot #2494](https://github.com/bhous
 
 For the PlayCanvas revision below, verify only `src/scene/immediate/line-writer.js` with `isolated: true`, keeping its Color dependency available. The unchanged `reset` call to `setColor` at line 80 selected a summary. Both runs proved `reset`, `setColor` and the `filled` getter. Solver attempts fell from 45 to 34 and resource units from 851 to 68. With strict stores both runs refused the slice before solving. This is evidence of reduced solver work at one site. It gives no wall-time estimate.
 
+## Calls across isolated JavaScript inputs
+
+[Experiment #2513](https://github.com/bhouston/verifyscript/issues/2513) uses the same PlayCanvas revision, four input files, query limits and isolated verification settings as the explicit experiment below. Run each setting in a fresh Node process with exactly those inputs. Compare sorted `verified` names and count unique `onCheckedFrame` locations, since lowering can revisit a file.
+
+Six calls to `Vec3.copy` selected a summary, two each in Ray, Plane and BoundingBox. One more call in Plane used the contract of `Vec3.set`. Expansion and summaries proved exactly the same 39 methods with no diagnostics. Attempts rose from 1,069 to 1,526 and resource units from 1,926,385 to 2,065,393. One paired run took 26.26 seconds with expansion and 43.38 seconds with summaries on a busy machine. Both the extra solver work and the sensitivity to machine load warrant keeping the feature opt-in.
+
 ## Measurements with explicit permissions
 
 The [permission scan](https://github.com/bhouston/verifyscript/actions/runs/52893612465) found no `@reads` in 62 study checkouts. Omitting the tag permits unrestricted reads on ordinary methods. Lack of use tells us about eligibility under the pilot, but gives no estimate of the value of restricting reads.
