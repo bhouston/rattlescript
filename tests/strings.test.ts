@@ -672,3 +672,25 @@ test.each(["Object.defineProperty(String, 'name', { value: 'x' });", 'String.pro
     expect(report.messages.join()).toContain('constructor may be replaced');
   },
 );
+
+test('a backwards scan leaves no newline in the suffix', async () => {
+  const scan = (newline: number) =>
+    check(`
+    /** @ensures 0 <= result && result <= s.length
+     * @ensures !s.slice(result).includes("\\n") */
+    export function start(s: string): number {
+      /** @invariant -1 <= i && i < s.length
+       * @invariant !s.slice(i + 1).includes("\\n")
+       * @decreases i + 1 */
+      for (let i = s.length - 1; i >= 0; i--) {
+        const unit = s.charCodeAt(i);
+        if (unit === ${newline} || unit === 13 || unit === 8232 || unit === 8233) return i + 1;
+      }
+      return 0;
+    }`);
+  const good = await scan(10);
+  expect(good.verified, JSON.stringify(good.messages)).toEqual(['start']);
+  const bad = await scan(11);
+  expect(bad.messages.join()).toMatch(/Loop invariant not preserved/);
+  expect(bad.counterexamples.some(Boolean)).toBe(true);
+});

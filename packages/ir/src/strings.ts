@@ -7,6 +7,7 @@ import {
   countDelimiter,
   coversSet,
   exactMatch,
+  removedUnit,
   parseMatch,
   parseRegex,
   regexTerm,
@@ -101,6 +102,9 @@ export function exactReplacement(method: StringMethod, args: Operand[], regex?: 
   return method === 'replace' ? !regex || !!exactMatch(regex) : !regex && !!pattern;
 }
 
+// A single unit excluded by a global replacement is also absent in every part of its result.
+const excluded = new WeakMap<Seq, Seq>();
+
 /** The result of a replacement whose text is unknown, and what is known of it. */
 function unknownText(
   ctx: Context,
@@ -113,9 +117,15 @@ function unknownText(
   const found = regex ? ctx.InRe(s, regexTerm(ctx, parseRegex(regex))) : s.contains(pattern);
   const result = replaced(ctx, global ? 'replaceAll' : 'replaceFirst', args, regex);
   const literal = args.length > 3 ? undefined : constant(value);
-  if (regex && literal !== undefined && !literal.includes('$'))
+  const output = ctx.If(found, result, s);
+  if (regex && literal !== undefined && !literal.includes('$')) {
     for (const fact of replacedMatches(s, result, literal, regex, global)) lemma(found.implies(fact));
-  return ctx.If(found, result, s);
+    if (global) {
+      const absent = removedUnit(regex, literal);
+      if (absent !== undefined) excluded.set(output, stringLiteral(ctx, absent));
+    }
+  }
+  return output;
 }
 
 /** Signed decimal digits. SMT str.from_int returns an empty string for a negative argument. */
@@ -288,6 +298,21 @@ export function stringOperation(
       const from = optional(2);
       const needle = text(1);
       const found = from ? s.indexOf(needle, clamp(from)).ge(0) : s.contains(needle);
+      // A single code unit found in a nonempty suffix occurs at the first position or in the remaining suffix.
+      if (!from && ctx.isApp(s) && s.decl().kind() === Op.Z3_OP_SEQ_EXTRACT && constant(needle)?.length === 1) {
+        const [source, start, count] = s.children() as [Seq, Arith, Arith];
+        if (count.eqIdentity(source.length().sub(start))) {
+          const next = start.add(1);
+          const tail = source.extract(next, source.length().sub(next));
+          lemma(
+            found
+              .and(needle.length().eq(1))
+              .and(start.ge(0))
+              .and(start.lt(source.length()))
+              .implies(source.at(start).toCode().eq(needle.toCode()).or(tail.contains(needle))),
+          );
+        }
+      }
       // A match of a concatenation witnesses a match of each part, even
       // when a helper's contract hides the position of the whole match.
       if (ctx.isApp(needle) && needle.decl().kind() === Op.Z3_OP_SEQ_CONCAT) {
@@ -557,6 +582,8 @@ export function splitParts(
   const part = at(k);
   const facts = [s.contains(part), part.length().le(s.length())];
   if (!regex) facts.push(part.contains(text).not());
+  const absent = excluded.get(s);
+  if (absent) facts.push(part.contains(absent).not());
   if (set) facts.push(ctx.InRe(part, regexTerm(ctx, without(set))));
   assume(
     ctx.ForAll(
