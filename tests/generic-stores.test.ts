@@ -233,3 +233,38 @@ export class User {
 `;
   expect((await check({ 'box.js': code }, true)).verified.includes('User.read')).toBe(expected);
 });
+
+test('a spread in another call does not affect the result of an identity function (#2348)', async () => {
+  const result = await check({
+    'p.ts': `type Opt = { size: number };
+      function keep<T>(x: T): T { return x; }
+      export class P {
+        n: number = 0;
+        part(x: Partial<Opt>): void {
+          keep({ size: 2, ...x });
+          this.n = keep(3);
+        }
+        /** @ensures result === true */
+        ok(): boolean { return typeof this.n === 'number'; }
+      }`,
+  });
+  expect(result.verified, result.messages).toContain('P.ok');
+});
+
+test('a spread returned by the identity call still affects the stored field (#2348)', async () => {
+  const result = await check({
+    'p.ts': `type Opt = { size: number };
+      function keep<T>(x: T): T { return x; }
+      export class P {
+        n: number = 0;
+        part(x: Partial<Opt>): void {
+          keep(3);
+          this.n = keep({ size: 2, ...x }).size;
+        }
+        /** @ensures result === true */
+        ok(): boolean { return typeof this.n === 'number'; }
+      }`,
+  });
+  expect(result.verified).not.toContain('P.ok');
+  expect(result.messages).toContain('Field n');
+});

@@ -1022,6 +1022,41 @@ function unsetStores(node: ts.Node, context: Context) {
   });
 }
 
+/** A direct identity call returns its own literal, even if another call passes a partial object. */
+function returnsLiteralArgument(value: ts.Expression, fn: ts.FunctionLikeDeclaration, checker: ts.TypeChecker) {
+  if (
+    !ts.isCallExpression(value) ||
+    !ts.isIdentifier(value.expression) ||
+    !ts.isFunctionDeclaration(fn) ||
+    !fn.typeParameters?.length ||
+    !fn.body ||
+    fn.body.statements.length !== 1 ||
+    fn.parameters.length !== 1 ||
+    checker.getSymbolAtLocation(value.expression)?.valueDeclaration !== fn
+  )
+    return false;
+  const [param] = fn.parameters;
+  const [line] = fn.body.statements;
+  const [arg] = value.arguments;
+  return (
+    !!param &&
+    ts.isIdentifier(param.name) &&
+    !param.initializer &&
+    !param.dotDotDotToken &&
+    !!line &&
+    ts.isReturnStatement(line) &&
+    !!line.expression &&
+    ts.isIdentifier(line.expression) &&
+    checker.getSymbolAtLocation(line.expression)?.valueDeclaration === param &&
+    !!arg &&
+    (ts.isNumericLiteral(arg) ||
+      ts.isStringLiteralLike(arg) ||
+      ts.isBigIntLiteral(arg) ||
+      arg.kind === ts.SyntaxKind.TrueKeyword ||
+      arg.kind === ts.SyntaxKind.FalseKeyword)
+  );
+}
+
 /** The type of a value that a function returns although its declared type says something else. */
 function wrongResult(
   result: Result,
@@ -1091,7 +1126,8 @@ function wrongResult(
       const plain = result && plainValue(result, target, checker);
       if (plain) return checker.typeToString(plain);
       if (result && (!defined || context.wrong) && !allowsUnset(target, context))
-        if (unsetSource(result, context, target)) return 'undefined';
+        if (unsetSource(result, context, target) && !(declared === fn && returnsLiteralArgument(value, fn, checker)))
+          return 'undefined';
       for (const inner of result ? results(result, checker, { defined, awaited: awaits || awaited }) : []) {
         const found = wrongResult(inner, context, seen);
         if (found) return found;
