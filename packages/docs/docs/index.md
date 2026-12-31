@@ -107,4 +107,4 @@ In a TypeScript project, `npm run verify` checks functions with contracts and th
 
 ## Before you rely on a result
 
-A verified function meets the contract you wrote, within the checker's model. The contract can still miss something, and the checker itself is not verified. Read [what you still have to trust](verification.md#what-you-still-have-to-trust) and the [FAQ](faq.md), including [who makes VerifyScript](faq.md#is-this-made-by-anthropic).
+A verified function meets the contract you wrote, within the checker's model. The contract can still miss something, and the checker itself is not verified. Read [what you still have to trust](verification.md#what-you-still-have-to-trust) and the [FAQ](faq.md).

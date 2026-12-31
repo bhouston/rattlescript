@@ -237,7 +237,7 @@ VerifyScript is closest to the symbolic execution side of this family, except th
 
 | Idea                                             | Source                                                                                                           |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| Contracts and proofs as part of everyday code    | [Rattle](../comparisons/rattle.md), which inspired the project                                                   |
+| Contracts and proofs as part of everyday code    | [Rattle](../comparisons/rattle.md)                                                                               |
 | Certificates that a separate checker confirms    | [formver-ts](https://github.com/n3m6/formver-ts)                                                                 |
 | Expanding the body of a callee for one level     | [esverify](https://github.com/levjj/esverify)                                                                    |
 | Regression tests from counterexamples            | [TheoremTS](https://github.com/theoremts/theorem)                                                                |

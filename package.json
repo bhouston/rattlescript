@@ -1,7 +1,7 @@
 {
   "name": "@verifyscript/workspace",
   "private": true,
-  "description": "JSDoc-powered formal verification tool for JavaScript and TypeScript inspired by Anthropic's Rattle.",
+  "description": "JSDoc-powered formal verification tool for JavaScript and TypeScript.",
   "license": "MIT",
   "repository": {
     "type": "git",

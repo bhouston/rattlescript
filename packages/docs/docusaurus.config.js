@@ -22,8 +22,7 @@ const midnightCodeTheme = {
 
 const url = 'https://verifyscript.org';
 const title = 'VerifyScript';
-const description =
-  "JSDoc-powered formal verification tool for JavaScript and TypeScript inspired by Anthropic's Rattle.";
+const description = 'JSDoc-powered formal verification tool for JavaScript and TypeScript.';
 const socialCardAlt =
   'A JavaScript contract and the counterexample VerifyScript found: price = 1, coupon = 1, credit = 1.';
 

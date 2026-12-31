@@ -17,7 +17,7 @@
 
 # verifyscript
 
-Use `vsc` to check JavaScript and TypeScript contracts from your terminal or CI. A counterexample shows which inputs break a contract.
+Use `vsc` to check JavaScript and TypeScript contracts from your terminal or CI. A counterexample shows which inputs break a contract. See [why to use formal verification](https://verifyscript.org/docs/formal-verification).
 
 [Playground](https://verifyscript.org/playground) · [Tutorial](https://verifyscript.org/docs/tutorial) · [Case studies](https://verifyscript.org/docs/case-studies) · [CLI reference](https://verifyscript.org/docs/cli) · [GitHub](https://github.com/bhouston/verifyscript)
 
@@ -63,31 +63,9 @@ checkout.js:8:13  Postcondition failed
 0 verified, 1 diagnostics
 ```
 
-`@requires` limits the coupon and the credit to the price, so each is valid alone. Used together, they make the shop owe the customer. Stop at zero instead:
+`@requires` limits the coupon and the credit to the price, so each is valid alone. Used together, they make the shop owe the customer.
 
-```js
-export function amountDue(price, coupon, credit) {
-  const due = price - coupon - credit;
-  return due > 0n ? due : 0n;
-}
-```
-
-```console
-$ npm run verify -- checkout.js
-✓ amountDue
-  2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
-1 verified, 0 diagnostics
-```
-
-VerifyScript runs locally on Node.js 22.12 or later. It checks a [subset of JavaScript and TypeScript](https://verifyscript.org/docs/supported). JSDoc contracts add no runtime cost.
-
-## Why formal verification?
-
-- **A test checks one input. A proof covers them all.** State a rule in a contract. VerifyScript proves that it holds for every input you allow, within its [model of JavaScript](https://verifyscript.org/docs/verification), or it gives you the input that breaks it.
-- **AI makes it practical.** Writing contracts by hand was slow and tedious, so few teams did it. Coding agents are excellent at thinking in proofs. Your agent writes the contracts, and VerifyScript checks its work.
-- **It finds the bugs your tests miss.** Formal verification complements unit tests. We added contracts to widely used projects that have test suites of their own, such as lodash, date-fns and Three.js, and found [hundreds of bugs](https://verifyscript.org/docs/case-studies).
-
-Read more about [why to use formal verification](https://verifyscript.org/docs/formal-verification).
+VerifyScript checks a [subset of JavaScript and TypeScript](https://verifyscript.org/docs/supported). JSDoc contracts add no runtime cost.
 
 ## Commands
 
@@ -103,17 +81,7 @@ vsc check --format github file.js  # also annotate failures in GitHub Actions
 
 The [CLI reference](https://verifyscript.org/docs/cli) lists every command and option.
 
-With a `tsconfig.json`, `vsc` uses your `paths`, `lib`, `types` and other settings. See [TypeScript projects](https://verifyscript.org/docs/tsconfig).
-
 The exit code is 0 when everything passes, 1 for a failed, unsupported or inconclusive check, and 2 for a usage or configuration error.
-
-Use `@requires` for what callers must provide and `@ensures` for what the function guarantees. The [JSDoc guide](https://verifyscript.org/docs/jsdoc) covers loops, arrays and TypeScript.
-
-Calls to a package are checked against the JSDoc contracts in its type declarations. See [library contracts](https://verifyscript.org/docs/contracts).
-
-Calls to libraries without contracts and some combinations of shared writes and `await` are not supported. Read [what is supported](https://verifyscript.org/docs/supported) before starting on a large file.
-
-To call the verifier from Node.js, use [`@verifyscript/core`](https://www.npmjs.com/package/@verifyscript/core).
 
 ## Configuration
 
@@ -129,9 +97,3 @@ export default defineConfig({
 ```
 
 `vsc check` then needs no arguments, and command-line options override the file for one run. Config files execute as code, so use `--no-config` on a checkout you do not trust. See [CLI configuration](https://verifyscript.org/docs/config).
-
-## What "verified" means
-
-The solver found no permitted input that breaks the stated contract or the built-in checks, under [these assumptions](https://verifyscript.org/docs/verification#what-you-still-have-to-trust). A weak contract can still pass on wrong code, so keep your tests. You are trusting the translator, Z3, any library contracts used and the runtime. If you get a wrong "verified" result, please [report it](https://github.com/bhouston/verifyscript/security/policy).
-
-VerifyScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle). It is an independent project, not affiliated with or endorsed by Anthropic, and unlike Rattle it has no verified backend.

@@ -61,29 +61,15 @@ for (const { line, message, counterexample } of report.diagnostics) {
 8 Postcondition failed { price: '1', coupon: '1', credit: '1', '$result': '-1' }
 ```
 
-The coupon and the credit are each valid alone, but together they exceed the price. Keep the contract and replace the function with this and `report.verified` becomes `['amountDue']`:
-
-```js
-export function amountDue(price, coupon, credit) {
-  const due = price - coupon - credit;
-  return due > 0n ? due : 0n;
-}
-```
+The coupon and the credit are each valid alone, but together they exceed the price.
 
 ## What is in the package
 
-- `verify(files)` checks JavaScript (`.js`, `.mjs`, `.cjs`, `.jsx`), TypeScript (`.ts`, `.mts`, `.cts`, `.tsx`) and `.vts` files.
+- `verify(files)` checks JavaScript (`.js`, `.mjs`, `.cjs`, `.jsx`) and TypeScript (`.ts`, `.mts`, `.cts`, `.tsx`) files.
 - `loadProject()` reads the nearest `tsconfig.json` and returns the files and options for `verify`.
-- `compile(files)` verifies `.vts` modules and returns JavaScript and declarations in memory, with the contracts as JSDoc comments. It returns no output if a check fails.
 - Contracts in the type declarations of [packages you import](https://verifyscript.org/docs/contracts) are read automatically.
 - `createVerificationSession()` reuses proofs between edits, for editors and watch processes.
 - `requires`, `ensures`, `invariant` and other helpers state contracts inside a function body.
 - Types such as `int`, `uint8` and `float32` describe numeric ranges. Add `@verifyscript/core/jsdoc` to `compilerOptions.types` so your editor recognizes them in JSDoc.
 
-VerifyScript checks a [subset of JavaScript and TypeScript](https://verifyscript.org/docs/supported) locally on Node.js 22.12 or later.
-
-## What "verified" means
-
-The solver found no permitted input that breaks the stated contract or the built-in checks, under [these assumptions](https://verifyscript.org/docs/verification#what-you-still-have-to-trust). A weak contract can still pass on wrong code, so keep your tests. You are trusting the translator, Z3, any library contracts used, the JavaScript emitter and the runtime. If you get a wrong "verified" result, please [report it](https://github.com/bhouston/verifyscript/security/policy).
-
-VerifyScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle). It is an independent project, not affiliated with or endorsed by Anthropic, and unlike Rattle it has no verified backend.
+VerifyScript checks a [subset of JavaScript and TypeScript](https://verifyscript.org/docs/supported).
