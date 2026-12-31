@@ -147,6 +147,8 @@ The Pages workflow publishes the site from each published GitHub release tag. Se
 
 You need this section when you change a `verified-*.js` file or when `pnpm check:core` fails.
 
+The [static CI job](.github/workflows/ci.yml) runs the certificate checks and inventory on the same runner as type checking and linting. Download its `self-coverage` artifact for the report. After promotion, the [badge workflow](.github/workflows/verify.yml) reads that report from the `next` run for the exact commit on `main`.
+
 Run `pnpm check:core` to verify production helpers in `verified-*.js`. Arithmetic, typed window bounds, contract range checks and linear certificate helpers require checked linear certificates and use no trusted packs. The [report](https://github.com/bhouston/verifyscript/blob/main/scripts/check-core.ts) writes JSON and Markdown to `coverage/self/`. It counts top-level named functions with bodies, class methods and accessors in the intermediate language, core and CLI. It excludes nested functions, arrow functions, constructors and declaration files. Proofs cover helper bodies under their input contracts. Callers remain outside those proofs.
 
 The certificate checker participates in checking its own arithmetic. These proofs cover witness terms, coefficient limits, strict inequalities, conjunction sizes and pivot multipliers. Independent runtime and mutation tests exercise the checker separately. This leaves translation and the overall checker in the trusted base.

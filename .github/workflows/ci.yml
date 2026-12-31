@@ -35,7 +35,26 @@ jobs:
       - run: pnpm lint
       - name: Check formatting
         run: pnpm exec oxfmt --check .
-      - run: pnpm check:core
+      - name: Check the certificate-backed helpers with the local action
+        uses: ./
+        with:
+          version: workspace
+          minimum-coverage: 100
+          args: --safe-integer --approved-contracts none --require-certificates
+          files: |
+            packages/core/src/verified-arithmetic.js
+            packages/core/src/verified-ranges.js
+      # One check reads the files of one project.
+      - name: Check the certificate checker with the local action
+        uses: ./
+        with:
+          version: workspace
+          minimum-coverage: 100
+          args: --safe-integer --approved-contracts none --require-certificates
+          files: packages/ir/src/verified-certificates.js
+      # The setup action already built the workspace. Run the inventory once on this runner.
+      - name: Verify all self-check contracts and measure declaration coverage
+        run: pnpm exec tsx scripts/check-core.ts
       - uses: actions/upload-artifact@v7
         with:
           name: self-coverage
