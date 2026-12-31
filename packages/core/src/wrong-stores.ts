@@ -409,12 +409,17 @@ export function wrongStores(
     value: ts.Expression,
     target: ts.Type,
     path: ReadPath = [],
-    seen = new Map<ts.Expression, Set<ts.Type>>(),
+    seen = new Map<ts.Expression, Map<ts.Type, Set<string>>>(),
   ): { message: string } | undefined => {
-    const types = seen.get(value);
-    if (types?.has(target)) return;
-    if (types) types.add(target);
-    else seen.set(value, new Set([target]));
+    // Share visits to the same key across repeated spreads so that two copies of
+    // each preceding value take linear work. Each key needs its own comparison.
+    const types = seen.get(value) ?? new Map<ts.Type, Set<string>>();
+    const paths = types.get(target) ?? new Set<string>();
+    const keyPath = JSON.stringify(path);
+    if (paths.has(keyPath)) return;
+    paths.add(keyPath);
+    types.set(target, paths);
+    seen.set(value, types);
     const among = (one: ts.Expression, type = target) => pickedMismatch(one, type, path, seen);
     const before = beforeGuard(value, checker);
     if (before) {
@@ -474,7 +479,7 @@ export function wrongStores(
           if (keys.length && !checker.getIndexInfosOfType(spread).length && !spread.isUnion()) {
             for (const { name } of keys) {
               if (path.length && path[0] !== name) continue;
-              const found = pickedMismatch(member.expression, target, path.length ? path : [name], new Map(seen));
+              const found = pickedMismatch(member.expression, target, path.length ? path : [name], seen);
               if (found) return found;
             }
           } else {
