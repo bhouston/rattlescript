@@ -19,6 +19,7 @@ module.exports = {
           items: [
             'case-studies/animejs',
             'case-studies/archify',
+            'case-studies/astryx',
             'case-studies/axios',
             'case-studies/axios-eventsource',
             'case-studies/chartjs',
