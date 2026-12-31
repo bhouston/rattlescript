@@ -7,6 +7,17 @@ sidebar_label: fastify-file-router
 
 [fastify-file-router](https://github.com/bhouston/fastify-file-router) registers Fastify routes from files and directories, so a file’s location determines the URL of its handler. We verified contracts on **9 of 30 functions** and found that the router could serve excluded files and change a file name.
 
+## Run it yourself
+
+```sh
+git clone https://github.com/bhouston/fastify-file-router.git
+cd fastify-file-router
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 9 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                              | Affected            |
@@ -41,17 +52,6 @@ The router never passes such a name, so users cannot reach the error. The [fix a
 We wrote the [contracts](https://github.com/bhouston/fastify-file-router/pull/114/files) in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/fastify-file-router`. GitHub Actions checks pull requests.
 
 The [study contracts](https://github.com/bhouston/fastify-file-router/tree/main/packages/fastify-file-router/src) check the component prefix of schema errors and require an empty list of path segments to stay empty when merging literal dots.
-
-## Run it yourself
-
-```sh
-git clone https://github.com/bhouston/fastify-file-router.git
-cd fastify-file-router
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 9 functions. Last checked with VerifyScript 0.0.24.
 
 ## Why coverage stops here
 

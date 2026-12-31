@@ -7,6 +7,17 @@ sidebar_label: React
 
 [React](https://github.com/react/react) is a library for user interfaces. We verified contracts on **293 of 5,778 functions and methods** and found that React does not warn about a `<caption>` or `<col>` outside a table although hydration then fails, that an error in a hidden `<Activity>` is not retried, and that an `eslint-disable` comment can stop React Compiler for a component above it.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/react.git
+cd react
+yarn install --frozen-lockfile
+yarn verify
+```
+
+The check verifies 293 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                                                 | Affected                                      |
@@ -222,14 +233,3 @@ Several contracts state a part of the behavior, such as results for certain tags
 The bugs occur with the default feature flags of the stable release channel. We confirmed them on the original code through the public API. A `@requires` clause on the branch excludes the input of each confirmed bug.
 
 Rewrites keep the behavior: some calculations are now small functions, constants of combined lanes are written as numbers, and `indexOf(x) !== -1` is `includes(x)`. The compiler's type predicates have moved to a file without an `enum`. Flow reports no errors. In React's test suite for the stable channel, 2 of 7,407 tests fail, and the same two fail on the original code. The compiler's snapshot tests give the same results with and without our changes: 1,847 of 1,871 pass. We installed the dependencies without their install scripts.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/react.git
-cd react
-yarn install --frozen-lockfile
-yarn verify
-```
-
-The check verifies 293 functions. Last checked with VerifyScript 0.0.24.

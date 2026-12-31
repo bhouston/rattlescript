@@ -7,6 +7,17 @@ sidebar_label: Ramda
 
 [Ramda](https://github.com/ramda/ramda) provides curried functions for working with collections and values. We verified contracts on **72 of 606 functions and methods**.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/ramda.git
+cd ramda
+npm ci
+npm run verify
+```
+
+The check verifies 72 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                          | Affected                                                                                                                                                                              |
@@ -104,14 +115,3 @@ Other limitations narrow what the contracts say or cover:
 ## Scope
 
 We reviewed the production functions in `source` and checked the scalar operations, predicate loops and index calculations that could be separated from dispatch. The branch moves function expressions and [nested callbacks](https://github.com/bhouston/verifyscript/issues/491) to named declarations, adds 12 helpers and expresses boolean exclusive-or as inequality of negations. The public functions retain their currying and dispatch wrappers. All 1,271 tests in the Ramda specification suite passed.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/ramda.git
-cd ramda
-npm ci
-npm run verify
-```
-
-The check verifies 72 functions. Last checked with VerifyScript 0.0.24.

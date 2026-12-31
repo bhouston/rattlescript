@@ -7,6 +7,17 @@ sidebar_label: jest-gpu
 
 [jest-gpu](https://github.com/bhouston/jest-gpu) provides Jest environments for testing WebGL and WebGPU in Node.js, so tests can read pixels from a canvas without a browser window. We verified contracts on **6 of 24 functions and accessors** and found that a failed unmapping leaked a staging buffer.
 
+## Run it yourself
+
+```sh
+git clone https://github.com/bhouston/jest-gpu.git
+cd jest-gpu
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 6 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                            | Affected                                                        |
@@ -65,14 +76,3 @@ They also prove that `canvasUsage` leaves the requested flags unchanged exactly 
 The total counts the functions, methods and accessors in `packages/jest-environment-webgpu-node/src`. It leaves out constructors, callbacks and functions inside other functions. The package for WebGL was not studied.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 1 of the 6 contracts allows only one result for each permitted input. The review gives no answer for the other 5.
-
-## Run it yourself
-
-```sh
-git clone https://github.com/bhouston/jest-gpu.git
-cd jest-gpu
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 6 functions. Last checked with VerifyScript 0.0.24.

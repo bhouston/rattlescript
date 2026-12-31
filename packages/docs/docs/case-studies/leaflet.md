@@ -7,6 +7,17 @@ sidebar_label: Leaflet
 
 [Leaflet](https://github.com/Leaflet/Leaflet) is a library for interactive maps. We verified contracts on **67 of 946 functions and methods** and found that moving the map with a duration of 0 still animates it, and that three unusual inputs give wrong results.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/Leaflet.git
+cd Leaflet
+npm ci
+npm run verify
+```
+
+The check verifies 67 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                | Affected                                                                                 |
@@ -186,14 +197,3 @@ The contracts cover calculations that the public methods use: points, bounds, li
 The counterexamples above come from contracts on such calculations. Where a function on the branch has a contract, a `@requires` clause excludes the input. We confirmed every bug by calling the original code, in a browser where it needs one.
 
 All 1,611 tests of the project pass with and without our changes, in Chromium with hardware rendering.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/Leaflet.git
-cd Leaflet
-npm ci
-npm run verify
-```
-
-The check verifies 67 functions. Last checked with VerifyScript 0.0.24.
