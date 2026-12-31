@@ -2361,7 +2361,12 @@ function walk(
   /** Whether a use of the object gives it to no other code, so that the walk still knows each name for it. */
   function keeps(node: ts.Node): boolean {
     const { parent } = node;
+    // Binding the argument does not pass it on. The walk visits the defaults and body separately.
+    if (ts.isParameter(parent) && parent.name === node) return true;
     if (wrapper(parent)) return keeps(parent);
+    // An unknown key on a helper argument can run a getter, even when the argument has type any.
+    if (ts.isElementAccessExpression(parent) && node.kind !== ts.SyntaxKind.ThisKeyword && keyOf(parent) === undefined)
+      return false;
     if (isAccess(parent)) return parent.expression === node;
     if (ts.isVariableDeclaration(parent)) {
       const symbol = ts.isIdentifier(parent.name) && checker.getSymbolAtLocation(parent.name);

@@ -744,6 +744,24 @@ describe.each([false, true])('code that the check cannot follow, isolated: %s', 
     expect(good.verified, JSON.stringify(good.diagnostics)).toContain('C.read');
   });
 
+  test('binding a helper parameter only exposes the object through its uses', async () => {
+    const run = (body: string) =>
+      check(
+        js(
+          'init(this); f(a); this.x = a; this.y = a;',
+          '',
+          `/** @type {C} */ let saved;
+       function init(/** @type {C} */ obj) { ${body} }`,
+        ).replace('/** @type {number} */ a', '/** @type {number} */ a, /** @type {(n: number) => void} */ f'),
+        { isolated },
+      );
+    const good = await run('const alias = /** @type {any} */ (obj); alias.uid || (alias.uid = String(1));');
+    expect(good.verified, JSON.stringify(good.diagnostics)).toContain('C.read');
+    const bad = await run('saved = obj;');
+    expect(bad.verified).not.toContain('C.read');
+    expect(bad.diagnostics.map((d) => d.message).join('\n')).toMatch(possible);
+  });
+
   // None of these gives the object to code that can read it early.
   test.each<[name: string, body: string, members?: string, before?: string]>([
     ['a function parameter that gets a number', 'this.y = f(/** @type {any} */ (a)); this.x = a;'],
