@@ -607,13 +607,26 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
   visit(node);
 }
 
+/** String transformations and a conditional that widens one to string. */
+function stringMapping(type: ts.Type, checker: ts.TypeChecker) {
+  if (type.flags & ts.TypeFlags.StringMapping) return true;
+  if (!(type.flags & ts.TypeFlags.Conditional)) return false;
+  const { trueType, falseType } = (type as ts.ConditionalType).root.node;
+  return (
+    trueType.kind === ts.SyntaxKind.StringKeyword &&
+    !!(checker.getTypeFromTypeNode(falseType).flags & ts.TypeFlags.StringMapping) &&
+    checker.isTypeAssignableTo(type, checker.getStringType())
+  );
+}
+
 /**
  * Whether `x as T` is a result of a function `f<T extends string>(...): T`. It claims only that the result is a string,
  * and `refuseCastResult` keeps callers from a claim about T.
  */
 export function castResult(node: ts.AssertionExpression, checker: ts.TypeChecker): boolean {
   const type = checker.getTypeAtLocation(node);
-  if (!(type.flags & ts.TypeFlags.TypeParameter)) return false;
+  const mapping = stringMapping(type, checker);
+  if (!mapping && !(type.flags & ts.TypeFlags.TypeParameter)) return false;
   let at: ts.Node = node;
   while (
     ts.isParenthesizedExpression(at.parent) ||
@@ -628,6 +641,11 @@ export function castResult(node: ts.AssertionExpression, checker: ts.TypeChecker
   if (!(ts.isFunctionDeclaration(code) || ts.isArrowFunction(code)) || !ts.isSourceFile(declared.parent)) return false;
   const own = code.typeParameters?.find((p) => checker.getTypeAtLocation(p) === type)?.constraint;
   const signature = checker.getSignatureFromDeclaration(code);
+  // A string mapping proves the string value, never a narrower literal to callers.
+  if (mapping && signature && code.typeParameters?.length) {
+    const result = checker.getReturnTypeOfSignature(signature);
+    return stringMapping(result, checker);
+  }
   // Not the constraint 'a' | 'b', and no name of a type, which could be a numeric one.
   return (
     own?.kind === ts.SyntaxKind.StringKeyword && !!signature && checker.getReturnTypeOfSignature(signature) === type
@@ -787,6 +805,7 @@ export function scalarSort(
   dates = false,
 ): Sort {
   if (anything(type)) return 'unknown';
+  if (stringMapping(type, checker)) return 'string';
   const parameterized = !(dates && hasDate(type)) && parameterizedSort(type, node, annotation, checker, policy);
   if (parameterized) return parameterized;
   if (scalarUnion(type, undefined, dates)) {

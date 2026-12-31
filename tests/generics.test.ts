@@ -305,6 +305,16 @@ test('a cast of the result to a type parameter says only that it is a string', a
   expect(messages).toEqual(['Postcondition failed', 'Postcondition failed']);
 });
 
+test('a cast to Uppercase<T> gives no unproved literal to a caller', async () => {
+  const { verified, messages } = await check(`
+    /** @ensures result === text */
+    export function unchanged<T extends string>(text: T): Uppercase<T> { return text as Uppercase<T>; }
+    /** @ensures result === 'A' */
+    export function wrong(): string { return unchanged('a'); }`);
+  expect(verified).toEqual(['unchanged']);
+  expect(messages).toEqual([expect.stringContaining('unchanged casts its result to a type parameter')]);
+});
+
 const provesNothing = 'mirror casts its result to a type parameter, which proves nothing about that type';
 const noCast = 'as is supported only on a value of type unknown or any';
 test.each([
