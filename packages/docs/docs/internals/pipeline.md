@@ -417,6 +417,7 @@ For a function parameter or result that admits only `null`, `undefined` or both,
 
 **Loops.** A loop is checked through its invariant and a decreasing measure. The state before an arbitrary iteration forgets each local that the loop assigns. In a method it also forgets each field that the loop, or a method called in it, can write.
 
+- `forLoop` lowers an omitted test to `true` and puts comma-separated updates in order at the end of the body and on each `continue`. For an array scan with `j = i, i++`, `guess` in `loop-inference.ts` tries `j === (i === 0 ? values.length : i) - 1`. The engine checks the relation at entry and on every back edge.
 - `do body while (test)` becomes `while (true) { body; if (!test) break; }` in `doLoop` ([lower-loops.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-loops.ts)), so the body is lowered once and a `continue` runs the test.
 - A pass that another one follows must preserve the invariants and decrease the measure. Under `while (true)` the measure must be at or above zero there. Any other loop checks that at the start of each pass.
 
