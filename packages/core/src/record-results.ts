@@ -147,15 +147,36 @@ export function recordResult(
   while (ts.isParenthesizedTypeNode(element)) element = element.type;
   const given = schemaElement(element, checker, policy);
   if (given) return { ...given, made: true, ...(optional && { optional }) };
+  // An object made from scalar parameters at the return cannot be an object modified elsewhere.
+  const freshResult = returnsLiterals(node, (literal) =>
+    literal.properties.every((field) => {
+      if (!ts.isPropertyAssignment(field) || !ts.isIdentifier(field.name)) return false;
+      const value = strip(field.initializer);
+      const expected = checker.getPropertyOfType(result, field.name.text);
+      if (!ts.isIdentifier(value) || !expected) return false;
+      const actual = checker.getTypeAtLocation(value);
+      if (!(actual.flags & primitive) || !checker.isTypeAssignableTo(actual, checker.getTypeOfSymbol(expected)))
+        return false;
+      const declaration = checker.getSymbolAtLocation(value)?.valueDeclaration;
+      return !!declaration && ts.isParameter(declaration) && declaration.parent === node;
+    }),
+  );
   const shape =
-    taggedShape(element, checker, policy) ?? objectShape(element, checker, policy, withUnions(checker, policy));
+    taggedShape(element, checker, policy) ??
+    objectShape(element, checker, policy, { ...withUnions(checker, policy), freshResult });
   return shape && { sort: elementFields(shape, element), ...(optional && { optional }) };
 }
 
 /** Whether every return of a function gives an object literal. */
-export function returnsLiterals(node: ts.SignatureDeclaration): boolean {
+export function returnsLiterals(
+  node: ts.SignatureDeclaration,
+  accepts?: (value: ts.ObjectLiteralExpression) => boolean,
+): boolean {
   const { body } = node as ts.FunctionLikeDeclaration;
-  const literal = (value?: ts.Expression) => !!value && ts.isObjectLiteralExpression(strip(value));
+  const literal = (value?: ts.Expression) => {
+    const expression = value && strip(value);
+    return !!expression && ts.isObjectLiteralExpression(expression) && (!accepts || accepts(expression));
+  };
   const other = (part: ts.Node): boolean =>
     ts.isReturnStatement(part) ? !literal(part.expression) : !ts.isFunctionLike(part) && !!ts.forEachChild(part, other);
   return !!body && (ts.isBlock(body) ? !other(body) : literal(body));
