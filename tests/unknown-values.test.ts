@@ -419,10 +419,7 @@ export function size(x: unknown): number { return isArrayLike(x) ? x.length : 0;
   expect({ verified: verified.toSorted(), messages }).toEqual({
     // Rejecting a negative length does not rule out the structural type { length: number }.
     verified: ['isLength'],
-    messages: [
-      'The checker cannot prove that the value has this type. Return a boolean instead',
-      'Unverified callee isArrayLike',
-    ],
+    messages: ['Return type invariant failed: value is { length: number; }', 'Unverified callee isArrayLike'],
   });
 });
 

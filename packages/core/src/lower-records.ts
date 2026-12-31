@@ -58,7 +58,7 @@ import { builtIn } from './extensions.js';
 import { platformFile, platformGlobal } from './library.js';
 import { asDeclared } from './property-origin.js';
 import { valueSymbol } from './module-scope.js';
-import { arrayKeys, literalKey } from './read-keys.js';
+import { arrayKeys, literalKey, readKeys } from './read-keys.js';
 import { either, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -269,7 +269,8 @@ export function optionalPath(
   if (key === undefined && checker.isArrayType(checker.getTypeAtLocation(node.expression)))
     return fail(node, innerArray);
   if (key === undefined || typeof parent.sort === 'string') return fail(node, 'Read record fields by name, as in p.x');
-  const field = parent.sort.find((f) => f.name === key);
+  const matching = parent.sort.filter((f) => f.name === key);
+  const field = matching.length > 1 && isObject(checker.getTypeAtLocation(node)) ? matching[1] : matching[0];
   // An array of scalars has a name like any other. See `Lowering.irName`.
   if (field?.array && !(stored && (field.when ?? field.nil ?? whenOf(parent)))) {
     if (typeof field.sort === 'string') return;
@@ -751,6 +752,25 @@ export function recordValue(
   if (asks) return { ...asks, whole: true };
   if (optional) return fail(node, optionalScalar);
   if (isPair(sort)) return fail(node, pairUses);
+  const choice = node.parent;
+  if (
+    ts.isBinaryExpression(choice) &&
+    choice.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+    choice.left === node &&
+    ts.isVariableDeclaration(choice.parent)
+  ) {
+    const { checker } = lowering;
+    const keys = readKeys(choice.parent.name, checker);
+    const member = checker
+      .getNonNullableType(checker.getTypeAtLocation(node))
+      .getProperties()
+      .find((prop) => keys.has(prop.name) && checker.getTypeOfSymbol(prop).getCallSignatures().length);
+    if (member)
+      return fail(
+        node,
+        `A fallback object does not show that ${member.name} always returns the same value for the same arguments without changing anything. Pass it as a separate function parameter with @pure ${member.name} if callers guarantee this`,
+      );
+  }
   return fail(
     node,
     index || path.array
@@ -1155,6 +1175,11 @@ export function mergedLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
       continue;
     }
     const source = strip(p.expression);
+    if (lowering.checker.getTypeAtLocation(source).flags & ts.TypeFlags.TypeParameter)
+      return fail(
+        p,
+        'A type parameter can have inherited or non-enumerable fields that a spread omits. Copy the required fields explicitly and return their declared type',
+      );
     const path = ts.isIdentifier(source) ? recordPath(lowering, source, scope, executable) : undefined;
     if (!path || typeof path.sort === 'string' || path.array || path.index || path.optional || path.when)
       return fail(p, 'Spread an object parameter or a const with an object by its name, as in { min: 0, ...options }');
@@ -1646,7 +1671,11 @@ export function recordArgument(
   const project = (source: RecordPath, want: Shape): Expr[] =>
     withInput(want).flatMap(({ name, sort, nil, when, array }) => {
       if (typeof sort === 'string' && !array) return [scalar(source, name, sort, when)];
-      const field = typeof source.sort === 'string' ? undefined : source.sort.find((f) => f.name === name);
+      const field =
+        typeof source.sort === 'string'
+          ? undefined
+          : (source.sort.find((f) => f.name === name && typeof f.sort === 'object') ??
+            source.sort.find((f) => f.name === name));
       const tag = when && scalar(source, when.tag, when.sort);
       if (tag && typeof field?.sort !== 'object') return unused(name, sort, when, tag, nil);
       if (array) {
@@ -1830,10 +1859,14 @@ export function recordArgument(
       values.set(field.name, [scalar(copied, field.name, field.sort)]);
     }
   }
+  const selected = new Map<string, Shape[number]>();
   if (pairs) values.set('length', [{ kind: 'literal', value: given.length, loc }]);
   for (const [name, part] of given) {
     const value = armOf(lowering, part);
-    const field = shape.find((f) => f.name === name);
+    const matching = shape.filter((f) => f.name === name);
+    const field =
+      matching.length > 1 && isObject(lowering.checker.getTypeAtLocation(value)) ? matching[1] : matching[0];
+    if (field && matching.length > 1) selected.set(name, field);
     if (conditional && part === conditional.value) {
       if (!field?.optional || typeof field.sort !== 'string' || field.array || field.when || element(name)?.initializer)
         fail(part, 'A conditional spread needs an optional scalar field');
@@ -1865,8 +1898,9 @@ export function recordArgument(
             : recordArgument(lowering, value, field.sort, scope, mode, element(name)?.name, unread),
     );
   }
-  return shape.flatMap(({ name, sort, nil, optional, when, array }) => {
-    const given = values.get(name);
+  return shape.flatMap((field) => {
+    const { name, sort, nil, optional, when, array } = field;
+    const given = selected.has(name) && selected.get(name) !== field ? undefined : values.get(name);
     if (given) return given;
     if (optional && array)
       return noArray(
