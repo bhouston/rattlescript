@@ -421,6 +421,7 @@ export function guess(
         item.kind === 'assign' &&
         item.expr.kind === 'var' &&
         item.expr.name === index &&
+        item.name !== index &&
         scope.get(item.name) === 'number'
       ) {
         const next: Expr = { kind: 'conditional', test: bin('===', i, num(0)), yes: limit, else: i, loc };
