@@ -29,7 +29,7 @@ sidebar_label: Values and types
 | `unknown` and `any`           | Partial     | [Test the value first](#values-of-any-type), as in `typeof x === 'number'`.                                                                          |
 | Zod schemas                   | Partial     | [`parse`, `safeParse` and `z.infer`](../contracts.md#zod-schemas)                                                                                    |
 | Effect 3 schemas              | Partial     | [`Schema.decodeUnknownSync` and `typeof S.Type`](../contracts.md#effect-schemas)                                                                     |
-| `as` casts                    | Partial     | Proved, as in `x as number` with `x: unknown`, or a cast to a [list of literals](#literal-types). On a literal, `as const`.                          |
+| Type assertions               | Partial     | Prove `x as number` or `<number>x` with `x: unknown`, or a cast to a [list of literals](#literal-types). On a literal, `as const`.                   |
 | Enums                         | Unsupported | [On purpose](../unsupported.md#enums). Write a union of the values, such as `0 \| 1`.                                                                |
 
 ## Values that can be `null` or `undefined`
@@ -419,7 +419,7 @@ export function toCount(value: any): number {
 }
 ```
 
-- **`typeof`.** `typeof x` is supported in a comparison with one of its results, as in `typeof x !== 'object'`, or with another one, as in `typeof x === typeof y` for two values that are scalars or have the type `unknown` or `any`. `typeof Blob === 'undefined'` asks whether a global exists, and the proof covers both answers.
+- **`typeof`.** A template can include the result directly, as in `` `type ${typeof x}` ``. For `null` the answer is `'object'`. `typeof x` is supported in a comparison with one of its results, as in `typeof x !== 'object'`, or with another one, as in `typeof x === typeof y` for two values that are scalars or have the type `unknown` or `any`. `typeof Blob === 'undefined'` asks whether a global exists, and the proof covers both answers.
 - **Fields of a global.** After `typeof navigator !== 'undefined'`, code can read `navigator.hardwareConcurrency` and the other fields of `navigator`, `screen`, `location`, `history`, `performance` and `document` that are numbers, strings or booleans, also in an object that is always there, as in `document.children.length`. The [DOM contracts](../contracts.md) give the range of many of them, and of the others only the type is known. Each read can give another value, so read a field into a `const` to use it twice. A contract cannot read one.
 - **Narrowing.** After a test, the value has the type that TypeScript gives it. The check proves this where the value is used, and reports `x can be something other than number` otherwise. So a caller can rely on a type predicate such as `isNumber` only through its contract, as above. `x as number` and `/** @type {number} */ (x)` are checked in the same way.
 - **Equality.** TypeScript keeps the type `any` after `===` with a number, string, bigint or boolean. The check gives `x` the type of that value where the test holds, as in `x === 0 ? x : 1`, and `x` keeps its sign of zero. This works in an `if`, in `? :` and after `&&`, unless the branch assigns `x`.

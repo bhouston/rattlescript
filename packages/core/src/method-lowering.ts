@@ -724,6 +724,8 @@ function lowerWith(
   function declaredType(node: ts.TypeNode | undefined): Declared | undefined {
     if (!node) return;
     if (ts.isParenthesizedTypeNode(node)) return declaredType(node.type);
+    // A primitive already excludes null. Keep nullable and composite types on their own paths.
+    if (ts.isJSDocNonNullableType(node) && scalars.has(node.type.kind)) return declaredType(node.type);
     const refinement = jsdocNumericName(node);
     if (refinement) return numericType(refinement, node);
     if (node.kind === ts.SyntaxKind.NumberKeyword) return number;
@@ -811,6 +813,19 @@ function lowerWith(
   /** What the type of a parameter says, or that of the result. A readonly array is a sequence, which is no object. */
   function annotated(method: Callable, param?: ts.ParameterDeclaration) {
     const node = param ? commentType(param) : returnType(method);
+    // A setter's @type can state the input contract even when TypeScript infers any.
+    // An explicit parameter type takes precedence. Never narrow an inferred getter type.
+    if (!node && param && ts.isSetAccessorDeclaration(method) && method.parameters.length === 1) {
+      const input = commentType(method);
+      if (input && scalars.has(input.kind)) {
+        const { declaration, checker } = withContract(sources, method);
+        const inferred = checker.getTypeAtLocation(declaration.parameters[0]!);
+        const annotation = commentType(declaration);
+        if (!annotation || !checker.isTypeAssignableTo(inferred, checker.getTypeFromTypeNode(annotation)))
+          fail(param, 'The setter @type conflicts with its inferred parameter type. Declare the input with @param');
+        return { declared: declaredType(input), supported: true, problem: undefined };
+      }
+    }
     if (!node) return;
     const atOnce = () => {
       const { declaration, checker } = withContract(sources, method);

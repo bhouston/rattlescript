@@ -216,6 +216,12 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **32-bit results as integers.** `joined` in `engine.ts` gives the result of `x << k`, of an `|` or `^` whose operands have no bit in common and of `>>> 0` as integer arithmetic. `Word.zeros` counts the lowest bits that a shift has cleared. These equations are only in the attempt that can prove but not refute, where a free integer stands for the bits. `x & -(2 ** k)` of an integer is a remainder in every attempt. `alsoWords` goes the other way: for sums of masked numbers, that attempt compares the bits in place of the integers. A comparison of a 32-bit result with a literal uses the bits, also after a division by a power of two. The bits of `(x >>> 0) / 2 ** 32` alone show that it is below 1, so the solver need not follow how `x` is made.
 
+**Type names in templates.** `typeTest` in `lower-unknown.ts` binds the operand of `typeof` once and selects the text with the same tag tests as a comparison. Objects and `null` both give `'object'`.
+
+**Type assertions.** `lower-unknown.ts` checks the value behind both `x as T` and `<T>x`. A literal union needs proof that the value belongs to it. For a return cast to a string type parameter, `refuseCastResult` in `declared-sorts.ts` stops callers from assuming a narrower result.
+
+**Boolean conversion to a number.** `conversion` in `lower-math.ts` lowers a call to the global `Number(b)` on a boolean to `b ? 1 : 0`. The test evaluates the argument once and `integer` gives the result the numeric sort of the current mode.
+
 **Built-ins with an unknown result.** `Number(text)` and `2 ** x` for a fraction can have a result that the engine does not describe. `Problem.hosted` lists such calls with a function that calculates the result in the engine that runs the check. If a model of a failure has a different result for its input, `hostFacts` states the right one for that input alone, and the solver looks for another model. After eight rounds, or without another model, the answer is inconclusive. These facts never prove a goal.
 
 **Exceptions.** A `throw` ends the path without a result.
@@ -394,6 +400,12 @@ Locations of methods carry a marked file name (`methodFile` in `extensions.ts`),
 **Lemma calls in methods.** `method-lowering.ts` records the name and argument sorts of each lemma use. `checkGroup` in `pipeline.ts` links it to a proof in the same file and rejects mismatched arguments and dependencies on other functions. The class pass checks the original lemma body and measure again with its caller. The ordinary pass reports the lemma once. Isolated callers share the projected lemma directly.
 
 **Calls of functions in TypeScript methods.** The JavaScript form of a class has no functions of the program, so `linkedCall` in `method-lowering.ts` asks `linkedFunctions` in `pipeline.ts` for the signature from the ordinary pass. It gives only a verified function whose result is a scalar and whose inputs are scalars, and arrays of scalars and objects with scalar fields that it only reads, with every function that its proof needs. For an object, `linkedCall` reads each field at the call. `checkGroup` adds them to the functions of the class pass with the mark `linked`. The engine proves them again there, so that a method never relies on a loop guess or a string limit that its own run has not established, and leaves them out of the report.
+
+**Primitive types in JSDoc.** In `records.ts`, `members` skips record lookup when TypeScript gives a JSDoc type reference a primitive number, string or boolean type. The symbol of `Number` alone could lead to the boxed interface even when the annotation means `number`.
+
+**Setter inputs.** In `method-lowering.ts`, `annotated` first looks for the parameter's own annotation. If missing, it accepts a primitive `@type` on the setter as an input assumption unless that excludes values of an inferred getter type. A checked assignment to the setter has to satisfy that input type.
+
+**Non-null JSDoc primitives.** `declaredType` in `method-lowering.ts` treats `!string`, `!number`, `!boolean` and `!bigint` as the corresponding primitive in a method signature. It keeps the checks for nullable types and unions.
 
 **Classes in ordinary modules** take a second pass. The first pass skips them. Then `analyze` calls `checkClasses`, which runs the same stages with isolated checking on the files that contain contract classes. `classInputs` chooses those files, and `classesAsJavaScript` converts TypeScript classes to JavaScript with JSDoc types. `checkClasses` maps the results back to the TypeScript source.
 

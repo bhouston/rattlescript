@@ -55,7 +55,7 @@ export const isEnumValue = ({ body }: ts.ModuleDeclaration) => {
  */
 export function refuseFeatures(node: ts.Node, checker: ts.TypeChecker, forwarded = false): void {
   if (ts.isEnumDeclaration(node)) fail(node, enumUnsupported(node.name.text));
-  if (ts.isAsExpression(node) && !ts.isConstTypeReference(node.type))
+  if (ts.isAssertionExpression(node) && !ts.isConstTypeReference(node.type))
     if (checker.getTypeFromTypeNode(node.type).flags & ts.TypeFlags.EnumLike)
       fail(node.type, enumUnsupported(node.type.getText()));
   if (ts.isWithStatement(node)) fail(node, replacesNames(node));

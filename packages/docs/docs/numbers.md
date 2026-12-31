@@ -249,7 +249,7 @@ export function high(address) {
 - `Number(x)` of a number and `BigInt(x)` of a `bigint` give `x` itself, also for `NaN` and `-0`.
 - `Number(x)` of a string with 1 to 15 digits is exact in a comparison with a whole number. Any other string gives [a number that the proof does not know](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/es/README.md#numbers-from-text), like `parseFloat(x)`.
 - `BigInt(x)` of a string needs proof that the text is an integer, or reports `BigInt(x) throws a SyntaxError unless the text x is an integer`. Test it first, as in `/^-?[0-9]+$/.test(x)`. The result is exact for decimal digits, also after a minus sign. JavaScript also takes white space around the digits, a plus sign, `0x`, `0o` and `0b`, and gives `0n` for an empty text. The proof knows those values only for a literal in the function or its contracts.
-- `Number(x)` and `BigInt(x)` of a boolean are unsupported. Write `b ? 1 : 0` or `b ? 1n : 0n`.
+- `Number(b)` gives `1` for `true` and positive zero for `false`. For a boolean converted to a `bigint`, write `b ? 1n : 0n`.
 
 ## Check floating-point code
 

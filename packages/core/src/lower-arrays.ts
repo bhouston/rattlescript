@@ -895,7 +895,7 @@ export function sliced(lowering: Lowering, node: ts.CallExpression, name: string
 export function withoutName(array: ts.Expression, mode: Mode): never {
   let node = array;
   while (ts.isParenthesizedExpression(node)) node = node.expression;
-  if (ts.isAsExpression(node)) fail(node, 'Read an array without as');
+  if (ts.isAssertionExpression(node)) fail(node, 'Read an array without as');
   return fail(
     array,
     (mode.inContract && !mode.loopTest) || mode.inAssertion || mode.inCallback

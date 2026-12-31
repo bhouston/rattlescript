@@ -105,6 +105,8 @@ What these checks see:
 
 ## Check numeric and boolean getters and setters
 
+For a JavaScript setter with one parameter, `@type {number}` on the setter can state the input contract. The same applies to `string`, `boolean` and `bigint`. Callers must supply that type. TypeScript can still infer `any` for the parameter. Use `@param` to make the input type visible to TypeScript too. A parameter annotation takes precedence over a setter's `@type`.
+
 Annotate the accessor itself. A static getter or setter can have a contract too, provided its body uses neither `this` nor `super`. A getter can use `@ensures Object.is(result, this.intensity * Math.PI)`. A setter takes a numeric parameter and specifies the updated field, as in `@ensures Object.is(this.intensity, power / Math.PI)`. VerifyScript reports separate names such as `SpotLight.get.power` and `SpotLight.set.power`.
 
 A body can use the statements of a chainable method, such as constants, branches and field assignments, and it can write a field more than once. A later statement reads what an earlier one stored, and `old(this._alphaTest)` is the entry value.

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, test } from 'vitest';
+import { expectProofPair } from './proof-pair.js';
 import { compile, verify } from '../packages/core/src/verify.js';
 
 // A type such as 'up' | 'down' is a precondition of a parameter, as int is (#612).
@@ -267,5 +268,21 @@ export function hash(s: '#return' | '#element'): '#return' | '#element' { return
       expect(() => module[name](wrong)).toThrow(name + ' precondition failed');
     }
     expect(module.bits([1, -1])).toEqual([1, 0]);
+  });
+});
+
+test('angle bracket casts need the same literal proof as as-casts', async () => {
+  await expectProofPair({
+    source: `type Digit = 0 | 1 | 2;
+    /** @requires value === 0 || value === 1 || value === 2
+     * @ensures target: result === value */
+    export function subject(value: number): Digit { return <Digit>value; }`,
+    property: 'result === value',
+    replacement: 'result !== 2',
+    witness: { value: '2' },
+  });
+  expect(await check('export function f(n: number): 0 | 1 { return <0 | 1>n; }')).toEqual({
+    verified: [],
+    messages: ['The value can be something other than 0 or 1'],
   });
 });

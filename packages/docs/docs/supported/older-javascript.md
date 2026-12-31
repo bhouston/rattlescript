@@ -171,6 +171,8 @@ export function contains(xs: readonly string[], x: string): boolean {
 
 `new Number(1)`, `new String('a')` and `new Boolean(false)` make objects: `new Number(1) === 1` is false, and `new Boolean(false)` counts as true in a condition. Use the plain value. Without `new`, `Number(x)`, `String(x)` and `Boolean(x)` convert a value and make no object.
 
+In JSDoc on JavaScript functions, TypeScript reads `{Number}`, `{String}` and `{Boolean}` as primitive types. Pass primitive values to those functions. In TypeScript source, use lowercase `number`, `string` and `boolean`. An annotation such as `a: Number` can admit an object.
+
 ## `eval` and `Function`
 
 Both run a text as code, as in `eval('x + 1')` and `new Function('return 1')`. The checker never sees that code, and it can give another value to every name that it can reach: `eval` reaches the functions and variables around it, and the code of `Function` reaches global names, such as `Math`. Write the code as a function.

@@ -3,6 +3,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify, verifyWithTests, type Options } from '../packages/core/src/verify.js';
+import { expectProofPair } from './proof-pair.js';
+
+test.each(['mixed', 'safe-integer', 'float64'] as const)(
+  'Number of a boolean returns 1 or positive zero in %s mode',
+  async (numericMode) => {
+    const property = numericMode === 'safe-integer' ? 'result === (on ? 1 : 0)' : 'Object.is(result, on ? 1 : 0)';
+    await expectProofPair(
+      {
+        source: `/** @ensures target: ${property} */
+export const subject = (on: boolean): number => Number(on);`,
+        property,
+        replacement: 'result === 1',
+        witness: { on: 'false' },
+      },
+      (paths) => verify(paths, { numericMode }),
+    );
+  },
+);
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-bigint-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -179,7 +197,7 @@ test.each([
   ['bigint', 'x & 5n', 'A bigint supports & with a low-bit mask, and << and >> with a literal count'],
   ['string | null', 'Number(x)', 'Number(string|null) is unsupported. Compare the value with null or undefined first'],
   ['string | null', 'BigInt(x)', 'TS2345'],
-  ['boolean', 'Number(x)', 'Number(boolean) is unsupported. Write x ? 1 : 0'],
+  ['boolean | null', 'Number(x)', 'Compare the value with null or undefined first'],
   ['boolean', 'BigInt(x)', 'BigInt(boolean) is unsupported. Write x ? 1n : 0n'],
   ['bigint | null', 'Number(x)', 'Number(bigint|null) is unsupported. Compare the value with null or undefined first'],
   ['number', 'Number()', 'Expected Number(x) with one argument'],
