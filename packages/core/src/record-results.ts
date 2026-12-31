@@ -133,6 +133,8 @@ export function recordResult(
 ): RecordResult | undefined {
   const type = resultType(node, checker);
   if (!type) return inferredResult(node, result, checker, policy);
+  const indexed = indexedLiteral(node, result, checker, policy);
+  if (indexed) return { sort: indexed };
   const ofSchema = schemaElement(type, checker, policy);
   if (ofSchema?.array) return ofSchema;
   const elements = elementsShape(type, checker, policy);
@@ -169,6 +171,47 @@ export function recordResult(
     taggedShape(element, checker, policy) ??
     objectShape(element, checker, policy, { ...withUnions(checker, policy), freshResult });
   return shape && { sort: elementFields(shape, element), ...(optional && { optional }) };
+}
+
+// A dictionary type promises no particular keys. Keep the keys that every return actually creates.
+function indexedLiteral(
+  node: ts.SignatureDeclaration,
+  result: ts.Type,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): Shape | undefined {
+  if (!(result.flags & ts.TypeFlags.Object) || result.getProperties().length) return;
+  const index = checker.getIndexInfoOfType(result, ts.IndexKind.String);
+  if (!index?.isReadonly) return;
+  const flags = index.type.flags;
+  const sort =
+    flags & ts.TypeFlags.String
+      ? 'string'
+      : flags & ts.TypeFlags.Number
+        ? policy.defaultSort
+        : flags & ts.TypeFlags.Boolean
+          ? 'boolean'
+          : flags & ts.TypeFlags.BigInt
+            ? 'bigint'
+            : undefined;
+  if (!sort) return;
+  const keys: string[] = [];
+  const fixed = returnsLiterals(node, (literal) => {
+    const names = [];
+    for (const field of literal.properties) {
+      if (
+        !(ts.isPropertyAssignment(field) || ts.isShorthandPropertyAssignment(field)) ||
+        !ts.isIdentifier(field.name) ||
+        field.name.text === '__proto__' ||
+        field.name.text !== field.name.getText()
+      )
+        return false;
+      names.push(field.name.text);
+    }
+    if (!keys.length) keys.push(...names);
+    return names.length > 0 && names.length === keys.length && names.every((name, i) => name === keys[i]);
+  });
+  if (fixed && keys.length) return keys.map((name) => ({ name, sort }));
 }
 
 /** Whether every return of a function gives an object literal. */

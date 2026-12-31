@@ -178,6 +178,8 @@ For an array local declared without an initializer, `undefinedLocal` uses `missi
 
 For a string-or-array result, `returned` checks each return arm against its type. The engine evaluates every operation of the array expression before converting it to a tagged value of sort `unknown`. It retains the array tag and leaves identity unconstrained. A contract can distinguish the two cases and compare the string, but cannot inspect the array contents.
 
+**Readonly dictionaries.** `indexedLiteral` in `record-results.ts` takes a readonly string index signature with a scalar value type and checks that each return makes an object with the same sequence of named fields. A caller can use those fields. An arbitrary string key has no such guarantee.
+
 **An inferred TypeScript result.** When every return makes an object literal, `inferredFields` in `records.ts` reads required scalar data properties from the inferred result type. The inline record checker verifies the returned expressions against those fields. It does not assume their literal values.
 
 **A result that is one object.** If the result type is written in place with scalar `readonly` fields and every `return` gives an object literal, the result is a list of fields (`recordFields` in `records.ts`). No other name can lead to such an object. In any other case `recordResult` in `record-results.ts` returns the object as the only element of an array, which has its fields and its identity. An isolated function with such a result uses mixed mode. `givesNamedObject` selects that mode for an object or null as well, so the result has a presence flag alongside its fields.
