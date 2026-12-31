@@ -18,7 +18,7 @@ import { constantRegExp, isMatchAll, matchAllPattern, parsed, stringType, textAt
 import { convert, executable, narrowTo, nothing, once, type Lowering, type Mode } from './lowering.js';
 import { namedConstant, regexOf, valueSymbol } from './module-scope.js';
 import { isAccess } from './module-writes.js';
-import { numeric, type Typed } from './scalar.js';
+import { numeric, truth, type Typed } from './scalar.js';
 import { proofOnly } from './syntax.js';
 import { checked } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';
@@ -133,7 +133,14 @@ function foundMatch(
   const loc = location(d);
   const symbol = checker.getSymbolAtLocation(d.name)!;
   scope.set(name, 'string').set(name + '#found', 'boolean');
-  firstMatches.set(symbol, { name, places });
+  // A global string.match returns whole matches instead of the capture groups.
+  const call = d.initializer && unwrap(d.initializer);
+  const exec =
+    call &&
+    ts.isCallExpression(call) &&
+    ts.isPropertyAccessExpression(call.expression) &&
+    call.expression.name.text === 'exec';
+  firstMatches.set(symbol, { name, places, ...(exec && nonempty && { required: nonempty }) });
   const read = new Set<string>();
   const indexed = new Set<string>();
   const visit = (node: ts.Node): void => {
@@ -486,6 +493,33 @@ function firstRead(
   const loc = location(node);
   const found = ({ name }: { name: string }): Expr => ({ kind: 'var', name: name + '#found', loc });
   if (ts.isBinaryExpression(node)) {
+    const guarded = unwrap(node.left);
+    if (
+      node.operatorToken.kind === ts.SyntaxKind.BarBarToken &&
+      ts.isBinaryExpression(guarded) &&
+      guarded.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+    ) {
+      const matched = matchOf(guarded.left);
+      if (matched) {
+        const part = lowering.expression(guarded.right, scope, mode);
+        if (part.sort !== 'string') return fail(guarded.right, 'Expected text after the match test');
+        const fallback = lowering.expected(node.right, scope, mode, 'string');
+        const selected = once(lowering, part, (value) => ({
+          sort: 'string',
+          expr: {
+            kind: 'conditional',
+            test: truth(value, guarded.right, fail),
+            yes: value.expr,
+            else: fallback,
+            loc,
+          },
+        }));
+        return {
+          sort: 'string',
+          expr: { kind: 'conditional', test: found(matched), yes: selected.expr, else: fallback, loc },
+        };
+      }
+    }
     const [, sign] = /^([!=])==?$/.exec(node.operatorToken.getText()) ?? [];
     const { left, right } = node;
     const isNull = (side: ts.Expression) => unwrap(side).kind === ts.SyntaxKind.NullKeyword;
@@ -508,7 +542,7 @@ function firstRead(
   const place = places[Number(index.text)];
   const variable = (suffix: string): Expr => ({ kind: 'var', name: name + suffix + index.text, loc });
   // The match itself is there, but a group may have no part in it.
-  if (!place && index.text !== '0') {
+  if (!place && index.text !== '0' && !match.required?.has(Number(index.text))) {
     const there: Expr = { kind: 'binary', op: '&&', left: found(match), right: variable('#there'), loc };
     const sort = nullable('string', { null: false, undefined: true });
     const yes = convert({ sort: 'string', expr: variable('#part') }, sort, node);
