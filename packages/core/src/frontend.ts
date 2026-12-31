@@ -75,7 +75,7 @@ import { calledParameter, functionType, parameterCall } from './function-paramet
 import { genericField, resultField, projectedIdentity } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
-import { classCaller } from './ts-classes.js';
+import { classCaller, staticCaller } from './ts-classes.js';
 import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
 import { classStandIns, standInForClass } from './class-types.js';
 import {
@@ -3172,7 +3172,12 @@ export function lower(
           return fail(node, unsupportedStatement(node, isNative(file)));
         }
         if (!external) checkOverloads(node, checker);
-        if (!external && !isNative(file) && ts.isFunctionDeclaration(node) && classCaller(node)) {
+        if (
+          !external &&
+          !isNative(file) &&
+          ts.isFunctionDeclaration(node) &&
+          (classCaller(node) || staticCaller(node, checker))
+        ) {
           classes = true;
           unread.add(file);
           return;

@@ -64,7 +64,7 @@ import { regressionCase, replayPath, replayPlan } from './regression.js';
 import { classInvariants, contractClass, isStaticMember } from './methods.js';
 import { schemaNames } from './schemas.js';
 import { taggedShape } from './tagged-unions.js';
-import { classCaller, classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
+import { classCaller, staticCaller, classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
 import { declaresType, importsHelper, leaveCallers, wordsOf } from './isolated.js';
 import {
   acceptedErrors,
@@ -1525,7 +1525,12 @@ function classInputs(
     const names = new Set<string>();
     const checked = program.getSourceFile(file)!;
     for (const node of checked.statements) {
-      if (ts.isFunctionDeclaration(node) && node.name && classCaller(node) && untrusted.has(node)) {
+      if (
+        ts.isFunctionDeclaration(node) &&
+        node.name &&
+        (classCaller(node) || staticCaller(node, checker)) &&
+        untrusted.has(node)
+      ) {
         // The ordinary pass reports the problem. Never check the projected body a second time.
         names.add(node.name.text);
         continue;
@@ -1540,7 +1545,13 @@ function classInputs(
       distrusted.set(typescriptFile.test(file) ? file + '.js' : file, names);
       continue;
     }
-    if (source.statements.filter(contractClass).every((cls) => names.has(cls.name?.text ?? ''))) continue;
+    if (
+      source.statements.filter(contractClass).every((cls) => names.has(cls.name?.text ?? '')) &&
+      !checked.statements.some(
+        (s) => ts.isFunctionDeclaration(s) && staticCaller(s, checker) && !names.has(s.name!.text),
+      )
+    )
+      continue;
     distrusted.set(typescriptFile.test(file) ? file + '.js' : file, names);
     if (!typescriptFile.test(file)) {
       roots.push(file);
