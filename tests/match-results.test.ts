@@ -242,7 +242,7 @@ describe('exec with the g flag in a loop', () => {
     [run('/a/g', "m[0] = 'xx'; r = m[0].length;", 'r', typed), 'Index assignment is supported only'],
     [run('/a(b)?/g', 'r = m[1].length;', 'r', typed), maybe],
     [run('/a/gy', 'r++;'), 'the y flag'],
-    ['let r = 0, m; while ((m = /a/g.exec(s)) !== null) r++; return r;', 'null'],
+    ['let r = 0, m; while ((m = /a/g.exec(s)) !== null) r++; return r;', 'Unsupported binary operator ='],
   ]);
   test('in JavaScript', async () => {
     const code = (claim: string) => `/**
