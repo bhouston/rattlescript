@@ -1228,3 +1228,23 @@ export function f(o: { readonly a: unknown }): number { return 1; }`);
   expect(verified).toEqual([]);
   expect(messages.join()).toContain('A field of type unknown is unsupported');
 });
+
+test('typeof in a template gives the JavaScript type name', async () => {
+  const source = `/** @param {string | number} thing
+    * @returns {string}
+    * @ensures target: result === (typeof thing === 'string' ? 'type string' : 'type number') */
+    export function describe(thing) { return \`type \${typeof thing}\`; }`;
+  await verifies(source, '.js', { isolated: true });
+  const wrong = await check(source.replace('type number', 'type string'), '.js', { isolated: true });
+  expect(wrong.diagnostics).toMatchObject([
+    { line: 3, clause: 'target', message: 'Postcondition failed', counterexample: { thing: expect.any(String) } },
+  ]);
+  await verifies(`
+    /** @ensures implies(x === null, result === 'object')
+      * @ensures implies(x === undefined, result === 'undefined')
+      * @ensures implies(typeof x === 'boolean', result === 'boolean')
+      * @ensures implies(typeof x === 'symbol', result === 'symbol')
+      * @ensures implies(typeof x === 'bigint', result === 'bigint')
+      * @ensures implies(typeof x === 'function', result === 'function') */
+    export function display(x: unknown): string { return \`\${(typeof x)}\`; }`);
+});

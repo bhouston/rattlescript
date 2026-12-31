@@ -288,6 +288,24 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
   }
   if (ts.isTypeOfExpression(node) && regexOf(node.expression, checker, lowering.constants))
     return { sort: 'string', expr: { kind: 'literal', loc, value: 'object' } };
+  if (ts.isTypeOfExpression(node) && ts.isTemplateSpan(outer(node).parent)) {
+    // Bind once, as when comparing two typeof expressions. Both null and objects give 'object'.
+    const name = lowering.freshCallbackBinding();
+    const value = tested(lowering, 'typeof', node.expression, scope, mode);
+    const operand: Expr = { kind: 'var', name, loc };
+    let body: Expr = { kind: 'literal', value: 'object', loc };
+    for (const tag of tags) {
+      if (tag === 'null' || tag === 'object') continue;
+      body = {
+        kind: 'conditional',
+        test: test('typeof', tag, operand).expr,
+        yes: { kind: 'literal', value: tag, loc },
+        else: body,
+        loc,
+      };
+    }
+    return { sort: 'string', expr: { kind: 'binding', name, value, body, loc } };
+  }
   if (ts.isTypeOfExpression(node) || kept(node)) fail(node, typeofHint);
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) {
     if (!platformGlobal(node.right, checker))
@@ -341,4 +359,4 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
   }
 }
 const typeofHint =
-  "typeof is supported only in a comparison with one of its results or with another typeof, as in typeof x === 'number' or typeof x !== typeof y. A local without a declared type can keep it for such comparisons, except in an array callback";
+  "typeof is supported only in a comparison with one of its results or with another typeof, as in typeof x === 'number' or typeof x !== typeof y, or directly in a template substitution. A local without a declared type can keep it for such comparisons, except in an array callback";
