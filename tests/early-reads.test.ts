@@ -2672,6 +2672,21 @@ export class ${heading} {
       expect(verified).toEqual(holds ? ['A.claim'] : []);
     });
 
+    test.each(['this.x', "this['x']"])('a dropped @type on %s after the opening brace', async (field) => {
+      const text = (store: string) => `export class A {
+  constructor() { /** @type {number} */
+    ${field}; this.y = 0; ${store} this.y = this.x;
+  }
+  /** @returns {boolean} @ensures result === true */
+  claim() { return typeof this.y === 'number'; }
+}`;
+      expect(await run(text(''))).toBe(false);
+      const { verified, diagnostics } = await check(text(''), { isolated });
+      expect(verified).toEqual([]);
+      expect(diagnostics.map((d) => d.message).join()).toMatch(early);
+      expect((await check(text('this.x = 1;'), { isolated })).verified).toEqual(['A.claim']);
+    });
+
     test('a read before the store', async () => {
       const text = source(`${x} this.y = this.claim(); this.x = 1;`);
       const { verified, diagnostics } = await check(text, { isolated });

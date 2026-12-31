@@ -116,3 +116,34 @@ test('a property of a typed numeric record can initialize a numeric field', asyn
   const result = await check(example1720.replace('config: any', 'config: { start: number }'), false, 'ts');
   expect(result.diagnostics).toEqual([]);
 });
+
+test.each([
+  ['this.y = k.z;', true],
+  ['const t = k.z; this.y = t;', true],
+  ["this.y = k['z'];", true],
+  ['const { z } = k; this.y = z;', true],
+  ["this.y = JSON.parse('{}').z;", true],
+  ['const v: { z: number } = { z: 1 }; this.y = v.z;', false],
+  // A getter can give a different value the second time.
+  ["if (typeof k.z === 'number') this.y = k.z;", true],
+  ["const t = k.z; if (typeof t === 'number') this.y = t;", false],
+  ['this.y = Number(k.z);', false],
+] as const)('checks a declared field set from a member of any: %s', async (body, unsafe) => {
+  const result = await check(
+    `export class P {
+    y: number = 0;
+    put(k: any): void { ${body} }
+    /** @ensures result === true */
+    ok(): boolean { return typeof this.y === 'number'; }
+  }`,
+    false,
+    'ts',
+  );
+  if (unsafe) {
+    expect(result.verified).toEqual([]);
+    expect(result.diagnostics[0]?.message).toContain('member of a value of type any');
+  } else {
+    expect(result.diagnostics).toEqual([]);
+    expect(result.verified).toHaveLength(1);
+  }
+});

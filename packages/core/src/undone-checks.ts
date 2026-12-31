@@ -37,8 +37,11 @@ interface Context {
 }
 /** The name of any element of an array in a path of members. */
 export const element = '[]';
+/** The last step when asking only whether an optional chain can stop at a missing object. */
+export const optional = Symbol('?.');
+export type ReadPath = readonly (string | typeof optional)[];
 /** Why a field, or what a path of members reads from the object in it, can have a value of another type. */
-type WrongField = (field: ts.Symbol, path: readonly string[], object?: ts.Node) => string | undefined;
+type WrongField = (field: ts.Symbol, path: ReadPath, object?: ts.Node) => string | undefined;
 
 /** Whether undefined fits a type, so that a field without a value does no harm. A value of another type can. */
 const allowsUnset = (type: ts.Type, { checker, wrong }: Pick<Context, 'checker' | 'wrong'>) =>
@@ -623,6 +626,19 @@ function unsetSource(
   if (lost) return lost;
   const arrays = new Set<ts.Expression>();
   for (const read of sources(value, checker, seen, !!context.wrong, arrays)) {
+    // A missing object stops the whole chain. A default replaces that result, but cannot repair a wrong member.
+    if (context.wrong && ts.isOptionalChain(read)) {
+      const to = target ?? checker.getContextualType(value);
+      if (
+        (!to || !checker.isTypeAssignableTo(checker.getUndefinedType(), to)) &&
+        sources(value, checker).includes(read)
+      )
+        for (let access: ts.Expression = read; ts.isOptionalChain(access); access = access.expression) {
+          if (ts.isNonNullExpression(access) || !access.questionDotToken) continue;
+          const missing = wrongRead(access.expression, [optional], context.wrong, checker);
+          if (missing) return `${access.getText()} can give undefined. ${missing}`;
+        }
+    }
     if (ts.isObjectLiteralExpression(read) || ts.isArrayLiteralExpression(read))
       for (const item of ts.isObjectLiteralExpression(read) ? contents(read) : read.elements) {
         const inside = ts.isSpreadElement(item) ? item.expression : item;
@@ -659,12 +675,12 @@ function unsetSource(
 /** Why a read can give a value of another type: `this.options.size` does if the code stores an object without `size`. */
 function wrongRead(
   value: ts.Expression,
-  path: readonly string[],
+  path: ReadPath,
   wrong: WrongField,
   checker: ts.TypeChecker,
 ): string | undefined {
   const arrays = new Set<ts.Expression>();
-  for (const read of sources(value, checker, new Set(), true, arrays)) {
+  for (const read of sources(value, checker, new Set(), path[0] !== optional, arrays)) {
     const { symbol, object } = fieldRead(read, checker) ?? {};
     if (symbol?.declarations?.some((d) => platformFile(d.getSourceFile()))) continue;
     const from = arrays.has(read) ? [element, ...path] : path;
@@ -674,6 +690,24 @@ function wrongRead(
         (object && ts.isExpression(object) && wrongRead(object, [symbol.name, ...from], wrong, checker)));
     if (found) return found;
   }
+}
+
+/** Which parts of a stored literal can pass a hidden null or undefined on to a later optional read. */
+export function missingCopies(value: ts.Expression, wrong: WrongField, checker: ts.TypeChecker): ReadPath[] {
+  const paths: ReadPath[] = [];
+  const visit = (part: ts.Expression, path: string[]) => {
+    if (wrongRead(part, [optional], wrong, checker)) paths.push([...path, optional]);
+    if (ts.isObjectLiteralExpression(part)) {
+      for (const property of part.properties) {
+        const key = property.name && memberKey(property.name);
+        if (key === undefined) continue;
+        if (ts.isPropertyAssignment(property)) visit(property.initializer, [...path, key]);
+        if (ts.isShorthandPropertyAssignment(property)) visit(property.name, [...path, key]);
+      }
+    }
+  };
+  visit(value, []);
+  return paths;
 }
 
 /** Why a value can be a copy of one in a field that some code gives a value of another type. */

@@ -966,3 +966,47 @@ test.each([
   expect(await check(program('this.size'))).toMatchObject({ verified: ['A.get'], diagnostics: [] });
   expect((await check(program('this.size + 1'))).verified).toEqual([]);
 });
+
+describe('an optional read of a field with a hidden null or undefined', () => {
+  test.each([
+    ['null', 'g.t?.w', false],
+    ['undefined', "g.t?.['w']", false],
+    ['null', 'g.t.w', true],
+    ['null', 'g.t?.w ?? 0', true],
+    ['null', 'g.t?.w || 0', true],
+    ['new T()', 'g.t?.w', true],
+    ['null', 'o.box.t?.w', false],
+    ['undefined', 'o.box.t?.w', false],
+    ['null', 'o.box.other?.w', true],
+    ['null', 'o.box.t.w', true],
+    ['null', 'o.box.t?.w ?? 0', true],
+    ['null', 'g.t?.w', true, 'number | undefined'],
+  ] as const)('%s stored before %s (accepted: %s)', async (stored, read, accepted, type: string = 'number') => {
+    const { verified, diagnostics } = await check(
+      `
+export class T { w: number = 1; }
+export class G {
+  t: T = new T();
+  drop(): void { (this as any).t = ${stored}; }
+}
+export class O {
+  box: { t: T, other: T } = { t: new T(), other: new T() };
+  copy(g: G): void { this.box = { t: g.t, other: new T() }; }
+}
+export class L {
+  m: ${type} = 0;
+  from(g: G, o: O): void { this.m = ${read}; }
+  /** @ensures result === true */
+  bad(): boolean { return ${type === 'number' ? '' : 'this.m === undefined || '}typeof this.m === 'number'; }
+}
+`,
+      'ts',
+    );
+    const messages = diagnostics.map((d) => d.message).join('\n');
+    if (accepted) expect(verified, messages).toContain('L.bad');
+    else {
+      expect(verified).not.toContain('L.bad');
+      expect(messages).toContain('Field m');
+    }
+  });
+});

@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import ts from 'typescript';
 import { returnType } from './accessors.js';
 import { written as isWritten } from './array-reads.js';
+import { checkEntryValue } from './entry-value.js';
 import { builtIn } from './extensions.js';
 import { componentSwitch } from './component-switch.js';
 import {
@@ -3845,9 +3846,12 @@ function lowerWith(
       const entry = ts.isCallExpression(node) && entryValue(node, mode);
       if (entry) {
         const value = lowering.expression(entry, scope, entryMode(mode));
-        if (waits && ts.isCallExpression(node) && marker(checker, node) === 'snapshot' && value.sort === 'object')
-          fail(node, 'An async method can only snapshot a scalar. Name the field as in @snapshot n = this.child.v');
-        return value;
+        if (ts.isCallExpression(node) && marker(checker, node) === 'snapshot') {
+          if (waits && value.sort === 'object')
+            fail(node, 'An async method can only snapshot a scalar. Name the field as in @snapshot n = this.child.v');
+          return value;
+        }
+        return checkEntryValue(node, value);
       }
       if (ts.isCallExpression(node) && builtInText(node, checker)) return;
       if (ts.isCallExpression(node) || ts.isNewExpression(node))

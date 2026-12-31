@@ -9,6 +9,7 @@ import {
   calculates,
   changed,
   fieldChanges,
+  heldField,
   modifies,
   placesOf,
   placeValue,
@@ -44,7 +45,18 @@ import { anyArguments, canName, changes, keyOf, outsideStores } from './outside-
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
 import { testedCast } from './tested-casts.js';
-import { element, hiddenIn, lostMember, typeErrors, unsetField, unsetNames, wrongCopy } from './undone-checks.js';
+import {
+  element,
+  hiddenIn,
+  lostMember,
+  missingCopies,
+  optional,
+  type ReadPath,
+  typeErrors,
+  unsetField,
+  unsetNames,
+  wrongCopy,
+} from './undone-checks.js';
 import { visitAll } from './untrusted.js';
 import type { Location } from '@verifyscript/ir';
 
@@ -365,13 +377,14 @@ export function wrongStores(
     checker.isTypeAssignableTo(type, target)
       ? undefined
       : { message: `Type ${checker.typeToString(type)} is not assignable to type ${checker.typeToString(target)}` };
-  /** The same for what a path of members reads from the value. A read from null or undefined throws and copies nothing. */
-  const mismatchAt = (
-    type: ts.Type,
-    target: ts.Type,
-    [name, ...rest]: readonly string[],
-  ): { message: string } | undefined => {
+  /** The same for what a path of members reads from the value. Only a plain read from null or undefined throws. */
+  const mismatchAt = (type: ts.Type, target: ts.Type, [name, ...rest]: ReadPath): { message: string } | undefined => {
     if (name === undefined) return mismatch(type, target);
+    if (name === optional)
+      return partsOf(type).some((part) => part.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined)) &&
+        checker.getNonNullableType(target) === target
+        ? mismatch(type, target)
+        : undefined;
     const [given, wanted] = [checker.getNonNullableType(type), checker.getNonNullableType(target)];
     if (given.flags & ts.TypeFlags.Never) return;
     if (name === element) {
@@ -396,7 +409,8 @@ export function wrongStores(
     }
   };
   /** The same for a member that a spread in one of the values makes `undefined`. */
-  const lostIn = (values: readonly ts.Expression[], path: readonly string[]) => {
+  const lostIn = (values: readonly ts.Expression[], path: ReadPath) => {
+    if (!path.every((part) => part !== optional)) return;
     const [message] = values.flatMap((one) => lostMember(one, path, checker) ?? []);
     return message === undefined ? undefined : { message };
   };
@@ -427,7 +441,7 @@ export function wrongStores(
   };
   const isRight = (value: ts.Expression, target: ts.Type) =>
     testedCast(value, checker) && checker.isTypeAssignableTo(checker.getTypeAtLocation(value), target);
-  const inElement = (path: readonly string[]) => (path[0] === element ? path.slice(1) : path);
+  const inElement = (path: ReadPath) => (path[0] === element ? path.slice(1) : path);
   /**
    * The problem of a cast that picks some types of a union, in a value that the code stores: in an element, a branch, a
    * spread or a variable. `path` is what a copy reads from the value.
@@ -435,7 +449,7 @@ export function wrongStores(
   const pickedMismatch = (
     value: ts.Expression,
     target: ts.Type,
-    path: readonly string[] = [],
+    path: ReadPath = [],
     seen = new Set<ts.Node>(),
   ): { message: string } | undefined => {
     if (seen.has(value)) return;
@@ -481,6 +495,15 @@ export function wrongStores(
   const isParameter = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.TypeParameter);
   const isAny = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Any);
   const partsOf = (type: ts.Type) => (type.isUnion() ? type.types : [type]);
+  /** TypeScript accepts a member of `any` in every field. Check the type at the store so a test can narrow it. */
+  const uncheckedMember = (value: ts.Expression, target: ts.Type) => {
+    if (target.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) || !isAny(value)) return;
+    const member = heldField(value);
+    if (member && isAny(member.object))
+      return {
+        message: `${value.getText()} comes from a member of a value of type any. Read it once into a constant and check that it has type ${checker.typeToString(target)} before storing it`,
+      };
+  };
   /** The type of a member of an object, or of any element without a key. */
   const memberType = (type: ts.Type, key: string | undefined): ts.Type | undefined => {
     if (type.flags & ts.TypeFlags.Any) return type;
@@ -541,7 +564,7 @@ export function wrongStores(
     }
   };
   /** The same for a store to a field with the type `target`, or to an element of the array in it. */
-  const pickedStore = (store: FieldChange, target: ts.Type, from: readonly string[] = []) => {
+  const pickedStore = (store: FieldChange, target: ts.Type, from: ReadPath = []) => {
     const { node, keys } = changedElement(store);
     let type: ts.Type | undefined = target;
     let path = from;
@@ -568,7 +591,7 @@ export function wrongStores(
   const storedMismatch = (
     store: FieldChange,
     target: ts.Type,
-    from: readonly string[],
+    from: ReadPath,
     misfit: { message: string } | undefined,
   ) => {
     const value = placeValue(store);
@@ -646,6 +669,8 @@ export function wrongStores(
     }
     return !receivers.has(cls);
   };
+  // A wrong member of a literal says nothing about its siblings or the object itself.
+  const missing = new Map<ts.Node, Set<string>>();
   /** Whether a key can be any text, or this one in a call of the local function that has it as a parameter. */
   const canBe = (index: ts.Expression, key: string, seen = new Set<ts.Identifier>()): boolean => {
     const type = checker.getTypeAtLocation(index);
@@ -702,9 +727,13 @@ export function wrongStores(
    * part of the path is known to be wrong, as in `o.a` for `o.a.b`, the rest of it is traced first. With `isNew`, nothing is
    * known about the path.
    */
-  const copyIn = (store: ts.Node, from?: readonly string[], isNew = false) => {
+  const copyIn = (store: ts.Node, from?: ReadPath, isNew = false) => {
     const all = copies.get(store) ?? [];
     if (!from) return all[0]?.message;
+    if (!from.every((step) => step !== optional))
+      return missing.get(store)?.has(JSON.stringify(from.filter((step) => step !== element)))
+        ? all[0]?.message
+        : undefined;
     const names = from.filter((step) => step !== element);
     const [wanted, key] = [names.join('.'), from.join('.')];
     const starts = (a: string, b: string) => `${a}.`.startsWith(`${b}.`);
@@ -739,7 +768,7 @@ export function wrongStores(
         ]);
     });
   /** The stores of a value that does not fit by `Object.assign`, `Reflect.set` and the like, with the problem. */
-  const reflectedStores = (source: ts.SourceFile, key: string, target: ts.Type, path: readonly string[] = []) => {
+  const reflectedStores = (source: ts.SourceFile, key: string, target: ts.Type, path: ReadPath = []) => {
     const found: { node: ts.Node; object: ts.Expression; message: string; dynamic?: boolean }[] = [];
     const add = (node: ts.Node, object: ts.Expression, type: ts.Type, fits = target, dynamic = false) => {
       if (checker.isTypeAssignableTo(type, fits)) return;
@@ -1149,7 +1178,7 @@ export function wrongStores(
     key: string | undefined,
     isStatic: boolean,
     /** For a copy, the members and the elements that it reads from the field. Only the types of the stores count then. */
-    from?: readonly string[],
+    from?: ReadPath,
     /** A type that is written out in a field of the class, as in `size: { width: number }`. The key is then one of its members. */
     literal?: ts.Type,
     /** The types that the walk through such members has seen. With a path, each step can need the same type again. */
@@ -1346,6 +1375,7 @@ export function wrongStores(
           : (wrong ??
             override ??
             hidden ??
+            (value && target && replaces(store.node) ? uncheckedMember(value, target) : undefined) ??
             (hiding(store)
               ? { message: `${placeValue(store)!.getText()} hides that the value is missing` }
               : undefined));
@@ -1359,7 +1389,12 @@ export function wrongStores(
         (!path || !misfit
           ? misfit
           : target &&
-            (storedMismatch(store, wanted!, from!, isAbout(source, misfit, [key, ...path]) ? misfit : undefined) ??
+            (storedMismatch(
+              store,
+              wanted!,
+              from!,
+              path.every((step) => step !== optional) && isAbout(source, misfit, [key, ...path]) ? misfit : undefined,
+            ) ??
               lostIn(value ? [value] : (addedValues(changedElement(store).node) ?? []), path) ??
               misfitOf(
                 store.node,
@@ -1457,7 +1492,7 @@ export function wrongStores(
         isNew = false;
         const known = new Map<string, Map<ts.Node, string | undefined>>();
         const read = new Map<ts.Type, Map<string, string | undefined>>();
-        const reason = (member: ts.Symbol, path: readonly string[] | undefined, object?: ts.Node, exact = false) => {
+        const reason = (member: ts.Symbol, path: ReadPath | undefined, object?: ts.Node, exact = false) => {
           const { name } = member;
           // A member of `Readonly<Box>` has only the declarations of the one in Box.
           const d = member.valueDeclaration ?? member.declarations?.[0];
@@ -1469,7 +1504,7 @@ export function wrongStores(
           // A field, and not a method or a member of an object in it.
           const field = ts.isPropertyDeclaration(d) ? d.parent === cls : ts.isBinaryExpression(d) || isAccess(d);
           if (!shape && !field) return;
-          const at = `${path?.join('.') ?? '.'} ${exact}`;
+          const at = `${JSON.stringify(path)} ${exact}`;
           const found = known.get(at) ?? new Map<ts.Node, string | undefined>();
           known.set(at, found);
           const isStatic = !!(ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Static);
@@ -1499,7 +1534,7 @@ export function wrongStores(
             judged.set(key, judge({ file: d.getSourceFile(), name: '' }, name, false, path, type, undefined, exact));
           return judged.get(key);
         };
-        const wrong = (field: ts.Symbol, path?: readonly string[], object?: ts.Node) => reason(field, path, object);
+        const wrong = (field: ts.Symbol, path?: ReadPath, object?: ts.Node) => reason(field, path, object);
         // The long way of a value through other code needs a store that is surely to the field.
         const exactly = (field: ts.Symbol, path?: readonly string[]) => reason(field, path, undefined, true);
         const context = { checker, unset: () => undefined, wrong };
@@ -1525,6 +1560,16 @@ export function wrongStores(
           if (!message) continue;
           copies.set(store, [...all, { member, message }]);
           isNew = true;
+        }
+        for (const { store, value, from } of stores) {
+          if (from.length || !copies.has(store)) continue;
+          for (const path of missingCopies(value, wrong, checker)) {
+            const paths = missing.get(store) ?? new Set<string>();
+            const key = JSON.stringify(path);
+            if (paths.has(key)) continue;
+            missing.set(store, paths.add(key));
+            isNew = true;
+          }
         }
         const added = asked;
         asked = [];
