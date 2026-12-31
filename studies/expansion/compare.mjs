@@ -56,7 +56,7 @@ for (const { source: input, output } of strip ?? []) {
 mkdirSync('study-results', { recursive: true });
 function verify(label, params = args, executable = cli) {
   // These whole-project checks exhaust the default 4 GiB heap on Linux runners.
-  const nodeArgs = name === 'hono' || name === 'react-three-fiber' ? ['--max-old-space-size=8192'] : [];
+  const nodeArgs = ['hono', 'motion', 'react-three-fiber'].includes(name) ? ['--max-old-space-size=8192'] : [];
   const result = spawnSync(process.execPath, [...nodeArgs, executable, 'check', '--json', ...params], {
     cwd,
     encoding: 'utf8',
