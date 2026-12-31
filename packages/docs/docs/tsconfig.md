@@ -254,7 +254,7 @@ To keep the proofs of a class, give `build` a correct result type, for example w
 `vsc check` without file names checks only the functions with a contract, so it can accept a visible type error in other code. Such an error counts like a hidden one, also in a file without a contract. If you name files, a type error rejects only the classes of other files that its code can reach, because VerifyScript reports the error for its own file. Some errors do not reject these classes:
 
 - Errors that give no value a wrong type: a read through `null` or `undefined` (TS2531 to TS2533 and TS18047 to TS18049), an implicit `any` (TS7xxx) and a field without a value (TS2564). A name or a module that TypeScript cannot find (such as TS2304 and TS2307) has the type `any` too, unless a comment hides the error or the file has contracts.
-- In a project that turns `strictNullChecks` off, errors that TypeScript reports only with `strictNullChecks`. VerifyScript still rejects a class if it finds a store of `null` in one of its fields.
+- In a project that turns `strictNullChecks` off, errors that TypeScript reports only with `strictNullChecks`. VerifyScript still rejects a class if it finds a store of `null` in one of its fields, or a direct copy such as `this.total = options.size` of a field with such a store.
 
 [A check of a project](#which-files-are-checked) follows hidden errors through all of its files, also those without a contract. Code outside the project can pass one object to several functions, so VerifyScript also goes by the names and the types of the fields. If code that uses the hidden error gives a wrong value to a field `x`, it rejects these classes:
 
