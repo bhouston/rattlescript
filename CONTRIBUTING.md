@@ -28,7 +28,7 @@ The second command reports `Postcondition failed` with a counterexample and exit
 pnpm exec vitest run tests/diagnostic-hints.test.ts tests/syntax-gaps.test.ts --maxWorkers=2
 ```
 
-Two workers leave room for other work on the machine. Do not choose the files with `vitest related` or `--changed`. Nearly every test imports the whole verifier, so a change in core selects most of the suite. A change to a contract pack selects nothing, and neither option sees tests that use the built packages or start the CLI. CI runs the full suite on every pull request and on `next`.
+Two workers leave room for other work on the machine. Do not choose the files with `vitest related` or `--changed`. Nearly every test imports the whole verifier, so a change in core selects most of the suite. A change to a contract pack selects nothing, and neither option sees tests that use the built packages or start the CLI. CI runs the full suite on every group, on every pull request marked ready and on `next`.
 
 ## Make a small first change
 
@@ -59,11 +59,13 @@ Before a larger change, read [The pipeline in code](packages/docs/docs/internals
 
 For tracked changes, start with a GitHub issue describing the behavior and a testable acceptance criterion. Branch from current `main` using a name like `feat/42-array-contracts`. Use Conventional Commits and include a link to the issue and the checks you ran in your pull request.
 
-Open the pull request against `next`, not `main`:
+Open the pull request against `next`, not `main`, and open it as a draft:
 
 ```sh
-gh pr create --base next
+gh pr create --draft --base next
 ```
+
+CI does not run on a draft. The full suite takes about 20 minutes on a dozen runners, and running it for every pull request fills the runner queue. Run the tests that cover your change locally, as described above. The full suite runs when your pull request is checked as part of a group, or when you mark it ready.
 
 ### How a change reaches main
 
@@ -74,21 +76,21 @@ pull requests ──► integration/<topic> ──► next ──► main
                   checks, fix             checks, fix   fast-forward only
 ```
 
-1. **Group.** Pull requests that touch the same feature or the same part of the code are combined on an `integration/` branch and checked together. Whatever breaks when they are combined is fixed on that branch. Related changes are the likeliest to conflict, so this is where the conflict is met, by someone who has both changes in front of them.
-2. **Land on `next`.** A green group is merged into `next` with a merge commit. CI runs on the tip of `next`. If it is red, push a fix to `next`.
+1. **Group, where you can.** Draft pull requests that touch the same feature or the same part of the code are best combined on an `integration/` branch and checked together, with one CI run for all of them. Whatever breaks when they are combined is fixed on that branch. Breaks are most likely between changes to related code, so it is best to meet them early, before `next`, where someone has both changes in front of them. In practice this greatly reduces breaks on `next`.
+2. **Land on `next`.** A green group, or a green pull request on its own, is merged into `next` with a merge commit. CI runs on the tip of `next`. If it is red, push a fix to `next`.
 3. **Promote.** The [ci workflow](.github/workflows/ci.yml) pushes each commit of `next` that passes to `main` as a fast-forward.
 
 The rules that keep this working:
 
 - **Branch from `main`**, including `integration/` branches. Do not merge `next` into a pull request branch. `next` may hold code that has not passed yet.
-- **Checks run on the pull request's own branch**, not on its merge with `next`.
+- **Checks run on groups and on ready pull requests, not on drafts.** They test the pull request's own branch, not its merge with `next`.
 - **Fix forward.** A red group is fixed on its `integration/` branch, and a red `next` is fixed on `next`. Do not revert a merge to get back to green.
 - **Use merge commits.** They keep each pull request's commits intact, so GitHub marks a pull request as merged when its group lands on `next`.
-- **A pull request with nothing related waiting** can be merged into `next` on its own once its checks pass.
+- **Grouping is recommended, not required.** To land a pull request on its own, mark it ready with `gh pr ready`, wait for its checks and merge it into `next`. Prefer a group when related pull requests are waiting. It keeps their conflicts off `next`, and it checks them all with one CI run.
 
 ### Build a group
 
-Whoever combines the pull requests owns the group until it lands. Take 5 to 10 related pull requests whose own checks have passed.
+Grouping is a good practice and not a rule. Use it when several related pull requests are ready at once. Whoever combines them owns the group until it lands. Take the related draft pull requests. Their own checks have not run, so the group's run is the first time the full suite sees them, and you fix what it finds. We found a good size for a group is around 8.
 
 ```sh
 git fetch origin
@@ -101,7 +103,7 @@ git push -u origin integration/array-contracts
 gh pr create --base next --title "Group: array contracts" --body "Combines #2377, #2381 and #2390."
 ```
 
-Resolve conflicts between the pull requests as you merge them. When the group's checks pass, merge it:
+Open the group as a ready pull request, not a draft, so that its checks start. Resolve conflicts between the pull requests as you merge them. When the group's checks pass, merge it:
 
 ```sh
 gh pr merge --merge

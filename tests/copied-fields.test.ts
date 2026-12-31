@@ -40,6 +40,34 @@ export class A {
 }
 `;
 
+test('repeated reads of an indexed type share complete depth searches (#3133)', () => {
+  const file = join(directory, 'indexed.ts');
+  writeFileSync(
+    file,
+    `
+interface List { [index:number]: { value: number } }
+function read(items: List) {
+  return [${Array.from({ length: 32 }, (_, i) => `items[${i}].value`).join(',')}];
+}`,
+  );
+  const program = ts.createProgram([file], { noLib: true, strict: true });
+  const source = program.getSourceFile(file)!;
+  const checker = program.getTypeChecker();
+  const list = checker.getTypeAtLocation(source.statements[0]!);
+  const index = vi.spyOn(list, 'getNumberIndexType');
+  const graph = copiedValues(
+    [source],
+    checker,
+    () => '',
+    () => undefined,
+  );
+  const read = source.statements[1] as ts.FunctionDeclaration;
+  const result = read.body!.statements[0] as ts.ReturnStatement;
+  const origins = graph.originsOf(result.expression!);
+  expect(origins).toHaveLength(33);
+  expect(index).toHaveBeenCalledTimes(1);
+});
+
 describe('a copy of a field with a value of another type', () => {
   test.each([
     ['receiver', 'r = r.next();'],
@@ -1241,6 +1269,43 @@ test('an unset field copied through an array (#2168)', async () => {
   expect((await check(program('x: number = 1;'), 'ts')).verified).toContain('P.ok');
 });
 
+test('unchecked calls resolve shared receiver methods once per type and follow late arguments (#3133)', () => {
+  const file = join(directory, 'receivers.ts');
+  writeFileSync(
+    file,
+    `
+class Sink { put(value: number) { return value; } }
+function run(sink: Sink, actual: string) {
+  let receiver: any = sink;
+  ${'receiver = sink;'.repeat(40)}
+  receiver.put(actual);
+}`,
+  );
+  const program = ts.createProgram([file], { noLib: true, strict: true });
+  const source = program.getSourceFile(file)!;
+  const checker = program.getTypeChecker();
+  const getProperty = checker.getPropertyOfType.bind(checker);
+  let lookups = 0;
+  vi.spyOn(checker, 'getPropertyOfType').mockImplementation((type, name) => {
+    const symbol = getProperty(type, name);
+    if (name !== 'put' || !symbol) return symbol;
+    // TypeScript can synthesize a fresh symbol for the same declarations.
+    if (++lookups > 10) throw new Error('Repeated lookup of a known method');
+    return Object.create(symbol) as ts.Symbol;
+  });
+  const graph = copiedValues(
+    [source],
+    checker,
+    () => '',
+    () => undefined,
+  );
+  const sink = source.statements[0] as ts.ClassDeclaration;
+  const put = sink.members[0] as ts.MethodDeclaration;
+  const parameter = put.parameters[0]!.name as ts.Identifier;
+  expect(graph.originsOf(parameter).map((node) => node.getText())).toEqual(['value', 'actual']);
+  expect(lookups).toBeGreaterThan(0);
+});
+
 test('a cyclic indexed receiver follows all four members without expanding a fifth level (#3148)', () => {
   const file = join(directory, 'tree.ts');
   writeFileSync(
@@ -1270,4 +1335,37 @@ function walk(x: Tree, key: keyof Tree) { x = x[key]; (x as any).run(); }
   expect(copied(x)).toBe('wrong value');
   // Each walk needs the keys for 1 + 6 + 36 + 216 paths. Another level costs 1296 more per walk.
   expect(members.mock.calls.length).toBeLessThan(2000);
+});
+
+test('a computed path keeps its suffix, assignments and the last property of each name (#3133)', () => {
+  const file = join(directory, 'keys.ts');
+  writeFileSync(
+    file,
+    `
+interface Tree { a: Tree; b: Tree; c: Tree; d: Tree; e: Tree; f: Tree; value: Tree }
+function walk(key: keyof Tree, first: Tree, second: Tree, old: Tree, later: Tree) {
+  const initial = { a: { value: old }, b: { value: second } };
+  let tree = { ...initial, a: { value: first } } as Tree;
+  tree.c = { value: later } as Tree;
+  tree = tree[key];
+  return tree[key].value;
+}
+`,
+  );
+  const program = ts.createProgram([file], { noLib: true, strict: true });
+  const source = program.getSourceFile(file)!;
+  const checker = program.getTypeChecker();
+  const graph = copiedValues(
+    [source],
+    checker,
+    () => '',
+    () => undefined,
+  );
+  const walk = source.statements[1] as ts.FunctionDeclaration;
+  const result = walk.body!.statements.at(-1) as ts.ReturnStatement;
+  const lookups = vi.spyOn(checker, 'getPropertyOfType');
+  const origins = graph.originsOf(result.expression!).map((node) => node.getText());
+  expect(origins).toEqual(['tree[key].value', 'later', 'first', 'second']);
+  // Expanding the seven names independently at each step takes over 1,500 lookups.
+  expect(lookups.mock.calls.length).toBeLessThan(500);
 });

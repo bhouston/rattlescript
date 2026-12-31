@@ -61,6 +61,9 @@ export type StringMethod =
   | 'replaceAll'
   // A global replacement callback surrounding a single capture with args[1] and args[2].
   | 'replaceCapture'
+  // The same with the text that a callback gives, in which a `$` has no meaning. A pattern of `replaceAllBy` is a text.
+  | 'replaceBy'
+  | 'replaceAllBy'
   // args[2] is the literal index of the part that is read, or -1 for the last one.
   | 'split'
   // The number of parts.
@@ -79,8 +82,9 @@ export type StringMethod =
   | 'normalize'
   | 'test'
   | 'search'
-  // The text of the first match of a pattern without ^ and $ that is never empty, or '' without a match, and the text
-  // after it, which is '' without a match. Only `it.next()` of a `matchAll` has them.
+  // The text of the first match of a pattern, or '' without a match, and the text after it, which is '' without a match.
+  // `it.next()` of a `matchAll` has both, for a pattern without ^ and $ that is never empty. A callback of `replace` has
+  // the first one, also for a pattern whose match is not known exactly.
   | 'match'
   | 'afterMatch'
   // String(x) of a number or bigint; args[0] is the number.
@@ -206,6 +210,8 @@ export interface Param {
   set?: true;
   /** The array can be a typed array, which can have more elements than an ordinary one. */
   typed?: true;
+  /** Runtime family of a required array parameter represented by a heap reference. */
+  arrayKind?: 'ordinary' | 'view';
   /** The class of an object, if the class has invariants. */
   class?: string;
   /** The null object stands for this value of a parameter of a method. */
@@ -367,7 +373,8 @@ export type Expr = { loc: Location } & (
       upper?: Expr;
     }
   // A call of a parameter that is a function. Equal arguments give equal results, and nothing else is known.
-  // A `fresh` one is `await p` of a promise parameter: each evaluation gives a value of its own.
+  // A `fresh` one is `await p` of a promise parameter: each evaluation gives a value of its own. `#RegExp.source` is a
+  // property of an object of the sort 'unknown' that nothing changes.
   | { kind: 'apply'; name: string; sort: Sort; args: Expr[]; fresh?: true }
   // An object as a value of a type parameter: a value that has these fields, in the order of `recordFields`. Nothing
   // says that it is another object than any other. With `elements`, it is the array of the objects in an array of

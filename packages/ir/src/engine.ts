@@ -156,8 +156,8 @@ import {
   type AstVector,
   type Z3_ast_vector,
 } from 'z3-solver';
-import { exactMatch, parseRegex, regexTerm } from './regex.js';
-import { casedTest, literalPattern, replacedLengths, type Cased } from './string-functions.js';
+import { exactMatch, matchBounds, parseRegex, regexTerm } from './regex.js';
+import { casedTest, literalPattern, matchTest, replacedLengths, type Cased } from './string-functions.js';
 import {
   constant as constantText,
   decimal,
@@ -5077,8 +5077,15 @@ class Execution {
         }
         // Remaining methods take only strings and integers.
         const args = operands as (StringTerm | Whole)[];
+        // The body of a quantifier or a callback must stay free of assumptions.
+        const lemma = (fact: Bool) => {
+          if (!this.quantifierDepth) this.queries.push({ assume: fact });
+        };
         if (e.method === 'test') {
-          const test = this.ctx.InRe(args[0]!.z as Seq, regexTerm(this.ctx, parseRegex(e.regex!)));
+          const test = matchTest(args[0]!.z as Seq, e.regex!, lemma);
+          // Only some matches are known for a large Unicode property, so a counterexample can be impossible.
+          const { surely, maybe } = matchBounds(e.regex!);
+          if (surely !== maybe) this.fresh++;
           this.testCased(args[0]!.z as Seq, test, e.regex!);
           const { start, end, runs = [] } = exactMatch(e.regex!) ?? {};
           const ranges = runs.flatMap(({ units }) => units.ranges);
@@ -5091,10 +5098,6 @@ class Execution {
             });
           return { sort: 'boolean', z: test };
         }
-        // The body of a quantifier or a callback must stay free of assumptions.
-        const lemma = (fact: Bool) => {
-          if (!this.quantifierDepth) this.queries.push({ assume: fact });
-        };
         const define = (fact: Bool) => {
           if (this.quantifierDepth)
             throw new Unsupported(loc, `String method ${e.method} is unsupported in a quantifier or an array callback`);
@@ -5126,6 +5129,7 @@ class Execution {
         // The same holds for a replacement whose text is unknown.
         if ((e.method === 'replace' || e.method === 'replaceAll') && !exactReplacement(e.method, args, e.regex))
           this.fresh++;
+        if ((e.method === 'replaceBy' || e.method === 'match') && e.regex && !exactMatch(e.regex)) this.fresh++;
         if (missing.length)
           return {
             sort: 'nullable',
@@ -5202,7 +5206,12 @@ class Execution {
         return { sort: 'bigint', z: apply.call(...args) as Arith };
       }
       case 'apply': {
-        const args = e.args.map((x) => evaluate(x));
+        const args = e.args.map((x): Term => {
+          const value = e.name.startsWith('#RegExp.') ? this.anyExpr(x, env, path) : evaluate(x);
+          if (value.sort !== 'unknown') return value as Term;
+          // A property such as the source belongs to the object.
+          return { sort: 'bigint', z: value.identity ?? this.ctx.Int.const('#identity' + this.fresh++) };
+        });
         // Each optional field has two stable functions of the same receiver. Evaluate the receiver only once.
         if (e.name.startsWith('.') && isNullable(e.sort)) {
           const missing = this.apply({ ...e, name: '.?' + e.name, sort: 'boolean' }, args);
@@ -6892,6 +6901,7 @@ class Execution {
     });
     const rounding: string[] = [];
     const lengths = new Map<string, Arith>();
+    const arrayInputs: Record<'ordinary' | 'view', ObjectTerm[]> = { ordinary: [], view: [] };
     const args = fn.params.map(({ name, sort, range, class: type, set, typed, nullable }, i): AnyTerm | Coll => {
       const symbol = 'p' + i;
       if (isMixed(sort)) {
@@ -6900,8 +6910,16 @@ class Execution {
         if (read.has(name) || sortParts(sort).base !== 'float32') narrow(domain);
         return term;
       }
-      if (sort === 'object' && this.heap)
-        return fn.constructs && !i ? this.heap.make() : this.heap.object(name, type, !!nullable);
+      if (sort === 'object' && this.heap) {
+        const object = fn.constructs && !i ? this.heap.make() : this.heap.object(name, type, !!nullable);
+        // Views may share storage with each other. No ordinary array is a view.
+        const { arrayKind } = fn.params[i]!;
+        if (arrayKind && !nullable) {
+          for (const other of arrayInputs[arrayKind === 'view' ? 'ordinary' : 'view']) narrow(object.z.neq(other.z));
+          arrayInputs[arrayKind].push(object);
+        }
+        return object;
+      }
       if (isCollection(sort)) {
         const { coll, facts } = freshCollection(this.ctx, sort, symbol, 'key' + this.fresh++);
         path = path.and(facts);

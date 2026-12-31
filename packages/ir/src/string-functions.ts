@@ -3,12 +3,17 @@ import type { Arith, Bool, Context, Re, Seq } from 'z3-solver';
 import {
   anything,
   anyUnit,
+  matchElements,
+  matchBounds,
   matchFacts,
+  matchShape,
   parseMatch,
   parseRegex,
   regexTerm,
   runsRegex,
+  templateParts,
   without,
+  type MatchElement,
   type Regex,
   type Run,
 } from './regex.js';
@@ -20,6 +25,19 @@ import { stringLiteral } from './terms.js';
 type Assume = (fact: Bool) => void;
 
 const matches = (z: Seq, pattern: string) => z.ctx.InRe(z, regexTerm(z.ctx, parseRegex(pattern)));
+
+/** Whether a string matches a pattern. With a large Unicode property, only some matches and mismatches are known. */
+export function matchTest(s: Seq, literal: string, assume: Assume): Bool {
+  const { ctx } = s;
+  const { surely, maybe } = matchBounds(literal);
+  const within = (regex: Regex) => ctx.InRe(s, regexTerm(ctx, regex));
+  if (surely === maybe) return within(maybe);
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const test = ctx.Function.declare('#string.test ' + literal, ctx.String.sort(), ctx.Bool.sort()).call(s) as Bool;
+  assume(within(surely).implies(test));
+  assume(test.implies(within(maybe)));
+  return test;
+}
 
 // `\s` is WhiteSpace and LineTerminator, the characters that trimming removes. One expression for the whole string
 // is far easier for the solver than a test of its first or last character.
@@ -166,7 +184,8 @@ export function casedTest(test: Bool, { source, to }: Cased, pattern: string): B
         ? regex.units.isSubsetOf(uncasedUnits)
         : regex.items.every(uncased);
   const { ctx } = source;
-  const regex = parseRegex(pattern);
+  const { surely, maybe: regex } = matchBounds(pattern);
+  if (surely !== regex) return ctx.Bool.val(true);
   const same = test.eq(ctx.InRe(source, regexTerm(ctx, either(regex))));
   return uncased(regex) ? same : ascii(source).implies(same);
 }
@@ -214,28 +233,66 @@ export function replacedLengths(z: Seq, seen = new Set<number>()): Bool[] {
   return facts;
 }
 
+/** The text that a replacement puts in place of `match`, if each group that it has starts and ends at a fixed place. */
+export function expandedMatch(match: Seq, parts: (string | number)[], elements: MatchElement[]): Seq | undefined {
+  const { ctx } = match;
+  const texts: Seq[] = [];
+  for (const part of parts) {
+    if (part === 0) texts.push(match);
+    else if (typeof part === 'string') texts.push(stringLiteral(ctx, part));
+    else {
+      const at = elements.findIndex(({ group }) => group === part);
+      if (at < 0 || elements.slice(0, at + 1).some(({ min, max }) => min !== max)) return;
+      const from = elements.slice(0, at).reduce((sum, { min }) => sum + min, 0);
+      const width = elements[at]!.min;
+      texts.push(width === 1 ? match.at(from) : match.extract(from, width));
+    }
+  }
+  const [first, ...rest] = texts;
+  return first ? rest.reduce((all, next) => all.concat(next), first) : ctx.String.val('');
+}
+
 /**
  * What is known of `s` after each match of a regular expression, of which there is at least one, or only the first one
  * became `text`.
  */
 export function replacedMatches(s: Seq, result: Seq, text: string, literal: string, global = true): Bool[] {
   const { ctx } = s;
-  const { min, max, units } = matchFacts(literal);
+  const { min, units } = matchFacts(literal);
+  const { elements, groups } = matchElements(literal);
+  const parts = templateParts(text, groups);
   const facts: Bool[] = [];
-  // A nonempty match that needs the entire input leaves no prefix, suffix or second match.
-  if (min > 0)
-    facts.push(
-      s
-        .length()
-        .eq(min)
-        .implies(result.eq(stringLiteral(ctx, text))),
+  if (!parts) return facts;
+  // A nonempty match that needs the entire input leaves no prefix, suffix or second match. Each part is as short as it
+  // can be.
+  const whole =
+    min > 0 &&
+    expandedMatch(
+      s,
+      parts,
+      elements.map((element) => ({ ...element, max: element.min })),
     );
+  if (whole) facts.push(s.length().eq(min).implies(result.eq(whole)));
+  // How much longer a match becomes. Each part of it stays as often as the text has it, and is taken away once.
+  const uses = (group: number) => parts.filter((part) => part === group).length;
+  let [least, most] = [0, 0];
+  for (const part of parts) if (typeof part === 'string') [least, most] = [least + part.length, most + part.length];
+  for (const element of elements) {
+    const times = uses(0) - 1 + (element.group ? uses(element.group) : 0);
+    if (!times) continue;
+    least += times * (times > 0 ? element.min : element.max);
+    most += times * (times > 0 ? element.max : element.min);
+  }
+  // A group inside another part can be missing, or be all of the match.
+  const inner = parts.filter((part) => typeof part === 'number' && part && !elements.some((e) => e.group === part));
+  if (inner.length) most += elements.reduce((sum, element) => sum + element.max, 0) && Infinity;
   // Each match changes the length in the same direction, or not at all.
-  if (!global || text.length <= min) facts.push(result.length().le(s.length().add(text.length - min)));
-  if (global ? text.length >= max : max < Infinity) facts.push(result.length().ge(s.length().add(text.length - max)));
-  if (global && !units.isEmpty) {
+  if (global ? most <= 0 : most < Infinity) facts.push(result.length().le(s.length().add(most)));
+  if (global ? least >= 0 : least > -Infinity) facts.push(result.length().ge(s.length().add(least)));
+  if (global && !units.isEmpty && parts.every((part) => typeof part === 'string')) {
     // Each unit of the set was in a match, so the others and those of the text are left.
-    const codes = Array.from({ length: text.length }, (_, i) => text.charCodeAt(i));
+    const added = parts.join('');
+    const codes = Array.from({ length: added.length }, (_, i) => added.charCodeAt(i));
     const left = units.negate().union(JS.createCharSet(codes, {}));
     facts.push(
       ctx.InRe(result, regexTerm(ctx, { kind: 'repeat', body: { kind: 'units', units: left }, min: 0, max: Infinity })),
@@ -317,7 +374,8 @@ export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume
     assume(ctx.If(found, matching(match, runsRegex(runs)), match.eq(none)));
     // Every other pattern at the end has one place where it can start.
     const [only, second] = runs;
-    if (only && !second) assume(found.implies(full(match, only).or(matching(before, anything, one(only.units)).not())));
+    if (only && (!second || only.max === Infinity))
+      assume(found.implies(full(match, only).or(matching(before, anything, one(only.units)).not())));
     return { found, before, match, after: none };
   }
   const fixed: Regex = { kind: 'seq', items: pivot.map(one) };
@@ -356,11 +414,31 @@ export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume
   };
 }
 
+/** The text on both sides of the first match, if there is one, for a pattern whose match is not known exactly. */
+export function aroundFirst(ctx: Context, s: Seq, literal: string, found: Bool, lemma: Assume) {
+  const [before, match, after] = ['before', 'match', 'after'].map((name) => declare(ctx, `${name} ${literal}`)(s)) as [
+    Seq,
+    Seq,
+    Seq,
+  ];
+  const { start, end, match: language, first } = matchShape(literal);
+  const facts = [s.eq(before.concat(match).concat(after))];
+  if (start) facts.push(before.eq(ctx.String.val('')));
+  if (end) facts.push(after.eq(ctx.String.val('')));
+  if (language) facts.push(ctx.InRe(match, regexTerm(ctx, language)));
+  if (first)
+    facts.push(
+      ctx.InRe(before, regexTerm(ctx, { kind: 'seq', items: [anything, { kind: 'units', units: first }] })).not(),
+    );
+  for (const fact of facts) lemma(found.implies(fact));
+  return { before, match, after };
+}
+
 /** The index of the first match for a pattern of which only the matching strings are known. */
 export function matchIndex(ctx: Context, s: Seq, literal: string, assume: Assume): Arith {
   // oxlint-disable-next-line unicorn/no-array-sort
   const at = ctx.Function.declare('#string.search ' + literal, ctx.String.sort(), ctx.Int.sort()).call(s) as Arith;
-  assume(ctx.If(matches(s, literal), at.ge(0).and(at.le(s.length())), at.eq(-1)));
+  assume(ctx.If(matchTest(s, literal, assume), at.ge(0).and(at.le(s.length())), at.eq(-1)));
   return at;
 }
 

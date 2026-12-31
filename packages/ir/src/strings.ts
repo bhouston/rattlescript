@@ -8,21 +8,27 @@ import {
   countDelimiter,
   coversSet,
   exactMatch,
+  matchElements,
   matchFacts,
   matchForm,
+  removedUnit,
   parseMatch,
   parseRegex,
   regexTerm,
+  templateParts,
   without,
 } from './regex.js';
 import {
+  aroundFirst,
   cased,
   decodedComponent,
   encodedComponent,
+  expandedMatch,
   firstMatch,
   lastPart,
   matchCount,
   matchIndex,
+  matchTest,
   normalized,
   padding,
   partCount,
@@ -104,6 +110,29 @@ export function exactReplacement(method: StringMethod, args: Operand[], regex?: 
   return method === 'replace' ? !regex || !!exactMatch(regex) : !regex && !!pattern;
 }
 
+/** A callback for the first match keeps each use of it, of which there is at least one, and adds the other texts. */
+function keepMatch(args: StringTerm[], found: Bool, result: Seq, lemma: (fact: Bool) => void) {
+  if (args.length < 4) return;
+  const length = args.slice(2).reduce((sum: Arith, { z }) => sum.add(z.length()), args[0]!.z.length());
+  lemma(found.implies(args.length === 4 ? result.length().eq(length) : result.length().ge(length)));
+}
+
+/** What is put in place of a match, or `unknown` if a callback or a `$` gives another text. */
+function replacementOf(ctx: Context, args: StringTerm[], unknown: Seq, regex?: string, match?: () => Seq): Seq {
+  const value = args[2]!.z;
+  if (args.length > 3) return unknown;
+  const literal = constant(value);
+  if (literal === undefined) return ctx.If(value.contains('$'), unknown, value);
+  if (!literal.includes('$')) return value;
+  if (!match) return unknown;
+  const { elements, groups } = regex ? matchElements(regex) : { elements: [], groups: 0 };
+  const parts = templateParts(literal, groups);
+  return (parts && expandedMatch(match(), parts, elements)) ?? unknown;
+}
+
+// A single unit excluded by a global replacement is also absent in every part of its result.
+const excluded = new WeakMap<Seq, Seq>();
+
 /** The result of a replacement whose text is unknown, and what is known of it. */
 function unknownText(
   ctx: Context,
@@ -113,12 +142,23 @@ function unknownText(
   lemma: (fact: Bool) => void,
 ): Seq {
   const [s, pattern, value] = args.map(({ z }) => z) as [Seq, Seq, Seq];
-  const found = regex ? ctx.InRe(s, regexTerm(ctx, parseRegex(regex))) : s.contains(pattern);
-  const result = replaced(ctx, global ? 'replaceAll' : 'replaceFirst', args, regex);
+  const found = regex ? matchTest(s, regex, lemma) : s.contains(pattern);
   const literal = args.length > 3 ? undefined : constant(value);
-  if (regex && literal !== undefined && !literal.includes('$'))
+  let result = replaced(ctx, global ? 'replaceAll' : 'replaceFirst', args, regex);
+  if (regex && !global) {
+    const { before, match, after } = aroundFirst(ctx, s, regex, found, lemma);
+    result = before.concat(replacementOf(ctx, args, result, regex, () => match)).concat(after);
+  }
+  if (!global) keepMatch(args, found, result, lemma);
+  const output = ctx.If(found, result, s);
+  if (regex && literal !== undefined) {
     for (const fact of replacedMatches(s, result, literal, regex, global)) lemma(found.implies(fact));
-  return ctx.If(found, result, s);
+    if (global && !literal.includes('$')) {
+      const absent = removedUnit(regex, literal);
+      if (absent !== undefined) excluded.set(output, stringLiteral(ctx, absent));
+    }
+  }
+  return output;
 }
 
 /** Signed decimal digits. SMT str.from_int returns an empty string for a negative argument. */
@@ -291,6 +331,21 @@ export function stringOperation(
       const from = optional(2);
       const needle = text(1);
       const found = from ? s.indexOf(needle, clamp(from)).ge(0) : s.contains(needle);
+      // A single code unit found in a nonempty suffix occurs at the first position or in the remaining suffix.
+      if (!from && ctx.isApp(s) && s.decl().kind() === Op.Z3_OP_SEQ_EXTRACT && constant(needle)?.length === 1) {
+        const [source, start, count] = s.children() as [Seq, Arith, Arith];
+        if (count.eqIdentity(source.length().sub(start))) {
+          const next = start.add(1);
+          const tail = source.extract(next, source.length().sub(next));
+          lemma(
+            found
+              .and(needle.length().eq(1))
+              .and(start.ge(0))
+              .and(start.lt(source.length()))
+              .implies(source.at(start).toCode().eq(needle.toCode()).or(tail.contains(needle))),
+          );
+        }
+      }
       // A match of a concatenation witnesses a match of each part, even
       // when a helper's contract hides the position of the whole match.
       if (ctx.isApp(needle) && needle.decl().kind() === Op.Z3_OP_SEQ_CONCAT) {
@@ -353,20 +408,35 @@ export function stringOperation(
     case 'replace': {
       if (regex && !exactMatch(regex)) return str(unknownText(ctx, args as StringTerm[], regex, false, lemma));
       // Only the first occurrence. An empty pattern prepends the replacement, as in JS.
-      let value = text(2);
-      if (!exactReplacement(method, args, regex)) {
-        const unknown = replaced(ctx, method, args as StringTerm[], regex);
-        value = args.length > 3 ? unknown : ctx.If(value.contains('$'), unknown, value);
-      }
+      const unknown = replaced(ctx, method, args as StringTerm[], regex);
+      const value = replacementOf(ctx, args as StringTerm[], unknown, undefined, regex ? undefined : () => text(1));
       if (regex) {
         if (ctx.isApp(s) && s.decl().kind() === Op.Z3_OP_ITE) {
           const templates = replaceTemplates(ctx, s, regex, value);
           if (templates) return str(templates);
         }
-        const { found, before, after } = firstMatch(ctx, s, regex, define);
-        return str(before.concat(ctx.If(found, value, ctx.String.val(''))).concat(after));
+        const first = firstMatch(ctx, s, regex, define);
+        const { found, before, after } = first;
+        const put = replacementOf(ctx, args as StringTerm[], unknown, regex, () => first.match);
+        // The solver finds a counterexample for parts of the match more easily if they are only in one case.
+        if (put !== unknown && put !== value) return str(ctx.If(found, before.concat(put).concat(after), s));
+        const result = before.concat(ctx.If(found, put, ctx.String.val(''))).concat(after);
+        const literal = constant(text(2));
+        if (put === unknown && args.length === 3 && literal !== undefined)
+          for (const fact of replacedMatches(s, result, literal, regex, false)) lemma(found.implies(fact));
+        keepMatch(args as StringTerm[], found, result, lemma);
+        return str(result);
       }
-      return str(s.replace(text(1), value));
+      const result = s.replace(text(1), value);
+      keepMatch(args as StringTerm[], s.contains(text(1)), result, lemma);
+      return str(result);
+    }
+    case 'replaceBy': {
+      if (!regex) return str(s.replace(text(1), text(2)));
+      const exact = exactMatch(regex) && firstMatch(ctx, s, regex, define);
+      const found = exact ? exact.found : ctx.InRe(s, regexTerm(ctx, parseRegex(regex)));
+      const { before, after } = exact ?? aroundFirst(ctx, s, regex, found, lemma);
+      return str(ctx.If(found, before.concat(text(2)).concat(after), s));
     }
     case 'replaceCapture': {
       const found = ctx.InRe(s, regexTerm(ctx, parseRegex(regex!)));
@@ -377,10 +447,11 @@ export function stringOperation(
       const other = replaced(ctx, method, args as StringTerm[], regex);
       return str(ctx.If(found, ctx.If(whole, exact, other), s));
     }
-    case 'replaceAll': {
+    case 'replaceAll':
+    case 'replaceAllBy': {
       // §22.1.3.20
       const [pattern, value] = [text(1), text(2)];
-      if (!exactReplacement(method, args, regex))
+      if (method === 'replaceAll' && !exactReplacement(method, args, regex))
         return str(unknownText(ctx, args as StringTerm[], regex, true, lemma));
       const result = s.replaceAll(pattern, value);
       // A single code unit absent after an earlier replacement can only come from the new text.
@@ -396,7 +467,8 @@ export function stringOperation(
         );
       }
       lemma(pattern.length().eq(1).and(value.contains(pattern).not()).implies(result.contains(pattern).not()));
-      if (apart(pattern.asString(), value.asString())) lemma(result.contains(pattern).not());
+      if (constant(value) !== undefined && apart(pattern.asString(), value.asString()))
+        lemma(result.contains(pattern).not());
       lemma(s.contains(pattern).or(result.eq(s)));
       lemma(pattern.length().neq(value.length()).or(result.length().eq(n)));
       return str(result);
@@ -498,8 +570,11 @@ export function stringOperation(
       const { found, before } = firstMatch(ctx, s, regex!, define);
       return num(ctx.If(found, before.length(), ctx.Int.val(-1)));
     }
-    case 'match':
-      return str(firstMatch(ctx, s, regex!, define).match);
+    case 'match': {
+      if (exactMatch(regex!)) return str(firstMatch(ctx, s, regex!, define).match);
+      const found = ctx.InRe(s, regexTerm(ctx, parseRegex(regex!)));
+      return str(ctx.If(found, aroundFirst(ctx, s, regex!, found, lemma).match, ctx.String.val('')));
+    }
     case 'afterMatch':
       return str(firstMatch(ctx, s, regex!, define).after);
     case 'toFixed':
@@ -560,6 +635,8 @@ export function splitParts(
   const part = at(k);
   const facts = [s.contains(part), part.length().le(s.length())];
   if (!regex) facts.push(part.contains(text).not());
+  const absent = excluded.get(s);
+  if (absent) facts.push(part.contains(absent).not());
   if (set) facts.push(ctx.InRe(part, regexTerm(ctx, without(set))));
   assume(
     ctx.ForAll(

@@ -42,7 +42,17 @@ describe('a group is a text if it takes part in each match', () => {
       's.includes(result)',
     ],
   ]);
+  // A literal is new in each call. exec gives its first match, not all.
+  proves([
+    [
+      "const m = /^(a)b/g.exec(s); return m ? m[1] : '';",
+      'string',
+      "result === '' || result === s[0]",
+      "result === ''",
+    ],
+  ]);
   refuses([
+    ['const m = /a/g.exec(s); return m ? m[1].length : 0;', maybe],
     ['const m = /^(a+)-(?:(b)|c)$/.exec(s); return m ? m[2].length : 1;', maybe],
     ['const m = /(?!(a))b/.exec(s); return m ? m[1].length : 1;', maybe],
     ['const m = /(?:(a)|b)+/.exec(s); return m ? m[1].length : 1;', maybe],
@@ -72,6 +82,26 @@ describe('a group that can be undefined converts to a number', () => {
 
 const date = 'const m = /^(?<year>\\d{4})-(?<month>\\d\\d)(?<rest>x)?$/.exec(s);';
 describe('named groups', () => {
+  test('of a constant pattern', async () => {
+    const source = `const PORT = /^([a-z]+):(?<port>[0-9]+)$/;
+/** @ensures target: implies(text === '', result === null) && (result === null || text.includes(result)) */
+export function subject(text: string): string | null {
+  const match = PORT.exec(text);
+  return match === null ? null : match[1];
+}
+/** @ensures result === '' || text.endsWith(result) */
+export function port(text: string): string {
+  const match = PORT.exec(text);
+  return match?.groups?.port ?? '';
+}
+`;
+    await expectProofPair({
+      source,
+      property: "implies(text === '', result === null) && (result === null || text.includes(result))",
+      replacement: 'result === null',
+      witness: {},
+    });
+  });
   proves([
     [
       `${date} return m?.groups ? m.groups.year : '';`,
@@ -189,6 +219,7 @@ describe('exec with the g flag in a loop', () => {
       "result === ''",
     ],
   ]);
+  proves([[run('/\\b\\w+/g', 'r += m[0].length;'), 'number', 'result >= 0', 'result === 0']]);
   const only = 'exec with one is supported only in while';
   const typed = 'let m: RegExpExecArray | null;';
   refuses([

@@ -1,3 +1,4 @@
+import { expectProofPair } from './proof-pair.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -21,6 +22,46 @@ type Account = { value: bigint };
 /** @ensures a.value === old(a.value) + 1n */
 export function inc(a: Account): void { a.value = a.value + 1n; }
 `;
+
+test('nullish field assignment fills an absent value', async () => {
+  await expectProofPair({
+    source: `type Counter = { count?: number };
+    /** @ensures target: state.count !== undefined */
+    export function subject(state: Counter): void { state.count ??= 0; }`,
+    property: 'state.count !== undefined',
+    replacement: 'old(state.count) !== undefined || state.count !== 0',
+    witness: { 'state.count': 'undefined' },
+  });
+});
+
+test('nullish field assignment calls the initializer only on the missing path', async () => {
+  const source = `type Box = { value?: bigint | null; calls: bigint };
+  /** @ensures result === 1n */
+  function init(b: Box): bigint { b.calls++; return 1n; }
+  /** @ensures b.value === (old(b.value) ?? 1n)
+   * @ensures b.calls === old(b.calls) + (old(b.value) == null ? 1n : 0n) */
+  export function fill(b: Box): void { b.value ??= init(b); }`;
+  expect(await verify([save(source)])).toEqual({ verified: ['init', 'fill'], diagnostics: [] });
+});
+
+test.each([
+  'return (b.value ??= 1n);',
+  'b.value ??= b.copy = 1n; return b.copy;',
+  'b.copy = b.value ??= 1n; return b.copy;',
+  'b.value ??= b.copy ??= 1n; return b.copy;',
+])('rejects a nested nullish field assignment in %s', async (body) => {
+  const source = `/** @ensures true */
+  export function unsupported(b: { value?: bigint; copy: bigint }): bigint { ${body} }`;
+  expect(messages(await verify([save(source)]))).toEqual([expect.stringContaining('in a statement of its own')]);
+});
+
+test('rejects a conditional await in a nullish field assignment', async () => {
+  const source = `/** @ensures true */
+  export async function unsupported(b: { value?: bigint }): Promise<void> { b.value ??= await 1n; }`;
+  expect(messages(await verify([save(source)]))).toEqual([
+    expect.stringContaining('Give the awaited value a name first'),
+  ]);
+});
 
 test('a function assigns to a field of an object parameter', async () => {
   const source = `type Account = { value: bigint };
@@ -1063,9 +1104,9 @@ test.each([
     'Declare each field by name',
   ],
   [
-    'a callee default',
-    'function f(a: Account) { a.value++; return get(a); }\nfunction get(a:Account, n:bigint=0n) { return a.value+n; }',
-    'Name each parameter and pass it explicitly',
+    'a nonliteral callee default',
+    'function f(a: Account) { a.value++; return get(a); }\nfunction get(a:Account, n:bigint=1n+2n) { a.value += n; return a.value; }',
+    'Use a scalar literal as the default',
   ],
 ])('gives guidance for %s', async (_, body, message) => {
   const report = await verify([save(account + '/** @ensures true */\nexport ' + body)]);
@@ -1234,4 +1275,124 @@ test('old cannot snapshot the receiver or an object parameter of a method', asyn
 }`;
   const report = await verify([save(source)]);
   expect(messages(report)).toEqual(Array(2).fill(expect.stringContaining('old(b[i]) or old(o.n)')));
+});
+
+test('a writer checks the value after a scalar default takes effect', async () => {
+  const property = 'Object.is(range.min, old(range.min) + distance)';
+  await expectProofPair({
+    source: `interface Range { min: number; max: number }
+    /** @ensures target: ${property} */
+    export function subject(range: Range, distance: number = 0): void {
+      range.min += distance;
+    }`,
+    property,
+    replacement: 'implies(distance === 2, Object.is(range.min, old(range.min)))',
+    witness: { distance: '2' },
+  });
+});
+
+test('a call that changes an object supplies omitted and undefined scalar arguments', async () => {
+  await expectProofPair({
+    source: `type Account = { value: bigint };
+    /** @ensures a.value === old(a.value) + n */
+    function add(a: Account, n: bigint = 3n): void { a.value += n; }
+    /** @requires a.value === 0n
+     * @ensures target: a.value === 8n */
+    export function subject(a: Account): void {
+      add(a);
+      add(a, undefined);
+      add(a, 2n);
+    }`,
+    property: 'a.value === 8n',
+    replacement: 'a.value === 6n',
+    witness: { 'a.value': '0' },
+  });
+});
+
+test('an argument that might be undefined cannot bypass the scalar default', async () => {
+  const source = `type Account = { value: bigint };
+  /** @ensures a.value === n */
+  function set(a: Account, n: bigint | undefined = 3n): void { a.value = n; }
+  /** @requires x === undefined
+   * @ensures a.value === 1n */
+  export function wrong(a: Account, x: bigint | undefined): void { set(a, x); }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).not.toContain('wrong');
+  expect(messages(report)).toEqual([expect.stringContaining('Expected bigint, got bigint|undefined')]);
+});
+
+test('an object default cannot stand for a scalar', async () => {
+  const source = `type Account = { value: bigint };
+  /** @ensures true */
+  export function reset(a: Account = { value: 0n }): void { a.value = 1n; }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual([]);
+  expect(messages(report).join()).toContain('Use a scalar literal as the default');
+});
+
+test('chained assignments store the same value in both fields', async () => {
+  await expectProofPair({
+    source: `interface Point { x: number; y: number }
+    /** @requires point.x === 4 && point.y === 3
+     * @ensures target: point.x === 1 && point.y === 1 */
+    export function subject(point: Point): void { point.x = point.y = 1; }`,
+    property: 'point.x === 1 && point.y === 1',
+    replacement: 'point.x === 4 || point.y === 3',
+    witness: { 'point.x': '4', 'point.y': '3' },
+  });
+});
+
+test('a chained write evaluates the right hand side once', async () => {
+  const source = `type Pair = { x: bigint; y: bigint };
+  /** @ensures p.x === old(p.y) + 1n && p.x === p.y && result === p.x */
+  export function advance(p: Pair): bigint { return p.x = p.y = p.y + 1n; }`;
+  expect(await verify([save(source)])).toEqual({ verified: ['advance'], diagnostics: [] });
+});
+
+test('a chained write keeps the outer owner across a call on the right', async () => {
+  const source = `type Box = { value: bigint };
+  type Parent = { child: Box; copy: bigint };
+  function swap(p: Parent, next: Box): bigint { p.child = next; next.value++; return 1n; }
+  /** @requires p.child !== next
+   * @ensures next.value === old(next.value) + 1n
+   * @ensures old(p.child).value === 1n && p.copy === 1n */
+  export function update(p: Parent, next: Box): void {
+    p.child.value = p.copy = swap(p, next);
+  }`;
+  expect(await verify([save(source)])).toEqual({ verified: ['swap', 'update'], diagnostics: [] });
+});
+
+test('a chained write cannot use an arbitrary assignment expression', async () => {
+  const source = `/** @ensures true */
+  export function unsupported(p: { x: bigint; y: bigint }): void { p.x = (p.y = 1n) + 2n; }`;
+  expect(messages(await verify([save(source)]))).toEqual([expect.stringContaining('in a statement of its own')]);
+});
+
+test('different nested fields under the same name allow scalar writes', async () => {
+  await expectProofPair({
+    source: `interface Range { min: number; max: number }
+interface Change { translate: number; scale: number }
+/** @ensures target: Object.is(box.x.min, old(box.x.min) + delta.x.translate) */
+export function subject(box: { x: Range }, delta: { x: Change }): void {
+  box.x.min += delta.x.translate;
+}`,
+    property: 'Object.is(box.x.min, old(box.x.min) + delta.x.translate)',
+    replacement: 'Object.is(box.x.min, old(box.x.min))',
+    witness: { 'delta.x.translate': expect.any(String) },
+  });
+});
+
+test('a helper that replaces an ancestor can invalidate different nested fields', async () => {
+  const report = await verify([
+    save(`type A = { x: { a: number } };
+type B = { x: { b: number } };
+/** @ensures true */
+function replace(root: { child: A }, other: A): void { root.child = other; }
+/** @ensures true */
+export function subject(left: { child: A }, right: { child: B }, other: A): number {
+  replace(left, other);
+  return right.child.x.b;
+}`),
+  ]);
+  expect(messages(report).join()).toContain('Declare the same fields');
 });

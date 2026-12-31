@@ -185,9 +185,13 @@ export function sharedArrays(
     join(value.own, into.inner);
     join(value.inner, into.inner);
   };
+  const declarations = new Map<ts.Symbol, Arrays>();
   const declared = (symbol: ts.Symbol | undefined): Arrays => {
+    if (symbol && declarations.has(symbol)) return declarations.get(symbol)!;
     const real = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
-    return both(...(real?.declarations ?? []).map(at));
+    const value = both(...(real?.declarations ?? []).map(at));
+    if (symbol) declarations.set(symbol, value);
+    return value;
   };
   /** The places that the array of an expression can come from, or go to if the expression is the target of a store. */
   const valueOf = (value: ts.Expression): Arrays => {
@@ -242,24 +246,70 @@ export function sharedArrays(
           checker.getTypeArguments(part as ts.TypeReference),
         );
   };
+  const cachedContents = new Map<ts.Type, readonly ts.Type[]>();
+  const contents = (type: ts.Type) => {
+    let result = cachedContents.get(type);
+    if (!result) {
+      result = contentsOf(type, checker);
+      cachedContents.set(type, result);
+    }
+    return result;
+  };
   /** Notes what the type parameters of a function stand for when code calls it through another type. */
   const infer = (type: ts.Type, wanted: ts.Type, depth = 0): void => {
     if (type.flags & ts.TypeFlags.TypeParameter) return addArguments([type], [wanted]);
-    const inside = depth < 4 ? contentsOf(wanted, checker) : [];
-    contentsOf(type, checker).forEach((one, i) => inside[i] && infer(one, inside[i], depth + 1));
+    if (depth >= 4) return;
+    const own = contents(type);
+    if (!own.length) return;
+    const inside = contents(wanted);
+    if (!inside.length) return;
+    own.forEach((one, i) => inside[i] && infer(one, inside[i], depth + 1));
   };
 
+  const maxDepth = 4;
+  const objects = new Map<ts.Type, readonly ts.Type[]>();
+  const objectsOf = (type: ts.Type) => {
+    let result = objects.get(type);
+    if (!result) {
+      result = partsOf(checker.getNonNullableType(type)).filter((t) => !!(t.flags & ts.TypeFlags.Object));
+      objects.set(type, result);
+    }
+    return result;
+  };
+  // At the depth limit, only distinct declarations can add an edge. In particular,
+  // comparing the return types of every pair of overloads can otherwise make TypeScript
+  // instantiate a whole recursive API again for millions of pairs of the same class.
+  const canAddEdge = (a: ts.Type, b: ts.Type): boolean => {
+    for (const kind of [ts.SignatureKind.Call, ts.SignatureKind.Construct])
+      for (const called of checker.getSignaturesOfType(b, kind)) {
+        if (!called.declaration) continue;
+        for (const real of checker.getSignaturesOfType(a, kind))
+          if (real.declaration && real.declaration !== called.declaration) return true;
+      }
+    if (a.symbol?.declarations?.some(builtIn) || b.symbol?.declarations?.some(builtIn)) return false;
+    for (const field of b.getProperties()) {
+      const from = a.getProperty(field.name);
+      if (from && from.declarations?.[0] !== field.declarations?.[0]) return true;
+    }
+    return false;
+  };
   const linked = new Map<ts.Type, Set<ts.Type>>();
   /** Joins the members of an object with those of the type through which other code uses it. */
   const link = (given: ts.Type, wanted: ts.Type | undefined, depth = 0): void => {
-    if (!wanted || given === wanted || depth > 4 || linked.get(given)?.has(wanted)) return;
+    if (!wanted || given === wanted || depth > maxDepth || linked.get(given)?.has(wanted)) return;
     if ((given.flags | wanted.flags) & plain) return;
+    const fromTypes = objectsOf(given);
+    if (!fromTypes.length) return;
+    const toTypes = objectsOf(wanted);
+    if (!toTypes.length) return;
     linked.set(given, (linked.get(given) ?? new Set()).add(wanted));
-    for (const b of partsOf(checker.getNonNullableType(wanted)))
-      for (const a of partsOf(checker.getNonNullableType(given))) {
-        if (a === b || !(a.flags & b.flags & ts.TypeFlags.Object) || !fits(a, b)) continue;
+    for (const b of toTypes)
+      for (const a of fromTypes) {
+        if (a === b || (depth === maxDepth && !canAddEdge(a, b))) continue;
+        if (!fits(a, b)) continue;
         linkCalls(a, b, depth);
         if ([a, b].some((type) => type.symbol?.declarations?.some(builtIn))) {
+          if (depth === maxDepth) continue;
           const to = contentsOf(b, checker);
           contentsOf(a, checker).forEach((one, i) => link(one, to[i], depth + 1));
           continue;
@@ -268,7 +318,7 @@ export function sharedArrays(
           const from = a.getProperty(field.name);
           if (!from || from === field) continue;
           if (from.declarations?.[0] !== field.declarations?.[0]) flow(declared(from), declared(field));
-          link(checker.getTypeOfSymbol(from), checker.getTypeOfSymbol(field), depth + 1);
+          if (depth < maxDepth) link(checker.getTypeOfSymbol(from), checker.getTypeOfSymbol(field), depth + 1);
         }
       }
   };
@@ -287,7 +337,7 @@ export function sharedArrays(
             link(wanted, type, depth + 1);
           });
           flow(at(real.declaration), at(called.declaration));
-          link(real.getReturnType(), called.getReturnType(), depth + 1);
+          if (depth < maxDepth) link(real.getReturnType(), called.getReturnType(), depth + 1);
         }
   };
   /** Gives the value to a variable, a pattern, or the target of an assignment. */
@@ -603,6 +653,9 @@ export function sharedArrays(
     if (!wanted.own.length && !wanted.inner.length) return;
     if (!byPlace) {
       sources.forEach(visit);
+      linked.clear();
+      objects.clear();
+      cachedContents.clear();
       byPlace = new Map();
       for (const store of stores)
         for (const place of valueOf(store.array).own) {
