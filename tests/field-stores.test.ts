@@ -1935,6 +1935,7 @@ export function makePoint(x: number, y: number): { x: number; y: number } {
 test.each([
   ['Number.isFinite(x) && Number.isFinite(y)', true],
   ['Number.isFinite(y) && Number.isFinite(x)', true],
+  ['Number.isSafeInteger(x) && Number.isSafeInteger(y)', true],
   ['Number.isFinite(x) || Number.isFinite(y)', false],
   ['Number.isFinite(y)', false],
   ['!Number.isFinite(x)', false],
@@ -1979,3 +1980,90 @@ test.each(['', 'Number.isFinite = () => true;', 'Object.assign(Number, { isFinit
     expect(result.verified.includes('read')).toBe(!write);
   },
 );
+
+const scheduleReader = `/** @ensures result === true */
+export function read(r: { everySeconds: number }) { return typeof r.everySeconds === "number"; }`;
+
+test.each([
+  ['!Number.isSafeInteger(everySeconds) || (everySeconds as number) < 60 || !Number.isSafeInteger(interval)', true],
+  ['!Number.isSafeInteger(interval) || !Number.isSafeInteger(everySeconds)', true],
+  ['!Number.isSafeInteger(interval)', false],
+  ['!Number.isSafeInteger(everySeconds) && (everySeconds as number) < 60', false],
+  ['Number.isSafeInteger(everySeconds)', false],
+  ['!Number.isFinite(everySeconds)', true],
+  ['!Number.isSafeInteger(everySeconds) || false', true],
+])('a scheduling interval after a throwing guard: %s', async (condition, safe) => {
+  const helper = `export function decode(value: Record<string, unknown>): { everySeconds: number } {
+    const everySeconds = value['everySeconds'];
+    const interval = typeof everySeconds === 'number' ? everySeconds * 1000 : Number.NaN;
+    if (${condition}) { throw new Error("invalid"); }
+    return Object.freeze({ everySeconds: everySeconds as number });
+  }`;
+  const files = { 'read.ts': scheduleReader, 'decode.ts': helper };
+  const result = await run(files, Object.keys(files));
+  expect(result.verified.includes('read'), result.messages.join('\n')).toBe(safe);
+  if (!safe) expect(result.messages).toContainEqual(expect.stringContaining('The cast to number hides it'));
+});
+
+test.each([
+  ['const everySeconds = value.seconds;', 'void 0;', ''],
+  ['let everySeconds = value.seconds;', 'throw new Error();', ''],
+  ['const everySeconds = value.seconds;', 'throw new Error();', 'Number.isSafeInteger = () => true;'],
+  [
+    'const everySeconds = value.seconds;',
+    'throw new Error();',
+    'Object.assign(Number, { isSafeInteger: () => true });',
+  ],
+  [
+    'const everySeconds = value.seconds; const Number = { isSafeInteger: (_: unknown) => true };',
+    'throw new Error();',
+    '',
+  ],
+])('a scheduling interval requires an immutable value and a reliable guard: %s %s %s', async (setup, action, patch) => {
+  const helper = `export function decode(value: Record<string, unknown>): { everySeconds: number } {
+    ${setup}
+    if (!Number.isSafeInteger(everySeconds)) { ${action} }
+    return Object.freeze({ everySeconds: everySeconds as number });
+  }`;
+  const files = { 'read.ts': scheduleReader, 'decode.ts': helper, 'patch.ts': patch };
+  const result = await run(files, Object.keys(files));
+  expect(result.verified).not.toContain('read');
+});
+
+test.each([
+  ["req.header('Content-Type')", '', true],
+  ["req.header('')", '', false],
+  ['req.header(key)', '', false],
+  ["req.header('Content-Type')", "name = '';", false],
+  ["req.header('Content-Type')", "if (name === 'Content-Type') return {};", false],
+  ['mixed(req, key)', '', false],
+])('checks the reachable returns of an overloaded method for %s after %s', async (call, before, valid) => {
+  const file = join(dir, `guarded${++index}.ts`);
+  writeFileSync(
+    file,
+    `
+    class RequestData {
+      header(name: string): number
+      header(): Record<string, number>
+      header(name?: string) {
+        ${before}
+        if (name) { return 1 }
+        return {}
+      }
+    }
+    function mixed(req: RequestData, key: string): number {
+      if (key) return req.header('Content-Type')
+      return req.header('')
+    }
+    export class Lamp {
+      f: number = 1
+      fill(req: RequestData, key: string): void { this.f = ${call} }
+      /** @ensures Object.is(result, this.f) */
+      read(): number { return this.f }
+    }
+  `,
+  );
+  const { verified, diagnostics } = await verify([file]);
+  expect(verified.includes('Lamp.read')).toBe(valid);
+  expect(diagnostics.some((d) => d.message.includes('but the function can return a value of type'))).toBe(!valid);
+});
