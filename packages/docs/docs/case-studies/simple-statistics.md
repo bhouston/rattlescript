@@ -7,6 +7,17 @@ sidebar_label: Simple Statistics
 
 [Simple Statistics](https://github.com/simple-statistics/simple-statistics) provides descriptive statistics, regression, clustering and probability distributions in plain JavaScript. We verified contracts on **75 of 173 functions and methods** and found that repeated values break class breaks and density estimates, and that rounding changes the result of a permutation test.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/simple-statistics.git
+cd simple-statistics
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 75 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                          | Affected                   |
@@ -140,14 +151,3 @@ We tried every function in `src`. The contracts cover the extremes of a sample, 
 Many verified functions are calculations that the branch moves out of a larger function, such as the [squared deviations](https://github.com/bhouston/simple-statistics/blob/verifyscript-contracts/src/sum_nth_power_deviations.js) behind the variance. The public functions call them. The 382 tests of the project pass before and after these changes.
 
 Most contracts state part of the behavior, such as a range, a sign or a fixed point, and not the full formula. They assume finite numbers where the formula needs them, and samples of at most 1,000,000 values. The contracts of `logAverage` cover samples whose values all lie on one side of 1. A contract for a bug often looks at the calculation with two or three values, because VerifyScript cannot decide it for samples of any length. We called the original function with an input for each one.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/simple-statistics.git
-cd simple-statistics
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 75 functions. Last checked with VerifyScript 0.0.24.

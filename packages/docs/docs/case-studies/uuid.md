@@ -7,6 +7,17 @@ sidebar_label: uuid
 
 [uuid](https://github.com/uuidjs/uuid) creates, parses and validates UUIDs. We verified contracts on **31 of 58 functions and methods** and found that the browser version of `v3` gives wrong UUIDs for names of 256 MiB and more.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/uuid.git
+cd uuid
+npm ci
+npm run verify
+```
+
+The check verifies 31 functions. Last checked with VerifyScript 0.0.22.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                               | Affected |
@@ -81,14 +92,3 @@ We tried every function in `src`, without the tests. The contracts cover the byt
 The branch moves calculations into 17 small functions, and the original functions call them. The 84 tests of the project pass before and after these changes. The contracts of `getOutputLength` and `getPaddingIndex` require a message below 256 MiB because of the bug above.
 
 We suspected the bug while we read the code to write its contracts. VerifyScript refuted the contract, and we confirmed the bug by calling the original function.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/uuid.git
-cd uuid
-npm ci
-npm run verify
-```
-
-The check verifies 31 functions. Last checked with VerifyScript 0.0.22.

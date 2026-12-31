@@ -7,6 +7,17 @@ sidebar_label: node-semver
 
 [node-semver](https://github.com/npm/node-semver) parses and compares package versions. We checked character classification, ordering, range bounds and release labels. We verified **19 of 141 functions and methods** on the study branch.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/node-semver.git
+cd node-semver
+npm install
+npm run verify
+```
+
+The check verifies 19 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                              | Affected                                                                                                                                                                                                                                                                                                                                                                    |
@@ -75,14 +86,3 @@ The table lists all 122 functions that are not verified. Some have more than one
 Twelve checked functions exist in the original code. The other seven extract decisions from larger functions. Each proof assumes the declared input types and preconditions of its function. The eleven selected test files for the version classes, comparison, differences, truncation, subsets, identifiers, whitespace and the cache all passed.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 15 of the 19 contracts allow only one result for each permitted input, and 4 of these repeat the body of the function. Another 3 allow more than one result for some input. The review gives no answer for the other one.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/node-semver.git
-cd node-semver
-npm install
-npm run verify
-```
-
-The check verifies 19 functions. Last checked with VerifyScript 0.0.24.

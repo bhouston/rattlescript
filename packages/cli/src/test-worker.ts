@@ -131,10 +131,28 @@ async function test() {
       : { status: 'failed', clause: plan.ensures[failed], actual: display(result) };
   };
   let count = 0;
-  const numeric = plan.parameters.filter((_, i) => plan.shapes[i] === 'number' || plan.shapes[i] === 'int');
-  const whole = plan.parameters.filter((name, i) => plan.shapes[i] === 'int' || plan.integers.includes(name));
-  const within =
-    plan.limits.length && numeric.length ? numbersWithin(numeric, plan.limits, new Set(whole), seed) : null;
+  const numeric: string[] = [];
+  const whole = new Set<string>();
+  const setters: ((args: unknown[], value: number) => void)[] = [];
+  function collect(shape: Shape, name: string, j: number, path: string[]) {
+    if (typeof shape === 'object' && 'record' in shape) {
+      for (const [key, field] of Object.entries(shape.record))
+        if (!key.includes('.')) collect(field, name + '.' + key, j, [...path, key]);
+    } else if (shape === 'number' || shape === 'int') {
+      numeric.push(name);
+      if (shape === 'int' || plan.integers.includes(name)) whole.add(name);
+      setters.push((args, value) => {
+        if (!path.length) args[j] = value;
+        else {
+          let record = args[j] as Record<string, unknown>;
+          for (const key of path.slice(0, -1)) record = record[key] as Record<string, unknown>;
+          record[path.at(-1)!] = value;
+        }
+      });
+    }
+  }
+  plan.shapes.forEach((shape, j) => collect(shape, plan.parameters[j]!, j, []));
+  const within = plan.limits.length && numeric.length ? numbersWithin(numeric, plan.limits, whole, seed) : null;
   for (let trial = 0; trial < inputs * 20 && count < inputs; trial++) {
     const args = plan.shapes.map((s, j) =>
       generate(s, trial < 3 || j === 0 ? trial : trial + Math.floor(random() * (j + 1) * 5)),
@@ -145,8 +163,7 @@ async function test() {
         if (j < i && typeof args[j] === 'object') args[i] = args[j];
       }
     // The other trials keep values such as NaN and those of the literals.
-    if (within && trial % 4)
-      for (const [k, value] of within().entries()) args[plan.parameters.indexOf(numeric[k]!)] = value;
+    if (within && trial % 4) for (const [k, value] of within().entries()) setters[k]!(args, value);
     let outcome = observe(args);
     if (!outcome) continue;
     count++;

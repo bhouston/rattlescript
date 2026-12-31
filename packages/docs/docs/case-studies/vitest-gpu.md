@@ -7,6 +7,17 @@ sidebar_label: vitest-gpu
 
 [vitest-gpu](https://github.com/bhouston/vitest-gpu) runs WebGL and WebGPU tests in Node.js with Vitest and can compare rendered pixels with a reference image. We verified contracts on **6 of 24 functions and accessors** and found no bugs.
 
+## Run it yourself
+
+```sh
+git clone https://github.com/bhouston/vitest-gpu.git
+cd vitest-gpu
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 6 functions. Last checked with VerifyScript 0.0.24.
+
 ## Why coverage stops here
 
 Of the methods of `HeadlessCanvas` and `HeadlessCanvasContext` that are not verified, 14 have two blockers in common. Both classes declare [parameter properties](../unsupported.md#parameter-properties), which VerifyScript does not support by design. The DOM and WebGPU declarations also disagree about the type of `maxStorageBuffersInVertexStage` and similar fields.
@@ -63,14 +74,3 @@ They also prove that `canvasUsage` leaves the requested flags unchanged exactly 
 The total counts the functions, methods and accessors in `packages/vitest-environment-webgpu-node/src`. It leaves out constructors, callbacks and functions inside other functions. The packages for WebGL and for comparing screenshots were not studied.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 1 of the 6 contracts allows only one result for each permitted input. The review gives no answer for the other 5.
-
-## Run it yourself
-
-```sh
-git clone https://github.com/bhouston/vitest-gpu.git
-cd vitest-gpu
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 6 functions. Last checked with VerifyScript 0.0.24.
