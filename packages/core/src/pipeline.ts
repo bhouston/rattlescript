@@ -1352,7 +1352,7 @@ function isScalar(sort: Param['sort']) {
 
 // Choose the classes with contracts, which an ordinary check skips, and rewrite those in TypeScript.
 function classInputs(
-  { program, checker, classFiles, untrusted, globals, parsedSource, unsetField }: LoadedProgram,
+  { program, checker, classFiles, untrusted, globals, parsedSource, unsetField, withoutNullChecks }: LoadedProgram,
   /** The files of the run. One that only type imports reach is not checked. */
   files: ReadonlySet<string>,
   /** Every file that runs. */
@@ -1467,8 +1467,15 @@ function classInputs(
       : undefined;
   const original = (loc: Location) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc;
   const others = apart.flatMap((file) => program.getSourceFile(file) ?? []);
-  const wrongStore = wrongStores(program, sources, written, original, generated, others, (...field) =>
-    unsetField?.(...field),
+  const wrongStore = wrongStores(
+    program,
+    sources,
+    written,
+    original,
+    generated,
+    others,
+    (...field) => unsetField?.(...field),
+    withoutNullChecks,
   );
   let staticStores: ReturnType<typeof outsideStores> | undefined;
   return {

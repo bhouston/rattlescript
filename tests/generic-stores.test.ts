@@ -38,7 +38,11 @@ test.each<[string, string[], string?]>([
     [],
     'Lamp uses code with a type error',
   ],
-  ['function set<T extends object, K extends keyof T>(l: T, k: K) { l[k] = "a"; }', []],
+  [
+    'function set<T extends object, K extends keyof T>(l: T, k: K) { l[k] = "a"; }',
+    [],
+    'Lamp uses code with a type error',
+  ],
   ['function set(l: Lamp) { l.mode += "no"; }', ['Lamp.number']],
   ['function set(l: Lamp) { l["mode"] += "no"; }', ['Lamp.number']],
 ])('rejects the readers of a field after %s', async (code, verified, message = 'is given a value of another type') => {
