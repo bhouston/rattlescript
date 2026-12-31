@@ -217,6 +217,11 @@ export function returnsNewObjects(node: ts.FunctionLikeDeclaration, type: ts.Typ
 export function givesNamedObject(node: ts.SignatureDeclaration, checker: ts.TypeChecker): boolean {
   let type = resultType(node, checker);
   while (type && ts.isParenthesizedTypeNode(type)) type = type.type;
+  if (type && ts.isUnionTypeNode(type) && nilOf(checker.getTypeFromTypeNode(type)).null) {
+    const object = presentType(type, checker);
+    if (object && ts.isTypeLiteralNode(object)) return true;
+    type = object;
+  }
   if (type && ts.isTypeLiteralNode(type)) return !returnsLiterals(node);
   if (!type || !ts.isTypeReferenceNode(type)) return false;
   const symbol = checker.getTypeFromTypeNode(type).getSymbol();
