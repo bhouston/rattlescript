@@ -153,8 +153,8 @@ export function sharedArrays(
     const known = places.get(node);
     if (known) return known;
     const place = (isAny: boolean): Place => ({ from: new Set(), to: new Set(), isAny });
-    const type = typeAt(node);
-    const isUntyped = isAnyType(type);
+    // A namespace import resolves to a source file. It has no parent for getTypeAtLocation to inspect.
+    const isUntyped = !ts.isSourceFile(node) && isAnyType(typeAt(node));
     const made = {
       own: [place(isUntyped)],
       inner: [place(isUntyped)],

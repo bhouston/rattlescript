@@ -648,6 +648,11 @@ export class C {
   test.each<[string, Record<string, string>, string, string?]>([
     ['a map', { other: 'export class A extends Set<string> {}' }, 'new Map<string, number>()'],
     [
+      'the original map constructor through a namespace',
+      { other: 'export const Numeric = Map<string, number>;' },
+      'new other.Numeric()',
+    ],
+    [
       'a class with some of the methods',
       { other: 'export class A { has(k: string) { return !k; } set() {} }' },
       'new Map<string, number>()',
