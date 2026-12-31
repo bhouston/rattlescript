@@ -53,7 +53,7 @@ import {
 } from './lowering.js';
 import { isFunctionValue, strip } from './inner-functions.js';
 import { search } from './value-search.js';
-import { missingField, mixedElement, maybeOf, padding, propertyKey, refuseKey } from './records.js';
+import { extraCast, missingField, mixedElement, maybeOf, padding, propertyKey, refuseKey } from './records.js';
 import { canBe, checked, onlyIf, present, tagValues } from './tagged-unions.js';
 import { builtIn } from './extensions.js';
 import { platformFile, platformGlobal } from './library.js';
@@ -433,8 +433,8 @@ const readCell = (lowering: Lowering, path: RecordPath, cell: Expr, loc: Locatio
 };
 
 /** When a path to an object leads to one, and so to its fields. */
-const whenOf = ({ name, state = name, nil, when }: RecordPath): When | undefined =>
-  nil ? whenObject(state, nil) : when;
+const whenOf = ({ name, state = name, nil, when, kinds }: RecordPath): When | undefined =>
+  nil ? whenObject(state, nil, kinds) : when;
 
 export function fieldOf(object: RecordPath, field: Shape[number]): RecordPath {
   const { name, index, optional, claimable } = object;
@@ -661,7 +661,12 @@ export function firstField({ name, sort }: RecordPath) {
  * `p[key]` with a string that names one of several scalar fields: those that the type of the key lists, or else all. The
  * key has to name one of them, so the read finds a field of the object itself. Undefined for any other read.
  */
-function chosenField(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+function chosenField(
+  lowering: Lowering,
+  node: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+): (Typed & Pick<RecordPath, 'indexed'>) | undefined {
   const { checker } = lowering;
   if (!ts.isElementAccessExpression(node) || lowering.skips(node) || literalKey(node) !== undefined) return;
   const { argumentExpression: at } = node;
@@ -704,7 +709,8 @@ function chosenField(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   };
   const chosen = (path: { index?: Expr }) =>
     once(lowering, lowering.expression(at, scope, mode), ({ expr }) => ({ sort, expr: read(expr, path) }));
-  return owner.index ? withIndex(lowering, owner, (index) => chosen({ index })) : chosen({});
+  const value = owner.index ? withIndex(lowering, owner, (index) => chosen({ index })) : chosen({});
+  return fields.some((f) => f.indexed) ? { ...value, indexed: true } : value;
 }
 
 /**
@@ -1017,6 +1023,17 @@ function chosenLength(lowering: Lowering, d: ts.VariableDeclaration, scope: Scop
 
 /** `const item = xs[i]`, `const { price } = xs[i]` or `const margin = view.margin`. Undefined if the value is no record. */
 export function recordLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  const cast = extraCast(d, lowering.checker);
+  if (cast) {
+    const root = recordPath(lowering, cast.source, scope, executable);
+    if (root && !root.index && !root.nil && !root.array && typeof root.sort !== 'string') {
+      const shape = root.sort;
+      if (cast.names.every((name) => shape.some((f) => f.name === name && f.sort === 'unknown'))) {
+        bindPath(lowering, d.name, root, scope);
+        return [];
+      }
+    }
+  }
   const length = chosenLength(lowering, d, scope);
   if (length) return length;
   const path = optionalPath(lowering, d.initializer!, scope, executable, true);
@@ -1646,6 +1663,11 @@ export function memberTest(lowering: Lowering, node: ts.Expression, scope: Scope
     [object, key] = [strip(node.expression.expression), strip(node.arguments[0]!)];
   const path = object && recordPath(lowering, object, scope, mode);
   if (!path || path.array || path.map || typeof path.sort === 'string') return;
+  if (path.literalKeys && ts.isBinaryExpression(node) && key && ts.isStringLiteral(key) && mode.inContract) {
+    const index = path.literalKeys.indexOf(key.text);
+    if (index >= 0)
+      return { sort: 'boolean', expr: { kind: 'var', name: path.name + '.@has' + index, loc: location(node) } };
+  }
   if (lowering.proofContext(mode) || mode.loopTest || mode.inCallback)
     fail(
       node,
@@ -1764,7 +1786,42 @@ export function recordArgument(
     return guarded(value, needed, onlyIf(path.name, path.when));
   };
   const project = (source: RecordPath, want: Shape): Expr[] =>
-    withInput(want).flatMap(({ name, sort, nil, when, array }) => {
+    withInput(want).flatMap(({ name, sort, nil, when, array, optional, refinement, cases, absentInMember }) => {
+      // A union member need not declare the other members' fields. Structural
+      // typing still allows the object to have an arbitrary value there.
+      if (
+        absentInMember &&
+        optional &&
+        sort === 'unknown' &&
+        !array &&
+        !when &&
+        !refinement &&
+        !cases &&
+        typeof source.sort !== 'string' &&
+        !source.sort.some((field) => field.name === name) &&
+        !lowering.proofContext(mode) &&
+        !mode.inCallback &&
+        !mode.quantified &&
+        !mode.loopTest
+      ) {
+        return [
+          {
+            kind: 'external',
+            receiver: '',
+            spec: {
+              name: '',
+              params: [],
+              fields: new Set<string>(),
+              float64: true,
+              sort: 'unknown',
+              requires: [],
+              ensures: [],
+            },
+            args: [],
+            loc,
+          } satisfies Expr,
+        ];
+      }
       if (typeof sort === 'string' && !array) return [scalar(source, name, sort, when)];
       const field =
         typeof source.sort === 'string'

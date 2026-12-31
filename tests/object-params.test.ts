@@ -939,3 +939,31 @@ test('a contract cannot ask whether an object has a member', async () => {
   ]);
   expect(messages(report).join('\n')).toContain('A test whether an object has a member is unsupported in a contract');
 });
+
+test('a cast to an extra field reads an unknown value until it is tested', async () => {
+  const source = `type Reply = { status: number };
+/** @ensures result === undefined || result.length >= 0 */
+export function replyUrl(reply: Reply): string | undefined {
+  const r = reply as unknown as { url?: string };
+  return typeof r.url === 'string' ? r.url : undefined;
+}`;
+  const report = await verify([save(source)]);
+  expect(messages(report)).toEqual([]);
+  expect(report.verified).toEqual(['replyUrl']);
+  expect(
+    (await verify([save(source.replace("typeof r.url === 'string' ? r.url : undefined", 'r.url'))])).verified,
+  ).toEqual([]);
+  expect(messages(await verify([save(source.replace('>= 0', '> 0'))]))).toContain('Postcondition failed');
+  const getter =
+    source +
+    "\nexport function hidden() { let read = false; const input = { status: 0, get url() { if (read) return { length: -1 }; read = true; return 'url'; } }; return replyUrl(input); }";
+  expect(messages(await verify([save(getter)]))).toContainEqual(expect.stringContaining('Field url can be a getter'));
+  const { outputs, diagnostics } = await compile([save(source)], { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  const { replyUrl } = await run(outputs[0]!.javascript);
+  expect(replyUrl({ status: 200, url: 4 })).toBeUndefined();
+  expect(replyUrl({ status: 200, url: 'url' })).toBe('url');
+  expect(() => replyUrl(Object.defineProperty({ status: 200 }, 'url', { get: () => 'url' }))).toThrow(
+    'invalid argument reply.url',
+  );
+});

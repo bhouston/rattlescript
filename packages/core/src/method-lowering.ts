@@ -901,14 +901,16 @@ function lowerWith(
       const { declaration, checker } = withContract(sources, method);
       return runsAtOnce(declaration, checker);
     };
+    const ref = param && ts.isFunctionDeclaration(method) && namedType(node);
+    const shape = (ref && methods.importedRecord(ref)) || node;
     const inline =
       param &&
       (ts.isMethodDeclaration(method) || ts.isFunctionDeclaration(method)) &&
       (!isAsync(method) || atOnce()) &&
-      ts.isTypeLiteralNode(node) &&
+      ts.isTypeLiteralNode(shape) &&
       !defaultOf(method, param) &&
       !canBeOmitted(param) &&
-      parameterRecord(node);
+      parameterRecord(shape);
     if (inline) {
       const type = inline;
       // Use the ordinary object heap so the argument can alias the receiver.

@@ -112,6 +112,85 @@ function equalSort(lowering: Lowering, node: ts.Expression) {
   }
 }
 
+/** A pure typeof test over an unknown array uses the same indexed reads as x[i]. */
+function everyType(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed | undefined {
+  const access = node.expression;
+  if (
+    !ts.isPropertyAccessExpression(access) ||
+    access.name.text !== 'every' ||
+    node.questionDotToken ||
+    access.questionDotToken ||
+    node.arguments.length !== 1 ||
+    lowering.methods
+  )
+    return;
+  const object = access.expression;
+  const { checker } = lowering;
+  if (
+    !ts.isIdentifier(object) ||
+    scope.get(lowering.nameOf(object)) !== 'unknown' ||
+    lowering.unionArray(object) ||
+    !checker.isArrayType(checker.getTypeAtLocation(object))
+  )
+    return;
+  const callback = node.arguments[0]!;
+  if (
+    !ts.isArrowFunction(callback) ||
+    callback.modifiers?.length ||
+    callback.parameters.length !== 1 ||
+    !ts.isBinaryExpression(callback.body)
+  )
+    return;
+  const param = callback.parameters[0]!;
+  const { left, right, operatorToken } = callback.body;
+  if (
+    !ts.isIdentifier(param.name) ||
+    param.initializer ||
+    param.dotDotDotToken ||
+    !ts.isTypeOfExpression(left) ||
+    !ts.isIdentifier(left.expression) ||
+    checker.getSymbolAtLocation(left.expression) !== checker.getSymbolAtLocation(param.name) ||
+    operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken ||
+    !ts.isStringLiteral(right) ||
+    !['string', 'number', 'boolean', 'bigint', 'symbol', 'undefined', 'function', 'object'].includes(right.text)
+  )
+    return;
+  const { expr: operand, sort } = lowering.expression(object, scope, mode);
+  if (sort !== 'unknown') return;
+  const loc = location(node);
+  const size = lowering.freshCallbackBinding();
+  const name = lowering.freshCallbackBinding();
+  const value: Expr = {
+    kind: 'convert',
+    target: 'number',
+    operand: { kind: 'convert', target: 'float64', operand: { kind: 'lengthOf', operand, array: true, loc }, loc },
+    loc,
+  };
+  const test: Expr = { kind: 'test', test: 'isArray', of: 'Array', operand, loc };
+  const element: Expr = { kind: 'elementOf', operand, index: { kind: 'var', name, loc }, loc };
+  const body: Expr = { kind: 'test', test: 'typeof', of: right.text, operand: element, loc };
+  const all: Expr = {
+    kind: 'quantifier',
+    op: 'forall',
+    name,
+    lower: { kind: 'literal', value: 0, loc },
+    upper: { kind: 'var', name: size, loc },
+    body,
+    loc,
+  };
+  return {
+    sort: 'boolean',
+    expr: {
+      kind: 'binding',
+      name: size,
+      value,
+      check: { expr: test, message: 'The receiver of every must be an array' },
+      body: all,
+      loc,
+    },
+  };
+}
+
 /** A membership test gives no guarantee about the value, even for an inherited key. */
 function opaqueMember(
   lowering: Lowering,
@@ -165,6 +244,7 @@ function opaqueMember(
 
 /** `x.length` where x can be any value, and `x[i]` after `Array.isArray(x)`. */
 export function unknownRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (ts.isCallExpression(node)) return everyType(lowering, node, scope, mode);
   if (
     ts.isPropertyAccessExpression(node) &&
     !node.questionDotToken &&
@@ -219,7 +299,19 @@ export function unknownRead(lowering: Lowering, node: ts.Expression, scope: Scop
   if (!(length || element) || node.questionDotToken) return;
   let object = inner(node.expression);
   while (ts.isAssertionExpression(object)) object = inner(object.expression);
-  if (!ts.isIdentifier(object) || scope.get(lowering.nameOf(object)) !== 'unknown') return;
+  if (!ts.isIdentifier(object)) return;
+  const stored = scope.get(lowering.nameOf(object));
+  if (length && isGeneric(stored)) {
+    const type = lowering.checker.getTypeAtLocation(node.expression);
+    if (type.isIntersection() && type.types.some((t) => lowering.checker.isArrayType(t))) {
+      const operand = tested(lowering, 'isArray', node.expression, scope, mode);
+      return known(lowering, node, {
+        sort: 'unknown',
+        expr: { kind: 'lengthOf', operand, array: true, loc: location(node) },
+      });
+    }
+  }
+  if (stored !== 'unknown') return;
   if (lowering.unionArray(object)) return;
   const { expr: operand, sort } = lowering.expression(node.expression, scope, mode);
   if (sort !== 'unknown') return;
@@ -303,7 +395,8 @@ export const asksTypeof = (node: ts.Expression) =>
 /** The value that a test asks about. */
 function tested(lowering: Lowering, op: string, value: ts.Expression, scope: Scope, mode: Mode): Expr {
   const given = lowering.expression(value, scope, mode);
-  if (isGeneric(sortParts(given.sort).base)) fail(value.parent, opaque(op, given.sort));
+  if (isGeneric(sortParts(given.sort).base) && op !== 'typeof' && op !== 'isArray')
+    fail(value.parent, opaque(op, given.sort));
   return convert(given, 'unknown', value);
 }
 

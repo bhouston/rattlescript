@@ -1118,6 +1118,52 @@ export class Methods {
     if (binding) return this.exportedNumber(binding.path, binding.name, modules);
   }
 
+  /** The inline type of a uniquely named JSDoc record imported from a relative script. */
+  importedRecord(ref: ClassRef) {
+    if (ref.hidden || ref.generic || ref.element || typedef(ref) || this.checked?.generated) return;
+    const tags = importTags(ref.file).filter((tag) => importsName(tag.importClause, ref.name));
+    if (
+      tags.length !== 1 ||
+      ref.file.statements.some(
+        (s) => declares(s, ref.name) || (ts.isImportDeclaration(s) && importsName(s.importClause, ref.name)),
+      )
+    )
+      return;
+    const { importClause, moduleSpecifier } = tags[0]!;
+    const named = importClause?.namedBindings;
+    const binding = named && ts.isNamedImports(named) && named.elements.find((e) => e.name.text === ref.name);
+    if (!binding || !ts.isStringLiteral(moduleSpecifier)) return;
+    const path = importedScript(ref.file.fileName, moduleSpecifier.text);
+    if (!path) return;
+    const file = this.load(path);
+    const name = (binding.propertyName ?? binding.name).text;
+    if (
+      file.statements.some(
+        (s) =>
+          declares(s, name) ||
+          (ts.isExportDeclaration(s) &&
+            (!s.exportClause ||
+              !ts.isNamedExports(s.exportClause) ||
+              s.exportClause.elements.some((e) => e.name.text === name))),
+      )
+    )
+      return;
+    const matches = [...file.statements, file.endOfFileToken].flatMap((s) =>
+      s
+        .getChildren(file)
+        .filter(ts.isJSDoc)
+        .flatMap((doc) =>
+          [...(doc.tags ?? [])].filter(
+            (tag) => (ts.isJSDocTypedefTag(tag) || ts.isJSDocCallbackTag(tag)) && tag.name?.getText() === name,
+          ),
+        ),
+    );
+    if (matches.length !== 1) return;
+    const tag = matches[0];
+    const type = tag && ts.isJSDocTypedefTag(tag) && tag.typeExpression;
+    if (type && ts.isJSDocTypeExpression(type) && ts.isTypeLiteralNode(type.type)) return type.type;
+  }
+
   classDeclaration(type: ClassRef) {
     if (type.record) return;
     // `@import` names a type only, so `new` and `extends` do not use it.

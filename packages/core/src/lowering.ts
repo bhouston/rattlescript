@@ -295,6 +295,8 @@ export function declaredFunction(symbol: ts.Symbol | undefined, functions: Map<t
 
 /** A record parameter or a part of one. In an array of records, `index` says which element it belongs to. */
 export interface RecordPath {
+  /** A fresh literal result for which only membership tests are available. */
+  literalKeys?: string[];
   name: string;
   sort: Sort | Shape;
   index?: Expr;
@@ -308,6 +310,7 @@ export interface RecordPath {
   when?: When;
   /** The object can be null or undefined. See `Param.object`. If it is 'unknown', the value can also be a scalar. */
   nil?: Presence;
+  kinds?: string;
   /** The local that says whether there is an object, for one that `?.` led to. Without it, the input `name` says it. */
   state?: string;
   /** A key of an index signature. See `Shape`. */
@@ -591,6 +594,7 @@ export class Lowering {
             sort,
             ...(array && { array }),
             ...(nil && !array && { nil }),
+            ...(entry.kinds && { kinds: entry.kinds }),
           });
     }
     for (const { name, when } of this.fn.params) {
@@ -786,7 +790,7 @@ export class Lowering {
       const field = object.sort.find(({ name }) => name === at.name.text);
       const { state = object.name, nil } = object;
       const own = field?.when && { ...field.when, tag: object.name + '.' + field.when.tag };
-      const when = own ?? (nil ? whenObject(state, nil) : object.when);
+      const when = own ?? (nil ? whenObject(state, nil, object.kinds) : object.when);
       return (
         field && {
           name: object.name + '.' + field.name,

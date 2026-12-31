@@ -416,6 +416,37 @@ function choice(operand: Expr, value: Expr & { kind: 'var' }, results: [is: Expr
 
 const kindOf = (base: Sort) => (numeric(base) ? 'number' : base);
 
+/** Compare two names whose values may be numbers or strings. A string
+ * comparison is lexicographic only if both operands are strings.
+ */
+function orderedNames(left: Expr, right: Expr, op: string, loc: Location): Typed {
+  const text = (operand: Expr): Expr => ({ kind: 'test', test: 'typeof', of: 'string', operand, loc });
+  const string = (operand: Expr): Expr => ({ kind: 'convert', target: 'string', operand, loc });
+  const number = (operand: Expr): Expr => ({
+    kind: 'conditional',
+    test: text(operand),
+    yes: { kind: 'coerce', to: 'float64', operand: string(operand), text: true, loc },
+    else: {
+      kind: 'convert',
+      target: 'float64',
+      operand,
+      message: 'Ordering requires a number or string. Test the type first',
+      loc,
+    },
+    loc,
+  });
+  return {
+    sort: 'boolean',
+    expr: {
+      kind: 'conditional',
+      test: { kind: 'binary', op: '&&', left: text(left), right: text(right), loc },
+      yes: { kind: 'binary', op, left: string(left), right: string(right), loc },
+      else: { kind: 'binary', op, left: number(left), right: number(right), loc },
+      loc,
+    },
+  };
+}
+
 /** Type and lower `a op b`; shared by binary expressions and desugared compound assignments. */
 export function binary(
   node: ts.Node,
@@ -431,6 +462,15 @@ export function binary(
   exactDivision = false,
   requires?: Expr[],
 ): Typed {
+  if (/^[<>]=?$/.test(operator) && (a.sort === 'unknown' || b.sort === 'unknown')) {
+    // A typeof precondition can already have selected a conversion for one name.
+    // Keep its proof obligation when comparing it with an unrefined operand.
+    const name = ({ expr, sort }: Typed) =>
+      (sort === 'unknown' && expr.kind === 'var') ||
+      ((sort === 'float64' || sort === 'string') && expr.kind === 'convert' && expr.operand.kind === 'var');
+    if (name(a) && name(b))
+      return orderedNames(convert(a, 'unknown', leftNode, fail), convert(b, 'unknown', rightNode, fail), operator, loc);
+  }
   // Only null and undefined compare with == without a conversion.
   const loose = /^[!]?==?$/.test(operator) && operator.length === 2 && [a, b].some(({ sort }) => !sortParts(sort).base);
   // With a string, + makes text of the other operand.
@@ -471,6 +511,20 @@ export function binary(
     return {
       sort: 'boolean',
       expr: { loc, kind: 'binary', op: operator, left: side(a, leftNode), right: side(b, rightNode) },
+    };
+  }
+  if (/^[<>]=?$/.test(operator) && isGeneric(a.sort) && isGeneric(b.sort)) {
+    // Ask the solver to prove that both values are strings at the comparison.
+    // JavaScript could invoke user code for an object.
+    const textOf = (value: Typed, at: ts.Expression): Expr => ({
+      kind: 'convert',
+      target: 'string',
+      operand: convert(value, 'unknown', at, fail),
+      loc: value.expr.loc,
+    });
+    return {
+      sort: 'boolean',
+      expr: { kind: 'binary', op: operator, left: textOf(a, leftNode), right: textOf(b, rightNode), loc },
     };
   }
   for (const { sort } of [a, b])

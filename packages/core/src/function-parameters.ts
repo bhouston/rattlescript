@@ -104,16 +104,46 @@ export function functionType(
       }
     }
     const sort = parameterSort(p, checker, policy, true);
-    if (sort === 'unknown' || sort === 'object' || isCollection(sort) || isNullable(sort) || sort === 'float32')
+    if (
+      (sort === 'unknown' && !(checker.getTypeAtLocation(p).flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any))) ||
+      sort === 'object' ||
+      isCollection(sort) ||
+      isNullable(sort) ||
+      sort === 'float32'
+    )
       return refuse(p, sort);
     return sort;
   });
   const input = { params, ...(Object.keys(alternatives).length && { alternatives }) };
   const result = checker.getReturnTypeOfSignature(signature);
   if (result.flags & ts.TypeFlags.Void) return { ...input, sort: 'boolean', void: true };
+  const note = declaration.type;
+  if (
+    note &&
+    ts.isTypeOperatorNode(note) &&
+    note.operator === ts.SyntaxKind.ReadonlyKeyword &&
+    ts.isTupleTypeNode(note.type) &&
+    note.type.elements.length === 2
+  ) {
+    const item = (at: number) => {
+      const part = note.type as ts.TupleTypeNode;
+      const field = part.elements[at]!;
+      if (ts.isOptionalTypeNode(field) || ts.isNamedTupleMember(field) || ts.isRestTypeNode(field))
+        return fail(field, 'A pure callback pair needs two required scalar items');
+      plain(field, field);
+      const sort = scalarSort(checker.getTypeFromTypeNode(field), field, field, checker, policy);
+      if (!['number', 'float64', 'bigint', 'boolean', 'string'].includes(sort)) return refuse(field, sort);
+      return sort;
+    };
+    return { ...input, sort: item(0), second: item(1) };
+  }
   plain(declaration.type, declaration);
   const sort = scalarSort(result, declaration, declaration.type, checker, policy);
-  if (sort === 'unknown' || (isNullable(sort) && sort !== 'boolean|undefined') || sort === 'float32')
+  if (
+    (sort === 'unknown' && !(result.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any))) ||
+    (isNullable(sort) && sort !== 'boolean|undefined') ||
+    sort === 'float32'
+  )
     return refuse(declaration, sort);
   return { ...input, sort };
 }
@@ -133,11 +163,13 @@ export function parameterCall(
   scope: Scope,
   mode: Mode,
   statement: boolean | undefined,
+  index?: 0 | 1,
 ): Typed | undefined {
   const { fn, mutable } = lowering;
   const name = calledParameter(lowering, node);
   if (!name) return;
   const type = fn.functions![name]!;
+  if ((index === undefined) !== (type.second === undefined)) fail(node, 'Read item 0 or 1 of a pure callback pair');
   if (type.void && !statement) fail(node, 'Void functions cannot be used as values');
   if (node.questionDotToken || node.arguments.length !== type.params.length || node.arguments.some(ts.isSpreadElement))
     fail(node, `Pass exactly the ${type.params.length} required arguments of ${name} and omit optional arguments`);
@@ -167,8 +199,10 @@ export function parameterCall(
     return [];
   });
   // Each array that it gets makes it another function, because nothing changes a parameter.
+  if (index === 1) arrays.push('item 1');
+  const sort = index === 1 ? type.second! : type.sort;
   return {
-    sort: type.sort,
-    expr: { kind: 'apply', loc: location(node), name: [name, ...arrays].join(', '), sort: type.sort, args },
+    sort,
+    expr: { kind: 'apply', loc: location(node), name: [name, ...arrays].join(', '), sort, args },
   };
 }

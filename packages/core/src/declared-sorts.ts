@@ -242,7 +242,7 @@ export function scalarUnion(
   nil = nilOf(type),
   dates = false,
   arrays = false,
-  held?: ts.Type,
+  held?: ts.Type[],
   templateInput = false,
 ): string | undefined {
   const { Null, Undefined, Void, BigIntLike, NumberLike, BooleanLike, StringLike } = ts.TypeFlags;
@@ -263,7 +263,7 @@ export function scalarUnion(
   for (const t of type.isUnion() ? type.types : [type]) {
     if (t.flags & (Null | Undefined | Void) || (dated && isDate(t)) || (array && isArray(t))) continue;
     if (called && isFunction(t)) continue;
-    if (t === held) continue;
+    if (held?.includes(t)) continue;
     if (dates && t.flags & ts.TypeFlags.NonPrimitive) {
       object = true;
       continue;
@@ -1573,11 +1573,16 @@ export function mapShape(
   });
 }
 
-/** Whether a type is a union of a type parameter and an object type, as in `T | Box<T>`. Its value can be anything. */
-export const opaqueUnion = (type: ts.Type) =>
-  type.isUnion() &&
-  type.types.some((t) => t.flags & ts.TypeFlags.TypeParameter) &&
-  type.types.some((t) => t.flags & ts.TypeFlags.Object);
+/** Unions checked as arbitrary values, without exposing a call signature or tuple elements. */
+export function opaqueUnion(type: ts.Type, checker: ts.TypeChecker) {
+  if (!type.isUnion()) return false;
+  const has = (flags: ts.TypeFlags) => type.types.some((t) => t.flags & flags);
+  // A type parameter in T | Box<T> can stand for anything.
+  if (has(ts.TypeFlags.TypeParameter) && has(ts.TypeFlags.Object)) return true;
+  // A key of a generic type is an Index type. Both it and a tuple can be
+  // alternatives to a callback, as in an optional sorting argument.
+  return type.types.some(isFunction) && (has(ts.TypeFlags.Index) || type.types.some((t) => checker.isTupleType(t)));
+}
 
 export function parameterSort(
   param: ts.ParameterDeclaration,
@@ -1607,7 +1612,7 @@ export function parameterSort(
     given.types.every((t) => t.flags & ts.TypeFlags.Object) &&
     given.types.some((t) => checker.isArrayType(t)) &&
     given.types.some((t) => !checker.isArrayLikeType(t));
-  if (nil && !array && !param.initializer && (opaqueUnion(given) || recordOrArray)) {
+  if (nil && !array && !param.initializer && (opaqueUnion(given, checker) || recordOrArray)) {
     refuseRestricted(annotation, checker, policy);
     return 'unknown';
   }

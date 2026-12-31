@@ -63,6 +63,7 @@ import {
   recordFields,
   presentType,
   recordShape,
+  extraFields,
   presentRecordShape,
   recordValues,
   rowShape,
@@ -70,8 +71,8 @@ import {
 } from './records.js';
 import { callbackContracts } from './callback-contract.js';
 import { genericStep } from './callback-context.js';
-import { calledParameter, functionType } from './function-parameters.js';
-import { genericField, resultField } from './generic-fields.js';
+import { calledParameter, functionType, parameterCall } from './function-parameters.js';
+import { genericField, resultField, projectedIdentity } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
 import { classCaller } from './ts-classes.js';
@@ -162,7 +163,7 @@ import {
 import { forgetPage } from './page-state.js';
 import { matchRead, matchReads, patternArgument } from './lower-matches.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
-import { lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
+import { dictionaryPresence, lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
 import { mathConstant } from './numeric-limits.js';
 import { isGlobal, namesOf } from './scopes.js';
 import {
@@ -293,6 +294,7 @@ import {
   moduleValue,
   constantText,
   namedConstant,
+  symbolConstant,
   mathBinding,
   resolveSymbol,
   typeImport,
@@ -631,6 +633,11 @@ function takesMissing(lowering: Lowering, { expression: callee }: ts.CallExpress
   if (!target || target.trusted?.package)
     return (
       stopsTimer(callee, lowering.checker) ||
+      (ts.isPropertyAccessExpression(callee) &&
+        ts.isIdentifier(callee.expression) &&
+        callee.expression.text === 'Object' &&
+        callee.name.text === 'is' &&
+        builtIn(lowering.checker.getSymbolAtLocation(callee.expression)?.valueDeclaration)) ||
       (ts.isIdentifier(callee) &&
         callee.text === 'Boolean' &&
         builtIn(lowering.checker.getSymbolAtLocation(callee)?.valueDeclaration))
@@ -815,6 +822,18 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   const named = namedConstant(node, checker, constants);
   if (named) {
+    if (symbolConstant(named, checker)) {
+      if (named.getSourceFile() !== node.getSourceFile()) fail(node, 'Use a symbol constant in its own module');
+      return {
+        sort: 'unknown',
+        expr: {
+          kind: 'symbol',
+          binding: named.name.getText(),
+          id: named.getSourceFile().fileName + ':' + named.pos,
+          loc,
+        },
+      };
+    }
     wholeTable(lowering, node);
     const value = constantText(named.initializer!, checker, constants);
     if (value !== undefined) return { sort: 'string', expr: { kind: 'literal', value, loc } };
@@ -1076,6 +1095,16 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (isCollection(sort))
       fail(node, 'Use a Map or Set only through size, has, get and its update methods. It cannot be aliased');
     return narrowed(lowering, node, { sort, expr: { loc, kind: 'var', name }, object: methods?.known.get(name) }, mode);
+  }
+  if (
+    ts.isElementAccessExpression(node) &&
+    ts.isCallExpression(node.expression) &&
+    ts.isNumericLiteral(node.argumentExpression)
+  ) {
+    const name = calledParameter(lowering, node.expression);
+    const index = Number(node.argumentExpression.text);
+    if (name && lowering.fn.functions?.[name]?.second && (index === 0 || index === 1))
+      return parameterCall(lowering, node.expression, scope, mode, false, index)!;
   }
   const part = unknownRead(lowering, node, scope, mode);
   if (part) return part;
@@ -2393,10 +2422,18 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
               signature.scalarOrArray &&
               scalarUnion(resultType, undefined, false, true) === signature.scalarOrArray.kinds
             ) &&
+            !(
+              fn.sort === 'unknown' &&
+              resultType === returnType(lowering.declaration, checker) &&
+              resultType.isUnion() &&
+              resultType.types.some((t) => t.flags & ts.TypeFlags.UniqueESSymbol)
+            ) &&
             !(resultType.flags & ts.TypeFlags.Unknown)
           ) {
             const [given, own] = [
-              (fn.sort === 'unknown' || sortParts(fn.sort).base === identitySort) &&
+              (fn.sort === 'unknown' ||
+                sortParts(fn.sort).base === identitySort ||
+                isGeneric(sortParts(fn.sort).base)) &&
               resultType === returnType(lowering.declaration, checker)
                 ? fn.sort
                 : scalarSort(resultType, param, undefined, checker, lowering.policy, true),
@@ -3358,6 +3395,11 @@ export function lower(
             firstOrder(param, 'Function parameters');
             continue;
           }
+          if (!external && !trusted && dictionaryPresence(param, checker)) {
+            firstOrder(param, 'Dictionary unions');
+            params.push({ name: id, sort: 'unknown' });
+            continue;
+          }
           if (!trusted && !external && !param.questionToken && !param.initializer) {
             const value = checker.getTypeAtLocation(param);
             const symbol = value.getSymbol();
@@ -3461,7 +3503,7 @@ export function lower(
                 : (ofSchema ??
                   arrayLikeShape(type, checker, numericPolicy) ??
                   pairShape(type, checker, numericPolicy) ??
-                  taggedShape(type, checker, numericPolicy, false, undefined, true) ??
+                  taggedShape(type, checker, numericPolicy, false, { ...reading(), opaqueArrays: true }, true) ??
                   recordShape(type, checker, numericPolicy, {
                     ...reading(keys),
                     arrays: true,
@@ -3572,6 +3614,7 @@ export function lower(
                 if (decl && ts.isFunctionDeclaration(decl) && decl.getSourceFile().isDeclarationFile) addGuard(decl);
               }
             }
+            if (checked && !isAsync(node)) extraFields(param, shape, checker);
             records.push({ name: id, sort: shape });
             params.push(...inputsOf(id, shape));
           } else if (elements) {
@@ -3594,10 +3637,18 @@ export function lower(
             const held =
               external || trusted
                 ? undefined
-                : objectUnion(type, checker, numericPolicy, {
-                    ...reading(keys),
-                    ...withUnions(checker, numericPolicy),
-                  });
+                : objectUnion(
+                    type,
+                    checker,
+                    numericPolicy,
+                    {
+                      omitted,
+                      ...reading(keys),
+                      ...withUnions(checker, numericPolicy),
+                      besideFunction: !omitted && !param.initializer,
+                    },
+                    true,
+                  );
             if (held) {
               const what = 'A parameter that can be a scalar or an object';
               firstOrder(param, 'Parameters that can be a scalar or an object');
@@ -3605,6 +3656,17 @@ export function lower(
               records.push({ name: id, ...held });
               params.push(...objectLeaves(id, held));
               continue;
+            }
+            // A tuple beside a scalar is opaque. In particular, a string cannot pass Array.isArray.
+            if (!external && !trusted && given.isUnion()) {
+              const tuples = given.types.filter((t) => checker.isTupleType(t));
+              const kinds = tuples.length && scalarUnion(given, undefined, false, false, tuples);
+              if (kinds) {
+                firstOrder(param, 'A tuple beside a scalar');
+                fixed(param, 'A tuple beside a scalar');
+                params.push({ name: id, sort: 'unknown', refinement: kinds });
+                continue;
+              }
             }
             const either = external || trusted ? undefined : arrayUnion(type, given, checker, numericPolicy);
             if (either) {
@@ -3693,7 +3755,16 @@ export function lower(
           plain && !external && !givesPromise(node) ? arrayUnion(written, result, checker, numericPolicy) : undefined;
         const scalarOrArray =
           unionResult?.kinds === 'string|Array' || unionResult?.kinds === 'number|Array' ? unionResult : undefined;
-        const whole = identityResult || !!scalarOrArray || !!scalarUnion(result, undefined, true);
+        const projection = plain && !external && !givesPromise(node) && projectedIdentity(node, written, checker);
+        const sentinel =
+          plain &&
+          result.isUnion() &&
+          result.types.some((t) => t.flags & ts.TypeFlags.UniqueESSymbol) &&
+          result.types.every(
+            (t) => t.flags & (ts.TypeFlags.UniqueESSymbol | ts.TypeFlags.String | ts.TypeFlags.Undefined),
+          );
+        const whole =
+          sentinel || !!projection || identityResult || !!scalarOrArray || !!scalarUnion(result, undefined, true);
         const object = plain && !whole ? objectResult(node, checker, numericPolicy) : undefined;
         // With 'results', a claim about the array changes the mode.
         const refused = float64 && !numericPolicy.mixed && !uncallable && !trusted;
@@ -3846,9 +3917,11 @@ export function lower(
               ? 'number'
               : returnsVoid || fields
                 ? (object?.nil ?? 'boolean')
-                : scalarOrArray
+                : sentinel || scalarOrArray
                   ? 'unknown'
-                  : scalarSort(result, node, written, checker, numericPolicy, !external && !proofOnly(node));
+                  : projection
+                    ? scalarSort(checker.getTypeFromTypeNode(projection), node, projection, checker, numericPolicy)
+                    : scalarSort(result, node, written, checker, numericPolicy, !external && !proofOnly(node));
         const fresh = !external && freshTag(node);
         if (fresh && !hasDate(result)) fail(fresh, '@fresh is supported only for a function that returns a Date');
         const changing = !trusted && !uncallable && writes.signature(node, name, numericPolicy);
@@ -4372,6 +4445,17 @@ export function lower(
         fail(declaration, textReplacedHere);
       });
   for (const { fn, declaration, uncallable } of signatures.values()) {
+    if (
+      fn.object?.keys &&
+      !unsupported.has(fn.name) &&
+      (fn.object.keys.some((key) => replaced.has(key)) ||
+        [...written.values()].some((w) => w instanceof Unsupported || w.changesPrototype || w.computed.length))
+    ) {
+      attempt(() => {
+        owner = fn.name;
+        fail(declaration, 'The result can inherit a property through a changed prototype');
+      });
+    }
     if ((!replaced.size && !unknown && !assigned.size) || uncallable || unsupported.has(fn.name)) continue;
     if (externals.has(declaration)) continue;
     attempt(() => {
@@ -4387,6 +4471,14 @@ export function lower(
       if (text && !isModule(declaration.getSourceFile(), checker))
         fail(declaration, `${declaredName(fn.name)} ${mayReplace(text)}`);
       const parts = readParts(declaration);
+      if (unknown || replaced.has('Symbol')) {
+        const check = (node: ts.Node): void => {
+          const d = ts.isIdentifier(node) && namedConstant(node, checker, constants);
+          if (d && symbolConstant(d, checker)) fail(node, 'Other code may replace Symbol');
+          ts.forEachChild(node, check);
+        };
+        parts.forEach(check);
+      }
       const find = (names?: ReadonlySet<string>) => {
         for (const part of parts) {
           const found = builtinUse(part, checker, constants, names, isKept);

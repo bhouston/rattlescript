@@ -35,6 +35,7 @@ export function firstPositive(xs: readonly number[]): number {
 ```
 
 - **Comparisons.** Values of the same type parameter can be compared with `===`, `!==` and `Object.is`, with `null` and `undefined`, and with `??`.
+- **Type tests.** Use `typeof value` or `Array.isArray(value)`. An array test permits a read of `value.length`. Relational comparisons such as `a < b` between generic values require a proof that both are strings.
 - **Fallback values.** A function can return `value ?? fallback` with a result type such as `T | D` or `T | string`. The proof uses the runtime value of the chosen argument.
 - **Same value.** A value of type `T` can be anything, including `NaN`, `null` and `undefined`. So `result === x` is false for `NaN`. Write `Object.is(result, x)` to say that a function returns the same value.
 - **Arrays.** `xs[i]`, `length`, `includes`, `indexOf`, `slice`, spread, `push` and callbacks work as for other elements. An array parameter can also have elements such as `T | null`, as in `xs: readonly (T | null)[]`.
@@ -44,7 +45,7 @@ export function firstPositive(xs: readonly number[]): number {
 
 **Limits.**
 
-- Operators, conditions, templates, `typeof` and methods of a `T` are unsupported, because their result depends on the type.
+- Other operators, conditions, templates and methods of a `T` are unsupported because their result depends on the type.
 - `xs.find(...)` returns `T | undefined`. If `T` can be `undefined`, an `undefined` result does not show whether there was a match.
 - A contract says nothing about `uint8` or `int` through `T`: a result has such a type only when the postcondition proves it.
 - `return text.trim() as T` works in a top-level function with `T extends string` and the result type `T`. The cast says only that the result is a string, although TypeScript gives `f('abc')` the type `'abc'`. So call the function by its name, with a call that has the type `string`, as in `f<string>('abc')`. Other casts to a type parameter are unsupported.

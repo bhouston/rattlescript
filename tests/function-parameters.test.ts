@@ -552,6 +552,90 @@ test('a generic callback must take every input that contributes to the same type
   }
 });
 
+test('pure callback pair projections keep each item distinct', async () => {
+  const source = `/**
+ * @param {(x: number) => readonly [number, number]} fn
+ * @param {number} seed
+ * @returns {number}
+ * @pure fn
+ * @ensures Object.is(result, fn(seed)[0])
+ */
+export function first(fn, seed) {
+  const pair = fn(seed);
+  return pair[0];
+}`;
+  expect(await check(source, 'js')).toEqual({ verified: ['first'], messages: '' });
+  expect((await check(source.replace('pair[0]', 'pair[1]'), 'js')).verified).toEqual([]);
+});
+
+test('pure callback pair items can have different sorts', async () => {
+  expect(
+    await check(`/** @pure fn
+    * @ensures result === fn(seed)[1] */
+    export function second(fn:(x:string)=>readonly [boolean,string],seed:string):string {
+      const pair = fn(seed);
+      return pair[1];
+    }`),
+  ).toEqual({ verified: ['second'], messages: '' });
+});
+
+test.each([
+  'isMissing(iteratee?: ((value: number) => unknown) | [string, number])',
+  'isMissing<T extends object>(iteratee?: ((value: T) => boolean) | keyof T)',
+])('a callback or a key or tuple can be absent in %s', async (signature) => {
+  const code = `/** @ensures result === (iteratee === undefined) */
+export function ${signature}: boolean { return iteratee === undefined; }`;
+  expect(await check(code)).toEqual({ verified: ['isMissing'], messages: '' });
+  expect(await check(code.replace('result ===', 'result !=='))).toEqual({
+    verified: [],
+    messages: 'Postcondition failed',
+  });
+});
+
+test('a tuple alternative does not grant a callable contract', async () => {
+  const code = `/** @ensures true */
+export function run(f: (() => boolean) | [string, number]): boolean {
+  return typeof f === 'function' ? f() : false;
+}`;
+  expect((await check(code)).messages).toContain('Only direct calls');
+});
+
+test.each([
+  [
+    'a result',
+    'iteratee',
+    'same(a: number, b: number, iteratee: (value: number) => unknown): boolean { return iteratee(a) === iteratee(b); }',
+    'iteratee(a) === iteratee(b)',
+  ],
+  [
+    'two arguments',
+    'compare',
+    'equal(a: any, b: any, compare: (x: any, y: any) => boolean): boolean { return compare(a, b); }',
+    'compare(a, b)',
+  ],
+])('a pure callback takes unknown values for %s', async (_, name, fn, expected) => {
+  const code = `/** @pure ${name}
+ * @ensures result === (${expected}) */
+export function ${fn}`;
+  expect(await check(code)).toEqual({ verified: [fn.split('(')[0]], messages: '' });
+  expect(await check(code.replace('result ===', 'result !=='))).toEqual({
+    verified: [],
+    messages: 'Postcondition failed',
+  });
+});
+
+test('unknown callback arguments can be distinct and unknown results can be NaN', async () => {
+  const code = `/** @pure f
+ * @ensures result */
+export function same(a: any, b: any, f: (x: any) => unknown): boolean { return f(a) === f(b); }`;
+  expect(await check(code)).toEqual({ verified: [], messages: 'Postcondition failed' });
+  expect(await check(code.replace('f(a) === f(b)', 'Object.is(f(a), f(a))'))).toEqual({
+    verified: ['same'],
+    messages: '',
+  });
+  expect(await check(code.replace('f(b)', 'f(a)'))).toEqual({ verified: [], messages: 'Postcondition failed' });
+});
+
 test('read function metadata as declared scalar fields', async () => {
   const code = `/** @ensures result === fn.name */
 export const nameOf = (fn: Function): string => fn.name
