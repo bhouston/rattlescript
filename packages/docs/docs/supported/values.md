@@ -459,6 +459,7 @@ export function assertText(x: unknown): asserts x is string {
 ```
 
 - The result has to be `true` for exactly the values of the type. `typeof x === 'number' && x > 0` does not prove `x is number`, because the result is `false` for -1, and TypeScript then takes `x` for something other than a number. Return a `boolean` from such a function. Otherwise the check reports `Return type invariant failed: x is number`.
+- A filter can satisfy its `@ensures` and still fail the predicate. A check that excludes `NaN` rejects a number. A check that accepts `Object(Symbol())` accepts an object as well as primitive symbols. When callers need those runtime checks, keep the precise condition in `@ensures` and return `boolean`.
 - After `asserts x is T`, `x` has to be a `T`. For a scalar parameter, `asserts x` requires a truthy value on return. The function can throw for other values too.
 - The type can consist of `number`, `string`, `boolean`, `bigint`, `symbol`, `null`, `undefined`, `object`, `{}`, `Function`, literal strings and booleans, `any[]`, and classes of the platform such as `Date`, `Uint8Array` and `Map<any, any>`, for which `instanceof` decides.
 - It can also be any part of the type of the parameter that a test for the other parts tells apart, as in `x is T` for `x: T | null` and `x is Point` for `x: Point | number`.
