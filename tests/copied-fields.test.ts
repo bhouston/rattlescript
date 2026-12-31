@@ -40,6 +40,34 @@ export class A {
 }
 `;
 
+test('repeated reads of an indexed type share complete depth searches (#3133)', () => {
+  const file = join(directory, 'indexed.ts');
+  writeFileSync(
+    file,
+    `
+interface List { [index:number]: { value: number } }
+function read(items: List) {
+  return [${Array.from({ length: 32 }, (_, i) => `items[${i}].value`).join(',')}];
+}`,
+  );
+  const program = ts.createProgram([file], { noLib: true, strict: true });
+  const source = program.getSourceFile(file)!;
+  const checker = program.getTypeChecker();
+  const list = checker.getTypeAtLocation(source.statements[0]!);
+  const index = vi.spyOn(list, 'getNumberIndexType');
+  const graph = copiedValues(
+    [source],
+    checker,
+    () => '',
+    () => undefined,
+  );
+  const read = source.statements[1] as ts.FunctionDeclaration;
+  const result = read.body!.statements[0] as ts.ReturnStatement;
+  const origins = graph.originsOf(result.expression!);
+  expect(origins).toHaveLength(33);
+  expect(index).toHaveBeenCalledTimes(1);
+});
+
 describe('a copy of a field with a value of another type', () => {
   test.each([
     ['receiver', 'r = r.next();'],
