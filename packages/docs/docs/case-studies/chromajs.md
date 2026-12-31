@@ -7,6 +7,17 @@ sidebar_label: chroma.js
 
 [chroma.js](https://github.com/gka/chroma.js) converts, mixes and scales colors. We verified contracts on **62 of 294 functions and methods** and found that mixing two ordinary colors in `hsv` or `hcg` can throw an error.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/chroma.js.git
+cd chroma.js
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 62 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                             | Affected                                  |
@@ -95,14 +106,3 @@ We went through every function in `src`. Where functions share a form that Verif
 Most verified functions are calculations that the branch moves out of a larger function. The public functions call them. The 2,841 tests of the project pass before and after these changes.
 
 Many contracts state part of the behavior, such as the result for black and white, the sign or the value of one channel, and not the full formula. They assume inputs in the documented ranges. The contract of `wrapHue` leaves out negative hues above `-1e-13` and hues of more than one turn, because of the bugs above.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/chroma.js.git
-cd chroma.js
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 62 functions. Last checked with VerifyScript 0.0.24.

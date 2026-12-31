@@ -7,6 +7,17 @@ sidebar_label: decimal.js
 
 [decimal.js](https://github.com/MikeMcl/decimal.js) is a library for decimal numbers of any precision, with square roots, logarithms and trigonometric functions. We verified contracts on **41 of 210 functions and methods** and found no bugs.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/decimal.js.git
+cd decimal.js
+npm install
+npm run verify
+```
+
+The check verifies 40 functions and reports 1 diagnostic because of [#2300](https://github.com/bhouston/verifyscript/issues/2300) in VerifyScript 0.0.24. Release 0.0.22 verifies 41 functions without diagnostics.
+
 ## Bugs found
 
 We found no bugs.
@@ -84,14 +95,3 @@ The contracts cover calculations that the public methods use: sums and products 
 Several contracts state a range or a special case and not the exact result. For example, the product of two arrays has words in the valid range, the right length and the right last word. The proof also shows that every sum of products in it stays a safe integer. Some contracts limit the size of a number, such as 7 million digits for the shorter factor of a product.
 
 All 30,066 tests of the project pass with and without our changes. So do its 1,467 slow tests, and its comparison of 24 operations with exact results, with 10,000 random inputs for each operation.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/decimal.js.git
-cd decimal.js
-npm install
-npm run verify
-```
-
-The check verifies 40 functions and reports 1 diagnostic because of [#2300](https://github.com/bhouston/verifyscript/issues/2300) in VerifyScript 0.0.24. Release 0.0.22 verifies 41 functions without diagnostics.

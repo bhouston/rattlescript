@@ -7,6 +7,17 @@ sidebar_label: HyperFrames
 
 [HyperFrames](https://github.com/heygen-com/hyperframes) renders videos from HTML pages. We verified contracts on **480 of 9,565 functions and methods** in two of its folders and found that some animations that fade in are read as never visible, that a check of the timing misses repeated tweens, and that a bent volume curve can get louder than its own points.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/hyperframes.git
+cd hyperframes
+bun install --frozen-lockfile
+bun run verify
+```
+
+The check reports 485 verified functions. The other 5 have no contract of their own and do not count. They are checked because verified functions call them. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                       | Affected                                      |
@@ -197,14 +208,3 @@ The branch rewrites some code without a change in behavior:
 The tests of both packages give the same result with the contracts as without them: 2,820 tests of `packages/parsers` and 9,234 of `packages/core` pass, and 12 fail on our computer in both cases. One inline script is generated from the rewritten code. The branch regenerates it, also in the two expected pages of a test that contain it.
 
 [`verifyscript.test.mjs`](https://github.com/bhouston/hyperframes/blob/verifyscript-contracts/verifyscript.test.mjs) calls 22 properties with generated inputs, mostly for functions that VerifyScript cannot verify. It finds no failure, which proves nothing.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/hyperframes.git
-cd hyperframes
-bun install --frozen-lockfile
-bun run verify
-```
-
-The check reports 485 verified functions. The other 5 have no contract of their own and do not count. They are checked because verified functions call them. Last checked with VerifyScript 0.0.24.

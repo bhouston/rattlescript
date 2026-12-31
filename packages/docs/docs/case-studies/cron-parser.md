@@ -7,6 +7,17 @@ sidebar_label: cron-parser
 
 [cron-parser](https://github.com/harrisiirak/cron-parser) reads cron expressions and calculates when they run, with time zones and daylight saving time. We verified contracts on **52 of 234 functions and methods** and found that some hash seeds make a valid expression fail, that a hashed weekday is a Sunday twice as often as any other day, and that setting the current weekday moves a Sunday by a week.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/cron-parser.git
+cd cron-parser
+npm ci
+npm run verify
+```
+
+The check verifies 52 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                   | Affected                     |
@@ -114,14 +125,3 @@ We tried every function in `src`. The contracts cover the calendar, the search i
 Most of these calculations are parts of larger methods. The branch moves them into small functions in [`src/utils`](https://github.com/bhouston/cron-parser/tree/verifyscript-contracts/src/utils), and the methods call them. The 624 tests of the project pass before and after these changes.
 
 VerifyScript cannot check the classes as a whole. We noticed the bugs while we read the code to write its contracts. For each one, a contract describes the calculation in question on a small model. VerifyScript refuted it, and we confirmed the bug by calling the original code. A `@requires` that is narrower than the callers need names a known limit. One is a list with 7 and without 0 in `removeSundayAlias`, which the project has [a report](https://github.com/harrisiirak/cron-parser/issues/521) about. We had read that report before, so it is not among the bugs above.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/cron-parser.git
-cd cron-parser
-npm ci
-npm run verify
-```
-
-The check verifies 52 functions. Last checked with VerifyScript 0.0.24.
