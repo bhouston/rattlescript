@@ -2,6 +2,8 @@
 
 Run [Study coverage](https://github.com/bhouston/verifyscript/actions/workflows/studies.yml) with **Run workflow**. Enter project names to run only those studies. Each job checks out one source revision from [projects.json](projects.json) and runs the workspace verifier. Where dependencies are needed, the job installs them with lifecycle scripts disabled.
 
+When a study has `annotations.patch` or `predicates.patch` in its project directory, the job applies them in that order to the disposable checkout before installation. Both the baseline and the expanded checks use these annotations. A patch that no longer applies cleanly stops the job.
+
 The date-fns job applies [a lockfile patch](date-fns/lockfile.patch) to the disposable checkout before installation. JSR regenerated the npm archive of `@jsr/deno__graph` 0.86.9 at revision 14. The patch pins its published URL and SHA-512 digest for both checks. Hono and React Three Fiber checks use an 8 GiB Node old-space limit because checking each TypeScript project exceeds the default 4 GiB on Linux runners.
 
 To check a single project locally, build VerifyScript with `pnpm build` and use a disposable checkout of the study fork. For example, from the VerifyScript root, run the following commands.
@@ -23,6 +25,14 @@ For projects with a `proofs` list, the `verifyscript-contracts` branch contains 
 
 The glMatrix job also checks the [output writes](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/verification/writes.mjs) on dense arrays. Its separate `writes.json` records checks of typed function bodies that omit the final return. These checks do not contribute to the verified function total.
 
+## Runtime predicates on study copies
+
+A TypeScript type guard makes a claim about both branches. The following studies use `predicates.patch` to check the runtime contracts with boolean return types where the declared type does not describe exactly the accepted values. The verifier still checks both branches of every remaining type guard. These proofs do not establish the original narrowing annotations.
+
+- anime rejects `NaN`, Luxon rejects nonintegers and orca rejects strings outside a hexadecimal format. The callers in Luxon and orca repeat a `typeof` check already implied by success so TypeScript can narrow their arguments.
+- gods-eye-view checks coordinate limits that the point type does not express.
+- es-toolkit accepts some boxed primitives, excludes some numbers and checks both Blob and File. The weak collection predicates retain their type guards with the full `WeakKey` domain. The two type tests that expect a number after `isFinite` or `isSafeInteger` rely on the original annotations and do not type-check on this disposable copy.
+
 ## Contracts on the original project
 
 An `upstreamProofs` list names the verified functions on the pinned revision of the original project. The runner requires a nontrivial postcondition for each, checks the complete list, rejects diagnostics and saves `upstream.json`. The node-prewarm report counts named top-level functions in `src`, excluding nested callbacks.
@@ -34,6 +44,10 @@ For entries with an `added` list, the job checks the pinned checkout, applies th
 Each job uploads both JSON reports, and a third one from `vsc check --review` of the patched files, whose `strength` says [how much each contract rules out](../../packages/docs/docs/ai-agents.md#review-the-contract). It requires all original proof names and each additional entry in `added`, including repeated names. A contract can also strengthen an existing proof without adding a function. The study counts explicitly contracted functions once. CLI output can include unannotated dependencies. PixiJS has a known diagnostic for replacement of `Rectangle.containsRect` in `init.ts`, and Recharts has one for the hidden type errors that `RechartsAnimation` depends on. The job accepts each only if it also occurs on the unpatched checkout.
 
 The [Three.js study](https://github.com/bhouston/three.js/tree/proofscript-math/verification) maintains its contracts and checks the full inventory on the fork. VerifyScript checks its own helpers through `check:core` in regular CI.
+
+### Narrowing in study callers
+
+The pi, Recharts and worldmonitor study copies check runtime contracts for predicates that accept only some numbers or strings. Their callers use explicit type or null checks already implied by success. In pi, a union distinguishes the two possible cost types and lets TypeScript narrow the original object without an additional property read. Two predicates retain two-way narrowing with more precise claims. Recharts checks whether label content is a function, and worldmonitor checks exactly two campaign names.
 
 ## Measuring the effect of strict stores
 

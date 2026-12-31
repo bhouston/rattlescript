@@ -1,6 +1,6 @@
 import { deepStrictEqual } from 'node:assert';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { join, resolve } from 'node:path';
 
@@ -24,6 +24,11 @@ function run(command, params, from = cwd) {
 
 function applyPatch(file) {
   run('patch', ['--batch', '--forward', '--fuzz=0', '-p1', '-i', join(here, name, file)]);
+}
+
+// Apply study annotations to the disposable checkout for every comparison.
+for (const file of ['annotations.patch', 'predicates.patch']) {
+  if (existsSync(join(here, name, file))) applyPatch(file);
 }
 
 // JSR repackaged deno_graph 0.86.9. Keep pnpm's frozen install and registry checks for both comparisons.

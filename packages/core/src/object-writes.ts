@@ -43,6 +43,7 @@ import { unionMembers } from './field-types.js';
 import { checked } from './tagged-unions.js';
 import { iterate } from './lower-arrays.js';
 import { arrayChange, arrayFields, declareArray, moveElements, readArray, writeArray } from './object-array-writes.js';
+import { literal } from './store-identity.js';
 import { plainInstances } from './class-fields.js';
 import { converted, element, newView, viewLength, viewOf, type ViewName } from './lower-views.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
@@ -566,10 +567,15 @@ export class ObjectWrites {
           (ts.isCallExpression(part) && this.changing.has(calleeOf(part, checker)!)),
       );
     for (const param of node.parameters) {
-      if (!ts.isIdentifier(param.name) || param.initializer || param.questionToken || param.dotDotDotToken)
+      if (!ts.isIdentifier(param.name) || param.questionToken || param.dotDotDotToken)
         fail(
           param,
-          'A function that takes an object which can change supports only simple required parameters. Name each parameter and pass it explicitly',
+          'A function that takes an object which can change needs named parameters without a question mark or rest syntax',
+        );
+      if (param.initializer && !literal(param.initializer))
+        fail(
+          param.initializer,
+          'Use a scalar literal as the default in a function that takes an object which can change',
         );
       const id = param.name.text;
       const promise = promiseType(param, checker, policy);
@@ -598,7 +604,7 @@ export class ObjectWrites {
         if (async) fail(param, `Other code can change ${id} during an await. Pass the values that the function needs`);
         this.declareView(view);
         known.set(id, { shape: [], path: id, view } as Reference);
-        params.push({ name: id, sort: 'object' });
+        params.push({ name: id, sort: 'object', arrayKind: 'view' });
         continue;
       }
       const declared = param.type ?? commentType(param);
@@ -669,6 +675,7 @@ export class ObjectWrites {
         );
         known.set(input.name, { shape: [], path: input.name, dense } as Reference);
         input.sort = 'object';
+        input.arrayKind = 'ordinary';
       }
     this.shareLength();
     // Another name for the same array could change its elements or its length. No function can write a field `length`.
@@ -824,6 +831,24 @@ export class ObjectWrites {
     return shape;
   }
 
+  private scalarStores?: boolean;
+
+  /** Replacing even an ancestor can change the fields seen through a second path. */
+  private onlyScalarStores(): boolean {
+    return (this.scalarStores ??= [...this.changing, ...this.called].every((node) => {
+      const fn = node as Callable;
+      if (isAsync(fn)) return false;
+      return !some(fn.body, (part) => {
+        const target = written(part);
+        if (!target || ts.isIdentifier(target)) return false;
+        if (!ts.isPropertyAccessExpression(target)) return true;
+        const scalar =
+          ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.StringLike | ts.TypeFlags.BooleanLike;
+        return !(this.checker.getTypeAtLocation(target).flags & scalar);
+      });
+    }));
+  }
+
   /**
    * Refuses a field name with two types, also for a field that no function reads. TypeScript lets an object with an
    * `int` field be passed or stored where the field is a `number`, and a write there would break the first type.
@@ -853,7 +878,14 @@ export class ObjectWrites {
           parameter = ` (parameter ${at.name.getText()}${label ? ' of ' + label.getText() : ''})`;
         }
         this.declared.set(name, { type, parameter });
-      } else if (JSON.stringify(first.type) !== JSON.stringify(type)) {
+      } else if (
+        JSON.stringify(first.type) !== JSON.stringify(type) &&
+        !(
+          nested &&
+          this.onlyScalarStores() &&
+          JSON.stringify({ ...first.type, children: type.children }) === JSON.stringify(type)
+        )
+      ) {
         const declared = first.type;
         if (type.sort === 'object' && declared.sort === 'object')
           fail(
@@ -1139,10 +1171,13 @@ export class ObjectWrites {
         refuseUnawaited(lowering, node);
       }
       if (target.returnsVoid && !statement && !isAsync(callee)) fail(node, 'Void functions cannot be used as values');
-      if (node.arguments.length !== target.fn.params.length || node.questionDotToken)
-        fail(node, 'Wrong argument count');
-      const args = node.arguments.map((arg, i): Expr => {
-        const { sort } = target.fn.params[i]!;
+      if (node.arguments.length > target.fn.params.length || node.questionDotToken) fail(node, 'Wrong argument count');
+      const args = target.fn.params.map(({ sort }, i): Expr => {
+        const arg = node.arguments[i];
+        const fallback = callee.parameters[i]!.initializer;
+        if (fallback && (!arg || isUndefined(lowering, arg, scope)))
+          return lowering.expected(fallback, new Map(), mode, sort as Sort);
+        if (!arg) return fail(node, 'Wrong argument count');
         if (sort === 'object') {
           if (!passed.includes(arg))
             fail(
@@ -1472,13 +1507,13 @@ export class ObjectWrites {
       lowering: Lowering,
       update: ts.Expression,
       scope: Scope,
-      returning = false,
+      returning: boolean | { name: string; sort: Sort } = false,
       part?: { target: ts.Expression; value: ts.Expression },
     ): Stmt[] | undefined => {
       const target = part?.target ?? written(update);
       if (!target) return;
       if (ts.isArrayLiteralExpression(target)) {
-        const all = stores(lowering, update as ts.BinaryExpression, target, scope, returning);
+        const all = stores(lowering, update as ts.BinaryExpression, target, scope, !!returning);
         if (all) return all;
       }
       if (
@@ -1564,13 +1599,36 @@ export class ObjectWrites {
         before.push({ kind: 'const', name: '#awaited' + id, expr: value.expr, loc }, ...afterWait(lowering, loc));
         lowering.updates.set(from, { sort: value.sort, expr: name('#awaited') });
       }
+      const nullish =
+        ts.isBinaryExpression(update) && update.operatorToken.kind === ts.SyntaxKind.QuestionQuestionEqualsToken;
       let stored: Typed;
-      if (ts.isBinaryExpression(update) && update.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      if (nullish) {
+        if (field.shape || place) fail(target, 'Use ??= on a named scalar field');
+        stored = { sort: field.sort, expr: lowering.expected(from, scope, {}, field.sort) };
+      } else if (ts.isBinaryExpression(update) && update.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
         if (field.shape) {
           const supplied = object(lowering, from, scope, {});
           checkFields(from, supplied.shape, field.shape);
           stored = supplied.value;
-        } else stored = { sort: field.sort, expr: lowering.expected(from, scope, {}, field.sort) };
+        } else {
+          // Save each owner before descending into the right side. The inner store binds its
+          // result for the outer store, even if the right side changes a path to an owner.
+          const right = unwrap(from);
+          if (
+            !part &&
+            ts.isBinaryExpression(right) &&
+            right.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+            ts.isPropertyAccessExpression(right.left) &&
+            refers(lowering, right.left.expression, scope)
+          ) {
+            if (waitsToStore(right)) return fail(right, 'Give the awaited value a name first, then assign the fields');
+            const result = { name: '#assigned' + id, sort: field.sort };
+            const inner = store(lowering, right, scope, result);
+            if (!inner) return fail(right, 'Write each field in a separate statement');
+            before.push(...inner);
+            stored = { sort: field.sort, expr: name('#assigned') };
+          } else stored = { sort: field.sort, expr: lowering.expected(from, scope, {}, field.sort) };
+        }
       } else {
         if (field.shape) fail(update, 'Expected a number, bigint or string');
         const value = combined(lowering, update, scope, target, field.sort, operand);
@@ -1610,7 +1668,6 @@ export class ObjectWrites {
         ];
       };
       const writes: Stmt[] = [
-        ...before,
         { kind: 'const', name: '#stored' + id, expr: stored.expr, loc },
         ...(place
           ? shape.flatMap(({ name: own, refinement }, i) => write(own, refinement, isAt(name('#at'), i)))
@@ -1619,10 +1676,23 @@ export class ObjectWrites {
       // Assignment expressions yield the stored scalar. A call on the right
       // can replace the path to its owner, so reading the field again is wrong.
       if (returning) {
-        const expr = convert({ sort: field.sort, expr: name('#stored') }, lowering.fn.sort, update);
-        writes.push({ kind: 'return', expr, loc });
+        const sort = returning === true ? lowering.fn.sort : returning.sort;
+        const expr = convert({ sort: field.sort, expr: name('#stored') }, sort, update);
+        if (returning === true) writes.push({ kind: 'return', expr, loc });
+        else writes.push({ kind: 'const', name: returning.name, expr, loc });
       }
-      return writes;
+      if (nullish) {
+        // Only the owner and field read run unconditionally. Keep calls and range checks inside the branch.
+        const test: Expr = {
+          kind: 'binary',
+          op: '==',
+          loc,
+          left: { kind: 'field', object: name('#owner'), field: key, loc },
+          right: { kind: 'literal', value: null, loc },
+        };
+        return [...before, { kind: 'if', test, yes: writes, else: [], loc }];
+      }
+      return [...before, ...writes];
     };
 
     return {
