@@ -113,7 +113,3 @@ export default defineConfig({
 ```
 
 `vsc check` then needs no arguments, and command-line options override the file for one run. Config files execute as code, so use `--no-config` on a checkout you do not trust. See [CLI configuration](https://verifyscript.org/docs/config).
-
-## What "verified" means
-
-The solver found no permitted input that breaks the stated contract or the built-in checks, under [these assumptions](https://verifyscript.org/docs/verification#what-you-still-have-to-trust). A weak contract can still pass on wrong code, so keep your tests. You are trusting the translator, Z3, any library contracts used and the runtime. If you get a wrong "verified" result, please [report it](https://github.com/bhouston/verifyscript/security/policy).

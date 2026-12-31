@@ -100,12 +100,6 @@ Calls to libraries without contracts are not supported, and neither are some com
 
 [Supported JavaScript](https://verifyscript.org/docs/supported) has the full list, and the [comparisons](https://verifyscript.org/docs/comparisons) set VerifyScript beside other verifiers and fast-check.
 
-## What "verified" means
-
-Under [these assumptions](https://verifyscript.org/docs/verification#what-you-still-have-to-trust), the solver ruled out every permitted input that could break the contract or a built-in check. A weak contract can still let bugs through. For example, an `amountDue` that always returns `0n` satisfies the contract above. Add `@ensures coupon + credit > price || result === price - coupon - credit` to rule that out.
-
-You are trusting VerifyScript's translation of your code, Z3, any library contracts used and the JavaScript runtime. A wrong "verified" result is a serious bug. Please [report it](SECURITY.md).
-
 ## Packages and contributing
 
 | Package                                                         | Use it to                                                                    | Guide                                                |
@@ -115,4 +109,4 @@ You are trusting VerifyScript's translation of your code, Z3, any library contra
 | [`@verifyscript/typescript-plugin`](packages/typescript-plugin) | See failed contracts as you edit                                             | [Editor setup](https://verifyscript.org/docs/editor) |
 | [`@verifyscript/ir`](packages/ir)                               | Build on the intermediate language and its engine. Any release can change it | [Overview](https://verifyscript.org/docs/internals)  |
 
-Browse the [examples](examples/README.md), [add a verified coverage badge](badge/README.md) to your README, or read [CONTRIBUTING.md](CONTRIBUTING.md) and the [internals](https://verifyscript.org/docs/internals) to work on the verifier. Reports of [unsupported syntax](https://github.com/bhouston/verifyscript/issues/new/choose) you need are useful too.
+Browse the [examples](examples/README.md), [add a verified coverage badge](badge/README.md) to your README, or read [CONTRIBUTING.md](CONTRIBUTING.md) and the [internals](https://verifyscript.org/docs/internals) to work on the verifier. Reports of [unsupported syntax](https://github.com/bhouston/verifyscript/issues/new/choose) you need are useful too. If VerifyScript reports wrong code as verified, please [report it](SECURITY.md).
