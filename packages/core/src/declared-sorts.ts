@@ -624,7 +624,7 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
  * Whether `x as T` is a result of a function `f<T extends string>(...): T`. It claims only that the result is a string,
  * and `refuseCastResult` keeps callers from a claim about T.
  */
-export function castResult(node: ts.AsExpression, checker: ts.TypeChecker): boolean {
+export function castResult(node: ts.AssertionExpression, checker: ts.TypeChecker): boolean {
   const type = checker.getTypeAtLocation(node);
   if (!(type.flags & ts.TypeFlags.TypeParameter)) return false;
   let at: ts.Node = node;
@@ -656,7 +656,7 @@ export function refuseCastResult(name: ts.Node, code: ts.Node, checker: ts.TypeC
   let casts = casting.get(code);
   if (casts === undefined) {
     const visit = (node: ts.Node): boolean =>
-      (ts.isAsExpression(node) && castResult(node, checker)) || !!ts.forEachChild(node, visit);
+      (ts.isAssertionExpression(node) && castResult(node, checker)) || !!ts.forEachChild(node, visit);
     casting.set(code, (casts = ts.isFunctionLike(code) && !!code.typeParameters && visit(code)));
   }
   if (!casts) return;

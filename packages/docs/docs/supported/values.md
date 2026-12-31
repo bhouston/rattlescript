@@ -29,7 +29,7 @@ sidebar_label: Values and types
 | `unknown` and `any`           | Partial     | [Test the value first](#values-of-any-type), as in `typeof x === 'number'`.                                                                          |
 | Zod schemas                   | Partial     | [`parse`, `safeParse` and `z.infer`](../contracts.md#zod-schemas)                                                                                    |
 | Effect 3 schemas              | Partial     | [`Schema.decodeUnknownSync` and `typeof S.Type`](../contracts.md#effect-schemas)                                                                     |
-| `as` casts                    | Partial     | Proved, as in `x as number` with `x: unknown`, or a cast to a [list of literals](#literal-types). On a literal, `as const`.                          |
+| Type assertions               | Partial     | Prove `x as number` or `<number>x` with `x: unknown`, or a cast to a [list of literals](#literal-types). On a literal, `as const`.                   |
 | Enums                         | Unsupported | [On purpose](../unsupported.md#enums). Write a union of the values, such as `0 \| 1`.                                                                |
 
 ## Values that can be `null` or `undefined`
