@@ -129,7 +129,11 @@ test('literal masks and counts match JavaScript', async () => {
     const results = Object.entries(operators).flatMap(([op, run]) =>
       [0, 1, 6, 31, 32, 37, 0x7fffffff, 0x80000000, 0xffffffff].map((b) => `(a ${op} ${b}) === ${run(a, b)}`),
     );
-    results.push(...[-1, -8, -33].map((b) => `(a & ${b}) === ${a & b} && (a >> ${b}) === ${a >> b}`));
+    results.push(
+      ...[-1, -8, -33, -32768, -(2 ** 31), -(2 ** 32)].map(
+        (b) => `(a & ${b}) === ${a & b} && (a >> ${b}) === ${a >> b}`,
+      ),
+    );
     results.push(...Object.entries(operators).map(([op, run]) => `(5 ${op} a) === ${run(5, a)}`));
     return fn(
       'f' + i,
@@ -203,6 +207,39 @@ test('keeps bytes apart when packing, and checks the declared type of the result
     'Return type invariant failed: uint32',
   ]);
 }, 60_000);
+
+// Each row: the parameters with their largest value, the result, a claim that holds and one that does not.
+test.each<[Record<string, number>, string, string, string]>([
+  [{ a: 255, b: 255 }, 'a | (b << 8)', 'result === a + b * 256', 'result === a + b * 255'],
+  [{ a: 255, b: 255 }, 'a ^ (b << 8)', 'result === a + b * 256', 'result === a - b * 256'],
+  [{ a: 256, b: 255 }, 'a | (b << 8)', 'result <= 65535', 'result === a + b * 256'],
+  [{ a: 255, b: 2 ** 23 }, 'a | (b << 8)', 'true', 'result === a + b * 256'],
+  [{ a: 255, b: 255 }, '(a | (b << 24)) >>> 0', 'result === a + b * 16777216', 'result < 4278190080'],
+  [{ a: 255, b: 255 }, 'a | (b << 24)', 'true', 'result === a + b * 16777216'],
+  [{ size: 2 ** 31 - 1 }, 'size & -32768', 'size - 32768 < result && result <= size', 'result === size'],
+  [{ size: 2 ** 32 }, 'size & -32768', 'result <= size', 'result >= 0'],
+  [{ size: 2 ** 20 }, 'size & -32767', 'result <= size', 'result % 2 === 0'],
+])('%o: %s as an integer', async (largest, body, right, wrong) => {
+  const ranges = Object.entries(largest).map(([name, most]) => `0 <= ${name} && ${name} <= ${most}`);
+  const types = Object.fromEntries(Object.keys(largest).map((name) => [name, 'int']));
+  const source = (claim: string) =>
+    fn('f', types, `@requires ${ranges.join(' && ')}\n * @ensures ${claim}`, `return ${body};`);
+  expect((await check(source(right))).verified).toEqual(['f']);
+  const { verified, diagnostics } = await check(source(wrong));
+  expect(verified).toEqual([]);
+  expect(diagnostics.map(({ message }) => message)).toEqual(['Postcondition failed']);
+  const inputs = Object.keys(largest).map((name) => Number(diagnostics[0]!.counterexample![name]));
+  // oxlint-disable-next-line no-new-func
+  const run = new Function(...Object.keys(largest), `const result = ${body}; return ${wrong};`);
+  expect(run(...inputs)).toBe(false);
+});
+
+test('adds the bytes of a checksum', async () => {
+  const bytes = { a: 'uint8', b: 'uint8', c: 'uint8', d: 'uint8' };
+  const total = (claim: string) => fn('f', bytes, `@ensures ${claim}`, 'return (a | (b << 8)) + (c | (d << 8));');
+  expect(await messages(total('result === a + b * 256 + c + d * 256'))).toEqual([]);
+  expect(await messages(total('result === a + b * 256 + c + d * 255'))).toEqual(['Postcondition failed']);
+});
 
 test('relates a word to the number that it came from', async () => {
   const source =
@@ -400,4 +437,51 @@ test('a selected word that can be -0 is not converted from its bits', async () =
   const choice = ctx.Bool.const('choice');
   expect(selectWord(choice, a, zero)?.native).toBe(true);
   expect(selectWord(choice, a, { ...zero, negativeZero: ctx.Bool.val(true) })?.native).toBe(false);
+});
+
+test.each([false, true])('booleans compare as 0 and 1, isolated: %s', async (isolated) => {
+  const types = { x: 'boolean', y: 'boolean' };
+  const contract = (op: string, claim: string) =>
+    fn('f', { ...types }, `@returns {boolean}\n * @ensures ${claim}`, `return x ${op} y;`);
+  const claims = { '<': '!x && y', '<=': '!x || y', '>': 'x && !y', '>=': 'x || !y' };
+  for (const [op, claim] of Object.entries(claims)) {
+    for (const x of [false, true])
+      for (const y of [false, true])
+        expect(new Function('x', 'y', `return (x ${op} y) === (${claim})`)(x, y)).toBe(true);
+    expect(await check(contract(op, `result === (${claim})`), { isolated })).toMatchObject({
+      verified: ['f'],
+      diagnostics: [],
+    });
+    const other = claims[op === '<' ? '<=' : op === '<=' ? '<' : op === '>' ? '>=' : '>'];
+    expect(await messages(contract(op, `result === (${other})`), { isolated })).toEqual(['Postcondition failed']);
+  }
+  // Both sides are evaluated.
+  const read =
+    '/** @param {boolean[]} xs\n * @returns {boolean}\n * @ensures true */\nexport function g(xs) { return false > xs[0]; }';
+  expect(await messages(read, { isolated })).toEqual(['Array index out of bounds']);
+});
+
+test('a 32-bit result divided by a power of two compares with a literal by its bits', async () => {
+  const scramble = `let t = x;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;`;
+  const f = (requires: string, claim: string, body: string) =>
+    fn('f', { x: 'number', y: 'number' }, `@returns {number}\n * @requires ${requires}\n * @ensures ${claim}`, body);
+  const signed = 'return (Math.imul(x, y) ^ y) / 4294967296;';
+  for (const [requires, claim, body] of [
+    ['Number.isSafeInteger(x)', 'result >= 0 && result < 1', scramble],
+    ['true', 'result >= -0.5 && 0.5 > result && result !== 1', signed],
+    // The literal is scaled, so its own bits say nothing.
+    ['(x >>> 0) / 4 < (1 | 0)', 'result < 4', 'return x >>> 0;'],
+  ] as const)
+    expect(await check(f(requires, claim, body)), claim).toMatchObject({ verified: ['f'], diagnostics: [] });
+  for (const [requires, claim, body] of [
+    ['Number.isSafeInteger(x)', 'result < 0.75', scramble],
+    ['Number.isSafeInteger(x)', 'result > 0', scramble],
+    ['true', 'result > -0.5', signed],
+    ['true', 'result >= 0', signed],
+    ['(x >>> 0) / 4 < (1 | 0)', 'result < 3', 'return x >>> 0;'],
+  ] as const)
+    expect(await messages(f(requires, claim, body)), claim).toEqual(['Postcondition failed']);
 });

@@ -62,6 +62,18 @@ A verified call must keep every modeled field unchanged. The pack leaves out met
 
 Code can still read a field that the pack leaves out if TypeScript declares it as a number, a string or a boolean, or as one of these or `null`. The proof knows only that type. Each read gives a value of its own and can throw, and a contract cannot name the field.
 
+### An element that can be null
+
+A parameter can have a type such as `HTMLElement | null`. Compare it with `null`, or test it as in `if (!element)`, before the function uses it. The function can then pass it to one that takes an `HTMLElement`. A parameter that can be `undefined` is unsupported.
+
+### Selectors
+
+`element.matches('button.primary, [data-open="true"]')` works in code and in a contract. With a literal text of names, classes, IDs and attributes the call cannot throw, and the answer stays the same until something changes the page. With `--isolated`, the method is unsupported. With any other selector, such as a variable or `':popover-open'`, only code can call the method. It can then throw, and each call gives an answer of its own.
+
+### The position of an element
+
+Code can read a field of `element.getBoundingClientRect()`, in place or through a `const`. Each call gives new values, which can be any number, so nothing relates two calls. The code cannot change the result or pass it to another function, and a contract cannot call the method. With `--isolated`, it is unsupported.
+
 ### Fields that code sets
 
 Code can set the drawing state of a canvas, such as `context.lineWidth = 2`, `context.fillStyle = 'red'` or `context.globalAlpha *= 0.5`, and a contract can name it, as in `@ensures context.lineWidth === 2`. A postcondition reads what the function leaves.
@@ -77,12 +89,9 @@ A function can pass a DOM object to another function with a contract. The caller
 
 A class method can write to a DOM object too, but it cannot read a field of one after that. Read the field into a `const` before the write. The same holds for an object with an interface or object type of your own, if some code gives it a DOM object, or a value of the type `any` or `unknown`, and the DOM has a writable field of that name.
 
-TypeScript also accepts a DOM object for a parameter of your own type, such as `{ lineWidth: number }`. The proof of a function with a contract that changes such a parameter assumes that no caller passes a DOM object. VerifyScript refuses code that passes one directly, as in `thin(context)`, through a constant with your type, a cast or a function that passes its parameter on, and code that passes a value of the type `any` or a cast from `unknown` directly to the function. It does not find:
+TypeScript also accepts a DOM object for a parameter of your own type, such as `{ lineWidth: number }`. The proof of a function with a contract that changes such a parameter assumes that no caller passes a DOM object. VerifyScript refuses code that passes one, directly as in `thin(context)`, or inside another value, such as an array, a field of an object or the argument of a callback. It also refuses code that passes a value of the type `any` or a cast from `unknown` directly to the function. It does not find:
 
-- a value of the type `any` or `unknown` that gets another type in another place, as in `const line: Line = value`, or a DOM object in a field of such a value,
-- a spread argument, or a call through a callback, such as `contexts.forEach(thin)`, a variable that holds the function, or `call`, `apply` or `bind` in a method without a contract,
-- a DOM object in an array or in a field of an object that the code passes,
-- a pattern, a `for...of` or an `Object.assign` that copies the DOM object from another object,
+- a value of the type `any` or `unknown` that gets another type in another place, as in `const line: Line = value`,
 - a write with a calculated key, as in `line[key] = 1`, or a function with `@trusted`,
 - any of these calls with `--isolated`, or in code outside the check.
 

@@ -1,6 +1,17 @@
+<p align="center">
+  <a href="https://verifyscript.org/" target="_blank" rel="noopener noreferrer">
+    <img alt="VerifyScript" src="https://raw.githubusercontent.com/bhouston/verifyscript/main/packages/docs/static/img/lockup.svg" width="392">
+  </a>
+</p>
+<p align="center">
+  <a href="https://verifyscript.org/"><img src="https://raw.githubusercontent.com/bhouston/verifyscript/verifyscript-badges/verified.svg" alt="Monorepo verification coverage (IR, core and CLI)" title="Monorepo verification coverage (IR, core and CLI)"></a>
+  <a href="https://github.com/bhouston/verifyscript/actions/workflows/coverage.yml"><img src="https://raw.githubusercontent.com/bhouston/verifyscript/verifyscript-badges/coverage.svg" alt="Monorepo test line coverage" title="Monorepo test line coverage"></a>
+</p>
+<br/>
+
 # @verifyscript/ir
 
-The intermediate language of [VerifyScript](https://github.com/bhouston/verifyscript) and the engine that checks it with [Z3](https://github.com/Z3Prover/z3). It knows nothing of TypeScript syntax, JSDoc or `.vts`.
+This package defines the [VerifyScript](https://github.com/bhouston/verifyscript) intermediate language and checks it with [Z3](https://github.com/Z3Prover/z3). It does not parse TypeScript, JSDoc or `.vts` files.
 
 **Any release can change the intermediate language.** Pin an exact version if you build on it. To check JavaScript or TypeScript, use [`verifyscript`](https://www.npmjs.com/package/verifyscript) or [`@verifyscript/core`](https://www.npmjs.com/package/@verifyscript/core) instead.
 

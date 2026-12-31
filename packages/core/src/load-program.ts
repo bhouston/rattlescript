@@ -16,6 +16,7 @@ import {
   PackError,
   packForChecker,
   platformFile,
+  timerFunctions,
   unreadContracts,
 } from './library.js';
 import { checkerOptions, platformPacks, redeclarations, resolveImports } from './project.js';
@@ -65,6 +66,8 @@ export interface ClassInputs {
   indirectStores: ReturnType<typeof indirectStores>;
   /** Why a file that no import connects can replace a method or an accessor of a class. */
   replaced: (cls: ts.ClassDeclaration, key: string) => string | undefined;
+  /** The members of built-ins that other code may replace, for a file, with whether it can replace an accessor. */
+  replacedNames: (file: string) => ReadonlyMap<string, boolean> | undefined;
   /** Whether a write of a name in another file can change an object of a class. The generated form has fewer types. */
   mayWrite: (
     file: ts.SourceFile,
@@ -392,6 +395,9 @@ function rewriteProgram(
     classes?.linked,
     classes?.statics,
     classes?.browserObject,
+    classes?.replacedNames,
+    config.checkedFrames ? config : undefined,
+    projected && !classes && inputs.others.length ? [...inputs.files, ...inputs.others] : undefined,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
@@ -473,11 +479,8 @@ function rewriteProgram(
       );
       const found = projected && annotated && !('message' in annotated) ? literalInstance(path, original) : undefined;
       if (found) {
-        const problems = ((annotated as Parsed).problems ?? []).map((d) => ({
-          ...d,
-          file: sourceOfMethod(d.file) ?? d.file,
-        }));
-        const [first, ...others] = [...problems, found];
+        // The file names of the problems say that their positions are those of the source.
+        const [first, ...others] = [...((annotated as Parsed).problems ?? []), found];
         annotated = { ...first!, others };
       }
       if (untrusted?.size) {
@@ -513,13 +516,19 @@ function rewriteProgram(
     proof?.mark(source);
     return source;
   };
-  // An isolated projection has only ES declarations. Give it just the logging methods and the objects of a page that it
-  // names, without introducing the rest of the DOM globals. The program reads this file last, so all names are known.
+  // An isolated projection has only ES declarations. Give it just the logging methods, and the objects of a page and
+  // the functions for timers that it names, without introducing the rest of the DOM globals. The program reads this file last, so all names are known.
   const globalsLib = resolve(libraryFolder, 'lib.verifyscript.globals.d.ts');
   const hasPage = definitions.some((path) => bundled.includes(path) && basename(path) === 'window.d.ts');
   const isolatedGlobals = () => {
     const methods = ['log', 'info', 'warn', 'error', 'debug'].map((method) => method + '(...args: unknown[]): void;');
-    const page = [...(hasPage ? methodSources.page : [])].map((name) => `declare var ${name}: Window['${name}'];`);
+    const page = [...methodSources.page].flatMap((name) =>
+      timerFunctions.includes(name)
+        ? `declare function ${name}(id?: number): void;`
+        : hasPage
+          ? `declare var ${name}: Window['${name}'];`
+          : [],
+    );
     const text = ['declare var console: { ' + methods.join(' ') + ' };', ...page].join('\n');
     return ts.createSourceFile(globalsLib, text, ts.ScriptTarget.ES2022, true);
   };

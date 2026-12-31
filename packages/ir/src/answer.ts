@@ -1,5 +1,5 @@
 import { captureInputs, replayArrays, replayWitnesses } from './replay-arrays.js';
-import { numericSample } from './numeric-samples.js';
+import { boundedSamples, numericSample } from './numeric-samples.js';
 import { sampleSeed } from './generated-inputs.js';
 import { recordSample } from './record-samples.js';
 import {
@@ -366,6 +366,8 @@ export interface Problem {
   hasGuardedIntegers: boolean;
   /** The calls of built-ins with an unknown result, and what this engine gives for an input. */
   hosted: HostCall[];
+  /** Values for some terms that can show a violation, to try before a long search. */
+  radixSamples: [Z3Expr, Z3Expr][][];
   /** Some symbol is not an input, so a model can describe an unreachable state. */
   hasFreshSymbols: boolean;
   /** Calls that can enter a catch or finally block for lack of stack. */
@@ -723,23 +725,23 @@ export class Answering {
             limit = originalLimit;
             return structured;
           }
-          const values = numericSample(fn, random);
-          if (!values) return false;
-          const chosen: [Z3Expr, Z3Expr][] = [];
-          for (const [i, arg] of args.entries()) {
-            if (arg.sort !== 'float64' || !this.ctx.isConst(arg.z)) return false;
-            chosen.push([arg.z, this.ctx.Float.val(values[i]!, this.ctx.Float.sort64())]);
-          }
           const facts = [...solver.assertions(), q.formula];
-          return (
-            (await search(
-              [
-                ...facts.map((f) => this.ctx.substitute(f, ...chosen) as Bool),
-                ...chosen.map(([a, b]) => a.eq(b) as Bool),
-              ],
-              resourceLimits.sample,
-            )) === 'sat'
-          );
+          const values = random ? undefined : numericSample(fn);
+          for (const row of random ? boundedSamples(fn, q.loc) : values ? [values] : []) {
+            const chosen: [Z3Expr, Z3Expr][] = [];
+            for (const [i, arg] of args.entries()) {
+              if ((arg.sort !== 'float64' && arg.sort !== 'number') || !this.ctx.isConst(arg.z)) return false;
+              const { Float, Int, Bool } = this.ctx;
+              chosen.push([arg.z, arg.sort === 'number' ? Int.val(row[i]!) : Float.val(row[i]!, Float.sort64())]);
+              if (arg.sort === 'number' && arg.negativeZero) chosen.push([arg.negativeZero, Bool.val(false)]);
+            }
+            const violation = [
+              ...facts.map((f) => this.ctx.substitute(f, ...chosen) as Bool),
+              ...chosen.map(([a, b]) => a.eq(b) as Bool),
+            ];
+            if ((await search(violation, resourceLimits.sample)) === 'sat') return true;
+          }
+          return false;
         };
         // Test the operands of a value in place of the rounded value. The tests only add models, so unsat proves the
         // goal. The inputs of a model can show a violation of the original formula.
@@ -1013,6 +1015,15 @@ export class Answering {
             ? await search([...solver.assertions(), ...texts], resourceLimits.restricted)
             : 'unknown';
         let status: Answer = first === 'sat' || short === 'sat' ? 'sat' : 'unknown';
+        if (!tape && !q.expectSat && !brief)
+          for (const chosen of problem.radixSamples) {
+            if (status === 'sat') break;
+            const originalLimit = limit;
+            const known = [...solver.assertions()].map((fact) => this.ctx.substitute(fact, ...chosen) as Bool);
+            const same = chosen.map(([term, value]) => term.eq(value) as Bool);
+            if ((await search([...known, ...same], resourceLimits.restricted)) === 'sat') status = 'sat';
+            limit = originalLimit;
+          }
         let translated = false;
         const facts = [...earlier, q.formula, ...(problem.sets ? [problem.sets] : [])];
         // Sums and remainders of the elements of an array of a known length can take all the steps, and few with the rules
@@ -1041,8 +1052,8 @@ export class Answering {
         const rounded = async (): Promise<Answer> =>
           q.expectSat
             ? 'unknown'
-            : this.aside(facts, async (copies, ctx) => {
-                const order = await weaker(ordered(ctx, copies, true)?.formulas, 'restated');
+            : this.aside([...facts, ...problem.relaxFacts], async (copies, ctx) => {
+                const order = await weaker(ordered(ctx, copies.slice(0, facts.length), true)?.formulas, 'restated');
                 return order === 'unknown' ? weaker(approximate(ctx, copies), 'restated') : order;
               });
         // The circuit of a square root in a call can use all the memory, even in the first steps. So the easier forms come first.
@@ -1475,7 +1486,11 @@ export class Answering {
             for (const [key, value] of q.state ?? [])
               counterexample[sourceNames(key)] = display(this.ctx, model, value);
             const whole = fn.object?.nil && q.result ? display(this.ctx, model, q.result) : undefined;
-            const none = whole === 'null' || whole === 'undefined';
+            // What can be a scalar has the kind before the number of the object.
+            const none =
+              whole === 'null' ||
+              whole === 'undefined' ||
+              (fn.object?.nil === 'unknown' && !/^(object|function)/.test(whole!));
             q.fields?.forEach((value, i) => {
               const field = fn.fields![i];
               if (field.payload && counterexample['$result.ok'] === 'false') return;

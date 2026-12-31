@@ -29,6 +29,21 @@ sidebar_label: tanstack-router-ga4
 
 **The correct behavior.** The automatic page view goes to B explicitly. The loader check matches the actual loader URL and encodes the ID as one query value. The [tests and contracts](https://github.com/bhouston/tanstack-router-ga4/pull/98/files) check the event object and the calls made by the integration.
 
+## Why coverage stops here
+
+The contracts check event construction, duplicate detection and loader URLs. They leave the React effects and delivery to the external analytics service unchecked. The local tests use mocks and send no analytics events to Google.
+
+Five of the seven other functions are React components and hooks. VerifyScript checks the calculations that they use as functions of their own. It can also check `getGtag`, which creates the queue of events, in a project without the types of TanStack Router.
+
+The table lists all 7 functions that are not verified. Some have more than one blocker, and the table counts them once.
+
+| Limitation                                                                                  | Functions | Example              | Issue                                                                                                           |
+| ------------------------------------------------------------------------------------------- | --------- | -------------------- | --------------------------------------------------------------------------------------------------------------- |
+| React components, which return JSX with components and properties                           | 3         | `GoogleAnalytics`    | [By design](../supported/files.md#jsx)                                                                          |
+| Hooks, which call functions of React without a contract. One returns an object of functions | 2         | `useGoogleAnalytics` | [By design](../contracts.md#contracts-of-packages), [#491](https://github.com/bhouston/verifyscript/issues/491) |
+| A type of `Window` to which the router adds a member that is named by a constant            | 1         | `getGtag`            | [#2950](https://github.com/bhouston/verifyscript/issues/2950)                                                   |
+| No limitation. VerifyScript can check this function, which has no contract yet              | 1         | `gtag`               | None                                                                                                            |
+
 ## Example contract
 
 The loader detector `isGtagLoader` accepts the exact script URL, a query or a fragment. This clause covers every fragment, including the empty one.
@@ -57,15 +72,19 @@ The contracts ([#100](https://github.com/bhouston/tanstack-router-ga4/pull/100/f
 
 The [study contracts](https://github.com/bhouston/tanstack-router-ga4/blob/main/packages/tanstack-router-ga4/src/lib/pageView.ts) require the loader URL to be longer than the measurement ID and check the exact query string for an empty ID.
 
+## Scope
+
+The total counts the functions in `packages/tanstack-router-ga4/src`. It leaves out callbacks and functions inside other functions, such as the commands that `useGoogleAnalytics` returns.
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 2 of the 4 contracts allow only one result for each permitted input. The review gives no answer for the other 2.
+
 ## Run it yourself
 
-Run the same contract checks as CI from the project root.
-
 ```sh
+git clone https://github.com/bhouston/tanstack-router-ga4.git
+cd tanstack-router-ga4
 pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-## Limits to further coverage
-
-The contracts check event construction, duplicate detection and loader URLs. They leave the React effects and delivery to the external analytics service unchecked. The local tests use mocks and send no analytics events to Google. Reading the optional analytics function from the browser window blocks verification of the call site ([#1413](https://github.com/bhouston/verifyscript/issues/1413)).
+The check verifies 4 functions. The project uses VerifyScript 0.0.21. We last checked it with 0.0.24, with the same result.

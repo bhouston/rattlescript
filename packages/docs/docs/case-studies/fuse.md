@@ -148,13 +148,11 @@ Reading an entry gives back both numbers, for each term number and each count th
 
 ## Run it yourself
 
-The contracts are on the branch [`verifyscript-contracts`](https://github.com/bhouston/Fuse/tree/verifyscript-contracts):
-
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/Fuse.git
 cd Fuse
-npm ci --ignore-scripts
-npx verifyscript@0.0.22 check -p verifyscript.tsconfig.json
+npm ci
+npm run verify
 ```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 49 functions. Last checked with VerifyScript 0.0.24.

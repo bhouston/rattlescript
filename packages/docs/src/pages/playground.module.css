@@ -18,7 +18,7 @@
   max-width: 100%;
   padding: 0.4rem 0.6rem;
   border: 1px solid var(--ifm-color-emphasis-600);
-  border-radius: 0.4rem;
+  border-radius: var(--ifm-global-radius);
   background: var(--ifm-background-surface-color);
   color: inherit;
   font: inherit;
@@ -37,7 +37,7 @@
   height: 28rem;
   padding: 1rem;
   border: 1px solid var(--ifm-color-emphasis-600);
-  border-radius: 0.75rem;
+  border-radius: var(--ifm-global-radius);
   background: var(--ifm-pre-background);
   color: inherit;
   /* 16px stops iOS from zooming in on focus. */
@@ -49,7 +49,7 @@
   align-self: start;
   padding: 1.5rem;
   border: 1px solid var(--ifm-color-emphasis-300);
-  border-radius: 1rem;
+  border-radius: var(--ifm-global-radius);
   background: var(--ifm-background-surface-color);
   overflow-wrap: anywhere;
 }
@@ -58,13 +58,13 @@
   accent-color: var(--ifm-color-primary);
 }
 .good {
-  color: #3f6b2a;
+  color: #175226;
 }
 .bad {
-  color: var(--ifm-color-primary);
+  color: var(--verify-error);
 }
 html[data-theme='dark'] .good {
-  color: #a4bb87;
+  color: #a8e1c0;
 }
 .diagnostic pre {
   margin-bottom: 1rem;

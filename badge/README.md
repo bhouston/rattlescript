@@ -1,6 +1,6 @@
 # Show verified coverage in your README
 
-The badge shows the percentage from the last successful default branch verification published by this workflow. A failed check leaves the previous badge in place. Click the badge to see the latest runs.
+The badge shows the percentage from the last successful default branch verification published by this workflow. A failed check leaves the previous badge in place.
 
 Save this as `.github/workflows/verify.yml`. The example pins both actions to the first VerifyScript commit and installs the latest CLI. For reproducible builds, pin the CLI to a published version. Change `main` if your default branch has another name.
 
@@ -54,7 +54,7 @@ The second job uses the built-in GitHub token. It creates the `verifyscript-badg
 For a public repository, replace `OWNER` and `REPO` in this README link. GitHub hosts the image directly. You need no server, Pages site or separate secret.
 
 ```markdown
-[![VerifyScript verified coverage](https://raw.githubusercontent.com/OWNER/REPO/verifyscript-badges/verified.svg)](https://github.com/OWNER/REPO/actions/workflows/verify.yml)
+[![VerifyScript verified coverage](https://raw.githubusercontent.com/OWNER/REPO/verifyscript-badges/verified.svg)](https://verifyscript.org/)
 ```
 
 The image appears after the first successful publication and may be cached for a few minutes. For private repositories, keep the result in the job summary unless you have an image host accessible to the intended readers.

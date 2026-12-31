@@ -1,6 +1,19 @@
 name: Study coverage
 on:
   workflow_dispatch:
+    inputs:
+      studies:
+        description: Names from projects.json, separated by spaces. Leave empty to run all of them.
+        default: ''
+      effects:
+        description: Compare checked frames with expansion or identity tracking with strict stores.
+        type: choice
+        options: ['off', frames, identity]
+        default: 'off'
+      strict_stores:
+        description: Compare contracted proofs with and without --strict-stores instead of checking coverage.
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -13,12 +26,17 @@ jobs:
         with:
           persist-credentials: false
       - id: projects
+        env:
+          STUDIES: ${{ inputs.studies }}
         run: |
-          echo "targets=$(jq -c 'to_entries | map({name: .key, ref: .value.ref})' studies/expansion/projects.json)" >> "$GITHUB_OUTPUT"
+          targets=$(jq -ce '(env.STUDIES | [splits("\\s+")] - [""]) as $only
+            | if $only - keys != [] then error("Unknown studies: \($only - keys)") else . end
+            | to_entries | map(select($only == [] or IN(.key; $only[])) | {name: .key, ref: .value.ref})' studies/expansion/projects.json)
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
   study:
     needs: list
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -35,7 +53,7 @@ jobs:
           ref: ${{ matrix.ref }}
           path: target
           persist-credentials: false
-      - run: node studies/expansion/compare.mjs "${{ matrix.name }}" target
+      - run: node studies/expansion/compare.mjs "${{ matrix.name }}" target ${{ inputs.effects == 'frames' && '--frames' || inputs.effects == 'identity' && '--identity' || inputs.strict_stores && '--strict-stores' || '' }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:

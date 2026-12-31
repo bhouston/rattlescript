@@ -5,7 +5,7 @@ sidebar_label: Change the verifier
 
 # Change the verifier
 
-This page lists the places to edit for the three most common changes, and the tests to add. For setup and pull requests, see [CONTRIBUTING.md](https://github.com/bhouston/verifyscript/blob/main/CONTRIBUTING.md). The [source map](source-map.md) says what each file does.
+For setup and pull requests, see [CONTRIBUTING.md](https://github.com/bhouston/verifyscript/blob/main/CONTRIBUTING.md). The [source map](source-map.md) says what each file does.
 
 ## Accept a new syntax form
 

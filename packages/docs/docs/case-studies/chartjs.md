@@ -141,6 +141,11 @@ Most contracts state part of the behavior, such as a range, an order or the resu
 
 ## Run it yourself
 
-From the [study branch](https://github.com/bhouston/Chart.js/tree/verifyscript-contracts), run the command in [`VERIFYSCRIPT.md`](https://github.com/bhouston/Chart.js/blob/verifyscript-contracts/VERIFYSCRIPT.md). It verifies 187 functions.
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/Chart.js.git
+cd Chart.js
+pnpm install --frozen-lockfile
+pnpm verify
+```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 187 functions. Last checked with VerifyScript 0.0.24.

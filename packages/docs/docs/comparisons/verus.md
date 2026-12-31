@@ -4,7 +4,7 @@ sidebar_label: Verus
 
 # VerifyScript versus Verus
 
-[Verus](https://github.com/verus-lang/verus) verifies Rust programs with separate executable code, specifications and [proof functions](https://verus-lang.github.io/verus/guide/proof_functions.html), and this page proves a recursive sum in both tools.
+[Verus](https://github.com/verus-lang/verus) verifies Rust programs with separate executable code, specifications and [proof functions](https://verus-lang.github.io/verus/guide/proof_functions.html).
 
 ## Prove a recursive sum
 
@@ -26,14 +26,15 @@ Here `triangle` is the guide’s specification function. The precondition exclud
 
 ### VerifyScript
 
-VerifyScript’s [triangular function](https://github.com/bhouston/verifyscript/blob/main/examples/native/triangular.vts) expresses the same formula with exact JavaScript integers.
+The [TypeScript function](https://github.com/bhouston/verifyscript/blob/main/examples/comparisons/triangular.ts) uses `bigint` for exact integer arithmetic. Its JSDoc contract states the sum formula and names `n` as the decreasing measure.
 
-```text
-export function triangular(n: bigint): bigint
-  requires n >= 0n;
-  ensures 2n * result === n * (n + 1n);
-  decreases n;
-{
+```ts
+/**
+ * @requires n >= 0n
+ * @ensures 2n * result === n * (n + 1n)
+ * @decreases n
+ */
+export function triangular(n: bigint): bigint {
   if (n === 0n) return 0n;
   return n + triangular(n - 1n);
 }
@@ -44,4 +45,4 @@ At zero the formula holds directly. For a positive input, the recursive call has
 ## What carries over
 
 - Induction over a decreasing measure carries over. The overflow precondition is not needed, because a `bigint` sum has no fixed width. A decreasing argument still gives no guarantee that a large call fits the JavaScript stack.
-- Reusable proofs carry over: use a [specification function](../vts/proofs.md#specify-an-algorithm) to name a property and a [lemma](../vts/proofs.md#reuse-a-proof-in-a-native-module) to prove it once. VerifyScript removes both from emitted JavaScript. In an existing JavaScript file, use [`@lemma`](../jsdoc.md#state-and-use-a-lemma) in a comment.
+- To reuse a proof in TypeScript, name a property with [`@spec`](../jsdoc.md#name-a-property-with-a-specification) and prove it once with [`@lemma`](../jsdoc.md#state-and-use-a-lemma).

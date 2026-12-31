@@ -4,7 +4,7 @@ sidebar_label: Dafny
 
 # VerifyScript versus Dafny
 
-[Dafny](https://dafny.org/) is a language with built-in contracts, loop invariants and termination checks, and this page proves its [linear search example](https://dafny.org/dafny/OnlineTutorial/guide#arrays) in both tools.
+[Dafny](https://dafny.org/) is a language with built-in contracts, loop invariants and termination checks. Compare the proofs of the [linear search example](https://dafny.org/dafny/OnlineTutorial/guide#arrays) in both tools.
 
 ## Prove a search found the first match
 
@@ -28,24 +28,24 @@ When the loop stops, either `i` is the length or `a[i]` is nonzero. The invarian
 
 ### VerifyScript
 
-In [firstNonzero](https://github.com/bhouston/verifyscript/blob/main/examples/native/first.vts), `forall` takes a lower bound, an exclusive upper bound and a predicate. The loop uses the same prefix property as its caller.
+In [firstNonzero](https://github.com/bhouston/verifyscript/blob/main/examples/comparisons/first-nonzero.ts), `forall` checks every index from its lower bound up to, but excluding, its upper bound. The loop invariant says all earlier elements are zero. The last `@ensures` uses `exists` to promise that the function returns an index inside the array exactly when a nonzero element exists.
 
-```text
-spec function allZero(items: readonly bigint[], end: int): boolean {
-  return end <= items.length && forall(0, end, i => items[i] === 0n);
-}
-
-export function firstNonzero(items: readonly bigint[]): int
-  ensures 0 <= result && result <= items.length;
-  ensures allZero(items, result);
-  ensures result === items.length || items[result] !== 0n;
-{
+```ts
+/**
+ * @numeric int
+ * @ensures 0 <= result && result <= items.length
+ * @ensures forall(0, result, (i) => items[i] === 0n)
+ * @ensures result === items.length || items[result] !== 0n
+ * @ensures (result < items.length) === exists(0, items.length, (i) => items[i] !== 0n)
+ */
+export function firstNonzero(items: readonly bigint[]): number {
   let index = 0;
-  while (index < items.length && items[index] === 0n)
-    invariant 0 <= index && index <= items.length;
-    invariant allZero(items, index);
-    decreases items.length - index;
-  {
+  /**
+   * @invariant 0 <= index && index <= items.length
+   * @invariant forall(0, index, (i) => items[i] === 0n)
+   * @decreases items.length - index
+   */
+  while (index < items.length && items[index] === 0n) {
     index = index + 1;
   }
   return index;
@@ -54,4 +54,4 @@ export function firstNonzero(items: readonly bigint[]): int
 
 ## What carries over
 
-Both loops use a quantified invariant for the prefix and measure progress by the number of elements left. See [loop invariants](../loop-invariants.md) for the equivalent JSDoc syntax.
+Both loops use a [quantified invariant](../jsdoc.md#loop-invariants-and-assertions) for the prefix and measure progress by the number of elements left.

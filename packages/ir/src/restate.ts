@@ -10,7 +10,7 @@ import {
 } from 'z3-solver';
 import { corners, hull, operations, type Binary64Range } from './binary64-range.js';
 import * as fp from './float64.js';
-import { isNumber, roundingFacts, type Operation } from './rounding-facts.js';
+import { isNumber, rootOfSquare, roundingFacts, type Operation } from './rounding-facts.js';
 import { safe } from './terms.js';
 
 // Z3 turns a float64 into bits and an operation on it into a circuit. The rules here say the same in terms that it
@@ -382,6 +382,17 @@ export function parts(t: Bool, holds = true): Part[] {
   return [[t, holds]];
 }
 
+/** The cases of a part of which at least one holds. */
+function casesOf([t, holds]: Part): Part[] | undefined {
+  const kind = kindOf(t);
+  if (kind === Op.Z3_OP_IMPLIES && holds)
+    return [
+      [t.arg(0) as Bool, false],
+      [t.arg(1) as Bool, true],
+    ];
+  if (kind === (holds ? Op.Z3_OP_OR : Op.Z3_OP_AND)) return t.children().map((each) => [each as Bool, holds]);
+}
+
 const anything: Binary64Range = { min: -Infinity, max: Infinity, mayNaN: true };
 /** What is in both ranges. If nothing is, the formulas contradict each other, and then either range will do. */
 function overlap(a: Binary64Range, b: Binary64Range): Binary64Range {
@@ -413,6 +424,9 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
   }
   function compared([part, holds]: Part) {
     if (kindOf(part) === Op.Z3_OP_FPA_IS_ZERO && holds) add(part.arg(0), hull([-0, 0]));
+    // If the ranges exclude all cases but one, that one holds, such as the limits of a cosine for a finite angle.
+    const left = casesOf([part, holds])?.filter((each) => !excluded(each));
+    if (left?.length === 1) parts(...left[0]!).forEach(compared);
     const op = comparisons.get(kindOf(part)!) ?? integerComparisons.get(kindOf(part)!);
     if (!op || (op === '===' && !holds)) return;
     for (const [t, other, order] of [
@@ -439,9 +453,41 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
       add(t, { min: below ? -Infinity : bound, max: below ? bound : Infinity, mayNaN: !holds });
     }
   }
-  // A limit goes from one term to the next, as in a <= b && b <= c && c <= 1.
-  for (let pass = 0; pass < maxPasses; pass++) facts.forEach(compared);
+  /** Whether the ranges say that a part of a formula cannot hold, or cannot fail. */
+  function excluded([part, holds]: Part): boolean {
+    const key = (holds ? '' : '-') + part.id();
+    let result = checked.get(key);
+    if (result === undefined) checked.set(key, (result = excludes([part, holds])));
+    return result;
+  }
+  function excludes([part, holds]: Part): boolean {
+    const cases = casesOf([part, holds]);
+    if (cases) return cases.every(excluded);
+    const all = parts(part, holds);
+    if (all.length !== 1 || !all[0]![0].eqIdentity(part)) return all.some(excluded);
+    const kind = kindOf(part);
+    if (kind === (holds ? Op.Z3_OP_FALSE : Op.Z3_OP_TRUE)) return true;
+    if (!part.ctx.isApp(part) || !part.numArgs() || !isDouble(part.arg(0))) return false;
+    const x = rangeOf(part.arg(0));
+    if (kind === Op.Z3_OP_FPA_IS_NAN) return holds && !x.mayNaN;
+    if (kind === Op.Z3_OP_FPA_IS_INF) return holds && Number.isFinite(x.min) && Number.isFinite(x.max);
+    const op = comparisons.get(kind!);
+    if (!op) return false;
+    const y = rangeOf(part.arg(1));
+    const [low, high] = op === '<' || op === '<=' ? [x, y] : [y, x];
+    const strict = op === '<' || op === '>';
+    // A comparison with NaN does not hold.
+    if (holds) return strict ? low.min >= high.max : low.min > high.max;
+    return !x.mayNaN && !y.mayNaN && (strict ? low.max < high.min : low.max <= high.min);
+  }
   const found = new Map<number, Binary64Range>();
+  const checked = new Map<string, boolean>();
+  // A limit goes from one term to the next, as in a <= b && b <= c && c <= 1.
+  for (let pass = 0; pass < maxPasses; pass++) {
+    facts.forEach(compared);
+    found.clear();
+    checked.clear();
+  }
   function calculated(t: Z3Expr): Binary64Range {
     if (!isDouble(t)) return anything;
     const value = fp.constant(t);
@@ -470,6 +516,21 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
     return range;
   }
   return rangeOf;
+}
+
+/** The squares that a rounded sum adds, such as x * x and y * y in x * x + y * y. */
+function squaresIn(sum: Z3Expr): Z3Expr[] {
+  const found = new Set<number>();
+  const squares: Z3Expr[] = [];
+  const pending = [sum];
+  for (let t = pending.pop(); t; t = pending.pop()) {
+    const op = arithmetic.get(kindOf(t)!);
+    if (found.has(t.id()) || !op || !nearest(t)) continue;
+    found.add(t.id());
+    if (op === '+') pending.push(t.arg(1), t.arg(2));
+    if (op === '*' && t.arg(1).eqIdentity(t.arg(2))) squares.push(t);
+  }
+  return squares;
 }
 
 /** The most integers and literals for which the order as a float64 is stated. Each pair takes a fact. */
@@ -635,6 +696,9 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
       const op = arithmetic.get(kindOf(t)!)!;
       const [x, y] = [visit(t.arg(1)) as Arith, visit(t.arg(op === 'sqrt' ? 1 : 2)) as Arith];
       result.push(...roundingFacts(op, z, x, y));
+      if (op === 'sqrt')
+        for (const square of squaresIn(t.arg(1)))
+          result.push(rootOfSquare(z, x, visit(square) as Arith, visit(square.arg(1)) as Arith));
       const { min, max, mayNaN } = rangeOf(t);
       if (!mayNaN) result.push(isNumber(z));
       if (!Number.isNaN(min)) result.push(isNumber(z).implies(z.ge(placeOf(min)).and(z.le(placeOf(max)))));
@@ -804,7 +868,17 @@ export function* simpleValues(ctx: Context, formulas: Bool[]): Generator<[Z3Expr
     if (texts.length) yield row([]);
     return;
   }
-  const values = inputs.length ? numbers : integers;
+  // The steps can run out before the turn of -0, so it comes early where the formulas tell it from 0: in a comparison
+  // with -0, and in 1 / x.
+  const signs = all.some(
+    (t) =>
+      isDouble(t) &&
+      (Object.is(fp.constant(t), -0) ||
+        (kindOf(t) === Op.Z3_OP_FPA_DIV &&
+          fp.constant(t.arg(1) as FP) !== undefined &&
+          fp.constant(t.arg(2) as FP) === undefined)),
+  );
+  const values = !inputs.length ? integers : signs ? [...numbers.slice(0, 2), -0, ...numbers.slice(2)] : numbers;
   for (const x of values) {
     const sample = row(chosen.map(() => x));
     yield sample;

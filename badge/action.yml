@@ -6,7 +6,7 @@ inputs:
     required: true
   label:
     description: Text on the left of the badge, in letters, digits and spaces
-    default: VerifyScript verified
+    default: verified
   file:
     description: Name of the SVG file on the verifyscript-badges branch
     default: verified.svg

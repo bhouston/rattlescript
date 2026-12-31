@@ -539,8 +539,26 @@ test.each<[string, string[], string[]]>([
       '(l as unknown as { f: number }).f++',
       '(l.f as any)++',
       '(l.f as any) = 1',
+      '[(l as any).f] = [1]',
+      '[...(l as any).f] = [1]',
+      '({ a: (l as any).f } = { a: 1 })',
+      '({ a: { b: (l as any).f } } = { a: { b: 1 } })',
+      '({ a: (l as any).f = 1 } = {} as { a?: string })',
+      'for ((l as any).f of [1]);',
+      'delete (l as any).f',
+      'const a: any = l; a.f++',
+      'const a: any = l; const b = a; b.f = 1',
+      'const o: { f: any } = l; o.f = 1',
     ],
-    ["(l as any).f += 'b'", "(l.f as any) = 'b'"],
+    [
+      "(l as any).f += 'b'",
+      "(l.f as any) = 'b'",
+      "[(l as any).f] = ['b']",
+      "({ a: { b: (l as any).f = 'c' } } = { a: { b: 'b' } } as { a: { b?: string } })",
+      "for ((l as any).f of ['b']);",
+      'for ((l as any).f in { b: 1 });',
+      "const a: any = l; a.f = 'b'",
+    ],
   ],
   ['boolean = true', ['(l as any).f++', '(l as any).f += true', '(l as any).f |= 1'], ['(l as any).f &&= false']],
   ['number = 0', ["(l as any).f += 'b'"], ['(l as any).f++', '(l as any).f -= 1', '(l as any).f += l.f']],
@@ -557,6 +575,226 @@ test.each<[string, string[], string[]]>([
       /^Field f is given a value of another type in line 2 of b\.ts: Type .* is not assignable to type /,
     );
   for (const store of valid) expect((await stores(store)).verified, store).toEqual(['L.read']);
+});
+
+test('counts a calculated key behind a cast, also on an object of an unknown type', async () => {
+  const store = (change: string, own = '') =>
+    run({
+      'main.ts': `import './b.js';
+export interface Size { f: number }
+export class Reader {
+  /** @ensures result === true */
+  size(s: Size): boolean { return typeof s.f === 'number'; }
+}
+export class L {
+  f: number = 1;
+  ${own}
+  /** @ensures result === true */
+  read(): boolean { return typeof this.f === 'number'; }
+}
+`,
+      'b.ts': `import { L, type Size } from './main.js';
+export class Own<T extends L> { own!: T; }
+export class Parts<T> {
+  parts!: T;
+  add<M extends L, S extends Size>(name: string, l: L, m: M, u: unknown, s: S): void { ${change}; }
+}
+`,
+    });
+  for (const change of [
+    "(this.parts as any)[name] = 'a'",
+    "(l as any)[name] = 'a'",
+    "(m as any)[name] = 'a'",
+    "(u as any)[name] = 'a'",
+    "(s as any)[name] = 'a'",
+    "(new Own<M>().own as any)[name] = 'a'",
+    "for (const key in l) (l as any)[key] = 'a'",
+    "(this.parts as any).f = 'a'",
+  ])
+    expect((await store(change)).verified, change).toEqual([]);
+  // The calls that store in the same way (#2345).
+  for (const change of [
+    "Object.defineProperty(l, name, { value: 'a' })",
+    "Object.defineProperty(l as any, name, { value: 'a' })",
+    "Object.defineProperty(m, name, { value: 'a' })",
+    "Object.defineProperty(l, name, { get: () => 'a' })",
+    "Reflect.defineProperty(l, name, { value: 'a' })",
+    "Object.defineProperties(l, { [name]: { value: 'a' } })",
+    "Reflect.set(l, name, 'a')",
+    "Reflect.set({}, name, 'a', l)",
+    "Reflect.set(this.parts as object, name, 'a')",
+    "const put = <K extends string>(key: K) => { Reflect.set(l, key, 'a'); }; put(name)",
+    "for (const key of ['g', name]) Reflect.set(l, key, 'a')",
+    "Object.defineProperties(l, { f: { value: 1 }, [name]: { value: 'a' } })",
+    "Object.assign(l, { f: 1, [name]: 'a' })",
+    'Object.defineProperty(l, name, { set(v: number) {} })',
+    'Object.defineProperty(l, name, { get: undefined, set: undefined })',
+    "const put = <K extends PropertyKey>(key: K) => { Object.defineProperty(l, key, { value: 'a' }); }; put(name)",
+    "const key = name as string | number; Reflect.set(l, key, 'a')",
+    "const key = name as string | number; (l as any)[key] = 'a'",
+    "const put = (key: string) => { Reflect.set(l, key, 'a'); }; put('g'); put('f')",
+    "const put = (key: string) => { Reflect.set(l, key, 'a'); }; put(name)",
+    "const put = (key: string) => { Reflect.set(l, key, 'a'); }; put('g'); [name].forEach(put)",
+    // Calls that the name alone does not show: by the inner name of a function expression, and from another file.
+    "const put = function again(key: string): void { (l as any)[key] = 'a'; if (key === 'g') again(name); }; put('g')",
+    `put(l, 'g'); } }
+function put(l: L, key: string): void { (l as any)[key] = 'a'; }
+export { put };
+export class Rest { rest(): void {`,
+  ])
+    expect((await store(change)).verified, change).toEqual([]);
+  for (const change of [
+    'Object.defineProperty(l, name, { value: 2 })',
+    'Reflect.set(l, name, 2)',
+    'const d = Object.getOwnPropertyDescriptor(l, name); if (d) Object.defineProperty(l, name, d)',
+    "const other: { g?: string } = {}; Reflect.set(other, name, 'a')",
+    "const words: Record<string, string> = {}; Object.defineProperty(words, name, { value: 'a' })",
+    "for (const key of ['g']) Reflect.set(l, key, 'a')",
+    "Object.defineProperties(l, { [name]: { value: 2 }, g: { value: 'b' } })",
+    "const put = (key: string) => { Reflect.set(l, key, 'a'); }; put('g')",
+    "const put = (key: string) => { (l as any)[key] = 'a'; }; put('g')",
+  ])
+    expect((await store(change)).verified.toSorted(), change).toEqual(['L.read', 'Reader.size']);
+  for (const own of ["(this as any)[name] = 'a'", "const a: any = this; a[name] = 'a'"])
+    expect((await store('', `put(name: string): void { ${own}; }`)).verified, own).not.toContain('L.read');
+});
+
+test('counts a calculated key behind a cast on an object of an unknown type for a function', async () => {
+  const store = (parts: string, claim = "typeof s.width === 'number'", width = 'width: number') =>
+    run({
+      'main.ts': `export interface Size { ${width} }
+/** @ensures result === true */
+export function claim(s: Size): boolean { return ${claim}; }
+export class Reader {
+  /** @ensures result === true */
+  size(s: Size): boolean { return ${claim}; }
+}
+export class Parts<T> {
+  ${parts}
+  put(name: string): void { (this.parts as any)[name] = 'a'; }
+}
+`,
+    });
+  const given = 'parts: T; constructor(parts: T) { this.parts = parts; }';
+  expect((await store(given)).verified).toEqual([]);
+  expect((await store('parts: { a: number } = { a: 1 };')).verified).toEqual(['claim', 'Reader.size']);
+  // A new dictionary with the type T is assumed to be no object of the interface, but one with another type is not.
+  expect((await store('readonly parts = Object.create(null) as T;')).verified).toEqual(['claim', 'Reader.size']);
+  for (const type of ['Size', 'T & Size'])
+    expect((await store(`readonly parts = Object.create(null) as ${type};`)).verified, type).not.toContain(
+      'Reader.size',
+    );
+  // A new dictionary can be an object without required members.
+  const optional = ["typeof s.width !== 'string'", 'width?: number'] as const;
+  expect((await store('readonly parts = Object.create(null) as T;', ...optional)).verified).toEqual([]);
+});
+
+test('counts a calculated key on a new dictionary if code reads the dictionary as an object with the field', async () => {
+  const store = (use: string, own = '', other = '') =>
+    run({
+      'main.ts': `import './b.js';
+export interface Size { width: number }
+/** @ensures result === true */
+export function claim(s: Size): boolean { return typeof s.width !== 'string'; }
+export class L { width: number = 1; }
+/** @ensures result === true */
+export function wide(l: L): boolean { return typeof l.width !== 'string'; }
+export class Parts<T> {
+  readonly parts = Object.create(null) as T;
+  put(name: string): void { (this.parts as any)[name] = 'a'; }
+  value(name: string): unknown { return (this.parts as any)[name]; }
+  clear(): void { (this.parts as null) = null; }
+  ${own}
+}
+`,
+      'b.ts': `import { claim, type Size, Parts } from './main.js';
+export interface Pipe { run(): void }
+export const pipes = new Parts<{ pipe: Pipe }>();
+export function use(p: Parts<Size>): void { ${use} }
+${other}
+`,
+    });
+  const all = ['claim', 'wide'];
+  expect((await store('')).verified).toEqual(all);
+  expect((await store('pipes.parts.pipe.run(); const { pipe } = pipes.parts; pipe.run();')).verified).toEqual(all);
+  // These uses give no other code the dictionary.
+  for (const own of [
+    'names(): string[] { return Object.keys(this.parts as object); }',
+    'has(name: string): boolean { return name in (this.parts as object); }',
+    'there(): boolean { return !!this.parts && this.parts !== null; }',
+    'same(p: Parts<T>): boolean { return this.parts === p.parts; }',
+    'each(): void { for (const name in this.parts) this.value(name); }',
+  ])
+    expect((await store('Object.keys(p.parts);', own)).verified, own).toEqual(all);
+  for (const use of [
+    'claim(p.parts);',
+    "claim(p['parts']);",
+    "const at = (k: 'parts' | 'put') => { const v = p[k]; return typeof v === 'function' || claim(v); }; at('parts');",
+    'const { parts } = p; claim(parts);',
+    'const { parts: q } = p; claim(q);',
+    'const { ...q } = p; claim(q.parts);',
+    'let q: Size; ({ parts: q } = p); claim(q);',
+    'let parts: Size; ({ parts } = p); claim(parts);',
+    'const q: { parts: Size } = p; claim(q.parts);',
+    'claim((p as Parts<unknown>).parts as Size);',
+    "const k = 'parts'; const q = [p].find(Boolean)?.[k]; if (q) claim(q);",
+    'Object.keys(p.parts).every(() => claim(p.parts));',
+  ])
+    expect((await store(use)).verified, use).toEqual([]);
+  // Other code gets the object under the type `T`, and can use it as any object.
+  for (const own of [
+    'get(): T { return this.parts; }',
+    'get(): T | null { return this.parts || null; }',
+    'get(): T { const { ...q } = this; return q.parts; }',
+    'get(): T { const { put, ...q } = this; return q.parts; }',
+    "get(): this['parts'] { return this.parts; }",
+    'get(): T { return !this.parts ? null! : this.parts; }',
+    'run(f: (parts: T) => void): void { f(this.parts); }',
+    'run(): boolean { const s: any = this.parts; return claim(s); }',
+  ])
+    expect((await store('', own)).verified, own).toEqual([]);
+  expect((await store('', '', 'export const get = <T>(p: Parts<T>): T => p.parts;')).verified).toEqual([]);
+});
+
+test('compares the new element of an array behind a cast or in a wider type', async () => {
+  const code = `export class L {\n  xs: number[] = [1];\n  /** @ensures result === true */\n  read(): boolean { return this.xs.every((x) => typeof x === 'number'); }\n}\n`;
+  const store = (change: string) =>
+    run({
+      'main.ts': `import './b.js';\n${code}`,
+      'b.ts': `import { L } from './main.js';\nexport function s(l: L): void { ${change}; }\n`,
+    });
+  for (const change of [
+    "(l as any).xs[0] = 'a'",
+    "(l.xs as any)[0] += 'a'",
+    "(l.xs[0] as any) = 'a'",
+    "[(l.xs as any)[0]] = ['a']",
+    "(l as any).xs.push(1, 'a')",
+    "(l.xs as any).push(...['a'])",
+    "(l.xs as any).splice(0, 1, 'a')",
+    "(l.xs as any).fill('a')",
+    "const xs: any = l.xs; xs[0] = 'a'",
+    "(l.xs as any[]).push('a')",
+    "const xs: (number | string)[] = l.xs; xs.push('a')",
+    "const o: { xs: (number | string)[] } = l; o.xs.push('a')",
+  ])
+    expect((await store(change)).messages.join(), change).toMatch(
+      /^Field xs is given a value of another type in line 2 of b\.ts: Type .* is not assignable to type number/,
+    );
+  for (const change of [
+    '(l as any).xs[0] = 2',
+    '(l.xs as any).push(2, ...[3])',
+    '(l.xs as any).splice(0, 1, 5)',
+    '(l.xs as any).fill(3, 0, 1)',
+    '(l.xs as any)[0]++',
+    'const xs: (number | string)[] = l.xs; xs.push(2)',
+  ])
+    expect((await store(change)).verified, change).toEqual(['L.read']);
+  // An object of a generic class says which types its parameters stand for.
+  const box = await run({
+    'main.ts': `import './b.js';\nexport class Box<T> {\n  xs: T[] = [];\n  /** @ensures result >= 0 */\n  size(): number { return this.xs.length; }\n}\n`,
+    'b.ts': `import { Box } from './main.js';\nexport function s(b: Box<string>): void { b.xs.push('a'); b.xs[0] = 'b'; }\n`,
+  });
+  expect(box.verified, box.messages.join()).toEqual(['Box.size']);
 });
 
 // A subclass is read with the classes, so the message is that of a JavaScript file.
@@ -650,7 +888,7 @@ export const run = (lamp: Lamp) => store(lamp.at);
   const { verified, messages } = await run(files("'a'"));
   expect(verified).toEqual([]);
   expect(messages).toEqual(inLine('2 of store\\.ts'));
-  expect((await run(files('1'))).verified).toEqual(['Lamp.known']);
+  expect((await run(files('1'))).verified).toEqual(['store', 'Lamp.known']);
 });
 
 const constants = {

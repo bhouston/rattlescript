@@ -80,6 +80,29 @@ export function position(last: number, p: number): number {
     ['result <= last', '(result > 0 || last * p === 0 && (last === 0 || p === 0))'],
   ],
   [
+    'a side is at most the diagonal',
+    `/**
+ * @requires 1e-150 <= x && x <= 1000 && 0 <= y && y <= 1000
+ * @ensures 0 <= result && result <= 1
+ */
+export function part(x: number, y: number): number {
+  return x / Math.sqrt(x * x + y * y);
+}`,
+    // The square of a smaller number underflows.
+    ['1e-150 <= x', '0 < x'],
+  ],
+  [
+    'a component of a unit vector is from -1 to 1',
+    `/**
+ * @requires Math.abs(x) >= 1 && Math.abs(x) <= 1000 && Math.abs(y) <= 1000 && Math.abs(z) <= 1000
+ * @ensures -1 <= result && result <= 1
+ */
+export function component(x: number, y: number, z: number): number {
+  return x / Math.sqrt(y * y + x * x + z * z);
+}`,
+    ['Math.abs(x) >= 1', 'Math.abs(x) >= 0'],
+  ],
+  [
     'a quotient keeps the sign',
     `/**
  * @requires 0 <= distance && 0 < time && time <= 1
@@ -186,6 +209,75 @@ export function mix(a, b, t) {
 }`,
     ['result <= 1000.0000000000005', 'result <= 0.5'],
   ],
+  [
+    'a difference of rounded quotients is a whole number',
+    `/**
+ * @param {number} min
+ * @param {number} max
+ * @param {number} size
+ * @returns {number}
+ * @requires 1 <= size && size <= 100 && 0 <= min && min <= max && max <= 1000
+ * @ensures Number.isInteger(result)
+ */
+export function steps(min, max, size) {
+  return Math.ceil(max / size) - Math.floor(min / size);
+}`,
+    ['1 <= size', '0 <= size'],
+  ],
+  [
+    'a difference of halves keeps the order',
+    `/**
+ * @param {number} a
+ * @param {number} b
+ * @returns {number}
+ * @requires 0 <= b && b <= a && a <= 1000
+ * @ensures result >= 0
+ */
+export function halfDifference(a, b) {
+  return a / 2 - b / 2;
+}`,
+    ['result >= 0', 'result > 0'],
+  ],
+  [
+    'a sum of rounded values is whole and finite',
+    `/**
+ * @param {number} a
+ * @param {number} b
+ * @returns {number}
+ * @requires Math.abs(a) <= 1e6 && Math.abs(b) <= 1e6
+ * @ensures Number.isSafeInteger(result)
+ */
+export function total(a, b) {
+  return Math.floor(a / 3) + Math.trunc(b / 7) - Math.ceil(a);
+}`,
+    ['Math.trunc(b / 7)', 'b / 7'],
+  ],
+  [
+    'a cosine has its limits for a finite angle',
+    `/**
+ * @param {number} t
+ * @returns {number}
+ * @requires 0 <= t && t <= 1
+ * @ensures 0 <= result && result <= 2
+ */
+export function easeInSine(t) {
+  return 1 - Math.cos(t * (Math.PI / 2));
+}`,
+    ['result <= 2', 'result <= 0.5'],
+  ],
+  [
+    'a power of 2 has a lower limit',
+    `/**
+ * @param {number} t
+ * @returns {number}
+ * @requires 0 <= t && t <= 1
+ * @ensures result >= -0.001
+ */
+export function easeInExpo(t) {
+  return (Math.pow(2, 10 * t) - 1) / 1023;
+}`,
+    ['result >= -0.001', 'result <= 0.5'],
+  ],
 ];
 test.each(bounded)('%s, with and without --isolated', async (_, source, [from, to]) => {
   const file = join(directory, 'bounded.js');
@@ -273,9 +365,11 @@ test.each(inLoops)('%s', async (_, source, [from, to], message) => {
   expect(diagnostics[0]!.message).toMatch(message ?? /./);
 });
 
-test('an element stays the same when a calculated one is added behind it', async () => {
-  const file = join(directory, 'breaks.js');
-  const source = `/**
+test.each([true, false])(
+  'an element stays the same when a calculated one is added behind it, isolated: %s',
+  async (isolated) => {
+    const file = join(directory, 'breaks.js');
+    const source = `/**
  * @param {number} min
  * @param {number} max
  * @param {int} count
@@ -296,7 +390,6 @@ export function breaks(min, max, count) {
   }
   return all;
 }`;
-  for (const isolated of [true, false]) {
     let steps = 0;
     const onQuery = ({ message, resources }: QueryTiming) => {
       if (message.startsWith('Loop invariant not preserved')) steps += resources;
@@ -308,5 +401,42 @@ export function breaks(min, max, count) {
     const { verified, diagnostics } = await verify([file], { isolated });
     expect(verified).toEqual([]);
     expect(diagnostics[0]!.message).toMatch('Loop invariant not preserved');
+  },
+  120_000,
+);
+
+// Each claim is false for one of the values at the edge of a rule: NaN, an infinity, -0, or an exponent whose power
+// underflows or overflows.
+test.each([
+  ['the power of -1075 is 0', '!Number.isNaN(t)', 't <= 0', 'Math.pow(2, t)', 'result > 0'],
+  ['the power of 1024 is infinite', 't >= 0', 't <= 1024', 'Math.pow(2, t)', 'Number.isFinite(result)'],
+  ['the power of NaN is NaN', '!(t < 0)', '!(t > 1)', 'Math.pow(2, t)', 'result > 0.5'],
+  ['the power of -0 is 1', 't >= 0', 't <= 1', 'Math.pow(2, t)', 'result > 1'],
+  ['the cosine of an infinite angle is NaN', '0 <= t', 't <= 1.5e308', '1 - Math.cos(t * 2)', 'result <= 2'],
+  ['the cosine of NaN is NaN', '!(t < 0)', '!(t > 1)', '1 - Math.cos(t * 2)', 'result <= 2'],
+  ['the condition is false for NaN', '!(t > 1)', 'implies(t <= 1, 1 <= u && u <= 2)', 'u / 3 + t * 0', 'result <= 1'],
+  ['the condition is open', '0 <= t && t <= 1', 'implies(t < 1, 1 <= u && u <= 2)', 'u / 3 + t * 0', 'result <= 1'],
+  ['no case is excluded', '0 <= t && t <= 1', '(t > 0 || 1 <= u && u <= 2)', 'u / 3 + t * 0', 'result <= 1'],
+])('a claim at the edge of a rule stays refused: %s', async (_, first, second, value, claim) => {
+  const file = join(directory, 'edge.js');
+  for (const isolated of [false, true]) {
+    writeFileSync(
+      file,
+      `/**
+ * @param {number} t
+ * @param {number} u
+ * @returns {number}
+ * @requires ${first}
+ * @requires ${second}
+ * @ensures ${claim}
+ */
+export function edge(t, u) {
+  return ${value};
+}`,
+    );
+    const { verified, diagnostics } = await verify([file], { isolated });
+    expect(verified).toEqual([]);
+    // The solver judged it, so it is not refused for its form.
+    expect(diagnostics[0]!.message).toMatch(/^(Postcondition|Precondition|Inconclusive)/);
   }
-}, 120_000);
+});

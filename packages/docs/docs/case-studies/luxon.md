@@ -160,6 +160,11 @@ Most contracts state part of the behavior, such as a range, a sign or a length. 
 
 ## Run it yourself
 
-From the [study branch](https://github.com/bhouston/luxon/tree/verifyscript-contracts), run the command in [`VERIFYSCRIPT.md`](https://github.com/bhouston/luxon/blob/verifyscript-contracts/VERIFYSCRIPT.md). It verifies 74 functions.
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/luxon.git
+cd luxon
+npm ci
+npm run verify
+```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 74 functions. Last checked with VerifyScript 0.0.24.

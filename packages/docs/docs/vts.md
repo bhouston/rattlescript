@@ -1,6 +1,10 @@
 # VerifyScript modules (.vts)
 
-A `.vts` module uses TypeScript-style types and puts proof clauses directly before the body, and this page takes one function from source through `vsc build` to a call in JavaScript, then lists the pages for each further task.
+:::note[Experimental]
+VerifyScript modules (`.vts`) are experimental.
+:::
+
+Use TypeScript-style types in a `.vts` module. Write proof clauses just before the function body. Run `vsc build` to check the module and emit JavaScript.
 
 ## Write the module
 

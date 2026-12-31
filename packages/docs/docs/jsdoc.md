@@ -4,7 +4,7 @@ description: Add preconditions, postconditions and loop invariants to JavaScript
 
 # JavaScript and TypeScript with JSDoc
 
-This guide shows how to state what a JavaScript or TypeScript function must do in JSDoc tags and check it, from a first `@requires` and `@ensures` to loops, lemmas and run-time checks.
+Use `@requires` to state what callers must provide and `@ensures` to state what the function guarantees when it returns normally.
 
 The examples use the `vsc` command from [`verifyscript`](tutorial.md#1-install). For every tag and where it goes, see the [JSDoc Reference](jsdoc-reference.md).
 
@@ -440,9 +440,9 @@ A failed check throws a `TypeError` with the position of the clause, such as `di
 
 - A clause with `forall`, `exists` or a helper such as `noNaN` does not run. Use `every` or `some` on an array.
 - Parameters can be numbers, strings, booleans, bigints, arrays, records, a `Set` and a `Map`. Library objects are rejected.
-- Classes, JSX and the extensions `.mts`, `.cts`, `.mjs` and `.cjs` are rejected.
+- Classes, methods of a constant object, JSX and the extensions `.mts`, `.cts`, `.mjs` and `.cjs` are rejected.
 - A module must import other files of the project by a relative path. The output is an ES module that includes the imported `.ts` and `.js` files in the same folders.
-- Functions that are not exported have no checks. `@decreases`, `@invariant`, `@assert` and uses of a lemma are only proved.
+- Functions that are not exported have no checks. This includes a function that callers reach only through another exported value, as with `export const api = { discount }`. `@decreases`, `@invariant`, `@assert` and uses of a lemma are only proved.
 - Each array parameter is read in full on every call, and the command lists them.
 - `@ensures` clauses read scalar parameters and record fields as they were at entry, but an array's elements as they are after the body.
 - Fields that a checked function [cannot read](vts/records.md#pass-a-record), such as methods, are checked only if the function copies them into another object.

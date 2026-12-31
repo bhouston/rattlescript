@@ -5,7 +5,7 @@ sidebar_label: node-semver
 
 # Verifying node-semver with VerifyScript
 
-[node-semver](https://github.com/npm/node-semver) parses and compares package versions. We checked character classification, ordering, range bounds and release labels. We verified **18 of 141 functions and methods** on the study branch.
+[node-semver](https://github.com/npm/node-semver) parses and compares package versions. We checked character classification, ordering, range bounds and release labels. We verified **19 of 141 functions and methods** on the study branch.
 
 ## Bugs found
 
@@ -39,20 +39,50 @@ The [comparator scanner](https://github.com/bhouston/node-semver/blob/verifyscri
 
 For longer strings the comparisons are lexicographic. It is up to the caller to pass a single character. In [`isPrerelease`](https://github.com/bhouston/node-semver/blob/verifyscript-contracts/functions/truncate.js), a positive answer implies at least three code units and `prepatch` gives a positive answer. The [range helpers](https://github.com/bhouston/node-semver/blob/verifyscript-contracts/classes/range.js) recognize the empty comparator and the null set, check wildcard examples and reject misplaced concrete components in examples such as `x.1.2`.
 
-## Version ordering
+## Version ordering and helpers
 
 - The [version class](https://github.com/bhouston/node-semver/blob/verifyscript-contracts/classes/semver.js) compares integer triples in major, minor, patch order. We checked the sign of the comparison, exact equality, precedence of releases over prereleases with the same triple, and the different numeric limits for version components and prerelease conversion.
 - The [identifier comparisons](https://github.com/bhouston/node-semver/blob/verifyscript-contracts/internal/identifiers.js) order integer inputs in both directions. The fork inlines the digit tests and explicitly converts each input to a string. Its integer contracts exclude the large numeric strings in the bug above.
 - [Range intersection decisions](https://github.com/bhouston/node-semver/blob/verifyscript-contracts/ranges/subset.js) prefer the stricter lower or upper bound, including exclusive bounds when versions compare equal. [Difference labels](https://github.com/bhouston/node-semver/blob/verifyscript-contracts/functions/diff.js) follow the first unequal component and whether the higher version has a prerelease.
+- The [cache of parsed ranges](https://github.com/bhouston/node-semver/blob/verifyscript-contracts/internal/lrucache.js) no longer has a key after `delete`, and `delete` returns whether the key was there.
 
-## Scope and limits
+## Why coverage stops here
 
-We scanned the production tree and probed 95 unannotated declarations and class methods in isolation. Eleven checked functions existed before the study. Seven extract decisions from larger functions. The constructor calls in `functions/compare.js` rely on the CommonJS `SemVer` import, and full range expansion depends on shared regex tables and mutable caches. The ten selected test files for the version classes, comparison, differences, truncation, subsets, identifiers and whitespace all passed.
+Almost every public function of node-semver parses its arguments into a `SemVer` or a `Range`. Support for creating such instances in functions, and for constructors that return an existing instance, would extend coverage the most.
+
+All files are CommonJS modules. The check runs in isolated mode, which accepts these files but [does not follow `require`](../supported/older-javascript.md#commonjs), by design. A function that uses an imported name needs `import` first. For these functions the table names the blocker that is left after that change.
+
+The table lists all 122 functions that are not verified. Some have more than one blocker, and the table counts them once. The total includes functions inside other functions, but no constructors of classes.
+
+| Limitation                                                                                                                        | Functions | Example                  | Issue                                                                                                                                                                                       |
+| --------------------------------------------------------------------------------------------------------------------------------- | --------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Functions inside another function, callbacks, and a function that returns a function                                              | 30        | `hyphenReplace`          | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                 |
+| Functions that create a version, a range or a comparator, test for one with `instanceof` or use one that another function returns | 30        | `parse`                  | [#2495](https://github.com/bhouston/verifyscript/issues/2495), [#2594](https://github.com/bhouston/verifyscript/issues/2594), [#2635](https://github.com/bhouston/verifyscript/issues/2635) |
+| Methods of `SemVer`, `Range` and `Comparator`, whose constructors can return another instance                                     | 18        | `SemVer.compare`         | [#2891](https://github.com/bhouston/verifyscript/issues/2891)                                                                                                                               |
+| Calls of a function that is not verified for one of the other reasons                                                             | 15        | `gt`                     | Follows from the other rows                                                                                                                                                                 |
+| Reads past the end of a text, which give `undefined`                                                                              | 11        | `findDigitsEndIndex`     | [On purpose](../supported/arrays.md#element-reads)                                                                                                                                          |
+| Regular expressions from a table that the module fills when it loads                                                              | 7         | `replaceStars`           | [#2431](https://github.com/bhouston/verifyscript/issues/2431), [#2785](https://github.com/bhouston/verifyscript/issues/2785), [#2928](https://github.com/bhouston/verifyscript/issues/2928) |
+| Sorting an array parameter                                                                                                        | 3         | `sort`                   | [#2847](https://github.com/bhouston/verifyscript/issues/2847)                                                                                                                               |
+| Reading a list or the first key of a `Map` in a class field                                                                       | 2         | `LRUCache.get`           | [#3014](https://github.com/bhouston/verifyscript/issues/3014), [#3015](https://github.com/bhouston/verifyscript/issues/3015)                                                                |
+| The two functions for debug output, one of which is chosen when the module loads                                                  | 2         | `debug`                  | [#2826](https://github.com/bhouston/verifyscript/issues/2826)                                                                                                                               |
+| A constant table that a loop fills when the module loads                                                                          | 1         | `isWhitespace`           | [#2362](https://github.com/bhouston/verifyscript/issues/2362)                                                                                                                               |
+| A loop over a constant table of pairs                                                                                             | 1         | `makeSafeRegex`          | [#2988](https://github.com/bhouston/verifyscript/issues/2988)                                                                                                                               |
+| An array parameter that holds texts and numbers                                                                                   | 1         | `isPrereleaseIdentifier` | [#2277](https://github.com/bhouston/verifyscript/issues/2277)                                                                                                                               |
+| A frozen constant object as the result                                                                                            | 1         | `parseOptions`           | [#2626](https://github.com/bhouston/verifyscript/issues/2626)                                                                                                                               |
+
+## Scope
+
+Twelve checked functions exist in the original code. The other seven extract decisions from larger functions. Each proof assumes the declared input types and preconditions of its function. The eleven selected test files for the version classes, comparison, differences, truncation, subsets, identifiers, whitespace and the cache all passed.
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 15 of the 19 contracts allow only one result for each permitted input, and 4 of these repeat the body of the function. Another 3 allow more than one result for some input. The review gives no answer for the other one.
 
 ## Run it yourself
 
-From the root of the [node-semver study branch](https://github.com/bhouston/node-semver/tree/verifyscript-contracts), run the VerifyScript CLI.
-
 ```sh
-vsc check --isolated internal/trim-comparator-whitespace.js functions/truncate.js classes/range.js internal/identifiers.js classes/semver.js functions/diff.js ranges/subset.js
+git clone --branch verifyscript-contracts https://github.com/bhouston/node-semver.git
+cd node-semver
+npm install
+npm run verify
 ```
+
+The check verifies 19 functions. Last checked with VerifyScript 0.0.24.

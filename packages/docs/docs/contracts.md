@@ -1,6 +1,6 @@
 # Library contracts
 
-This reference covers the contracts that VerifyScript does not prove but trusts: those of the packages you import, of built-in APIs, of your own `@trusted` functions and of Zod and Effect schemas, and how to publish and audit them.
+VerifyScript trusts contracts from imported packages, built-in APIs, `@trusted` functions, and Zod and Effect schemas. Audit these contracts because proofs can depend on them.
 
 ## Contracts of packages
 
@@ -143,6 +143,32 @@ export async function withShipping(id: string): Promise<bigint> {
 - **`@ensures` of a package function reads the arguments as they are at the call.** For a function with `@trusted`, write `old(o.x)` for a field or an element.
 - **The value** can be a number, a bigint, a boolean, a string, `null`, `undefined`, nothing, a `readonly` array of these, or an object whose type is written in place, as in `Promise<{ readonly status: number }>`. Other code can have the same array or object, so read it before the next `await`.
 
+### An object of a class without contracts
+
+A checked function can take an object of a class of a package that has no contracts, and call its methods:
+
+```ts
+import type { Decimal } from 'decimal.js';
+
+/** @ensures implies(digits === 0, result) */
+export function fits(value: Decimal, digits: number): boolean {
+  return digits === 0 || value.precision() <= digits;
+}
+```
+
+```text
+✓ fits
+  May throw. Its postconditions hold whenever it returns
+```
+
+VerifyScript trusts only the type of the result, and that the method does not run forever. Each call can give another value and can throw. Nothing says what a method changes, so these limits apply:
+
+- The other parameters are numbers, strings, booleans, bigints or more objects whose methods the function calls. For another object or array, pass the values that the function needs.
+- A method takes only such scalars, and gives one, `null` or nothing. The result can have the type `number | null`, but not `any` or `undefined`. A method with type parameters of its own, such as `get<T>(): T`, is unsupported, because the caller chooses the type of the result.
+- A function that calls a method cannot read the fields of the object. A function that calls none can read them, as those of any object.
+- A chain such as `value.plus(1).precision()` and a parameter that can be `null` or `undefined` are unsupported. So are async functions and class methods.
+- A contract cannot call the methods.
+
 ### Your own code is not trusted
 
 Only declaration files outside the code being checked are trusted, and the functions that you [mark with `@trusted`](#trust-a-function-of-your-own). The checker rejects an import that reaches the checked package by its own name or a `#` import, and a package that resolves to TypeScript source, as in some workspaces. Import such code by its relative path. A workspace package with built declarations is trusted like any other package, unless the same run checks files of that package.
@@ -250,7 +276,7 @@ VerifyScript still proves each `@requires` at every call, and reports a call for
 **Where the tag can stand**
 
 - On a top-level function declaration with a body, or a `const` or [stable `let`](supported/functions.md#let-arrows) with an arrow function, in a TypeScript or JavaScript file.
-- The function needs at least one `@requires` or `@ensures`, and a declared result type. In JavaScript, that is `@returns`.
+- The function needs at least one `@requires` or `@ensures`, and a declared result type. In JavaScript, that is `@returns`. In TypeScript, write the type after the parameters, because a type in a comment has no effect there.
 - `@decreases` on the function and `@assert` or `@invariant` in its body are errors, because nothing would check them.
 - A synchronous instance method can have the tag. The field permissions below describe its effects.
 
@@ -392,7 +418,7 @@ A proof that depends on a disabled schema receives a diagnostic. Enabling a read
 
 ## Zod schemas
 
-VerifyScript reads the rules of a [Zod](https://zod.dev) schema from its source, so the rules need no second copy in a contract.
+VerifyScript reads the rules of a [Zod](https://zod.dev) schema from its source, so the rules need no second copy in a contract. VerifyScript rejects [transforms and other methods that change the value](#what-is-rejected).
 
 ```ts
 import { z } from 'zod';

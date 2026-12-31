@@ -75,7 +75,12 @@ test('fork manifests, reports, index and homepage agree', () => {
       total.bugs += affected.length;
       total.functions += functions;
 
-      const repo = body.match(/github\.com\/bhouston\/([^/]+)\/tree\/verifyscript-contracts/)?.[1];
+      const repo = body
+        .match(
+          /--branch verifyscript-contracts https:\/\/github\.com\/bhouston\/(\S+)\.git|bhouston\/([^/]+)\/tree\/verifyscript-contracts/,
+        )
+        ?.slice(1)
+        .find(Boolean);
       if (!repo) continue;
       checked.push(repo);
       const project = projects[repo];
@@ -84,17 +89,22 @@ test('fork manifests, reports, index and homepage agree', () => {
     }
     return total;
   };
-  const [forks, users] = index.split('## Projects that use VerifyScript').map(count);
+  const [forks, users] = index.split(/^## Projects that use VerifyScript$/m).map(count);
   const manifests = Object.keys(projects).filter((repo) => projects[repo].proofs);
   expect(checked).toHaveLength(manifests.length);
   expect(new Set(checked)).toEqual(new Set(manifests));
 
-  const mature = `${forks.bugs} bugs affecting ${forks.functions} functions in ${forks.buggy} of ${forks.projects} projects`;
   expect(index).toContain(
     `${forks.bugs + users.bugs} bugs in ${forks.buggy + users.buggy} of ${forks.projects + users.projects} projects`,
   );
-  expect(index).toContain(mature);
   expect(index).toContain(`These ${users.projects} projects check`);
   expect(index).toContain(`${users.bugs} bugs in ${users.buggy} of them`);
-  expect(readFileSync(join(docs, 'src/pages/index.jsx'), 'utf8')).toContain(mature);
+  const home = readFileSync(join(docs, 'src/pages/index.jsx'), 'utf8');
+  for (const page of [index, home]) {
+    const text = page.replace(/<\/?strong>|\*\*/g, '');
+    expect(text).toContain(`${forks.projects} open-source projects`);
+    expect(text).toContain(
+      `${forks.bugs} bugs affecting ${forks.functions} functions and methods in ${forks.buggy} of them`,
+    );
+  }
 });

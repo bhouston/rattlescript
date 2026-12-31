@@ -290,3 +290,23 @@ test('no simpler model is sought for a proof', async () => {
   expect((await verify([path], { onQuery: (q) => queries.push(q) })).diagnostics).toEqual([]);
   expect(queries.map((q) => q.strategy)).not.toContain('simplify');
 });
+
+test.each([
+  ['implies(Number.isSafeInteger(value), result === String(value))', true],
+  ["implies(typeof value === 'number', result !== '-0')", true],
+  ['implies(Number.isSafeInteger(value) && !Object.is(value, -0), result === String(value))', false],
+])('the text of a value of any type: %s', async (claim, fails) => {
+  const code = `const INFINITY = 1 / 0;
+/** @ensures ${claim} */
+export function toKey(value: any): any {
+  if (typeof value === 'string' || typeof value === 'symbol') return value;
+  const result = value + '';
+  return result == '0' && 1 / +value == -INFINITY ? '-0' : result;
+}`;
+  if (fails) expect((await failure(code, {}, '.ts')).counterexample).toEqual({ value: '-0', $result: '"-0"' });
+  else {
+    const path = join(dir, ++index + '.ts');
+    writeFileSync(path, code);
+    expect(await verify([path])).toMatchObject({ verified: ['toKey'], diagnostics: [] });
+  }
+});

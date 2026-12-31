@@ -4,7 +4,7 @@ sidebar_label: formver-ts
 
 # VerifyScript versus formver-ts
 
-[formver-ts](https://github.com/n3m6/formver-ts) is a Bun plugin that verifies TypeScript functions and can [keep checks at public entry points](https://github.com/n3m6/formver-ts/blob/a76c4eb/docs/INJECT_NOTES.md), and this page guards the same exported function in both tools.
+[formver-ts](https://github.com/n3m6/formver-ts) is a Bun plugin that verifies TypeScript functions and can [keep checks at public entry points](https://github.com/n3m6/formver-ts/blob/a76c4eb/docs/INJECT_NOTES.md).
 
 ## Protect a library export
 
@@ -27,18 +27,16 @@ The Bun plugin keeps the exported precondition in production, so `clamp(3, 10, 5
 
 ### VerifyScript
 
-Save the equivalent function as `clamp.js`. Use safe integer inputs here so every pair of bounds can be ordered.
+Save the equivalent function as `clamp.ts`. Use safe integer inputs here so every pair of bounds can be ordered.
 
-```js
+```ts
+import type { int } from '@verifyscript/core';
+
 /**
- * @param {int} x
- * @param {int} low
- * @param {int} high
- * @returns {int}
  * @requires low <= high
  * @ensures low <= result && result <= high
  */
-export function clamp(x, low, high) {
+export function clamp(x: int, low: int, high: int): int {
   if (x > high) return high;
   return x < low ? low : x;
 }
@@ -47,7 +45,7 @@ export function clamp(x, low, high) {
 Build a [checked export](../jsdoc.md#check-calls-at-run-time) for use by callers outside the verified project.
 
 ```sh
-vsc build --checked-exports --outDir checked clamp.js
+vsc build --checked-exports --outDir checked clamp.ts
 ```
 
 Import `clamp` from `checked/clamp.js`. Now `clamp(3, 10, 5)` throws a `TypeError` before the function body runs.

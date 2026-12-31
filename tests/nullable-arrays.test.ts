@@ -108,7 +108,7 @@ describe('tests and reads', () => {
 
   test.each([
     ['xs?: bigint[]', 'number', 'if (!xs) xs = []; return xs.length;'],
-    ['xs: number[][] | null', 'number', 'return 0;'],
+    ['xs: unknown[][] | null', 'number', 'return 0;'],
   ])('rejects f(%s): %s { %s }', async (param, result, body) => {
     const { ok, messages } = await one(param, result, body);
     expect(ok).toBe(false);
@@ -462,4 +462,140 @@ export function unsafe(${xs}): bigint { return xs[0]!; }`);
     expect(verified.toSorted()).toEqual(['first', 'size']);
     expect(messages.toSorted()).toEqual(['Postcondition failed', `The value can be ${missing}`]);
   }
+});
+
+describe('an array in an object that can be missing', () => {
+  const holders = `interface O { readonly xs: readonly bigint[]; readonly ys?: readonly bigint[]; readonly n: number }
+interface P { readonly is?: readonly I[]; readonly o?: O }
+/** @ensures o === undefined ? result === -1 : result === o.xs.length */
+export function lengthOf(o?: O): number { return o === undefined ? -1 : o.xs.length; }
+/** @ensures o !== undefined || result === false */
+export function allowed(x: bigint, o?: { readonly ys?: readonly bigint[] }): boolean {
+  return o !== undefined && o.ys ? o.ys.includes(x) : false;
+}
+`;
+  test.each([
+    ['o?: O', 'return o ? o.xs.length : 0;', 'result === (o === undefined ? 0 : o.xs.length)', true],
+    ['o?: O', 'return o ? o.xs.length : 0;', 'result === 0', false],
+    ['o?: O', 'return o!.xs.length;', 'true', false],
+    ['o?: O', 'return o ? o.ys!.length : 0;', 'true', false],
+    ['o?: O', 'return o && o.ys ? o.ys.length : 0;', 'o !== undefined || result === 0', true],
+    ['o: O | null, p: O | null', 'return p ? o!.xs.length : 0;', 'true', false],
+    [
+      'o: O | null',
+      'if (o === null) return 0; const { xs } = o; return xs.length;',
+      'o === null || result === o.xs.length',
+      true,
+    ],
+    [
+      'o: O | null',
+      'let n = 0; if (o) for (const x of o.xs) n++; return n;',
+      'o === null || result === o.xs.length',
+      true,
+    ],
+    ['o: O | null', 'let n = 0; for (const x of o!.xs) n++; return n;', 'true', false],
+    [
+      'p?: P',
+      'return p !== undefined && p.is && p.is.length > 0 ? p.is[0]!.id : 0;',
+      'p !== undefined || result === 0',
+      true,
+    ],
+    ['p?: P', 'return p!.is!.length;', 'true', false],
+    ['p: P', 'return p.o ? p.o.xs.length : 0;', 'true', false],
+    ['xs: readonly bigint[]', 'return lengthOf({ xs, n: 1 });', 'result === xs.length', true],
+    ['x: bigint', 'return lengthOf() + lengthOf(undefined);', 'result === -2', true],
+    ['x: bigint', 'return lengthOf();', 'result >= 0', false],
+    ['x: bigint', 'return allowed(x) || allowed(x, {}) ? 1 : 0;', 'result === 0', false],
+    ['x: bigint', 'return allowed(x) || allowed(x, undefined) ? 1 : 0;', 'result === 0', true],
+    ['x: bigint, ys: readonly bigint[]', 'return allowed(x, { ys }) ? 1 : 0;', 'result === 0', false],
+  ])('f(%s) { %s } with %s', async (param, body, post, ok) => {
+    const { verified, messages } = await check(
+      `${types}${holders}/** @ensures ${post} */\nexport function f(${param}): number { ${body} }`,
+    );
+    expect({ ok: verified.includes('f'), messages }).toMatchObject({ ok });
+    if (ok) expect(messages).toEqual([]);
+  });
+
+  test('a contract that reads the array needs a test of the object', async () => {
+    const claim = (post: string) =>
+      check(`${types}${holders}/** @ensures ${post} */\nexport function f(o?: O): number { return 0; }`);
+    expect((await claim('o === undefined || o.xs.length >= 0')).verified).toContain('f');
+    expect((await claim('o!.xs.length >= 0')).verified).not.toContain('f');
+  });
+});
+
+test('a checked export reads an array only in an object that is there', async () => {
+  const { f } = await load(`import type { uint8 } from '@verifyscript/core';
+/** @ensures result >= 0 */
+export function f(o?: { readonly xs: readonly uint8[]; readonly ys?: readonly uint8[] }): number { return o ? o.xs.length + (o.ys ? o.ys.length : 0) : 0; }`);
+  expect([f(), f({ xs: [] }), f({ xs: [1], ys: [2] })]).toEqual([0, 0, 2]);
+  expect(() => f({ xs: [300] })).toThrow('precondition failed');
+  expect(() => f({ xs: [], ys: [300] })).toThrow('precondition failed');
+  expect(() => f(null)).toThrow('invalid argument o');
+});
+
+test('isolated mode creates an object with a constructor that keeps an array (#2057)', async () => {
+  const run = async (
+    body: string,
+    post = 'Object.is(result.s, s)',
+    store = 'this.d = d;',
+    more = '',
+    type = 'number[] | null',
+  ) => {
+    const { verified, diagnostics } = await verify(
+      [
+        save(
+          `class Dec {
+  /** @param {number} s
+   * @param {${type}} d
+   * @param {readonly string[]} [t] */
+  constructor(s, d, t) { this.s = s; ${store} this.t = t; }
+  ${more}
+}
+/** @param {number} s
+ * @param {readonly number[]} xs
+ * @returns {Dec}
+ * @ensures ${post} */
+export function f(s, xs) { ${body} }`,
+          '.js',
+        ),
+      ],
+      { isolated: true, numericMode: 'float64' },
+    );
+    return verified.includes('f') ? 'verified' : diagnostics.map((d) => d.message).join('\n');
+  };
+  for (const args of ['null', '[]', 'null, undefined', 'null, []'])
+    expect(await run(`return new Dec(s, ${args});`)).toBe('verified');
+  expect(await run('return new Dec(s, null);', 'result.s === 1')).toBe('Postcondition failed');
+  // Nothing checks an element against the type of the parameter.
+  for (const [type, value] of [
+    ['readonly number[]', "['a']"],
+    ['readonly number[]', '[1]'],
+    ['readonly number[]', '[1n]'],
+    ['readonly number[]', '[/a/]'],
+    ['readonly int[]', '[1.5]'],
+    ['readonly uint8[] | null', '[300]'],
+    ["readonly ('a' | 'b')[]", "['c']"],
+  ] as const)
+    expect(await run(`return new Dec(s, ${value});`, 'true', undefined, undefined, type)).toContain(
+      'The constructor only keeps d',
+    );
+  for (const value of ['[]', "['a']"])
+    expect(await run(`const o = new Dec(s, ${value}); o.s = o.d[0]; return o;`, 'true')).not.toBe('verified');
+  expect(await run('return new Dec(s, []);', 'true', undefined, undefined, 'readonly uint8[]')).toContain(
+    'whose element type has a range',
+  );
+  expect(await run('return new Dec(s, []);', 'true', undefined, undefined, 'readonly [number, number]')).not.toBe(
+    'verified',
+  );
+  // The object would share the array with other code.
+  expect(await run('return new Dec(s, xs);')).toContain('The constructor only keeps d');
+  expect(await run('return new Dec(s, undefined);')).toBe('Expected every argument of Dec');
+  // Nothing is known about the array after the constructor.
+  expect(await run('return new Dec(s, null);', 'result.d === null')).not.toBe('verified');
+  expect(await run('return new Dec(s, null);', undefined, 'this.d = d; this.n = d.length;')).not.toBe('verified');
+  const used = '/** @type {number[] | null} */ this.d = d; if (d) this.s = d.length;';
+  expect(await run('return new Dec(s, null);', 'true', used)).not.toBe('verified');
+  const setter = 'set d(v) { this.s = 1; }';
+  expect(await run('return new Dec(s, null);', undefined, 'this.d = d;', setter)).not.toBe('verified');
 });

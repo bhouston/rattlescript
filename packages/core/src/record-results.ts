@@ -84,6 +84,7 @@ import {
   maybeOf,
   objectShape,
   padding,
+  objectUnion,
   pairShape,
   presentType,
   reading,
@@ -119,6 +120,7 @@ import { parsed } from './schema-parses.js';
 import { isParse, schemaElement, unnamedParse } from './schemas.js';
 import { platformFile } from './library.js';
 import { isVoidZero } from './scopes.js';
+import { commentReturnType, commentType } from './syntax.js';
 
 type RecordResult = NonNullable<Fn['recordResult']>;
 
@@ -224,13 +226,18 @@ export function objectResult(
   policy: Policy,
   claimed = givesArrays(node, checker),
 ): ObjectResult | undefined {
-  const type = node.type ?? ts.getJSDocReturnType(node);
-  if (!type) return;
+  const type = node.type ?? commentReturnType(node);
+  if (!type) {
+    const pair = inferredPair(node, checker, policy);
+    return pair && { sort: pair };
+  }
   const whole = checker.getTypeFromTypeNode(type);
   const nil = nilOf(whole);
   const missing = nil.null || nil.undefined;
   const own = missing ? presentType(type, checker) : type;
   const reads = { ...reading(), ...withUnions(checker, policy) };
+  const either = objectUnion(type, checker, policy, reads);
+  if (either) return either;
   // A union has several present members, so presentType cannot select one.
   // Keep the identity of a possibly absent array element in recordResult.
   const tagged =
@@ -244,6 +251,32 @@ export function objectResult(
   const sort = recordShape(type, checker, policy, { ...reads, arrays: true });
   if (!sort || !inputsOf('', sort).some((input) => isArray(input.sort)) || givesElement(node, checker)) return;
   return { sort, made: changeable(checker, whole, sort) };
+}
+
+/**
+ * The result type that TypeScript infers for arrays with a fixed length, as in `return [x, 0] as const`. Every return
+ * needs the same length and the same sort at each index. The literal values in such a type are no claim of the function.
+ */
+function inferredPair(node: ts.SignatureDeclaration, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
+  const signature = checker.getSignatureFromDeclaration(node);
+  const result = signature && checker.getReturnTypeOfSignature(signature);
+  if (!result) return;
+  const rows = (result.isUnion() ? result.types : [result]).map((type) => {
+    if (!checker.isTupleType(type)) return [];
+    const { target } = type as ts.TupleTypeReference;
+    return target.fixedLength &&
+      target.minLength === target.fixedLength &&
+      !(target.combinedFlags & ts.ElementFlags.Variable)
+      ? checker.getTypeArguments(type as ts.TypeReference)
+      : [];
+  });
+  const [first] = rows;
+  if (!first?.length || rows.some(({ length }) => length !== first.length)) return;
+  const sortOf = (type: ts.Type) =>
+    scalarSort(checker.getBaseTypeOfLiteralType(type), node, undefined, checker, policy, true);
+  const sorts = first.map(sortOf);
+  if (rows.some((row) => row.some((type, i) => sortOf(type) !== sorts[i]))) return;
+  return sorts.map((sort, i) => ({ name: String(i), sort }));
 }
 
 /** Why a JSDoc function cannot return a new object. */
@@ -262,10 +295,10 @@ export const resultFields = (object: ObjectResult): NonNullable<Fn['fields']> =>
 export function objectNamed(
   lowering: Lowering,
   name: string,
-  { sort, nil, made }: ObjectResult,
+  { sort, nil, kinds, made }: ObjectResult,
   scope: Scope,
 ): RecordPath {
-  for (const field of objectLeaves(name, { sort, ...(nil && { nil }) })) {
+  for (const field of objectLeaves(name, { sort, ...(nil && { nil }), ...(kinds && { kinds }) })) {
     scope.set(field.name, field.sort);
     const array = arrayName(field.name);
     if (made?.includes(array.slice(name.length))) lowering.newArrays.add(field.name);
@@ -327,7 +360,7 @@ function objectValues(
  */
 export function objectLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
   const { checker, policy } = lowering;
-  const type = d.type ?? ts.getJSDocType(d);
+  const type = d.type ?? commentType(d);
   const makes = (given: ts.Expression): boolean => {
     const node = strip(given);
     const choice = choiceOf(node);
@@ -372,8 +405,11 @@ export function objectLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
 }
 
 /** Return an object, or null or undefined. */
-export function returnedObject(lowering: Lowering, given: ts.Expression, scope: Scope, object: ObjectResult): Stmt[] {
+export function returnedObject(lowering: Lowering, value: ts.Expression, scope: Scope, object: ObjectResult): Stmt[] {
   const { checker } = lowering;
+  let given = value;
+  while (ts.isParenthesizedExpression(given) || (ts.isAsExpression(given) && ts.isConstTypeReference(given.type)))
+    given = given.expression;
   const lower = (value: ts.Expression, inner: Scope) => returnedObject(lowering, value, inner, object);
   const before = leftCall(lowering, given, scope);
   const arms = returnedArms(lowering, given, scope, lower);
@@ -734,7 +770,7 @@ export function missingLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
   if (!lowering.nullable || !ts.isIdentifier(d.name)) return;
   // `recordLocal` proves that a parse result has data.
   if (d.initializer && lowering.fieldPath(d.initializer)?.when) return;
-  const note = d.type ?? ts.getJSDocType(d);
+  const note = d.type ?? commentType(d);
   const type = note ? checker.getTypeFromTypeNode(note) : checker.getTypeAtLocation(d.initializer!);
   // A declaration without an initializer still starts as undefined, even with a definite assignment assertion.
   const nil = d.initializer ? nilOf(type) : { ...nilOf(type), undefined: true };
@@ -1302,7 +1338,7 @@ const moving = new WeakMap<ts.Symbol, { path: RecordPath; declared: Declared }>(
 export function undefinedLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
   const fixed = (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
   if (fixed || !ts.isIdentifier(d.name) || (d.initializer && !isUndefined(lowering, d.initializer, scope))) return;
-  const type = d.type ?? ts.getJSDocType(d);
+  const type = d.type ?? commentType(d);
   if (!type) return;
   const actual = lowering.checker.getTypeFromTypeNode(type);
   if (lowering.checker.isArrayType(lowering.checker.getNonNullableType(actual))) {

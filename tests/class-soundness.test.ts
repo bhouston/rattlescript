@@ -1113,7 +1113,7 @@ export class Q {
   return performance.now();
 }`,
     extra: { 'o.js': `export const g = { now: () => -1 };` },
-    message: 'Expected a closed numeric import',
+    message: 'Expected a closed numeric import, or one that is a string or boolean literal',
   },
   {
     name: 'implies user',
@@ -3047,7 +3047,7 @@ export class C {
     message: 'Getter I.mask is not a single return of an expression over fields, so it cannot be expanded',
   },
   {
-    name: 'ts unparsed class',
+    name: 'ts getter with a type assertion',
     ext: 'ts',
     source: `class O {
   x: number = 1;
@@ -3056,17 +3056,17 @@ export class C {
   }
 }
 export class C {
-  /** @ensures Object.is(result, p.x) */ a(p: O): number {
+  /** @ensures Object.is(result, p.x + 1) */ a(p: O): number {
     return p.y;
   }
   mk(): O {
     return new O();
   }
 }`,
-    message: 'Unsupported expression: AsExpression',
+    message: 'Postcondition failed',
   },
   {
-    name: 'ts unparsed class getter',
+    name: 'ts getter with a sum of a type assertion',
     ext: 'ts',
     source: `class O {
   x: number = 1;
@@ -3082,7 +3082,7 @@ export class C {
     return new O();
   }
 }`,
-    message: 'Unsupported expression: AsExpression',
+    message: 'Postcondition failed',
   },
   {
     name: 'computed descriptor',
@@ -4567,4 +4567,317 @@ export function run(room: Room): boolean {
   expect(bad.diagnostics.map((d) => d.message)).toContainEqual(
     expect.stringContaining('can replace a method of a Set'),
   );
+});
+
+// Two reads of `a` can give different values in all of these. `G` stands for the literal, and `M` for one with another member.
+const plainTypes = 'type B = { a: number }; type Tree = { v: number; b: B };';
+const interfaces = 'interface B { a: number } interface Tree { v: number; b: B }';
+const storedGetters: [store: string, members: string, outside?: string][] = [
+  ['a field initializer', 't: Tree = { v: 1, b: G };'],
+  ['a constructor', 't: Tree; constructor() { this.t = { v: 1, b: G }; }'],
+  ['a method', 't: Tree = { v: 1, b: { a: 1 } }; set(): void { this.t.b = G; }'],
+  ['a conditional', 't: Tree = { v: 1, b: Math.random() > 2 ? { a: 1 } : G };'],
+  ['a cast', 't: Tree = { v: 1, b: G as unknown as B };'],
+  ['a getter of another type behind a cast', "t: Tree = { v: 1, b: { get a() { return 'x'; } } as unknown as B };"],
+  [
+    'a literal without the member c behind a cast',
+    't: { b: { a: number; c: number } } = { b: G as B & { c: number } };',
+  ],
+  ['any', 't: Tree = { v: 1, b: { get a() { return 1; }, c: 1 } as any };'],
+  [
+    'a constant with one more member',
+    't: Tree = { v: 1, b: { a: 1 } }; set(): void { this.t.b = more; }',
+    `const more = M;`,
+  ],
+  ['a member of a constant', 't: Tree = { v: 1, b: more.q };', `const more = { q: M };`],
+  ['a result with one more member', 't: Tree = { v: 1, b: make() };', 'function make() { return M; }'],
+  [
+    'a generic function',
+    "t: Tree = { v: 1, b: make('s') };",
+    'function make<X>(x: X) { return { get a() { return Math.random(); }, x }; }',
+  ],
+  [
+    'a getter of a type parameter',
+    't: Tree = { v: 1, b: lazy(() => Math.random()) };',
+    'function lazy<X>(f: () => X) { return { get a() { return f(); } }; }',
+  ],
+  [
+    'a generic function with a declared result',
+    't: Tree = { v: 1, b: lazy(() => Math.random()) };',
+    'function lazy<X>(f: () => X): { readonly a: X } { return { get a(): X { return f(); } }; }',
+  ],
+  [
+    'a function that gets its type parameter from its context',
+    't: Tree = { v: 1, b: lazy(() => Math.random()) };',
+    'const lazy: <X>(f: () => X) => { readonly a: X } = (f) => ({ get a() { return f(); } });',
+  ],
+  [
+    'a generic class',
+    't: Tree = { v: 1, b: new Lazy(() => Math.random()).view() };',
+    'class Lazy<X> { constructor(public f: () => X) {} view() { const { f } = this; return { get a() { return f(); } }; } }',
+  ],
+  [
+    'a member of the type this',
+    't: { b: { a: number; owner: Sub } } = { b: new Sub().view() };',
+    `class Owner { view() { return { get a() { return Math.random(); }, owner: this }; } }
+class Sub extends Owner { z: number = 1; }`,
+  ],
+  [
+    'Object.defineProperty in a generic function',
+    't: Tree = { v: 1, b: lazy([1, 2], () => Math.random()) };',
+    "function lazy<X>(xs: X[], f: () => X) { return Object.defineProperty({ a: xs[0]! }, 'a', { get: f }); }",
+  ],
+  ['Object.freeze', 't: Tree = { v: 1, b: Object.freeze(M) };'],
+  ['an element', 't: Tree = { v: 1, b: [M][0]! };'],
+  ['a variable of type any', 't: Tree = { v: 1, b: { a: 1 } }; set(): void { const o: any = M; this.t.b = o; }'],
+  ['a prototype', 't: Tree = { v: 1, b: Object.create(M) };'],
+  ['Object.create', 't: Tree = { v: 1, b: Object.create(null, { a: { get() { return Math.random(); } } }) };'],
+  [
+    'a literal in __proto__',
+    't: { b: { a: number; c: number } } = { b: { __proto__: M, c: 1 } as unknown as { a: number; c: number } };',
+  ],
+  ['Object.setPrototypeOf', 't: { b: { a: number; c: number } } = { b: Object.setPrototypeOf({ c: 1 }, M) };'],
+  [
+    'a constant that Object.assign extends',
+    't: { b: { a: number; c: number } } = { b: Object.assign(more, { c: 1 }) };',
+    'const more = M;',
+  ],
+  [
+    'a constant that a function extends',
+    't: { b: { a: number; c: number } } = { b: merge(more, { c: 1 }) };',
+    'const more = M; function merge<X extends object, Y>(x: X, y: Y): X & Y { return Object.assign(x, y); }',
+  ],
+  [
+    'a cast of a constant',
+    't: { b: { a: number; c: number } } = { b: more as unknown as { a: number; c: number } };',
+    'const more = M;',
+  ],
+  [
+    'a getter of another type in a variable of type any',
+    't: Tree = { v: 1, b: other };',
+    "const other: any = { get a() { return 'x'; } };",
+  ],
+  [
+    'a getter of another type in a result of type any',
+    't: Tree = { v: 1, b: make() };',
+    "function make(): any { return { get a() { return 'x'; } }; }",
+  ],
+  ['a cast of a larger literal', "t: Tree = { v: 1, b: { get a() { return 'x'; } } } as unknown as Tree;"],
+  ...[
+    '{ v: 1, b: false || X }',
+    '{ v: 1, b: true && X }',
+    '{ v: 1, b: (0, X) }',
+    '{ ...{ v: 1, b: X } }',
+    'Object.assign({ v: 1 }, { b: X })',
+    '[{ v: 1, b: X }][0]',
+  ].map((literal): (typeof storedGetters)[number] => [
+    `a cast of ${literal}`,
+    `t: Tree = ${literal.replace('X', "{ get a() { return 'x'; } }")} as unknown as Tree;`,
+  ]),
+  [
+    'Object.assign with written types',
+    't: { b: { a: number; c: number } } = { b: Object.assign<{ a: number; unit: string }, { c: number }>(M, { c: 1 }) };',
+  ],
+  ...['unknown as { a: number; c: number }', 'any'].map((type): (typeof storedGetters)[number] => [
+    `a cast to ${type} of Object.assign with written types`,
+    `t: { b: { a: number; c: number } } = { b: Object.assign<{ a: number; unit: string }, { e: number }>(M, { e: 1 }) as ${type} };`,
+  ]),
+  ...['{ readonly a: number; unit: string } = M', "Pick<typeof more, 'a'> = more", 'Readonly<typeof more> = more'].map(
+    (lit): (typeof storedGetters)[number] => [
+      `a constant of a written type that Object.assign extends: ${lit}`,
+      't: { b: { a: number; c: number } } = { b: Object.assign(lit, { c: 1 }) };',
+      `const more = M; const lit: ${lit};`,
+    ],
+  ),
+  [
+    'Object.defineProperty with a constant key',
+    't: Tree = { v: 1, b: Object.defineProperty({ a: 1 }, key, { get: () => Math.random() }) };',
+    "const key = 'a';",
+  ],
+  [
+    'Object.create with constant descriptors',
+    't: Tree = { v: 1, b: Object.create(null, members) };',
+    'const members = { a: { get: () => Math.random() } };',
+  ],
+  [
+    'Object.defineProperties with constant descriptors',
+    't: Tree = { v: 1, b: Object.defineProperties({ a: 1 }, members) };',
+    'const members = { a: { get: () => Math.random() } };',
+  ],
+  ['a spread', 't: Tree = { v: 1, ...{ b: G } };'],
+  ['a default', 't: Tree = { v: 1, b: { a: 1 } }; set(b: B = G): void { this.t.b = b; }'],
+  ['a computed name', 't: Tree = { v: 1, b: { a: 1, get [name]() { return Math.random(); } } };'],
+  ['Object.assign with a getter', 't: Tree = { v: 1, b: Object.assign({ get a() { return 1; }, c: 1 }, { d: 1 }) };'],
+  ['code outside', 't: Tree = { v: 1, b: { a: 1 } };', 'export function g(c: C): void { c.t = { v: 1, b: G }; }'],
+  ['an argument', 't: Tree; constructor(b: B) { this.t = { v: 1, b }; }', 'export const c = new C(G);'],
+  ['a constant', 't: Tree = { v: 1, b: { a: 1 } };', 'const o = G; export function g(c: C): void { c.t.b = o; }'],
+  ['a result', 't: Tree = { v: 1, b: make() };', 'function make(): B { return G; }'],
+  [
+    'Object.assign',
+    't: Tree = { v: 1, b: { a: 1 } };',
+    'export function g(c: C): void { Object.assign(c.t, { b: G }); }',
+  ],
+  [
+    'Object.defineProperty',
+    't: Tree = { v: 1, b: { a: 1 } };',
+    "export function g(c: C): void { Object.defineProperty(c.t.b, 'a', { get() { return Math.random(); } }); }",
+  ],
+  [
+    'Object.defineProperty on any',
+    't: Tree = { v: 1, b: make() };',
+    "function make(): B { const o: any = {}; Object.defineProperty(o, 'a', { get: () => Math.random() }); return o; }",
+  ],
+  [
+    '__defineGetter__',
+    't: Tree = { v: 1, b: make() };',
+    "function make(): B { const o: any = {}; o.__defineGetter__('a', () => Math.random()); return o; }",
+  ],
+];
+const readsTwice = (types: string, members: string, outside = '') =>
+  `declare const name: string;
+${types}
+export class C {
+  ${members}
+  /** @ensures result === true */
+  f(): boolean { return Object.is(this.t.b.a, this.t.b.a); }
+}
+/** @ensures result === true */
+export function read(c: C): boolean { return Object.is(c.t.b.a, c.t.b.a); }
+${outside}`;
+const withGetter = (source: string) =>
+  source
+    .replaceAll(/\bG\b/g, '{ get a() { return Math.random(); } }')
+    .replaceAll(/\bM\b/g, "{ get a() { return Math.random(); }, unit: 'px' }");
+
+test.each(
+  storedGetters.flatMap(([store, members, outside]) =>
+    [plainTypes, interfaces].map((types) => [store, types, members, outside] as const),
+  ),
+)('a getter in a literal is no data field: %s, %s', async (_, types, members, outside) => {
+  const { verified } = await check({ name: '', ext: 'ts', source: withGetter(readsTwice(types, members, outside)) });
+  expect(verified).not.toContain('C.f');
+  expect(verified).not.toContain('read');
+});
+
+test.each([
+  ['a list', 't: B[] = [G];', 'this.t.length > 0 ? Object.is(this.t[0]!.a, this.t[0]!.a) : true'],
+  ['a field that can be null', 't: B | null = G;', 'this.t ? Object.is(this.t.a, this.t.a) : true'],
+  ['an inline type', 't: { a: number } = G;', 'Object.is(this.t.a, this.t.a)'],
+])('a getter in a literal is no data field of %s', async (_, field, value) => {
+  const source = `${plainTypes}
+export class C {
+  ${field}
+  /** @ensures result === true */
+  f(): boolean { return ${value}; }
+}`;
+  expect((await check({ name: '', ext: 'ts', source: withGetter(source) })).verified).toEqual([]);
+  const data = await check({ name: '', ext: 'ts', source: source.replaceAll(/\bG\b/g, '{ a: 1 }') });
+  expect(data.verified).toEqual(['C.f']);
+});
+
+// None of these objects can be a `B`, or it has a value for `a`.
+test.each([
+  ['a getter of another type', "export const x = { get a() { return 'x'; } };"],
+  ['a getter of another type with one more member', "export const x = { get a() { return 'x'; }, unit: 'px' };"],
+  ['a getter for another member', 'export const x = { a: 1, get q() { return 1; } };'],
+  [
+    'a getter for another member in a generic function',
+    'export function lazy<X>(f: () => X) { return { a: 1, get q() { return f(); } }; }',
+  ],
+  [
+    'a getter of another type behind a cast to another type',
+    "export const x = { get a() { return 'x'; } } as unknown as { a: string; c: number };",
+  ],
+  ['a getter of another type in a larger literal', "export const x = { b: { get a() { return 'x'; } } };"],
+  [
+    'constant descriptors for another member',
+    'const members = { q: { get: () => 1 } }; export const x = Object.create(null, members);',
+  ],
+  [
+    'a value with one more member',
+    "const x = { a: 1, unit: 'px' }; export function g(c: C): void { c.t = { v: 1, b: x }; }",
+  ],
+  ['a descriptor with a value', 'export const x: B = Object.create(null, { a: { value: 1 } });'],
+  [
+    'a getter that Object.create defines for another member',
+    'export const x = Object.create(null, { q: { get: () => 1 } });',
+  ],
+])('a proof stays valid beside %s', async (name, outside) => {
+  const source = readsTwice(plainTypes, 't: Tree = { v: 1, b: { a: 1 } };', outside);
+  const { verified } = await check({ name: '', ext: 'ts', source });
+  expect(verified).toEqual(expect.arrayContaining(['C.f', 'read']));
+});
+
+test('the error about a getter in an unrelated literal says what to do', async () => {
+  const source = readsTwice(plainTypes, 't: Tree = { v: 1, b: { a: 1 } };', 'export const x = M;');
+  const { diagnostics } = await check({ name: '', ext: 'ts', source: withGetter(source) });
+  expect(diagnostics.map(({ message }) => message)).toContainEqual(
+    expect.stringMatching(/gets one in line \d+ of .*If that object never gets here, rename the member/),
+  );
+});
+
+test('a record that is passed to a function has no getter', async () => {
+  const source = `${plainTypes}
+/** @ensures result === true */
+export function same(b: B): boolean { return Object.is(b.a, b.a); }
+/** @ensures result === true */
+export function direct(): boolean { return same(G); }
+const o: B = G;
+/** @ensures result === true */
+export function constant(): boolean { return same(o); }`;
+  expect((await check({ name: '', ext: 'ts', source: withGetter(source) })).verified).toEqual(['same']);
+});
+
+test.each([false, true])('a getter in a literal is no data field of a typedef (isolated %s)', async (isolated) => {
+  const source = (init: string, more = '') => `/** @typedef {{a: number}} B */
+export class C {
+  /** @param {B} b */
+  constructor(b) {
+    /** @type {B} */
+    this.b = ${init};
+  }
+  /** @returns {boolean}
+   * @ensures result === true */
+  f() { return Object.is(this.b.a, this.b.a); }
+}
+${more}`;
+  const run = async (text: string) => (await check({ name: '', isolated, source: withGetter(text) })).verified;
+  expect(await run(source('b', 'export const c = new C({ a: 1 });'))).toEqual(['C.f']);
+  expect(await run(source('b', 'export const c = new C(G);'))).toEqual([]);
+  expect(await run(source('G'))).toEqual([]);
+  expect(await run(source('make()', '/** @returns {B} */\nfunction make() { return G; }'))).toEqual([]);
+});
+
+// The check goes by the name of the member here, for a typedef and for a type that is written out.
+test.each(
+  ['B', '{ a: number }'].flatMap((type) =>
+    [
+      ['a constant', 'w', 'const w = G;'],
+      ['a constant with one more member', 'w', 'const w = M;'],
+      ['Object.defineProperty', "Object.defineProperty({ a: 1 }, 'a', { get: () => Math.random() })"],
+      ['Object.defineProperties', 'Object.defineProperties({ a: 1 }, { a: { get: () => Math.random() } })'],
+      ['Object.create', 'Object.create(null, { a: { get: () => Math.random() } })'],
+      ['a constant key', 'Object.defineProperty({ a: 1 }, key, { get: () => Math.random() })', "const key = 'a';"],
+      ['constant descriptors', 'Object.create(null, members)', 'const members = { a: { get: () => Math.random() } };'],
+      [
+        'Reflect.defineProperty',
+        'w',
+        "const w = { a: 1 }; Reflect.defineProperty(w, 'a', { get: () => Math.random() });",
+      ],
+      ['__defineGetter__', 'w', "/** @type {any} */ const w = { a: 1 }; w.__defineGetter__('a', () => Math.random());"],
+    ].map(([store, value, before = '']) => [store!, type, value!, before] as const),
+  ),
+)('isolated: a getter from %s is no data field of %s', async (_, type, value, before) => {
+  const source = (init: string, more: string) => `/** @typedef {{a: number}} B */
+${more}
+export class C {
+  /** @type {${type}} */
+  t = ${init};
+  /** @returns {boolean}
+   * @ensures result === true */
+  f() { return Object.is(this.t.a, this.t.a); }
+}`;
+  const run = async (text: string) => (await check({ name: '', isolated: true, source: withGetter(text) })).verified;
+  expect(await run(source(value, before))).toEqual([]);
+  expect(await run(source('{ a: 1 }', 'export const x = { b: 1, get c() { return 1; } };'))).toEqual(['C.f']);
 });

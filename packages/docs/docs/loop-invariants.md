@@ -5,11 +5,11 @@ sidebar_label: Loop invariants
 
 # Loop invariants in JavaScript and TypeScript
 
-A loop invariant is a fact that is true before a loop and after every iteration, and this page shows when you need one and how to write it in a comment before the loop.
+A loop invariant holds before the loop and after every iteration.
 
 ## Start without one
 
-A counted `for` loop or `for...of` over a readonly array infers its index bounds and progress, so many simple loops need no annotation. Save this as `count.js` and check it with `vsc check count.js`.
+VerifyScript often infers index bounds and progress for counted `for` loops and `for...of` loops over readonly arrays. Save this example as `count.js` and run `vsc check count.js` without adding a loop invariant.
 
 ```js
 /**
@@ -28,6 +28,21 @@ export function countPositive(amounts) {
 ```
 
 VerifyScript also guesses invariants from the function contract and keeps only the guesses it can prove. When a proof still fails, the diagnostic names the loop to annotate. [Loop proofs](vts/loops.md#infer-invariants-for-sums-counts-maxima-and-searches) lists what it guesses.
+
+## Sum an array in order
+
+VerifyScript infers that after `i` iterations, `sum` equals the result of adding the first `i` elements from left to right. This lets you compare the loop with `reduce` without writing an invariant.
+
+```ts
+/** @ensures Object.is(result, xs.reduce((sum, x) => sum + x, 0)) */
+export function total(xs: readonly number[]): number {
+  let sum = 0;
+  for (let i = 0; i < xs.length; i++) sum += xs[i];
+  return sum;
+}
+```
+
+The order matters for floating-point numbers. With `[1e20, -1e20, 1]`, the forward sum is 1 and the reverse sum is 0. `Object.is` also handles a sum of `NaN`.
 
 ## Binary search
 
@@ -75,7 +90,7 @@ export function countTo(n) {
 
 - **`@invariant`** must hold before the loop and after every iteration. Use as many as you need.
 - **`@decreases`** gives the measure: an integer that stays at or above zero and shrinks in every iteration. Use at most one.
-- A `float64` local can count in whole numbers too. Say so in an invariant, and convert the measure: `@invariant (level | 0) === level && level <= last` with `@decreases BigInt(last - level)`.
+- A `float64` local can count in whole numbers too. Say so in an invariant, and convert the measure: `@invariant (level | 0) === level && level <= last` with `@decreases BigInt(last - level)`. The limit in the invariant can be a number, or a constant local such as `const limit = 30`.
 - Leave either out if the checker can [infer it](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan).
 - Both can use the counter of a `for` loop and the index of `for (const [i, x] of xs.entries())`, but not the element or a local of the body.
 - The comment starts with `/**` and stands on its own line before the loop.

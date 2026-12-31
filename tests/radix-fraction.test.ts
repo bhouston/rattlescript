@@ -49,3 +49,39 @@ test.each([
 ])('%s of %s: %s', async (claim, body, expected) => {
   expect(await check(claim, body)).toBe(expected);
 });
+
+test('a claim that compares the text of an integer with a literal', async () => {
+  const f = (name: string, claim: string, text: string) => `/** @requires Number.isSafeInteger(x)
+ * @ensures ${claim} */
+export function ${name}(x: number): string { return ${text}; }`;
+  // No number has one of the texts of `never`.
+  const never = ['0ff', 'FF', '-0', '+1', '1 '].map((text) => `result !== '${text}'`).join(' && ');
+  const file = join(dir, 'literals.ts');
+  const source = [
+    f('hex', "(result === '-ff') === (x === -255)", 'x.toString(16)'),
+    f('upper', "(result === '-FF') === (x === -255)", 'x.toString(16).toUpperCase()'),
+    f('never', never, 'x.toString(16)'),
+    f('wrongFive', "result !== '1000000'", 'x.toString(5)'),
+    f('wrongHex', "result !== 'ff'", 'x.toString(16)'),
+  ];
+  writeFileSync(file, source.join('\n'));
+  const { verified, diagnostics } = await verify([file]);
+  expect(verified).toEqual(['hex', 'upper', 'never']);
+  expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+});
+
+test('a claim that compares two texts in a radix', async () => {
+  const file = join(dir, 'pairs.ts');
+  const f = (name: string, body: string) => `/** @requires Number.isSafeInteger(n) && Number.isSafeInteger(m)
+ * @ensures !result */
+export function ${name}(n: number, m: number): boolean { return n !== m && ${body}; }`;
+  const source = [
+    f('same', 'n.toString(16) === m.toString(16)'),
+    f('wrongRadix', 'n.toString(16) === m.toString(17)'),
+    f('wrongPrefix', "'a' + n.toString(20) === m.toString(20)"),
+  ];
+  writeFileSync(file, source.join('\n'));
+  const { verified, diagnostics } = await verify([file]);
+  expect(verified).toEqual(['same']);
+  expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+});

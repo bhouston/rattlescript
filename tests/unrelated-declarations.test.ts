@@ -29,6 +29,7 @@ const wrong = '/** @ensures result === 5 */\nexport function wrong(): number { r
 const abs =
   '/** @requires x > -5 && x < 5\n * @ensures result >= 0 */\nexport function abs(x: number): number { return Math.abs(x); }\n';
 const unknown = 'whose value is unknown here';
+const dom: Options = { compilerOptions: { lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'] } };
 
 describe('declarations that no checked function uses', () => {
   test.each([
@@ -226,6 +227,263 @@ describe('code that is not checked but changes what a proof relies on', () => {
     expect(messages).toContain('Unverified callee abs');
   });
 
+  // `stack` stays a text that the engine makes.
+  test.each([
+    '(Error as any).prepareStackTrace = void 0;',
+    '(Error as any).prepareStackTrace = undefined;',
+    '(Error as any).stackTraceLimit = 5;',
+    'const limit = 10; (Error as any).stackTraceLimit = limit;',
+    `const saved = (Error as any).prepareStackTrace;
+  (Error as any).prepareStackTrace = void 0;
+  try { return String(new Error().stack); } finally { (Error as any).prepareStackTrace = saved; }`,
+    'const saved = (Error as any).stackTraceLimit; (Error as any).stackTraceLimit = 50; (Error as any).stackTraceLimit = saved;',
+    // As in the minified React.
+    `var o = [1].at(0) as any; if (o === 2) return 'a';
+  o = (Error as any).prepareStackTrace, (Error as any).prepareStackTrace = void 0;
+  try { return 'b'; } finally { (Error as any).prepareStackTrace = o; }`,
+    `var a = (Error as any).prepareStackTrace; (Error as any).prepareStackTrace = void 0;
+  try { for (var c = 0; c < 2; c++) c++; } finally { (Error as any).prepareStackTrace = a; }
+  a = 'name'; if (a) return a;`,
+    'for (let i = 0; i < 2; i++) { let a = (Error as any).prepareStackTrace; (Error as any).prepareStackTrace = a; a = 5; }',
+    'let a = (Error as any).prepareStackTrace; if ((Error as any).prepareStackTrace = a, a = 5, a > 4) return "a";',
+    'let a = (Error as any).prepareStackTrace; while (now) { (Error as any).prepareStackTrace = a; break; } a = 5;',
+  ])('an option of Error for a stack: %s', async (code) => {
+    const vendor = `const now = Date.now() > 5;\nexport function trace(): string {\n  ${code}\n  return '';\n}`;
+    const main = (claim: string) => `import './vendor.js';\n${abs.replace('result >= 0', claim)}`;
+    const right = await check({ 'a.ts': main('result >= 0'), 'vendor.ts': vendor });
+    expect(right.verified).toEqual(['abs']);
+    expect(right.messages.join()).not.toContain('may be replaced');
+    const wrong = await check({ 'a.ts': main('result > 0'), 'vendor.ts': vendor });
+    expect(wrong.verified).toEqual([]);
+    expect(wrong.messages).toContain('Postcondition failed');
+  });
+  // Any other value can make `stack` something else than a text, and code without a contract can put it in a field.
+  test.each([
+    '(Error as any).prepareStackTrace = (_: Error, sites: unknown[]) => sites;',
+    '(Error as any).prepareStackTrace = () => 5;',
+    '(Error as any).stackTraceLimit = undefined;',
+    '(Error as any).stackTraceLimit = "5";',
+    '(Error as any).stackTraceLimit++;',
+    '[(Error as any).prepareStackTrace] = [undefined];',
+    'delete (Error as any).stackTraceLimit;',
+    // The variable holds something else, or possibly does.
+    'const saved = () => 5; (Error as any).prepareStackTrace = saved;',
+    'const saved = (Error as any).stackTraceLimit; (Error as any).prepareStackTrace = saved;',
+    'let saved = (Error as any).prepareStackTrace; saved = () => 5; (Error as any).prepareStackTrace = saved;',
+    'let saved: any = () => 5; if (now) saved = (Error as any).prepareStackTrace; (Error as any).prepareStackTrace = saved;',
+    'let saved: any = () => 5; now && (saved = (Error as any).prepareStackTrace, 1); (Error as any).prepareStackTrace = saved;',
+    'let saved: any = () => 5; if (now) { saved = (Error as any).prepareStackTrace; } (Error as any).prepareStackTrace = saved;',
+    'let saved = (Error as any).prepareStackTrace; const set = () => { saved = () => 5; }; set(); (Error as any).prepareStackTrace = saved;',
+    'let saved = (Error as any).prepareStackTrace; for (let i = 0; i < 2; i++) { (Error as any).prepareStackTrace = saved; saved = () => 5; }',
+    'let saved: any = () => 5; try { JSON.parse("{"); saved = (Error as any).prepareStackTrace; } catch {} (Error as any).prepareStackTrace = saved;',
+    'let saved = (Error as any).prepareStackTrace; if (now) saved = () => 5; (Error as any).prepareStackTrace = saved;',
+    'let saved = (Error as any).prepareStackTrace; [saved] = [() => 5]; (Error as any).prepareStackTrace = saved;',
+    'let saved = (Error as any).prepareStackTrace; ({ saved } = { saved: () => 5 }); (Error as any).prepareStackTrace = saved;',
+    'let saved: any = () => 5; out: { if (now) break out; saved = (Error as any).prepareStackTrace; } (Error as any).prepareStackTrace = saved;',
+    // Without strict mode, the function in the block replaces the value of the variable.
+    'var saved = (Error as any).prepareStackTrace; if (now) { function saved() { return 5; } } (Error as any).prepareStackTrace = saved;',
+    // The later store runs first.
+    'let saved = (Error as any).prepareStackTrace; const { q = ((Error as any).prepareStackTrace = saved) } = (saved = () => 5, {} as any);',
+    'let saved = (Error as any).prepareStackTrace; const o: any = {}; [o[((Error as any).prepareStackTrace = saved, "k")]] = (saved = () => 5, [1]);',
+    'let saved = (Error as any).prepareStackTrace; switch (1 as number) { default: if (now) { (Error as any).prepareStackTrace = saved; } break; case Number((saved = () => 5) && 2): break; }',
+    'for (let i = 0, saved: any = () => 5; i < 2; i++) { (Error as any).prepareStackTrace = saved; saved = (Error as any).prepareStackTrace; }',
+  ])('another value for an option of Error: %s', async (code) => {
+    const vendor = `const now = Date.now() > 5;
+export function where(): string {\n  ${code}\n  return new Error('x').stack ?? '';\n}`;
+    const main = `import { where } from './vendor.js';
+${abs}export class D {
+  t: string = '';
+  mark(): void { this.t = where(); }
+  /** @ensures result === true */
+  ok(): boolean { return typeof this.t === 'string'; }
+}`;
+    const { verified, messages } = await check({ 'a.ts': main, 'vendor.ts': vendor });
+    expect(verified).toEqual([]);
+    expect(messages.join()).toContain('may be replaced by code that is not checked');
+  });
+  // The file is not in strict mode, so the function in the block is also the value of the variable around it.
+  test.each([
+    ...[
+      '{ function s() { return 5; } }',
+      'if (now) { function s() { return 5; } }',
+      'if (now) { if (now) { function s() { return 5; } } }',
+      'for (var i = 0; i < 1; i++) { function s() { return 5; } }',
+      'switch (1) { case 1: function s() { return 5; } }',
+      'try { function s() { return 5; } } finally { }',
+      'a: { function s() { return 5; } }',
+    ].map((block) => `var s = ERROR.prepareStackTrace; ${block} ERROR.prepareStackTrace = s;`),
+    'var s = ERROR.prepareStackTrace; try { if (now) { function s() { return 5; } } } finally { ERROR.prepareStackTrace = s; }',
+    '(function () { var s = ERROR.prepareStackTrace; { function s() { return 5; } } ERROR.prepareStackTrace = s; })();',
+    'var s = ERROR.stackTraceLimit; { function s() { return 5; } } ERROR.stackTraceLimit = s;',
+    '{ function n() {} } ERROR.stackTraceLimit = n;',
+    // `var s` in the block stores in the parameter of `catch`.
+    ...['var s = function () { return 5; };', 'for (var s = function () { return 5; }; ; ) break;'].map(
+      (store) => `try { throw 1; } catch (s) { s = ERROR.prepareStackTrace; ${store} ERROR.prepareStackTrace = s; }`,
+    ),
+  ])('another value with the name of a value for Error: %s', async (code) => {
+    const vendor = `const now = Date.now() > 5, n = 10;
+/** @returns {any} */
+function where() { ${code.replaceAll('ERROR', '/** @type {any} */ (Error)')} return new Error('x').stack; }
+where();`;
+    const { verified, messages } = await check({ 'a.ts': `import './vendor.cjs';\n${abs}`, 'vendor.cjs': vendor });
+    expect(verified).not.toContain('abs');
+    expect(messages.join()).toContain('may be replaced by code that is not checked');
+  });
+  test('TypeScript refuses a function without a block with the name of a value for Error', async () => {
+    const vendor = `function go() {
+  var s = /** @type {any} */ (Error).prepareStackTrace;
+  if (Date.now() > 5) function s() { return 5; }
+  /** @type {any} */ (Error).prepareStackTrace = s;
+}
+go();`;
+    const { verified, messages } = await check({ 'a.ts': `import './vendor.cjs';\n${abs}`, 'vendor.cjs': vendor });
+    expect(verified).not.toContain('abs');
+    expect(messages.join()).toContain("Duplicate identifier 's'");
+  });
+  // The variable of a namespace is a property that other code can change, and a declared one belongs to other code.
+  test.each([
+    'export namespace N { export let s: any; export function go() { s = E.prepareStackTrace; N.s = () => 5; E.prepareStackTrace = s; } }\nN.go();',
+    "export namespace N { export const n = 10; export function go() { E.stackTraceLimit = n; } }\n(N as any).n = 'x'; N.go();",
+    'declare let s: any;\nexport function go() { s = E.prepareStackTrace; (globalThis as any).s = () => 5; E.prepareStackTrace = s; }\ngo();',
+  ])('a variable that other code can change as a value for Error: %s', async (code) => {
+    const vendor = code.replaceAll(/\bE\./g, '(Error as any).');
+    const { verified, messages } = await check({ 'a.ts': `import './vendor.js';\n${abs}`, 'vendor.ts': vendor });
+    expect(verified).not.toContain('abs');
+    expect(messages.join()).toContain('may be replaced by code that is not checked');
+  });
+  test('a parameter with the name Error is another object', async () => {
+    const vendor = 'export function change(Error: any): void { Error.prepareStackTrace = undefined; }';
+    const { messages } = await check({ 'a.ts': `import './vendor.js';\n${abs}`, 'vendor.ts': vendor });
+    expect(messages.join()).toContain('may be replaced by code that is not checked');
+  });
+  test.each([
+    'Error.prototype.name = "x";',
+    '(Error as any).captureStackTrace = 1;',
+    '(Error as any)["is" + "Error"] = 1;',
+  ])('another member of Error: %s', async (code) => {
+    const { verified, messages } = await check(`${code}\n${good}${abs}`);
+    expect(verified).toEqual(['same']);
+    expect(messages.join()).toContain('may be replaced by code that is not checked');
+  });
+  test('a checked function that sets an option of Error', async () => {
+    const set =
+      '/** @ensures result === 1 */\nexport function set(): number { (Error as any).stackTraceLimit = 5; return 1; }\n';
+    expect((await check(set)).verified).toEqual([]);
+  });
+
+  // The code of React, as written and minified. With `value`, `off` gives the methods that value.
+  const silence = (off = '{ configurable: true, enumerable: true, value: disabledLog, writable: true }', more = '') => `
+const assign = Object.assign;
+let depth = 0, prevLog: any, prevWarn: any;
+function disabledLog() {}
+${more}
+export function disableLogs() {
+  if (depth === 0) {
+    prevLog = console.log;
+    prevWarn = console.warn;
+    const props = ${off};
+    Object.defineProperties(console, { log: props, warn: props });
+  }
+  depth++;
+}
+export function reenableLogs() {
+  depth--;
+  if (depth === 0) {
+    const props = { configurable: true, enumerable: true, writable: true };
+    Object.defineProperties(console, {
+      log: assign({}, props, { value: prevLog }),
+      warn: assign({}, props, { value: prevWarn }),
+    });
+  }
+}`;
+  const minified = `var Un = Object.assign, Ch = 0, Vb: any, $b: any;
+function xr() {} function tl() { if (Ch === 0) { Vb = console.log, $b = console.info; var e = { configurable: !0, enumerable: !0, value: xr, writable: !0 }; Object.defineProperties(console, { info: e, log: e }) } Ch++ }
+function sm() { if (Ch--, Ch === 0) { var e = { configurable: !0, enumerable: !0, writable: !0 }; Object.defineProperties(console, { log: Un({}, e, { value: Vb }), info: Un({}, e, { value: $b }) }) } }
+export const both = [tl, sm];`;
+  test.each([silence(), minified])('methods of console that are turned off and on', async (vendor) => {
+    const log = '/** @ensures result === 1 */\nexport function log(): number { console.log("a"); return 1; }\n';
+    const main = (claim: string) => `import './vendor.js';\n${abs.replace('result >= 0', claim)}${log}`;
+    const right = await check({ 'a.ts': main('result >= 0'), 'vendor.ts': vendor }, dom);
+    expect(right.verified).toEqual(expect.arrayContaining(['abs', 'log']));
+    const wrong = await check({ 'a.ts': main('result > 0'), 'vendor.ts': vendor }, dom);
+    expect(wrong.verified).toContain('log');
+    expect(wrong.verified).not.toContain('abs');
+    expect(wrong.messages).toContain('Postcondition failed');
+  });
+  test.each([
+    ...['() => 5', 'function () { return 5; }', 'function* () {}', 'async () => {}', '(x = Date.now()) => {}'].map(
+      (value) => silence(`{ value: ${value} }`),
+    ),
+    silence('{ get: disabledLog }'),
+    silence('{ value: disabledLog, ...{ value: () => 5 } }'),
+    silence('{ value: other }', 'let other: any = disabledLog; other = () => 5;'),
+    silence('{ value: other }', 'const other = 5;'),
+    silence(undefined, 'export function set() { prevLog = () => 5; }'),
+    silence(undefined, 'export function set() { [prevLog] = [() => 5]; }'),
+    silence(undefined, 'export function set() { [prevLog = console.log] = [() => 5]; }'),
+    silence(undefined, 'for (prevLog of [() => 5]);'),
+    silence()
+      .replace('const props = {', 'const props: any = {')
+      .replace('Object.define', 'props.value = () => 5; Object.define'),
+    silence()
+      .replace('const props = {', 'const props: any = {')
+      .replace('Object.define', 'change(props); Object.define'),
+    silence('shared', 'export const shared: any = { value: disabledLog };'),
+    // The code does not show every value of the name.
+    silence('{ value: other }', 'declare let other: any;'),
+    'export namespace N { export let prev: any = console.log; export const off = () => void Object.defineProperties(console, { log: { value: prev } }); }\nN.prev = () => 5;',
+    // Without strict mode, the function in the block replaces the other value.
+    silence('{ value: off }', 'function off() {} { function off() { return 5; } }'),
+    silence('{ value: off }', 'var off: any = console.log; { function off() { return 5; } }'),
+    silence('off', 'var off: any = { value: disabledLog }; { function off() { return 5; } }'),
+    silence().replace('Object.assign', '(...xs: any[]) => ({ value: () => 5 })'),
+    silence().replace('{ log: props', '{ ...{ log: { value: () => 5 } }, log: props'),
+    silence().replace('log: props, warn', 'level: props, warn'),
+    'console.log = () => {};',
+    '(console as any).log = () => 5;',
+    '(globalThis as any).console = { log: () => 5 };',
+    'Object.assign(console, { log: () => 5 });',
+    "Object.defineProperty(console, 'log', { value: () => 5 });",
+    '(console as any).__proto__ = null;',
+  ])('another change of console: %s', async (code) => {
+    // The type of the result says that it is a text.
+    const vendor = `declare function change(x: unknown): void;
+${code}\nexport function where(): string { return console.log() ?? 'a'; }`;
+    const main = `import { where } from './vendor.js';
+${abs}export class D {
+  t: string = '';
+  mark(): void { this.t = where(); }
+  /** @ensures result === true */
+  ok(): boolean { return typeof this.t === 'string'; }
+}`;
+    const { verified } = await check({ 'a.ts': main, 'vendor.ts': vendor }, dom);
+    expect(verified).not.toContain('abs');
+    expect(verified).not.toContain('D.ok');
+  });
+  // TypeScript reports the second declaration in the file, but `D` is not in that file.
+  test.each([
+    [true, 'function off() {}'],
+    [false, 'var off = function () { return 5; }; function off() {}'],
+    [false, 'for (var off = function () { return 5; }; ; ) { break; } function off() {}'],
+  ])('a function for console whose name can have another value: %s, %s', async (accepted, code) => {
+    const vendor = `(function () { ${code} Object.defineProperties(console, { log: { value: off } }); })();`;
+    const main = `import './vendor.cjs';
+function call(): any { return console.log('x'); }
+export class D {
+  t: string = '';
+  mark(): void { this.t = call(); }
+  /** @ensures result === true */
+  ok(): boolean { return typeof this.t === 'string'; }
+}`;
+    const options = { compilerOptions: { ...dom.compilerOptions, allowJs: true } };
+    const { verified, messages } = await check({ 'a.ts': main, 'vendor.cjs': vendor }, options);
+    expect(verified.includes('D.ok'), messages.join()).toBe(accepted);
+  });
+  test('a script, whose functions another script can replace', async () => {
+    const vendor = 'function off() {}\nObject.defineProperties(console, { log: { value: off } });';
+    const { messages } = await check({ 'a.ts': `import './vendor.js';\n${abs}`, 'vendor.ts': vendor }, dom);
+    expect(messages.join()).toContain('may be replaced by code that is not checked');
+  });
   test('a method of an array', async () => {
     const every =
       '/** @ensures result === true */\nexport function every(xs: readonly number[]): boolean { return xs.every((x) => true || x === 1); }\n';
@@ -542,6 +800,7 @@ ${includes}`,
     `export function g(Math: number, { Date }: any) { Math++; [Date] = [1]; ({ Date } = { Date: 2 }); }\n${run}`,
     `export function g() { for (var Math of [1]) { Math += 1; } for (Math of [2]); }\n${run}`,
     `let Math = 1;\nexport function g() { Math = 2; }\n${run}`,
+    `declare global { const app: any; }\nexport const o = { patch() { app.Math = { abs: () => -7 }; } };\n${run}`,
   ])('the names of a module are not globals: %s', async (code) => {
     expect((await all({ 'a.ts': beside(code), ...sources })).verified).toContain('abs');
   });
@@ -557,6 +816,13 @@ ${includes}`,
     'const Object = (globalThis as any).Object;\nObject.assign(Math, { abs: () => -7 });',
     'declare global { var Math: any; }\nMath = { abs: () => -7 };',
     'declare global { interface Window { a: 1 } var Math: any; }',
+    'declare global { const Math: any; }',
+    'declare global { let Math: any; }\nMath = { abs: () => -7 };',
+    'declare const global: any;\nexport const o = { patch() { global.Math = { abs: () => -7 }; } };',
+    'declare global { const global: any; }\nexport const o = { patch() { global.Math = { abs: () => -7 }; } };',
+    'declare global { let global: any; }\nexport const o = { patch() { global.Math = { abs: () => -7 }; } };',
+    'declare global { const global: any; }\nexport class P { constructor() { global.Math = { abs: () => -7 }; } }',
+    'declare global { const global: any; }\nexport const o = { patch() { Object.assign(global, { Math: { abs: () => -7 } }); } };',
     'declare let Math: any;\nMath = { abs: () => -7 };',
     'function f() { let Math; Math = 1; }\nMath = { abs: () => -7 };',
     '{ let Math; }\nMath = { abs: () => -7 };',
@@ -570,6 +836,15 @@ ${includes}`,
     const { verified } = await all({ 'a.ts': beside(`${code}\n${run}`), ...sources });
     expect(verified).not.toContain('abs');
   });
+
+  test.each(['const parseInt: any;', 'let parseInt: any;', 'function parseInt(text: string): number;'])(
+    'declare global cannot describe a built-in again: %s',
+    async (code) => {
+      const five = "/** @ensures result === 5 */\nexport function five(): number { return parseInt('5', 10); }\n";
+      expect((await all({ 'a.ts': `export {};\n${five}` })).verified).toContain('five');
+      expect((await all({ 'a.ts': `export {};\ndeclare global { ${code} }\n${five}` })).verified).toEqual([]);
+    },
+  );
 
   describe('another name for the built-in', () => {
     const seven = '() => -7';

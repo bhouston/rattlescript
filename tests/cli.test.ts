@@ -36,6 +36,8 @@ test('OpenCLI describes the same file commands and flags as help', () => {
     'vsc build',
     'vsc check',
     'vsc explore-aliases',
+    'vsc export-lean',
+    'vsc export-tla',
     'vsc replay',
     'vsc suggest',
     'vsc test',
@@ -51,3 +53,24 @@ test('OpenCLI describes the same file commands and flags as help', () => {
     );
   }
 });
+
+test.each(['default', 'plain'])(
+  'streams each result once without terminal controls in logs (%s)',
+  (reporter) => {
+    const result = spawnSync(
+      process.execPath,
+      [...cli, 'check', 'examples/failing/caller.ts', '--reporter', reporter],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, NO_COLOR: undefined, FORCE_COLOR: '1' },
+      },
+    );
+    expect(result.status).toBe(1);
+    expect(result.stdout.match(/✓ withdraw/g)).toHaveLength(1);
+    expect(result.stderr).toContain('✗ payFee');
+    expect(result.stderr).toContain('Precondition failed');
+    expect(result.stdout + result.stderr).not.toContain('\x1b');
+    expect(result.stdout + result.stderr).not.toMatch(/\r(?!\n)/);
+  },
+  15000,
+);

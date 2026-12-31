@@ -5,7 +5,7 @@ sidebar_label: 'Isolated checks'
 
 # Isolated checks of class methods
 
-`vsc check --isolated` checks only the annotated functions and methods of a JavaScript file, and this page covers read-only methods, functions with a class argument, plain objects, branches and loops, named entry values, and tests for the fields that a proof assumes.
+`vsc check --isolated` checks only annotated functions and methods in a JavaScript file.
 
 The first example of a method that changes fields is in [check class methods in isolation](../classes.md#check-class-methods-in-isolation).
 

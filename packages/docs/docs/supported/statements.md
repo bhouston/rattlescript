@@ -5,8 +5,6 @@ sidebar_label: Statements
 
 # Statements, `throw` and `try`
 
-This page lists which conditions, loops, locals, `switch` statements, operators on constants, `throw` and `try` statements a checked function can use.
-
 | Feature                             | Status      | Notes                                                                                                                                                                                                                               |
 | ----------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `if`, `else`, ternary, early return | Supported   | A condition can be [any scalar](#values-as-conditions).                                                                                                                                                                             |
@@ -21,8 +19,9 @@ This page lists which conditions, loops, locals, `switch` statements, operators 
 | `try`, `catch`, `finally`           | Supported   | The [caught value is unknown](#try-catch-and-finally). It can only be thrown again.                                                                                                                                                 |
 | Repeated and shadowed names         | Supported   | Names follow [TypeScript's scoping rules](../tsconfig.md). Methods and isolated functions can shadow only scalar names.                                                                                                             |
 | `var`                               | Partial     | Where it behaves [like `let`, or like a constant](#variables-declared-with-var) at the top level. Not in `.vts` files.                                                                                                              |
-| Module-level `let`                  | Unsupported | A function cannot use one, except for [arrow functions](functions.md#let-arrows). Module-level constants work in the default mode.                                                                                                  |
+| Module-level `let`                  | Partial     | With a [number](#module-variables-that-change) or an [arrow function](functions.md#let-arrows). Module-level constants work in the default mode.                                                                                    |
 | `console.log` and similar calls     | Supported   | As a statement, with [scalar arguments](#console-output).                                                                                                                                                                           |
+| `clearTimeout`, `clearInterval`     | Supported   | As a statement, to [stop a timer](#timers).                                                                                                                                                                                         |
 | `**`                                | Partial     | On [integer constants](#powers-of-constants), as in `10 ** 8`, and as `2 ** x` or `x ** 2`.                                                                                                                                         |
 | `%` on fractions                    | Partial     | [`x % 1` and `Math.round(x) % 60`](../numbers.md#integer-division), with a safe rounded value. `%` works on `int` and `bigint`.                                                                                                     |
 | Bitwise operators                   | Partial     | [On numbers](../numbers.md#32-bit-operators). On `bigint`, only [`<<` and `>>` by a literal](../numbers.md#bigint-shifts-and-conversions).                                                                                          |
@@ -106,13 +105,33 @@ export function truncate(s: string, n: int): string {
 - The report names the functions that may throw, because their contracts do not say for which inputs they return. With `--json` and in the API, `mayThrow` lists them.
 - A function is on the list if it contains a `throw`, takes a [promise](async.md), or calls a function on the list or a [function of a package](../contracts.md#a-package-function-may-throw), even if no input reaches the `throw`. If callers must never see the error, state the condition with `@requires` as well.
 - A call that throws ends the caller too. After the call, the caller knows the postconditions of the callee.
-- A function can throw `new` with `Error`, `EvalError`, `RangeError`, `ReferenceError`, `SyntaxError`, `TypeError` or `URIError`, and at most a message. The message can be a string, or a template or sum with numbers, booleans, `null` and `undefined`. Its own checks apply, such as array bounds.
-- A named, undecorated, empty subclass of one of those errors is also supported, including a class imported from another project file, as in `export class InputError extends Error {}`.
+- A function can throw a new `Error`, `EvalError`, `RangeError`, `ReferenceError`, `SyntaxError`, `TypeError` or `URIError` with at most a message. `throw Error(message)` without `new` is the same. The message can be a string, or a template or sum with numbers, booleans, `null` and `undefined`. Its own checks apply, such as array bounds.
+- A named, undecorated, empty subclass of one of those errors is also supported, including a class imported from another project file, as in `export class InputError extends Error {}`. It needs `new`.
+- A standard error can get fields before it is thrown, as in the next example. In JavaScript, give the local a type such as `/** @type {Error & { code?: number }} */` on the line before it.
+
+```ts
+import { ensures } from '@verifyscript/core';
+
+interface CodedError extends Error {
+  code: number;
+}
+
+export function check(x: number): number {
+  ensures((result: number) => result >= 0);
+  if (!(x >= 0)) {
+    const e = new RangeError('negative') as CodedError;
+    e.code = 7;
+    throw e;
+  }
+  return x;
+}
+```
 
 **Limits.**
 
 - Some permitted input must return. If the solver proves that every input throws, the check fails with `Every permitted input throws, so the postconditions say nothing`. A function in which every path ends in a `throw` is rejected.
-- Constructors, fields, options such as `{ cause }` and other thrown values are rejected.
+- An error class with a constructor or fields, options such as `{ cause }` and other thrown values are rejected.
+- An error in a local can only get fields with plain names and be thrown by the same function. Nothing can read it, copy it or pass it on.
 - A possible prototype change in the project can replace the base constructor of an error subclass, so it prevents this check.
 - Contracts, assertions, lemmas, specifications and array callbacks cannot throw or call a function that may.
 - A call while the module loads can throw a `ReferenceError` if the function reads a constant before its declaration runs. [The report can miss this error](../verification.md#what-a-passing-check-means).
@@ -224,6 +243,10 @@ A statement such as `console.warn('Invalid count', count)` checks each argument.
 - The verifier assumes the standard host console. Output may throw and does not change program values.
 - Isolated JavaScript includes the logging declarations. In a TypeScript project, include the platform types that declare the console.
 
+## Timers
+
+A function can stop a timer with `clearTimeout(id)` or `clearInterval(id)`, as a statement. The argument is a number, a string, `null` or `undefined`. The verifier assumes the standard function of the host, which changes no value that the program can read. A timer object of Node.js is unsupported.
+
 ## Assignments as values
 
 An assignment to a `let` local or a parameter can be part of a larger expression.
@@ -247,6 +270,27 @@ It is checked as `value = +value` before the statement, so everything after it r
 - Whatever JavaScript evaluates before it in the statement can only be a name or a constant, and cannot read the variable. So `f(x, x = 1)` and `g() + (x = 1)` are rejected.
 - The value is a string, a number, a boolean, another scalar or a `Date`. An array, an object, a `Map` or a `Set` needs a statement of its own, with the [rules for its type](../vts/collections.md).
 - Elsewhere, write the assignment in its own statement. `++` and compound assignments such as `+=` have [their own places](../vts/loops.md#update-a-counter-in-an-index).
+
+## Module variables that change
+
+A function can read and change a top-level `let` that holds a number, such as a counter for ids:
+
+```ts
+let count = 0;
+
+/** @ensures result >= 0 */
+export function nextId(): number {
+  return count++;
+}
+```
+
+Other functions can change the variable during any call or `await`. So each read gives an unknown number, also directly after a write, and two reads can differ. Read the variable into a `const` to use one value twice.
+
+- If the file only counts, with `++`, `--` and assignments of number literals, each read is between the least and the greatest value that this can give. Above, it is never negative and never `NaN`. After any other assignment, or with a literal beyond `2 ** 53`, a read can give any number, also `NaN`.
+- Each assignment in the file must give a number whatever its types say, because a value of type `any` could be a string. Arithmetic with literals or with the variable does, and so does a unary plus, as in `count = +value`. After `count = value`, no function can use the variable.
+- Assignments can be `=`, `++`, `--` or arithmetic, such as `+=`. The variable cannot be read in a contract, the condition or update of a loop, or a function inside the function.
+- The variable must start with such a value, and its type can only be `number` or left out. It must be in a module, and the function in the same file. Methods of a class in a TypeScript file cannot use it.
+- With `--isolated`, each read gives any number, also if the file only counts.
 
 ## Powers of constants
 

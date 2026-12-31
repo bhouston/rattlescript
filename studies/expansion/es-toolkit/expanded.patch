@@ -1,5 +1,18 @@
+diff --git a/src/compat/math/inRange.ts b/src/compat/math/inRange.ts
+index d600102a..2937c658 100644
+--- a/src/compat/math/inRange.ts
++++ b/src/compat/math/inRange.ts
+@@ -17,6 +17,8 @@ import { toNumber } from '../util/toNumber.ts';
+  * const result1 = inRange(3, 5); // result1 will be true.
+  * const result2 = inRange(1, 2, 5); // result2 will be false.
+  * const result3 = inRange(-2, -4); // result3 will be true, the range is [-4, 0).
++ * @ensures both: implies(maximum !== undefined && Number.isFinite(minimum) && Number.isFinite(maximum), result === (value >= Math.min(minimum, maximum) && value < Math.max(minimum, maximum)))
++ * @ensures one: implies(maximum === undefined && Number.isFinite(minimum), result === (value >= Math.min(0, minimum) && value < Math.max(0, minimum)))
+  */
+ export function inRange(value: number, minimum: number, maximum?: number): boolean {
+   minimum = toFinite(minimum);
 diff --git a/src/compat/util/gt.ts b/src/compat/util/gt.ts
-index 1166d8a..0cca48a 100644
+index 1166d8a4..0cca48a7 100644
 --- a/src/compat/util/gt.ts
 +++ b/src/compat/util/gt.ts
 @@ -12,6 +12,13 @@ import { toNumber } from './toNumber.ts';
@@ -17,7 +30,7 @@ index 1166d8a..0cca48a 100644
    if (typeof value === 'string' && typeof other === 'string') {
      return value > other;
 diff --git a/src/compat/util/gte.ts b/src/compat/util/gte.ts
-index af71c8e..5571da3 100644
+index af71c8ed..5571da3d 100644
 --- a/src/compat/util/gte.ts
 +++ b/src/compat/util/gte.ts
 @@ -12,6 +12,13 @@ import { toNumber } from './toNumber.ts';
@@ -35,7 +48,7 @@ index af71c8e..5571da3 100644
    if (typeof value === 'string' && typeof other === 'string') {
      return value >= other;
 diff --git a/src/compat/util/lt.ts b/src/compat/util/lt.ts
-index f42cbb5..a6bbca7 100644
+index f42cbb5e..a6bbca7c 100644
 --- a/src/compat/util/lt.ts
 +++ b/src/compat/util/lt.ts
 @@ -12,6 +12,13 @@ import { toNumber } from './toNumber.ts';
@@ -53,7 +66,7 @@ index f42cbb5..a6bbca7 100644
    if (typeof value === 'string' && typeof other === 'string') {
      return value < other;
 diff --git a/src/compat/util/lte.ts b/src/compat/util/lte.ts
-index faa9905..a8926a3 100644
+index faa99054..a8926a36 100644
 --- a/src/compat/util/lte.ts
 +++ b/src/compat/util/lte.ts
 @@ -12,6 +12,13 @@ import { toNumber } from './toNumber.ts';
@@ -70,8 +83,36 @@ index faa9905..a8926a3 100644
  export function lte(value: any, other: any): boolean {
    if (typeof value === 'string' && typeof other === 'string') {
      return value <= other;
+diff --git a/src/compat/util/toFinite.ts b/src/compat/util/toFinite.ts
+index 2693ec80..ed3273e4 100644
+--- a/src/compat/util/toFinite.ts
++++ b/src/compat/util/toFinite.ts
+@@ -13,6 +13,9 @@ import { toNumber } from './toNumber.ts';
+  * toFinite('3.2'); // => 3.2
+  * toFinite(Symbol.iterator); // => 0
+  * toFinite(NaN); // => 0
++ * @requires value === null || (typeof value !== 'object' && typeof value !== 'function')
++ * @ensures Number.isFinite(result)
++ * @ensures implies(typeof value === 'number' && Number.isFinite(value), Object.is(result, value))
+  */
+ export function toFinite(value: any): number {
+   if (!value) {
+diff --git a/src/compat/util/toInteger.ts b/src/compat/util/toInteger.ts
+index 31ec414b..927d05e4 100644
+--- a/src/compat/util/toInteger.ts
++++ b/src/compat/util/toInteger.ts
+@@ -16,6 +16,9 @@ import { toFinite } from './toFinite.ts';
+  * toInteger('3.2'); // => 3
+  * toInteger(Symbol.iterator); // => 0
+  * toInteger(NaN); // => 0
++ * @requires value === null || (typeof value !== 'object' && typeof value !== 'function')
++ * @ensures Number.isInteger(result)
++ * @ensures implies(typeof value === 'number' && Number.isInteger(value), Object.is(result, value))
+  */
+ export function toInteger(value: any): number {
+   const finite = toFinite(value);
 diff --git a/src/compat/util/toNumber.ts b/src/compat/util/toNumber.ts
-index 205795d..997bee1 100644
+index 205795d3..997bee16 100644
 --- a/src/compat/util/toNumber.ts
 +++ b/src/compat/util/toNumber.ts
 @@ -16,6 +16,13 @@ import { isSymbol } from '../predicate/isSymbol.ts';

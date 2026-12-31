@@ -6,6 +6,7 @@ import type { Arith, Bool } from 'z3-solver';
 //   that the exact result does not pass, such as an operand, 0 or 1.
 // - A sum or a difference of two numbers that is not exactly 0 does not round to 0.
 // - The sign of a product or a quotient is known even if it is 0.
+// The square root of a rounded square needs one more, which holds for base 2: see `rootOfSquare`.
 
 /** The arithmetic operations with facts below. */
 export type Operation = '+' | '-' | '*' | '/' | 'sqrt';
@@ -14,16 +15,32 @@ export type Operation = '+' | '-' | '*' | '/' | 'sqrt';
 const top = 0x7ff0000000000000n;
 const one = 0x3ff0000000000000n;
 
+/** The place of 2 ** -511, the least number whose square is a normal number. */
+const leastFactor = 0x2000000000000000n;
+
 /** Whether a place is that of a number. Every other place stands for NaN. */
 export const isNumber = (a: Arith): Bool => a.ge(-top - 1n).and(a.le(top));
+
+/** The place of the absolute value. */
+const size = (a: Arith) => a.ctx.If(a.lt(0), a.ctx.Int.val(-1).sub(a), a) as Arith;
+
+/**
+ * A fact about `z = Math.sqrt(sum)` for the rounded `square = x * x`. In base 2, the rounded root of a rounded square is
+ * exactly the size of x if the square is a normal number (Boldo, "Stupid is as stupid does: taking the square root of the
+ * square of a floating-point number", 2015). If the square overflows, the root is Infinity. Rounding is monotone, so the
+ * root of a sum that is not below the square is not below that size.
+ */
+export const rootOfSquare = (z: Arith, sum: Arith, square: Arith, x: Arith): Bool =>
+  isNumber(z)
+    .and(size(x).ge(leastFactor))
+    .and(sum.ge(square))
+    .implies(z.ge(size(x)));
 
 /** True facts about `z = x op y`, or about `z = Math.sqrt(x)`. */
 export function roundingFacts(op: Operation, z: Arith, x: Arith, y: Arith): Bool[] {
   const { ctx } = z;
   const minus = (a: Arith) => ctx.Int.val(-1).sub(a);
   const when = (test: Bool, ...facts: Bool[]) => test.implies(ctx.And(...facts));
-  // The place of the absolute value.
-  const size = (a: Arith) => ctx.If(a.lt(0), minus(a), a) as Arith;
   // Comparisons take -0 for 0.
   const plain = (a: Arith) => ctx.If(a.eq(-1), ctx.Int.val(0), a) as Arith;
 

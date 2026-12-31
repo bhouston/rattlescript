@@ -28,7 +28,9 @@ import {
   refuseObjects,
   refuseRestricted,
   scalarAnnotation,
+  canBeFalse,
   scalarUnion,
+  takesScalar,
   type Policy,
 } from './declared-sorts.js';
 import type { ArraySort, Expr, Field, Location, Nullable, Shape, Sort } from '@verifyscript/ir';
@@ -47,13 +49,17 @@ import {
   leaves,
   objectLeaves,
 } from '@verifyscript/ir';
+import { strip } from './inner-functions.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
+import { builtIn } from './extensions.js';
+import { webType } from './patches.js';
 import { dateHint, fail as unsupported, location, Unsupported } from './unsupported.js';
 import { valueSymbol } from './module-scope.js';
-import { asDeclared } from './property-origin.js';
+import { asDeclared, sameForEachKey } from './property-origin.js';
 import { onlyArrays, readKeys, type Keys } from './read-keys.js';
 import { namesOf } from './scopes.js';
+import { commentType } from './syntax.js';
 
 type Fail = (node: ts.Node, reason: string) => never;
 
@@ -65,8 +71,8 @@ function refined(type: string | undefined, sort?: Sort) {
 
 /** A member of an object type or class. A utility type such as Partial<T> can change what its declaration says. */
 interface Member {
-  /** `Record<K, T>` stands for its keys, like an index signature. */
-  node: ts.TypeElement | ts.ClassElement | ClassField | ts.TypeReferenceNode | ts.JSDocPropertyTag;
+  /** `Record<K, T>` and `{ [P in K]: T }` stand for their keys, like an index signature. */
+  node: ts.TypeElement | ts.ClassElement | ClassField | ts.TypeReferenceNode | ts.MappedTypeNode | ts.JSDocPropertyTag;
   optional: boolean;
   readonly: boolean;
   /** The type that TypeScript finds. It can be another one than the declaration gives, as in a generic interface. */
@@ -77,7 +83,7 @@ interface Member {
   changed?: boolean | undefined;
   /** Why no function can read the member. */
   problem?: string | undefined;
-  /** The type that says which keys there are, for an index signature in a utility type and for `Record<K, T>`. */
+  /** The type that says which keys there are, for an index signature in a utility type, `Record<K, T>` and a mapped type. */
   keys?: ts.Type;
 }
 
@@ -86,14 +92,18 @@ const isData = (node: ts.Node): node is Data =>
   ts.isPropertySignature(node) || isClassField(node) || ts.isJSDocPropertyTag(node);
 
 const keyName = (node: Member['node']) => {
-  if (ts.isTypeReferenceNode(node)) return;
+  if (ts.isTypeReferenceNode(node) || ts.isMappedTypeNode(node)) return;
   if (!ts.isJSDocPropertyTag(node)) return memberName(node);
   // `@property {number} p.x` is in the type of the tag of `p`.
   return ts.isIdentifier(node.name) ? node.name : node.name.right;
 };
-/** The type of the values in an index signature or a `Record<K, T>`. */
+/** The type of the values in an index signature, a `Record<K, T>` or a mapped type. */
 const indexType = (node: Member['node']) =>
-  ts.isTypeReferenceNode(node) ? node.typeArguments![1] : ts.isIndexSignatureDeclaration(node) ? node.type : undefined;
+  ts.isTypeReferenceNode(node)
+    ? node.typeArguments![1]
+    : ts.isIndexSignatureDeclaration(node) || ts.isMappedTypeNode(node)
+      ? node.type
+      : undefined;
 
 const declaredMember = (node: Member['node']): Member => ({
   node,
@@ -108,8 +118,7 @@ const declaredMember = (node: Member['node']): Member => ({
 
 /** The type that a field declares. A class can leave it out. */
 const typeOf = (prop: Data): ts.TypeNode | undefined => {
-  if (!ts.isJSDocPropertyTag(prop))
-    return (ts.isBinaryExpression(prop) ? undefined : prop.type) ?? ts.getJSDocType(prop);
+  if (!ts.isJSDocPropertyTag(prop)) return (ts.isBinaryExpression(prop) ? undefined : prop.type) ?? commentType(prop);
   const type = prop.typeExpression?.type;
   return type && ts.isJSDocOptionalType(type) ? type.type : type;
 };
@@ -303,6 +312,7 @@ function missing(sort: Nullable, loc: Location): Expr {
 export function padding(sort: Sort, loc: Location): Expr {
   if (isNullable(sort)) return missing(sort, loc);
   if (sort === 'unknown') return { kind: 'convert', target: sort, operand: padding('boolean', loc), loc };
+  if (isArray(sort)) return { kind: 'elements', values: [], sort, loc };
   const value = sort === 'bigint' ? 0n : sort === 'boolean' ? false : sort === 'string' ? '' : 0;
   return { kind: 'literal', loc, value, floating: sort === 'float64' || sort === 'float32' };
 }
@@ -540,6 +550,15 @@ export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | u
       );
     return { owner: type, list: tags.map(declaredMember) };
   }
+  // The keys of `keyof T` can take a getter or a question mark from T.
+  if (ts.isMappedTypeNode(type)) {
+    const { constraint } = type.typeParameter;
+    if (!sameForEachKey(type) || !constraint || ts.isTypeOperatorNode(constraint)) return;
+    return {
+      owner: type,
+      list: [{ node: type, optional: false, readonly: false, keys: checker.getTypeFromTypeNode(type) }],
+    };
+  }
   if (!ts.isTypeReferenceNode(type)) return;
   let symbol = checker.getSymbolAtLocation(type.typeName);
   if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
@@ -558,6 +577,13 @@ export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | u
     return utilities.has(symbol.name) ? utilityMembers(type, symbol.name, checker) : undefined;
   }
   const given = checker.getTypeFromTypeNode(type);
+  // A JSDoc name such as Number can resolve to the platform interface,
+  // while TypeScript gives the annotation the primitive type.
+  if (
+    type.flags & ts.NodeFlags.JSDoc &&
+    given.flags & (ts.TypeFlags.Number | ts.TypeFlags.String | ts.TypeFlags.Boolean)
+  )
+    return;
   // `Array` alone in a comment.
   if (checker.isArrayType(given)) return;
   if (ts.isInterfaceDeclaration(declaration)) return interfaceMembers(type, given, symbol, [type], checker);
@@ -745,7 +771,7 @@ function inferredField(
   };
 }
 
-/** What an index signature or `Record<K, T>` says about a key that a function reads. */
+/** What an index signature, `Record<K, T>` or a mapped type says about a key that a function reads. */
 function indexedField({ node, keys }: Member, key: string, checker: ts.TypeChecker) {
   if (!/^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u.test(key) || key === '__proto__')
     unsupported(
@@ -855,7 +881,7 @@ function recordField(
   // An array inside an element is an object of which only the length is known.
   const length: Shape = [{ name: 'length', sort: 'number', refinement: 'uint32' }];
   const nested =
-    array && reading?.lengths?.().has(name)
+    array && (reading?.lengths?.().has(name) || (reading?.arrays && ofPage(whole, checker)))
       ? length
       : ((written ? reading?.unions?.(written, { open: reading.open, budget: reading.budget }, !!names) : undefined) ??
         (written && !reading?.all ? partPair(list, checker, policy) : undefined) ??
@@ -880,6 +906,13 @@ function recordField(
     return { name, ...elements, array: true, ...(names && { nil: admit('boolean') as Nullable }), ...mark };
   }
   return scalarField(name, propType, member, { written, names, admit, ...mark }, checker, policy, defaulted);
+}
+
+/** Whether the elements of an array are browser objects, or can also be null or undefined. */
+function ofPage(array: ts.Type, checker: ts.TypeChecker): boolean {
+  const element = checker.getIndexTypeOfType(checker.getNonNullableType(array), ts.IndexKind.Number);
+  const declarations = element && checker.getNonNullableType(element).getSymbol()?.declarations;
+  return !!declarations?.some(webType);
 }
 
 /** The field for a value that is no object, or an error. */
@@ -931,7 +964,7 @@ function scalarField(
         ? `An element of an array with a fixed length must be a number, a bigint, a boolean, a string, null or undefined, not ${propType.getText()}`
         : 'Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record' +
             (checker.isArrayType(type) || checker.isTupleType(type)
-              ? '. An array in a field can be read only in a parameter that is always one plain object and that no call here changes, or in an object that a function always returns and whose arrays its contract reads. Give the function the array as a parameter of its own'
+              ? '. An array in a field can be read only in a parameter that is one plain object, null or undefined and that no call here changes, or in an object that a function always returns and whose arrays its contract reads. Give the function the array as a parameter of its own'
               : ''),
     );
   }
@@ -1261,6 +1294,12 @@ export function bindings(pattern: ts.ObjectBindingPattern, shape: Shape): [id: t
   });
 }
 
+/** The object that a parameter with a name takes if the call gives none, as in `options = {}`. */
+export function objectLiteralDefault({ name, initializer }: ts.ParameterDeclaration) {
+  const value = initializer && ts.isIdentifier(name) && strip(initializer);
+  return value && ts.isObjectLiteralExpression(value) ? value : undefined;
+}
+
 /** Empty binding patterns can repeat. Keep their record shapes and unnamed field inputs separate. */
 export function parameterKey(param: ts.ParameterDeclaration): string {
   const text = param.name.getText();
@@ -1359,6 +1398,24 @@ export function elementShape(
   return;
 }
 
+/**
+ * The shape of the elements of a parameter that is an array of arrays, as in `ring: number[][]`: the length of each.
+ * What a row holds follows from which array it is. See `cellOf`.
+ */
+export function rowShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
+  const row = arrayType(type, checker)?.element;
+  const element = arrayType(row, checker)?.element;
+  if (!element) return;
+  // Nothing would check the range where a call passes such an array.
+  const range = numericAnnotationName(element, checker);
+  if (range && !['int', 'number'].includes(range))
+    unsupported(element, `The numbers in an array of arrays need the type number or int, not ${range}`);
+  const sort = arraySort(row, checker, policy, 'parameter');
+  const of = sort && (elementSort(sort) as Exclude<Sort, 'object'>);
+  if (!of || of === 'unknown' || of === 'float32' || isNullable(of)) return;
+  return [{ name: 'length', sort: 'number', refinement: 'NonNegativeInteger', row: of }];
+}
+
 /** The fields of the values of a Map that are objects of one plain type. Two keys can have the same object. */
 export function valueShape(type: ts.TypeNode, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
   const given = checker.getTypeFromTypeNode(type);
@@ -1421,6 +1478,35 @@ export function arrayUnion(
   return sort && { sort, kinds };
 }
 
+/**
+ * The object in a union with scalars, such as `{ min: number } | number | undefined`, and the kinds of all members for
+ * `predicate`. There is none for more than one object type.
+ */
+export function objectUnion(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  reading?: Reading,
+): { sort: Shape; nil: 'unknown'; kinds: string } | undefined {
+  const given = type && checker.getTypeFromTypeNode(type);
+  if (!given?.isUnion()) return;
+  const objects = given.types.filter((t) => t.flags & ts.TypeFlags.Object);
+  const [held] = objects;
+  if (objects.length !== 1 || !isObject(held!, checker) || held!.getCallSignatures().length) return;
+  // A type of the platform such as Date is no plain object. `scalarUnion` knows those that can be in a union.
+  if (held!.getSymbol()?.declarations?.some(builtIn)) return;
+  // A scalar in the place of the object would not have the kind `object`.
+  if (canBeFalse(held!, checker) || takesScalar(held!, checker)) return;
+  const kinds = scalarUnion(given, nilOf(given), false, false, held);
+  const members = kinds ? membersOf(type!, checker) : [];
+  const object = members.filter((member) => checker.getTypeFromTypeNode(member).flags & ts.TypeFlags.Object);
+  if (!kinds || object.length !== 1) return;
+  const sort = recordShape(object[0], checker, policy, reading);
+  if (!sort) return;
+  for (const member of members) if (member !== object[0]) refuseRestricted(member, checker, policy);
+  return { sort, nil: 'unknown', kinds };
+}
+
 /** The shape of an element that can be null or undefined: a field without a name, which `elementPath` opens. */
 export const maybeElement = (sort: Shape, nil: Nullable): Shape => [{ name: '', sort, nil }];
 
@@ -1429,6 +1515,6 @@ export const maybeOf = (shape: Shape) =>
   shape[0]?.name === '' ? { sort: shape[0].sort as Shape, nil: shape[0].nil! } : undefined;
 
 /** Whether a record parameter contains a Map or Set. */
-export function collectionFields(shape: Shape): boolean {
+export function collectionFields(shape: readonly Pick<Shape[number], 'collection' | 'sort'>[]): boolean {
   return shape.some((field) => !!field.collection || (typeof field.sort !== 'string' && collectionFields(field.sort)));
 }

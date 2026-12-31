@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, expect, test } from 'vitest';
+import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-isolated-imports-'));
@@ -605,4 +605,114 @@ ${f('wrong', 'number', 'return 1;', '2')}`,
       'Postcondition failed',
     ]),
   );
+});
+
+describe('imported texts and booleans (#2121)', () => {
+  const texts = `export const greeting = 'hello';
+export const mark = \`a$'\\n\`;
+export const on = true;
+export let changing = 'hello';
+export const joined = 'hel' + 'lo';
+export const cast = /** @type {any} */ ('hello');`;
+  const run = (ensures: string, value: string, type = 'string') =>
+    check({
+      'texts.js': texts,
+      'main.js': `import { greeting, mark, on, changing, joined, cast } from './texts.js';
+/** @param {string} name
+ * @returns {${type}}
+ * @ensures ${ensures} */
+export function f(name) { return ${value}; }`,
+    });
+
+  test.each<[string, string, string?]>([
+    ['result.length === name.length + 5', 'greeting + name'],
+    ["result === 'hello'", 'greeting'],
+    ["result === `a$'\\n`", 'mark'],
+    ['result', 'on', 'boolean'],
+  ])('%s: %s', async (ensures, value, type) => {
+    expect(await run(ensures, value, type)).toMatchObject({ verified: ['f'], diagnostics: [] });
+  });
+
+  test.each([
+    ['result.length === name.length + 4', 'greeting + name', 'string', 'Postcondition failed'],
+    ['!result', 'on', 'boolean', 'Postcondition failed'],
+    ["result === 'hello'", 'changing', 'string', 'Mutable numeric import changing'],
+    ["result === 'hello'", 'joined', 'string', 'Expected a closed numeric import, or one'],
+    ["result === 'hello'", 'cast', 'string', 'Expected a closed numeric import, or one'],
+    ['true', 'greeting', 'number', "Type 'string' is not assignable to type 'number'"],
+  ])('refuses %s: %s', async (ensures, value, type, message) => {
+    const { verified, diagnostics } = await run(ensures, value, type);
+    expect(verified).toEqual([]);
+    expect(diagnostics.map((d) => d.message)).toEqual([expect.stringContaining(message)]);
+  });
+
+  test('a field with a number does not take an imported text', async () => {
+    const box = (body: string, ensures = 'true') => ({
+      'texts.js': texts,
+      'main.js': `import { greeting } from './texts.js';
+export class Box {
+  constructor() {
+    /** @type {number} */
+    this.n = 0;
+    /** @type {string} */
+    this.s = '';
+  }
+  /** @ensures ${ensures} */
+  set() { ${body} }
+}`,
+    });
+    expect(await check(box('this.s = greeting;', "this.s === 'hello'"))).toMatchObject({ verified: ['Box.set'] });
+    expect((await check(box('this.s = greeting;', "this.s === 'hell'"))).verified).toEqual([]);
+    expect((await check(box('this.n = greeting;'))).verified).toEqual([]);
+  });
+});
+
+// The method that `Renderer.size` calls is in a file whose checked text is shorter than the file.
+test('a diagnostic in another checked file keeps its position', async () => {
+  const base = join(dir, String(id++));
+  mkdirSync(base);
+  const files = {
+    'main.js': `import { Layer } from './layer.js';
+class Shape {
+  constructor() { /** @type {number} */ this.side = 1; }
+  /** @returns {number}
+   * @ensures true */
+  area() { return this.side; }
+}
+export class Renderer {
+  constructor() {
+    /** @type {Layer} */
+    this.layer = new Layer();
+    /** @type {Shape} */
+    this.shape = { side: 2, area() { return 3; } };
+  }
+  /** @returns {number}
+   * @ensures true */
+  size() { return this.layer.all.length; }
+  /** @returns {number}
+   * @ensures true */
+  area() { return this.shape.area(); }
+}`,
+    'layer.js': `export class Item { constructor() { this.id = 1; } }
+${'// A comment\n'.repeat(60)}export class Layer {
+  constructor() {
+    /** @type {Item[]} */
+    this.items = [];
+    /** @type {number} */
+    this.n = 1;
+  }
+  /** @returns {Item[]} */
+  get all() { return this.items; }
+  /** @returns {number}
+   * @ensures Object.is(result, this.n) */
+  count() { return this.n; }
+}`,
+  };
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(base, name), text);
+  const paths = Object.keys(files).map((name) => join(base, name));
+  const { verified, diagnostics } = await verify(paths, { isolated: true });
+  expect(verified).toEqual(['Layer.count']);
+  const alone = await verify(paths.slice(0, 1), { isolated: true });
+  expect(diagnostics).toEqual(alone.diagnostics);
+  expect(diagnostics.filter((d) => d.file.endsWith('layer.js')).map((d) => d.line)).toEqual([70]);
 });

@@ -6,9 +6,9 @@ sidebar_label: Overview
 
 # VerifyScript internals
 
-VerifyScript translates each function into a small intermediate language, executes that with symbols in place of values, and asks the [Z3](https://github.com/Z3Prover/z3) solver whether any input can break the contract. This page follows a function through those steps, then explains the design and where it comes from.
+VerifyScript translates each function into a small intermediate language, executes that with symbols in place of values, and asks the [Z3](https://github.com/Z3Prover/z3) solver whether any input can break the contract.
 
-You do not need any of this to use VerifyScript. For what a passing check means, read [how verification works](../verification.md). To work on the code, continue with [the pipeline in code](pipeline.md), the [source map](source-map.md) and [how to change the verifier](changing-the-verifier.md).
+For what a passing check means, read [how verification works](../verification.md). To work on the code, continue with [the pipeline in code](pipeline.md), the [source map](source-map.md) and [how to change the verifier](changing-the-verifier.md).
 
 ## The pipeline
 
@@ -252,6 +252,8 @@ The [comparisons](../comparisons/index.md) show the same task in several of thes
 **Why not Boogie or Viper?** An IR made for JavaScript can represent its numbers, strings and missing values directly and keep a source position on every node, which the diagnostics need. Everything runs in Node or a browser: the TypeScript compiler is JavaScript, and Z3 runs as WebAssembly. There is no other toolchain to install.
 
 This has a cost. Boogie and Viper have been used and studied by many projects, while this translation and engine are used by one, and both are [trusted](../verification.md#what-you-still-have-to-trust). VerifyScript also has no general logic for ownership, such as the permissions in Viper. Two research issues ask whether [Boogie](https://github.com/bhouston/verifyscript/issues/1480) or [Viper](https://github.com/bhouston/verifyscript/issues/1481) would serve it better.
+
+The optional [checked frames experiment](https://github.com/bhouston/verifyscript/issues/2494) asks a narrower question. Can a caller keep facts about fields outside a helper's inferred or declared writes while using only its proved contract? If `a.clear()` can write only `a.x`, then `b.y` stays the same even when `a === b`. Keeping the old value of `b.x` takes a proof that the objects differ or that the call preserves the value. The experiment uses the existing heap and makes no ownership assumption.
 
 **Why one value per field instead of solver arrays?** Representing each field as an SMT array is simpler, and [both were measured](https://github.com/bhouston/verifyscript/blob/main/docs/design/object-ir.md#measurements) on Three.js methods. Methods that write to a single object cost the same. When two writes can reach the same object, arrays leave the aliases and the floating-point arithmetic to Z3 together:
 

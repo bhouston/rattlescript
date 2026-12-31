@@ -119,7 +119,7 @@ test('rejects wrong contracts and parts that can be missing', async () => {
   }
 });
 
-test('a class method has no undefined values, so the part must be present', async () => {
+test('a class method checks that a part is present', async () => {
   const method = (body: string) => `export class C {
   /** @ensures result.length >= 0 */
   f(s: string): string { ${body} }
@@ -130,7 +130,9 @@ test('a class method has no undefined values, so the part must be present', asyn
   for (const body of ["const p = s.split('='); return p.length > 1 ? p[1] : '';", "return s === '' ? s : s.at(-1)!;"])
     expect((await check(method(body))).verified, body).toEqual(['C.f']);
   expect((await check(method('return s.at(-1)!;'))).messages).toEqual([missing('s.at(-1)')]);
-  const report = await check(method("const p = s.split('=')[1]; if (!p) return ''; return p;"));
+  const tested = await check(method("const p = s.split('=')[1]; if (!p) return ''; return p;"));
+  expect(tested).toEqual({ verified: ['C.f'], messages: [] });
+  const report = await check(method("const p = s.split('=')[1]; return p;"));
   expect(report).toEqual({ verified: [], messages: [missing("s.split('=')[1]")] });
 });
 
@@ -210,6 +212,13 @@ const reads: Case[] = [
     "result.length === 2 * s.length && (s === '' || result.startsWith('ab'))",
     "return 'ab'.repeat(s.length);",
   ],
+  ['s: string', 'string', "result === 'x'", "const p = s.split(','); p[0] = 'x'; return p[0];"],
+  [
+    's: string',
+    'string',
+    "result === 'x'",
+    "if (s.length > 9) return 'x'; const p = s.split(','); p.push('x'); return p[p.length - 1];",
+  ],
 ];
 const refused: [...Case, message: string][] = [
   ['s: string', 'number', 'result <= 2', "return s.split(',').length;", 'Postcondition failed'],
@@ -269,8 +278,15 @@ const refused: [...Case, message: string][] = [
   ],
   ['s: string', 'string', 'true', "return s.split(',').at(-2)!;", 'The index is a literal from 0 to 8, or -1'],
   ['s: string', 'string', 'true', "let p = s.split(','); p = s.split(':'); return p[0];", 'Array locals must be const'],
-  ['s: string', 'string', 'true', "const p = s.split(','); p[0] = 'x'; return p[0];", 'array literal'],
-  ['s: string', 'string', 'true', "const p = s.split(','); p.push('x'); return p[0];", 'array literal'],
+  ['s: string', 'string', 'result === s', "const p = s.split(','); p[0] = 'x'; return p[0];", 'Postcondition failed'],
+  ['s: string', 'string', 'true', "const p = s.split(','); p[1] = 'x'; return p[0];", 'Array index out of bounds'],
+  [
+    's: string',
+    'string',
+    "result === 'x'",
+    "if (s.length > 9) return 'x'; const p = s.split(','); p.push('x'); return p[0];",
+    'Postcondition failed',
+  ],
 ];
 
 test('proves reads of the array of a split, lastIndexOf, at and repeat', async () => {

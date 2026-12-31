@@ -28,9 +28,10 @@ import {
 } from '@verifyscript/ir';
 import { basename } from 'node:path';
 import ts from 'typescript';
+import { rowSort } from './lower-records.js';
 import { collectionFields, maybeOf } from './records.js';
 import { present } from './tagged-unions.js';
-import { inertArrowBinding } from './module-scope.js';
+import { defaultArrowName } from './jsdoc.js';
 import { hasIdentityMap, isDate, nilOf } from './declared-sorts.js';
 import type { Parsed } from './syntax.js';
 
@@ -120,6 +121,11 @@ function predicate(e: Expr): string | undefined {
     case 'lengthOf': {
       const value = predicate(e.operand);
       return value && `(${value}).length`;
+    }
+    case 'elementOf': {
+      const value = predicate(e.operand);
+      const index = predicate(e.index);
+      return value && index && `(${value})[${index}]`;
     }
     case 'date': {
       if (e.of !== 'time' && e.of !== 'new') return;
@@ -370,7 +376,8 @@ function samples(sort: Param['sort'] | Shape, array = false): string[] {
   ];
 }
 
-// The functions that a module exports, also through `export { f as g }` and `export default f`.
+// The names that a module exports, also through `export { f as g }` and `export default f`, with their functions.
+// `fn` is absent for a value that is no function literal.
 function exportedFunctions(source: ts.SourceFile) {
   const names = new Map(
     source.statements.flatMap((s): [string, string][] => {
@@ -381,17 +388,28 @@ function exportedFunctions(source: ts.SourceFile) {
     }),
   );
   return source.statements
-    .flatMap((s): ts.Declaration[] =>
-      ts.isVariableStatement(s) ? [...s.declarationList.declarations] : ts.isFunctionDeclaration(s) ? [s] : [],
+    .flatMap((s): (ts.Declaration | ts.ArrowFunction)[] =>
+      ts.isVariableStatement(s)
+        ? [...s.declarationList.declarations]
+        : ts.isFunctionDeclaration(s)
+          ? [s]
+          : ts.isExportAssignment(s) && ts.isArrowFunction(s.expression)
+            ? [s.expression]
+            : [],
     )
     .flatMap((node) => {
-      const fn = ts.isFunctionDeclaration(node) ? node : inertArrowBinding(node) ? node.initializer : undefined;
-      const name = fn && (node as ts.FunctionDeclaration | ts.VariableDeclaration).name?.getText();
-      if (!name || !fn.body) return [];
+      if (ts.isArrowFunction(node)) return [{ name: defaultArrowName, exported: 'default', fn: node }];
+      const name = (node as ts.FunctionDeclaration | ts.VariableDeclaration).name?.getText();
+      if (!name) return [];
       const flags = ts.getCombinedModifierFlags(node);
       const exported =
         flags & ts.ModifierFlags.Default ? 'default' : flags & ts.ModifierFlags.Export ? name : names.get(name);
-      return exported !== undefined ? [{ name, exported, parameters: fn.parameters, body: fn.body }] : [];
+      const value = ts.isVariableDeclaration(node) ? node.initializer : node;
+      const fn =
+        value && (ts.isFunctionDeclaration(value) || ts.isArrowFunction(value) || ts.isFunctionExpression(value))
+          ? value
+          : undefined;
+      return exported !== undefined ? [{ name, exported, fn }] : [];
     });
 }
 
@@ -444,7 +462,7 @@ export function guardExports(
         }),
       );
   for (const fn of functions)
-    if (fn.rowInputs)
+    if (fn.rowInputs || fn.records?.some((r) => rowSort(r.sort)))
       diagnostics.push(parsed.original({ ...fn.loc, message: 'Checked exports do not support matrix parameters' }));
     else if (fn.rows)
       diagnostics.push(parsed.original({ ...fn.loc, message: 'Checked exports do not support nested array results' }));
@@ -458,15 +476,30 @@ export function guardExports(
             message: 'Checked exports cannot rule out getters on extra fields. Use Object.keys and read named fields',
           }),
         );
-  for (const { name, exported, parameters, body } of exportedFunctions(source)) {
-    const fn = functions.find((f) => declaredName(f.name) === name);
-    // A function with a parameter of type never is not checked.
-    if (!fn) continue;
+  for (const { name, exported, fn: literal } of exportedFunctions(source)) {
     const error = (loc: Location, message: string) => parsed.original({ ...loc, message });
+    const fn = literal?.body && functions.find((f) => declaredName(f.name) === name);
+    // A function with a parameter of type never is not checked.
+    if (!fn) {
+      for (const f of functions) {
+        const unguarded = declaredName(f.name);
+        // The methods of a constant object have names such as api.f.
+        if (unguarded === name || unguarded.startsWith(name + '.'))
+          diagnostics.push(
+            error(
+              f.loc,
+              `Checked exports cannot check calls of ${unguarded}. Declare it as a function and export that`,
+            ),
+          );
+      }
+      continue;
+    }
+    const { parameters } = literal;
+    const body = literal.body!;
     const failure = (loc: Location, message: string) => {
       const d = error(loc, message);
       const label = d.clause ? ` [${d.clause}]` : '';
-      return `throw new globalThis.TypeError(${JSON.stringify(`${basename(d.file)}:${d.line}:${d.column} ${name} ${message}${label}`)});`;
+      return `throw new globalThis.TypeError(${JSON.stringify(`${basename(d.file)}:${d.line}:${d.column} ${name === defaultArrowName ? exported : name} ${message}${label}`)});`;
     };
     // The guards run at once and would read the promise, not the value that the contract describes.
     if (fn.promise) {
@@ -512,6 +545,10 @@ export function guardExports(
       );
       continue;
     }
+    if ([...(fn.records ?? []), fn.object].some((r) => r?.nil === 'unknown')) {
+      diagnostics.push(error(fn.loc, 'Checked exports cannot check a value that can be a scalar or an object'));
+      continue;
+    }
     if ([...(fn.records ?? []), fn.object, fn.recordResult].some((r) => r && holdsPair(r.sort))) {
       diagnostics.push(
         error(
@@ -528,7 +565,7 @@ export function guardExports(
     const factories = new Map<string, { optional: boolean }>();
     if (original && postconditions && fn.trusted && fn.fresh && inputs.some((input) => !known.has(input))) {
       const declaration = exportedFunctions(original.source).find((f) => f.name === name);
-      for (const param of declaration?.parameters ?? []) {
+      for (const param of declaration?.fn?.parameters ?? []) {
         const input = param.name.getText();
         if (known.has(input) || param.initializer || param.dotDotDotToken) continue;
         const factory = dateFactory(param, original.checker);
@@ -587,14 +624,18 @@ export function guardExports(
               `((${p.name}) => { ${checked.join('\n')} })(${listed(p.name)});`,
             ]
           : checked;
-        const nil = 'nil' in p ? p.nil : 'when' in p ? (p.when?.sort as Nullable | undefined) : undefined;
+        const nil = ('nil' in p ? p.nil : 'when' in p ? p.when?.sort : undefined) as Nullable | undefined;
         return nil ? unlessMissing(p.name, nil, found) : found;
       }),
       ...fn.params.flatMap((p) => {
         const name = unionOf(p.name);
         return name ? [`if (globalThis.Array.isArray(${name})) {`, ...sortChecks(name, p.sort, argument), '}'] : [];
       }),
-      ...new Set(fn.copied?.map((steps) => copyChecks(steps, argument, record(steps[0]!.name)?.nil).join('\n    '))),
+      ...new Set(
+        fn.copied?.map((steps) =>
+          copyChecks(steps, argument, record(steps[0]!.name)?.nil as Nullable | undefined).join('\n    '),
+        ),
+      ),
       // The checks of a default are those of the type of its parameter, which are above.
       ...fn.requires
         .filter((e) => !(e.kind === 'binding' && e.name.startsWith('#default:')))
@@ -644,7 +685,7 @@ export function guardExports(
       if (factories.has(input)) return input;
       const value = values.find((p) => p.name === input)!;
       if ('array' in value) return input;
-      return entry(input, value.sort, 'nil' in value ? value.nil : undefined);
+      return entry(input, value.sort, 'nil' in value ? (value.nil as Nullable | undefined) : undefined);
     };
     // The clauses read the parameters at entry, so they are arguments that JavaScript evaluates before the body.
     // An arrow function keeps `this` and `arguments`, and a body that throws has no result to check.

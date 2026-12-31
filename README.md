@@ -1,14 +1,13 @@
 <p align="center">
   <a href="https://verifyscript.org/" target="_blank" rel="noopener noreferrer">
-    <img alt="VerifyScript logo" src="packages/docs/static/img/logo.svg" height="96">
+    <img alt="VerifyScript" src="packages/docs/static/img/lockup.svg" width="392">
   </a>
 </p>
-<br/>
 <p align="center">
   <a href="https://www.npmjs.com/package/verifyscript"><img src="https://img.shields.io/npm/v/verifyscript" alt="npm version"></a>
   <a href="https://www.npmjs.com/package/verifyscript"><img src="https://img.shields.io/npm/dw/verifyscript" alt="npm downloads"></a>
   <a href="https://github.com/bhouston/verifyscript/actions/workflows/ci.yml"><img src="https://github.com/bhouston/verifyscript/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/bhouston/verifyscript/actions/workflows/verify.yml"><img src="https://raw.githubusercontent.com/bhouston/verifyscript/verifyscript-badges/verified.svg" alt="Verified core and CLI declarations"></a>
+  <a href="https://verifyscript.org/"><img src="https://raw.githubusercontent.com/bhouston/verifyscript/verifyscript-badges/verified.svg" alt="Verified IR, core and CLI declarations"></a>
   <a href="https://github.com/bhouston/verifyscript/actions/workflows/coverage.yml"><img src="https://raw.githubusercontent.com/bhouston/verifyscript/verifyscript-badges/coverage.svg" alt="Test line coverage"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <a href="https://verifyscript.org/"><img src="https://img.shields.io/badge/docs-VerifyScript-blue" alt="Documentation"></a>
@@ -18,19 +17,20 @@
 
 # VerifyScript
 
-VerifyScript is a JSDoc-powered formal verification tool for JavaScript and TypeScript inspired by [Anthropic’s Rattle](https://github.com/anthropics/rattle). Write a contract beside a function and VerifyScript looks for inputs that break it without running your code.
+VerifyScript checks JSDoc contracts in JavaScript and TypeScript. It uses formal verification to look for inputs that break a contract without running your code.
 
 [Playground](https://verifyscript.org/playground) · [Tutorial](https://verifyscript.org/docs/tutorial) · [Case studies](https://verifyscript.org/docs/case-studies) · [Documentation](https://verifyscript.org/) · [FAQ](https://verifyscript.org/docs/faq)
 
-It is designed to be adopted incrementally: start with one function and grow coverage over time. To let your coding agent set it up, open your project and give it this prompt:
+Start with one function. To have a coding agent set up VerifyScript, open your project and give it this prompt.
 
 ```text
-Set up VerifyScript in this project and start verifying it. Follow https://verifyscript.org/docs/agent-setup
+Use this guide to set up VerifyScript in this project:
+https://verifyscript.org/docs/agent-setup
 ```
 
 ## Check your first contract
 
-In your project, install VerifyScript as a development dependency and add a script that runs its `vsc` command to `package.json`:
+Run these commands to install VerifyScript and add a `verify` script to `package.json`.
 
 ```sh
 npm install --save-dev verifyscript
@@ -88,7 +88,7 @@ VerifyScript runs locally on Node.js 22.12 or later. It checks a [subset of Java
 - **Tests** run your code on the inputs you thought of. VerifyScript considers every input the contract permits, within its [model of JavaScript](packages/docs/docs/verification.md). Tests run the code you ship, so keep them.
 - **TypeScript types** describe the shape of values. The buggy `amountDue` passes strict type checking. A contract can describe the values themselves, such as `result >= 0n` or `coupon <= price`.
 
-A contract is also shorter than most implementations. When an AI agent writes the function, you can review the contract and let the checker look for inputs that break it. See [using VerifyScript with AI agents](packages/docs/docs/ai-agents.md).
+When [an AI agent writes code](packages/docs/docs/ai-agents.md), review the contract first. VerifyScript can then check the implementation against it.
 
 ## Write contracts
 
@@ -113,6 +113,8 @@ export function discount(price: bigint, coupon: bigint): bigint {
 ```
 
 Plain `number` means a real JavaScript number, including fractions, NaN and infinities. Declare the [narrowest type](packages/docs/docs/numbers.md#narrow-your-numbers) that is true, such as `int` for safe integers or `uint8` for bytes. Built-in checks cover array bounds, safe integer overflow and `bigint` division by zero, even when a function has no `@ensures`.
+
+To share project settings, add [`verify.config.ts` or `verify.config.js`](packages/docs/docs/config.md) and run `npx vsc`. CLI flags override the defaults. Config files execute as code. Use `--no-config` to skip them.
 
 In an existing JavaScript file, `vsc check --isolated file.js` checks only the functions that carry contracts. In a TypeScript project, `vsc check` without files uses your [`tsconfig.json`](https://verifyscript.org/docs/tsconfig) and checks the functions with contracts and the code that their proofs use. Add `--watch` to check again whenever a file changes, or [see failures in your editor](packages/docs/docs/editor.md). Failed checks exit with code 1, and `--format github` adds annotations to pull requests in GitHub Actions. [Add a verified coverage badge](badge/README.md) to your README. The [JSDoc guide](packages/docs/docs/jsdoc.md) covers loops, arrays and helper functions.
 
@@ -153,7 +155,7 @@ VerifyScript also reads contracts from the type declarations of [packages you im
 
 ## What "verified" means
 
-It means the solver found no permitted input that breaks the stated contract or the built-in checks, under [these assumptions](packages/docs/docs/verification.md#what-you-still-have-to-trust). It does not mean the contract says everything you want. An `amountDue` that always returned `0n` would pass the contract above. Adding `@ensures coupon + credit > price || result === price - coupon - credit` rules that out.
+Under [these assumptions](packages/docs/docs/verification.md#what-you-still-have-to-trust), the solver ruled out every permitted input that could break the contract or a built-in check. A weak contract can still let bugs through. For example, an `amountDue` that always returns `0n` satisfies the contract above. Add `@ensures coupon + credit > price || result === price - coupon - credit` to rule that out.
 
 You are trusting VerifyScript's translation of your code, Z3, any library contracts used, the JavaScript emitter for `.vts` files, and the JavaScript runtime. A wrong "verified" result is a serious bug. Please [report it](SECURITY.md).
 

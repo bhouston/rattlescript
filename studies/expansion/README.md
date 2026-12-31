@@ -1,6 +1,6 @@
 # Case study contracts
 
-Run [Study coverage](https://github.com/bhouston/verifyscript/actions/workflows/studies.yml) with **Run workflow**. Each job checks out one source revision from [projects.json](projects.json) and runs the workspace verifier. Where dependencies are needed, the job installs them with lifecycle scripts disabled.
+Run [Study coverage](https://github.com/bhouston/verifyscript/actions/workflows/studies.yml) with **Run workflow**. Enter project names to run only those studies. Each job checks out one source revision from [projects.json](projects.json) and runs the workspace verifier. Where dependencies are needed, the job installs them with lifecycle scripts disabled.
 
 To check a single project locally, build VerifyScript with `pnpm build` and use a disposable checkout of the study fork. For example, from the VerifyScript root, run the following commands.
 
@@ -15,7 +15,7 @@ node studies/expansion/compare.mjs "$name" "$target"
 
 ## Contracts on study branches
 
-For projects with a `proofs` list, the `verifyscript-contracts` branch contains the contracts. The manifest records the upstream repository, the original commit in `base`, the fork commit in `ref` and the CLI arguments. The job saves `study-results/fork.json`. It checks each file and function name against the list, requires a nontrivial postcondition and rejects diagnostics. Each function counts once. The Immer check erases TypeScript types with Node before checking the same function bodies in isolation.
+For projects with a `proofs` list, the `verifyscript-contracts` branch contains the contracts. The manifest records the upstream repository, the original commit in `base`, the fork commit in `ref` and the CLI arguments. With an empty argument list, the job uses the `verify.config.js` of the fork. The job saves `study-results/fork.json`. It checks each file and function name against the list, requires a nontrivial postcondition and rejects diagnostics. Each function counts once. The Immer check erases TypeScript types with Node before checking the same function bodies in isolation.
 
 [The inventory](inventory.mjs) counts JavaScript and TypeScript function bodies in the production paths listed in `roots` on the fork. That includes methods, accessors, arrows, nested functions and callbacks. It excludes constructors, declarations without bodies and test files. The count includes any helpers extracted on the branch. The reports describe those changes and each proof's input assumptions. A proof of a helper leaves its callers and the rest of the library unchecked.
 
@@ -32,3 +32,26 @@ For entries with an `added` list, the job checks the pinned checkout, applies th
 Each job uploads both JSON reports, and a third one from `vsc check --review` of the patched files, whose `strength` says [how much each contract rules out](../../packages/docs/docs/ai-agents.md#review-the-contract). It requires all original proof names and each additional entry in `added`, including repeated names. A contract can also strengthen an existing proof without adding a function. The study counts explicitly contracted functions once. CLI output can include unannotated dependencies. PixiJS has a known diagnostic for replacement of `Rectangle.containsRect` in `init.ts`, and Recharts has one for the hidden type errors that `RechartsAnimation` depends on. The job accepts each only if it also occurs on the unpatched checkout.
 
 The [Three.js study](https://github.com/bhouston/three.js/tree/proofscript-math/verification) maintains its contracts and checks the full inventory on the fork. VerifyScript checks its own helpers through `check:core` in regular CI.
+
+## Measuring the effect of strict stores
+
+Select `strict_stores` in **Study coverage** or add `--strict-stores` after the target directory in the local command. For each project the runner checks the same contracted source twice, once with the default settings and once with `--strict-stores`. For projects with patches, it applies the patch before both checks. The comparison skips inventory assertions, supplementary writes and contract review. Run ordinary coverage separately to check the inventory.
+
+Each project's artifact includes the two sets of raw reports and `strict-stores.json`. The comparison counts each file and qualified name once if its verified contract has a nontrivial postcondition. It lists losses and gains separately, records the baseline diagnostic count and includes new diagnostics with their reasons. A diagnostic can affect several proofs. Only explicit affected declarations appear under `affected`.
+
+Download the artifacts to an empty directory and compare the number of reports with the projects requested. Failed jobs may be missing. The reason counts below count diagnostics, so they can differ from the number of lost proofs.
+
+```sh
+gh run download "$run" -D results
+jq -s '{projects:length, baseline:map(.baseline)|add, strict:map(.strict)|add,
+  lost:map(.lost|length)|add, gained:map(.gained|length)|add,
+  reasons:map(.diagnostics[].reason)|group_by(.)|map({reason:.[0],count:length})}' results/*/strict-stores.json
+```
+
+## Compare method and store effects
+
+In Study coverage, choose one `effects` value. It takes precedence over `strict_stores`. The local equivalents are `--frames` and `--identity` after the checkout directory. Frames compares expansion with `--checked-frames`. Identity compares `--strict-stores` with the same audit plus `--store-identity`. Use a branch that implements the selected option. Both checks use the same contracted checkout including any patch.
+
+Each artifact contains the raw JSON checks and `effects.json`. Compare `lost` and `gained` by declaration, and inspect new `diagnostics` and `resolved` diagnostics separately. Each side contains distinct selected call sites, even if proof failed, and counts only verified declarations with nontrivial postconditions. The runner uses `check --json --study-metrics` to sum solver attempts, resource units and elapsed verification milliseconds across invocations. Peak RSS is the largest process high-water mark in KiB. Run several pairs on comparable workers before drawing conclusions about speed.
+
+To inspect permission inference on a single check, run `vsc check --json --study-metrics --checked-frames` with the usual project or file arguments. Each entry in `metrics.sites` includes `reads` and `writes` relative to the callee. The corresponding `readsSource` and `writesSource` values are `inferred` or `declared`. A declared list can allow more than the body uses. Review inferred fields before pinning a dependency boundary with `@reads` or `@writes`. An empty declared list means `none`. The `retries` count records checks repeated with expansion after an abstract failure. Solver measurements include both attempts.

@@ -1,14 +1,12 @@
 # Will it work on my code?
 
-This page says which code VerifyScript checks best, lists every feature with its status, and explains the default and the isolated mode of `vsc check`.
-
 ## What works best
 
-VerifyScript works best on small synchronous functions that compute a value, such as prices, ranges, indices, paging and geometry. Most application code is outside the subset, so put the logic you care about in its own function and check that.
+Start with a small synchronous function that calculates a price, index, range or position. Most application code uses features outside the supported subset. Extract the logic you want to check into its own function.
 
-- [Common functions](common-functions.md) has complete examples that verify as written.
-- [Common rejections](supported/rejections.md) explains the message of a failed check.
-- [Left out on purpose](unsupported.md) says what to write for the few features, such as enums and `arguments`, that are left out on purpose.
+- [Common functions](common-functions.md) gives examples you can check as written.
+- [Common rejections](supported/rejections.md) explains how to fix common errors.
+- [Left out on purpose](unsupported.md) lists alternatives to unsupported features such as enums and `arguments`.
 
 ## Feature index
 
@@ -63,7 +61,7 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 | `Date`                                    | Partial     | [Parameters and results](supported/dates.md) of top-level functions                                                                                                   |
 | Zod schemas                               | Partial     | [`parse`, `safeParse` and `z.infer`](contracts.md#zod-schemas)                                                                                                        |
 | Effect 3 schemas                          | Partial     | [`Schema.decodeUnknownSync` and `typeof S.Type`](contracts.md#effect-schemas)                                                                                         |
-| `as` casts                                | Partial     | On a value of type `unknown` or `any`, and [`as const`](supported/values.md)                                                                                          |
+| `as` casts                                | Partial     | On a value of type `unknown` or `any`, to a [list of literals](supported/values.md#literal-types), and `as const`                                                     |
 | Enums                                     | Unsupported | [On purpose](unsupported.md#enums). Write a union of the values, such as `0 \| 1`.                                                                                    |
 
 ### Arrays and collections
@@ -73,7 +71,7 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 | Reading `xs[i]`                                                                    | Supported   | The index must be [provably valid](supported/arrays.md).                                                                                                                          |
 | `map`, `filter`, `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex` | Supported   | With [inline arrow callbacks](vts/collections.md#check-array-callbacks)                                                                                                           |
 | `includes`, `indexOf`, `slice`, `join`, array spread                               | Supported   | [The rules](vts/collections.md#search-copy-and-join-arrays)                                                                                                                       |
-| `flatMap`                                                                          | Partial     | [Fixed-length array literals or a split on a nonempty literal separator](vts/collections.md#flatten-an-array-of-parts) in executable code.                                        |
+| `flatMap`                                                                          | Partial     | [Equal-length array literals or a split on a nonempty literal separator](vts/collections.md#flatten-an-array-of-parts) in executable code.                                        |
 | `reduce`                                                                           | Partial     | Needs an initial value, and usually an [`invariant`](vts/collections.md#fold-an-array-with-reduce)                                                                                |
 | Building a local array with `push`                                                 | Partial     | Usually needs [loop invariants](vts/collections.md#build-an-array-with-push)                                                                                                      |
 | Arrays of objects                                                                  | Partial     | [Reads, searches, `filter`, `slice`, `map` and `toSorted`](vts/collections.md#read-an-array-of-records)                                                                           |
@@ -105,7 +103,7 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 | Generators                          | Partial     | [Async generators](supported/async.md#async-generators) of scalars that a `for await` loop reads. Others are unsupported.                                                            |
 | `var`                               | Partial     | Where it behaves [like `let`, or like a constant](supported/statements.md#variables-declared-with-var)                                                                               |
 | Locals without an initial value     | Supported   | [Scalars](supported/statements.md#locals-without-an-initial-value)                                                                                                                   |
-| Module-level `let`                  | Unsupported | Use a module-level [constant](supported/statements.md), except for [arrow functions](supported/functions.md#let-arrows).                                                             |
+| Module-level `let`                  | Partial     | With a [number](supported/statements.md#module-variables-that-change) or an [arrow function](supported/functions.md#let-arrows). Otherwise use a constant.                           |
 | Repeated and shadowed names         | Supported   | [TypeScript's scoping rules](supported/statements.md)                                                                                                                                |
 | Recursion                           | Supported   | Needs [`@decreases`](supported/functions.md).                                                                                                                                        |
 | Calls between checked functions     | Supported   | The caller knows the [contract of the callee](supported/functions.md#calls-as-statements).                                                                                           |
@@ -143,7 +141,7 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 - **For a new module, or TypeScript,** use `vsc check file.ts`. Every function in the file should be typed and supported.
 - **For a [TypeScript project](tsconfig.md),** run `vsc check` without files. It checks the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked).
 
-A default check fails if any function in the file is unsupported, although it still [checks the others](supported/files.md#code-that-is-not-checked). A TypeScript error stops it from verifying anything in the file. The first errors are often TypeScript's, such as `TS7006 Parameter 'url' implicitly has an 'any' type` or `TS2304 Cannot find name 'fetch'`.
+A default check fails if any function in the file is unsupported, although it still [checks the others](supported/files.md#code-that-is-not-checked). A TypeScript error stops it from verifying anything in the file, except [a missing type in an imported file](supported/files.md#imports-and-exports). The first errors are often TypeScript's, such as `TS7006 Parameter 'url' implicitly has an 'any' type` or `TS2304 Cannot find name 'fetch'`.
 
 |                                          | Default                                                                                                                                        | `--isolated`                                                                                                                                                                                                |
 | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

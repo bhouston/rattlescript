@@ -22,6 +22,7 @@ import { javascriptFile } from './extensions.js';
 import { constantFits, numericAnnotationName, numericClaim, typeFits } from './jsdoc-numeric.js';
 import { MethodSources } from './method-source.js';
 import { topLevel } from './untrusted.js';
+import { commentReturnType, commentType } from './syntax.js';
 
 /** A field that an invariant reads. The owner is undefined if TypeScript does not know the type of the object. */
 type Read = { owner?: ts.Type | undefined; key: string };
@@ -50,10 +51,15 @@ export const keyOf = (node: ts.PropertyAccessExpression | ts.ElementAccessExpres
       ? node.argumentExpression.text
       : undefined;
 
-/** Whether a change can be one of a field. The type of a calculated key can list its names. */
+/** Whether a change can be one of a field. */
 export function changes({ key, node }: FieldChange, name: string, checker: ts.TypeChecker) {
   if (key !== undefined || !ts.isElementAccessExpression(node)) return key === name;
-  const given = checker.getTypeAtLocation(node.argumentExpression);
+  return canName(node.argumentExpression, name, checker);
+}
+
+/** Whether the type of a calculated key says that it can be this name. The type string by itself does not. */
+export function canName(index: ts.Expression, name: string, checker: ts.TypeChecker) {
+  const given = checker.getTypeAtLocation(index);
   const type = checker.getBaseConstraintOfType(given) ?? given;
   const types = type.isUnion() ? type.types : [type];
   // The key of `K extends keyof T` can be any name.
@@ -931,7 +937,7 @@ export function outsideStores(
     return own.members.every((m) => (m === maker || ts.isPropertyDeclaration(m) ? keeps(m) : true));
   }
 
-  const typeNodeOf = (d: ts.Declaration) => (d as ts.VariableDeclaration).type ?? ts.getJSDocType(d);
+  const typeNodeOf = (d: ts.Declaration) => (d as ts.VariableDeclaration).type ?? commentType(d);
   /** The numeric type that a declaration names directly. */
   const numericType = (d: ts.Declaration | undefined) => d && numericAnnotationName(typeNodeOf(d), checker);
 
@@ -953,7 +959,7 @@ export function outsideStores(
     if (ts.isCallExpression(value)) {
       const callee = checker.getResolvedSignature(value)?.declaration;
       if (!callee || ts.isJSDocSignature(callee) || !hasContractTag(callee)) return false;
-      const name = numericAnnotationName(callee.type ?? ts.getJSDocReturnType(callee), checker);
+      const name = numericAnnotationName(callee.type ?? commentReturnType(callee), checker);
       return !!name && typeFits(name, type);
     }
     if (isAccess(value) && keyOf(value) === 'length' && checker.isArrayType(typeOf(value.expression)))

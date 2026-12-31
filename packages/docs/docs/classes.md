@@ -1,7 +1,5 @@
 # Class methods and isolated checks
 
-This page shows a class with a contract, a method that changes fields and how to choose the checking mode, and lists the pages with the rules for each topic.
-
 ## Check a class in an ordinary module
 
 Put JSDoc contracts on the methods of a top-level class in a JavaScript or TypeScript file and run `vsc check` on it. This is [counter.ts](https://github.com/bhouston/verifyscript/blob/main/examples/classes/counter.ts):

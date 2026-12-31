@@ -4,17 +4,23 @@ description: Use the vsc command to verify JavaScript and TypeScript contracts, 
 
 # CLI guide
 
-The `vsc` command has five subcommands. This page shows the usual call of each, starting with `check`, and links to the generated list of flags.
+Start with `vsc check` to verify contracts. Select a command below for its options.
 
 | Command                                             | What it does                                                               | Runs your code |
 | --------------------------------------------------- | -------------------------------------------------------------------------- | -------------- |
 | [`vsc check`](cli/vsc-check.md)                     | Checks the contracts in JavaScript, TypeScript and `.vts` files.           | No             |
 | [`vsc build`](cli/vsc-build.md)                     | Checks `.vts` modules, then writes JavaScript and TypeScript declarations. | No             |
+| [`vsc export-lean`](cli/vsc-export-lean.md)         | Verifies a bigint function and prints a Lean 4 proof script.               | No             |
 | [`vsc replay`](cli/vsc-replay.md)                   | Checks contracts and runs supported counterexamples on the actual exports. | Yes            |
 | [`vsc suggest`](cli/vsc-suggest.md)                 | Suggests preconditions, postconditions or loop annotations.                | No             |
 | [`vsc explore-aliases`](cli/vsc-explore-aliases.md) | Runs a fixture with each pair of its objects made the same object.         | Yes            |
+| [`vsc export-tla`](cli/vsc-export-tla.md)           | Generates a bounded TLA-ts model for an npm package.                       | No             |
 
 [Install VerifyScript](tutorial.md#1-install) as a development dependency first. The docs show each command as you write it in a `package.json` script. To run one directly in a terminal, put `npx` in front, as in `npx vsc replay file.ts`.
+
+## Set project defaults
+
+Put shared options in [`verify.config.ts` or `verify.config.js`](config.md) and run `vsc`. Command-line options override those defaults. The table above describes execution of source files. The CLI also executes any discovered config and its imports. Use `--no-config` to skip that step.
 
 ## Check contracts
 
@@ -27,7 +33,7 @@ vsc check search.js
 [search.js](https://github.com/bhouston/verifyscript/blob/main/examples/search.js) is a binary search from the repository that you can download.
 
 - With files, `check` checks those files. They can be JavaScript, TypeScript and `.vts` files together.
-- Without files, it checks the project of the [nearest `tsconfig.json`](tsconfig.md).
+- Without files or a configured selection, it checks the project of the [nearest `tsconfig.json`](tsconfig.md).
 - `--isolated` checks only the annotated functions and instance methods of a JavaScript file.
 - `--json` prints the report as JSON.
 - [`--clause-coverage`](diagnostics.md#find-clauses-that-did-not-get-a-proof) prints the status of each clause, including any the checker could not reach.
@@ -35,6 +41,12 @@ vsc check search.js
 - `--init-proof` and `--proof` keep [loop annotations in a separate file](loop-invariants.md#keep-loop-annotations-in-a-separate-file).
 
 [Diagnostics](diagnostics.md) explains each kind of result.
+
+### Follow a check
+
+In a terminal, `vsc check` rewrites one line with the current function. Finished results stay visible. A green ✓ means the proof passed, a red ✗ means the function could not be verified, and warnings appear in orange or yellow. The final report includes source locations and counterexamples. A diagnostic can also mean that verification stopped before a proof began.
+
+For an append-only log without colors or cursor movement, use `vsc check --reporter plain`. The default reporter does this automatically in CI or when either output stream is redirected. Set `NO_COLOR=1` to keep the live line without colors. Structured output, solver tracing, watch, review, coverage, test generation and loop proof commands keep their own output formats.
 
 ### Name files with globs
 
@@ -136,6 +148,10 @@ A reduced example must still satisfy the preconditions and fail the same clause.
 
 When a reduction succeeds, the `Reduced` line shows a JavaScript call you can copy into a test that imports the function. In JSON, the replay's `shrink` object includes the original and reduced calls, the reduced result and the number of attempts. The original diagnostic and replay result stay unchanged.
 
+## Check a package with TLA-ts
+
+Use [TLA-ts generation](exports/tla-ts.md) to check a published export on a finite set of inputs. The guide includes a complete example for `semver`.
+
 ## Numeric counterexamples
 
 With `vsc check`, simple single-return float64 arithmetic contracts get boundary inputs automatically. If the solver is inconclusive, the checker can also try a reproducible sample of inputs. It checks candidates against the original proof obligation without executing your code. Missing a counterexample proves nothing.
@@ -178,3 +194,7 @@ export VERIFYSCRIPT_CRASH_REPORTS=1
 | The versions of VerifyScript and Node.js, and the operating system                         | Your user name, host name and environment      |
 
 As with any request, the server sees your IP address. The report asks Sentry not to store it. `vsc` prints the ID of each report that it sends, which you can add to an issue. [crash-report.ts](https://github.com/bhouston/verifyscript/blob/main/packages/cli/src/crash-report.ts) builds the report.
+
+## Export a Lean proof
+
+Use [Lean generation and certificates](exports/lean.md) to prove a bigint contract in Lean or replay recorded proof steps against your current source.

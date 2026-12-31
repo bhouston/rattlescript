@@ -5,8 +5,6 @@ sidebar_label: 'Subclasses and overrides'
 
 # Subclasses and overrides
 
-This page shows how to check a class that extends another class of the project, and what an override has to keep of the method that it replaces.
-
 ## Subclasses
 
 A class with contracts can extend another class of the project, in the same file or in one that it imports. The base class can have type arguments and can be abstract.

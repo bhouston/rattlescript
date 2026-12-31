@@ -7,11 +7,13 @@ import { arrayValue } from './lower-arrays.js';
 import { guardedPrimitive } from './lower-unknown.js';
 import { external } from './lower-objects.js';
 import { convert, type Lowering, type Mode } from './lowering.js';
+import { unwrap } from './module-writes.js';
 import { integer } from './lower-strings.js';
-import { mathBinding, namedConstant } from './module-scope.js';
+import { mathBinding, namedConstant, valueSymbol } from './module-scope.js';
 import {
   binary as scalarBinary,
   common,
+  compoundOperator,
   numeric,
   opaque,
   parameterName,
@@ -21,7 +23,20 @@ import {
   word,
   type Typed,
 } from './scalar.js';
+import { written } from './object-writes.js';
 import { fail, location } from './unsupported.js';
+import { countedRange, numberVariable } from './var-scope.js';
+
+/** Whether an expression can run other code or change a variable. */
+const hasEffects = (node: ts.Node): boolean =>
+  ts.isCallExpression(node) ||
+  ts.isNewExpression(node) ||
+  ts.isAwaitExpression(node) ||
+  ts.isTaggedTemplateExpression(node) ||
+  !!written(node) ||
+  !!ts.forEachChild(node, hasEffects);
+const isNumber = (node: ts.Expression): boolean =>
+  ts.isNumericLiteral(ts.isPrefixUnaryExpression(node) ? node.operand : node);
 
 // `Number.EPSILON` and other constants. Returns undefined for one without a meaning in this mode.
 export function numberConstant(lowering: Lowering, node: ts.PropertyAccessExpression): Typed | undefined {
@@ -71,6 +86,16 @@ export function conversion(lowering: Lowering, node: ts.Expression, scope: Scope
   const value = lowering.expression(arg!, scope, mode);
   const { sort, expr } = value;
   if (method === 'Boolean') return { sort: 'boolean', expr: truth(value, arg!, fail) };
+  if (sort === 'boolean' && method === 'Number') {
+    const loc = location(node);
+    return integer(lowering, {
+      kind: 'conditional',
+      test: expr,
+      yes: { kind: 'literal', value: 1, loc },
+      else: { kind: 'literal', value: 0, loc },
+      loc,
+    });
+  }
   if (sort === 'unknown' && method === 'Number')
     return {
       sort: 'float64',
@@ -82,7 +107,7 @@ export function conversion(lowering: Lowering, node: ts.Expression, scope: Scope
   if (sort === 'unknown') fail(node, untested(`${method}(x)`));
   // A value of the type stays as it is, also NaN and -0.
   if (method === 'Number' ? numeric(sort) : !test && sort === 'bigint') return value;
-  if (method === 'Number' ? sort !== 'bigint' : !numeric(sort)) {
+  if (method === 'Number' ? sort !== 'bigint' : !numeric(sort) && (method !== 'BigInt' || sort !== 'string')) {
     const { base } = sortParts(sort);
     const way = isNullable(sort)
       ? 'Compare the value with null or undefined first'
@@ -156,6 +181,12 @@ export function mathCall(
       fail(node, 'Expected the global Object object');
     if (node.arguments.length !== 2) fail(node, 'Expected two operands for Object.is');
     const values = node.arguments.map((arg) => lowering.expression(arg, scope, mode));
+    const [one, two] = values.map(({ sort, kinds }) => (kinds ? undefined : sortParts(sort).base));
+    // Only NaN and -0 make a difference between Object.is and ===.
+    if (one === two && (one === 'string' || one === 'bigint' || one === 'boolean')) {
+      const [a, b] = node.arguments as unknown as [ts.Expression, ts.Expression];
+      return scalarBinary(node, loc, '===', a, values[0]!, b, values[1]!, float64, mixed, fail);
+    }
     const generic = values.some(({ sort }) => isGeneric(sortParts(sort).base));
     const unknown = values.some(({ sort }) => sort === 'unknown');
     if (!float64 && !generic && !unknown) return;
@@ -210,14 +241,21 @@ export function mathCall(
 
     const variadic = method === 'min' || method === 'max';
     const spread = variadic && node.arguments.find(ts.isSpreadElement);
-    if (
-      spread &&
-      (method !== 'max' || node.arguments.length < 2 || spread !== node.arguments.at(-1) || lowering.proofContext(mode))
-    )
+    if (spread && lowering.proofContext(mode))
       fail(
         spread,
-        `Spread arguments to Math.${method} are unsupported. Pass individual numbers, as in Math.${method}(a, b), or use a loop with Math.${method}(best, value)`,
+        `Spread arguments to Math.${method} are unsupported in a contract. State what holds for all elements, as in xs.every((x) => result ${method === 'min' ? '<=' : '>='} x)`,
       );
+    const fixed = node.arguments.filter((arg) => arg !== spread);
+    const second = spread && fixed.find(ts.isSpreadElement);
+    if (second) fail(second, `Math.${method} supports one spread argument. Call it once for each array`);
+    // The engine evaluates the fixed arguments before the array, and JavaScript evaluates all of them in order.
+    const after = spread ? node.arguments.slice(node.arguments.indexOf(spread) + 1) : [];
+    const late = after.find(hasEffects);
+    if (late) fail(late, 'Store this value in a const before the call, or put it before the spread');
+    const changed = spread && hasEffects(spread) && after.find((arg) => !isNumber(arg));
+    if (changed)
+      fail(changed, 'The code in the spread runs before this argument. Store the array in a const before the call');
     const arity = method === 'imul' ? 2 : 1;
     if (variadic ? node.arguments.length < 1 : node.arguments.length !== arity)
       fail(node, 'Invalid argument count for Math.' + method);
@@ -225,7 +263,17 @@ export function mathCall(
       // Rounding the binary64 quotient of two safe integers is exact.
       // See integerQuotient in engine.ts.
       const left = lowering.expression(division.left, scope, mode);
-      const right = lowering.expression(division.right, scope, mode);
+      let right = lowering.expression(division.right, scope, mode);
+      // A literal such as 1e7 is a whole number too.
+      const { expr } = right;
+      if (
+        expr.kind === 'literal' &&
+        expr.floating &&
+        expr.value &&
+        Number.isSafeInteger(expr.value) &&
+        left.sort === 'number'
+      )
+        right = { sort: 'number', expr: { ...expr, floating: false } };
       if (left.sort === 'number' && right.sort === 'number') {
         const args: Expr[] = [{ kind: 'binary', loc: location(division), op: '/', left: left.expr, right: right.expr }];
         return { sort: 'number', expr: { kind: 'math', loc, method, args, quotient: true } };
@@ -247,19 +295,23 @@ export function mathCall(
         expr: { kind: 'math', loc, method, args: [convert(value, 'float64', division)] },
       };
     }
-    const fixed = spread ? node.arguments.slice(0, -1) : node.arguments;
     const operands = fixed.map((arg) => lowering.expression(arg, scope, mode));
     if (spread) {
       let source = spread.expression;
       while (ts.isParenthesizedExpression(source)) source = source.expression;
       if (!ts.isArrayLiteralExpression(source) && !checker.isArrayType(checker.getTypeAtLocation(source)))
-        fail(source, 'Math.max spread requires a dense numeric array with standard iteration');
+        fail(source, `Math.${method} spread requires a dense numeric array with standard iteration`);
       const target = ts.isArrayLiteralExpression(source) ? (float64 ? 'float64[]' : 'number[]') : undefined;
       const array = arrayValue(lowering, source, scope, mode, target, true);
       if (!array || (array.sort !== 'number[]' && array.sort !== 'float64[]'))
-        fail(source, 'Math.max spread requires a dense numeric array with standard iteration');
+        fail(source, `Math.${method} spread requires a dense numeric array with standard iteration`);
+      if (!fixed.length && !float64)
+        fail(node, `Math.${method} of an empty array is infinite. Pass a number before the spread`);
       const sort =
-        array.sort === 'float64[]' || operands.some((x) => x.sort === 'float64' || x.sort === 'float32')
+        // Without another argument, an empty array gives an infinite result.
+        !fixed.length ||
+        array.sort === 'float64[]' ||
+        operands.some((x) => x.sort === 'float64' || x.sort === 'float32')
           ? 'float64'
           : 'number';
       const args = operands.map((value, i) => convert(value, sort, fixed[i]!));
@@ -284,4 +336,84 @@ export function mathCall(
       expr: { kind: 'math', loc, method, args },
     };
   }
+}
+
+/**
+ * A read or a write of a top-level `let` with a number. Any call, and code that runs during an `await`, can change it, so
+ * each read gives another unknown number and nothing is known after a write.
+ */
+export function moduleVariable(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  const { checker, float64, mixed, declaration } = lowering;
+  const step =
+    (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && compoundOperator(node.operator)
+      ? node
+      : undefined;
+  const store =
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+    node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+      ? node
+      : undefined;
+  const target = store ? unwrap(store.left) : step ? unwrap(step.operand) : node;
+  // The checker does not know a copy, such as the default of a callee. A module variable there stays refused.
+  if (!ts.isIdentifier(target) || node.getSourceFile() !== declaration.getSourceFile()) return;
+  const variable = valueSymbol(target, checker)?.valueDeclaration;
+  const problem = !!variable && numberVariable(variable, checker);
+  if (problem) fail(target, problem);
+  if (!variable || problem === false) return;
+  // A projection leaves out other code of the file.
+  const range = lowering.projected ? undefined : countedRange(variable as Parameters<typeof countedRange>[0]);
+  const name = target.getText();
+  if (lowering.proofContext(mode) || mode.quantified)
+    fail(node, `The module variable ${name} can change, so only executable code can read it. Read it into a const`);
+  if (!float64 && !mixed)
+    fail(node, `The module variable ${name} can hold any number, so a function that uses it needs the float64 mode`);
+  for (let at: ts.Node = node; at.parent !== declaration; at = at.parent) {
+    const { parent } = at;
+    const again =
+      (ts.isForStatement(parent) && (parent.condition === at || parent.incrementor === at)) ||
+      ((ts.isWhileStatement(parent) || ts.isDoStatement(parent)) && parent.expression === at);
+    if (again || ts.isFunctionLike(parent) || ts.isSourceFile(parent))
+      fail(
+        node,
+        `The module variable ${name} can have another value each time that this code runs. ${again ? 'Read it into a const before the loop' : 'Read it into a const outside this function'}`,
+      );
+  }
+  const loc = location(node);
+  const read: Typed = {
+    sort: 'float64',
+    expr: {
+      kind: 'external',
+      receiver: '',
+      spec: {
+        name: '',
+        params: [],
+        fields: new Set(),
+        float64: true,
+        sort: 'float64',
+        requires: [],
+        // The engine refuses a callback that assumes something, because one value would stand for all of its calls.
+        ensures: range
+          ? range.map((value, i) => ({
+              kind: 'binary',
+              op: i ? '<=' : '>=',
+              left: { kind: 'var', name: 'result', loc },
+              right: { kind: 'literal', value, floating: true, loc },
+              loc,
+            }))
+          : [{ kind: 'literal', value: true, loc }],
+      },
+      args: [],
+      loc,
+    },
+  };
+  if (store?.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+    return { sort: 'float64', expr: lowering.expected(store.right, scope, mode, 'float64') };
+  if (!store && !ts.isPrefixUnaryExpression(node)) return read;
+  const operator = compoundOperator(store ? store.operatorToken.kind : step!.operator);
+  if (!operator) return fail(node, `Write ${name} = ... with the new value`);
+  const one: Typed = { sort: 'float64', expr: { kind: 'literal', value: 1, floating: true, loc } };
+  const right = store ? lowering.expression(store.right, scope, mode) : one;
+  const value = scalarBinary(node, loc, operator, target, read, store?.right ?? target, right, float64, mixed, fail);
+  return { sort: 'float64', expr: convert(value, 'float64', node) };
 }

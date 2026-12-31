@@ -7,10 +7,10 @@ import { verify, verifyWithAssumptions } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-accessors-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
-function check(text: string) {
-  const path = join(dir, 'accessors' + id++ + '.js');
+function check(text: string, extension = '.js') {
+  const path = join(dir, 'accessors' + id++ + extension);
   writeFileSync(path, text);
-  return verify([path], { isolated: true, numericMode: 'float64' });
+  return verify([path], { isolated: extension === '.js', numericMode: 'float64' });
 }
 async function failure(text: string) {
   return (await check(text)).diagnostics[0];
@@ -346,6 +346,23 @@ test('getters read declared nested data fields and array lengths', async () => {
   ]);
 });
 
+test('the length of an array in a field is not the getter of a class', async () => {
+  const ring = (type: string, value: string) => `export class Ring {
+  private edges: ${type} = ${value};
+  get length(): number { return this.edges.length; }
+  /** @ensures result === (this.edges.length >= 4) */
+  long(): boolean { return this.edges.length >= 4; }
+}
+`;
+  for (const type of ['number[]', 'readonly string[]', 'ReadonlyArray<number>', 'number[][]'])
+    expect(await check(ring(type, '[]'), '.ts'), type).toEqual({ verified: ['Ring.long'], diagnostics: [] });
+  const other = await check(
+    `class Other { n = 0; get length() { return this.n++; } }\n${ring('Other', 'new Other()')}`,
+    '.ts',
+  );
+  expect(other.verified).toEqual([]);
+});
+
 test('a nested getter resolves a JSDoc-only class in a sibling module', async () => {
   writeFileSync(join(dir, 'Shared.js'), 'export class Shared { constructor() { this.count = 0; } }');
   const text = nested.replace(/class Buffer \{[^]*?\n\}\n/, '').replace('{Buffer}', '{Shared}');
@@ -403,7 +420,6 @@ test.each([
     /^Expected a class without a base class that declares missing$/,
   ],
   ['/** @type {Buffer} */', '', /^Cannot tell whether count is a data field of data/],
-  ['this.count = count;', '/** @type {boolean} */ this.count = true;', /^Expected float64, got boolean$/],
   // Only an ordinary array has a modeled length, and nothing else of it is modeled.
   [
     'this._instanceInfo = [];',
@@ -428,6 +444,18 @@ test.each([
   expect(result.verified).not.toContain(nestedNames[last]);
   expect(result.verified.length).toBeGreaterThan(0);
   expect(result.diagnostics[0]?.message).toMatch(message);
+});
+
+test('a nested getter reads a boolean field', async () => {
+  const text = nested.replace('this.count = count;', '/** @type {boolean} */ this.count = true;');
+  expect((await check(text)).verified).toEqual(nestedNames);
+  for (const claim of ['result', 'Object.is(result, !this.data.count)']) {
+    const changed = text.replace('Object.is(result, this.data.count)', claim);
+    expect(changed).not.toBe(text);
+    const { verified, diagnostics } = await check(changed);
+    expect(verified, claim).toEqual(nestedNames.slice(1));
+    expect(diagnostics[0]?.message, claim).toBe('Postcondition failed');
+  }
 });
 
 test('a setter that reads through another object allows for it being the receiver', async () => {
@@ -853,4 +881,35 @@ test('an override of a getter with several locals prevents use of the base guara
   const report = await check(steps + '\nclass Flat extends Point { get distanceSq() { return 0; } }');
   expect(report.verified).not.toContain('Point.read');
   expect(report.diagnostics.map(({ message }) => message).join()).toContain('Flat');
+});
+
+test('a setter can state a primitive input contract with @type', async () => {
+  const lamp = `class Lamp {
+    /** @type {number} */
+    level = 0;
+    /** @type {number}
+     * @ensures stored: Object.is(this.level, value) */
+    set brightness(value) { this.level = value; }
+  }`;
+  expect(await check(lamp)).toEqual({ verified: ['Lamp.set.brightness'], diagnostics: [] });
+  expect(await failure(lamp.replace('level = value', 'level = 0'))).toMatchObject({
+    line: 5,
+    message: 'Postcondition failed',
+    counterexample: { value: expect.any(String) },
+  });
+  const caller = lamp.replace(
+    'class Lamp {',
+    `class Lamp {
+    /** @ensures typeof this.level === 'number' */
+    wrong() { this.brightness = 'bad'; }`,
+  );
+  expect(await check(caller)).toMatchObject({
+    verified: ['Lamp.set.brightness'],
+    diagnostics: [{ line: 3, message: 'Expected float64, got string' }],
+  });
+  expect(await failure(lamp.replace('class Lamp {', "class Lamp { get brightness() { return 'bad'; }"))).toMatchObject({
+    message: expect.stringContaining('conflicts'),
+  });
+  const parameter = lamp.replace('@type {number}\n     *', '@type {string}\n     * @param {number} value\n     *');
+  expect(await check(parameter)).toEqual({ verified: ['Lamp.set.brightness'], diagnostics: [] });
 });

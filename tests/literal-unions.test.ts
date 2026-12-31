@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, test } from 'vitest';
+import { expectProofPair } from './proof-pair.js';
 import { compile, verify } from '../packages/core/src/verify.js';
 
 // A type such as 'up' | 'down' is a precondition of a parameter, as int is (#612).
@@ -106,7 +107,14 @@ test.each([
   ['(n: number): 0 | 1 | null', 'return n > 5 ? null : n && 1;', 'Return type invariant failed: 0|1'],
   ['(n: any): Dir', 'return n;', 'got a value that can have another type'],
   ['(n: any): number', 'return step(n);', 'got a value that can have another type'],
-  ['(s: string): Dir', 'return s as Dir;', 'cannot prove that the value has this type'],
+  ['(s: string): Dir', 'return s as Dir;', 'The value can be something other than "down" or "up"'],
+  ['(n: number): 0 | 1', 'return n as 0 | 1;', 'The value can be something other than 0 or 1'],
+  ['(b: boolean): true', 'return b as true;', 'The value can be something other than true'],
+  ['(x: unknown): 0 | 1', 'return x as 0 | 1;', 'x can be something other than number'],
+  ['(s: string): number', "return (s as Dir) === 'up' ? 1 : 0;", 'The value can be something other than'],
+  ['(xs: readonly string[]): Dir[]', 'return xs.map((x) => x as Dir);', 'cannot prove that the value has this type'],
+  ['(s: string | null): Dir | null', 'return s as Dir | null;', 'cannot prove that the value has this type'],
+  ['(s: string): `a${string}`', 'return s as `a${string}`;', 'cannot prove that the value has this type'],
   // The solver knows nothing about the values of a map.
   ['(m: ReadonlyMap<string, 0 | 1>): number', "return bit(m.get('a') ?? 0);", call('bit')],
   // No type of a parameter or a result says that these are proved.
@@ -134,6 +142,36 @@ ${message ? '' : '/** @ensures result === d */'}
 export function f${signature} { ${body} }`);
   expect(verified).not.toContain('f');
   expect(messages).toEqual([expect.stringContaining(message || 'Postcondition failed')]);
+});
+
+test.each([
+  ["name === 'red-dark' || name === 'blue-dark'", 'name.startsWith(result)', ''],
+  ["name === 'red-dark' || name === 'blue-dark'", "result === 'red'", 'Postcondition failed'],
+  [
+    "name === 'red-dark' || name === 'blue-dark' || name === 'green'",
+    'name.startsWith(result)',
+    'The value can be something other than "blue" or "red"',
+  ],
+])('a cast to literals is proved: requires %s, ensures %s', async (before, after, message) => {
+  expect(
+    await check(`/** @requires ${before}
+ * @ensures ${after} */
+export function base(name: string): 'red' | 'blue' { return name.split('-')[0] as 'red' | 'blue'; }`),
+  ).toEqual(message ? { verified: [], messages: [message] } : { verified: ['base'], messages: [] });
+});
+
+test('a proved cast of a number, a boolean and an unknown value', async () => {
+  expect(
+    await check(`/** @requires n === 0 || n === 1
+ * @ensures result === n */
+export function a(n: number): 0 | 1 { return n as 0 | 1; }
+/** @requires b */
+export function b(b: boolean): true { return b as true; }
+/** @requires x === 'a' || x === 0
+ * @ensures result === x */
+export function c(x: unknown): 'a' | 0 { return x as 'a' | 0; }
+export function d(s: string): boolean { return (s === 'x' || s === 'y') && (s as 'x' | 'y') === 'x'; }`),
+  ).toEqual({ verified: ['a', 'b', 'c', 'd'], messages: [] });
 });
 
 test('an array result has only the listed values', async () => {
@@ -230,5 +268,21 @@ export function hash(s: '#return' | '#element'): '#return' | '#element' { return
       expect(() => module[name](wrong)).toThrow(name + ' precondition failed');
     }
     expect(module.bits([1, -1])).toEqual([1, 0]);
+  });
+});
+
+test('angle bracket casts need the same literal proof as as-casts', async () => {
+  await expectProofPair({
+    source: `type Digit = 0 | 1 | 2;
+    /** @requires value === 0 || value === 1 || value === 2
+     * @ensures target: result === value */
+    export function subject(value: number): Digit { return <Digit>value; }`,
+    property: 'result === value',
+    replacement: 'result !== 2',
+    witness: { value: '2' },
+  });
+  expect(await check('export function f(n: number): 0 | 1 { return <0 | 1>n; }')).toEqual({
+    verified: [],
+    messages: ['The value can be something other than 0 or 1'],
   });
 });

@@ -60,6 +60,12 @@ export interface Options {
   onQuery?: (timing: QueryTiming) => void;
   /** Receive the number of non-trusted source functions submitted for verification in each group. */
   onChecked?: (count: number) => void;
+  /** Follow source functions in proof order. Diagnostics and warnings are in the final report. */
+  onProgress?: (
+    event:
+      | { name: string; status: 'checking' | 'failed' }
+      | { name: string; status: 'verified'; summary: ContractSummary; mayThrow: boolean },
+  ) => void;
   /** Receive clause counts for each verified declaration, including reused proofs. */
   onSummary?: (summary: ContractSummary) => void;
   /** Require an explicit ensures clause other than literal true on every executable value-returning function. */
@@ -90,6 +96,26 @@ export interface Options {
   inlineCalls?: boolean;
   /** Assume all consumers of exported regular expressions are supplied and use static ES module imports. */
   closedRegexImports?: boolean;
+  /** With strictStores, separate writes confined to fresh local data objects. */
+  storeIdentity?: boolean;
+  /** Experimentally require evidence of understood stores for proofs that depend on fields. */
+  strictStores?: boolean;
+  /** Experimentally use proved contracts with inferred or explicit field effects at simple method calls. */
+  checkedFrames?: boolean;
+  /** A call selected for a checked summary during lowering. A retry can report the same site again. */
+  onCheckedFrame?: (call: {
+    file: string;
+    line: number;
+    column: number;
+    callee: string;
+    /** Effective permissions relative to the callee. A declared limit can include unused fields. */
+    reads: readonly string[];
+    writes: readonly string[];
+    readsSource: 'declared' | 'inferred';
+    writesSource: 'declared' | 'inferred';
+  }) => void;
+  /** A plain check will expand once to validate an abstract postcondition failure. */
+  onFrameRetry?: () => void;
   /** Verify only JSDoc annotated JavaScript functions and instance methods. */
   isolated?: boolean;
   /**
@@ -129,8 +155,48 @@ export interface Options {
  * ```
  */
 export async function verify(paths: string[], config: Options = {}): Promise<Report> {
-  const { outputs: _, ...report } = await analyze(paths, false, config);
+  const { outputs: _, ...report } = await checkWithFrames(paths, config);
   return report;
+}
+
+// A summary may hide a fact that expansion proves. Keep each report and its successful
+// declarations together. Never mix proof cache entries from different lowering modes.
+async function checkWithFrames(paths: string[], config: Options, session?: { pass: ProofPass }) {
+  if (!config.checkedFrames) return analyze(paths, false, config, session);
+  const { onSummary, onChecked, onCheckedFrame, onFrameRetry, onProgress } = config;
+  const summaries: ContractSummary[] = [];
+  const progress: Parameters<NonNullable<Options['onProgress']>>[0][] = [];
+  const counts: number[] = [];
+  let selections = 0;
+  const options: Options = {
+    ...config,
+    onProgress: onProgress && ((event) => progress.push(event)),
+    onSummary: onSummary && ((summary) => summaries.push(summary)),
+    onChecked: onChecked && ((count) => counts.push(count)),
+    onCheckedFrame(site) {
+      selections++;
+      onCheckedFrame?.(site);
+    },
+  };
+  const first = await analyze(paths, false, options, session);
+  if (
+    selections > 0 &&
+    first.diagnostics.length &&
+    first.diagnostics.every((d) => d.abstract && d.message === 'Postcondition failed')
+  ) {
+    onFrameRetry?.();
+    if (session) session.pass = new ProofPass();
+    return analyze(
+      paths,
+      false,
+      { ...options, checkedFrames: false, onCheckedFrame: undefined, onSummary, onChecked, onProgress },
+      session,
+    );
+  }
+  if (onProgress) for (const event of progress) onProgress(event);
+  if (onChecked) for (const count of counts) onChecked(count);
+  if (onSummary) for (const summary of summaries) onSummary(summary);
+  return first;
 }
 
 /** A source inventory with independent outcomes for every explicit clause, including failed checks. */
@@ -281,6 +347,9 @@ export function createVerificationSession() {
         warnNumberTypes: config.warnNumberTypes,
         inlineCalls: config.inlineCalls,
         closedRegexImports: config.closedRegexImports,
+        strictStores: config.strictStores,
+        storeIdentity: config.storeIdentity,
+        checkedFrames: config.checkedFrames,
         requireCertificates: config.requireCertificates,
         failFast: config.failFast,
         requirePostconditions: config.requirePostconditions,
@@ -290,16 +359,25 @@ export function createVerificationSession() {
       };
       // They only decide what is proved, so a new file keeps the proofs.
       const otherFiles = config.otherFiles?.slice();
-      const pass = new ProofPass(
-        previous && isDeepStrictEqual(options, previous.options) ? previous.proofs : undefined,
-      );
-      const { outputs: _, ...report } = await analyze(
+      const session = {
+        pass: new ProofPass(previous && isDeepStrictEqual(options, previous.options) ? previous.proofs : undefined),
+      };
+      const initial = session.pass;
+      const { outputs: _, ...report } = await checkWithFrames(
         paths,
-        false,
-        { ...options, otherFiles, onQuery: config.onQuery, onSummary: config.onSummary },
-        { pass },
+        {
+          ...options,
+          otherFiles,
+          onQuery: config.onQuery,
+          onProgress: config.onProgress,
+          onSummary: config.onSummary,
+          onCheckedFrame: config.onCheckedFrame,
+          onFrameRetry: config.onFrameRetry,
+        },
+        session,
       );
-      previous = { options, proofs: pass.next };
+      const { pass } = session;
+      previous = { options: initial === pass ? options : { ...options, checkedFrames: false }, proofs: pass.next };
       const { reused, checked, declarations } = pass;
       return { ...report, reused, checked, declarations };
     },

@@ -237,7 +237,7 @@ const refused: [params: string, result: string, body: string, message: string][]
     xs,
     'number',
     'const p = copies(xs); const a = p.a; a.push(1); return 1;',
-    'Only an array literal assigned to a local',
+    'Only an array literal or a copy such as xs.slice()',
   ],
   // The result could hold the array that changes.
   [
@@ -673,4 +673,24 @@ export function f(ps: readonly O[], o: O): ${result} { ${body} }`;
   }
   const { messages } = await functions(code('result >= 0', 'const all = [o, ...ps]; return all[0].rows.length;'));
   expect(messages).toContain('a new array that starts with a spread of one');
+}, 60_000);
+
+test('integers given where any number fits stay the same array', async () => {
+  const code = (ensures: string, body: string) => `import type { int } from '@verifyscript/core';
+/** @ensures result === zs */
+function id(zs: readonly number[]): readonly number[] { return zs; }
+/** @ensures ${ensures} */
+export function f(xs: readonly int[], ys: readonly int[], a: boolean): readonly number[] { ${body} }`;
+  for (const [body, right, wrong] of [
+    ['return xs;', 'result === xs', 'result !== xs'],
+    ['return id(xs);', 'result === xs', 'result === ys'],
+    ['const zs: readonly number[] = xs; return zs;', 'result === xs', 'result === ys'],
+    ['return a ? xs : ys;', 'result === xs || result === ys', 'result === xs'],
+    ['return xs.map((x) => x);', 'result.length === xs.length', 'result === xs'],
+  ] as const) {
+    expect(await functions(code(right, body)), body).toEqual({ verified: ['id', 'f'], messages: '' });
+    const { verified, messages } = await functions(code(wrong, body));
+    expect(verified, body).toEqual(['id']);
+    expect(messages, body).toContain('Postcondition failed');
+  }
 }, 60_000);

@@ -43,6 +43,7 @@ async function check(text: string, extension?: string) {
 }
 
 const anyValue = ', got a value that can have another type. Test its type first';
+const unproved = 'The value can be something other than 0 or 1';
 const cast = 'The checker cannot prove that the value has this type. Test the value instead';
 const anyArray = 'The type of this array contains any';
 const typeArgument = 'The type any cannot be a type argument';
@@ -63,8 +64,8 @@ test.each([
   ['n: number', 'return bit(same<any>(n));', typeArgument],
   ['n: number', 'return pass<any>(n);', typeArgument],
   ['n: number', 'const m = new Map<string, 0 | 1>(); const a: any = n; m.set("a", a); return 0;', anyValue],
-  ['x: any', "return typeof x === 'number' ? bit(x as 0 | 1) : 0;", cast],
-  ['n: number', 'const a: any = n; return bit(a as 0 | 1);', cast],
+  ['x: any', "return typeof x === 'number' ? bit(x as 0 | 1) : 0;", unproved],
+  ['n: number', 'const a: any = n; return bit(a as 0 | 1);', unproved],
   // The other types that say more than the sort.
   ['s: string', 'const a: any = s; return mode(a);', anyValue],
   ['s: string', 'const a: any = s; return hex(a);', anyValue],

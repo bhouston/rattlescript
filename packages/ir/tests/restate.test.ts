@@ -7,7 +7,9 @@ import * as fp from '../src/float64.js';
 import {
   onlyFloats,
   ordered,
+  parts,
   placeOf,
+  rangesOf,
   restate,
   simpleValues,
   valueAt,
@@ -647,3 +649,52 @@ test('NaN classification of products agrees with IEEE multiplication', async () 
     }
   }
 });
+
+// The range of x is only wrong if it leaves out a value of x that some value of y allows.
+test('a range uses an implication only if the ranges decide its condition', () => {
+  type Claim = [formula: Bool, holds: (a: number, b: number) => boolean];
+  const not = ([formula, holds]: Claim): Claim => [formula.not(), (a, b) => !holds(a, b)];
+  const both = ([f, m]: Claim, [g, n]: Claim): Claim => [f.and(g), (a, b) => m(a, b) && n(a, b)];
+  const either = ([f, m]: Claim, [g, n]: Claim): Claim => [f.or(g), (a, b) => m(a, b) || n(a, b)];
+  const implies = ([f, m]: Claim, [g, n]: Claim): Claim => [f.implies(g), (a, b) => !m(a, b) || n(a, b)];
+  const about: Claim[] = [
+    [y.isNaN(), (_, b) => Number.isNaN(b)],
+    [y.isInf(), (_, b) => Math.abs(b) === Infinity],
+    [y.isZero(), (_, b) => b === 0],
+    ...[0, 1, NaN].flatMap((k): Claim[] => [
+      [y.lt(float(k)), (_, b) => b < k],
+      [y.le(float(k)), (_, b) => b <= k],
+      [y.gt(float(k)), (_, b) => b > k],
+      [y.ge(float(k)), (_, b) => b >= k],
+    ]),
+  ];
+  const claims = [...about, ...about.map(not)];
+  const limit: Claim = [x.le(1), (a) => a <= 1];
+  const limits = [limit, not(limit), both(limit, [x.ge(0), (a) => a >= 0])];
+  const values = [NaN, Infinity, 3, 1, 0.5, Number.MIN_VALUE, 0].flatMap((a) => [a, -a]);
+  let [decided, open] = [0, 0];
+  // `y >= 0 && y <= 1`, `y > 0 && y <= 1` and `y >= 0 && y < 1`
+  for (const given of [...claims, both(about[6]!, about[8]!), both(about[5]!, about[8]!), both(about[6]!, about[7]!)])
+    for (const condition of claims)
+      for (const then of limits)
+        for (const rule of [implies(condition, then), either(then, condition), not(both(not(then), condition))]) {
+          const facts = [given, rule];
+          const rangeOf = rangesOf(facts.flatMap(([formula]) => parts(formula)));
+          for (const [t, at] of [
+            [x, 0],
+            [y, 1],
+          ] as const) {
+            const { min, max, mayNaN } = rangeOf(t);
+            const contains = (value: number) =>
+              Number.isNaN(value) ? mayNaN : placeOf(min) <= placeOf(value) && placeOf(value) <= placeOf(max);
+            for (const a of values)
+              for (const b of values)
+                if (!contains([a, b][at]!) && facts.every(([, holds]) => holds(a, b)))
+                  expect.unreachable(`${facts.map(([f]) => f.sexpr()).join()} allows x = ${a} and y = ${b}`);
+          }
+          if (rangeOf(x).mayNaN && rangeOf(x).max === Infinity && rangeOf(x).min === -Infinity) open++;
+          else decided++;
+        }
+  expect(decided).toBeGreaterThan(100);
+  expect(open).toBeGreaterThan(100);
+}, 60_000);

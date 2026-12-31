@@ -16,6 +16,7 @@ import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import {
   aliasing,
+  appends,
   arrayValue,
   countElements,
   makesNewArray,
@@ -38,10 +39,10 @@ import {
 } from './lower-await.js';
 import { newCollection } from './lower-collections.js';
 import { newDate } from './lower-dates.js';
-import { fieldPath, guardOf, input, objectPath, presence, setField } from './lower-objects.js';
+import { fieldPath, guardOf, input, measurement, objectPath, presence, setField } from './lower-objects.js';
 import { genericPattern, heldRecord } from './generic-fields.js';
 import { matchLocal } from './lower-matches.js';
-import { bindRecord, changedRecord, elementAssign, ofRecord, recordLocal } from './lower-records.js';
+import { bindRecord, changedRecord, elementAssign, mergedLocal, ofRecord, recordLocal } from './lower-records.js';
 import { defaultsPattern } from './lower-tables.js';
 import {
   chained,
@@ -52,14 +53,16 @@ import {
   objectLocal,
   unnamed,
 } from './record-results.js';
-import { splitLocal, splitPattern } from './lower-strings.js';
+import { patternLocal, splitLocal, splitPattern } from './lower-strings.js';
 import { storedTypeof, typeofLocal } from './lower-unknown.js';
 import { contract, convert, executable, nothing, type Lowering } from './lowering.js';
 import { binary as scalarBinary, common, compoundOperator, numeric, truth, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
+import { moduleVariable } from './lower-math.js';
 import { assignedFirst, checkArrayBinding, localDeclaration } from './var-scope.js';
 import { parsedLocal } from './schema-parses.js';
+import { commentType } from './syntax.js';
 
 // Scalar writes have obligations. A local array or record may instead share
 // storage with another name, so an initializer check alone would be insufficient.
@@ -98,15 +101,16 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
   if (flags > ts.NodeFlags.Const) fail(list, 'Only let and const declarations are supported');
   const lower = (d: ts.VariableDeclaration): Stmt[] => {
     if (!ghost && innerDeclaration(lowering, d, scope)) return [];
-    const matches = !ghost && matchLocal(lowering, d, scope);
+    const matches = !ghost && (patternLocal(lowering, d, scope) ?? matchLocal(lowering, d, scope));
     if (matches) return matches;
-    const note = d.type ?? ts.getJSDocType(d);
+    const note = d.type ?? commentType(d);
     const record =
       !ghost &&
       (undefinedLocal(lowering, d, scope) ??
         (d.initializer &&
           (parsedLocal(lowering, d, scope) ??
             missingLocal(lowering, d, scope) ??
+            mergedLocal(lowering, d, scope) ??
             objectLocal(lowering, d, scope) ??
             createdLocal(lowering, d, scope) ??
             recordLocal(lowering, d, scope))));
@@ -168,8 +172,10 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (!d.initializer) return [unset(lowering, d, d.name, scope, ghost)];
     // A const can name a library object. Reads through it use the same inputs.
     if (!ghost && flags === ts.NodeFlags.Const) {
+      const rect = measurement(lowering, d.name, d.initializer, scope);
+      if (rect) return rect;
       const object = objectPath(lowering, d.initializer);
-      const field = object || d.type || ts.getJSDocType(d) ? undefined : fieldPath(lowering, d.initializer);
+      const field = object || d.type || commentType(d) ? undefined : fieldPath(lowering, d.initializer);
       const path = object ?? (field && presence(lowering, d.initializer) && field.join('.'));
       if (path) {
         lowering.introduce(d.name, scope, false, path);
@@ -254,7 +260,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       bindRecord(lowering, d.name, signatures.get(initial.expr.name)!.fn.fields!);
       return [{ loc: location(d), kind: 'const', name, expr: initial.expr } as Stmt];
     }
-    const annotation = d.type ?? ts.getJSDocType(d);
+    const annotation = d.type ?? commentType(d);
     const type = checker.getTypeAtLocation(d);
     let sort = !annotation
       ? initial.sort
@@ -322,7 +328,7 @@ function unset(lowering: Lowering, d: ts.VariableDeclaration, id: ts.Identifier,
   // A method has no undefined values.
   if (ghost || !lowering.nullable)
     return fail(d, 'Expected local with initializer. Give the local a value where it is declared');
-  const note = d.type ?? ts.getJSDocType(d);
+  const note = d.type ?? commentType(d);
   const symbol = checker.getSymbolAtLocation(id)!;
   // Without a declared type, the values that the function stores decide.
   const stored = note ? [] : lowering.assigned(symbol);
@@ -359,15 +365,6 @@ function unset(lowering: Lowering, d: ts.VariableDeclaration, id: ts.Identifier,
   return { loc, kind: 'let', name, expr: convert(nothing(undefined, loc), sort, d) };
 }
 
-/** Whether code writes `r[n++] = e` or `r[r.length] = e`, which can add an element to an array. */
-function appends({ expression, argumentExpression: index }: ts.ElementAccessExpression) {
-  return ts.isPostfixUnaryExpression(index)
-    ? index.operator === ts.SyntaxKind.PlusPlusToken
-    : ts.isPropertyAccessExpression(index) &&
-        index.name.text === 'length' &&
-        index.expression.getText() === expression.getText();
-}
-
 // Returns undefined when `update` is not an assignment, ++ or -- expression.
 export function assign(
   lowering: Lowering,
@@ -398,6 +395,9 @@ export function assign(
     (ts.isPostfixUnaryExpression(update) || ts.isPrefixUnaryExpression(update)) && compoundOperator(update.operator)
       ? update
       : undefined;
+  const ofModule = !target && !ts.isIdentifier(unwrap(update)) && moduleVariable(lowering, update, scope, executable);
+  // The expression can still have calls and obligations.
+  if (ofModule) return [{ kind: 'const', name: lowering.freshCallbackBinding(), expr: ofModule.expr, loc }];
   if (!assignment && !step) return;
   const left = target ?? (assignment ? assignment.left : step!.operand);
   if (!saved && assignment && ts.isExpressionStatement(node)) {
@@ -497,7 +497,10 @@ export function assign(
           name,
           index,
           value,
-          append: appends(left) || [...lowering.filling.values()].some((fill) => fill.name === name),
+          append:
+            appends(left) ||
+            lowering.indexed.has(name) ||
+            [...lowering.filling.values()].some((fill) => fill.name === name),
         },
       },
     ];
@@ -619,9 +622,7 @@ export function assign(
       };
   }
   const type =
-    ts.isVariableDeclaration(binding) || ts.isParameter(binding)
-      ? (binding.type ?? ts.getJSDocType(binding))
-      : undefined;
+    ts.isVariableDeclaration(binding) || ts.isParameter(binding) ? (binding.type ?? commentType(binding)) : undefined;
   const write = lowering.write({ loc, kind: 'assign', name, expr }, type, name, node, sort);
   if (!logical || !assignment) return write;
   // Inspect the raw value, including the undefined of a local that has never been assigned.

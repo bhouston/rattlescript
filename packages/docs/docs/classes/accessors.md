@@ -5,8 +5,6 @@ sidebar_label: 'Getters and setters'
 
 # Getters and setters
 
-This page shows how a method reads a getter, how to give a getter or a setter a contract and how to call a setter or a static method, and lists the cases where a name may not mean what its declaration says.
-
 ## Getters, setters and replaced methods
 
 A read of a getter is replaced by the getter's own expression, if the getter is a single `return` of an expression over fields that calls nothing. In this class, `this.total` in the contract and in the body both mean `this.quantity * this.price`:
@@ -106,6 +104,8 @@ What these checks see:
 - Proxies and other ways to replace a built-in or a method, such as `target[key] = f`, are assumed not to happen. See [changes to built-ins, prototypes and methods](../verification.md#changes-to-built-ins-prototypes-and-methods).
 
 ## Check numeric and boolean getters and setters
+
+For a JavaScript setter with one parameter, `@type {number}` on the setter can state the input contract. The same applies to `string`, `boolean` and `bigint`. Callers must supply that type. TypeScript can still infer `any` for the parameter. Use `@param` to make the input type visible to TypeScript too. A parameter annotation takes precedence over a setter's `@type`.
 
 Annotate the accessor itself. A static getter or setter can have a contract too, provided its body uses neither `this` nor `super`. A getter can use `@ensures Object.is(result, this.intensity * Math.PI)`. A setter takes a numeric parameter and specifies the updated field, as in `@ensures Object.is(this.intensity, power / Math.PI)`. VerifyScript reports separate names such as `SpotLight.get.power` and `SpotLight.set.power`.
 

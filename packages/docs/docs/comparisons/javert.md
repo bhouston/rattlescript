@@ -4,7 +4,7 @@ sidebar_label: JaVerT
 
 # VerifyScript versus JaVerT
 
-[JaVerT](https://gillianplatform.github.io/publications/javert.html) uses separation logic to reason about JavaScript objects, including property descriptors and prototype lookup, and this page checks the same property write in both tools.
+[JaVerT](https://gillianplatform.github.io/publications/javert.html) uses separation logic to reason about JavaScript objects, including property descriptors and prototype lookup.
 
 ## Check a property write
 
@@ -21,12 +21,22 @@ The `*` separates the two pieces of the heap. The first assertion gives the assi
 
 ### VerifyScript
 
-For a method that assigns `this.x = other.x`, there are two questions.
+Use `old(other.x)` to refer to the value on entry. The [method contract](../classes.md#check-a-class-in-an-ordinary-module) states what the assignment writes, even when both names refer to the same object.
 
-1. **Which value gets written?** Specify `@ensures Object.is(this.x, old(other.x))` and [check the method in isolation](../classes.md#check-class-methods-in-isolation). Use `--assumptions` to see which fields the proof expects to read or write.
-2. **Can the receiver accept that write?** Use [`assertDataFields`](../classes/isolated.md#check-field-assumptions-in-library-tests) in a test on the actual object.
+```ts
+export class Point {
+  x = 0;
 
-```js
+  /** @ensures Object.is(this.x, old(other.x)) */
+  copyFrom(other: Point): void {
+    this.x = other.x;
+  }
+}
+```
+
+Save this as `point.ts` and run `vsc check --assumptions point.ts` to see which fields the proof expects to read or write. Use [`assertDataFields`](../classes/isolated.md#check-field-assumptions-in-library-tests) in a separate test to check whether an actual receiver accepts the write.
+
+```ts
 import { assertDataFields } from '@verifyscript/core';
 
 const own = Object.preventExtensions({ x: 1 });

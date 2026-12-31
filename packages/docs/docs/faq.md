@@ -4,31 +4,31 @@ description: Learn how VerifyScript compares with TypeScript and testing, which 
 
 # Frequently asked questions
 
-Short answers to what newcomers ask first, each with a link to the page that has the detail.
-
 ## Doesn't TypeScript already do this?
 
-TypeScript checks the types of values. It can say that a function takes two numbers and returns a number, but not that the result is no greater than the first argument. VerifyScript uses TypeScript's parser and type checker, then checks relationships between values.
+TypeScript can check that a function takes two numbers and returns a number. VerifyScript can also check that the result never exceeds the first argument.
 
 ## Why not just write tests?
 
-Keep writing tests. They run your real code in a real engine and catch things a model leaves out, but they only cover the inputs you thought of. VerifyScript considers every permitted input, within its model, for the properties you state. `--gen-tests` turns a counterexample into a [regression test](tutorial.md#4-keep-it-as-a-regression-test).
+Tests run the code you ship and catch behavior the model may miss. VerifyScript checks the properties you specify for every permitted input in its model. Use `--gen-tests` to turn a counterexample into a [regression test](tutorial.md#4-keep-it-as-a-regression-test).
 
 ## Will it work on my existing code?
 
-On some functions. VerifyScript handles a subset of JavaScript and rejects the rest with an error. In a TypeScript project, `vsc check` without files checks only the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked). For JavaScript files, use `--isolated`, so that unrelated code does not stop the check. See [Will it work on my code?](supported.md), what is [left out on purpose](unsupported.md), and the [case studies](case-studies/index.md) for how much of Three.js and five other open-source projects verifies.
+VerifyScript supports a [subset of JavaScript](supported.md) and reports [unsupported features](unsupported.md). In a TypeScript project, `vsc check` checks annotated functions and [their proof dependencies](tsconfig.md#which-files-are-checked). For JavaScript, use `--isolated` to skip unrelated functions. See the [case studies](case-studies/index.md) for examples.
 
 ## Do I have to verify the whole project?
 
-No. VerifyScript is designed to be adopted incrementally. Put a contract on one function, run the check, and grow coverage over time. Functions without contracts keep working as before, and there is no build step to add. An agent can [set it up for you](agent-setup.md).
+No. Add a contract to one function and run the check. You can keep your existing build. A coding agent can [set it up for you](agent-setup.md).
 
 ## What does "verified" mean?
 
-The solver found no permitted input that breaks your `@ensures` clauses or the built-in checks, such as array bounds and safe integer overflow. "Permitted" means the input has the declared type and satisfies `@requires`. It does not mean the function is correct: if the contract leaves something out, the checker will not notice. The [tutorial](tutorial.md#5-fix-it-badly) shows a wrong function that verifies.
+Within its model, VerifyScript proved your `@ensures` clauses and built-in checks for all inputs that match the declared types and satisfy `@requires`. A contract can omit a requirement. The [tutorial](tutorial.md#5-fix-it-badly) shows how incorrect code can still pass.
 
 ## Is every reported failure a real bug?
 
-No. A `Counterexample` gives inputs you can run yourself, and [`vsc replay file.ts`](cli-guide.md#replay-a-counterexample) runs them for you in Node on code you trust. With loops, arrays, `Map` and `Set`, or calls to helpers, you may get a `Solver model (may be abstract)` instead: a state that the contracts and invariants allow and your program might never reach. The usual cause is a loop invariant or a helper's contract that says too little. See [how to read a model](diagnostics.md#read-a-model).
+No. A `Counterexample` gives inputs you can try. For trusted code, [`vsc replay file.ts`](cli-guide.md#replay-a-counterexample) runs the call in Node.
+
+A `Solver model (may be abstract)` can describe a state your program never reaches. This can happen with loops, arrays, `Map`, `Set` and helper calls. Check whether a loop invariant or helper contract is too weak. See [how to read a model](diagnostics.md#read-a-model).
 
 ## Does it change my bundle or runtime?
 
@@ -39,23 +39,23 @@ No. JSDoc contracts are comments: they need no imports, add no runtime cost, and
 
 ## How slow is it?
 
-About half a second to a second for a small file with simple arithmetic. In a [latency study](https://github.com/bhouston/verifyscript/blob/main/studies/latency/README.md) on an Apple M3, the median command-line run took 0.50 s for one function and 1.04 s for 17 functions, and rechecking the 17 unchanged functions in a running session took 52 ms. Floating point, products of several variables and complex string conditions can take much longer. Each solver query has a [resource limit](api.md#limit-the-solver) in solver steps, so a query that reaches it is inconclusive on a slow machine as on a fast one.
+In a [latency study](https://github.com/bhouston/verifyscript/blob/main/studies/latency/README.md) on an Apple M3, median CLI times were 0.50 s for one function and 1.04 s for 17. Rechecking the same 17 functions in a running session took 52 ms. Floating-point arithmetic, products of several variables and complex string conditions can take much longer. Each query has a [limit on solver steps](api.md#limit-the-solver). Reaching it gives an inconclusive result regardless of machine speed.
 
 ## Does my code leave my machine?
 
-No. Verification runs locally. `vsc check` does not execute your code or contact a server. If VerifyScript itself crashes, it sends a report only if you [turned crash reports on](cli-guide.md#crash-reports).
+`vsc check` reads your source locally without running it. A [CLI config](config.md) and its imports run with your permissions and can access the network. Use `--no-config` to skip them. VerifyScript sends crash reports only if you [enable them](cli-guide.md#crash-reports).
 
 ## Is it useful with AI-written code?
 
-It can be. A contract is short enough for a person to review, and a counterexample gives an agent something concrete to fix. An agent can also cheat by weakening the contract, so review contract changes as carefully as code. See [Use it with AI agents](ai-agents.md).
+Yes. Review the contract before asking [an agent](ai-agents.md) to fix a counterexample. Review changes to the contract too. Weakening it can make a check pass without fixing the bug.
 
 ## Isn't writing the contract as hard as writing the code?
 
-Sometimes. If the only contract you can think of repeats the implementation, checking it tells you little. Contracts help when the promise is simpler than the code: the parts add up to the total, the index is in range, nothing is lost. See the [contract patterns](ai-agents.md#contract-patterns).
+Sometimes. A contract that repeats the implementation tells you little. Look for a simpler rule, such as “the parts add up to the total” or “the index stays in range.” See [contract patterns](ai-agents.md#contract-patterns).
 
 ## Why not property-based testing?
 
-Property-based testing, with a tool such as [fast-check](https://github.com/dubzzz/fast-check), checks similar properties on generated inputs and runs on nearly any JavaScript, including async code and libraries. Generated inputs can miss a bug that needs one exact value, and a passing run is not a proof. VerifyScript solves for a failing input and can establish that none exists in its model, at the price of a much smaller language and occasional inconclusive answers.
+[fast-check](https://github.com/dubzzz/fast-check) runs your JavaScript on generated inputs, including calls to libraries and async code. It can miss a bug that needs one exact input. VerifyScript can prove that no failing input exists in its model. It supports less of JavaScript and can return an inconclusive result.
 
 ## Why not Dafny?
 

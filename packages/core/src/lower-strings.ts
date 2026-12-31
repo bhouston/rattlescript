@@ -1,5 +1,5 @@
 import { checkArrayBinding } from './var-scope.js';
-import { unwrap } from './constant-tables.js';
+import { onlyTested, unwrap } from './constant-tables.js';
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
 import {
@@ -14,9 +14,14 @@ import {
   type Stmt,
   type StringMethod,
   capturePattern,
+  groupPlaces,
+  hasAlternatives,
   replacementPattern,
+  startAlternative,
+  type Place,
   countDelimiter,
   coversSet,
+  endAlternatives,
   exactMatch,
   fixedText,
   literalParts,
@@ -29,7 +34,9 @@ import {
 import type { Scope } from './loop-inference.js';
 import { convert, executable, narrowTo, once, type Lowering, type Mode } from './lowering.js';
 import { optionalPath } from './lower-records.js';
-import { namedConstant, regexOf, valueSymbol } from './module-scope.js';
+import { tableRead } from './lower-tables.js';
+import { constantTable, namedConstant, regexOf, valueSymbol } from './module-scope.js';
+import { isAccess } from './module-writes.js';
 import { namesOf } from './scopes.js';
 import { numeric, toText, untested, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
@@ -66,6 +73,10 @@ function written({ checker, constants }: Lowering, node: ts.Expression | undefin
   return value && (ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value)) ? value.text : undefined;
 }
 
+/** Whether an expression is a `new RegExp` whose arguments are constants. */
+export const constantRegExp = (lowering: Lowering, node: ts.Expression) =>
+  ts.isNewExpression(node) && !!node.arguments?.every((arg) => written(lowering, arg) !== undefined);
+
 // A read of one part of `s.split(',')` is a read of the string. Each part before it costs a search. Only another use of
 // the array needs all parts, of which less is known.
 const maxPart = 8;
@@ -92,7 +103,7 @@ function patternOf(
   lowering: Lowering,
   node: ts.Expression | undefined,
   global: boolean,
-  ignoreCaptures = false,
+  replaces?: 'captures ignored' | 'captures',
 ): Pattern | undefined {
   const literal = node && regexOf(node, lowering.checker, lowering.constants);
   if (!node || !literal) {
@@ -101,13 +112,110 @@ function patternOf(
   }
   const original = global ? withoutGlobal(literal) : literal.text;
   try {
-    const regex = ignoreCaptures ? replacementPattern(original) : original;
+    const regex =
+      replaces === 'captures ignored' || (replaces && !original.includes('('))
+        ? replacementPattern(original)
+        : original;
+    // Less is known of the result than for a match that is exact.
+    if (replaces && hasAlternatives(regex)) return { text: regex, regex };
     const match = parseMatch(regex);
     const value = fixedText(match);
     return value === undefined ? { text: regex, regex, match } : { text: value };
   } catch (error) {
     return fail(node, (error as Error).message);
   }
+}
+
+/** `s.slice(from, to)` for the place of a match or a group in the input `s`. */
+export function textAt(source: Expr, { from, to }: Place): Expr {
+  const { loc } = source;
+  if (from === 0 && to === undefined) return source;
+  const args: Expr[] = [source, { kind: 'literal', value: from, loc }];
+  if (to !== undefined) args.push({ kind: 'literal', value: to, loc });
+  return { kind: 'string', method: 'slice', args, loc };
+}
+
+/** The parts of a replacement text such as `<$1>`, or undefined for a `$` that stands for an unknown text. */
+function expanded(text: string, source: Expr, places: (Place | undefined)[]): Expr[] | undefined {
+  // With ten groups, `$10` would not be the first group and a 0.
+  if (places.length > 10) return;
+  const parts: Expr[] = [];
+  let at = 0;
+  for (const { 0: part, 1: sign, 2: group, index } of text.matchAll(/\$(?:([$&])|0?([1-9]))|\$(?![`'<\d])|[^$]+/g)) {
+    if (index !== at) return;
+    at += part.length;
+    if (sign === '&' || group) {
+      const place = places[Number(group ?? 0)];
+      if (!place) return;
+      parts.push(textAt(source, place));
+    } else parts.push({ kind: 'literal', value: sign ?? part, loc: source.loc });
+  }
+  if (at < text.length) return;
+  return parts;
+}
+
+/**
+ * `source.replace(regex, value)` for a pattern whose matches all have the same place, as in `/^"(.+)"$/`, or that has
+ * alternatives of which only the last can start later than the input, or for each match of one like `/^\s+|\s+$/`. `text`
+ * is the value if it is a constant. Undefined if the general form, or its message, applies.
+ */
+function replaceFirst(
+  regex: string,
+  source: Expr,
+  value: Expr,
+  text: string | undefined,
+  global: boolean,
+): Expr | undefined {
+  const { loc } = source;
+  const plain = text !== undefined && !text.includes('$');
+  const exact = exactMatch(plain ? replacementPattern(regex) : regex);
+  const test = (pattern: string): Expr => ({ kind: 'string', method: 'test', regex: pattern, args: [source], loc });
+  const ends = global && plain ? endAlternatives(regex) : undefined;
+  if (ends) {
+    const { whole } = ends;
+    const [first, last] = [ends.first, ends.last].map(replacementPattern) as [string, string];
+    if (!exactMatch(first) || !exactMatch(last)) return;
+    const change = (of: Expr, pattern: string, by: Expr): Expr => {
+      const args: Expr[] = [of, { kind: 'literal', value: pattern, loc }, by];
+      return { kind: 'string', method: 'replace', args, regex: pattern, loc };
+    };
+    const none: Expr = { kind: 'literal', value: '', loc };
+    const rest = change(change(source, first, none), last, value);
+    const both: Expr = text
+      ? {
+          kind: 'conditional',
+          test: test(first),
+          yes: { kind: 'binary', op: '+', left: value, right: rest, loc },
+          else: change(source, last, value),
+          loc,
+        }
+      : rest;
+    return whole ? { kind: 'conditional', test: test(whole), yes: value, else: both, loc } : both;
+  }
+  const places = text !== undefined && !(plain && exact) ? groupPlaces(regex) : undefined;
+  const whole = places?.[0];
+  const parts = whole && expanded(text!, source, places!);
+  if (parts) {
+    if (whole.from) parts.unshift(textAt(source, { from: 0, to: whole.from }));
+    if (whole.to !== undefined) parts.push(textAt(source, { from: whole.to }));
+    const none: Expr = { kind: 'literal', value: '', loc };
+    const yes = parts.reduce((left, right): Expr => ({ kind: 'binary', op: '+', left, right, loc }), none);
+    return { kind: 'conditional', test: test(regex), yes, else: source, loc };
+  }
+  // The number of a group in an alternative is another one in the whole pattern.
+  const alternatives = exact || global || /\$\d/.test(text ?? '') ? undefined : startAlternative(regex);
+  if (!alternatives) return;
+  const [yes, no] = alternatives.map((pattern) => {
+    const found = replaceFirst(pattern, source, value, text, false);
+    if (found) return found;
+    const own = plain ? replacementPattern(pattern) : pattern;
+    const match = exactMatch(own);
+    if (!match) return;
+    const fixed = fixedText(match);
+    const args: Expr[] = [source, { kind: 'literal', value: fixed ?? own, loc }, value];
+    return { kind: 'string', method: 'replace', args, ...(fixed === undefined && { regex: own }), loc } as const;
+  });
+  return yes && no && { kind: 'conditional', test: test(alternatives[0]), yes, else: no, loc };
 }
 
 /** The separator of a supported split. */
@@ -197,7 +305,9 @@ function readsPart(use: ts.Identifier): boolean {
   if (ts.isPropertyAccessExpression(parent) && parent.name.text === 'length') return true;
   const access = ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent);
   if (!access || parent.expression !== use) return false;
-  return partIndex(ts.isCallExpression(parent.parent) ? parent.parent : parent, true) !== undefined;
+  // In `f(parts[1])`, the part is an argument and not what the call runs.
+  const call = ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
+  return partIndex(call ? parent.parent : parent, true) !== undefined;
 }
 
 /** `const [name, value] = s.split('=')`. Each name is a read of one part, which can be undefined. */
@@ -428,7 +538,7 @@ export function stringChain(lowering: Lowering, node: ts.Expression, scope: Scop
   });
 }
 
-function stringType(type: ts.Type): boolean {
+export function stringType(type: ts.Type): boolean {
   const constraint = type.flags & ts.TypeFlags.TypeParameter && type.getConstraint();
   if (constraint) return stringType(constraint);
   return type.isUnion() ? type.types.every(stringType) : !!(type.flags & ts.TypeFlags.StringLike);
@@ -468,6 +578,86 @@ function parsed(regex: string, node: ts.Node): string {
   } catch (error) {
     return fail(node, (error as Error).message);
   }
+}
+
+/**
+ * An expression that gives one of some constant regular expressions: `a ? re : other`, `T[key]` for a table of them, or
+ * a const with such a value. `position` lowers it to the place of the pattern in `literals`.
+ */
+function choice(
+  lowering: Lowering,
+  given: ts.Expression,
+): { literals: ts.RegularExpressionLiteral[]; position: (scope: Scope, mode: Mode) => Typed } | undefined {
+  const { checker, constants, patterns } = lowering;
+  const node = unwrap(given);
+  const loc = location(node);
+  const number = (value: number): Typed => ({ sort: 'number', expr: { kind: 'literal', value, loc } });
+  if (ts.isIdentifier(node)) {
+    const symbol = checker.getSymbolAtLocation(node);
+    const known = symbol && patterns.get(symbol);
+    return (
+      known && {
+        literals: known.literals,
+        position: (scope) =>
+          scope.has(known.name)
+            ? { sort: 'number', expr: { kind: 'var', name: known.name, loc } }
+            : fail(node, `${node.text} can only be used in the function that declares it`),
+      }
+    );
+  }
+  if (ts.isConditionalExpression(node)) {
+    const sides = [node.whenTrue, node.whenFalse].map((side) => {
+      const literal = regexOf(side, checker, constants);
+      return literal ? { literals: [literal], position: () => number(0) } : choice(lowering, side);
+    });
+    const [yes, no] = sides;
+    if (!yes || !no) return;
+    return {
+      literals: [...yes.literals, ...no.literals],
+      position: (scope, mode) => {
+        const test = lowering.condition(node.condition, scope, mode);
+        const left = number(yes.literals.length).expr;
+        const right = no.position(scope, mode).expr;
+        const other: Expr = { kind: 'binary', op: '+', left, right, loc };
+        return {
+          sort: 'number',
+          expr: { kind: 'conditional', test, yes: yes.position(scope, mode).expr, else: other, loc },
+        };
+      },
+    };
+  }
+  if (!isAccess(node)) return;
+  const table = constantTable(unwrap(node.expression), checker, constants);
+  const literals = table?.entries.map(({ value }) => value).filter(ts.isRegularExpressionLiteral);
+  if (!literals?.length) return;
+  return {
+    literals,
+    position: (scope, mode) => {
+      const at = tableRead(lowering, node, scope, mode, (literal) => number(literals.indexOf(literal)))!;
+      if (at.sort === 'number') return at;
+      const { base } = sortParts(at.sort);
+      if (base !== 'number') return fail(node, 'Expected the name of a field with a regular expression');
+      const message = 'There may be no regular expression for this key';
+      return { sort: 'number', expr: { kind: 'convert', target: 'number', operand: at.expr, message, loc } };
+    },
+  };
+}
+
+/** `const pattern = strict ? re : other`, which code only tests. The local keeps which one it is. */
+export function patternLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  if (!(d.parent.flags & ts.NodeFlags.Const) || !d.initializer || !ts.isIdentifier(d.name)) return;
+  const loc = location(d);
+  const literal = regexOf(d.initializer, lowering.checker, lowering.constants);
+  const chosen = literal
+    ? { literals: [literal], position: () => ({ expr: { kind: 'literal', value: 0, loc } }) as const }
+    : choice(lowering, d.initializer);
+  // Other code could change a regular expression that it gets.
+  if (!chosen || !onlyTested(d.initializer)) return;
+  const name = '#pattern' + d.pos;
+  const { expr } = chosen.position(scope, executable);
+  scope.set(name, 'number');
+  lowering.patterns.set(lowering.checker.getSymbolAtLocation(d.name)!, { name, literals: chosen.literals });
+  return [{ kind: 'const', name, expr, loc }];
 }
 
 /** The regular expression that is the only argument of a call. */
@@ -563,7 +753,35 @@ function jsonValue(lowering: Lowering, given: ts.Expression, scope: Scope, mode:
   })).expr;
 }
 
-export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+// The constructor that a primitive value gets from the prototype of its type. A number has one sort in each mode.
+const constructors: Partial<Record<Sort, string>> = {
+  string: 'String',
+  number: 'Number',
+  float64: 'Number',
+  float32: 'Number',
+  bigint: 'BigInt',
+  boolean: 'Boolean',
+};
+
+/** `x.constructor.name` for a name with a primitive value. An object can have another constructor than its type says. */
+function constructorName(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'name' || node.questionDotToken) return;
+  const read = node.expression;
+  if (!ts.isPropertyAccessExpression(read) || read.name.text !== 'constructor' || read.questionDotToken) return;
+  if (!ts.isIdentifier(read.expression)) return;
+  const value = constructors[lowering.expression(read.expression, scope, mode).sort];
+  if (value === undefined) return fail(node, 'Only a string, number, bigint or boolean has a known constructor');
+  return { sort: 'string', expr: { kind: 'literal', loc: location(node), value } };
+}
+
+/** An expression with a text. `list` gives the text of an array, and undefined for anything else. */
+export function text(
+  lowering: Lowering,
+  node: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+  list: (node: ts.Expression) => Expr | undefined,
+): Typed | undefined {
   const { checker } = lowering;
   const loc = location(node);
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
@@ -571,7 +789,8 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   if (ts.isTemplateExpression(node)) {
     let expr: Expr = { kind: 'literal', loc, value: node.head.text };
     for (const span of node.templateSpans) {
-      const part = toText(lowering.expression(span.expression, scope, mode), span.expression, fail);
+      const part =
+        list(span.expression) ?? toText(lowering.expression(span.expression, scope, mode), span.expression, fail);
       expr = { kind: 'binary', op: '+', loc, left: expr, right: part };
       expr = { kind: 'binary', op: '+', loc, left: expr, right: { kind: 'literal', loc, value: span.literal.text } };
     }
@@ -600,6 +819,8 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
       const input = lowering.expected(arg!, scope, mode, 'string');
       return { sort: 'string', expr: { kind: 'string', loc, method: node.expression.text, args: [input] } };
     }
+    const listed = list(arg!);
+    if (listed) return { sort: 'string', expr: listed };
     const value = lowering.expression(arg!, scope, mode);
     if (value.sort === 'float64' || value.sort === 'float32')
       return { sort: 'string', expr: { kind: 'string', loc, method: 'String', args: [value.expr] } };
@@ -609,6 +830,8 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     const json = (node.expression as ts.PropertyAccessExpression).expression;
     if (builtIn(checker.getSymbolAtLocation(json)?.valueDeclaration)) return jsonText(lowering, node, scope, mode);
   }
+  const wrapper = constructorName(lowering, node, scope, mode);
+  if (wrapper) return wrapper;
   const access =
     ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)
       ? node
@@ -677,6 +900,35 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
         args: [lowering.expected(call.arguments[0]!, scope, mode, 'string')],
       },
     };
+  }
+  const chosen =
+    call && ts.isPropertyAccessExpression(access) && access.name.text === 'test' ? choice(lowering, made) : undefined;
+  if (chosen) {
+    if (ts.isOptionalChain(call!) || call!.typeArguments || call!.arguments.length !== 1)
+      return fail(node, 'Test a regular expression as in pattern.test(s)');
+    return once(lowering, chosen.position(scope, mode), (at) =>
+      once(
+        lowering,
+        { sort: 'string', expr: lowering.expected(call!.arguments[0]!, scope, mode, 'string') },
+        (value) => {
+          const tests = chosen.literals.map((literal): Expr => {
+            const regex = parsed(literal.text, literal);
+            return { kind: 'string', loc, method: 'test', regex, args: [value.expr] };
+          });
+          const expr = tests.reduceRight((rest, yes, i): Expr => {
+            const test: Expr = {
+              kind: 'binary',
+              op: '===',
+              left: at.expr,
+              right: { kind: 'literal', value: i, loc },
+              loc,
+            };
+            return { kind: 'conditional', test, yes, else: rest, loc };
+          });
+          return { sort: 'boolean', expr };
+        },
+      ),
+    );
   }
   const tested = regexOf(access.expression, checker, lowering.constants);
   if (tested) {
@@ -795,10 +1047,27 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
       const args = [lowering.expected(access.expression, scope, mode, 'string'), ...around];
       return { sort: 'string', expr: { loc, kind: 'string', method: 'replaceCapture', args, regex } };
     }
+    if (literal && name === 'replaceAll' && !global) fail(first, 'replaceAll throws a TypeError without the g flag');
+    if (literal && !ts.isFunctionLike(replacement)) {
+      const regex = parsed(global ? withoutGlobal(literal) : literal.text, first);
+      const text = written(lowering, replacement);
+      const sample: Expr = { kind: 'literal', value: '', loc };
+      if (replaceFirst(regex, sample, sample, text, global)) {
+        const source = { sort: 'string', expr: lowering.expected(access.expression, scope, mode, 'string') } as const;
+        const value = { sort: 'string', expr: lowering.expected(replacement, scope, mode, 'string') } as const;
+        return once(lowering, source, (s) =>
+          once(lowering, value, (v) => ({ sort: 'string', expr: replaceFirst(regex, s.expr, v.expr, text, global)! })),
+        );
+      }
+    }
     const pattern =
       literal &&
-      patternOf(lowering, first, global, ts.isStringLiteralLike(replacement) && !replacement.text.includes('$'));
-    if (literal && name === 'replaceAll' && !global) fail(first, 'replaceAll throws a TypeError without the g flag');
+      patternOf(
+        lowering,
+        first,
+        global,
+        ts.isStringLiteralLike(replacement) && !replacement.text.includes('$') ? 'captures ignored' : 'captures',
+      );
     const around = ts.isFunctionLike(replacement) && aroundMatch(lowering, replacement, scope, mode);
     if (pattern || around) {
       const operands: Expr[] = [

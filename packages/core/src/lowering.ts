@@ -8,6 +8,7 @@ import type {
   Fn,
   Nullable,
   Param,
+  Place,
   Presence,
   Scalar,
   Shape,
@@ -28,6 +29,7 @@ import {
   arrayIn,
   sortParts,
   numericRefinement,
+  whenObject,
   whenThere,
 } from '@verifyscript/ir';
 import {
@@ -44,6 +46,7 @@ import {
   hasDate,
   scalarUnion,
   primitive,
+  refuseCastResult,
   refuseFalsy,
   reliedOn,
   scalarAnnotation,
@@ -210,11 +213,15 @@ export interface ObjectForms {
   result?: ObjectType;
   /** Whether a parameter can be undefined. */
   nullable: boolean;
+  /** A parameter without a type counts as a number, as in a method that takes and returns no missing scalar. */
+  untyped?: boolean;
   /** Whether an expression is `this`, a reference, or read from or called on one. It lowers nothing. */
   refers(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): boolean;
   /** Both return undefined for the forms that a function has too. */
   expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed | undefined;
   statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined;
+  /** For a call that changes a map and gives a value: the value, and the statements that run before it is read. */
+  update?(lowering: Lowering, node: ts.CallExpression, scope: Scope): { value: Typed; statements: Stmt[] } | undefined;
   /** The fields that an object has where the method returns it, or undefined for anything else. */
   returnedFields?(lowering: Lowering, node: ts.Expression, keys: string[], scope: Scope): Typed[] | undefined;
   /** The first assignment to `let x;`, which the block declares. */
@@ -291,14 +298,16 @@ export interface RecordPath {
   name: string;
   sort: Sort | Shape;
   index?: Expr;
+  /** The position in the element, for an element that is an array itself. See `cellOf`. */
+  cell?: Expr;
   /** The array itself. */
   array?: true;
   /** The entries of a local Map, or one of them. */
   map?: true;
   /** For a field that only some members of a tagged union have, or of an object that can be missing. */
   when?: When;
-  /** The object can be null or undefined. See `Param.object`. */
-  nil?: Nullable;
+  /** The object can be null or undefined. See `Param.object`. If it is 'unknown', the value can also be a scalar. */
+  nil?: Presence;
   /** The local that says whether there is an object, for one that `?.` led to. Without it, the input `name` says it. */
   state?: string;
   /** A key of an index signature. See `Shape`. */
@@ -345,7 +354,7 @@ export function localLists(lowering: Lowering, node: ts.Expression, scope: Scope
   };
 }
 
-/** A value that an object that can be missing holds. The tag of a parse result is the only one that a read proves. */
+/** A Map in an object that can be missing. */
 const behindMissing = (node: ts.Node) =>
   `${node.getText()} is in an object that can be missing, which is unsupported here. Give it to the function as a parameter of its own`;
 
@@ -452,6 +461,8 @@ export class Lowering {
   readonly sorted = new Set<ts.Symbol>();
   /** The IR names of the mutated locals in scope. */
   readonly mutable = new Set<string>();
+  /** Local arrays that start empty and get their elements only from writes such as `r[k] = e`. */
+  readonly indexed = new Set<string>();
   /** While filling an allocation, only the initialized prefix is represented by the IR array. */
   readonly allocated = new Set<string>();
   readonly filling = new Map<ts.ForStatement, { name: string; capacity: string }>();
@@ -467,15 +478,19 @@ export class Lowering {
   /** Numeric requirements on each local Map or Set slot, from both declaration and constructor. */
   readonly collectionRanges = new Map<string, (string | undefined)[][]>();
   readonly setResults = new Set<ts.Symbol>();
-  /** The IR names of the local Dates in scope, whose sort is that of their time value. */
-  readonly dates = new Set<string>();
+  /** The local Dates in scope, whose sort is that of their time value, and whether each is no Date of a subclass. */
+  readonly dates = new Map<string, boolean>();
   /** The local iterators of `matchAll`: the local that has the text which is left, and the regular expression. */
   readonly matchIterators = new Map<ts.Symbol, { name: string; regex: string }>();
   /** The calls of `next` and the constants with their results, by the local that has the text of the match. */
-  readonly captures = new Map<ts.Symbol, { name: string; prefix: number; suffix: number }>();
   readonly matches = new Map<ts.Node | ts.Symbol, string>();
-  /** The constants with the result of `s.match(pattern)`, by the local that has the text of the match. */
-  readonly firstMatches = new Map<ts.Symbol, string>();
+  /** The constants with one of some regular expressions, by the local that has its position in the list. */
+  readonly patterns = new Map<ts.Symbol, { name: string; literals: ts.RegularExpressionLiteral[] }>();
+  /**
+   * The constants with the result of `s.match(pattern)`, by the local that has the whole input, with the places of the
+   * match and its groups that are known.
+   */
+  readonly firstMatches = new Map<ts.Symbol, { name: string; places: (Place | undefined)[] }>();
   /** A let can receive another array, so its presence must be checked on every read. */
   readonly reboundArrays = new Set<string>();
   /** The arrays that can be null or undefined, with the sort of the input that says so. See `presenceOf`. */
@@ -510,6 +525,8 @@ export class Lowering {
   readonly codes = new Map<string, Expr>();
   /** The flags that must hold before a field of an object can be read. */
   readonly guards = new Map<string, string[]>();
+  /** The paths of the results of `getBoundingClientRect`, whose fields are constants. */
+  readonly measured = new Set<string>();
   /** How many calls the source has where no call is written, or where no statement is lowered. */
   hiddenCalls = 0;
   private readonly identifiers = new Set<string>();
@@ -742,15 +759,16 @@ export class Lowering {
   /** The array that a field of an object holds, as in `order.items`. */
   fieldArray(node: ts.Expression): RecordPath | undefined {
     const path = this.fieldPath(node);
-    if (path) this.guard(path, node);
+    if (path) this.guard(path);
     return path;
   }
 
-  /** Let each read of an array in the data of a parse result prove that there is data. This does not read it. */
-  guard({ name, array, when }: RecordPath, node: ts.Node) {
-    if (!array || !when) return;
-    if (isNullable(when.sort)) fail(node, behindMissing(node));
-    this.parsedArrays.set(name, when);
+  /**
+   * Let each read of an array in the data of a parse result, or in an object that can be missing, prove that the data or
+   * the object is there. This does not read it.
+   */
+  guard({ name, array, when }: RecordPath) {
+    if (array && when) this.parsedArrays.set(name, when);
   }
 
   /** The same as `fieldArray` for a look at what the field is. */
@@ -768,7 +786,7 @@ export class Lowering {
       const field = object.sort.find(({ name }) => name === at.name.text);
       const { state = object.name, nil } = object;
       const own = field?.when && { ...field.when, tag: object.name + '.' + field.when.tag };
-      const when = own ?? (nil ? whenThere(state, nil) : object.when);
+      const when = own ?? (nil ? whenObject(state, nil) : object.when);
       return (
         field && {
           name: object.name + '.' + field.name,
@@ -888,7 +906,7 @@ export class Lowering {
     const part = this.parts.get(node);
     const path = part ? part.records : symbol ? this.recordParams.get(symbol) : this.fieldPath(id);
     const name = path?.array ? path.name : (part?.name ?? (symbol && this.names.get(symbol)));
-    if (path) this.guard(path, node);
+    if (path) this.guard(path);
     return name && this.optionalArrays.has(name) ? name : undefined;
   }
 
@@ -1091,6 +1109,7 @@ export class Lowering {
   signatureOf(node: ts.Node | undefined) {
     const name = this.functionName(node);
     const signature = name ? this.signatures.get(name) : undefined;
+    if (signature && node) refuseCastResult(node, signature.declaration, this.checker);
     // A JSX presence flag cannot be exposed as a scalar to another function.
     if (signature?.fn.rowInputs && node) fail(node, 'Calls taking nested arrays are unsupported');
     if (signature?.fn.rows && node) fail(node, 'Calls returning nested arrays are unsupported');
@@ -1271,7 +1290,7 @@ export class Lowering {
     )
       return value;
     // TypeScript accepts it for a type such as 0 | 1, but no sort does.
-    if (isAny(type) && value.sort !== 'unknown' && reliedOn(node, this.checker, proved))
+    if (isAny(type) && !this.methods?.untyped && value.sort !== 'unknown' && reliedOn(node, this.checker, proved))
       return { sort: 'unknown', expr: convert(value, 'unknown', node) };
     return value;
   }
@@ -1334,6 +1353,8 @@ export class Lowering {
 
   /** A test that asks only whether a value is true. The operands of its `&&` and `||` can have different sorts. */
   condition(node: ts.Expression, scope: Scope, mode: Mode): Expr {
+    // What a statement before this one keeps has no operands left to read.
+    if (this.updates.has(node)) return truth(this.expression(node, scope, mode), node, fail);
     if (ts.isParenthesizedExpression(node)) return this.condition(node.expression, scope, mode);
     const op = ts.isBinaryExpression(node) ? node.operatorToken.getText() : '';
     if (!ts.isBinaryExpression(node) || !/^(?:&&|\|\|)$/.test(op))

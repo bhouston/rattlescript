@@ -1,13 +1,14 @@
 <p align="center">
   <a href="https://verifyscript.org/" target="_blank" rel="noopener noreferrer">
-    <img alt="VerifyScript logo" src="https://raw.githubusercontent.com/bhouston/verifyscript/main/packages/docs/static/img/logo.svg" height="96">
+    <img alt="VerifyScript" src="https://raw.githubusercontent.com/bhouston/verifyscript/main/packages/docs/static/img/lockup.svg" width="392">
   </a>
 </p>
-<br/>
 <p align="center">
   <a href="https://www.npmjs.com/package/verifyscript"><img src="https://img.shields.io/npm/v/verifyscript" alt="npm version"></a>
   <a href="https://www.npmjs.com/package/verifyscript"><img src="https://img.shields.io/npm/dw/verifyscript" alt="npm downloads"></a>
   <a href="https://github.com/bhouston/verifyscript/actions/workflows/ci.yml"><img src="https://github.com/bhouston/verifyscript/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://verifyscript.org/"><img src="https://raw.githubusercontent.com/bhouston/verifyscript/verifyscript-badges/verified.svg" alt="Monorepo verification coverage (IR, core and CLI)" title="Monorepo verification coverage (IR, core and CLI)"></a>
+  <a href="https://github.com/bhouston/verifyscript/actions/workflows/coverage.yml"><img src="https://raw.githubusercontent.com/bhouston/verifyscript/verifyscript-badges/coverage.svg" alt="Monorepo test line coverage" title="Monorepo test line coverage"></a>
   <a href="https://github.com/bhouston/verifyscript/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <a href="https://verifyscript.org/docs/cli"><img src="https://img.shields.io/badge/docs-CLI-blue" alt="Documentation"></a>
   <a href="https://discord.gg/vSYc5CfRWH"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
@@ -16,13 +17,13 @@
 
 # verifyscript
 
-Use `vsc` to check contracts in JavaScript and TypeScript from your terminal or CI. When a contract fails, VerifyScript shows you an input that breaks it.
+Use `vsc` to check JavaScript and TypeScript contracts from your terminal or CI. A counterexample shows which inputs break a contract.
 
 [Playground](https://verifyscript.org/playground) · [Tutorial](https://verifyscript.org/docs/tutorial) · [CLI reference](https://verifyscript.org/docs/cli) · [GitHub](https://github.com/bhouston/verifyscript)
 
 ## Check your first contract
 
-In your project, install `verifyscript` as a development dependency and add a script that runs its `vsc` command to `package.json`:
+Run these commands to install `verifyscript` and add a `verify` script to `package.json`.
 
 ```sh
 npm install --save-dev verifyscript

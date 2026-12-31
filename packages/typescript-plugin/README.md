@@ -1,13 +1,14 @@
 <p align="center">
   <a href="https://verifyscript.org/" target="_blank" rel="noopener noreferrer">
-    <img alt="VerifyScript logo" src="https://raw.githubusercontent.com/bhouston/verifyscript/main/packages/docs/static/img/logo.svg" height="96">
+    <img alt="VerifyScript" src="https://raw.githubusercontent.com/bhouston/verifyscript/main/packages/docs/static/img/lockup.svg" width="392">
   </a>
 </p>
-<br/>
 <p align="center">
   <a href="https://www.npmjs.com/package/@verifyscript/typescript-plugin"><img src="https://img.shields.io/npm/v/%40verifyscript%2Ftypescript-plugin" alt="npm version"></a>
   <a href="https://www.npmjs.com/package/@verifyscript/typescript-plugin"><img src="https://img.shields.io/npm/dw/%40verifyscript%2Ftypescript-plugin" alt="npm downloads"></a>
   <a href="https://github.com/bhouston/verifyscript/actions/workflows/ci.yml"><img src="https://github.com/bhouston/verifyscript/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://verifyscript.org/"><img src="https://raw.githubusercontent.com/bhouston/verifyscript/verifyscript-badges/verified.svg" alt="Monorepo verification coverage (IR, core and CLI)" title="Monorepo verification coverage (IR, core and CLI)"></a>
+  <a href="https://github.com/bhouston/verifyscript/actions/workflows/coverage.yml"><img src="https://raw.githubusercontent.com/bhouston/verifyscript/verifyscript-badges/coverage.svg" alt="Monorepo test line coverage" title="Monorepo test line coverage"></a>
   <a href="https://github.com/bhouston/verifyscript/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <a href="https://verifyscript.org/docs/editor"><img src="https://img.shields.io/badge/docs-editor-blue" alt="Documentation"></a>
   <a href="https://discord.gg/vSYc5CfRWH"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
@@ -16,7 +17,7 @@
 
 # @verifyscript/typescript-plugin
 
-See failed [VerifyScript](https://github.com/bhouston/verifyscript) contracts and counterexamples in your editor as you type. The plugin checks JavaScript and TypeScript files using the TypeScript language service (`tsserver`).
+The [VerifyScript](https://github.com/bhouston/verifyscript) plugin shows failed contracts and counterexamples as you type. It uses the TypeScript language service (`tsserver`) to check JavaScript and TypeScript files.
 
 [Editor guide](https://verifyscript.org/docs/editor) · [Tutorial](https://verifyscript.org/docs/tutorial) · [Playground](https://verifyscript.org/playground) · [GitHub](https://github.com/bhouston/verifyscript)
 

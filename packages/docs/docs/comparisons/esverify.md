@@ -4,7 +4,7 @@ sidebar_label: esverify
 
 # VerifyScript versus esverify
 
-[esverify](https://github.com/levjj/esverify) describes what a JavaScript callback accepts and returns with a `spec` predicate, and this page writes its [`twice` example](https://github.com/levjj/esverify/blob/183b077/tests/higher-order.ts#L39-L68) in both tools.
+[esverify](https://github.com/levjj/esverify) describes what a JavaScript callback accepts and returns with a `spec` predicate. Compare the [`twice` example](https://github.com/levjj/esverify/blob/183b077/tests/higher-order.ts#L39-L68) in both tools.
 
 ## Check a callback contract
 
@@ -53,4 +53,4 @@ VerifyScript checks that `increment` satisfies `Step` and that `twice` works for
 
 ## What carries over
 
-Keep the receiving function private and pass a named function from the same module. See the [callback rules](../vts/callbacks.md#define-your-own-callback-contract-in-typescript) for the supported expressions and restrictions on captured state.
+Keep the receiving function private and pass a named function from the same module. See the [callback rules](../supported/functions.md#function-parameters) for the supported expressions and restrictions on captured state.

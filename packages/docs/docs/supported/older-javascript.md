@@ -5,7 +5,7 @@ sidebar_label: Older JavaScript
 
 # Older JavaScript constructs
 
-This page says, for each older JavaScript construct that VerifyScript leaves out by decision, why no proof can rely on it and what to write instead; [Unsupported features](../unsupported.md) has the short table.
+See [Unsupported features](../unsupported.md) for a quick list of alternatives.
 
 ## CommonJS
 
@@ -170,6 +170,8 @@ export function contains(xs: readonly string[], x: string): boolean {
 ## Objects for numbers, strings and booleans
 
 `new Number(1)`, `new String('a')` and `new Boolean(false)` make objects: `new Number(1) === 1` is false, and `new Boolean(false)` counts as true in a condition. Use the plain value. Without `new`, `Number(x)`, `String(x)` and `Boolean(x)` convert a value and make no object.
+
+In JSDoc on JavaScript functions, TypeScript reads `{Number}`, `{String}` and `{Boolean}` as primitive types. Pass primitive values to those functions. In TypeScript source, use lowercase `number`, `string` and `boolean`. An annotation such as `a: Number` can admit an object.
 
 ## `eval` and `Function`
 

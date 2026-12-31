@@ -4,23 +4,24 @@ description: Instructions for a coding agent that sets up VerifyScript in an exi
 
 # Set up a project with an agent
 
-These are instructions for a coding agent. To use them, open your project and give your agent this prompt:
+Open your project and give your coding agent this prompt.
 
 ```text
-Set up VerifyScript in this project and start verifying it. Follow https://verifyscript.org/docs/agent-setup
+Use this guide to set up VerifyScript in this project:
+https://verifyscript.org/docs/agent-setup
 ```
 
 The rest of this page is written for the agent.
 
 ## What to aim for
 
-VerifyScript checks contracts in JSDoc comments and reports inputs that break them. It is designed to be adopted incrementally: functions without contracts stay as they are, and coverage grows over time. In the first session, set up the check, verify about five functions and report what you found. Do not try to cover the whole project.
+Install VerifyScript, write JSDoc contracts for about five functions, run the checks and report what you find.
 
-Do not change what existing code does, unless the user asked you to fix bugs. Report a bug with an input that shows it.
+Report each bug with an input that reproduces it. Preserve existing behavior unless the user asked you to fix bugs.
 
 ## 1. Install
 
-You need Node.js 22.12 or later. Install VerifyScript as a development dependency, not globally, with the package manager of the project:
+Use Node.js 22.12 or later. Install VerifyScript as a development dependency with your project’s package manager.
 
 ```sh
 npm install --save-dev verifyscript
@@ -75,14 +76,25 @@ export function pageCount(items: int, perPage: int): int {
 
 `@requires` is what every caller must provide. Check that the callers do.
 
-## 4. Run the check
+## 4. Configure and run the check
 
-| Project                       | Command                                                                                                            |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| TypeScript, with a `tsconfig` | `npx vsc check` checks the functions with contracts in the project                                                 |
-| JavaScript                    | `npx vsc check --isolated src/pages.js src/cart.js` checks the functions with contracts in the files that you name |
+Prefer a [VerifyScript config file](config.md) in the package directory. Inspect and preserve any existing config. The CLI executes it and its imports, so use `--no-config` in an untrusted checkout.
 
-Add `--json` for a [report that is easier to read](ai-agents.md#read-the-json-report) for you.
+For TypeScript, create `verify.config.ts` and select the project's actual tsconfig.
+
+```ts
+import { defineConfig } from 'verifyscript/config';
+
+export default defineConfig({ project: './tsconfig.json' });
+```
+
+For JavaScript, use `verify.config.js` with the files you selected. Adjust the paths or use globs that match the intended scope.
+
+```js
+export default { files: ['src/pages.js', 'src/cart.js'], isolated: true };
+```
+
+Run `npx vsc` in that directory and confirm the report includes the intended functions. Use `npx vsc check --json` for a [machine-readable report](ai-agents.md#read-the-json-report), including when the existing config selects an exporter.
 
 ## 5. Act on each result
 
@@ -95,22 +107,12 @@ Never add a `@requires`, remove an `@ensures` or add `@trusted` only to make a c
 
 ## 6. Add a script to package.json
 
-Add a `verify` script to the `scripts` in `package.json`, so that people and CI run the same check. In a TypeScript project:
+Keep project settings in the config and add a short script for people and CI. If the project already uses bare `vsc` to generate an export, use `vsc check` in the script.
 
 ```json
 {
   "scripts": {
-    "verify": "vsc check"
-  }
-}
-```
-
-In a JavaScript project, name the files with contracts:
-
-```json
-{
-  "scripts": {
-    "verify": "vsc check --isolated src/pages.js src/cart.js"
+    "verify": "vsc"
   }
 }
 ```
@@ -131,4 +133,4 @@ Tell the user:
 
 ## Grow the coverage
 
-Later sessions repeat steps 2 to 7 with more functions. Good moments are a new function, a bug fix and a change to code that has no contract yet. In a JavaScript project, add each new file to the `verify` script in `package.json`. The [GitHub Action](tutorial.md#use-the-github-action) reports coverage and can fail below a minimum, which you can raise as coverage grows.
+Later sessions repeat steps 2 to 7 with more functions. Good moments are a new function, a bug fix and a change to code that has no contract yet. In a JavaScript project, update `files` in the config when new files fall outside the existing globs. The [GitHub Action](tutorial.md#use-the-github-action) reports coverage and can fail below a minimum, which you can raise as coverage grows.

@@ -1,75 +1,154 @@
-/* Violet accents and blue links on cool neutral surfaces. */
+@font-face {
+  font-family: 'Barlow Condensed';
+  font-weight: 900;
+  font-display: swap;
+  src: url('/fonts/barlow-condensed-900.woff2') format('woff2');
+}
+
+/* Red Verdict */
 :root {
-  --verify-ink: #14162b;
-  --verify-paper: #f9faff;
-  --verify-violet: #7042c4;
-  --verify-blue: #285ac8;
-  --ifm-color-primary: #5648bd;
-  --ifm-color-primary-dark: #493bac;
-  --ifm-color-primary-darker: #4436a1;
-  --ifm-color-primary-darkest: #392d87;
-  --ifm-color-primary-light: #6455cc;
-  --ifm-color-primary-lighter: #6e60d4;
-  --ifm-color-primary-lightest: #8175e3;
-  --ifm-background-color: var(--verify-paper);
-  --ifm-background-surface-color: #ffffff;
+  --verify-ink: #201b19;
+  --verify-yellow: #ffce36;
+  --verify-paper: #fff3cf;
+  --verify-headline-accent: #b62319;
+  --verify-error: #b62319;
+  --verify-terminal-error: #ff9081;
+  --verify-terminal-prompt: var(--verify-yellow);
+  --verify-button: var(--ifm-font-color-base);
+  --ifm-color-primary: #941b13;
+  --ifm-color-primary-dark: #851811;
+  --ifm-color-primary-darker: #7e1710;
+  --ifm-color-primary-darkest: #68130d;
+  --ifm-color-primary-light: #a31e15;
+  --ifm-color-primary-lighter: #aa1f16;
+  --ifm-color-primary-lightest: #bf2319;
+  --ifm-background-color: var(--verify-yellow);
+  --ifm-background-surface-color: #ffdc72;
   --ifm-font-color-base: var(--verify-ink);
-  --ifm-link-color: var(--verify-blue);
-  --ifm-link-hover-color: var(--verify-violet);
-  --ifm-heading-color: var(--ifm-font-color-base);
+  --ifm-color-emphasis-300: #af8629;
+  --ifm-color-emphasis-600: #604411;
+  --ifm-color-emphasis-700: #473111;
+  --ifm-pre-background: #ffdf80;
   --ifm-font-family-base: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --ifm-code-font-size: 0.92rem;
-  --ifm-color-emphasis-300: #dfe3f3;
-  --ifm-color-emphasis-600: #59617b;
-  --ifm-pre-background: #edeffb;
+  --ifm-code-border-radius: 0.2rem;
+  --ifm-global-radius: 0.2rem;
+  --ifm-button-border-radius: 0;
+  --ifm-navbar-height: 4.5rem;
+  --ifm-global-shadow-lw: none;
+  --docusaurus-highlighted-code-line-bg: #563328;
+}
+
+/* Midnight */
+html[data-theme='dark'] {
+  --verify-ink: #080f1b;
+  --verify-yellow: #ffca39;
+  --verify-paper: #e5eaf2;
+  --verify-headline-accent: var(--verify-yellow);
+  --verify-error: #ff8676;
+  --verify-terminal-error: var(--verify-error);
+  --verify-terminal-prompt: #9ecbff;
+  --verify-button: var(--verify-yellow);
+  --ifm-color-primary: var(--verify-yellow);
+  --ifm-color-primary-dark: #ffc20a;
+  --ifm-color-primary-darker: #f9bb00;
+  --ifm-color-primary-darkest: #cd9900;
+  --ifm-color-primary-light: #ffd655;
+  --ifm-color-primary-lighter: #ffda65;
+  --ifm-color-primary-lightest: #ffe593;
+  --ifm-background-color: #111928;
+  --ifm-background-surface-color: #1b283d;
+  --ifm-font-color-base: var(--verify-paper);
+  --ifm-color-emphasis-300: #40516a;
+  --ifm-color-emphasis-600: #acbbcd;
+  --ifm-color-emphasis-700: #cbd6e6;
+  --ifm-pre-background: var(--verify-ink);
+  --docusaurus-highlighted-code-line-bg: #28354b;
+}
+
+html[data-theme='dark'] main h1 {
+  color: #fff8e5;
+}
+
+html[data-theme] {
+  --ifm-link-color: var(--ifm-color-primary);
+  --ifm-link-hover-color: var(--ifm-font-color-base);
+  --ifm-heading-color: var(--ifm-font-color-base);
   --ifm-navbar-background-color: var(--ifm-background-color);
   --ifm-menu-color: var(--ifm-font-color-base);
   --ifm-toc-link-color: var(--ifm-font-color-base);
   --ifm-code-background: var(--ifm-pre-background);
-  --docusaurus-highlighted-code-line-bg: #dedfff;
-}
-
-html[data-theme='dark'] {
-  --verify-violet: #c8aaff;
-  --verify-blue: #8fbaff;
-  --ifm-color-primary: #b6afff;
-  --ifm-color-primary-dark: #a79dfb;
-  --ifm-color-primary-darker: #9f95f5;
-  --ifm-color-primary-darkest: #8982ee;
-  --ifm-color-primary-light: #c4bfff;
-  --ifm-color-primary-lighter: #cecaff;
-  --ifm-color-primary-lightest: #e2dfff;
-  --ifm-background-color: var(--verify-ink);
-  --ifm-background-surface-color: #1b1e37;
-  --ifm-font-color-base: var(--verify-paper);
-  --ifm-color-emphasis-300: #373c60;
-  --ifm-color-emphasis-600: #aeb8d7;
-  --ifm-pre-background: #212642;
-  --docusaurus-highlighted-code-line-bg: #353866;
+  --ifm-table-border-color: var(--ifm-color-emphasis-300);
+  --ifm-table-stripe-background: color-mix(in srgb, var(--ifm-font-color-base) 5%, transparent);
 }
 
 .navbar {
   box-shadow: none;
   border-bottom: 1px solid var(--ifm-color-emphasis-300);
+  font-weight: 600;
+}
+.navbar__logo {
+  height: 2.5rem;
+}
+.navbar__title {
+  font-size: 1.4rem;
+  font-weight: 850;
+  letter-spacing: -0.04em;
 }
 
-.button.button--primary:not(.button--outline) {
+main h1 {
+  font:
+    900 clamp(2.75rem, 5.5vw, 5rem) / 1 'Barlow Condensed',
+    sans-serif;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+main h2 {
+  letter-spacing: -0.03em;
+}
+.breadcrumbs {
+  font-family: var(--ifm-font-family-monospace);
+  font-weight: 700;
+}
+.markdown a {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+/* Keep explicit line breaks and let long URLs wrap on narrow screens. */
+.language-text code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.theme-code-block {
+  border: 1px solid var(--ifm-color-emphasis-300);
+}
+
+.button.button--primary {
+  border: 2px solid var(--verify-button);
+  background: var(--verify-button);
+  color: var(--ifm-background-color);
+}
+.button.button--primary.button--outline {
+  border-color: var(--ifm-font-color-base);
+  background: transparent;
+  color: var(--ifm-font-color-base);
+}
+.button.button--primary:hover,
+.button.button--primary.button--outline:hover {
+  border-color: var(--ifm-color-primary);
   background: var(--ifm-color-primary);
-  border-color: transparent;
   color: var(--ifm-background-color);
 }
 
-.button.button--primary:not(.button--outline):hover {
-  background: var(--verify-violet);
+html[data-theme='dark'] .button.button--primary:hover {
+  border-color: var(--ifm-color-primary-light);
+  background: var(--ifm-color-primary-light);
 }
 
-.button.button--outline:hover {
-  color: var(--ifm-background-color);
-}
-
-.footer {
-  background: var(--verify-ink);
-  color: var(--verify-paper);
-  --ifm-footer-link-color: #c3cbff;
-  --ifm-footer-link-hover-color: #ffffff;
+html[data-theme] .footer {
+  --ifm-footer-background-color: var(--ifm-background-color);
+  --ifm-footer-color: var(--ifm-font-color-base);
+  --ifm-footer-link-color: var(--ifm-link-color);
+  --ifm-footer-link-hover-color: var(--ifm-link-hover-color);
 }

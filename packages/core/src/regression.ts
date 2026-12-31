@@ -64,6 +64,11 @@ function render(expr: Expr, bindings: Map<string, string>, depth?: number): stri
       const operand = print(expr.operand);
       return operand && `(${operand}).length`;
     }
+    case 'elementOf': {
+      const operand = print(expr.operand);
+      const index = print(expr.index);
+      return operand && index && `(${operand})[${index}]`;
+    }
     case 'date': {
       if (expr.of !== 'time' && expr.of !== 'new') return;
       const operand = print(expr.operand);

@@ -1,0 +1,74 @@
+import { z } from 'zod';
+
+const text = z.string().trim().min(1);
+const flag = z.boolean().optional();
+const target = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('lean'),
+    file: text.optional(),
+    package: text.optional(),
+    sourcePath: text.optional(),
+    patch: text.optional(),
+    witness: text.optional(),
+  }),
+  z.strictObject({
+    type: z.literal('tla-ts'),
+    file: text.optional(),
+    module: text,
+    function: text,
+    domain: z.record(z.string(), z.array(z.union([z.string(), z.number(), z.boolean()])).min(1)),
+  }),
+]);
+
+const shared = {
+  lib: text.optional(),
+  types: text.optional(),
+  schemaPlugins: text.optional(),
+  approvedContracts: text.optional(),
+  float64: flag,
+  safeInteger: flag,
+  mixed: flag,
+  inlineCalls: flag,
+  failFast: flag,
+  requireCertificates: flag,
+  requirePostconditions: flag,
+  queryResourceLimit: z.int().positive().optional(),
+};
+
+export const sharedOptions = Object.keys(shared);
+
+export const schema = z
+  .strictObject({
+    project: text.optional(),
+    files: z.array(text).min(1).optional(),
+    export: target.optional(),
+    ...shared,
+    isolated: flag,
+    json: flag,
+    all: flag,
+    checkedFrames: flag,
+    strictStores: flag,
+    storeIdentity: flag,
+    closedRegexImports: flag,
+    warnNumberTypes: flag,
+    traceSolver: flag,
+    evidence: flag,
+    assumptions: flag,
+    review: flag,
+    reviewChanges: flag,
+    clauseCoverage: flag,
+    requireClauseCoverage: flag,
+    watch: flag,
+    reporter: z.enum(['default', 'plain']).optional(),
+    format: z.literal('github').optional(),
+    checkedExports: flag,
+    outDir: text.optional(),
+  })
+  .refine((c) => !(c.files && c.project), 'Choose either files or project');
+
+export type VerifyConfig = z.input<typeof schema>;
+
+/** Give verify.config.ts and verify.config.js completion without changing the supplied defaults. */
+export function defineConfig(config: VerifyConfig): VerifyConfig {
+  return config;
+}

@@ -223,7 +223,6 @@ test.each([
     'return box.orders[0]!.items.length;',
     'only if the outer array is a parameter of a function',
   ],
-  ['order: Order | null', 'return order ? order.items.length : 0;', 'An array in a field can be read only in a'],
   [
     'm: { rows: number[][] }',
     'return m.rows.length;',

@@ -96,6 +96,12 @@ export function expandGlobs(paths: string[]): string[] {
   return [...new Map(expanded.map((path) => [resolve(path), path])).values()];
 }
 
+export function exportFile(file: string) {
+  const files = file ? expandGlobs([file]) : [];
+  if (files.length !== 1) throw new Error('An export requires exactly one source file');
+  return files[0];
+}
+
 type SourceArguments = Awaited<ReturnType<typeof sourceOptions>['argv']>;
 
 /** Find the files and compiler options, as `tsc` does. `only` limits the files taken from a project. */
@@ -145,7 +151,8 @@ export const model = (d: Diagnostic) =>
 const style = (format: 'dim' | 'red', value: string) => styleText(format, value, { stream: process.stderr });
 
 /** Quote the source line with a caret, or return nothing when it cannot be read. */
-export function codeFrame({ file, line, column }: Diagnostic) {
+export function codeFrame({ file, line, column }: Diagnostic, styled = true) {
+  const paint = styled ? style : (_format: string, value: string) => value;
   let source: string | undefined;
   try {
     source = readFileSync(file, 'utf8').split(/\r\n|[\n\r\u2028\u2029]/)[line - 1];
@@ -159,8 +166,8 @@ export function codeFrame({ file, line, column }: Diagnostic) {
   const indent = text.slice(0, column - 1 - start).replace(/[^\t]/g, ' ');
   const gutter = String(line);
   return (
-    `${style('dim', `  ${gutter} |`)} ${text}\n` +
-    `${style('dim', `  ${' '.repeat(gutter.length)} |`)} ${indent}${style('red', '^')}`
+    `${paint('dim', `  ${gutter} |`)} ${text}\n` +
+    `${paint('dim', `  ${' '.repeat(gutter.length)} |`)} ${indent}${paint('red', '^')}`
   );
 }
 
@@ -228,7 +235,7 @@ export const leftOut = ({ skipped, tests }: Project) => ({
   testFiles: tests.length ? tests : undefined,
 });
 
-function printSummary(summary: ContractSummary) {
+export function printSummary(summary: ContractSummary) {
   const { preconditions, postconditions, trivialPostconditions, returnRefinements } = summary;
   const trivial = trivialPostconditions ? ' (' + trivialPostconditions + ' literal true)' : '';
   console.log(
@@ -257,6 +264,7 @@ export function printReport(
   json = false,
   github = false,
   warnNumberTypes = false,
+  display?: { live: boolean; error(text: string): string; warning(text: string): string },
 ) {
   if (json) {
     console.log(JSON.stringify(report, null, 2));
@@ -265,7 +273,8 @@ export function printReport(
     const strength = [...(report.strength ?? [])];
     const review = new Set(report.review);
     const width = strength.length && Math.max(...report.verified.map((name) => name.length));
-    for (const [i, name] of report.verified.entries()) {
+    const pending = display ? [] : report.verified;
+    for (const [i, name] of pending.entries()) {
       const at = strength.findIndex((item) => item.name === name);
       const [own] = at < 0 ? [] : strength.splice(at, 1);
       console.log('✓ ' + (own ? `${name.padEnd(width)}   ${strengthLabel(own)}` : name));
@@ -292,10 +301,9 @@ export function printReport(
     for (const item of review) printCase(item, `  ${item.name}: `);
     if (report.strength) console.log(strengthCounts(report.strength).text);
     for (const d of report.diagnostics) {
-      console.error(
-        `${relative(process.cwd(), d.file) || '.'}:${d.line}:${d.column}  ${d.message}${d.clause ? ' [' + d.clause + ']' : ''}`,
-      );
-      const frame = codeFrame(d);
+      const detail = `${relative(process.cwd(), d.file) || '.'}:${d.line}:${d.column}  ${d.message}${d.clause ? ' [' + d.clause + ']' : ''}`;
+      console.error(display ? display.error(detail) : detail);
+      const frame = codeFrame(d, display?.live);
       if (frame) console.error(frame);
       if (d.counterexample) console.error('  ' + model(d));
       if (d.hint) console.error('  ' + d.hint);
@@ -307,8 +315,10 @@ export function printReport(
         if (github) console.log(annotation({ ...contract, message }));
       }
     }
-    for (const d of report.warnings ?? [])
-      console.error(`${relative(process.cwd(), d.file)}:${d.line}:${d.column}  Warning: ${d.message}`);
+    for (const d of report.warnings ?? []) {
+      const message = `${relative(process.cwd(), d.file)}:${d.line}:${d.column}  Warning: ${d.message}`;
+      console.error(display ? display.warning(message) : message);
+    }
     for (const { file, contracts } of report.typesOnly ?? [])
       console.log(
         `${relative(process.cwd(), file)}: ${count(contracts, 'contract')} not checked. Only its types are imported`,
@@ -357,10 +367,11 @@ export function printReport(
             ? `, of which ${count(report.testFiles.length, 'test file')} assumed not to run with the program`
             : ''),
       );
-    if (report.strictNullChecks === false)
-      console.log(
-        'Warning: strictNullChecks is off in this project, so tsc accepts null for a number. No proof covers such a call',
-      );
+    if (report.strictNullChecks === false) {
+      const message =
+        'Warning: strictNullChecks is off in this project, so tsc accepts null for a number. No proof covers such a call';
+      console.log(display ? display.warning(message) : message);
+    }
   }
   if (report.diagnostics.length) process.exitCode = 1;
 }

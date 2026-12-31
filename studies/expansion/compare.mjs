@@ -5,12 +5,15 @@ import { stripTypeScriptTypes } from 'node:module';
 import { join, resolve } from 'node:path';
 
 import { checkInventory } from './inventory.mjs';
+import { compareEffects, compareStores } from './strict-stores.mjs';
 
-const [name, directory] = process.argv.slice(2);
+const [name, directory, mode] = process.argv.slice(2);
+if (mode !== undefined && !['--strict-stores', '--frames', '--identity'].includes(mode))
+  throw new Error('Unknown study mode ' + mode);
 const here = import.meta.dirname;
 const projects = JSON.parse(readFileSync(join(here, 'projects.json'), 'utf8'));
 if (!Object.hasOwn(projects, name) || !directory) throw new Error('Expected a study name and a disposable checkout');
-const { manager, args, added, strip } = projects[name];
+const { manager, setup, args, moreArgs = [], added, strip } = projects[name];
 const cli = resolve(here, '../../packages/cli/dist/cli.js');
 const cwd = realpathSync(directory);
 
@@ -20,11 +23,16 @@ function run(command, params, from = cwd) {
 }
 
 if (manager === 'npm') run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']);
+else if (manager?.startsWith('yarn@1.'))
+  run('npx', ['--yes', manager, 'install', '--frozen-lockfile', '--ignore-scripts']);
 else if (manager?.startsWith('yarn@'))
   run('node', ['.yarn/releases/yarn-' + manager.slice(5) + '.cjs', 'install', '--immutable', '--mode=skip-build']);
 // npx does not start in a project whose devEngines names another package manager.
 else if (manager)
   run('npx', ['--yes', manager, '--dir', cwd, 'install', '--frozen-lockfile', '--ignore-scripts'], here);
+
+// Scripts of the project that create files its imports need.
+for (const script of setup ?? []) run('npx', ['--yes', manager, 'run', script]);
 
 for (const { source: input, output } of strip ?? []) {
   const source = readFileSync(join(cwd, input), 'utf8');
@@ -47,14 +55,60 @@ function verify(label, params = args) {
   return report;
 }
 
-if (projects[name].upstreamProofs) {
+function expand() {
+  run('patch', ['--batch', '--forward', '--fuzz=0', '-p1', '-i', join(here, name, 'expanded.patch')]);
+}
+
+if (mode === '--frames' || mode === '--identity') {
+  if (added) expand();
+  const checks = [args, ...moreArgs];
+  const flags = mode === '--identity' ? ['--strict-stores'] : [];
+  const feature = mode === '--identity' ? '--store-identity' : '--checked-frames';
+  const check = (label, options) =>
+    checks.map((params, i) => verify(label + i, ['--study-metrics', ...flags, ...options, ...params]));
+  const comparison = compareEffects(name, cwd, check('before', []), check('after', [feature]));
+  writeFileSync('study-results/effects.json', JSON.stringify({ feature, ...comparison }, null, 2) + '\n');
+  console.log(
+    name,
+    feature,
+    comparison.before.proofs,
+    'before',
+    comparison.after.proofs,
+    'after',
+    comparison.after.sites.length,
+    'sites',
+  );
+} else if (mode === '--strict-stores') {
+  if (projects[name].added) expand();
+  const checks = [args, ...moreArgs];
+  const baseline = checks.map((params, i) => verify('default' + i, params));
+  const strict = checks.map((params, i) => verify('strict' + i, ['--strict-stores', ...params]));
+  const comparison = compareStores(name, cwd, baseline, strict);
+  writeFileSync('study-results/strict-stores.json', JSON.stringify(comparison, null, 2) + '\n');
+  console.log(
+    name,
+    comparison.baseline,
+    'contracted proofs,',
+    comparison.lost.length,
+    'lost,',
+    comparison.gained.length,
+    'gained',
+  );
+} else if (projects[name].upstreamProofs) {
   const report = verify('upstream');
   deepStrictEqual(report.diagnostics, []);
   deepStrictEqual(report.verified.toSorted(), projects[name].upstreamProofs.toSorted());
   const contracted = report.summaries.filter((s) => s.postconditions > s.trivialPostconditions);
   deepStrictEqual(contracted.map((s) => s.name).toSorted(), projects[name].upstreamProofs.toSorted());
 } else if (projects[name].proofs) {
-  checkInventory(cwd, projects[name], verify('fork'));
+  // Files that cannot share one check have a command of their own.
+  const reports = [args, ...moreArgs].map((params, i) => verify('fork' + (i || ''), params));
+  const all = (key) => reports.flatMap((report) => report[key]);
+  checkInventory(cwd, projects[name], {
+    verified: all('verified'),
+    diagnostics: all('diagnostics'),
+    summaries: all('summaries'),
+  });
   // These supplementary checks omit the return statement. Keep their
   // results separate from the count of directly verified functions.
   if (name === 'gl-matrix') {
@@ -65,17 +119,19 @@ if (projects[name].upstreamProofs) {
       '--allow-fs-write=verification/writes.ts',
       'verification/writes.mjs',
     ]);
-    const writes = verify('writes', ['verification/writes.ts']);
+    const writes = verify('writes', ['--no-isolated', 'verification/writes.ts']);
     deepStrictEqual(writes.diagnostics, []);
     deepStrictEqual(writes.verified.toSorted(), projects[name].writes.toSorted());
   }
 } else {
   const baseline = verify('baseline');
-  run('patch', ['--batch', '--forward', '--fuzz=0', '-p1', '-i', join(here, name, 'expanded.patch')]);
+  expand();
   const report = verify('expanded');
   // Names can repeat in different modules. Preserve their multiplicity.
-  const remaining = [...report.verified];
-  for (const proof of [...baseline.verified, ...added]) {
+  // Leave out the file: another function of the same name can make its path longer.
+  const plain = (proofs) => proofs.map((proof) => proof.replace(/ \(.*\)$/, ''));
+  const remaining = plain(report.verified);
+  for (const proof of plain([...baseline.verified, ...added])) {
     const index = remaining.indexOf(proof);
     if (index === -1) throw new Error('Missing proof for ' + proof);
     remaining.splice(index, 1);
@@ -92,12 +148,16 @@ if (projects[name].upstreamProofs) {
   }
 }
 
-const { strength } = verify('strength', ['--review', ...args]);
-const counts = Object.groupBy(strength, ({ status }) => status);
-const restated = strength.filter((item) => item.status === 'exact' && item.restated).length;
-console.log(
-  'contract strength:',
-  Object.entries(counts)
-    .map(([status, items]) => items.length + ' ' + status)
-    .join(', ') + `, ${restated} exact ones repeat the body`,
-);
+if (!mode) {
+  const strength = [args, ...moreArgs].flatMap(
+    (params, i) => verify('strength' + (i || ''), ['--review', ...params]).strength,
+  );
+  const counts = Object.groupBy(strength, ({ status }) => status);
+  const restated = strength.filter((item) => item.status === 'exact' && item.restated).length;
+  console.log(
+    'contract strength:',
+    Object.entries(counts)
+      .map(([status, items]) => items.length + ' ' + status)
+      .join(', ') + `, ${restated} exact ones repeat the body`,
+  );
+}

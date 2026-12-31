@@ -96,7 +96,7 @@ test.each([
   ['a new object for the parameter', 's = t; return s.v;', changed],
   ['a delete', 'delete s.o; return s.v;', changed],
   ['an assignment in an expression', 'return (s.v = 2n) + s.v;', 'in a statement of its own'],
-  ['an array pattern', '[s.v] = [1n]; return s.v;', separate],
+  ['an array pattern', '[s.v = 2n] = [1n]; return s.v;', separate],
   ['an object pattern', '({ v: s.v } = t); return s.v;', separate],
   ['a loop', 'for (s.v = 0n; s.v < 3n; s.v++) {} return s.v;', 'Expected a let declaration'],
   ['Object.assign', 'Object.assign(s, t); return s.v;', separate],
@@ -105,7 +105,6 @@ test.each([
   ['a function of a nested object', 'return s.in.next();', 's.in.next is a function of an object parameter'],
   ['a getter', 'return s.live;', 'Expected a data field, not a method or signature'],
   ['an array field without a proof of the index', 'return s.xs[0] === 1 ? 1n : 2n;', 'Array index out of bounds'],
-  ['a field by a calculated key', "return s[s.v > 0n ? 'v' : 'v'];", 'Read record fields by name'],
   ['identity', 'return s === t ? 1n : 2n;', 'Pass a record directly'],
 ])('rejects %s', async (_, body, message) => {
   const report = await verify([
@@ -880,4 +879,55 @@ test('ArrayLike does not promise that an element exists or allow a local type to
   export function f(xs: ArrayLike<number>): string { return xs.length; }`),
   ]);
   expect(own.verified).toEqual(['f']);
+});
+
+// A field that has a value is there. An object can have one that its type leaves out, and one that holds undefined.
+test.each([
+  ['o: { a?: number }', "'a' in o", 'o.a === undefined || result', true, [{}, { a: 1 }, { a: undefined }]],
+  // An object can inherit the field.
+  ['o: { a?: number }', "o.hasOwnProperty('a')", 'o.a === undefined || result', false],
+  ['o: { a: number }', "o.hasOwnProperty('a')", 'result', false],
+  [
+    'o: { a?: number }',
+    "!o.hasOwnProperty('a') || o.a === undefined || o.a >= 0",
+    'o.a !== undefined || result',
+    true,
+    [{}, { a: 1 }, { a: -1 }, { a: undefined }, Object.create({ a: -1 })],
+  ],
+  ['o: { a?: number }', "'a' in o", 'result === (o.a !== undefined)', false],
+  ['o: { a?: number }', "!o.hasOwnProperty('a')", 'result === (o.a === undefined)', false],
+  ['o: { a: number }', "'a' in o", 'result', true, [{ a: 1 }]],
+  ['o: { a: number }', "'b' in o", '!result', false],
+  ['o: { a: number }', "o.hasOwnProperty('b')", 'result', false],
+  ['o: { a: number }', "('b' in o) === ('b' in o)", 'result', false],
+  ['o: { a: { b: number } }', "'a' in o", 'result', true, [{ a: { b: 1 } }]],
+  ['o: { a?: { b: number } }', "'a' in o", 'result', false],
+  ['o: { a: { b?: string | null } }', "'b' in o.a", 'o.a.b == null || result', true, [{ a: {} }, { a: { b: 'x' } }]],
+  ['o: { a?: number } | null', "o !== null && 'a' in o", 'o !== null || !result', true, [null, {}, { a: 1 }]],
+  ['o: { a?: number } | null', "'a' in o!", 'true', false],
+  ['os: readonly { a?: number }[]', "'a' in os[0]!", 'true', false],
+  ['o: Record<string, number>', "'a' in o", 'true', true, [{}, { a: 1 }]],
+  ['o: { a?: number }, k: string', 'k in o', 'true', false],
+  // A string or a symbol has these types, and the operator in throws for it.
+  ['o: { length: number }', "'length' in o", 'result', false],
+  ['o: { description: string | undefined }', "'description' in o", 'true', false],
+  [
+    'o: { a?: number; hasOwnProperty(k: string): boolean }',
+    "o.hasOwnProperty('a')",
+    'o.a === undefined || result',
+    false,
+  ],
+])('has(%s) returns %s with %s', async (param, value, post, ok, inputs: unknown[] = []) => {
+  const source = `/** @ensures ${post} */\nexport function f(${param}): boolean { return ${value}; }`;
+  const report = await verify([save(source)]);
+  expect({ ok: report.verified.includes('f'), messages: messages(report) }).toMatchObject({ ok });
+  const { f } = await load(source);
+  for (const o of inputs) expect(new Function('o', 'result', `return ${post}`)(o, f(o))).toBe(true);
+});
+
+test('a contract cannot ask whether an object has a member', async () => {
+  const report = await verify([
+    save("/** @requires 'a' in o */\nexport function f(o: { a?: number }): number { return 0; }"),
+  ]);
+  expect(messages(report).join('\n')).toContain('A test whether an object has a member is unsupported in a contract');
 });

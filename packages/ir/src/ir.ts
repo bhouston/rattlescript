@@ -256,6 +256,8 @@ export interface ExternalCall {
   guard?: Guard;
   /** The time value of the receiver, if it is a Date. The result is NaN exactly if this is. */
   date?: Expr;
+  /** Whether this is a Date of the platform and not of a subclass, so that equal times give equal results. */
+  host?: boolean;
 }
 /**
  * Boolean inputs that must be true before a value can be read: the `ok` of a record result, or a
@@ -282,11 +284,15 @@ export type Expr = { loc: Location } & (
   // A test of the type of an unknown value. `of` is the text that typeof gives, or the name of a global class. `defined`
   // asks whether that global exists, and has no operand.
   | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'defined'; of: string; operand?: Expr }
-  // `x.length` of an unknown value. Oblige it not to be null or undefined.
-  | { kind: 'lengthOf'; operand: Expr }
+  // `x.length` of an unknown value. Oblige it not to be null or undefined. After Array.isArray(x), `array` is set, and the
+  // length is that of an array where x is one.
+  | { kind: 'lengthOf'; operand: Expr; array?: true }
+  // `x[index]` of an unknown value, which can be any value again. Oblige it to be an array.
+  | { kind: 'elementOf'; operand: Expr; index: Expr }
   // The time value of a Date, or of `new Date(x)` for a number, a string or a Date. Oblige the operand to be one.
   // The operand can also be the time value of a Date that the function makes itself. `own` is that value, `get` the value
   // of a getter in UTC, and `set` the time value after a setter. Their names have no `set` or `get`, as in `UTCHours`.
+  // The setter `Parts` gives the time value of `new Date(year, month, ...)`, whatever the operand is.
   // `made` is a new object with that time value.
   | { kind: 'date'; of: 'time' | 'new' | 'own' | 'made'; operand: Expr }
   | { kind: 'date'; of: 'get' | 'set'; name: string; operand: Expr; args: Expr[] }
@@ -340,6 +346,8 @@ export type Expr = { loc: Location } & (
       body: Expr;
       /** `Promise.all` waits for the calls that a `map` starts. Only the guarantees of the function are known. */
       waits?: true;
+      /** The `map` only reads the elements as another sort, so its value is the array `name` itself. */
+      same?: true;
       /** The array has the keys of a Map, and the body tests whether the element is this key. */
       key?: Expr;
       sort?: ArraySort;
@@ -375,8 +383,9 @@ export type Expr = { loc: Location } & (
   | { kind: 'slice'; name: string; from?: Expr; to?: Expr }
   // The length of a `slice` or a `filter` that has no name.
   | { kind: 'count'; array: Expr }
-  // `array.join(separator)` for an array of strings.
-  | { kind: 'joined'; array: Expr; separator: Expr }
+  // `array.join(separator)` for an array of strings. `implicit` marks the text of an array in a template or `String(x)`,
+  // which calls `toString` and `join` without their names in the source.
+  | { kind: 'joined'; array: Expr; separator: Expr; implicit?: true }
   // The row lengths of consecutive slices with a stride of at least one.
   | { kind: 'chunks'; name: string; stride: Expr }
   // The elements of `name` at the positions in the array `at`, which are all inside.
@@ -481,6 +490,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'matchLengths':
     case 'parts':
       return { ...e, operand: f(e.operand) };
+    case 'elementOf':
+      return { ...e, operand: f(e.operand), index: f(e.index) };
     case 'test':
       return e.operand ? { ...e, operand: f(e.operand) } : e;
     case 'binary':
@@ -573,6 +584,8 @@ export type Stmt = {
   // always names that same parameter throughout a loop.
   // With a count, it writes that many elements of a view from the index on: the value, or what the elements of the
   // view `from` were before.
+  // With `moved`, each element of an array from the index `from` on gets the one at `offset + index`, or at
+  // `offset - index` if reversed. Without such an element it gets an unknown value.
   | {
       kind: 'write';
       object: Expr;
@@ -582,6 +595,7 @@ export type Stmt = {
       objectParameter?: string;
       count?: Expr;
       from?: { object: Expr; index: Expr };
+      moved?: { from: Expr; offset: Expr; reversed?: true };
     }
   | { kind: 'return' | 'assert'; expr: Expr; fields?: Expr[]; refinement?: string }
   | {
@@ -642,7 +656,7 @@ export function expressions(s: Stmt): Expr[] {
     case 'if':
       return [s.test];
     case 'write':
-      return [s.object, s.index, s.value, s.count, s.from?.object, s.from?.index].filter((e) => e !== undefined);
+      return [s.object, s.index, s.value, s.count, s.from?.object, s.from?.index, s.moved?.from, s.moved?.offset].filter((e) => e !== undefined);
     case 'throw':
     case 'start':
       return s.values;
@@ -715,6 +729,8 @@ export type Shape = {
   collection?: 'Map' | 'Set';
   /** An array of these. Only the type of a schema gives a field that is one. See `schemas.ts`. */
   array?: true;
+  /** The length of an element that is an array itself, whose elements have this sort. See `cellOf`. */
+  row?: Exclude<Sort, 'object' | 'unknown'>;
   /** An object that can be null or undefined has an input of this sort under its own name. See `Param.object`. */
   nil?: Nullable;
   /** A key of an index signature. TypeScript leaves the undefined of an absent one out of its type. */
@@ -794,7 +810,8 @@ export interface Fn {
   passes?: { name: string; loc: Location; called?: true }[];
   // Record parameters and arrays of records by source name, in declaration order. A Map is the array of its entries,
   // which have the fields `key` and `value`.
-  records?: (Shape[number] & { map?: true })[];
+  // With `kinds`, a parameter can be a scalar instead of the object. See `object`.
+  records?: (Omit<Shape[number], 'nil'> & { nil?: Presence; kinds?: string; map?: true })[];
   /** The property chains of parameters that the body copies into fields which the called function cannot read. */
   copied?: { name: string; optional?: boolean; nil?: Nullable }[][];
   // Record returns carry ordered projections alongside a boolean completion
@@ -833,7 +850,8 @@ export interface Fn {
   // The result is one object, or can be null or undefined instead of one. `sort` is then `nil`, whose value is a boolean
   // if there is an object, and `fields` has the scalars in the object by their paths. The arrays in it are the others,
   // each with a length of its own. `made` has the paths to those that a caller could change, which are always new.
-  object?: { sort: Shape; nil?: Nullable; made?: string[] };
+  // With `kinds`, it can be a scalar instead of an object. `sort` is then 'unknown', and `kinds` are all of these.
+  object?: { sort: Shape; nil?: Presence; kinds?: string; made?: string[] };
   // A concrete callback owes this proof even if it has no declared postcondition.
   growthObligation?: Location;
   spec?: boolean;
@@ -858,9 +876,8 @@ export interface Fn {
   /** The functions inside this one whose bodies have statements, one for each call. They are `expanded`. */
   locals?: Fn[];
   /**
-   * The contract of a method that subclasses override, for a call that can run any of them. It is `expanded`, and the
-   * body only gives new values to the fields in `@writes`. These are the names of the proofs that it needs: that of the
-   * method, and one for each override.
+   * A method summary needs a proof for the method and each possible override. Its `expanded` body gives
+   * new values to the fields listed in `@writes` or inferred for a direct call with a checked frame.
    */
   relies?: string[];
   /**
@@ -872,7 +889,11 @@ export interface Fn {
   someObject?: { class?: string };
   /** A proof that this method keeps the contract of one that it overrides. The report has only the method. */
   overrides?: string;
-  /** Why no call can use the contract of the method, but only its body: it writes a field that no `@writes` lists. */
+  /** The direct fields accessed by the independently lowered method body, when all paths are known. */
+  fieldEffects?: { reads: string[]; writes: string[] };
+  /** The field permissions used by a direct summary. The engine compares these against the proved body. */
+  callFrame?: Fn['fieldEffects'];
+  /** Why a call with dynamic dispatch cannot rely on this contract. */
   unlisted?: string;
   /** The messages for `requires`, if the calls of an override are checked. */
   asks?: string[];

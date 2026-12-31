@@ -868,7 +868,9 @@ test('a wrong value in a file without a contract counts for the fields that can 
 
 const has =
   '/** @param {ReadonlySet<string>} c @param {string} k @returns {boolean} @ensures result === c.has(k) */\n' +
-  'export function has(c, k) { return c.has(k); }\n';
+  'export function has(c, k) { return c.has(k); }\n' +
+  'export class C {\n  /** @param {ReadonlySet<string>} c @param {string} k @returns {boolean} @ensures result === c.has(k) */\n' +
+  '  asks(c, k) { return c.has(k); }\n}\n';
 const set = '/** @param {Set<string>} c */\nexport function f(c) { ';
 test.each<[string, string, boolean]>([
   ['the prototype of a function', 'export function Hash() {}\nHash.prototype.has = () => 1;', true],
@@ -949,12 +951,155 @@ test.each<[string, string, boolean]>([
 ])('a method of %s counts only if it can be one of a built-in', async (_, code, verified) => {
   const options = { 'tsconfig.json': config({ allowJs: true }) };
   const report = await check({ 'a.js': has, 'b.js': code, ...options });
-  expect(report.verified.includes('has')).toBe(verified);
+  expect(report.verified).toEqual(verified ? ['C.asks', 'has'] : []);
   if (!verified) expect(report.messages.join()).toContain('may be replaced');
   // An imported file can also have a type error, which stops the check before.
   const imported = "import * as b from './b.js';\nexport { b };\n" + has;
   const connected = await check({ 'a.js': imported, 'b.js': code + '\nexport {};', ...options });
-  expect(connected.verified.includes('has')).toBe(verified);
+  expect(connected.verified.filter((name) => ['C.asks', 'has'].includes(name))).toEqual(
+    verified ? ['C.asks', 'has'] : [],
+  );
+});
+
+test.each([
+  ['export function f(p: any): void { p.join = () => 1; }', ['counted', 'whole']],
+  ['export function f(p: any): void { p.parseFloat = () => 1; }', ['counted', 'joined']],
+  // An assignment cannot replace the accessor of a set.
+  ['export function f(p: any): void { p.size = 1; p.max = 1; p.length = 1; }', ['counted', 'joined', 'whole']],
+  ["export function f(p: any): void { Object.defineProperty(p, 'size', { value: 1 }); }", ['joined', 'whole']],
+  ['export const o = { join: 1 }; o.join = 2;', ['counted', 'joined', 'whole']],
+  // The type of an object or a value does not show that an array is something else.
+  [
+    'export interface Options { join?: { extra: number } }\nconst none: {} = Array.prototype;\n' +
+      "const options: Options = none;\noptions.join = Object.assign(() => 'x', { extra: 1 });",
+    ['counted', 'whole'],
+  ],
+  [
+    'export function merge<T extends { join?: number }>(options: T): void {\n' +
+      "  Object.assign(options, { join: () => 'x' });\n}\nconst none: {} = Array.prototype;\nmerge(none);",
+    ['counted', 'whole'],
+  ],
+  [
+    'class Texture { size = 1; }\nclass Material { join: Texture | null = null; }\n' +
+      'export function f(m: Material, texture: Texture) { m.join = texture; }',
+    ['counted', 'whole'],
+  ],
+  ['const none: {} = Array.prototype;\nconst m: { join?: null } = none;\nm.join = null;', ['counted', 'whole']],
+  ["(Array.prototype as any).join = () => 'x';", []],
+  ["Object.assign(Array.prototype, { join: () => 'x' });", []],
+])('methods of a class that code in another file leaves alone: %s', async (code, verified) => {
+  const cls = `export class C {
+  /** @requires xs.length === 0
+   * @ensures result === '' */
+  joined(xs: readonly string[]): string { return xs.join(); }
+  /** @ensures result === s.size */
+  counted(s: ReadonlySet<number>): number { return s.size; }
+  /** @ensures !(result < 1) */
+  whole(s: string): number { return Math.max(1, parseFloat(s)); }
+}
+/** @requires xs.length === 0
+ * @ensures result === '' */
+export function joined(xs: readonly string[]): string { return xs.join(); }
+`;
+  const files = { 'b.ts': code, 'tsconfig.json': config() };
+  for (const start of ['', "import * as b from './b.js';\nexport { b };\n"]) {
+    const report = await check({ 'a.ts': start + cls, ...files });
+    // A function gets the same answer as a method.
+    expect(report.verified).toEqual([
+      ...verified.map((name) => 'C.' + name),
+      ...(verified.includes('joined') ? ['joined'] : []),
+    ]);
+  }
+});
+
+const joinsInConstructor = "export class K { join: unknown; constructor() { this.join = () => 'x'; } }\n";
+test.each([
+  // Code can run a method on another object.
+  ["export class K { join: unknown; f() { this.join = () => 'x'; } }", ['time']],
+  ['export class K { valueOf = () => 1; f() { this.valueOf = () => 2; } }', ['C.joined', 'C.text', 'joined', 'text']],
+  // `new` gives a constructor and an initializer a new object.
+  [joinsInConstructor, ['C.joined', 'time']],
+  ["export class K { join: unknown; a = (this.join = () => 'x'); }", undefined],
+  // Other code can bring that object, or its members, into an array.
+  [joinsInConstructor + 'const target: object = Array.prototype;\nObject.assign(target, new K());', undefined],
+  [
+    joinsInConstructor + 'export function f(xs: string[]): string[] { Object.setPrototypeOf(xs, new K()); return xs; }',
+    undefined,
+  ],
+  [
+    joinsInConstructor +
+      'export function f(): string[] {\n  const o: object = Reflect.construct(K, [], Array);\n' +
+      '  return o instanceof Array ? o : [];\n}',
+    undefined,
+  ],
+])('functions and methods with an imported class that writes to this: %s', async (code, verified) => {
+  const { verified: found } = await check({
+    'a.ts': `import * as b from './b.js';
+export { b };
+export class C {
+  /** @requires xs.length === 0
+   * @ensures result === '' */
+  joined(xs: readonly string[]): string { return xs.join(); }
+  /** @requires xs.length === 0
+   * @ensures result === '' */
+  text(xs: readonly string[]): string { return text(xs); }
+}
+/** @requires xs.length === 0
+ * @ensures result === '' */
+export function joined(xs: readonly string[]): string { return xs.join(); }
+/** @requires xs.length === 0
+ * @ensures result === '' */
+export function text(xs: readonly string[]): string { return \`\${xs}\`; }
+/** @ensures Object.is(result, d.getTime()) */
+export function time(d: Date): number { return +d; }
+`,
+    'b.ts': code,
+    'tsconfig.json': config(),
+  });
+  if (verified) expect(found).toEqual(verified);
+  // Not every row is a program in which the method gives the right result, so it asks only about functions.
+  else for (const name of ['joined', 'text', 'C.text']) expect(found).not.toContain(name);
+});
+
+test.each([
+  ['b.ts', '', true],
+  // The text of an array calls toString, and that calls join.
+  ['b.ts', 'export function f(p: any): void { p.join = () => "x"; }', false],
+  ['b.ts', 'export function f(p: any): void { p.toString = () => "x"; }', false],
+  [
+    'b.js',
+    '/** @param {{ join?: string }} options */\nexport function set(options) { options.join = () => "x"; }',
+    false,
+  ],
+  // The calculated name of a field runs with the `this` of the method around the class.
+  ['b.js', 'export class K { f() { return class { [((this.join = () => "x"), "a")] = 1; }; } }', false],
+  ['b.ts', 'export function f(p: any): void { p.map = () => "x"; }', true],
+])('the text of an array in a method with %s: %s', async (name, code, ok) => {
+  const report = await check({
+    'a.ts': `export class C {
+  /** @requires xs.length === 0
+   * @ensures result === '' */
+  text(xs: readonly string[]): string { return \`\${xs}\`; }
+}
+`,
+    [name]: code + '\nexport {};\n',
+    'tsconfig.json': config({ allowJs: true }),
+  });
+  expect(report.verified).toEqual(ok ? ['C.text'] : []);
+  if (!ok)
+    expect(report.messages).toEqual([
+      'The text of an array may be replaced: code that is not checked writes to join or toString',
+    ]);
+});
+
+test('a write to valueOf through an object with another type counts for the dates of functions', async () => {
+  const report = await check({
+    'a.ts': '/** @ensures Object.is(result, d.getTime()) */\nexport function time(d: Date): number { return +d; }\n',
+    'b.ts':
+      'const none: object = Date.prototype;\nconst m = none as { valueOf: number };\nm.valueOf = 1;\nexport {};\n',
+    'tsconfig.json': config(),
+  });
+  expect(report.verified).toEqual([]);
 });
 
 test('a method that a file without a contract replaces counts for the methods that use it', async () => {

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { afterAll, expect, test } from 'vitest';
+import { afterAll, describe, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
 // Small syntax with an exact meaning in plain JavaScript (#171): defaults,
@@ -54,7 +54,7 @@ test('an omitted argument takes its default, and the body holds for every passed
   ).toEqual({ verified: ['add', 'omitted', 'passed'], messages: ['Postcondition failed', 'Postcondition failed'] });
 });
 
-test('a record parameter can precede a defaulted parameter, but cannot have a default itself', async () => {
+test('a record parameter can precede a defaulted parameter, and can have a constant default itself', async () => {
   expect(
     await check(`
       type P = { readonly x: number; readonly y: number };
@@ -66,12 +66,17 @@ test('a record parameter can precede a defaulted parameter, but cannot have a de
       export function omitted(p: P): number { requires(p.x >= 0 && p.x <= 9); ensures((r: number) => r === p.x + 3); return shift(p); }
       export function wrong(p: P): number { requires(p.x >= 0 && p.x <= 9); ensures((r: number) => r === p.x); return shift(p); }`),
   ).toEqual({ verified: ['shift', 'omitted'], messages: ['Postcondition failed'] });
-  const { messages } = await check(
-    'type P = { readonly x: number };\nexport function f(p: P = { x: 1 }): number { return p.x; }',
-  );
-  expect(messages).toEqual([
-    'Parameter defaults must be closed constant expressions or use supported Math and Number calls. They can read the parameters before them',
-  ]);
+  const own = (value: string) =>
+    check(
+      `type P = { readonly x: number };\nexport function f(a: number, p: P = { x: ${value} }): number { return p.x; }`,
+    );
+  expect(await own('1')).toEqual({ verified: ['f'], messages: [] });
+  expect(await own('a')).toEqual({
+    verified: [],
+    messages: [
+      'Parameter defaults must be closed constant expressions or use supported Math and Number calls. They can read the parameters before them',
+    ],
+  });
 });
 
 test('a default is checked even when no verified caller omits it', async () => {
@@ -213,8 +218,8 @@ test('module let bindings only prevent checking functions that use them', async 
   ).toEqual({
     verified: ['clamp', 'shadow'],
     messages: [
-      'calls is a module variable that can change. Declare it with const, or pass its value as a parameter',
-      'calls is a module variable that can change. Declare it with const, or pass its value as a parameter',
+      'The module variable calls can hold any number, so a function that uses it needs the float64 mode',
+      'The module variable calls can hold any number, so a function that uses it needs the float64 mode',
       'Postcondition failed',
     ],
   });
@@ -248,22 +253,96 @@ test('the safe integer bounds and Math.abs/sign/min/max need no contract pack', 
   });
 });
 
-test.each(['min', 'max'])('points out the unsupported spread in Math.%s', async (method) => {
+test.each([
+  ['min', '<=', 'Infinity', '||'],
+  ['max', '>=', '-Infinity', '&&'],
+])('Math.%s of a spread array follows JavaScript', async (method, order, empty, joined) => {
+  const code = (requires: string, ensures: string) =>
+    check(
+      `/** @requires ${requires}
+     * @ensures ${ensures} */
+    export function best(xs: readonly number[]): number { return Math.${method}(...xs); }`,
+      'mixed',
+    );
+  const every = 'xs.every((x) => !Number.isNaN(x))';
+  const zeros = 'xs.length === 2 && xs[0] === 0 && xs[1] === 0';
+  const minus = `(Object.is(xs[0], -0) ${joined} Object.is(xs[1], -0))`;
+  for (const [requires, ensures] of [
+    ['true', `xs.every((x) => Number.isNaN(result) || result ${order} x)`],
+    ['xs.length === 0', `result === ${empty}`],
+    ['xs.some((x) => Number.isNaN(x))', 'Number.isNaN(result)'],
+    [every, '!Number.isNaN(result)'],
+    [`xs.length > 0 && ${every}`, 'xs.some((x) => Object.is(x, result))'],
+    [zeros, `Object.is(result, -0) === ${minus}`],
+  ] as const)
+    expect(await code(requires, ensures), ensures).toEqual({ verified: ['best'], messages: [] });
+  for (const [requires, ensures] of [
+    ['true', `xs.every((x) => result ${order} x)`],
+    ['true', `xs.every((x) => Number.isNaN(result) || result ${order[0]} x)`],
+    ['xs.every((x) => Number.isFinite(x))', 'Number.isFinite(result)'],
+    [every, 'xs.some((x) => x === result)'],
+    ['xs.length === 1', '!Number.isNaN(result)'],
+    [zeros, 'Object.is(result, 0)'],
+    [zeros, 'Object.is(result, -0)'],
+    ['xs.length > 20', 'false'],
+  ] as const)
+    expect(await code(requires, ensures), ensures).toEqual({ verified: [], messages: ['Postcondition failed'] });
+});
+
+test('Math.min and Math.max of a spread array of integers', async () => {
   const report = await check(
-    `
-    /** @ensures values.length !== 0 || !result */
-    export function usable(values: readonly number[]): boolean {
-      if (values.length === 0) return false;
-      return Math.${method}(...values) > 0;
-    }`,
+    `import type { int } from '@verifyscript/core';
+    /** @ensures xs.length === 0 ? result === 0 : xs.every((x) => result >= x) && xs.some((x) => x === result) */
+    export function largest(xs: readonly int[]): int { return xs.length === 0 ? 0 : Math.max(...xs); }
+    /** @ensures result <= 7 && xs.every((x) => result <= x) */
+    export function last(xs: readonly int[]): int { return Math.min(...xs, 7); }
+    /** @ensures true */
+    export function infinite(xs: readonly int[]): int { return Math.max(...xs); }
+    /** @ensures xs.some((x) => x === result) */
+    export function other(xs: readonly int[]): int { return Math.min(7, ...xs); }
+    /** @requires xs.length > 0
+     * @ensures !Object.is(result, -0) */
+    export function minus(xs: readonly int[]): int { return Math.max(...xs); }`,
     'mixed',
   );
   expect(report).toEqual({
-    verified: [],
-    messages: [
-      `Spread arguments to Math.${method} are unsupported. Pass individual numbers, as in Math.${method}(a, b), or use a loop with Math.${method}(best, value)`,
-    ],
+    verified: ['largest', 'last'],
+    messages: ['Conversion to int requires a safe integer', 'Postcondition failed', 'Postcondition failed'],
   });
+});
+
+test('a spread array in Math.min and Math.max has limits', async () => {
+  for (const [body, message] of [
+    ['return Math.max(...xs, ...ys);', 'Math.max supports one spread argument. Call it once for each array'],
+    ['return Math.min(...xs, next(ys));', 'Store this value in a const before the call, or put it before the spread'],
+    // JavaScript runs the call first, and it can change what a later argument reads.
+    ['return Math.min(...[next(ys), 7], ys.length);', 'The code in the spread runs before this argument'],
+    ['return ys.map((y) => Math.max(y, ...xs)).length;', 'Impure array callback'],
+  ] as const) {
+    const { verified, messages } = await check(
+      `export function next(xs: readonly number[]): number { return xs.length; }
+    export function f(xs: readonly number[], ys: readonly number[]): number { ${body} }`,
+      'mixed',
+    );
+    expect(verified, body).toEqual(['next']);
+    expect(messages.join(), body).toContain(message);
+  }
+  const source = `/** @ensures result === Math.min(...xs) */
+    export function f(xs: readonly number[]): number { return Math.min(...xs); }`;
+  const stated = 'State what holds for all elements, as in xs.every((x) => result <= x)';
+  expect((await check(source, 'mixed')).messages.join()).toContain(stated);
+  // An engine can refuse so many arguments.
+  const caught = await check(
+    `/** @ensures result !== 5 */
+    export function f(xs: readonly number[]): number {
+      try { return Math.max(...xs) > 0 ? 1 : 0; } catch { return 5; }
+    }`,
+    'mixed',
+  );
+  expect(caught.messages).toEqual(['Postcondition failed']);
+  // Safe integers have no infinity.
+  const integers = await check('export function f(xs: readonly number[]): number { return Math.min(...xs); }');
+  expect(integers.messages).toEqual(['Math.min of an empty array is infinite. Pass a number before the spread']);
 });
 
 test('Math.max spreads a bounded dense array after its fixed arguments', async () => {
@@ -294,22 +373,20 @@ test('Math.max spreads a bounded dense array after its fixed arguments', async (
   });
 });
 
-test('Math.max checks the total argument count including fixed arguments', async () => {
+test('Math.max with fixed arguments takes an array of any length', async () => {
   expect(
-    await check(`
-    /** @ensures result >= 0 */
+    await check(
+      `
+    /** @ensures result >= 0 || Number.isNaN(result) */
     export function unbounded(xs: readonly number[]): number { return Math.max(0, ...xs); }
-    /** @ensures result >= 0 */
-    export function tooMany(): number { return Math.max(0, 1, ...[1,2,3,4,5,6,7,8]); }
     /** @ensures result === 8 */
-    export function boundary(): number { return Math.max(0, 1, ...[2,3,4,5,6,7,8]); }
-  `),
-  ).toEqual({
-    verified: ['boundary'],
-    messages: Array(2).fill(
-      'Math.max spread requires at most 9 arguments in total. Bound the array length or use a loop',
+    export function literal(): number { return Math.max(0, 1, ...[1, 2, 3, 4, 5, 6, 7, 8]); }
+    /** @ensures result >= 0 */
+    export function wrong(xs: readonly number[]): number { return Math.max(0, ...xs); }
+  `,
+      'mixed',
     ),
-  });
+  ).toEqual({ verified: ['unbounded', 'literal'], messages: ['Postcondition failed'] });
 });
 
 test('binary64 Math.min and Math.max order zeros and propagate NaN', async () => {
@@ -539,4 +616,150 @@ test('a concise arrow checks the return expression for overflow', async () => {
   const report = await check('export const inc = (n: number): number => n + 1;');
   expect(report.verified).toEqual([]);
   expect(report.messages[0]).toContain('safe integer');
+});
+
+describe('a module variable with a number (#2166)', () => {
+  const run = (code: string, ensures: string, body: string, result = 'number') =>
+    check(
+      `let count = 0;
+${code}
+/** @ensures ${ensures} */
+export function f(xs: readonly number[]): ${result} { ${body} }`,
+      'mixed',
+    );
+  const problem = 'may get a value that is no number';
+  const others = 'export function other(x: number): void { count = x * 1; }';
+
+  test.each([
+    ['', 'result >= 0', 'return Math.max(0, count++);'],
+    ['', 'result >= 1', 'return ++count;'],
+    ['export function reset(): void { count = 5; }', 'result >= 0', 'const id = count; count++; return id;'],
+    [others, 'result >= 1', 'const c = count; return c > 1 ? c : 1;'],
+    [others, 'result === 3', 'count = 7; count += +xs.length; count -= 1; return 3;'],
+    [others, 'result === 5', 'return (count = 5);'],
+    // Another variable with the same name.
+    ['export function g(): void { let count = 5; count = -1; }', 'result >= 0', 'return count;'],
+  ])('%s verifies %s: %s', async (code, ensures, body) => {
+    const { verified, messages } = await run(code, ensures, body);
+    expect(messages).toEqual([]);
+    expect(verified).toContain('f');
+  });
+
+  test.each([
+    ['', 'result === 0', 'return count++;'],
+    ['', 'result > 0', 'return count++;'],
+    ['', 'result >= 0', 'count--; return count;'],
+    ['export function reset(): void { count = -5; }', 'result >= 0', 'return count;'],
+    ['export function g(): void { count++; }', 'result < 9007199254740992', 'return count;'],
+    ['export function g(): void { count = 0 / 0; }', 'result === result', 'return count;'],
+    // Here 9007199254740994 + 1 rounds to 9007199254740996.
+    ['export function g(): void { count = 9007199254740994; count++; }', 'result <= 9007199254740994', 'return count;'],
+    [
+      'export function g(): void { count = -9007199254740994; count--; }',
+      'result >= -9007199254740994',
+      'return count;',
+    ],
+    [others, 'result >= 0', 'return Math.max(0, count);'],
+    [others, 'result === 0', 'return count - count;'],
+    [others, 'result === 5', 'count = 5; return count;'],
+    [`${others}\nexport function peek(): number { return count; }`, 'result === 0', 'return peek() - peek();'],
+  ])('%s refutes %s: %s', async (code, ensures, body) => {
+    const { verified, messages } = await run(code, ensures, body);
+    expect(messages).toEqual(['Postcondition failed']);
+    expect(verified).not.toContain('f');
+  });
+
+  test.each([
+    ['export function g(x: any): void { count = x; }', problem],
+    ["export function g(): void { count = 'a' as any; }", problem],
+    ["export function g(): void { (count as any) = 'a'; }", problem],
+    ['export function g(x: any): void { count += x; }', problem],
+    ['export function g(x: any): void { [count] = x; }', problem],
+    ['export function g(x: any): void { ({ count } = x); }', problem],
+    ['export function g(x: any): void { for (count of x) {} }', problem],
+    // The value of a pattern is not its default.
+    ['export function g(x: any): void { [count = 5] = x; }', problem],
+    ['export function g(x: any): void { ({ count = 5 } = x); }', problem],
+    ['export function g(x: any): void { ({ a: count = 5 } = x); }', problem],
+    ['export function g(x: any): void { ({ a: [count = 5] } = x); }', problem],
+    ['export function g(x: any): void { for ([count = 5] of x) {} }', problem],
+    ['export function g(x: any): void { for ({ a: count = 5 } of x) {} }', problem],
+    // These operators give no number.
+    ['export function g(): void { (count as any) = !1; }', problem],
+    ['export function g(): void { (count as any) = !count; }', problem],
+    ['export function g(): void { count = 1 + (!1 as any); }', problem],
+    ['export function g(): void { (count as any) = 1 < 2; }', problem],
+    ['export function g(): void { (count as any) = typeof 1; }', problem],
+    ['export function g(): void { (count as any) = -10n; }', problem],
+    ['const start: number = JSON.parse("[]"); export function g(): void { count = start; }', problem],
+    // The initializer of an ambient const never runs.
+    ['declare const start = 5; export function g(): void { count = start; }', problem],
+    ['declare const start = 5; export function g(): void { count = count + start; }', problem],
+    ['declare const start = 5; const next = start; export function g(): void { count = next; }', problem],
+    ['declare global { const start = 5; } export function g(): void { count = start; }', problem],
+    ['declare namespace N { const start = 5; } export function g(): void { count = N.start; }', problem],
+    ['export function g(text: string): void { eval(text); }', 'eval'],
+  ])('no function can read it with %s', async (code, message) => {
+    const { verified, messages } = await run(code, 'true', 'return count;');
+    expect(verified).not.toContain('f');
+    expect(messages.join('\n')).toContain(message);
+  });
+
+  test.each([
+    ['result === count', 'return count;', 'only executable code can read it'],
+    ['true', 'let i = 0; while (i < count) i++; return i;', 'Read it into a const before the loop'],
+    ['true', 'return xs.map((x) => x + count).length;', 'The module variable count can'],
+  ])('stays unsupported with %s: %s', async (ensures, body, message) => {
+    const { verified, messages } = await run('', ensures, body);
+    expect(verified).toEqual([]);
+    expect(messages).toEqual([expect.stringContaining(message)]);
+  });
+});
+
+// Other code gives an ambient name its value, so nothing says that it is a number.
+test.each([
+  ['declare const start = 5; let count = start;'],
+  ['declare const start = 5; const next = start; let count = next;'],
+  ['declare const start = 5; let count = 1 + start;'],
+  ['declare global { const start = 5; } let count = start;'],
+  ['declare namespace N { const start = 5; } let count = N.start;'],
+  ["import { start } from './ambient-start.js'; let count = start;"],
+  // A global `start`, not the one of the namespace.
+  ['// @ts-nocheck\ndeclare namespace N { const start = 5; } let count = start;'],
+  ['// @ts-nocheck\nnamespace N { export const start = 5; } let count = start;'],
+  ['// @ts-nocheck\ndeclare let count = 5;'],
+  ["// @ts-nocheck\nimport { count } from './ambient-start.js';"],
+])('a module variable does not start with an ambient value: %s (#2166)', async (code) => {
+  writeFileSync(join(dir, 'ambient-start.d.ts'), 'export declare const start = 5;\nexport let count = 5;\n');
+  const { verified } = await check(
+    `${code}
+/** @ensures result */
+export function f(): boolean { return typeof count === 'number'; }`,
+    'mixed',
+  );
+  expect(verified).not.toContain('f');
+});
+
+test('an isolated check reads the writes in the whole file (#2166)', async () => {
+  const file = (set: string) => `let count = 0;
+export function set(x) { ${set} }
+/**
+ * @returns {number}
+ * @ensures result >= 0 */
+export function next() { const id = count++; return id >= 0 ? id : 0; }
+/**
+ * @returns {number}
+ * @ensures result >= 0 */
+export function wrong() { return count; }
+`;
+  const run = async (set: string) => {
+    const path = join(dir, `module-${++id}.js`);
+    writeFileSync(path, file(set));
+    return verify([path], { isolated: true });
+  };
+  expect(await run('count = +x;')).toMatchObject({
+    verified: ['next'],
+    diagnostics: [{ message: 'Postcondition failed' }],
+  });
+  expect((await run('count = x;')).verified).toEqual([]);
 });

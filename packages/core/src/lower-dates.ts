@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { hasDate, isDate } from './declared-sorts.js';
 import type { Expr, Stmt } from '@verifyscript/ir';
-import { setters } from '@verifyscript/ir';
+import { parts, setters } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { platformGlobal } from './library.js';
 import { convert, executable, isUndefined, type Lowering, type Mode } from './lowering.js';
@@ -16,21 +16,38 @@ import { fail, location } from './unsupported.js';
 /** The time value of a Date, or of a `new Date(x)`, which has no value of its own. Undefined for anything else. */
 function timeValue(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Expr | undefined {
   if (ts.isParenthesizedExpression(node)) return timeValue(lowering, node.expression, scope, mode);
-  const { checker, fn } = lowering;
+  const { checker } = lowering;
   const loc = location(node);
   if (isDateCall(node, checker)) {
     const [value, ...others] = node.arguments ?? [];
-    if (!value || others.length || ts.isSpreadElement(value))
-      return fail(node, 'new Date is supported only with one argument, which is a number, a string or a Date');
+    if (!value || others.length >= parts.length || node.arguments!.some(ts.isSpreadElement))
+      return fail(node, 'new Date needs one argument, which is a number, a string or a Date, or two to seven numbers');
+    if (others.length) {
+      if (mode.quantified || lowering.fn.spec)
+        fail(node, 'new Date(year, month) is unsupported here, because each call can have another offset from UTC');
+      const args = node.arguments!.map((arg) => lowering.expected(arg, scope, mode, 'float64'));
+      const zero: Expr = { kind: 'literal', value: 0, floating: true, loc };
+      const start: Expr = {
+        kind: 'date',
+        of: 'new',
+        operand: convert({ sort: 'float64', expr: zero }, 'unknown', node),
+        loc,
+      };
+      return {
+        kind: 'date',
+        of: 'set',
+        name: 'Parts',
+        operand: { kind: 'date', of: 'own', operand: start, loc },
+        args,
+        loc,
+      };
+    }
     const copied = timeValue(lowering, value, scope, mode);
     if (copied) return copied;
     const given = lowering.expression(value, scope, mode);
     // ToNumber of a Date is already a clipped time (including NaN). Preserve that
     // fact through the copy instead of boxing it as an arbitrary numeric input.
     if (given.expr.kind === 'date' && (given.expr.of === 'time' || given.expr.of === 'own')) return given.expr;
-    // The engine makes a new value for each parse, which would be the same one for every index or argument here.
-    if ((given.sort === 'string' || given.sort === 'unknown') && (mode.quantified || fn.spec))
-      fail(node, 'new Date(x) is supported here only for a number or a Date. Two parses of a string are unrelated');
     return { kind: 'date', of: 'new', operand: convert(given, 'unknown', value), loc };
   }
   if (ts.isIdentifier(node) && lowering.dates.has(lowering.nameOf(node)))
@@ -163,7 +180,7 @@ export function newDate(lowering: Lowering, d: ts.VariableDeclaration, name: str
   const loc = location(d);
   const expr: Expr = { kind: 'date', of: 'own', operand: timeValue(lowering, init, scope, executable)!, loc };
   scope.set(name, 'float64');
-  lowering.dates.add(name);
+  lowering.dates.set(name, isDateCall(init, checker));
   return [{ loc, kind: 'const', name, expr }];
 }
 
@@ -249,14 +266,19 @@ export function dateValue(lowering: Lowering, node: ts.Expression, scope: Scope,
   // A temporary has ordinary UTC methods even when its time was copied from a subclass.
   let source: ts.Expression = receiver;
   while (ts.isParenthesizedExpression(source)) source = source.expression;
-  const utc = (own || isDateCall(source, checker)) && /^getUTC(.*)$/.exec(method)?.[1];
+  const made = isDateCall(source, checker);
+  // A function with @fresh can return a Date of a subclass, which has a time zone of its own.
+  const host = made || (ts.isIdentifier(source) && lowering.dates.get(lowering.nameOf(source)) === true);
+  const utc = (own || made) && /^getUTC(.*)$/.exec(method)?.[1];
   if (utc && !mode.quantified)
     return { sort: 'float64', expr: { kind: 'date', of: 'get', name: utc, operand: date, args: [], loc } };
-  if (lowering.proofContext(mode) || mode.quantified)
+  if (mode.quantified || (lowering.proofContext(mode) && (!host || lowering.fn.spec)))
     fail(
       node,
-      `Date.${method} is supported only in executable code, because two calls are unrelated here. Use getTime() in a contract`,
+      host
+        ? `Date.${method} is unsupported in a quantifier, an array callback and a spec function. Use getTime() there`
+        : `Date.${method} is supported only in executable code, because two calls are unrelated here. Use getTime() in a contract`,
     );
   if (!mixed && !float64) fail(node, `Date.${method} requires float64 mode`);
-  return { sort: 'float64', expr: { kind: 'external', receiver: 'Date', spec: spec!, args: [], date, loc } };
+  return { sort: 'float64', expr: { kind: 'external', receiver: 'Date', spec: spec!, args: [], date, host, loc } };
 }

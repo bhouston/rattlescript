@@ -97,3 +97,7 @@ node --input-type=module -e "import {discount} from '$dir/discount.js'; console.
 ```
 
 The check exits 1 at line 9, column 13, the full-discount postcondition. The model gave price 1, coupon 1 and result 1. Calling the edited function directly returned `1n` instead of the required `0n`. The developer can jump to the failing clause and replay one call. Reading the diagnostic, invoking Node and understanding the fix are outside the latency measurements.
+
+## Checked field permissions
+
+After building core, run `node studies/latency/checked-frames.mjs`. Each setting uses a fresh process, one warmup and five measured runs of eight callers with two calls each. The runner checks the selected sites and proof counts. Peak RSS spans the whole process. Strict mode measures refusal overhead because the original-source audit rejects the example before solving. See [the pilot decision](../../docs/design/checked-frames.md) for the study limitations.

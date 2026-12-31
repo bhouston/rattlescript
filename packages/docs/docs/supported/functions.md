@@ -5,8 +5,6 @@ sidebar_label: Functions and parameters
 
 # Functions and parameters
 
-This page lists which calls, parameters, overloads, arrow functions, function parameters and functions inside functions a checked function can use.
-
 | Feature                          | Status      | Notes                                                                                                                                                                                                                                            |
 | -------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Recursion                        | Supported   | Needs `@decreases` with a value that shrinks on every call.                                                                                                                                                                                      |
@@ -130,6 +128,29 @@ A file that imports `isBoolean` cannot assign to it, so only its own file counts
 - The file can run as a script, where other scripts can assign to it. A JavaScript file needs an `import` or `export`. A TypeScript file needs [an export that is not only a type](statements.md#variables-declared-with-var).
 
 In each case, declare it with `const`. In a `.vts` file, it has to be a `const`.
+
+## A fallback for a built-in
+
+In JavaScript, a constant can take a built-in function if the engine has it, and otherwise a function of its own:
+
+```js
+/**
+ * @param {number} x
+ * @returns {number}
+ * @ensures implies(x > 0, result === 1)
+ */
+export const sign =
+  Math.sign ||
+  function (x) {
+    if (x > 0) return 1;
+    return x < 0 ? -1 : 0;
+  };
+```
+
+Nothing says which of the two an engine takes, so the contract must hold for both. VerifyScript checks the function as if it began with `if (engineHasSign) return Math.sign(x);`.
+
+- The built-in is a function of `Math`, `Number`, `Object`, `Array` or `String` that VerifyScript supports in a call. `??` works in place of `||`.
+- The function is a function expression without `this`, `arguments`, its own name, a default value, a pattern or an optional parameter. Write `||` on the line of the built-in, and the parameters on the line of `function`.
 
 ## Methods of a constant object
 

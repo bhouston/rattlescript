@@ -5,11 +5,9 @@ sidebar_label: Files and imports
 
 # Files, imports and JSX
 
-This page says which code of a file is checked, which forms of `import` and `export` work, and what happens to JSX.
-
 ## Code that is not checked
 
-A file can hold code that VerifyScript does not read, and the functions beside it are still checked. The table applies to a check of named files and to a project check with `--all`:
+VerifyScript can skip some top-level code and still check other functions in the file. The table applies to named files and project checks with `--all`.
 
 | Top-level code without a contract                                                                                                                                                                         | Effect on the check                                                                                                                                                                                                                        |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -67,9 +65,9 @@ export default function unit(x: number): number {
 }
 ```
 
-- **Imported files.** A file that is imported or re-exported by a relative path or a [path alias](../tsconfig.md#path-aliases) is checked too, even if nothing in it is used, because importing it runs it.
+- **Imported files.** A file that is imported or re-exported by a relative path or a [path alias](../tsconfig.md#path-aliases) is checked too, even if nothing in it is used, because importing it runs it. If you did not name that file in the command, its parameters, variables and functions without a type count as `any` instead of being TypeScript errors. Only a contract that uses them needs their types.
 - **Imported names.** A checked function can use checked functions, constants, package functions with contracts, interfaces, classes and type aliases, such as `type Unit = 'kg' | 'lb'`. Any other name, such as a hook, is an error only where a checked function uses it.
-- **Imported constants.** VerifyScript must be able to calculate the initializer: numbers, `bigint`s, strings, booleans, operators, earlier constants of its own file, [powers](statements.md#powers-of-constants), and `Math` or `Number` members, as in `export const minutesInDay = 24 * minutesInHour`. An imported [lookup table](arrays.md#lookup-tables) needs `Object.freeze`, and an imported `var` follows [rules of its own](statements.md#variables-declared-with-var).
+- **Imported constants.** VerifyScript must be able to calculate the initializer: numbers, `bigint`s, strings, booleans, operators, earlier constants of its own file, [powers](statements.md#powers-of-constants), and `Math` or `Number` members, as in `export const minutesInDay = 24 * minutesInHour`. An imported [lookup table](arrays.md#lookup-tables) needs `Object.freeze`, and an imported `var` follows [rules of its own](statements.md#variables-declared-with-var). With `--isolated`, an imported constant must be a string or boolean literal, or arithmetic with numbers and constants of `Math`.
 - **Type-only imports.** `import type`, `export type` and an import whose names all have `type` load nothing, so VerifyScript reads the types of that file but does not check it. The same holds for a type such as `import('./b.js').T`, and for a JSDoc `@import` tag in JavaScript. If the file has contracts, the report has a line such as `b.ts: 1 contract not checked. Only its types are imported`.
 - **`@verifyscript/core`.** Import from it by name, in the file that uses it.
 - **[`.vts` files](../vts.md)** use named imports, and `export` before a declaration.

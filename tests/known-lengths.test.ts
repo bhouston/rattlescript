@@ -1,8 +1,9 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, expect, test } from 'vitest';
+import { afterAll, expect, test, vi } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
+import { contexts } from '../packages/ir/src/engine.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'verifyscript-known-lengths-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
@@ -118,3 +119,77 @@ export function check(text: string, note: string): boolean {
   expect(wrong.verified).not.toContain('check');
   expect(wrong.diagnostics).toHaveLength(1);
 }, 120_000);
+
+const checksum = (requires = '/^[0-9]{4}$/.test(str)', weight = '4 - i') => `/**
+ * @requires ${requires}
+ * @ensures result === (4 * (str.charCodeAt(0) - 48) + 3 * (str.charCodeAt(1) - 48) + 2 * (str.charCodeAt(2) - 48) + (str.charCodeAt(3) - 48)) % 11
+ */
+export function checksum(str: string): number {
+  let sum = 0;
+  /**
+   * @invariant 0 <= i && i <= 4 && 0 <= sum && sum <= 36 * i
+   * @invariant sum === (i > 0 ? 4 * (str.charCodeAt(0) - 48) : 0) + (i > 1 ? 3 * (str.charCodeAt(1) - 48) : 0) + (i > 2 ? 2 * (str.charCodeAt(2) - 48) : 0) + (i > 3 ? str.charCodeAt(3) - 48 : 0)
+   */
+  for (let i = 0; i < 4; i++) sum += (${weight}) * (str.charCodeAt(i) - 48);
+  return sum % 11;
+}`;
+const scaled = (requires: string, most: number) => `/** @numeric int
+ * @requires ${requires} && 0 <= i && i < str.length && i <= 9
+ * @ensures result <= ${most} * i */
+export function scaled(str: string, other: string, i: number): number { return i * str.charCodeAt(i); }`;
+
+test('a weighted sum of the digits of a text', async () => {
+  const file = join(directory, 'checksum.ts');
+  const run = async (source: string) => {
+    writeFileSync(file, source);
+    return (await verify([file])).verified;
+  };
+  expect(await run(checksum())).toEqual(['checksum']);
+  // Another weight, and a text with other characters than digits.
+  expect(await run(checksum(undefined, '3 - i'))).toEqual([]);
+  expect(await run(checksum('/^[0-9A-F]{4}$/.test(str)'))).toEqual([]);
+});
+
+// The largest code unit holds only for a text that passes a test of all of it.
+test.each([
+  ['/^[0-9A-F]+$/.test(str)', 70, 69],
+  ['/^[a-f]+$/i.test(str)', 102, 101],
+  ['/^[0-9]+$/.test(str)', 57, 56],
+  ['!/^[0-9]+$/.test(str)', 65535, 57],
+  ['/[0-9]$/.test(str)', 65535, 57],
+  ['/^[0-9]+$/.test(other)', 65535, 57],
+])('the code units of a text with %s', async (requires, most, fewer) => {
+  const file = join(directory, 'units.ts');
+  writeFileSync(file, scaled(requires, most));
+  expect((await verify([file])).verified).toEqual(['scaled']);
+  writeFileSync(file, scaled(requires, fewer));
+  expect((await verify([file])).verified).toEqual([]);
+});
+
+// A term that no formula uses changes the order in which Z3 searches, and can lose another proof.
+test('a free code unit is made only for a function that multiplies two unknown values', async () => {
+  const file = join(directory, 'unit-terms.ts');
+  const names: unknown[] = [];
+  const create = contexts.create.bind(contexts);
+  using _create = vi.spyOn(contexts, 'create').mockImplementation(async () => {
+    const ctx = await create();
+    const declare = ctx.Function.declare.bind(ctx.Function);
+    vi.spyOn(ctx.Function, 'declare').mockImplementation((name, ...sorts) => {
+      names.push(name);
+      return declare(name, ...sorts);
+    });
+    return ctx;
+  });
+  const units = async (source: string) => {
+    names.length = 0;
+    writeFileSync(file, source);
+    const { verified } = await verify([file]);
+    return [verified, names.includes('#unit')];
+  };
+  const digits = '/^[0-9]+$/.test(str)';
+  expect(await units(scaled(digits, 57))).toEqual([['scaled'], true]);
+  expect(await units(scaled(digits, 57).replace('return i *', 'return 1 *').replace('57 * i', '57'))).toEqual([
+    ['scaled'],
+    false,
+  ]);
+});
