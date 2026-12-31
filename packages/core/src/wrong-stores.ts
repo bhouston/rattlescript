@@ -2085,7 +2085,8 @@ export function wrongStores(
           memberKey(m.name) === memberKey(method.name) &&
           isStaticMethod(m) === isStaticMethod(method),
       );
-      const parameter = original?.parameters.find((p) => p.name.getText() === given.name.getText());
+      const parameterName = given.name.getText();
+      const parameter = original?.parameters.find((p) => p.name.getText() === parameterName);
       if (!parameter) return;
       given = checker.getTypeAtLocation(parameter);
     }
