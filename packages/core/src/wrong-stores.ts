@@ -454,17 +454,8 @@ function lineOf(source: ts.SourceFile, offset: number, original: (loc: Location)
   return original({ file: source.fileName, line: line + 1, column: character + 1 });
 }
 
-/**
- * Whether the object of a store may be one that the code uses as `shape`, which is no class. With `declared`, its type
- * has to have the members of the shape, except for one of a type parameter.
- */
-function mayFit(object: FieldChange['object'], shape: ts.Type, checker: ts.TypeChecker, declared = false): boolean {
-  if (ts.isClassLike(object) && object.typeParameters) return true;
-  return mayFitType(checker.getTypeAtLocation(object), shape, checker, declared);
-}
-
-/** The same for the type of an object. */
-function mayFitType(given: ts.Type, shape: ts.Type, checker: ts.TypeChecker, declared: boolean): boolean {
+/** Whether a receiver type can be used as a shape. */
+function compareShape(given: ts.Type, shape: ts.Type, checker: ts.TypeChecker, declared: boolean): boolean {
   const reference = 'objectFlags' in shape && (shape as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference;
   const own = reference ? checker.getTypeArguments(shape as ts.TypeReference) : [];
   const args = [...(shape.aliasTypeArguments ?? []), ...own];
@@ -590,6 +581,18 @@ export function wrongStores(
   withoutNullChecks?: () => ts.Program,
 ): WrongStore {
   const checker = program.getTypeChecker();
+  // Distinct writes and copies can compare the same two types repeatedly. Keep the
+  // two directions separate: a declared receiver must itself have the required members.
+  const matches = memo((shape: ts.Type) => ({
+    declared: memo((given: ts.Type) => compareShape(given, shape, checker, true)),
+    possible: memo((given: ts.Type) => compareShape(given, shape, checker, false)),
+  }));
+  const mayFitType = (given: ts.Type, shape: ts.Type, declared: boolean) =>
+    (declared ? matches(shape).declared : matches(shape).possible)(given);
+  const mayFit = (object: FieldChange['object'], shape: ts.Type, declared = false): boolean => {
+    if (ts.isClassLike(object) && object.typeParameters) return true;
+    return mayFitType(checker.getTypeAtLocation(object), shape, declared);
+  };
   const placeOf = (source: ts.SourceFile, offset: number) => lineOf(source, offset, original);
   const whereOf = (node: ts.Node) => {
     const place = placeOf(node.getSourceFile(), node.getStart());
@@ -1562,7 +1565,7 @@ export function wrongStores(
         .find((found) => found.name === name);
       const type = symbol && checker.getDeclaredTypeOfSymbol(checker.getExportSymbolOfSymbol(symbol));
       const generic = type && (type.aliasTypeArguments ?? (type as ts.InterfaceType).typeParameters);
-      shapes.set(id, type && { type, fits: (object) => !!generic || mayFit(object, type, checker) });
+      shapes.set(id, type && { type, fits: (object) => !!generic || mayFit(object, type) });
     }
     return shapes.get(id);
   };
@@ -1905,7 +1908,7 @@ export function wrongStores(
           type: literal,
           fits: (object: FieldChange['object']) =>
             (named && partsOf(checker.getTypeAtLocation(object)).some(({ symbol }) => symbol === literal.symbol)) ||
-            mayFit(object, literal, checker),
+            mayFit(object, literal),
         }
       : cls || !name
         ? undefined
@@ -1974,7 +1977,7 @@ export function wrongStores(
         return true;
       const from = ts.isClassLike(object) ? object : origin(object);
       if (asked) {
-        if ([object, from].some((node) => mayFit(node, literal!, checker, !declares(node)))) return true;
+        if ([object, from].some((node) => mayFit(node, literal!, !declares(node)))) return true;
         // A wider receiver matters when an object of the checked type reaches it in this program.
         if (ts.isClassLike(from) || !checker.isTypeAssignableTo(owner, checker.getTypeAtLocation(from))) return false;
         // Copies into a fresh constant can supply its members, but cannot supply the object itself.
@@ -1992,7 +1995,7 @@ export function wrongStores(
             if (node === from) return false;
             // A fresh literal assigned directly to the wider type has no narrower alias yet.
             const contextual = ts.isObjectLiteralExpression(node) && checker.getContextualType(node);
-            return contextual ? mayFitType(contextual, owner, checker, true) : mayFit(node, owner, checker, true);
+            return contextual ? mayFitType(contextual, owner, true) : mayFit(node, owner, true);
           });
       }
       const holds = (one: FieldChange['object']) => (cls ? mayHold(one, cls, subclasses, checker) : shape!.fits(one));
@@ -2201,7 +2204,7 @@ export function wrongStores(
     if (asked && target) {
       for (const field of assertedMembers(key)) {
         const type = checker.getContextualType(field.parent) ?? checker.getTypeAtLocation(field.parent);
-        if (!mayFitType(type, owner, checker, true)) continue;
+        if (!mayFitType(type, owner, true)) continue;
         const problem = pickedMismatch(field.initializer, target, from);
         if (problem) return `Field ${key} is given a value of another type ${at(field)}: ${problem.message}`;
       }
@@ -2212,7 +2215,7 @@ export function wrongStores(
         const loss = lost.get(key);
         if (loss?.unset && checker.isTypeAssignableTo(checker.getUndefinedType(), target)) continue;
         const message = loss?.message;
-        if (!message || !types.some((type) => mayFitType(type, literal!, checker, true))) continue;
+        if (!message || !types.some((type) => mayFitType(type, literal!, true))) continue;
         const place = placeOf(node.getSourceFile(), node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
