@@ -391,6 +391,8 @@ Locations of methods carry a marked file name (`methodFile` in `extensions.ts`),
 
 **Calls of functions in TypeScript methods.** The JavaScript form of a class has no functions of the program, so `linkedCall` in `method-lowering.ts` asks `linkedFunctions` in `pipeline.ts` for the signature from the ordinary pass. It gives only a verified function whose result is a scalar and whose inputs are scalars, and arrays of scalars and objects with scalar fields that it only reads, with every function that its proof needs. For an object, `linkedCall` reads each field at the call. `checkGroup` adds them to the functions of the class pass with the mark `linked`. The engine proves them again there, so that a method never relies on a loop guess or a string limit that its own run has not established, and leaves them out of the report.
 
+**Primitive types in JSDoc.** In `records.ts`, `members` skips record lookup when TypeScript gives a JSDoc type reference a primitive number, string or boolean type. The symbol of `Number` alone could lead to the boxed interface even when the annotation means `number`.
+
 **Setter inputs.** In `method-lowering.ts`, `annotated` first looks for the parameter's own annotation. If missing, it accepts a primitive `@type` on the setter as an input assumption unless that excludes values of an inferred getter type. A checked assignment to the setter has to satisfy that input type.
 
 **Non-null JSDoc primitives.** `declaredType` in `method-lowering.ts` treats `!string`, `!number`, `!boolean` and `!bigint` as the corresponding primitive in a method signature. It keeps the checks for nullable types and unions.
