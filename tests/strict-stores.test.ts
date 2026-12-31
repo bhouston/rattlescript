@@ -1,0 +1,92 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { createVerificationSession, verify } from '../packages/core/src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-strict-stores-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+function source(name: string, code: string) {
+  const path = join(dir, name);
+  writeFileSync(path, code);
+  return path;
+}
+const counter = `
+export class Counter {
+  x: number = 0;
+  /** @ensures result === true */
+  ok(): boolean { return typeof this.x === 'number'; }
+}
+`;
+
+test('scalar calls, literal stores and unrelated fields do not stop a field proof', async () => {
+  const file = source(
+    'simple.ts',
+    counter +
+      `
+    function double(x: number) { return x * 2 }
+    export function reset(c: Counter) {
+      const temp = { y: 0 };
+      temp.y = double(2);
+      c.x = -1;
+      return temp.y;
+    }
+  `,
+  );
+  const result = await verify([file], { strictStores: true, contractsOnly: true });
+  expect(result.diagnostics).toEqual([]);
+  expect(result.verified).toContain('Counter.ok');
+});
+
+test('a strict refusal stops callers and leaves unrelated proofs alone', async () => {
+  const file = source(
+    'calls.ts',
+    `
+    interface Point { x: number }
+    export function set(point: Point, value: number) { point.x = value; }
+    /** @ensures result === true */
+    export function ok(point: Point): boolean { return typeof point.x === 'number'; }
+    /** @ensures result === true */
+    export function caller(point: Point): boolean { return ok(point); }
+    /** @ensures result === x */
+    export function id(x: boolean): boolean { return x; }
+  `,
+  );
+  const result = await verify([file], { strictStores: true, contractsOnly: true });
+  expect(result.verified).toEqual(['id']);
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({
+      message: expect.stringContaining('Strict stores: nonliteral store'),
+      affected: [expect.objectContaining({ name: 'ok' })],
+    }),
+  );
+});
+
+test('session rechecks stores in skipped files even when the proof has not changed', async () => {
+  const file = source('reader.ts', counter);
+  const writer = source('writer.ts', 'export const v = 0;');
+  const session = createVerificationSession();
+  const check = (strictStores: boolean) => session.verify([file], { strictStores, otherFiles: [writer] });
+  expect((await check(true)).verified).toEqual(['Counter.ok']);
+  source('writer.ts', 'export function write(o: { x: number }, n: number) { o.x = n; }');
+  expect((await check(true)).verified).toEqual([]);
+  expect((await check(false)).verified).toEqual(['Counter.ok']);
+});
+
+test('an isolated projection keeps the stores in unannotated code', async () => {
+  const file = source(
+    'projection.js',
+    `
+    export class Counter {
+      constructor() { this.x = 0; }
+      /** @returns {boolean}
+       * @ensures result === true */
+      ok() { return typeof this.x === 'number'; }
+    }
+    export function update(o, key) { o[key] = 1; }
+  `,
+  );
+  const result = await verify([file], { strictStores: true, isolated: true });
+  expect(result.verified).toEqual([]);
+  expect(result.diagnostics.map((d) => d.message).join('\n')).toContain('Strict stores: computed or indirect write');
+});

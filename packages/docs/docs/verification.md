@@ -80,6 +80,19 @@ VerifyScript reads your code with the TypeScript compiler in strict mode. It fol
 - **Contracts that are not there.** A contract tag with one wrong letter, or one in an ordinary `//` or `/* */` comment, fails the check. A tag from another tool, such as `@postcondition`, is ignored. Look for the number of postconditions printed under each name, or pass `--require-postconditions`.
 - **Execution.** For native builds, the JavaScript emitter must preserve the behavior of the checked source and write its contracts with the same meaning. The runtime must implement the modeled operations. VerifyScript checks some of its own arithmetic helpers with itself. These [helper proofs](https://github.com/bhouston/verifyscript/blob/main/docs/engineering-notes.md#how-verifyscript-checks-its-own-arithmetic) leave the overall verifier and compiler in the trusted code. Running the emitted JavaScript in your tests exercises the compiler and runtime.
 
+## Try stricter checks on field writes
+
+A method can rely on a field being a number even when a call through `any` gave it a string. To look for proofs that depend on writes the checker cannot account for, run both checks on the same files.
+
+```sh
+vsc check -p tsconfig.json
+vsc check -p tsconfig.json --strict-stores
+```
+
+The second command enables an experimental check. You can also set `strictStores: true` in the configuration file or pass it to `verify`. A `Strict stores` diagnostic means the checker could not justify the field assumption. The program might still be correct. Inspect the reported code and the affected declarations before changing the program.
+
+The option is off by default. It does not insert runtime guards or check code outside the supplied program. The other assumptions above still apply.
+
 ## An example from Three.js
 
 A passing formula contract can miss a geometric error. In the [Three.js audit](https://github.com/bhouston/three.js/blob/proofscript-math/verification/threejs-formal-verification.md), `Sphere.containsPoint` accepts a distant point when both squared quantities overflow. An independent coordinate bound exposes the error. See the [Three.js coverage report](classes/recipes.md#check-threejs-contracts) for the methods covered.

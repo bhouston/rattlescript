@@ -91,12 +91,12 @@ Run `npx vsc > major.tla.ts` and check the result with [FormalJS](exports/formal
 
 The config uses camelCase names for [CLI flags](cli-guide.md). Unknown settings and invalid value types are errors.
 
-| Commands                         | Settings                                                                                                                                                                                 |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Check, build, suggest and replay | `lib`, `types`, `schemaPlugins`, `approvedContracts`, `float64`, `mixed`, `safeInteger`, `inlineCalls`, `failFast`, `requireCertificates`, `requirePostconditions`, `queryResourceLimit` |
-| Check                            | `all`, `closedRegexImports`, `warnNumberTypes`, `traceSolver`, `evidence`, `assumptions`, `review`, `reviewChanges`, `clauseCoverage`, `requireClauseCoverage`, `watch`, `format`        |
-| Check and replay                 | `isolated`                                                                                                                                                                               |
-| Check, suggest, replay and test  | `json`                                                                                                                                                                                   |
-| Build                            | `checkedExports`, `outDir`                                                                                                                                                               |
+| Commands                         | Settings                                                                                                                                                                                          |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Check, build, suggest and replay | `lib`, `types`, `schemaPlugins`, `approvedContracts`, `float64`, `mixed`, `safeInteger`, `inlineCalls`, `failFast`, `requireCertificates`, `requirePostconditions`, `queryResourceLimit`          |
+| Check                            | `all`, `closedRegexImports`, `strictStores`, `warnNumberTypes`, `traceSolver`, `evidence`, `assumptions`, `review`, `reviewChanges`, `clauseCoverage`, `requireClauseCoverage`, `watch`, `format` |
+| Check and replay                 | `isolated`                                                                                                                                                                                        |
+| Check, suggest, replay and test  | `json`                                                                                                                                                                                            |
+| Build                            | `checkedExports`, `outDir`                                                                                                                                                                        |
 
 Use comma-separated strings for `lib`, `types`, `schemaPlugins` and `approvedContracts`, just as on the command line. Use `files` for commands that require explicit files, such as `test`, `replay` and `suggest`. The Node verification API does not auto-load CLI settings.

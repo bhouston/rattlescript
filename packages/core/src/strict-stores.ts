@@ -46,9 +46,17 @@ function index(files: readonly ts.SourceFile[]) {
   const visit = (node: ts.Node): void => {
     if (ts.isTypeNode(node)) return;
     if (ts.isPropertyDeclaration(node) || ts.isPropertyAssignment(node)) store(node.name, node.initializer);
-    else if (ts.isShorthandPropertyAssignment(node) || ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node))
+    else if (
+      ts.isShorthandPropertyAssignment(node) ||
+      ts.isGetAccessorDeclaration(node) ||
+      ts.isSetAccessorDeclaration(node)
+    )
       store(node.name);
-    else if (ts.isParameter(node) && ts.isConstructorDeclaration(node.parent) && ts.isParameterPropertyDeclaration(node,node.parent))
+    else if (
+      ts.isParameter(node) &&
+      ts.isConstructorDeclaration(node.parent) &&
+      ts.isParameterPropertyDeclaration(node, node.parent)
+    )
       refuse(node, 'parameter property', ts.isIdentifier(node.name) ? node.name.text : undefined);
     else if (ts.isForOfStatement(node) || ts.isForInStatement(node)) {
       if (!ts.isVariableDeclarationList(node.initializer)) assignment(node.initializer);
@@ -64,18 +72,31 @@ function index(files: readonly ts.SourceFile[]) {
       } else if (ts.isDeleteExpression(node)) assignment(node.expression);
       else if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
         // A direct call on scalar constants cannot give the callee a reference to an existing object.
-        if (!ts.isIdentifier(node.expression) || node.arguments?.some(arg => !literal(arg)))
+        if (!ts.isIdentifier(node.expression) || node.arguments?.some((arg) => !literal(arg)))
           refuse(node, 'call with an untracked receiver or argument');
       } else if (
-        !ts.isIdentifier(node) && !ts.isPrivateIdentifier(node) && !ts.isLiteralExpression(node) &&
-        !ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node) &&
-        !ts.isParenthesizedExpression(node) && !ts.isTypeOfExpression(node) && !ts.isVoidExpression(node) &&
-        !ts.isConditionalExpression(node) && !ts.isObjectLiteralExpression(node) && !ts.isArrayLiteralExpression(node) &&
-        !ts.isArrowFunction(node) && !ts.isFunctionExpression(node) && !ts.isClassExpression(node) &&
-        !ts.isTemplateExpression(node) && !ts.isSatisfiesExpression(node) &&
-        node.kind !== ts.SyntaxKind.ThisKeyword && node.kind !== ts.SyntaxKind.TrueKeyword &&
-        node.kind !== ts.SyntaxKind.FalseKeyword && node.kind !== ts.SyntaxKind.NullKeyword
-      ) refuse(node, 'untracked expression');
+        !ts.isIdentifier(node) &&
+        !ts.isPrivateIdentifier(node) &&
+        !ts.isLiteralExpression(node) &&
+        !ts.isPropertyAccessExpression(node) &&
+        !ts.isElementAccessExpression(node) &&
+        !ts.isParenthesizedExpression(node) &&
+        !ts.isTypeOfExpression(node) &&
+        !ts.isVoidExpression(node) &&
+        !ts.isConditionalExpression(node) &&
+        !ts.isObjectLiteralExpression(node) &&
+        !ts.isArrayLiteralExpression(node) &&
+        !ts.isArrowFunction(node) &&
+        !ts.isFunctionExpression(node) &&
+        !ts.isClassExpression(node) &&
+        !ts.isTemplateExpression(node) &&
+        !ts.isSatisfiesExpression(node) &&
+        node.kind !== ts.SyntaxKind.ThisKeyword &&
+        node.kind !== ts.SyntaxKind.TrueKeyword &&
+        node.kind !== ts.SyntaxKind.FalseKeyword &&
+        node.kind !== ts.SyntaxKind.NullKeyword
+      )
+        refuse(node, 'untracked expression');
     }
     ts.forEachChild(node, visit);
   };
@@ -103,13 +124,26 @@ export function strictStores(files: () => readonly ts.SourceFile[]) {
           fields.push({ name: field.name, sort: field.sort });
         }
     }
-    for (const {name, sort} of fields) {
+    for (const { name, sort } of fields) {
       if (sort === 'object' || name.startsWith('#')) return 'Strict stores: indirect field. Cannot track ' + name;
       const problem = (check ??= index(files()))(name, sort);
       if (!problem) continue;
-      const {file,line,column} = location(problem.node);
-      return 'Strict stores: ' + problem.reason + '. Cannot rely on ' + name + ' because of ' +
-        basename(file) + ':' + line + ':' + column + ' (' + ts.SyntaxKind[problem.node.kind] + ')';
+      const { file, line, column } = location(problem.node);
+      return (
+        'Strict stores: ' +
+        problem.reason +
+        '. Cannot rely on ' +
+        name +
+        ' because of ' +
+        basename(file) +
+        ':' +
+        line +
+        ':' +
+        column +
+        ' (' +
+        ts.SyntaxKind[problem.node.kind] +
+        ')'
+      );
     }
   };
 }

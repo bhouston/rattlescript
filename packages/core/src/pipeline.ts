@@ -844,13 +844,14 @@ async function checkGroup(
   // Unlike a postcondition requirement this applies to expanded callees and overrides too. Solve checks a
   // refusal before consulting the proof cache and propagates it through the ordinary dependency graph.
   const refusals = new Map<string, Fn>();
-  if (config.storePolicy) for (const fn of functions) {
-    if (fn.trusted || fn.refused) continue;
-    const message = config.storePolicy(fn);
-    if (!message) continue;
-    fn.refused = message;
-    refusals.set(diagnosticKey({ ...fn.loc, message }), fn);
-  }
+  if (config.storePolicy)
+    for (const fn of functions) {
+      if (fn.trusted || fn.refused) continue;
+      const message = config.storePolicy(fn);
+      if (!message) continue;
+      fn.refused = message;
+      refusals.set(diagnosticKey({ ...fn.loc, message }), fn);
+    }
   const { verified, diagnostics: failures } = await solve(functions, config, {
     pass,
     review: review && { ...review, summarize },
@@ -860,10 +861,11 @@ async function checkGroup(
     unsupported,
     wider: lowered.wider,
   });
-  if (refusals.size) for (const diagnostic of failures) {
-    const fn = refusals.get(diagnosticKey(diagnostic));
-    if (fn && !fn.expanded) diagnostic.affected = [{ ...fn.loc, name: displayName(fn.name, config) }];
-  }
+  if (refusals.size)
+    for (const issue of failures) {
+      const fn = refusals.get(diagnosticKey(issue));
+      if (fn && !fn.expanded) issue.affected = [{ ...fn.loc, name: displayName(fn.name, config) }];
+    }
   for (const name of verified) config.onSummary?.(summarize(signatures.get(name)!.fn));
   diagnostics.push(...failures);
   return {
