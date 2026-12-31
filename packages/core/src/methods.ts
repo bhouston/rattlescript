@@ -203,6 +203,16 @@ export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
   return { file, name: text, generic: !!type.typeArguments };
 }
 
+// Diagnostics and type comparisons need a node with source text.
+const inferredBoolean = (
+  ts.createSourceFile('field.ts', 'type Field = boolean', ts.ScriptTarget.ES2022, true)
+    .statements[0] as ts.TypeAliasDeclaration
+).type;
+
+function booleanStore(value: Stored) {
+  return value !== 'unseen' && (value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword);
+}
+
 // Inline numeric record types describe stable storage, not class instances.
 export function fieldType(type: ts.TypeNode | undefined, nested = false): ClassRef | string | undefined {
   // A declared boolean is a scalar field with its own sort, never a number.
@@ -3486,7 +3496,18 @@ export class Methods {
         `Field ${key} is declared as ${own.getText()} in ${type.name} and as ${inherited.getText()} in a base class. ` +
           'Declare one type',
       );
-    return own ?? inherited;
+    if (own || inherited) return own ?? inherited;
+    const field = cls.members.find(
+      (member) => ts.isPropertyDeclaration(member) && !isStaticMember(member) && memberKey(member.name) === key,
+    );
+    if (
+      field &&
+      ts.isPropertyDeclaration(field) &&
+      field.initializer &&
+      booleanStore(field.initializer) &&
+      this.stored(type, key).every(booleanStore)
+    )
+      return inferredBoolean;
   }
 
   private sameDeclaredType(a: ts.TypeNode, b: ts.TypeNode) {
@@ -4046,6 +4067,17 @@ export function scalarDefault(p: ts.ParameterDeclaration) {
       commentType(p)?.kind === ts.SyntaxKind.BooleanKeyword &&
       (value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword)
     );
+  if (
+    ts.isPropertyAccessExpression(value) &&
+    !value.questionDotToken &&
+    ts.isIdentifier(value.expression) &&
+    value.expression.text === 'Number' &&
+    isGlobal(value.expression) &&
+    ['POSITIVE_INFINITY', 'NEGATIVE_INFINITY'].includes(value.name.text)
+  ) {
+    const writes = moduleWrites(p.getSourceFile());
+    return !writes.bindings.has('Number') && !writes.globals.has('Number');
+  }
   const all = p.parent.parameters;
   const earlier = all.slice(0, all.indexOf(p));
   const arithmetic = (n: ts.Expression): boolean =>
