@@ -46,6 +46,13 @@ test.each([
   ["s.split('ab')[0].charAt(2)", 's.includes(result)'],
   ["s.padStart(2, '0')", 'result.length === Math.max(s.length, 2) && result.endsWith(s)'],
   ['s.padEnd(n)', 'result.length === Math.max(s.length, n) && result.startsWith(s)'],
+  ["s.toLocaleLowerCase('en-US')", 'result === s.toLowerCase()'],
+  ["s.toLocaleUpperCase('tr')", "(result === '') === (s === '') && implies(s === '1-2', result === '1-2')"],
+  ['s.toLocaleLowerCase()', 'implies(/^[ -~]*$/.test(s), result.length === s.length)'],
+  ["s.concat('/', s)", "result === s + '/' + s"],
+  ['s.concat()', 'result === s'],
+  ["'text above'.charAt(0).toUpperCase() + 'text above'.slice(1)", "result === 'Text above'"],
+  ["'straße'.slice(4).toUpperCase()", "result === 'SSE'"],
   ["s.padStart(8, '0')", 'implies(/^[0-9]*$/.test(s), /^[0-9]*$/.test(result))'],
 ])('proves for every string: %s, %s', async (body, ensures) => {
   expect(await one(body, ensures)).toMatchObject({ verified: ['f'], messages: [] });
@@ -77,6 +84,7 @@ test.each([
   ["s.split('ab')[0].charAt(2)", 'result === s.charAt(2)'],
   ["s.padStart(3, '0')", 'result.length === 3'],
   ['s.padEnd(3)', 'result === s'],
+  ["s.concat('a')", 'result === s'],
   ["s.padEnd(3, 'x')", "result.endsWith('x')"],
 ])('rejects for %s: %s', async (body, wrong) => {
   const report = await one(body, wrong, 's.length <= 20');
@@ -93,6 +101,8 @@ test.each([
   ['s.toLowerCase()', "implies(result === 'k', s === 'k' || s === 'K')"],
   ['s.toLowerCase()', 'result === s'],
   ["s.normalize('NFC')", 'result === s'],
+  ["s.toLocaleUpperCase('en')", 'result.length === s.length'],
+  ["s.localeCompare('a') === 0 ? s : 'a'", "result === 'a'"],
   ["s.normalize('NFC')", 'result.length <= s.length'],
   ["s.normalize('NFD')", 'result.length >= s.length'],
   ["s.normalize('NFKC')", "implies(result === 'fi', s === 'fi')"],
@@ -119,7 +129,11 @@ test.each([
   ["s.padEnd(3, '😀')", 'String method padEnd needs a string literal of one code unit to pad with'],
   ['s.padEnd(3, s)', 'String method padEnd needs a string literal of one code unit to pad with'],
   ['s.padEnd(0.5)', 'Conversion to int requires a safe integer'],
-  ['s.toLocaleLowerCase()', 'String method toLocaleLowerCase is unsupported'],
+  ['s.toLocaleLowerCase(s)', 'Expected a language as a string literal'],
+  ["s.toLocaleLowerCase('e')", 'This call throws a RangeError: '],
+  ["s.localeCompare('a', undefined, { numeric: n > 0 }) ? s : s", 'Expected the options as an object literal'],
+  ["s.localeCompare('a', 'en', { sensitivity: 'x' as 'base' }) ? s : s", 'This call throws a RangeError: '],
+  ['s.concat(...[s])', 'concat of a string needs its strings as separate arguments'],
   ['s.normalize(s)', 'String method normalize needs one of the string literals NFC, NFD, NFKC, NFKD as the form'],
   ["s.normalize('nfc')", 'Any other text throws a RangeError'],
   ['s.normalize(undefined)', 'String method normalize needs one of the string literals'],
@@ -127,6 +141,40 @@ test.each([
   const report = await one(body, 'true');
   expect(report.verified).toEqual([]);
   expect(report.messages.join('\n')).toContain(message);
+});
+
+test('localeCompare is a consistent order of a language and its options', async () => {
+  const report = await check(`
+/** @ensures implies(a === b, result === 0) && Number.isInteger(result)
+ * @ensures implies(result < 0, b.localeCompare(a, 'en', { sensitivity: 'base', numeric: true }) > 0) */
+export function compare(a: string, b: string): number {
+  return a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' });
+}
+/** @ensures result === b.localeCompare(a) */
+export function reversed(a: string, b: string): number { return a.localeCompare(b); }
+/** @ensures result === a.localeCompare(b, 'de') */
+export function other(a: string, b: string): number { return a.localeCompare(b, 'en'); }`);
+  expect(report).toMatchObject({ verified: ['compare'], messages: ['Postcondition failed', 'Postcondition failed'] });
+});
+
+test('the languages that change the case in their own way are known', () => {
+  const texts: string[] = [];
+  for (let code = 0; code < 0x110000; code++) {
+    const s = code >= 0xd800 && code < 0xe000 ? '' : String.fromCodePoint(code);
+    if (s && (s.toLowerCase() !== s || s.toUpperCase() !== s)) texts.push(s, s + '\u0307', s + '\u0301', 'i' + s);
+  }
+  const all = texts.join(' ');
+  for (const tag of ['bg', 'cs', 'de', 'en', 'es', 'fr', 'hu', 'ja', 'pl', 'ro', 'ru', 'sv', 'uk', 'vi', 'zh', 'und']) {
+    expect(all.toLocaleLowerCase(tag) === all.toLowerCase(), tag).toBe(true);
+    expect(all.toLocaleUpperCase(tag) === all.toUpperCase(), tag).toBe(true);
+  }
+  const ascii = Array.from({ length: 128 }, (_, i) => String.fromCharCode(i));
+  for (const tag of [undefined, 'az', 'el', 'hy', 'lt', 'nl', 'tr'])
+    for (const change of ['toLocaleLowerCase', 'toLocaleUpperCase'] as const) {
+      expect(texts.every((s) => s[change](tag) !== '')).toBe(true);
+      expect(ascii.every((a) => ascii.every((b) => (a + b)[change](tag).length === 2))).toBe(true);
+      expect(ascii.every((a) => /[a-z]/i.test(a) || a[change](tag) === a)).toBe(true);
+    }
 });
 
 test('rejects methods that need assumptions in a callback', async () => {
@@ -341,6 +389,10 @@ const calls = {
   split: "s.split(',')[0]",
   padStart: 's.padStart(2)',
   padEnd: 's.padEnd(2)',
+  concat: "s.concat('a')",
+  toLocaleLowerCase: "s.toLocaleLowerCase('en')",
+  toLocaleUpperCase: 's.toLocaleUpperCase()',
+  localeCompare: "s.localeCompare('a') < 0 ? s : 'a'",
 };
 test.each(Object.entries(calls))('rejects %s in a file that may replace it', async (method, call) => {
   const doc = '/** @param {string} s\n * @returns {string}\n * @ensures result === result */\n';

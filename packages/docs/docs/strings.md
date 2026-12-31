@@ -32,48 +32,51 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 
 ## Supported operations
 
-| Operation                                        | What VerifyScript checks                                                                                                                                                              |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `===`, `!==`, `<`, `<=`, `>`, `>=`               | Equality and code-unit order, so `"a" < "B"` is false. `==` and `!=` between two strings mean `===` and `!==`.                                                                        |
-| `a + b`, `s += t`, `` `x${s}` ``                 | Concatenation. A number, bigint or boolean operand or template part is converted with `String(x)`.                                                                                    |
-| `String.fromCharCode(n)`                         | One UTF-16 code unit with value `n` modulo 65536 for an integer argument.                                                                                                             |
-| `String(x)`, `x.toString()`                      | Exact decimal for a safe integer or bigint, or `true`/`false`. See [conversion](#convert-integers-to-strings).                                                                        |
-| `x.constructor.name`                             | `'String'`, `'Number'`, `'BigInt'` or `'Boolean'` if `x` names a value of that one type. Any other value is an error.                                                                 |
-| `s.length`                                       | The number of UTF-16 code units. `"😀".length` is 2.                                                                                                                                  |
-| `s[i]`                                           | The code unit at `i`. You must prove `0 <= i && i < s.length`, since JavaScript returns `undefined` otherwise.                                                                        |
-| `s.charAt(i)`                                    | The code unit at `i`, or `""` out of range.                                                                                                                                           |
-| `s.charCodeAt(i)`                                | A code unit in `0..65535`. You must prove `i` in range, since JavaScript returns `NaN` otherwise.                                                                                     |
-| `s.indexOf(t)`, `s.indexOf(t, from)`             | The first match at or after `from`, clamped to `0..s.length`. `"abc".indexOf("", 10)` is `3`.                                                                                         |
-| `s.lastIndexOf(t)`, `s.lastIndexOf(t, from)`     | The last match at or before `from`, clamped to `0..s.length`. An empty `t` gives `from`, or `s.length`.                                                                               |
-| `s.at(i)`                                        | The code unit at `i`, counted from the end if `i` is negative. `undefined` outside the string.                                                                                        |
-| `s.repeat(n)`, `"text".repeat(n)`                | A literal count from 0 to 100, or any count for a string literal. You must prove `n >= 0`.                                                                                            |
-| `s.includes(t, from?)`, `s.startsWith(t, from?)` | Matches at the clamped position.                                                                                                                                                      |
-| `s.endsWith(t, end?)`                            | A match ending at the clamped position.                                                                                                                                               |
-| `s.slice(start, end?)`                           | Negative positions count from the end. Positions clamp, and `start >= end` gives `""`.                                                                                                |
-| `s.substr(start, length?)`                       | A negative start counts from the end. A nonpositive length gives the empty string.                                                                                                    |
-| `s.substring(start, end?)`                       | Positions clamp to `0..s.length` and swap when reversed.                                                                                                                              |
-| `s.replace(pattern, "literal")`                  | Replaces the first occurrence of a string pattern. An empty pattern prepends the replacement.                                                                                         |
-| `s.replaceAll("text", "literal")`                | Replaces every occurrence, from left to right.                                                                                                                                        |
-| `s.replace(t, v)`, `s.replaceAll(t, v)`          | Less is known of a [computed replacement](#computed-replacements).                                                                                                                    |
-| `s.split("text")[k]`                             | The part at a literal index `k` from 0 to 8. See [reads of a split](#parts-of-a-split).                                                                                               |
-| `s.trim()`, `s.trimStart()`, `s.trimEnd()`       | Removes all JavaScript white space and line terminators, including non-ASCII ones such as U+00A0 and U+FEFF.                                                                          |
-| `s.toLowerCase()`, `s.toUpperCase()`             | Known facts for all strings, and more for ASCII. See [upper and lower case](#upper-and-lower-case).                                                                                   |
-| `s.normalize("NFC")`                             | Known facts for all strings, exact for ASCII. See [normal forms](#normal-forms).                                                                                                      |
-| `s.padStart(n, "c")`, `s.padEnd(n, "c")`         | Pads to `n` code units with one code unit, a space by default. A longer string is unchanged.                                                                                          |
-| `/pattern/.test(s)`                              | Membership in a regular language. No `g` or `y` flag. See [regular expressions](#regular-expressions).                                                                                |
-| `s.replace(/pattern/, "literal")`                | The first match changes. Single-unit alternatives such as `(y\|e)` work with literal replacements without `$`. See [replace and split](#replace-and-split-with-a-regular-expression). |
-| `s.split(/pattern/)[k]`                          | Read like a split with a string. See [the patterns](#split-with-a-regular-expression).                                                                                                |
-| `s.search(/pattern/)`                            | The index of the first match, or `-1`. See [search and match](#search-and-match).                                                                                                     |
-| `s.match(/pattern/) !== null`                    | The same as `/pattern/.test(s)`. See [search and match](#search-and-match).                                                                                                           |
-| `const it = s.matchAll(/pattern/g)`              | `it.next()` gives the matches in order. See [read each match](#read-each-match).                                                                                                      |
+| Operation                                                | What VerifyScript checks                                                                                                                                                              |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `===`, `!==`, `<`, `<=`, `>`, `>=`                       | Equality and code-unit order, so `"a" < "B"` is false. `==` and `!=` between two strings mean `===` and `!==`.                                                                        |
+| `a + b`, `s += t`, `` `x${s}` ``                         | Concatenation. A number, bigint or boolean operand or template part is converted with `String(x)`.                                                                                    |
+| `String.fromCharCode(n)`                                 | One UTF-16 code unit with value `n` modulo 65536 for an integer argument.                                                                                                             |
+| `String(x)`, `x.toString()`                              | Exact decimal for a safe integer or bigint, or `true`/`false`. See [conversion](#convert-integers-to-strings).                                                                        |
+| `x.constructor.name`                                     | `'String'`, `'Number'`, `'BigInt'` or `'Boolean'` if `x` names a value of that one type. Any other value is an error.                                                                 |
+| `s.length`                                               | The number of UTF-16 code units. `"😀".length` is 2.                                                                                                                                  |
+| `s[i]`                                                   | The code unit at `i`. You must prove `0 <= i && i < s.length`, since JavaScript returns `undefined` otherwise.                                                                        |
+| `s.charAt(i)`                                            | The code unit at `i`, or `""` out of range.                                                                                                                                           |
+| `s.charCodeAt(i)`                                        | A code unit in `0..65535`. You must prove `i` in range, since JavaScript returns `NaN` otherwise.                                                                                     |
+| `s.indexOf(t)`, `s.indexOf(t, from)`                     | The first match at or after `from`, clamped to `0..s.length`. `"abc".indexOf("", 10)` is `3`.                                                                                         |
+| `s.lastIndexOf(t)`, `s.lastIndexOf(t, from)`             | The last match at or before `from`, clamped to `0..s.length`. An empty `t` gives `from`, or `s.length`.                                                                               |
+| `s.at(i)`                                                | The code unit at `i`, counted from the end if `i` is negative. `undefined` outside the string.                                                                                        |
+| `s.repeat(n)`, `"text".repeat(n)`                        | A literal count from 0 to 100, or any count for a string literal. You must prove `n >= 0`.                                                                                            |
+| `s.includes(t, from?)`, `s.startsWith(t, from?)`         | Matches at the clamped position.                                                                                                                                                      |
+| `s.endsWith(t, end?)`                                    | A match ending at the clamped position.                                                                                                                                               |
+| `s.slice(start, end?)`                                   | Negative positions count from the end. Positions clamp, and `start >= end` gives `""`.                                                                                                |
+| `s.substr(start, length?)`                               | A negative start counts from the end. A nonpositive length gives the empty string.                                                                                                    |
+| `s.substring(start, end?)`                               | Positions clamp to `0..s.length` and swap when reversed.                                                                                                                              |
+| `s.replace(pattern, "literal")`                          | Replaces the first occurrence of a string pattern. An empty pattern prepends the replacement.                                                                                         |
+| `s.replaceAll("text", "literal")`                        | Replaces every occurrence, from left to right.                                                                                                                                        |
+| `s.replace(t, v)`, `s.replaceAll(t, v)`                  | Less is known of a [computed replacement](#computed-replacements).                                                                                                                    |
+| `s.split("text")[k]`                                     | The part at a literal index `k` from 0 to 8. See [reads of a split](#parts-of-a-split).                                                                                               |
+| `s.trim()`, `s.trimStart()`, `s.trimEnd()`               | Removes all JavaScript white space and line terminators, including non-ASCII ones such as U+00A0 and U+FEFF.                                                                          |
+| `s.toLowerCase()`, `s.toUpperCase()`                     | Known facts for all strings, and more for ASCII. See [upper and lower case](#upper-and-lower-case).                                                                                   |
+| `s.toLocaleLowerCase("de")`, `s.toLocaleUpperCase("de")` | The same as without a language, except for a few languages. See [languages](#languages).                                                                                              |
+| `a.localeCompare(b, "en", { numeric: true })`            | A whole number that is 0 for equal strings. See [languages](#languages).                                                                                                              |
+| `s.concat(a, b)`                                         | The same as `s + a + b`, where each argument is a string.                                                                                                                             |
+| `s.normalize("NFC")`                                     | Known facts for all strings, exact for ASCII. See [normal forms](#normal-forms).                                                                                                      |
+| `s.padStart(n, "c")`, `s.padEnd(n, "c")`                 | Pads to `n` code units with one code unit, a space by default. A longer string is unchanged.                                                                                          |
+| `/pattern/.test(s)`                                      | Membership in a regular language. No `g` or `y` flag. See [regular expressions](#regular-expressions).                                                                                |
+| `s.replace(/pattern/, "literal")`                        | The first match changes. Single-unit alternatives such as `(y\|e)` work with literal replacements without `$`. See [replace and split](#replace-and-split-with-a-regular-expression). |
+| `s.split(/pattern/)[k]`                                  | Read like a split with a string. See [the patterns](#split-with-a-regular-expression).                                                                                                |
+| `s.search(/pattern/)`                                    | The index of the first match, or `-1`. See [search and match](#search-and-match).                                                                                                     |
+| `s.match(/pattern/) !== null`                            | The same as `/pattern/.test(s)`. See [search and match](#search-and-match).                                                                                                           |
+| `const it = s.matchAll(/pattern/g)`                      | `it.next()` gives the matches in order. See [read each match](#read-each-match).                                                                                                      |
 
 **Details**
 
 - Numeric arguments must be safe integers. A helper can calculate one in a `number` parameter or result, such as a position limited to `0..s.length`. Its contract must say when it returns its argument, for example `implies(low <= x && x <= high, result === x)`, and the caller must require `Number.isSafeInteger(x)`.
 - The separator of `split` is any string or a [regular expression](#split-with-a-regular-expression). The filler of `padStart` and `padEnd` must be a string literal of one code unit. A top-level `const` whose text VerifyScript can calculate, such as `'-' + '-'`, counts as a literal.
 - Iterate with an index `while` loop or a [counted `for` loop](vts/loops.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
-- Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat` and `localeCompare`. `x?.toString()` is rejected too.
-- Inside a quantifier or an array callback, these report `String method X is unsupported in a quantifier or an array callback`: `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `normalize`, `padStart`, `padEnd`, `repeat` with a count that is not a literal, and `replace`, `split` and `search` with a character class or quantifier in a regular expression.
+- Other string methods report `String method X is unsupported`. These include `codePointAt` and `isWellFormed`. `x?.toString()` is rejected too.
+- Inside a quantifier or an array callback, these report `String method X is unsupported in a quantifier or an array callback`: `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `toLocaleLowerCase`, `toLocaleUpperCase`, `localeCompare`, `normalize`, `padStart`, `padEnd`, `repeat` with a count that is not a literal, and `replace`, `split` and `search` with a character class or quantifier in a regular expression.
 - A quantifier or an array callback can read only `s.split("text")[k]` from a split, with a string literal as the separator, a literal index and no limit.
 - Checked exports guard string parameters with `typeof x === "string"` and evaluate string preconditions at runtime.
 
@@ -590,7 +593,22 @@ export function isYes(answer: string): boolean {
 - A test such as `/^[0-9]{4}$/.test(s.toUpperCase())`, whose regular expression has no letters and nothing outside ASCII, says the same about `s` itself.
 - If `s.toLowerCase()` equals an ASCII literal, the input has at least as many UTF-16 code units as that literal, also when the input may have non-ASCII characters. This does not extend to `toUpperCase`.
 
-For up to 16 non-ASCII literals of at most 200 code units, the verifier uses its runtime Unicode tables when the input equals that literal. The output can change length, as in `ß` mapping to `SS`. Other inputs retain the general facts above.
+For up to 16 non-ASCII literals of at most 200 code units, the verifier uses its runtime Unicode tables when the input equals that literal. The output can change length, as in `ß` mapping to `SS`. Other inputs retain the general facts above. The result is also exact for a constant and its characters, as in `LABEL.charAt(0).toUpperCase()` with a constant `LABEL`.
+
+## Languages
+
+The language in `toLocaleLowerCase`, `toLocaleUpperCase` and `localeCompare` has to be a string literal or a constant, `undefined` or absent. The options of `localeCompare` have to be an object literal with constant values. A call that would throw a `RangeError`, for example for an invalid language, is an error.
+
+```ts
+/** @ensures implies(a === b, result === 0) */
+export function byName(a: string, b: string): number {
+  return a.localeCompare(b, 'en', { numeric: true });
+}
+```
+
+- `s.toLocaleLowerCase('en-US')` is `s.toLowerCase()`, and `s.toLocaleUpperCase('en-US')` is `s.toUpperCase()`. The languages with rules of their own are Armenian, Azerbaijani, Dutch, Greek, Lithuanian and Turkish.
+- For one of these, and without a language, the result is empty exactly when `s` is empty. If `s` is ASCII, the result has the same length. If `s` also has no letters, the result is `s`.
+- `a.localeCompare(b)` is a whole number and never `NaN`. It is 0 if `a === b`, but it can be 0 for different strings too. `b.localeCompare(a)` with the same language and options has the opposite sign. The size of the number and the order of a language are unknown.
 
 ## Normal forms
 

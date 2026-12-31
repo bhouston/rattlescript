@@ -328,7 +328,6 @@ test('counterexamples print escaped JS string literals', async () => {
 
 test.each([
   ['s.codePointAt(0) === 0 ? s : s', 'String method codePointAt is unsupported'],
-  ["s.localeCompare('a') === 0 ? s : s", 'String method localeCompare is unsupported'],
   [
     's.split(/(ab|c)/)[0]!',
     'Unsupported regular expression /(ab|c)/: a capturing group in split, which adds its text to the parts. Use (?:...)',

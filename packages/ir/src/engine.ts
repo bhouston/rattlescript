@@ -159,6 +159,7 @@ import {
 import { exactMatch, matchBounds, parseRegex, regexTerm } from './regex.js';
 import { casedTest, literalPattern, matchTest, replacedLengths, type Cased } from './string-functions.js';
 import {
+  comparedUnit,
   constant as constantText,
   decimal,
   exactReplacement,
@@ -4275,13 +4276,13 @@ class Execution {
               return bool(e.op === '===' ? test : test.not());
             }
             case '<':
-              return bool(a.z.lt(b.z));
+              return bool(comparedUnit('<', a.z, b.z) ?? a.z.lt(b.z));
             case '<=':
-              return bool(a.z.le(b.z));
+              return bool(comparedUnit('<=', a.z, b.z) ?? a.z.le(b.z));
             case '>':
-              return bool(b.z.lt(a.z));
+              return bool(comparedUnit('<', b.z, a.z) ?? b.z.lt(a.z));
             case '>=':
-              return bool(b.z.le(a.z));
+              return bool(comparedUnit('<=', b.z, a.z) ?? b.z.le(a.z));
             case '+':
               return this.concat(a.z.concat(b.z), path);
           }
@@ -5145,7 +5146,8 @@ class Execution {
             undefined: this.ctx.Or(...missing),
             value: result,
           };
-        if (e.method === 'toLowerCase' || e.method === 'toUpperCase') {
+        const changesCase = e.method === 'toLowerCase' || e.method === 'toUpperCase';
+        if (changesCase && constantText(result.z as Seq) === undefined) {
           // Convert the entire literal so contextual mappings and expansions are preserved.
           for (const value of this.caseLiterals) {
             const known = (args[0]!.z as Seq).eq(stringLiteral(this.ctx, value));
@@ -5165,8 +5167,8 @@ class Execution {
           const text = result.z as Seq;
           this.radixTexts.set(text.id(), { text, x: x!.z, safe: safe(x!.z), radix: base, upper: !!upper });
         }
-        // The same holds for the tables of a normal form.
-        if (e.method === 'normalize') this.fresh++;
+        // The same holds for the tables of a normal form and of a language.
+        if (e.method === 'normalize' || e.method.includes('ocale')) this.fresh++;
         if (result.sort === 'boolean' && e.args.length === 2)
           this.testCased(
             args[0]!.z as Seq,
@@ -5177,7 +5179,7 @@ class Execution {
           );
         if (e.method === 'length') this.readsLength = true;
         // A position in a string is a safe integer only if its length is one.
-        if (result.sort === 'number' && !/CodeAt|codePointAt/.test(e.method) && !this.limited) {
+        if (result.sort === 'number' && !/CodeAt|codePointAt|localeCompare/.test(e.method) && !this.limited) {
           const string = args[0] as StringTerm;
           this.reach('string', lengthBound(string), path, loc, this.short(string.z));
         }

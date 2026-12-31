@@ -1,5 +1,5 @@
 import { type CharSet, JS } from 'refa';
-import type { Arith, Bool, Context, Re, Seq } from 'z3-solver';
+import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type Re, type Seq } from 'z3-solver';
 import {
   anything,
   anyUnit,
@@ -20,7 +20,7 @@ import {
   type Run,
   type Separator,
 } from './regex.js';
-import { stringLiteral } from './terms.js';
+import { safe, stringLiteral } from './terms.js';
 
 // String methods that Z3 lacks. Each is an uninterpreted function with facts about this one application, so equal
 // arguments give equal results. Every fact holds for every string, so it can be assumed on every path.
@@ -121,7 +121,28 @@ export function decodedComponent(ctx: Context, source: Seq, assume: Assume): Seq
 /** A string whose case changed. */
 export type Cased = { source: Seq; to: 'Lower' | 'Upper' };
 
-const ascii = (s: Seq) => matches(s, '/^[\\0-\\x7f]*$/');
+/** The parts of a sum of texts. */
+const summands = (s: Seq): Seq[] =>
+  s.ctx.isApp(s) && s.decl().kind() === Op.Z3_OP_SEQ_CONCAT ? (s.children() as Seq[]).flatMap(summands) : [s];
+
+/** Whether each code unit is in a set such as `[a-z]`. For a sum, the solver needs long to find out about the parts. */
+const unitsIn = (s: Seq, set: string) => s.ctx.And(...summands(s).map((part) => matches(part, `/^${set}*$/`)));
+
+/**
+ * What the solver needs long to find out: a short text of which each character is in a set has only such code units.
+ * This is only for the parts of a sum, because it makes the search for an input slower.
+ */
+function shortUnitsIn(s: Seq, set: string, assume: Assume) {
+  const { ctx } = s;
+  if (summands(s).length < 2) return;
+  for (const part of summands(s).filter((each) => ctx.isConst(each))) {
+    const each = [0, 1, 2, 3].map((i) => matches(part.at(i), `/^${set}?$/`));
+    assume(ctx.And(part.length().le(each.length), ...each).implies(unitsIn(part, set)));
+  }
+}
+
+const asciiSet = '[\\0-\\x7f]';
+const ascii = (s: Seq) => unitsIn(s, asciiSet);
 
 /**
  * §22.1.3.28 and §22.1.3.30. The Unicode tables decide the result, and can change the length, so only facts that
@@ -132,15 +153,44 @@ export function cased(ctx: Context, { source, to }: Cased, assume: Assume): Seq 
   const result = change(source);
   // The ASCII letters that the result cannot have.
   const letters = to === 'Lower' ? 'A-Z' : 'a-z';
-  const plain = `/^[^${letters}]*$/`;
-  assume(matches(result, plain));
+  const plain = `[^${letters}]`;
+  assume(unitsIn(result, plain));
   assume(change(result).eq(result));
+  for (const set of [asciiSet, plain]) shortUnitsIn(source, set, assume);
   assume(ascii(source).implies(result.length().eq(source.length()).and(ascii(result))));
-  assume(ascii(source).and(matches(source, plain)).implies(result.eq(source)));
+  assume(ascii(source).and(unitsIn(source, plain)).implies(result.eq(source)));
   assume(result.length().eq(0).eq(source.length().eq(0)));
   // Neither end gets white space that it did not have. The converse holds too, but makes the solver slow.
   for (const end of [isTrimmed.trimStart, isTrimmed.trimEnd])
     assume(matches(source, end).implies(matches(result, end)));
+  return result;
+}
+
+/**
+ * ECMA-402 §20.1.2 and §20.1.3, for a language with rules of its own or an unknown one. Such a rule can give an ASCII
+ * letter another form outside ASCII, as Turkish does for `i`, but no text becomes empty.
+ */
+export function localeCased(ctx: Context, source: Seq, method: string, tag: string, assume: Assume): Seq {
+  const result = declare(ctx, `${method} ${tag}`)(source);
+  assume(ascii(source).implies(result.length().eq(source.length())));
+  assume(unitsIn(source, '[\\0-@[-`{-\\x7f]').implies(result.eq(source)));
+  assume(result.length().eq(0).eq(source.length().eq(0)));
+  return result;
+}
+
+/**
+ * ECMA-402 §20.1.1. The order of a language is unknown, and `how` names it with the options. The result is never NaN, and
+ * ECMA-262 §22.1.3.12 requires a consistent order in which equal texts give 0. Every engine gives a whole number.
+ */
+export function localeCompared(ctx: Context, a: Seq, b: Seq, how: string, assume: Assume): Arith {
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const string = ctx.String.sort();
+  const compare = ctx.Function.declare(`#string.localeCompare ${how}`, string, string, ctx.Int.sort());
+  const [result, reverse] = [compare.call(a, b) as Arith, compare.call(b, a) as Arith];
+  assume(safe(result));
+  assume(a.eq(b).implies(result.eq(0)));
+  assume(result.gt(0).eq(reverse.lt(0)));
+  assume(result.lt(0).eq(reverse.gt(0)));
   return result;
 }
 
