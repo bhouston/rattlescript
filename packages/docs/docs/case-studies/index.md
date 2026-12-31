@@ -82,7 +82,3 @@ These 13 projects check their contracts in CI. We found **34 bugs in 11 of them*
 | [vitest-gpu](vitest-gpu.md)                   |    0 | No bugs found.                                                                           |
 | [yargs-file-commands](yargs-file-commands.md) |    6 | Hidden files and test fixtures became commands, and array exports lost handlers.         |
 | [zstdify](zstdify.md)                         |    2 | A 64-byte dictionary limit allowed 256 bytes and `NaN` options were accepted.            |
-
-## Extend the coverage
-
-[Which changes could extend coverage](extending-coverage.md) lists what to add to VerifyScript to check more functions of these projects.

@@ -63,6 +63,8 @@ The coordinate bounds differ by operation. The 2D length and squared distance ch
 
 The determinant checks cover the zero and identity cases. For 3×3 and 4×4 matrices the inputs are diagonal, with integer entries between −5 and 5. The nine string formatters preserve their layout label and closing parenthesis for safe integer entries. The [common utilities](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/src/common.js) check conversion of zero, the sign of positive angles and acceptance of equal operands by the tolerance test.
 
+## Limits to further coverage
+
 We examined the exports across all ten implementation modules. The isolated checker cannot resolve the shared comparison helper in imported modules. Frobenius norm checks exceeded solver limits, and the symmetric rounding helper needs a fractional remainder ([#1425](https://github.com/bhouston/verifyscript/issues/1425)).
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 11 of the 38 contracts allow only one result for each permitted input, and 8 of these repeat the body of the function. Another 27 allow more than one result for some input.
