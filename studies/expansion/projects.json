@@ -5590,6 +5590,7 @@
   },
   "motion": {
     "upstream": "motiondivision/motion",
+    "manager": "yarn@3.6.4",
     "base": "395f3e3dc02bc2b40b31b22e9759925fefe49359",
     "ref": "2d606ab2290f0722d99ec90692e5b5aa338e9201",
     "args": ["-p", "verifyscript.tsconfig.json"],
