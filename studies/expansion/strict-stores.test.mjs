@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { compareStores } from './strict-stores.mjs';
+import { compareEffects, compareStores } from './strict-stores.mjs';
 
 test('compares contracted declarations across files and checks and separates existing diagnostics', () => {
   const cwd = process.cwd();
@@ -27,5 +27,29 @@ test('compares contracted declarations across files and checks and separates exi
     diagnostics: [
       { file: 'a.ts', line: 1, column: 2, message: failure.message, reason: 'Unknown call', affected: ['a.ts#A.get'] },
     ],
+  });
+});
+
+test('counts selected calls independently of proofs and adds process work', () => {
+  const cwd = process.cwd();
+  const file = join(cwd, 'a.js');
+  const site = { file, line: 2, column: 5, callee: 'A.clear' };
+  const metrics = { sites: [site], attempts: 3, resources: 12, elapsedMs: 23, peakRSSKiB: 100 };
+  const summary = { file, name: 'A.run', postconditions: 1, trivialPostconditions: 0 };
+  const before = { summaries: [summary], diagnostics: [], metrics: { ...metrics, sites: [] } };
+  const after = { summaries: [], diagnostics: [{ ...site, message: 'Postcondition failed' }], metrics };
+  expect(compareEffects('project', cwd, [before], [after, after])).toMatchObject({
+    before: { proofs: 1, sites: [] },
+    after: {
+      proofs: 0,
+      sites: [{ ...site, file: 'a.js' }],
+      attempts: 6,
+      resources: 24,
+      elapsedMs: 46,
+      peakRSSKiB: 100,
+    },
+    lost: ['a.js#A.run'],
+    gained: [],
+    resolved: [],
   });
 });

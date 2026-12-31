@@ -3627,7 +3627,16 @@ function lowerWith(
         part ? undefined : sizes,
         part,
       );
-      if (frame) sources.frames.onCheckedFrame?.({ ...location(node), file: source.fileName, callee: labelOf(target) });
+      if (frame)
+        sources.frames.onCheckedFrame?.({
+          ...location(node),
+          file: source.fileName,
+          callee: labelOf(target),
+          reads: [...frame.reads],
+          writes: [...frame.writes],
+          readsSource: permissionOf(target, 'reads') ? 'declared' : 'inferred',
+          writesSource: permissionOf(target, 'writes') ? 'declared' : 'inferred',
+        });
       if (!outer) active.delete(target);
       const body = entry.fn;
       if (rest < 0 && (supplied?.length ?? 0) > args.length) fail(node, 'Unexpected argument of ' + name);
