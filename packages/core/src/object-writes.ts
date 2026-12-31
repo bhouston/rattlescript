@@ -638,6 +638,12 @@ export class ObjectWrites {
       }
       const constrained = writer?.receiver === param ? writer : undefined;
       const type = constrained?.type ?? checker.getTypeAtLocation(param);
+      // An unknown input carries only a tag and scalar views. It contributes no
+      // field facts to the heap, even when it aliases an object being updated.
+      if (type.flags & ts.TypeFlags.Unknown) {
+        params.push({ name: id, sort: 'unknown' });
+        continue;
+      }
       const item = dictionary(param, checker);
       if (item) {
         if (async) fail(param, 'A dictionary write requires a synchronous function');

@@ -206,7 +206,14 @@ export function strengthCounts(strength: ContractStrength[]) {
     counts.inconclusive && counts.inconclusive + ' inconclusive',
     counts.unsupported && counts.unsupported + ' unsupported',
   ];
-  return { counts, text: `${strength.length} verified: ${text.filter(Boolean).join(', ') || 'none'}` };
+  const independent = counts.exact - restated;
+  const share = strength.length ? Math.floor((10000 * independent) / strength.length) / 100 : 0;
+  return {
+    counts,
+    independent,
+    share,
+    text: `${strength.length} verified: ${text.filter(Boolean).join(', ') || 'none'}\n${independent} exact without repeating the body (${share}%)`,
+  };
 }
 
 function strengthLabel({ status, restated, changes }: ContractStrength) {
@@ -254,6 +261,7 @@ export function printSummary(summary: ContractSummary) {
 
 export function printReport(
   report: Report & {
+    requireCore?: boolean;
     review?: ReviewCase[];
     strength?: ContractStrength[];
     summaries?: ContractSummary[];
@@ -266,8 +274,20 @@ export function printReport(
   warnNumberTypes = false,
   display?: { live: boolean; error(text: string): string; warning(text: string): string },
 ) {
+  const conditional = report.proofLevels?.filter((p) => p.level === 'conditional') ?? [];
+  if (report.requireCore && (conditional.length || report.trusted?.length)) {
+    console.error(
+      'Core proofs required. Found ' +
+        conditional.length +
+        ' verified under assumptions and ' +
+        (report.trusted?.length ?? 0) +
+        ' trusted.',
+    );
+    process.exitCode = 1;
+  }
   if (json) {
-    console.log(JSON.stringify(report, null, 2));
+    const { requireCore: _, ...data } = report;
+    console.log(JSON.stringify(data, null, 2));
   } else {
     // Names can repeat in different files, so take each entry once.
     const strength = [...(report.strength ?? [])];
@@ -294,6 +314,15 @@ export function printReport(
         if (item.name !== name || item.file !== own.file) continue;
         printCase(item, '    ');
         review.delete(item);
+      }
+    }
+    if (conditional.length) {
+      console.log(
+        report.verified.length - conditional.length + ' core, ' + conditional.length + ' verified under assumptions',
+      );
+      for (const proof of conditional) {
+        console.log('  ' + proof.name + ' (' + relative(process.cwd(), proof.file) + ':' + proof.line + ')');
+        console.log('    assumes: ' + proof.reasons.join(', '));
       }
     }
     for (const name of report.trusted ?? []) console.log(`? ${name} is trusted, not checked`);

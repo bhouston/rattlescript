@@ -620,3 +620,34 @@ export function borrowed(d:Date):Date {return d;}
   expect(executed.stdout).toMatch(/^ok \d+ - factories.copy/m);
   expect(executed.stdout).toMatch(/^ok \d+ - factories.borrowed/m);
 });
+
+test('the strength gate accepts named exceptions and leaves review advisory by default', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'a.ts');
+  writeFileSync(
+    file,
+    `
+    /** @ensures result === 1n */
+    export function one(): bigint {return 1n;}
+    /** @ensures result >= 0n */
+    export function loose(): bigint {return 2n;}
+    /** @ensures result */
+    export function fixed(): boolean {return true;}`,
+  );
+  const run = (...flags: string[]) => cli.run(['check', ...flags, file]);
+  const advisory = await run('--review');
+  expect(advisory).toSucceed();
+  expect(advisory.stdout).toContain('1 exact without repeating the body (33.33%)');
+  const failed = await run('--require-strength', '--json', '--allow-weak', 'b.ts#one');
+  expect(failed.exitCode, failed.stderr).toBe(1);
+  expect(failed.json()).toMatchObject({ strength: { length: 3 } });
+  expect(failed.stderr).toContain('a.ts#one repeats the body');
+  expect(failed.stderr).toContain('a.ts#loose has a loose contract');
+  expect(await run('--require-strength', '--allow-weak', file + '#one', '--allow-weak', file + '#loose')).toSucceed();
+  expect((await run('--require-strength', '--clause-coverage')).exitCode).toBe(2);
+  expect((await run('--allow-weak', 'a.ts#one')).exitCode).toBe(2);
+  const config = join(dir.path, 'config.js');
+  writeFileSync(config, "export default { requireStrength:true,allowWeak:['a.ts#loose','a.ts#one'] }");
+  expect(await run('--config', config)).toSucceed();
+});

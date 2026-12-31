@@ -72,3 +72,27 @@ jobs:
           name: ${{ matrix.name }}
           path: study-results/
           if-no-files-found: ignore
+  reviews:
+    if: inputs.studies == '' && inputs.effects == 'off' && !inputs.strict_stores
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: actions/checkout@v7
+        with:
+          repository: bhouston/three.js
+          ref: f088c002a7ce49d9ec4929c7e1f8e121a37ea1c1
+          path: target
+          sparse-checkout: |
+            src
+            verification/scripts
+          persist-credentials: false
+      - run: pnpm exec tsx scripts/extra-reviews.ts
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: reviews
+          path: study-results/

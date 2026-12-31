@@ -142,7 +142,9 @@ export function copyObjectMethods(source: ts.SourceFile): CopiedMethods | undefi
         put(start, '\n');
         pieces.push({ from: start, text: comment, copy: true });
         if (ts.isArrowFunction(fn)) {
-          put(name.getStart(), `const ${copied} = `);
+          // Keep contextual typing when the copy leaves the annotated object literal.
+          const context = d.type && fn.parameters.some((p) => !p.type) ? `: typeof ${d.name.text}.${name.text}` : '';
+          put(name.getStart(), `const ${copied}${context} = `);
           copy(fn.getStart(), fn.end);
           put(fn.end, ';\n');
         } else {
