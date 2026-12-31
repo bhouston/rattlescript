@@ -547,7 +547,7 @@ function interfaceMembers(
   from: ts.TypeNode[],
   checker: ts.TypeChecker,
 ): Members {
-  const [declaration, another] = declarations as ts.InterfaceDeclaration[];
+  const [declaration, another] = declarations!.filter(ts.isInterfaceDeclaration);
   const platform = declarations!.filter((d) => platformFile(d.getSourceFile())).length;
   // Another library also adds to Date.
   if (platform && name === 'Date') unsupported(type, dateHint);
@@ -643,7 +643,7 @@ export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | u
   // An unresolved name. TypeScript does not report one in a declaration file.
   if (!symbol?.declarations) return;
   const { declarations } = symbol;
-  const declaration = declarations[0]!;
+  const declaration = declarations.find((d) => !ts.isVariableDeclaration(d)) ?? declarations[0]!;
   if (type.typeArguments && platformFile(declaration.getSourceFile())) {
     if (symbol.name === 'ReturnType') return resultMembers(type, checker);
     if (symbol.name === 'Extract' || symbol.name === 'NonNullable')

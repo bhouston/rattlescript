@@ -2935,7 +2935,7 @@ export function lower(
         fail(node, 'A namespace import can only be used to name its exports, as in m.f()');
       const from = use as LibraryUse;
       try {
-        if (type) declaration = schemaTypeName(use.symbol, checker) ?? library.declaration(from);
+        if (type) declaration = schemaTypeName(use.symbol, checker) ?? library.declaration(from, true);
         else {
           const found = library.contract(from);
           const { trusted } = found;
