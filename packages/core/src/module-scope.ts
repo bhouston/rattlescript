@@ -621,6 +621,56 @@ function otherUse(
   }
 }
 
+// An update can discard the old contents only when no other use reads or exposes the Map.
+export function writeOnlyMap(use: ts.Identifier, checker: ts.TypeChecker) {
+  const d = checker.getSymbolAtLocation(use)?.valueDeclaration;
+  if (
+    !d ||
+    !ts.isVariableDeclaration(d) ||
+    !isModuleValue(d) ||
+    !ts.isIdentifier(d.name) ||
+    !(d.parent.flags & ts.NodeFlags.Const) ||
+    !ts.isExternalModule(d.getSourceFile()) ||
+    ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export ||
+    isNative(d.getSourceFile())
+  )
+    return false;
+  const made = d.initializer;
+  if (
+    !made ||
+    !ts.isNewExpression(made) ||
+    made.arguments?.length ||
+    made.expression.getText() !== 'Map' ||
+    !globalObject(made.expression, checker)
+  )
+    return false;
+  const name = d.name;
+  const update = (id: ts.Identifier) => {
+    const access = id.parent;
+    if (!ts.isPropertyAccessExpression(access) || access.expression !== id) return false;
+    const call = access.parent;
+    if (
+      !ts.isCallExpression(call) ||
+      call.expression !== access ||
+      ts.isOptionalChain(call) ||
+      !ts.isExpressionStatement(call.parent)
+    )
+      return false;
+    const method = access.name.text;
+    return (
+      (method === 'set' || method === 'delete' || method === 'clear') &&
+      call.arguments.length === { set: 2, delete: 1, clear: 0 }[method] &&
+      !call.arguments.some(ts.isSpreadElement)
+    );
+  };
+  return (
+    update(use) &&
+    namesOf(d.getSourceFile())
+      .get(name.text)
+      ?.every((id) => id === name || !bindingsOf(id).includes(name) || update(id))
+  );
+}
+
 /** Why a function cannot use a name from the top level of a file that is no checked function or constant. */
 export function moduleValue(
   name: string,

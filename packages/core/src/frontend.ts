@@ -290,6 +290,7 @@ import {
   inexactPower,
   inertArrowBinding,
   isModuleValue,
+  writeOnlyMap,
   loadsNothing,
   moduleValue,
   constantText,
@@ -1792,6 +1793,20 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     }
     const cancelled = cancelTimer(lowering, call, scope);
     if (cancelled) return cancelled;
+    if (
+      ts.isPropertyAccessExpression(call.expression) &&
+      ts.isIdentifier(call.expression.expression) &&
+      writeOnlyMap(call.expression.expression, checker)
+    ) {
+      // The arguments still run, including any bounds checks or preconditions.
+      return call.arguments.map((arg, i) => ({
+        loc: location(arg),
+        kind: 'const',
+        name: `#cache:${node.pos}:${i}`,
+        expr: lowering.expression(arg, scope, executable).expr,
+        calls: true,
+      }));
+    }
     const updated = collectionUpdate(lowering, call, scope);
     if (updated) return updated;
     const dated = dateUpdate(lowering, call, scope);
@@ -2913,6 +2928,7 @@ export function lower(
         sources.includes(d.getSourceFile()) &&
         isModuleValue(d) &&
         !constants.has(d) &&
+        !writeOnlyMap(node, checker) &&
         numberVariable(d, checker) !== undefined
       )
         if (
