@@ -388,7 +388,7 @@ export function resolveImports(
 
 /** The file that an import means to a tool that ignores `paths` and `baseUrl`, as Node.js does. */
 export function withoutAliases(
-  specifier: ts.StringLiteral,
+  specifier: ts.StringLiteralLike,
   source: ts.SourceFile,
   options: ts.CompilerOptions,
   host: ts.CompilerHost,
