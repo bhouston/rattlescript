@@ -529,3 +529,24 @@ test('a generic callback must take every input that contributes to the same type
     expect(bad.messages, args).toContain('k has the type uint8 here');
   }
 });
+
+test.each([
+  'isMissing(iteratee?: ((value: number) => unknown) | [string, number])',
+  'isMissing<T extends object>(iteratee?: ((value: T) => boolean) | keyof T)',
+])('a callback or a key or tuple can be absent in %s', async (signature) => {
+  const code = `/** @ensures result === (iteratee === undefined) */
+export function ${signature}: boolean { return iteratee === undefined; }`;
+  expect(await check(code)).toEqual({ verified: ['isMissing'], messages: '' });
+  expect(await check(code.replace('result ===', 'result !=='))).toEqual({
+    verified: [],
+    messages: 'Postcondition failed',
+  });
+});
+
+test('a tuple alternative does not grant a callable contract', async () => {
+  const code = `/** @ensures true */
+export function run(f: (() => boolean) | [string, number]): boolean {
+  return typeof f === 'function' ? f() : false;
+}`;
+  expect((await check(code)).messages).toContain('Only direct calls');
+});

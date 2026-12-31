@@ -1405,11 +1405,16 @@ export function mapShape(
   });
 }
 
-/** Whether a type is a union of a type parameter and an object type, as in `T | Box<T>`. Its value can be anything. */
-export const opaqueUnion = (type: ts.Type) =>
-  type.isUnion() &&
-  type.types.some((t) => t.flags & ts.TypeFlags.TypeParameter) &&
-  type.types.some((t) => t.flags & ts.TypeFlags.Object);
+/** Unions checked as arbitrary values, without exposing a call signature or tuple elements. */
+export function opaqueUnion(type: ts.Type, checker: ts.TypeChecker) {
+  if (!type.isUnion()) return false;
+  const has = (flags: ts.TypeFlags) => type.types.some((t) => t.flags & flags);
+  // A type parameter in T | Box<T> can stand for anything.
+  if (has(ts.TypeFlags.TypeParameter) && has(ts.TypeFlags.Object)) return true;
+  // A key of a generic type is an Index type. Both it and a tuple can be
+  // alternatives to a callback, as in an optional sorting argument.
+  return type.types.some(isFunction) && (has(ts.TypeFlags.Index) || type.types.some((t) => checker.isTupleType(t)));
+}
 
 export function parameterSort(
   param: ts.ParameterDeclaration,
@@ -1431,7 +1436,7 @@ export function parameterSort(
     return collection.sort;
   }
   const array = arraySort(annotation, checker, policy, 'parameter');
-  if (nil && !array && !param.initializer && opaqueUnion(checker.getTypeAtLocation(param))) {
+  if (nil && !array && !param.initializer && opaqueUnion(checker.getTypeAtLocation(param), checker)) {
     refuseRestricted(annotation, checker, policy);
     return 'unknown';
   }
