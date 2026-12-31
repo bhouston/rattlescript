@@ -302,3 +302,38 @@ test('a length getter can ignore a wrong element but a reader of that element ca
   });
   expect(result.verified, result.messages).toEqual(['Box.get.size']);
 });
+
+test.each([
+  ['config.error || null', 'result === (this.error === null)', true],
+  ['config.error || null', 'result === false', false],
+  ['config.error || null', 'result === true', false],
+  ['config.error || null', 'this.error === null', false],
+  ['config.error || null', 'result === (this.error === undefined)', false],
+  ['config.error || null', 'result === (this.error === null)', false, 'this.ok;'],
+  ['config.error', 'result === (this.error === null)', false],
+])('strict null getter after storing %s with postcondition %s', async (value, claim, valid, early = '') => {
+  const result = await check(
+    {
+      'a.js': `
+  class Fault { constructor(message){this.message=message;} }
+  class Page {
+    constructor(config) {
+      ${early}
+      /** @type {Fault|null} */
+      this.error = ${value};
+    }
+    /** @param {string} [message] */
+    static broken(message=null) {
+      return new Page({error: new Fault(message)});
+    }
+    /** @type {boolean}
+     * @ensures ${claim} */
+    get ok() { return this.error === null; }
+  }`,
+    },
+    true,
+  );
+  expect(result.verified.includes('Page.get.ok'), result.messages).toBe(valid);
+  if (value === 'config.error' || claim.includes('undefined')) expect(result.messages).toContain('Field error');
+  if (early) expect(result.messages).toMatch(/before the constructor sets it/);
+});
