@@ -185,6 +185,8 @@ For a parameter of type `Point | undefined` in a function that changes an object
 
 A `let` local initialized with an array literal can take another literal, including a spread. `lower-locals.ts` checks the same element sort on every replacement. The engine evaluates the new array before updating the local in the path environment. Other bindings keep their old array, and a loop forgets the replaced value before checking the invariant.
 
+For an unannotated string local assigned in a loop, `lower-loops.ts` proposes membership in its inferred union of string literals. This goes through the usual candidate limit and the checks at entry and on each back edge.
+
 A record parameter can contain an untouched array of records. `object-array-writes.ts` tracks these arrays across the functions sharing a heap and rejects a scalar array in that heap because an empty array could have both types. `ObjectWrites.field` refuses reads and writes of the array itself.
 
 A conditional `for` update lowers to an `if` in the loop tail, including on `continue` paths. For opposite strict comparisons of the same integer locals, `directional` proposes a distance to the limit, bounds on the index and a relation to a counter. For a sum over an array, `linear` proposes that the sum retains its entry value when the array is empty. The engine checks termination and drops any guess it cannot prove.
@@ -215,9 +217,15 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 **Arrays of arrays.** `rowShape` in [records.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/records.ts) represents a parameter such as `ring: number[][]` as an array of objects with one field, the length of the row, and the identity of each row. An element `ring[i][j]` is an uninterpreted function of the identity of the row and of `j`, with a proof that both indices are in bounds. See `readCell` in `lower-records.ts`. This is sound because no checked function changes a row. A call passes the lengths and the identities, so the called function reads the same elements.
 
+**Nullable rows.** For inputs such as `readonly (readonly number[] | null)[]`, `rowShape` exposes a presence tag and the length. A local binding retains the index so a presence test guards the read. The dense array model treats numeric keys outside the index range, including fractional keys and NaN, as absent. It assumes no extra properties at those keys. Cell reads through a nullable row remain unsupported.
+
 **Pure predicate results.** `function-parameters.ts` accepts a predicate returning `boolean | undefined`. For a symbolic predicate, the engine uses two independent Boolean functions of the same arguments. One records whether the result is undefined and the other records its value when present. A checked function passed as the predicate still runs its own body.
 
+**Tagged elements in array fields.** `arrayField` passes the element type to the same union reader used for nested record fields. Each entry has its own tag. Reading a field that only one member declares requires establishing the tag at that index.
+
 **Numeric reductions of rows.** `checkRows` in `lower-arrays.ts` finds a function that returns a map of pure numeric reductions of a readonly matrix, with an explicit seed, and otherwise reads only the outer length. Only the length of the input reaches the proof. An external array expression gives the same length and arbitrary binary64 values. The assumption report records the nested type and standard map and reduce behavior. Calls and generated guards reject this representation because they cannot validate individual rows.
+
+**Normalizing a record field.** When a constant chooses a singleton or an array field and every use reads its length, `chosenLength` binds that length under the original condition. The singleton still evaluates the element. The other arm checks that the field exposes an array length.
 
 **A scalar or an array.** For a parameter `c: string | readonly string[]`, `arrayUnion` in [records.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/records.ts) gives the function two inputs: `c` with the sort `unknown`, and an array that exists only if `c` is one. `typeof`, `Array.isArray` and comparisons use the first. Where TypeScript has narrowed `c` to the array, reads use the second, and the engine must prove that `c` is an array there. The narrowing selects the input and proves nothing.
 
@@ -388,6 +396,8 @@ For a function parameter or result that admits only `null`, `undefined` or both,
 - If a proof fails and depends on the length of a string or array, it is tried again with the limit that JavaScript engines put on lengths.
 
 For `Array.from(s.matchAll(/a+/g), m => m[0].length)`, `mappedMatchLengths` checks the literal pattern and mapper and emits a `matchLengths` expression. The engine uses the same non-overlapping matches as a split. There is one fewer match than split parts. The first three matches have exact lengths from the regex decomposition. Later reads at the same index agree and give a positive length at most `s.length`. This approximation can leave a claim about later matches unproved.
+
+**Text or bytes.** `scalarUnion` recognizes `string | Uint8Array` using the platform and contract declarations. `oneOf` in `numeric-refinement.ts` describes the byte alternative as a typed view with a nonnegative numeric length that fails `Array.isArray`. It assumes ordinary platform views with their standard prototype and length. The existing `lengthOf` expression reads the length of either alternative. For a generic choice `string | T` where `T extends Uint8Array`, `listed` keeps the result opaque because the input sort for `T` carries no view invariant.
 
 **The text of an array.** `listText` lowers an array in a template or in `String(x)` to a `joined` expression. For strings this uses the model of `join`. For numbers, booleans and bigints it is an unknown text for each length and content, and empty for no elements. The source does not name the methods that JavaScript calls here. The expression is therefore marked `implicit`, and a function that has one is refused if other code may replace `join` or `toString`.
 
