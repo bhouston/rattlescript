@@ -335,3 +335,58 @@ test.each(['g.Math = { abs: () => -1 };', 'g.Math.abs = () => -1;', "Reflect.set
     expect(await verified({ 'a.js': source }, true)).not.toContain('abs');
   },
 );
+
+const symbolRealm = 'const realm = globalThis as typeof globalThis & { [key: symbol]: unknown };';
+const size = `/** @ensures result >= 0 || Number.isNaN(result) */
+export function size(value: number) { return Math.abs(value); }`;
+
+test.each([
+  'export function share(key: symbol, value: unknown) { SLOT realm[key] = value; }',
+  'export function share(key: symbol, value: unknown) { const realm = globalThis as unknown as Record<symbol, unknown>; realm[key] = value; }',
+  'function slot(name: string): symbol { return Symbol.for(name); } export function share() { SLOT const key = slot("app"); realm[key] = 1; }',
+  'function slot(name: string): symbol { return Symbol.for(name); } export function share(key: symbol) { SLOT realm[key] = 1; } share(slot("app"));',
+  'export function share() { SLOT const key = Symbol.for("app"); realm[key] = 1; }',
+])('a symbol slot on the global object cannot replace Math or Number (#3371): %s', async (source) => {
+  expect(await verified({ 'slots.ts': source.replace('SLOT', symbolRealm) + '\n' + size })).toContain('size');
+});
+
+test.each([
+  'function share(key: string) { realm[key] = bad; }',
+  'function share(key: string | symbol) { realm[key] = bad; }',
+  'function share(key: any) { realm[key] = bad; }',
+  'function share(key: symbol = "Math" as any) { realm[key] = bad; }',
+  'function share(key: symbol) { key = "Math" as any; realm[key] = bad; }',
+  'const key = "Math" as unknown as symbol; realm[key] = bad;',
+  'realm[Symbol.iterator] = bad;',
+  'function slot(): symbol { return Symbol.iterator; } const key = slot(); realm[key] = bad;',
+  'function slot(): symbol { return Symbol.for("x"); } (slot as any) = () => "Math"; realm[slot()] = bad;',
+  'function share(Symbol: any) { realm[Symbol.for("x")] = bad; }',
+  'function share(key: symbol) { realm[key] = bad; } share(Symbol.iterator);',
+  'function share(key: symbol) { realm[key] = bad; } share(...(["Math"] as any));',
+  'const key = Symbol.toPrimitive; realm[key] = bad;',
+  'Reflect.deleteProperty(realm, Symbol.toStringTag);',
+  'function share(key: symbol) { realm[key].abs = bad.abs; }',
+  'function share(key: symbol) { realm.Math[key] = bad; }',
+  'function share(key: symbol) { realm[key] = bad; } share("Math" as any);',
+  'function share(key: symbol) { realm[key] = bad; } realm.Math = bad;',
+])('a symbol slot does not excuse other possible global mutations: %s', async (write) => {
+  const source = `const realm: any = globalThis; const bad = { abs: () => -1 }; ${write}`;
+  expect(await verified({ 'slots.ts': source + '\n' + size })).not.toContain('size');
+});
+
+test.each([
+  ['"app:"', true],
+  ['start', true],
+  ['"Symbol."', false],
+  ['"Symbol.iterator"', false],
+  ['""', false],
+])('a global cleanup prefix %s excludes well-known symbols: %s', async (prefix, safe) => {
+  const source = `export function clear(prefix = "") {
+    const start = \`@app/\${prefix}\`;
+    ${symbolRealm}
+    for (const key of Object.getOwnPropertySymbols(realm)) {
+      if (key.description?.startsWith(${prefix})) Reflect.deleteProperty(realm, key);
+    }
+  }`;
+  expect((await verified({ 'slots.ts': source + '\n' + size })).includes('size')).toBe(safe);
+});
