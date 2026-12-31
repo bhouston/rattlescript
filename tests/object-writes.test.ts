@@ -1235,3 +1235,18 @@ test('old cannot snapshot the receiver or an object parameter of a method', asyn
   const report = await verify([save(source)]);
   expect(messages(report)).toEqual(Array(2).fill(expect.stringContaining('old(b[i]) or old(o.n)')));
 });
+
+test('an untouched direction field can be optional on a nested object', async () => {
+  const source = `type Direction = 'left' | 'right';
+type Part = { width: number; direction?: Direction };
+type Diagram = { direction: Direction; part: Part };
+/** @ensures resetWidth: Object.is(diagram.part.width, 0) */
+export function reset(diagram: Diagram): void { diagram.part.width = 0; }`;
+  expect(await verify([save(source)])).toMatchObject({ verified: ['reset'], diagnostics: [] });
+  const wrong = await verify([save(source.replace('width, 0', 'width, 1'))]);
+  expect(wrong.diagnostics).toMatchObject([
+    { line: 4, clause: 'resetWidth', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  const write = await verify([save(source.replace('diagram.part.width = 0;', 'diagram.part.direction = undefined;'))]);
+  expect(messages(write).join()).toContain('The field direction');
+});
