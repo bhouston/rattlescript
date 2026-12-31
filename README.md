@@ -126,26 +126,7 @@ In a monorepo, point `--project` at the package that contains your code. For exa
 vsc check --project packages/core
 ```
 
-## Or write a `.vts` module
-
-VerifyScript modules put the clauses in the syntax. `vsc build checkout.vts` verifies the module, then writes plain JavaScript and a `.d.ts` file to `build/`, with the contracts as JSDoc comments. It writes nothing if a check fails.
-
-```ts
-export function amountDue(
-  price: bigint,
-  coupon: bigint,
-  credit: bigint,
-): bigint
-  requires coupon >= 0n && coupon <= price;
-  requires credit >= 0n && credit <= price;
-  ensures result >= 0n;
-{
-  const due = price - coupon - credit;
-  return due > 0n ? due : 0n;
-}
-```
-
-VerifyScript also reads contracts from the type declarations of [packages you import](https://verifyscript.org/docs/contracts#contracts-of-packages), so a project that installs the built module gets checked calls. Other callers are not checked unless you turn on [runtime validation](https://verifyscript.org/docs/vts/publishing#validate-callers-of-a-native-module). See the [`.vts` guide](https://verifyscript.org/docs/vts).
+VerifyScript also reads contracts from the type declarations of [packages you import](https://verifyscript.org/docs/contracts#contracts-of-packages), so calls to them are checked.
 
 ## What it can check
 
@@ -159,7 +140,7 @@ VerifyScript also reads contracts from the type declarations of [packages you im
 
 Under [these assumptions](https://verifyscript.org/docs/verification#what-you-still-have-to-trust), the solver ruled out every permitted input that could break the contract or a built-in check. A weak contract can still let bugs through. For example, an `amountDue` that always returns `0n` satisfies the contract above. Add `@ensures coupon + credit > price || result === price - coupon - credit` to rule that out.
 
-You are trusting VerifyScript's translation of your code, Z3, any library contracts used, the JavaScript emitter for `.vts` files, and the JavaScript runtime. A wrong "verified" result is a serious bug. Please [report it](SECURITY.md).
+You are trusting VerifyScript's translation of your code, Z3, any library contracts used and the JavaScript runtime. A wrong "verified" result is a serious bug. Please [report it](SECURITY.md).
 
 ## Relationship to Rattle
 
@@ -169,7 +150,7 @@ VerifyScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/r
 
 | Package                                                         | Use it to                                                                    | Guide                                                |
 | --------------------------------------------------------------- | ---------------------------------------------------------------------------- | ---------------------------------------------------- |
-| [`verifyscript`](packages/cli)                                  | Check files and build `.vts` modules in a terminal or CI                     | [CLI reference](https://verifyscript.org/docs/cli)   |
+| [`verifyscript`](packages/cli)                                  | Check files in a terminal or CI                                              | [CLI reference](https://verifyscript.org/docs/cli)   |
 | [`@verifyscript/core`](packages/core)                           | Call `verify` and `compile` from Node.js                                     | [API guide](https://verifyscript.org/docs/api)       |
 | [`@verifyscript/typescript-plugin`](packages/typescript-plugin) | See failed contracts as you edit                                             | [Editor setup](https://verifyscript.org/docs/editor) |
 | [`@verifyscript/ir`](packages/ir)                               | Build on the intermediate language and its engine. Any release can change it | [Overview](https://verifyscript.org/docs/internals)  |

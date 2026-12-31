@@ -95,22 +95,21 @@ Use these in `package.json` scripts. To run one directly in a terminal, put `npx
 
 ```sh
 vsc check                          # check the functions with contracts in the project of the nearest tsconfig.json
-vsc check file.js                  # check a JavaScript, TypeScript or .vts file
+vsc check file.js                  # check a JavaScript or TypeScript file
 vsc check --isolated file.js       # check only the annotated functions in an existing .js file
 vsc check --watch file.js          # check again whenever a file changes
 vsc check --format github file.js  # also annotate failures in GitHub Actions
-vsc build file.vts                 # verify a .vts module, then write JavaScript and .d.ts files with its contracts to build/
 ```
 
 The [CLI reference](https://verifyscript.org/docs/cli) lists every command and option.
 
 With a `tsconfig.json`, `vsc` uses your `paths`, `lib`, `types` and other settings. See [TypeScript projects](https://verifyscript.org/docs/tsconfig).
 
-The exit code is 0 when everything passes, 1 for a failed, unsupported or inconclusive check, and 2 for a usage or configuration error. `build` writes nothing if a check fails.
+The exit code is 0 when everything passes, 1 for a failed, unsupported or inconclusive check, and 2 for a usage or configuration error.
 
-Use `@requires` for what callers must provide and `@ensures` for what the function guarantees. The [JSDoc guide](https://verifyscript.org/docs/jsdoc) covers loops, arrays and TypeScript. The [`.vts` guide](https://verifyscript.org/docs/vts) covers modules that compile to JavaScript.
+Use `@requires` for what callers must provide and `@ensures` for what the function guarantees. The [JSDoc guide](https://verifyscript.org/docs/jsdoc) covers loops, arrays and TypeScript.
 
-Calls to a package are checked against the JSDoc contracts in its type declarations. `vsc build` writes these contracts for your own modules. See [library contracts](https://verifyscript.org/docs/contracts).
+Calls to a package are checked against the JSDoc contracts in its type declarations. See [library contracts](https://verifyscript.org/docs/contracts).
 
 Calls to libraries without contracts and some combinations of shared writes and `await` are not supported. Read [what is supported](https://verifyscript.org/docs/supported) before starting on a large file.
 
@@ -118,6 +117,6 @@ To call the verifier from Node.js, use [`@verifyscript/core`](https://www.npmjs.
 
 ## What "verified" means
 
-The solver found no permitted input that breaks the stated contract or the built-in checks, under [these assumptions](https://verifyscript.org/docs/verification#what-you-still-have-to-trust). A weak contract can still pass on wrong code, so keep your tests. You are trusting the translator, Z3, any library contracts used, the JavaScript emitter and the runtime. If you get a wrong "verified" result, please [report it](https://github.com/bhouston/verifyscript/security/policy).
+The solver found no permitted input that breaks the stated contract or the built-in checks, under [these assumptions](https://verifyscript.org/docs/verification#what-you-still-have-to-trust). A weak contract can still pass on wrong code, so keep your tests. You are trusting the translator, Z3, any library contracts used and the runtime. If you get a wrong "verified" result, please [report it](https://github.com/bhouston/verifyscript/security/policy).
 
 VerifyScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle). It is an independent project, not affiliated with or endorsed by Anthropic, and unlike Rattle it has no verified backend.
