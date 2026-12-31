@@ -202,6 +202,54 @@ export function written(node: ts.Node): ts.Expression | undefined {
     return compoundOperator(node.operator) ? unwrap(node.operand) : undefined;
 }
 
+/** A void writer can use the storage described by a direct record constraint.
+ * No result or other parameter can depend on the caller's narrower type. */
+function writerConstraint(fn: Callable, checker: ts.TypeChecker) {
+  const generic = fn.typeParameters?.length === 1 && fn.typeParameters[0];
+  if (!generic || !generic.constraint || isAsync(fn) || !ts.isBlock(fn.body)) return;
+  const body = fn.body.statements.filter(
+    (s) =>
+      !(
+        ts.isExpressionStatement(s) &&
+        ts.isCallExpression(s.expression) &&
+        marker(checker, s.expression) &&
+        generated(s.expression)
+      ),
+  );
+  if (body.length !== 1) return;
+  const statement = body[0]!;
+  if (
+    !ts.isExpressionStatement(statement) ||
+    !ts.isBinaryExpression(statement.expression) ||
+    statement.expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !ts.isPropertyAccessExpression(statement.expression.left)
+  )
+    return;
+  const { left, right } = statement.expression;
+  if (!ts.isIdentifier(left.expression) || !ts.isIdentifier(right)) return;
+  const signature = checker.getSignatureFromDeclaration(fn);
+  if (!signature || !(checker.getReturnTypeOfSignature(signature).flags & ts.TypeFlags.Void)) return;
+  const [receiver, source] = fn.parameters;
+  if (
+    fn.parameters.length !== 2 ||
+    !receiver ||
+    !source ||
+    !ts.isIdentifier(receiver.name) ||
+    !ts.isIdentifier(source.name) ||
+    checker.getSymbolAtLocation(left.expression)?.valueDeclaration !== receiver ||
+    checker.getSymbolAtLocation(right)?.valueDeclaration !== source ||
+    checker.getTypeAtLocation(receiver) !== checker.getTypeAtLocation(generic) ||
+    !(
+      checker.getTypeAtLocation(source).flags &
+      (ts.TypeFlags.String | ts.TypeFlags.Boolean | ts.TypeFlags.Number | ts.TypeFlags.BigInt)
+    )
+  )
+    return;
+  const type = checker.getTypeFromTypeNode(generic.constraint);
+  if (!isObject(type, checker)) return;
+  return { receiver, type, annotation: generic.constraint };
+}
+
 /** Whether an expression is a parameter of the function, a const for one, or an object in a field of one. */
 function fromParameter(node: ts.Expression, fn: Callable, checker: ts.TypeChecker, depth = 0): boolean {
   const at = unwrap(node);
@@ -217,6 +265,7 @@ function fromParameter(node: ts.Expression, fn: Callable, checker: ts.TypeChecke
     return (
       declaration.parent === fn &&
       (isObject(checker.getTypeAtLocation(declaration), checker) ||
+        (fn.typeParameters && writerConstraint(fn, checker)?.receiver === declaration) ||
         (isAsync(fn) && checker.isArrayType(checker.getTypeAtLocation(declaration))))
     );
   return (
@@ -547,7 +596,8 @@ export class ObjectWrites {
 
   private declare(node: Callable, name: string, policy: Policy, expanded: boolean): Signature {
     const { checker } = this;
-    if (node.typeParameters)
+    const writer = writerConstraint(node, checker);
+    if (node.typeParameters && !writer)
       fail(
         node,
         'A function that takes an object which can change cannot have type parameters. Declare a separate function for each concrete type',
@@ -584,7 +634,8 @@ export class ObjectWrites {
         promises[id] = promise;
         continue;
       }
-      const type = checker.getTypeAtLocation(param);
+      const constrained = writer?.receiver === param ? writer : undefined;
+      const type = constrained?.type ?? checker.getTypeAtLocation(param);
       const item = dictionary(param, checker);
       if (item) {
         if (async) fail(param, 'A dictionary write requires a synchronous function');
@@ -607,7 +658,7 @@ export class ObjectWrites {
         params.push({ name: id, sort: 'object', arrayKind: 'view' });
         continue;
       }
-      const declared = param.type ?? commentType(param);
+      const declared = constrained?.annotation ?? param.type ?? commentType(param);
       const members =
         type.isUnion() && type.types.some((t) => t.flags & ts.TypeFlags.Undefined) && declared
           ? unionMembers(declared)
@@ -725,6 +776,16 @@ export class ObjectWrites {
       )
         fail(node, 'Return an array parameter with the same unrefined element type');
       reference = { shape: [], dense };
+      sort = 'object';
+    } else if (
+      !async &&
+      !this.recursive.has(node) &&
+      this.changing.has(node) &&
+      annotation &&
+      isObject(result, checker) &&
+      !checker.isTupleType(result)
+    ) {
+      reference = { shape: this.shape(annotation, result, annotation, policy) };
       sort = 'object';
     } else if (!returnsVoid) {
       try {
@@ -933,8 +994,10 @@ export class ObjectWrites {
     // An array has a length that a write changes together with its elements.
     if (key === 'length') fail(node, 'A field named length is unsupported in an object that can change');
     if (found.array) {
+      if (typeof found.sort !== 'string')
+        fail(node, 'Leave the array of records untouched in a function that changes an object');
       if (!this.heap.some(({ name }) => name === key)) this.heap.push({ name: key, sort: 'object' });
-      return { sort: 'object', shape: [], dense: found.sort as Sort };
+      return { sort: 'object', shape: [], dense: found.sort };
     }
     const nested = typeof found.sort === 'string' ? undefined : found.sort;
     const sort = nested ? 'object' : (found.sort as Sort);
@@ -1700,6 +1763,10 @@ export class ObjectWrites {
       nullable: true,
       refers,
       expression: (lowering, node, scope, mode) => {
+        if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
+          const found = optionalReference(lowering, node.operand, scope);
+          if (found) return { sort: 'boolean', expr: found.compare('===') };
+        }
         if (ts.isBinaryExpression(node)) {
           const op = node.operatorToken.getText();
           if (op === '===' || op === '!==') {
@@ -1785,8 +1852,17 @@ export class ObjectWrites {
         if (ts.isReturnStatement(node) && node.expression && !lowering.returnsVoid && !isAsync(lowering.declaration)) {
           const assignment = unwrap(node.expression);
           if (lowering.fn.sort === 'object') {
+            const output = lowering.methods?.result as Reference;
+            if (!output.dense && !output.view) {
+              const input = ts.isIdentifier(assignment) && checker.getSymbolAtLocation(assignment)?.valueDeclaration;
+              if (!input || !ts.isParameter(input) || input.parent !== lowering.declaration)
+                return fail(assignment, 'Return an object parameter directly');
+              const { value, shape } = object(lowering, assignment, scope, {});
+              checkFields(assignment, shape, output.shape);
+              return [{ kind: 'return', expr: value.expr, loc: location(node) }];
+            }
             const kind = newViewOf(assignment, checker);
-            const wanted = (lowering.methods?.result as Reference | undefined)?.view;
+            const wanted = output.view;
             if (kind && kind === wanted) {
               const name = '#new' + this.temporaries++;
               const loc = location(node);

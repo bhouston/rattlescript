@@ -31,7 +31,7 @@ for (const file of ['annotations.patch', 'predicates.patch']) {
   if (existsSync(join(here, name, file))) applyPatch(file);
 }
 
-// JSR repackaged deno_graph 0.86.9. Keep pnpm's frozen install and registry checks for both comparisons.
+// JSR repackaged three archives. Keep pnpm's frozen install and registry checks for both comparisons.
 if (name === 'date-fns') applyPatch('lockfile.patch');
 
 if (manager === 'npm') run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']);
@@ -117,6 +117,7 @@ if (mode === '--frames' || mode === '--identity') {
   );
 } else if (projects[name].upstreamProofs) {
   const report = verify('upstream');
+  review();
   deepStrictEqual(report.diagnostics, []);
   deepStrictEqual(report.verified.toSorted(), projects[name].upstreamProofs.toSorted());
   const contracted = report.summaries.filter((s) => s.postconditions > s.trivialPostconditions);
@@ -124,6 +125,7 @@ if (mode === '--frames' || mode === '--identity') {
 } else if (projects[name].proofs) {
   // Files that cannot share one check have a command of their own.
   const reports = [args, ...moreArgs].map((params, i) => verify('fork' + (i || ''), params));
+  review();
   const all = (key) => reports.flatMap((report) => report[key]);
   checkInventory(cwd, projects[name], {
     verified: all('verified'),
@@ -148,6 +150,7 @@ if (mode === '--frames' || mode === '--identity') {
   const baseline = verify('baseline');
   expand();
   const report = verify('expanded');
+  review();
   // Names can repeat in different modules. Preserve their multiplicity.
   // Leave out the file: another function of the same name can make its path longer.
   const plain = (proofs) => proofs.map((proof) => proof.replace(/ \(.*\)$/, ''));
@@ -169,7 +172,7 @@ if (mode === '--frames' || mode === '--identity') {
   }
 }
 
-if (!mode) {
+function review() {
   const strength = [args, ...moreArgs].flatMap(
     (params, i) => verify('strength' + (i || ''), ['--review', ...params]).strength,
   );

@@ -1335,7 +1335,11 @@ class Execution {
   }
 
   /** The result of a parameter that is a function. It has no assumptions, so that a quantifier can have one. */
-  private apply({ name, sort, loc, args: given, fresh }: Extract<Expr, { kind: 'apply' }>, args: Term[]): Term {
+  private apply(
+    { name, sort, loc, args: given, fresh }: Extract<Expr, { kind: 'apply' }>,
+    args: Term[],
+    component = '',
+  ): Term {
     // Nothing links two reads of a promise: an object with a `then` of its own can give another value each time.
     const read = fresh ? ` await ${this.fresh++}` : '';
     const inputs = args.flatMap((arg, i) => {
@@ -1356,9 +1360,11 @@ class Execution {
       );
     const owner = object?.sort === 'generic' && name.startsWith('.') ? parameterOf(object.type) : '';
     const call = (part: string, result: AnySort) =>
-      this.ctx.Function.declare(`#apply ${part}${owner}${name}${read}`, ...inputs.map((z) => z.sort), result).call(
-        ...inputs,
-      );
+      this.ctx.Function.declare(
+        `#apply ${component}${part}${owner}${name}${read}`,
+        ...inputs.map((z) => z.sort),
+        result,
+      ).call(...inputs);
     const { Int, Bool, Float, String } = this.ctx;
     if (isGeneric(sort)) return { sort: 'generic', type: sort, z: call('', Int.sort()) as Arith };
     if (sort === 'bigint') return { sort, z: call('', Int.sort()) as Arith };
@@ -5238,8 +5244,21 @@ class Execution {
           };
         }
         const given = this.passed(e);
-        if (!given) return this.apply(e, args);
-        return 'name' in given ? this.apply({ ...e, name: given.name }, args) : this.computed(given, args, path, e.loc);
+        if (given && !('name' in given)) return this.computed(given, args, path, e.loc);
+        const call = given ? { ...e, name: given.name } : e;
+        // Missing and false are distinct results. Both components use the same
+        // function identity, argument encoding and evaluation of the arguments.
+        if (call.sort === 'boolean|undefined') {
+          const predicate = { ...call, sort: 'boolean' } as const;
+          return {
+            sort: 'nullable',
+            type: call.sort,
+            null: this.ctx.Bool.val(false),
+            undefined: this.apply(predicate, args, 'missing ').z as Bool,
+            value: this.apply(predicate, args),
+          };
+        }
+        return this.apply(call, args);
       }
       case 'record': {
         const term: GenericTerm = { sort: 'generic', type: e.sort, z: this.ctx.Int.const('#record' + this.fresh++) };
@@ -6320,7 +6339,13 @@ class Execution {
     // What the clause says about the inputs at a return would be wrong for the arguments.
     const promises = fn.ensures.filter((post) => !post.exit);
     // A result type alone, such as `-1 | 0 | 1`, says too little about the result, so callers use the body too.
-    const refined = fn.ensures.length > 0 && fn.ensures.every((post) => post.refinement);
+    // A literal true clause on a single record also gives no information about its fields.
+    const record = fn.recordResult && !fn.recordResult.array && !fn.recordResult.optional;
+    const refined =
+      fn.ensures.length > 0 &&
+      fn.ensures.every(
+        (post) => post.refinement || (record && post.expr.kind === 'literal' && post.expr.value === true),
+      );
     // Measured functions keep their induction boundary.
     const inline =
       call &&
@@ -7037,6 +7062,7 @@ class Execution {
     const limits = this.loopLimits.used();
     return {
       fn,
+      functions: this.functions,
       args,
       heap,
       domains,
@@ -7353,7 +7379,7 @@ async function solveAlone(
     policy?: (fn: Fn) => string | undefined;
     tape?: ProofTape;
     pass?: ProofPass;
-    review?: Review & { summarize: (fn: Fn) => ContractSummary };
+    review?: Review & { staticMethods?: ReadonlySet<Fn>; summarize: (fn: Fn) => ContractSummary };
     evidence?: Map<string, ProofGoal[]>;
     unsupported?: Set<string>;
     /** The same functions with fewer integers. */
@@ -7771,8 +7797,7 @@ async function solveAlone(
       const covered =
         !fn.relies &&
         !fn.overrides &&
-        !raises.has(fn.name) &&
-        !(options.methodNames && declaredName(fn.name).includes('$'));
+        (!options.methodNames || !declaredName(fn.name).includes('$') || !!review.staticMethods?.has(fn));
       limits = limited.has(fn.name) ? limited : undefined;
       const check = async (variant: Fn, uniqueness = false) => {
         try {
@@ -7786,9 +7811,17 @@ async function solveAlone(
           return { ...error.loc, message: error.message };
         }
       };
-      if (covered && !report.diagnostics.length) review.cases.push(...(await reviewFunction(fn, check)));
+      if (covered && !raises.has(fn.name) && !report.diagnostics.length)
+        review.cases.push(...(await reviewFunction(fn, check)));
       if (!reported.has(fn.name)) continue;
-      const { strength, cases } = await contractStrength(fn, review.summarize(fn), covered, check, review.changes);
+      const { strength, cases } = await contractStrength(
+        fn,
+        review.summarize(fn),
+        covered,
+        check,
+        review.changes,
+        raises.has(fn.name),
+      );
       review.strength.push(strength);
       review.cases.push(...cases);
     }

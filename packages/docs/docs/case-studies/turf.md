@@ -7,6 +7,17 @@ sidebar_label: Turf
 
 [Turf](https://github.com/Turfjs/turf) is a library for spatial analysis of GeoJSON data, with one package for each operation. We verified contracts on **66 of 773 functions and methods** and found that mean directions to the west and south are wrong, that reducers skip items, and that a second search for the nearest point returns the distance of the first one.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/turf.git
+cd turf
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 66 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                  | Affected                                          |
@@ -201,14 +212,3 @@ Some of this code comes from other projects. The branch checks parts of the copi
 The branch moves a few local functions to the top level, returns new values directly and gives private functions wider parameter types. In `turf-meta`, it replaces the comments that hide type errors by casts to `any`, and VerifyScript trusts these casts. The tests of the project give the same results before and after these changes: 2552 of 2556 pass. The other four differ in the last digits on the Node version that we used.
 
 Many contracts state a formula or a part of the behavior. A `@requires` that is narrower than the documentation names a known limit, such as a segment of zero length in `booleanDisjoint`. We noticed most of the bugs while we read the code to write its contracts. VerifyScript cannot check these functions as a whole, so each contract describes the calculation in question on a small model with single numbers. VerifyScript refuted it, and we confirmed the bug by calling the original function.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/turf.git
-cd turf
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 66 functions. Last checked with VerifyScript 0.0.24.

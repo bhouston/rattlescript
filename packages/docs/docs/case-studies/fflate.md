@@ -7,6 +7,17 @@ sidebar_label: fflate
 
 [fflate](https://github.com/101arrowz/fflate) compresses and decompresses GZIP, Zlib, DEFLATE and ZIP data. We verified contracts on **47 of 232 functions and methods** and found that some file names make a GZIP file unreadable, and that dates from 2044 on come back 128 years too early.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/fflate.git
+cd fflate
+npm ci
+npm run verify
+```
+
+The check verifies 47 functions and reports 1 diagnostic because of [#2299](https://github.com/bhouston/verifyscript/issues/2299) in VerifyScript 0.0.24. Release 0.0.22 verifies 47 functions without diagnostics.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                             | Affected                                |
@@ -116,14 +127,3 @@ We tried every function in `src`. The contracts cover the bit readers, the symbo
 Of the verified functions, 34 are calculations that the branch moves out of larger functions, which now call them. They stay in `index.ts`, because the library copies its functions by name into web workers. The project's tests for compression and sizes pass before and after the changes, all 15 of them, on Node.js 24. On Node.js 26, two of them fail in the original code. We did not run the project's benchmark.
 
 Most contracts state part of the behavior. A `@requires` that is narrower than the documentation names a known limit, such as the dates before 2044. For the bugs, a contract looks at the calculation alone, and for the finished ZIP at a small model of it. We called the original library with an input for each one.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/fflate.git
-cd fflate
-npm ci
-npm run verify
-```
-
-The check verifies 47 functions and reports 1 diagnostic because of [#2299](https://github.com/bhouston/verifyscript/issues/2299) in VerifyScript 0.0.24. Release 0.0.22 verifies 47 functions without diagnostics.

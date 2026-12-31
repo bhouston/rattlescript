@@ -316,6 +316,13 @@ function visited(
   records?: RecordPath,
   placed = !!records,
 ) {
+  if (!item)
+    return {
+      element: lowering.freshCallbackBinding(),
+      position: undefined,
+      enter: () => new Map(scope),
+      check: (body: Typed) => body,
+    };
   const pattern =
     !!records &&
     (lowering.isMap(records) || isPair(records.sort)
@@ -484,7 +491,7 @@ export function iterate(
     !ts.isArrowFunction(arrow) ||
     arrow.modifiers?.length ||
     arrow.typeParameters ||
-    arrow.parameters.length < 1 ||
+    (arrow.parameters.length < 1 && (method !== 'map' || !!records || !!make)) ||
     arrow.parameters.length > 2
   )
     return fail(
@@ -1412,8 +1419,11 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
       { kind: 'const', name, expr: { kind: 'fresh', loc, sort, values: [] }, loc },
     ];
   }
-  const made = ts.isCallExpression(init) ? lowering.signatureOf(init.expression)?.fn : undefined;
-  if (made?.arrayResult)
+  // Only a checked return that always makes a new array can become a mutable local.
+  // A writable result type alone also permits returning an input.
+  const call = plainName(init);
+  const made = ts.isCallExpression(call) ? lowering.signatureOf(call.expression)?.fn : undefined;
+  if (made?.arrayResult && (!made.newArray || made.trusted))
     fail(d, `A checked function can only read the array that ${made.name} returns. Build a new array with map or push`);
   const kind = d.parent.flags & ts.NodeFlags.Const ? 'const' : 'let';
   const copied = mutableCopy(lowering, d, init, name, scope, kind);

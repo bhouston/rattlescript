@@ -7,6 +7,17 @@ sidebar_label: Orca
 
 [Orca](https://github.com/stablyai/orca) is a desktop app that runs several coding agents side by side, each in its own Git worktree. We verified contracts on **209 of 919 functions and methods** in nine of its folders and found 4 bugs. For example, an untracked folder that is a Git repository of its own gets no status in the File Explorer.
 
+## Run it yourself
+
+```sh
+git clone --depth 1 --branch verifyscript-contracts https://github.com/bhouston/orca.git
+cd orca
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 209 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                             | Affected                                                      |
@@ -172,14 +183,3 @@ The branch rewrites some code without a change in behavior:
 We ran the 43 test files that import a file of these folders, before and after these changes, with the same results: 484 tests pass, 17 are skipped, and 2 fail on our computer with and without the changes. We did not run the other tests of the project.
 
 [`verifyscript.test.mjs`](https://github.com/bhouston/orca/blob/verifyscript-contracts/verifyscript.test.mjs) calls 71 properties with generated inputs, mostly for functions that VerifyScript cannot verify. It leaves out the inputs of the bugs above and finds no other failure, which proves nothing.
-
-## Run it yourself
-
-```sh
-git clone --depth 1 --branch verifyscript-contracts https://github.com/bhouston/orca.git
-cd orca
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 209 functions. Last checked with VerifyScript 0.0.24.

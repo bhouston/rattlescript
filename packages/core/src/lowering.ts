@@ -244,8 +244,8 @@ export interface Signature {
   nativeQueuePush?: string;
   /** Present only when the result is an opaque JSX element or null. */
   jsxFactory?: string;
-  /** The array arm of a string-or-array result. */
-  stringOrArray?: ArraySort;
+  /** A string or number beside a single array type. */
+  scalarOrArray?: { sort: ArraySort; kinds: string };
   policy: Policy;
   returnsVoid: boolean;
   /** Set for a function with a parameter of type `never`. No value has the type, so nothing can call it, and it is not checked. */
@@ -412,7 +412,7 @@ export function plainName(node: ts.Expression): ts.Expression {
  */
 export class Lowering {
   readonly jsxFactory?: string;
-  readonly stringOrArray?: ArraySort;
+  readonly scalarOrArray?: Signature['scalarOrArray'];
   readonly signatures: Environment['signatures'];
   readonly checker: ts.TypeChecker;
   readonly libs: Libraries;
@@ -570,7 +570,7 @@ export class Lowering {
     } = environment);
     ({
       jsxFactory: this.jsxFactory,
-      stringOrArray: this.stringOrArray,
+      scalarOrArray: this.scalarOrArray,
       declaration: this.declaration,
       methods: this.methods,
       fn: this.fn,
@@ -1210,7 +1210,7 @@ export class Lowering {
     }
     const array = arrayType(type, this.checker);
     const numericType =
-      (name === '#return' && this.stringOrArray ? 'string|Array' : undefined) ??
+      (name === '#return' ? this.scalarOrArray?.kinds : undefined) ??
       numericAnnotationName(array ? scalarAnnotation(array.element) : type, this.checker) ??
       (this.fn.heap && !this.fn.page
         ? (listedValues(type) ?? booleanOrLiterals(type))

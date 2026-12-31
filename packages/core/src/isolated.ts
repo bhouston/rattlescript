@@ -32,7 +32,14 @@ import {
   type Overridable,
   isBoolean,
 } from './methods.js';
-import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } from './module-writes.js';
+import {
+  contractCalls,
+  isAccess,
+  mentionsPrototype,
+  moduleWrites,
+  refuseTrustedCode,
+  wrapper,
+} from './module-writes.js';
 import { fieldChanges } from './field-types.js';
 import { written } from './object-writes.js';
 import { refuseChanges } from './local-functions.js';
@@ -415,6 +422,42 @@ function objectFunctions(source: ts.SourceFile, known: Methods) {
   for (const fn of stateful) selected.add(fn);
   for (const fn of selected) for (const caller of callers.get(fn) ?? []) selected.add(caller);
   return { selected, stateful };
+}
+
+// The isolated projection has no checker. Require both the field and the assigned value
+// to be explicitly declared as text, and neither parameter to have been rebound.
+function textExec(object: ts.Expression): boolean {
+  const access = object.parent;
+  if (!ts.isIdentifier(object) || !ts.isPropertyAccessExpression(access) || access.name.text !== 'exec') return false;
+  const store = access.parent;
+  if (!ts.isBinaryExpression(store) || store.left !== access || store.operatorToken.kind !== ts.SyntaxKind.EqualsToken)
+    return false;
+  const source = object.getSourceFile();
+  const fn = ts.findAncestor(store, ts.isFunctionLike);
+  // A local caller could pass an actual RegExp and a function despite the annotations.
+  if (
+    !fn ||
+    !ts.isFunctionDeclaration(fn) ||
+    fn.parent !== source ||
+    !fn.name ||
+    namesOf(source).get(fn.name.text)?.length !== 1
+  )
+    return false;
+  const { bindings } = moduleWrites(source);
+  const parameter = (id: ts.Expression) => {
+    if (!ts.isIdentifier(id) || bindings.has(id.text)) return;
+    const p = bindingOf(id)?.parent;
+    if (p && ts.isParameter(p) && p.parent === fn && !p.initializer && !p.dotDotDotToken) return commentType(p);
+  };
+  const type = parameter(object);
+  return (
+    !!type &&
+    ts.isTypeLiteralNode(type) &&
+    type.members.some(
+      (m) => ts.isPropertySignature(m) && m.name.getText() === 'exec' && m.type?.kind === ts.SyntaxKind.StringKeyword,
+    ) &&
+    (ts.isStringLiteralLike(store.right) || parameter(store.right)?.kind === ts.SyntaxKind.StringKeyword)
+  );
 }
 
 // The checker gives `xs.every(...)` its standard meaning. A file that writes a
@@ -806,6 +849,7 @@ function project(
     return { helper, text: `import { ${exportedAs(helper.name.text)} as ${name.text} } from ${specifier};\n` };
   }
   let replacesText = false;
+  let textOnlyExec: boolean | undefined;
   /** The text of a function, with the constants and the imported helpers that it uses. */
   function functionPieces(statement: ts.Statement, arrow?: ts.ArrowFunction): Piece[] {
     const body = trustedBody(statement);
@@ -814,8 +858,11 @@ function project(
     const jsx = findJsx(statement);
     if (jsx) fail(jsx, jsxUnsupported);
     if (ts.isFunctionDeclaration(statement)) stable(statement);
-    const { properties } = moduleWrites(source);
-    standardCalls(statement, properties);
+    const { properties, foreign, own, added } = moduleWrites(source);
+    const exec = foreign.get('exec');
+    textOnlyExec ??=
+      !!exec?.length && !own.has('exec') && !added.has('exec') && exec.every(textExec) && !mentionsPrototype(source);
+    standardCalls(statement, textOnlyExec ? { has: (key) => key !== 'exec' && properties.has(key) } : properties);
     replacesText = listTextCalls.some((name) => properties.has(name));
     const lost = lostType(fn);
     if (lost) fail(lost.node, lost.message);
@@ -860,7 +907,8 @@ function project(
     }
   }
   const functions: { statement: ts.Statement; pieces: Piece[] }[] = [];
-  const objects = classesOnly ? undefined : objectFunctions(source, direct);
+  const projectedCallers = classesOnly && methodSources.generated?.has(resolve(source.fileName));
+  const objects = classesOnly && !projectedCallers ? undefined : objectFunctions(source, direct);
   // The functions that the projections of other files call.
   const wanted = classesOnly ? undefined : methodSources.wanted.get(resolve(source.fileName));
   // A file that only such a call leads to is checked for these functions alone.
@@ -883,7 +931,8 @@ function project(
     if (arrow || ts.isFunctionDeclaration(statement)) {
       const tags = contracts(statement);
       // The ordinary checker owns top-level functions in a class-only pass.
-      if ((!tags.length && !wanted?.has(name!.text)) || classesOnly) continue;
+      if ((!tags.length && !wanted?.has(name!.text)) || (classesOnly && (!projectedCallers || trustedBody(statement))))
+        continue;
       try {
         // The projection leaves out the other code of the file, so look for its assignments here.
         const unstable = arrow && unstableArrow(arrow.parent);

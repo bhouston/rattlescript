@@ -1,0 +1,36 @@
+--- a/src/shared/git/history/git-history-graph.ts
++++ b/src/shared/git/history/git-history-graph.ts
+@@ -191,8 +191,14 @@
+ }
+
++type GitHistoryLaneInput = {
++  historyItem: { id: string; parentIds: string[] }
++  inputSwimlanes: GitHistoryGraphNode[]
++  outputSwimlanes: GitHistoryGraphNode[]
++}
++
+ /**
+  * @ensures implies(viewModel.inputSwimlanes.length === 0 && viewModel.outputSwimlanes.length === 0, result === 'git-graph-ref')
+  */
+-export function getGitHistoryItemColor(viewModel: GitHistoryItemViewModel): GitHistoryGraphColorId {
++export function getGitHistoryItemColor(viewModel: GitHistoryLaneInput): GitHistoryGraphColorId {
+   return resolveNodeColor(
+     viewModel.historyItem.id,
+@@ -206,5 +212,5 @@
+  * @ensures 0 <= result && result <= viewModel.inputSwimlanes.length
+  */
+-export function getGitHistoryItemLaneIndex(viewModel: GitHistoryItemViewModel): number {
++export function getGitHistoryItemLaneIndex(viewModel: GitHistoryLaneInput): number {
+   const inputIndex = viewModel.inputSwimlanes.findIndex(
+     (node) => node.id === viewModel.historyItem.id
+@@ -219,7 +225,7 @@
+  */
+ export function buildDefaultGitHistoryColorMap(input: {
+-  currentRef?: GitHistoryItemRef
+-  remoteRef?: GitHistoryItemRef
+-  baseRef?: GitHistoryItemRef
++  currentRef?: { id: string }
++  remoteRef?: { id: string }
++  baseRef?: { id: string }
+ }): Map<string, GitHistoryGraphColorId | undefined> {
+   const colorMap = new Map<string, GitHistoryGraphColorId | undefined>()

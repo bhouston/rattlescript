@@ -7,6 +7,17 @@ sidebar_label: TradingAgents
 
 [TradingAgents](https://github.com/TauricResearch/TradingAgents) lets AI agents research a stock and calculate returns, risk and indicators from its prices. We verified contracts on **136 of 3,156 functions and methods** and found that it cannot combine a currency pair and a stock in dollars, that Bollinger bands show a position for prices that do not move, and that a citation such as `[e7-e7]` makes the program hang.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/TradingAgents.git
+cd TradingAgents
+npm ci --ignore-scripts
+npm run verify
+```
+
+The check verifies 136 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                          | Affected                                                |
@@ -192,14 +203,3 @@ The contracts cover calculations for returns, drawdowns, quantiles, indicators a
 [Another file](https://github.com/bhouston/TradingAgents/blob/verifyscript-contracts/verifyscript.test.mjs) checks 46 properties with generated inputs, mostly for functions without a proof. We do not count these functions as verified. The project has no tests of its own. Its build, type check and linter pass on the branch.
 
 Some functions are split or rewritten on the branch, so that VerifyScript can check them. They behave as before, and the bugs are not repaired. Where a bug breaks a contract, a precondition excludes its inputs.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/TradingAgents.git
-cd TradingAgents
-npm ci --ignore-scripts
-npm run verify
-```
-
-The check verifies 136 functions. Last checked with VerifyScript 0.0.24.

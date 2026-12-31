@@ -41,6 +41,7 @@ import {
   isGeneric,
   isNullable,
   isPair,
+  holdsPair,
   nullable,
   sortParts,
   numericRefinement,
@@ -632,6 +633,11 @@ export function reading(keys?: () => Keys): Reading {
   return { open: [], budget: { left: 1000 }, ...(keys && { keys: () => (found ??= keys()) }) };
 }
 
+// A checked export validates these fields at the boundary. Leave them out of the proof inputs so that a
+// caller inside the project can still pass an object described by just the fields the function needs.
+const unread = new WeakMap<Shape, Shape>();
+export const unreadFields = (shape: Shape): Shape => unread.get(shape) ?? [];
+
 /** Why a key of an index signature that a function reads is not in the shape. */
 const refused = new WeakMap<Shape, Map<string, string>>();
 export const explain = (shape: Shape, reasons: Map<string, string>) => refused.set(shape, reasons);
@@ -673,6 +679,26 @@ export function genericUnionShapes(
   return shapes.every((s): s is Shape => !!s) ? shapes : undefined;
 }
 
+// Keep the origin of a record input for reporting. A class field and a plain field have the same solver sort.
+const instance = new WeakMap<Shape[number], string>();
+function rememberClass(field: Shape[number], node: ts.Node) {
+  if (isClassField(node)) {
+    const owner = ts.findAncestor(node, ts.isClassLike)?.name?.text;
+    if (owner) instance.set(field, owner + '.' + field.name);
+  }
+  return field;
+}
+
+/** Class fields used as inputs to a free function, including fields of nested records. */
+export function instanceFields(sort: Sort | Shape): string[] {
+  if (typeof sort === 'string') return [];
+  return sort.flatMap((field) => {
+    const own = instance.get(field);
+    const inner = instanceFields(field.sort);
+    return own ? [own, ...inner] : inner;
+  });
+}
+
 function shapeOf(
   found: Members | undefined,
   type: ts.TypeNode,
@@ -688,6 +714,7 @@ function shapeOf(
   let problem: Unsupported | undefined;
   let indexed = false;
   const reasons = new Map<string, string>();
+  const omitted: Shape = [];
   refused.set(shape, reasons);
   const named = (key: string) =>
     list.some(({ node }) => {
@@ -720,13 +747,18 @@ function shapeOf(
           all,
           key,
         );
+        rememberClass(field, member.node);
         // An object without an input is there only for the code that names it.
         // One that can be missing is there only for a function that asks. A call could not give it from another type.
         // The same goes for an array, which a call has to give by its name.
-        if ((field.nil || field.array) && keys && !inner?.())
+        if ((field.nil || field.array) && keys && !inner?.()) {
           reasons.set(field.name, `Read ${field.name} by name, as in p.${field.name}`);
-        else if (typeof field.sort === 'string' || field.sort.length || inner?.()) shape.push(field);
-        else indexed = true;
+          if (!collectionFields([field]) && !holdsPair(field.sort)) omitted.push(field);
+        } else if (typeof field.sort === 'string' || field.sort.length || inner?.()) shape.push(field);
+        else {
+          if (unread.has(field.sort)) omitted.push(field);
+          indexed = true;
+        }
       } catch (e) {
         // Only a function that uses the field has to know why it is missing. See `refuseKey`.
         if (!(e instanceof Unsupported) || budget.left < 0 || all) throw e;
@@ -735,6 +767,7 @@ function shapeOf(
       }
     }
   }
+  if (omitted.length) unread.set(shape, omitted);
   // A parameter that the function only passes on or does not use needs no field.
   if (!shape.length && !indexed && !keys) throw problem!;
   return shape;
@@ -876,6 +909,15 @@ function recordField(
   // type in all functions, and a write could end what a test has found.
   if (anything(whole) && !policy.changes && !reading?.all && (!reading?.keys || reading.keys()))
     return { name, sort: 'unknown', ...mark };
+  // An indexed read can expose the kind of an array without giving its elements.
+  // Keep a missing key beside the declared value alternatives.
+  if (indexed && written && !policy.changes && !reading?.all) {
+    const kinds = scalarUnion(whole, sortParts(admit('boolean')), false, true);
+    if (kinds) {
+      refuseRestricted(written, checker, policy);
+      return { name, sort: 'unknown', refinement: kinds, ...mark };
+    }
+  }
   const list = names ? presentType(propType, checker) : propType;
   if (written && reading?.arrays && reading.keys && !isClassField(prop) && !indexed) {
     const map = mapShape(list, checker, policy, false, (value) => valueShape(value, checker, policy));
@@ -1253,14 +1295,17 @@ export function patternShape(
       if (!prop || !isData(prop) || member.optional) return missingField(element, prop, checker, member);
       if (isClassField(prop)) plainField(prop, memberName(prop)!, checker, policy);
       if (member.problem) unsupported(element, member.problem);
-      return [{ name: key, sort: patternShape(name, typeOf(prop), checker, policy, member) }];
+      return [rememberClass({ name: key, sort: patternShape(name, typeOf(prop), checker, policy, member) }, prop)];
     }
     // The pattern reads the field, whether the function uses the name or not.
     if (!member || ts.isAccessor(member.node)) return missingField(element, prop, checker, member);
     let field: Shape[number];
     try {
       const inner = { ...reading(() => readKeys(name, checker)), open: [found.owner], arrays: true };
-      field = recordField(member, checker, policy, inner, !!initializer, own ? undefined : key);
+      field = rememberClass(
+        recordField(member, checker, policy, inner, !!initializer, own ? undefined : key),
+        member.node,
+      );
     } catch (e) {
       // Like a field of a record, it is an error only where the function uses it.
       if (e instanceof Unsupported && !initializer && own) return [];
@@ -1354,7 +1399,11 @@ export function elementFields(shape: Shape, element: ts.Node): Shape {
       if (field.array) return [];
       if (typeof field.sort === 'string') return field.sort === 'unknown' ? [] : [field];
       const sort = known(field.sort);
-      return sort.length || field.nil ? [{ ...field, sort }] : [];
+      if (!sort.length && !field.nil) return [];
+      const copy = { ...field, sort };
+      const own = instance.get(field);
+      if (own) instance.set(copy, own);
+      return [copy];
     });
     // Without one of its elements, an array would have another length.
     return isPair(fields) && read.length < fields.length ? [] : read;

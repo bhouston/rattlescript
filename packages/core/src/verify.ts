@@ -45,6 +45,8 @@ export type { Assumptions } from './assumptions.js';
 
 /** Settings shared by verification and compilation. All options are optional. */
 export interface Options {
+  /** Include proof levels and the extra assumptions behind each successful proof. */
+  proofLevels?: boolean;
   /**
    * Limit per main solver query in Z3 resource units. Defaults to 8000000, or 12000000 in isolated mode. It counts
    * solver steps, not time, so the same function always stops at the same point, whatever else is checked. Other Z3
@@ -359,6 +361,7 @@ export function createVerificationSession() {
           ...options,
           otherFiles,
           onQuery: config.onQuery,
+          proofLevels: config.proofLevels,
           onStudy: config.onStudy,
           onProgress: config.onProgress,
           onSummary: config.onSummary,

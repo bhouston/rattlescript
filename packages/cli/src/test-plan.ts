@@ -1,5 +1,6 @@
+import { lowerImplications } from '@verifyscript/core/clause-syntax';
 import ts from 'typescript';
-import { type Limit, limitOf } from '@verifyscript/core/generated-inputs';
+import { type Limit, type Side, combine, limitOf } from '@verifyscript/core/generated-inputs';
 
 export type Shape =
   | 'number'
@@ -87,13 +88,20 @@ function shape(node: Declaration, aliases: Map<string, Declaration>, depth = 0):
 /** The comparisons between parameters and numbers that every accepted input satisfies. */
 function limitsOf(requires: string[], parameters: string[]) {
   const integers: string[] = [];
-  const side = (n: ts.Expression): string | number | undefined => {
+  const side = (n: ts.Expression): Side | undefined => {
+    if (ts.isBinaryExpression(n)) return combine(n.operatorToken.getText(), side(n.left), side(n.right));
+    if (ts.isCallExpression(n) && n.expression.getText() === 'Math.abs' && n.arguments.length === 1)
+      return combine('abs', side(n.arguments[0]!));
+    if (ts.isPropertyAccessExpression(n)) {
+      const base = side(n.expression);
+      return typeof base === 'string' ? base + '.' + n.name.text : undefined;
+    }
     if (ts.isParenthesizedExpression(n)) return side(n.expression);
     if (ts.isNumericLiteral(n)) return Number(n.text);
     if (ts.isIdentifier(n)) return parameters.includes(n.text) ? n.text : undefined;
     const value =
       ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.MinusToken ? side(n.operand) : undefined;
-    return typeof value === 'number' ? -value : undefined;
+    return typeof value === 'number' ? -value : combine('*', -1, value);
   };
   const visit = (n: ts.Node): Limit[] => {
     if (ts.isParenthesizedExpression(n)) return visit(n.expression);
@@ -188,7 +196,8 @@ export function plans(file: string): Array<Plan | { file: string; name: string; 
         const bigints: string[] = [];
         const strings: string[] = [];
         const checks: string[] = [];
-        for (const [i, clause] of [...requires, ...ensures].entries()) {
+        for (const [i, original] of [...requires, ...ensures].entries()) {
+          const clause = lowerImplications(original);
           const parsed = ts.createSourceFile('clause.js', '(' + clause + ')', ts.ScriptTarget.Latest, true);
           let rewritten = clause;
           const starts: number[] = [];
@@ -231,7 +240,7 @@ export function plans(file: string): Array<Plan | { file: string; name: string; 
           local,
           parameters,
           shapes,
-          requires,
+          requires: checks.slice(0, requires.length),
           ensures,
           bounds,
           limits,

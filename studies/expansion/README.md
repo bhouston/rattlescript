@@ -4,7 +4,7 @@ Run [Study coverage](https://github.com/bhouston/verifyscript/actions/workflows/
 
 When a study has `annotations.patch` or `predicates.patch` in its project directory, the job applies them in that order to the disposable checkout before installation. Both the baseline and the expanded checks use these annotations. A patch that no longer applies cleanly stops the job.
 
-The date-fns job applies [a lockfile patch](date-fns/lockfile.patch) to the disposable checkout before installation. JSR regenerated the npm archive of `@jsr/deno__graph` 0.86.9 at revision 14. The patch pins its published URL and SHA-512 digest for both checks. Hono and React Three Fiber checks use an 8 GiB Node old-space limit because checking each TypeScript project exceeds the default 4 GiB on Linux runners.
+The date-fns job applies [a lockfile patch](date-fns/lockfile.patch) to the disposable checkout before installation. JSR regenerated the npm archives for `@jsr/deno__graph` 0.86.9, `@jsr/std__internal` 1.0.10 and `@jsr/std__path` 1.1.1. The patch pins their published URLs and SHA-512 digests for both checks. Hono and React Three Fiber checks use an 8 GiB Node old-space limit because checking each TypeScript project exceeds the default 4 GiB on Linux runners.
 
 To check a single project locally, build VerifyScript with `pnpm build` and use a disposable checkout of the study fork. For example, from the VerifyScript root, run the following commands.
 
@@ -71,3 +71,18 @@ In Study coverage, choose one `effects` value. It takes precedence over `strict_
 Each artifact contains the raw JSON checks and `effects.json`. Compare `lost` and `gained` by declaration, and inspect new `diagnostics` and `resolved` diagnostics separately. Each side contains distinct selected call sites, even if proof failed, and counts only verified declarations with nontrivial postconditions. The runner uses `check --json --study-metrics` to sum solver attempts, resource units and elapsed verification milliseconds across invocations. Peak RSS is the largest process high-water mark in KiB. Run several pairs on comparable workers before drawing conclusions about speed.
 
 To inspect permission inference on a single check, run `vsc check --json --study-metrics` with the usual project or file arguments. Each entry in `metrics.sites` includes `reads` and `writes` relative to the callee. The corresponding `readsSource` and `writesSource` values are `inferred` or `declared`. A declared list can allow more than the body uses. Review inferred fields before pinning a dependency boundary with `@reads` or `@writes`. An empty declared list means `none`. The `retries` count records checks repeated with expansion after an abstract failure. Solver measurements include both attempts.
+
+## Collect proof levels and contract strength
+
+The ordinary workflow saves the review before checking the inventory. A failure in that inventory still fails the job. Compare the declarations in the report with the study before publishing counts. A review can include helpers without contracts, and a failed proof has no strength rating.
+
+A full run also uploads a `reviews` artifact for VerifyScript and Three.js. The former uses the options from the self-check. The latter uses the declarations in the study fork's baseline, excluding the rejected entries. To collect those two locally, build the workspace packages, provide the pinned Three.js study checkout at `target` and run `pnpm exec tsx scripts/extra-reviews.ts`.
+
+To compare the two proof levels and four review outcomes, download the artifacts of a Study coverage run that reports proof levels. Give each later run its own directory. The last report for a project takes precedence.
+
+```sh
+gh run download "$run" --dir results
+node studies/expansion/review-counts.mjs results
+```
+
+The counter joins on file and function name because review order can differ from solver order. It omits helpers without a nontrivial postcondition and filters the fork reports to the inventory. It counts exact results separately according to whether the contract repeats the body. An unsupported or inconclusive review goes in `undecided`. A missing proof contributes to neither level and has no review outcome. Check both totals against the page before publishing them.

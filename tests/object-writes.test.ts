@@ -608,6 +608,21 @@ test.each([
   expect(report.diagnostics.length).toBeGreaterThan(0);
 });
 
+test('a read-only record factory keeps its proof when mentioned by a writer', async () => {
+  const report = await verify([
+    save(`type P = { x: bigint };
+/** @ensures result.x === p.x */
+export function copy(p: P): P { return { x: p.x }; }
+/** @ensures p.x === 1n */
+export function update(p: P): void {
+  p.x = 1n;
+  copy(p);
+}`),
+  ]);
+  expect(report.verified).toContain('copy');
+  expect(report.diagnostics).toMatchObject([{ line: 7, message: expect.stringContaining('Unverified callee copy') }]);
+});
+
 const rejected: [name: string, body: string, message: string][] = [
   ['a readonly field', 'export function f(a: { readonly value: bigint }): void { a.value = 1n; }', 'TS2540'],
   ['a Readonly object', 'export function f(a: Readonly<Account>): void { a.value = 1n; }', 'TS2540'],
@@ -645,7 +660,16 @@ const rejected: [name: string, body: string, message: string][] = [
     'export function f(a: Account, b: Account): void { a = b; a.value = 1n; }',
     'const',
   ],
-  ['an object as the result', 'export function f(a: Account): Account { a.value = 1n; return a; }', 'returns a number'],
+  [
+    'a returned object that can hide an optional field',
+    'export function f(a: Account): { value: bigint; note?: string } { a.value = 1n; return a; }',
+    'Declare the field note',
+  ],
+  [
+    'a fresh result',
+    'export function f(a: Account): Account { a.value = 1n; return {value: 2n}; }',
+    'Return an object parameter directly',
+  ],
   ['a type parameter', 'export function f<T extends Account>(a: T): void { a.value = 1n; }', 'Assignment only'],
   ['an optional narrowed number', 'export function f(a: { note?: uint8 }): void { a.note = 1; }', 'unsupported'],
   ['a nullable literal', 'export function f(a: { note: 1 | null }): void { a.note = 1; }', 'unsupported'],

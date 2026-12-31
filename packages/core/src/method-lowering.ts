@@ -726,6 +726,16 @@ function lowerWith(
     return { sort: 'object', array: true, known: true, ...(!same && { items: element }) };
   }
 
+  // Function is structural. In particular the name alone does not imply callability.
+  const stringOrFunction = (node: ts.TypeNode) =>
+    ts.isUnionTypeNode(node) &&
+    node.types.length === 2 &&
+    node.types.some((t) => t.kind === ts.SyntaxKind.StringKeyword) &&
+    node.types.some(
+      (t) =>
+        ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && t.typeName.text === 'Function' && !t.typeArguments,
+    );
+
   /** The type of a JSDoc annotation, or undefined if it is neither a scalar nor an object of a known class. */
   function declaredType(node: ts.TypeNode | undefined): Declared | undefined {
     if (!node) return;
@@ -740,6 +750,7 @@ function lowerWith(
     if (node.kind === ts.SyntaxKind.BigIntKeyword) return { sort: 'bigint' };
     const listed = listedValues(node);
     if (listed) return { sort: 'string', refinement: listed };
+    if (stringOrFunction(node)) return { sort: 'unknown' };
     const mixed = booleanOrLiterals(node);
     if (mixed) return { sort: 'unknown', refinement: mixed };
     const element = numberElement(node);
@@ -833,6 +844,22 @@ function lowerWith(
       }
     }
     if (!node) return;
+    // Readonly changes the type of a reference without copying the returned instance.
+    if (!param && ts.isTypeReferenceNode(node) && node.typeArguments?.length === 1) {
+      const wrapper = namedType(node);
+      const inner = node.typeArguments[0]!;
+      const instance = namedType(inner);
+      if (
+        wrapper &&
+        globalName(wrapper) === 'Readonly' &&
+        instance &&
+        !instance.generic &&
+        !instance.element &&
+        methods.classDeclaration(instance)
+      ) {
+        return { declared: declaredType(inner), supported: true, problem: undefined };
+      }
+    }
     const atOnce = () => {
       const { declaration, checker } = withContract(sources, method);
       return runsAtOnce(declaration, checker);
@@ -1203,7 +1230,7 @@ function lowerWith(
     if (newDefaults.some((type) => methods.sameType(type, cls)) && !methods.givesField(cls, key))
       fail(node, `The default new ${cls.name}() has no field ${key}`);
     const annotation = methods.fieldTypeNode(cls, key);
-    if (annotation) checkStringField(key, annotation);
+    if (annotation && !stringOrFunction(annotation)) checkStringField(key, annotation);
     if (annotation && ts.isTypeLiteralNode(annotation)) {
       const record = methods.field(cls, key);
       if (typeof record === 'object') return { sort: 'object', type: record };
@@ -2525,13 +2552,18 @@ function lowerWith(
       const width = object.object?.array && path ? widths.get(path) : undefined;
       const { elements: type, items, field: arrayField } = object.object ?? {};
       const binding =
-        !arrayField && type && ts.isIdentifier(node.expression) && localDeclaration(node.expression, checker);
+        !arrayField &&
+        (type ?? !items) &&
+        ts.isIdentifier(node.expression) &&
+        localDeclaration(node.expression, checker);
       const parameter = binding && ts.isParameter(binding);
       const annotation = arrayField?.owner && methods.fieldTypeNode(arrayField.owner, arrayField.key);
       const scalar = annotation && storedScalars(annotation, plainSort);
       // Ordinary array elements have identity by array and index, without the overlapping storage of views.
+      // A plain numeric cell can use the indexed write path without a refinement check.
+      const numericParameter = parameter && object.object?.array && !type && !items;
       const dynamic =
-        kind === 'read' &&
+        (kind === 'read' || numericParameter) &&
         !code &&
         (object.object?.array || scalar) &&
         !inLoop(node) &&
@@ -2540,7 +2572,7 @@ function lowerWith(
             (annotation ?? parameter) &&
             ts.isIdentifier(node.argumentExpression) &&
             scope.get(lowering.irName(node.argumentExpression)) === 'number'));
-      if (dynamic && parameter && width === undefined)
+      if (dynamic && parameter && !numericParameter && width === undefined)
         fail(
           node,
           'A variable index into an object array parameter needs @requires ' +

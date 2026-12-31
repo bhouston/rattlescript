@@ -281,9 +281,22 @@ export const withPattern = (lowering: Lowering, value: Expr, loc: Location, body
   return { kind: 'binding', name, value, check: { expr, message: notPattern }, body, loc };
 };
 
+const replaced = 'Replacement returns a string or throws. Removing matches cannot increase the length.';
+/** What a report says is assumed of each value that `someValue` makes. */
+const assumed = {
+  RegExp: 'A regular expression literal or successful construction produces a RegExp.',
+  'RegExp.test': 'Testing a pattern returns a boolean or throws.',
+  'RegExp.exec': 'A successful match is an object.',
+  'String.match': 'A match and each defined capture are substrings of the input. Matching can fail or throw.',
+  'String.search': 'A search returns -1 or an index in the input, or throws.',
+  'String.replace': replaced,
+  'String.replaceAll': replaced,
+  Error: 'Construction produces an Error with the given message.',
+};
+
 /** A new value of a sort at each evaluation, of which only `ensures` is known. It is about `result` and the strings `text`, … */
 export const someValue = (
-  name: string,
+  name: keyof typeof assumed,
   sort: Sort,
   loc: Location,
   {
@@ -297,6 +310,7 @@ export const someValue = (
   receiver: '',
   spec: {
     name,
+    declaration: { ...loc, name, declaration: assumed[name] },
     params: args.map((_, i) => ({ name: names[i]!, sort: 'string' })),
     fields: new Set(),
     float64: true,
@@ -531,7 +545,7 @@ function patternResult(lowering: Lowering, node: ts.Expression, scope: Scope, mo
       lowering,
       expr,
       loc,
-      someValue('String.' + method, 'string', loc, {
+      someValue(method === 'replace' ? 'String.replace' : 'String.replaceAll', 'string', loc, {
         args: [source.expr, operand(replacement!).expr],
         ensures: removes ? [shorter] : [],
         throws: true,

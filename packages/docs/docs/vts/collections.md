@@ -227,7 +227,7 @@ export function dashes(lines: number[]): number[] {
 - Only the array is new. Objects in it are the same objects as in the array that they come from.
 - A caller cannot return the result of `dashes` as `number[]` itself, because that array can be its own argument. Copy it, as in `[...dashes(xs)]`.
 - Copy a parameter first to return it from an `async` function, in an array of objects as `T[]`, or where the result can be missing.
-- Checked code can only read the result of a call, so `const r = tail(xs); r.push(1)` is rejected.
+- If a checked function always returns a new array of numbers, bigints or strings, bind it directly to a local to change it, as in `const r = tail(xs); r.push(1)`. Prove the length allows the append. Keep a single name for the array. When the function can return an input, the caller can only read the result.
 - A function with `@trusted` and a function that a class method calls need `readonly number[]`.
 - A `readonly` result can also be [`null` or `undefined`](../supported/values.md#arrays-and-objects-that-can-be-missing), and a result can be [an object that holds arrays](records.md#return-an-object-with-an-array).
 
