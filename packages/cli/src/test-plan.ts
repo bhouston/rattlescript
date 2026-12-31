@@ -1,3 +1,4 @@
+import { lowerImplications } from '@verifyscript/core/clause-syntax';
 import ts from 'typescript';
 import { type Limit, limitOf } from '@verifyscript/core/generated-inputs';
 
@@ -188,7 +189,8 @@ export function plans(file: string): Array<Plan | { file: string; name: string; 
         const bigints: string[] = [];
         const strings: string[] = [];
         const checks: string[] = [];
-        for (const [i, clause] of [...requires, ...ensures].entries()) {
+        for (const [i, original] of [...requires, ...ensures].entries()) {
+          const clause = lowerImplications(original);
           const parsed = ts.createSourceFile('clause.js', '(' + clause + ')', ts.ScriptTarget.Latest, true);
           let rewritten = clause;
           const starts: number[] = [];
@@ -231,7 +233,7 @@ export function plans(file: string): Array<Plan | { file: string; name: string; 
           local,
           parameters,
           shapes,
-          requires,
+          requires: checks.slice(0, requires.length),
           ensures,
           bounds,
           limits,

@@ -165,3 +165,29 @@ export function index(i, n) { return i; }`,
   expect(Number(result)).toBeGreaterThan(Number(b));
   expect(stdout).toContain('index  no failure in 5000 inputs');
 });
+
+test('implication guards both kinds of clauses and reports the original failing claim', () => {
+  writeFileSync(
+    join(dir, 'implies.ts'),
+    `/** @ensures implies(count === 0, result === 1) */
+export function next(count: number) { return count + 1 }
+ /** @requires implies(p !== undefined, p.x === 0)
+  * @ensures implies(p !== undefined, implies(old(p.x) === 0, p.x === 1)) */
+export function update(p?: { x:number }) { if (p) p.x++ }
+ /** @ensures implies(count === 0, result === 1) */
+export function wrong(count: number) { return count }
+ /** @ensures implies(true) */
+export function malformed() { return true }`,
+  );
+  const { status, stdout } = run('implies.ts', '--json');
+  expect(status).toBe(1);
+  expect(JSON.parse(stdout)).toMatchObject({
+    results: [
+      { name: 'next', status: 'complete' },
+      { name: 'update', status: 'complete' },
+      { name: 'wrong', status: 'failed' },
+      { name: 'malformed', status: 'skipped' },
+    ],
+  });
+  expect(stdout).toContain('implies(count === 0, result === 1)');
+});
