@@ -2620,3 +2620,14 @@ export async function caller(name:string):Promise<string>{return await load(name
     'Forward a call',
   );
 });
+test('an async function can return a fresh record with readonly scalar fields', async () => {
+  const source = `interface Page { readonly name: string }
+/** @ensures target: result.name === name */
+export async function load(name:string):Promise<Page>{return {name};}`;
+  expect(await check(source)).toMatchObject({ verified: ['load'], messages: [] });
+  expect((await check(source.replace('===', '!=='))).diagnostics).toMatchObject([
+    { line: 2, clause: 'target', message: 'Postcondition failed', counterexample: { name: expect.any(String) } },
+  ]);
+  const shared = source.replace('name:string)', 'name:string, page:Page)').replace('return {name};', 'return page;');
+  expect((await check(shared)).messages.join()).toContain('An async function can only return');
+});

@@ -419,6 +419,8 @@ For a function parameter or result that admits only `null`, `undefined` or both,
 
 **Promise forwarding.** `forwardingCall` in `lower-await.ts` recognizes a return of an async call in a synchronous declaration with a `Promise<T>` result. `checkAsync` requires a checked async declaration, primitive parameters passed by name and no preceding executable statements. A caller must still await or return the promise.
 
+**Fresh async records.** A checked async function can fulfill a promise with a new object literal whose required fields are readonly scalars. `returnsLiterals` checks every return and excludes computed names, spreads, `__proto__` and `then`. `recordFields` reads the declaration and the body must prove the postconditions.
+
 **Async generators.** The `ensures` clauses of a generator describe each value that it yields. A `yield` leaves the function on a path of its own, like a return, but no `finally` runs on it. The other path goes on, and `yields` in `frontend.ts` splits it into the next step, a throw and a return for a consumer that stops. A return ends the body and has nothing to check. `forAwait` in `lower-loops.ts` saves the arguments of the call before the loop and calls the generator once for each value. The engine takes such a call by its contract, never by its body.
 
 **Loops.** A loop is checked through its invariant and a decreasing measure. The state before an arbitrary iteration forgets each local that the loop assigns. In a method it also forgets each field that the loop, or a method called in it, can write.
