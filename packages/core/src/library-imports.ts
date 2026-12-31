@@ -393,7 +393,7 @@ export function libraryImports(
     return result && checker.getPropertyOfType(result, 'once') ? events : noContract(module);
   };
 
-  /** The one declaration behind an import, if it lies outside the checked code. Throws otherwise. */
+  /** A representative declaration behind an import, if it lies outside the checked code. Throws otherwise. */
   function declaration(use: LibraryUse): ts.Declaration {
     const literal = use.module;
     const module = literal.text;
@@ -420,11 +420,13 @@ export function libraryImports(
       [found, ...others].every((d) => ts.isFunctionDeclaration(d) && !documented(d))
     )
       reject(missing(found, module), found);
-    if (others.length)
-      reject(
-        'it has several declarations. Overloads, merged declarations and module augmentations are unsupported',
-        found,
-      );
+    // TypeScript supplies the merged fields. Keep a single provenance check only
+    // when every part belongs to the very same declaration scope.
+    const merged =
+      ts.isInterfaceDeclaration(found) &&
+      others.every((d) => ts.isInterfaceDeclaration(d) && d.parent === found.parent);
+    if (others.length && !merged)
+      reject('it has several declarations. Only interface declarations in the same scope can be combined', found);
     const [resolved] = host.resolveModuleNameLiterals!([literal], from.fileName, undefined, options, from, undefined);
     const target = resolved?.resolvedModule?.resolvedFileName;
     if (ts.findAncestor(found, ambient)) {

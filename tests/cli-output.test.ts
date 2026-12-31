@@ -313,18 +313,25 @@ export function other(): number { return 2; }`,
   };
   expect(run('33.33')).toMatchObject({
     status: 0,
-    output: 'verified=1\ntrusted=1\nchecked=1\ncoverage=33.33\n',
+    output:
+      'core=1\nconditional=0\ncore-coverage=33.33\nconditional-coverage=0\nverified=1\ntrusted=1\nchecked=1\ncoverage=33.33\n',
     summary: expect.stringContaining('1 verified, 1 trusted, 1 checked, 1 skipped'),
   });
   expect(run('0', '--review')).toMatchObject({
     status: 0,
-    output: expect.stringMatching(/coverage=33\.33\nexact=1\nloose=0\nnone=0\ninconclusive=0\nunsupported=0\n$/),
+    output: expect.stringMatching(
+      /coverage=33\.33\nindependent=0\nindependent-share=0\nexact=1\nloose=0\nnone=0\ninconclusive=0\nunsupported=0\n$/,
+    ),
     summary: expect.stringMatching(/\n1 verified: 1 exact/),
   });
   expect(run('33.34')).toMatchObject({ status: 1, stderr: expect.stringContaining('::error::Verified coverage') });
   expect(run('101').status).toBe(2);
   writeFileSync(join(cwd, 'input.ts'), source('2n'));
-  expect(run('0')).toMatchObject({ status: 1, output: 'verified=0\ntrusted=0\nchecked=1\ncoverage=0\n' });
+  expect(run('0')).toMatchObject({
+    status: 1,
+    output:
+      'core=0\nconditional=0\ncore-coverage=0\nconditional-coverage=0\nverified=0\ntrusted=0\nchecked=1\ncoverage=0\n',
+  });
 }, 60000);
 
 test('moving an unverified function to a separate project file cannot bypass the threshold', () => {
@@ -503,3 +510,32 @@ test('lists each affected contract at its declaration under the shared diagnosti
   expect(out).toContain('0 verified, 1 diagnostics');
   expect(out).toContainEqual(expect.stringContaining('line=5,col=2::Cannot check second'));
 });
+
+test('core policy follows trusted calls transitively and distinguishes isolation', () => {
+  const cwd = project('levels', {
+    'simple.js': source('1n'),
+    'calls.ts': `/** @trusted @ensures result === x */
+export function external(x: bigint): bigint { return x; }
+/** @ensures result === x */
+export function forward(x: bigint): bigint { return external(x); }
+/** @ensures result === x */
+export function indirect(x: bigint): bigint { return forward(x); }
+`,
+  });
+  const run = (...args: string[]) => spawnSync(process.execPath, [...cli, 'check', ...args], { cwd, encoding: 'utf8' });
+  expect(run('--require-core', 'simple.js').status).toBe(0);
+  const isolated = run('--isolated', '--require-core', 'simple.js');
+  expect(isolated.status).toBe(1);
+  expect(isolated.stdout).toMatch(/1 verified under assumptions[\s\S]*one .*\n +assumes: isolated/);
+  const calls = run('--json', 'calls.ts', 'simple.js');
+  expect(calls.status).toBe(0);
+  const data = JSON.parse(calls.stdout);
+  expect(data.proofLevels).toHaveLength(3);
+  expect(data.proofLevels).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ name: 'one', level: 'core', reasons: [] }),
+      expect.objectContaining({ name: 'indirect', level: 'conditional', reasons: ['contract of external'] }),
+    ]),
+  );
+  expect(run('--require-core', '--json', 'calls.ts').status).toBe(1);
+}, 60000);

@@ -61,7 +61,7 @@ import { Inexpressible } from './contract-docs.js';
 import { emit, emitSources } from './emit.js';
 import { methodPlan, methodReplay } from './method-replay.js';
 import { regressionCase, replayPath, replayPlan } from './regression.js';
-import { classInvariants, contractClass } from './methods.js';
+import { classInvariants, contractClass, isStaticMember } from './methods.js';
 import { schemaNames } from './schemas.js';
 import { taggedShape } from './tagged-unions.js';
 import { classCaller, classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
@@ -699,6 +699,7 @@ async function checkGroup(
   };
   lowerings.filter((method) => !method.functions[0]!.overrides).forEach(rely);
   const methods = lowerings.filter(({ key, functions: [method] }) => !method!.overrides || relied.has(key));
+  const staticMethods = review && new Set<Fn>();
   if (methods.length && !lowered.fatal) {
     const expanded: Fn[] = [];
     const named = new Map(
@@ -728,6 +729,14 @@ async function checkGroup(
     } of methods) {
       const [method, ...callees] = found.map(linked);
       const fn = { ...method!, name: named.get(key) ?? names.get(declaration)! };
+      if (
+        staticMethods &&
+        ts.isMethodDeclaration(declaration) &&
+        isStaticMember(declaration) &&
+        !returnsVoid &&
+        !fn.heap
+      )
+        staticMethods.add(fn);
       // Only an approved, unambiguous declaration in the same file may discharge this call.
       // Reuse its contract and name so proof dependencies and may-throw analysis follow the call.
       const missing = contractHelpers?.find(({ name, params, sort, lemma }) => {
@@ -879,6 +888,7 @@ async function checkGroup(
     }
   const throws = mayThrow(functions);
   const { onProgress } = config;
+  const firstReplacement = review?.cases.length ?? 0;
   const { verified, diagnostics: failures } = await solve(functions, config, {
     onProgress:
       onProgress &&
@@ -891,13 +901,20 @@ async function checkGroup(
         );
       }),
     pass,
-    review: review && { ...review, summarize },
+    review: review && { ...review, summarize, staticMethods },
     evidence: goals,
     tape,
     policy: config.requirePostconditions ? policy : undefined,
     unsupported,
     wider: lowered.wider,
   });
+  for (const item of review?.cases.slice(firstReplacement) ?? []) {
+    item.name = displayName(item.name, config);
+    const at = parsedSource(item.file)?.original({ file: item.file, line: item.line ?? 1, column: 1, message: '' });
+    if (!at) continue;
+    item.file = at.file;
+    if (item.line) item.line = at.line;
+  }
   if (refusals.size)
     for (const issue of failures) {
       const fn = refusals.get(diagnosticKey(issue));
@@ -934,6 +951,22 @@ async function checkGroup(
     unmodeled,
     goals,
   };
+}
+
+function proofLevel(item: Assumptions): NonNullable<CompileReport['proofLevels']>[number] {
+  const { name, file, line, column } = item;
+  const reasons: string[] = [];
+  if (item.scope === 'isolated') reasons.push('isolated declarations and field types hold at runtime');
+  if (item.closedRegexImports) reasons.push('all regular expression imports are known');
+  if (item.smallAngleTrig) reasons.push('trigonometric accuracy of ' + item.smallAngleTrig.implementation);
+  if (item.instanceFields)
+    reasons.push('class fields are initialized plain data of their declared types: ' + item.instanceFields.join(', '));
+  for (const global of item.globalObjects ?? [])
+    reasons.push('properties of ' + global + ' are writable data of their declared types or undefined');
+  if (item.nativeQueuePush) reasons.push(item.nativeQueuePush + ' uses native push');
+  for (const declaration of item.trusted)
+    reasons.push('contract of ' + declaration.name + (declaration.package ? ' from ' + declaration.package : ''));
+  return { name, file, line, column, level: reasons.length ? 'conditional' : 'core', reasons };
 }
 
 // List the inputs and goals of each proof at their positions in the original source.
@@ -1133,7 +1166,7 @@ async function checkProgram(
     });
   }
   if (pass && !classes) pass.declarations = loaded.declarationFiles;
-  const trusted = describe && declarationIndex(loaded.contracts);
+  const trusted = (describe || config.proofLevels) && declarationIndex(loaded.contracts);
   const verbatim = !!config.compilerOptions?.verbatimModuleSyntax;
   const {
     groups: connected,
@@ -1677,6 +1710,16 @@ async function checkClasses(
     firstCase,
     kinds: kinds || !!collectors.clauses,
   });
+  const { review } = collectors;
+  if (review) {
+    for (const item of review.strength)
+      item.file = classes.generated.get(resolve(item.file))?.source.fileName ?? item.file;
+    for (const item of review.cases) {
+      const at = locate({ file: item.file, line: item.line ?? 1, column: 1 });
+      item.file = at.file;
+      if (item.line) item.line = at.line;
+    }
+  }
   const goals = collectors.clauses?.goals;
   if (goals) for (let i = offset; i < goals.length; i++) goals[i] = locate(goals[i]);
   // The JavaScript form of a class has no schemas, so an error there does not name them.
@@ -1925,6 +1968,7 @@ export async function analyze(
   tests?.cases.push(...found.cases);
   tests?.reasons.push(...found.reasons);
   const stopped = typeErrors.length ? { typeErrors } : {};
+  const levels = config.proofLevels ? [...found.assumptions] : undefined;
   const tags = found.tagWarnings;
   if (!checked) return { verified, diagnostics, ...stopped, ...(tags.length && { warnings: tags }), outputs: [] };
   const { loaded } = checked;
@@ -1955,6 +1999,7 @@ export async function analyze(
       checked,
       kinds,
     );
+    levels?.push(...methods.assumptions);
     assumptions?.push(...methods.assumptions);
     evidence?.push(...methods.evidence);
     tests?.cases.push(...methods.cases);
@@ -1995,6 +2040,7 @@ export async function analyze(
   if (built) diagnostics.push(...built.diagnostics);
   return {
     verified,
+    ...(levels && { proofLevels: levels.map(proofLevel) }),
     ...(trusted.length && { trusted }),
     diagnostics,
     ...(throws.length && { mayThrow: throws }),
