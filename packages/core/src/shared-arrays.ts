@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { beforeGuard } from './tested-casts.js';
 import { builtIn } from './extensions.js';
 import { changed, changers, modifies, placeValue, reassigned } from './field-types.js';
 import { isConstant, literalKey, memberKey, reflected, unwrap, wrapper } from './module-writes.js';
@@ -24,6 +25,8 @@ interface ElementStore {
   array: ts.Expression;
   /** The index in a tuple, if the code writes it down. */
   index: string | undefined;
+  /** Expressions that supply values, excluding splice indices and other control arguments. */
+  values?: readonly ts.Expression[];
   /** Why the stored value is none of `target`, or undefined if it is one. */
   misfit: (target: ts.Type) => { message: string } | undefined;
 }
@@ -451,7 +454,7 @@ export function sharedArrays(
           };
       }
     };
-    stores.push({ node, array, index, misfit });
+    stores.push({ node, array, index, misfit, values });
   };
   const visitStore = (node: ts.Node) => {
     if (
@@ -471,7 +474,9 @@ export function sharedArrays(
     const callee = unwrap(node.expression);
     if (ts.isPropertyAccessExpression(callee) && changers.has(callee.name.text)) {
       const array = callee.expression;
-      stores.push({ node, array, index: undefined, misfit: (target) => misfitAt(array, target) });
+      const name = callee.name.text;
+      const values = node.arguments.slice(name === 'splice' ? 2 : 0, name === 'fill' ? 1 : undefined);
+      stores.push({ node, array, values, index: undefined, misfit: (target) => misfitAt(array, target) });
     }
     const [array, ...rest] = node.arguments;
     if (!array) return;
@@ -560,6 +565,20 @@ export function sharedArrays(
     for (const place of found) for (const next of place[way]) if (!next.isAny) found.add(next);
     return found;
   };
+  /** A predicate can also hide a wrong value sent through an alias of the same array type. */
+  const guardedWrite = (store: ElementStore, target: ts.Type) => {
+    const { node } = store;
+    const values =
+      store.values ?? (ts.isElementAccessExpression(node) ? [placeValue({ node, object: node.expression })] : []);
+    for (const value of values) {
+      const before = value && beforeGuard(unwrap(value), checker);
+      if (before && (isAnyType(before) || !fits(before, target)))
+        return {
+          message:
+            'The value stored in the collection relies on an unchecked type guard. Test the value directly instead',
+        };
+    }
+  };
   // Index each store once. A large project can ask about hundreds of fields.
   let byPlace: Map<Place, ElementStore[]> | undefined;
   const findStore = (field: ts.Symbol, target: ts.Type) => {
@@ -579,7 +598,8 @@ export function sharedArrays(
       if (!wanted[part].length) continue;
       const names = reach([...reach(declared(field)[part], 'from')], 'to');
       for (const name of names)
-        for (const { node, array, index, misfit } of byPlace.get(name) ?? []) {
+        for (const store of byPlace.get(name) ?? []) {
+          const { node, array, index, misfit } = store;
           const held = collectionsOf(typeAt(array), checker).flatMap((list) =>
             elementsOf(list, checker).flatMap(partsOf),
           );
@@ -595,6 +615,8 @@ export function sharedArrays(
               // An array of numbers can get the type `(number | string)[]`, but not `string[]`.
               if (element.flags & anything || !partsOf(element).every((one) => stored.some((type) => fits(one, type))))
                 continue;
+              const guarded = guardedWrite(store, element);
+              if (guarded) return { store: node, element, ...guarded };
               // TypeScript checks a store under the same type. An array of `T` gets values of the types that code gives `T`.
               if (stored.every((type) => !isAnyType(type) && fits(type, element))) continue;
               const wrong = misfit(element);
