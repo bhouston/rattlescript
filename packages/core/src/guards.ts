@@ -165,7 +165,8 @@ function predicate(e: Expr): string | undefined {
       if (e.regex) args[0] = e.regex + (e.method === 'replaceAll' ? 'g' : '');
       if (['encodeURIComponent', 'decodeURIComponent', 'match', 'afterMatch'].includes(e.method)) return;
       if (e.method === 'radixText') return `(${receiver}).toString(${args[0]})`;
-      if (e.method === 'fromCharCode') return `globalThis.String.fromCharCode(${receiver})`;
+      if (e.method === 'fromCharCode' || e.method === 'fromCodePoint')
+        return `globalThis.String.${e.method}(${[receiver, ...args].join(', ')})`;
       if (e.method === 'String') return `globalThis.String(${receiver})`;
       if (e.method === 'quote') return `globalThis.JSON.stringify(${receiver})`;
       if (e.method === 'length') return `${receiver}.length`;

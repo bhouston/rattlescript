@@ -273,6 +273,26 @@ export function padding(ctx: Context, filler: Seq, count: Arith, assume: Assume)
   return result;
 }
 
+/** §22.1.3.17: copies of a text up to a length of `count`, which can cut off the last one. */
+export function filled(ctx: Context, filler: Seq, known: string | undefined, count: Arith, assume: Assume): Seq {
+  if (known?.length === 1) return padding(ctx, filler, count, assume);
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const [string, int] = [ctx.String.sort(), ctx.Int.sort()];
+  const result = ctx.Function.declare('#string.filled', string, int, string).call(filler, count) as Seq;
+  const size = filler.length();
+  assume(result.length().eq(ctx.If(count.gt(0).and(size.gt(0)), count, ctx.Int.val(0))));
+  assume(ctx.If(count.le(size), result.prefixOf(filler), filler.prefixOf(result)) as Bool);
+  if (known) {
+    // Only one string has this form and length.
+    const starts = Array.from(
+      { length: known.length },
+      (_, k) => ctx.Re.toRe(stringLiteral(ctx, known.slice(0, k))) as Re,
+    );
+    assume(ctx.InRe(result, ctx.ReConcat(ctx.Star(ctx.Re.toRe(filler) as Re), ctx.Union(...starts))));
+  }
+  return result;
+}
+
 /**
  * §22.1.3.19.1: what a replacement gives whose text is unknown. For `replace` it is the text in place of the match, for
  * `replaceAll` the whole result. Each argument that decides it is an argument here.

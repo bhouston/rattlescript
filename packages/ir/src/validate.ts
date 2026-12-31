@@ -76,6 +76,7 @@ const texts = new Set<string>([
   'String',
   'radixText',
   'fromCharCode',
+  'fromCodePoint',
   'decodeURIComponent',
   'encodeURIComponent',
   'quote',
@@ -455,6 +456,8 @@ class Validator {
         return 'bigint';
       case 'string':
         all(e.args);
+        if (e.spread) this.expr(e.spread, scope);
+        if (e.method === 'codePointAt') return 'number|undefined';
         if (numbers.has(e.method)) return 'number';
         return tests.has(e.method) ? 'boolean' : texts.has(e.method) ? 'string' : undefined;
       case 'call':

@@ -95,7 +95,8 @@ function render(expr: Expr, bindings: Map<string, string>, depth?: number): stri
       if (expr.regex) args[0] = expr.regex + (expr.method === 'replaceAll' ? 'g' : '');
       if (['encodeURIComponent', 'decodeURIComponent', 'match', 'afterMatch'].includes(expr.method)) return;
       if (expr.method === 'radixText') return `(${receiver}).toString(${args[0]})`;
-      if (expr.method === 'fromCharCode') return `globalThis.String.fromCharCode(${receiver})`;
+      if (expr.method === 'fromCharCode' || expr.method === 'fromCodePoint')
+        return `globalThis.String.${expr.method}(${[receiver, ...args].join(', ')})`;
       if (expr.method === 'String') return `String(${receiver})`;
       if (expr.method === 'quote') return `JSON.stringify(${receiver})`;
       if (expr.method === 'length') return `${receiver}.length`;
