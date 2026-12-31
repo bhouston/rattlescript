@@ -44,10 +44,23 @@ test('nullish field assignment calls the initializer only on the missing path', 
   expect(await verify([save(source)])).toEqual({ verified: ['init', 'fill'], diagnostics: [] });
 });
 
-test('nullish field assignment in an expression remains unsupported', async () => {
+test.each([
+  'return (b.value ??= 1n);',
+  'b.value ??= b.copy = 1n; return b.copy;',
+  'b.copy = b.value ??= 1n; return b.copy;',
+  'b.value ??= b.copy ??= 1n; return b.copy;',
+])('rejects a nested nullish field assignment in %s', async (body) => {
   const source = `/** @ensures true */
-  export function unsupported(b: { value?: bigint }): bigint { return b.value ??= 1n; }`;
+  export function unsupported(b: { value?: bigint; copy: bigint }): bigint { ${body} }`;
   expect(messages(await verify([save(source)]))).toEqual([expect.stringContaining('in a statement of its own')]);
+});
+
+test('rejects a conditional await in a nullish field assignment', async () => {
+  const source = `/** @ensures true */
+  export async function unsupported(b: { value?: bigint }): Promise<void> { b.value ??= await 1n; }`;
+  expect(messages(await verify([save(source)]))).toEqual([
+    expect.stringContaining('Give the awaited value a name first'),
+  ]);
 });
 
 test('a function assigns to a field of an object parameter', async () => {
