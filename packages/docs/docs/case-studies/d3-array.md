@@ -5,7 +5,7 @@ sidebar_label: D3 Array
 
 # Verifying D3 Array with VerifyScript
 
-[D3 Array](https://github.com/d3/d3-array) provides the comparison and statistics functions exported by D3. We verified **23 of 151 functions and methods**.
+[D3 Array](https://github.com/d3/d3-array) provides the comparison and statistics functions exported by D3. We verified **27 of 151 functions and methods**.
 
 ## Bugs found
 
@@ -49,15 +49,40 @@ The [count loop](https://github.com/bhouston/d3-array/blob/verifyscript-contract
 
 For [every](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/src/every.js) and [some](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/src/some.js), the loop agrees with the corresponding array method for a pure, deterministic predicate. The check passes the element, index and original array to the predicate. The filtered array cannot exceed the input length. These proofs assume dense number arrays with standard iterators.
 
-## Coverage and limits
+The [swap helper](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/src/quickselect.js) of quickselect exchanges two elements at valid indices. [`permute`](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/src/permute.js) returns the elements at the given indices, in this order, for number arrays and indices inside the array. For numbers and dates, the [helper that `superset` compares with](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/src/superset.js) preserves a number and gives the time of a date. [`Adder.add`](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/src/fsum.js) keeps at least one partial sum and adds at most one, if fewer than 32 are stored.
 
-We inventoried 139 functions in the original source, including 42 nested functions and callbacks. The study branch separates nine aggregation loops from their optional accessor paths and three predicate loops from their runtime type checks. This adds 12 helpers to the denominator. Each helper counts once. The exported wrappers and optional accessor paths remain unchecked. The branch also spells out boolean-to-number conversion in the sort comparator.
+## Why coverage stops here
 
-An optional accessor can be `undefined`, while a [pure callback](../supported/functions.md#function-parameters) must be present. A runtime `typeof` check on a required callback is supported. For `permute`, the [`Array.from` mapper](../vts/collections.md#copy-or-map-with-arrayfrom) can handle dense arrays with standard iteration. Restricting `keys` to those arrays would exclude general iterables. The quickselect swap helper needs a contract relating the updated slots to the elements at entry.
+Many functions of D3 Array take an optional accessor or comparator, and others return a function or take any number of key functions. Support for optional function parameters and for closures would extend coverage the most.
+
+The table lists all 124 functions that are not verified. Some have more than one blocker, and the table counts them once. For functions that accept any iterable, it names the blocker that is left with an array.
+
+| Limitation                                                                                   | Functions | Example         | Issue                                                                                                                                                                                       |
+| -------------------------------------------------------------------------------------------- | --------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Functions inside another function, and callbacks                                             | 42        | `regroup`       | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                 |
+| An accessor or a comparator that callers can leave out, or whose `length` the function reads | 28        | `mean`          | [#2647](https://github.com/bhouston/verifyscript/issues/2647), [#2695](https://github.com/bhouston/verifyscript/issues/2695), [#2755](https://github.com/bhouston/verifyscript/issues/2755) |
+| Rest parameters that hold arrays or key functions, and lists of functions                    | 14        | `rollup`        | [#2696](https://github.com/bhouston/verifyscript/issues/2696), [#2818](https://github.com/bhouston/verifyscript/issues/2818)                                                                |
+| A function as a result, or as a parameter that changes an array                              | 13        | `bisector`      | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                 |
+| The comma operator and `arguments`                                                           | 5         | `ticks`         | On purpose: [comma operator](../supported/older-javascript.md#labels-and-the-comma-operator), [`arguments`](../supported/older-javascript.md#arguments)                                     |
+| `Symbol.iterator`, in a test whether a value is iterable or to read the values one by one    | 5         | `reverse`       | [#2819](https://github.com/bhouston/verifyscript/issues/2819)                                                                                                                               |
+| Calls of a function that is not verified for one of the other reasons                        | 4         | `subset`        | Follows from the other rows                                                                                                                                                                 |
+| Generators, and a function that reads one                                                    | 3         | `numbers`       | [#2282](https://github.com/bhouston/verifyscript/issues/2282)                                                                                                                               |
+| A function parameter that receives the array and is passed on to another function            | 3         | `every`         | [#2820](https://github.com/bhouston/verifyscript/issues/2820)                                                                                                                               |
+| `instanceof` and `new` with a class that extends `Set`                                       | 1         | `set`           | [#2495](https://github.com/bhouston/verifyscript/issues/2495), [#2594](https://github.com/bhouston/verifyscript/issues/2594)                                                                |
+| The ranges of `Math.log10` and of a power of ten                                             | 1         | `tickSpec`      | [#2676](https://github.com/bhouston/verifyscript/issues/2676), [#2821](https://github.com/bhouston/verifyscript/issues/2821)                                                                |
+| A comparison that is subtracted from a number                                                | 1         | `nice`          | [#2822](https://github.com/bhouston/verifyscript/issues/2822)                                                                                                                               |
+| The `in` operator on an array                                                                | 1         | `arrayify`      | [#2645](https://github.com/bhouston/verifyscript/issues/2645)                                                                                                                               |
+| `flatMap` on an array of arrays                                                              | 1         | `flatten`       | [#2636](https://github.com/bhouston/verifyscript/issues/2636)                                                                                                                               |
+| A variable that gets its first value inside a loop                                           | 1         | `Adder.valueOf` | On purpose: TypeScript reports that the variable [can be undefined](../tsconfig.md)                                                                                                         |
+| A `var` with the name of its function, and rows made with `new Array(n)` inside a loop       | 1         | `transpose`     | [#2823](https://github.com/bhouston/verifyscript/issues/2823). Arrays with holes are refused [on purpose](../supported/older-javascript.md#arrays-with-holes).                              |
+
+## Scope
+
+The original source has 139 functions, including 42 nested functions and callbacks. The study branch separates nine aggregation loops from their optional accessor paths and three predicate loops from their runtime type checks. This adds 12 helpers to the total. Each helper counts once. The exported wrappers and the optional accessor paths remain unchecked. The branch also spells out boolean-to-number conversion in the sort comparator.
 
 The [comparison script](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/verifyscript-equivalence.mjs) checked 32,425 results against the unmodified source, using arrays, typed arrays, sets, accessor callbacks, missing values and numeric edge cases.
 
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 11 of the 23 contracts allow only one result for each permitted input, and 3 of these repeat the body of the function. Another 8 allow more than one result for some input. The review gives no answer for the other 4.
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 12 of the 27 contracts allow only one result for each permitted input, and 3 of these repeat the body of the function. Another 8 allow more than one result for some input. The review gives no answer for the other 7.
 
 ## Run it yourself
 
@@ -68,4 +93,4 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 23 functions. Last checked with VerifyScript 0.0.24.
+The check verifies 27 functions. Last checked with VerifyScript 0.0.24.

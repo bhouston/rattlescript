@@ -18,7 +18,7 @@
     "added": ["parseQuality", "parseCidrPrefix"]
   },
   "lodash": {
-    "ref": "799ad26703d7cb41cc6971c0bac14ca413338f31",
+    "ref": "2536e0c05541c4a0cba34686a176626fc16c0cb8",
     "manager": "npm",
     "args": ["-p", "verifyscript.tsconfig.json"],
     "added": []
@@ -133,24 +133,8 @@
   "axios": {
     "upstream": "axios/axios",
     "base": "e9c14fc86c19d0ae803f6b4f0cb318e6c94b1787",
-    "ref": "68ecbe769ab7a04ca2ba5a1601a4e4e6967c2dc7",
-    "args": [
-      "--isolated",
-      "lib/adapters/adapters.js",
-      "lib/adapters/fetch.js",
-      "lib/adapters/http.js",
-      "lib/core/AxiosError.js",
-      "lib/core/AxiosHeaders.js",
-      "lib/core/InterceptorManager.js",
-      "lib/core/dispatchRequest.js",
-      "lib/helpers/ZlibHeaderTransformStream.js",
-      "lib/helpers/buildURL.js",
-      "lib/helpers/estimateDataURLDecodedBytes.js",
-      "lib/helpers/isAbsoluteURL.js",
-      "lib/helpers/sanitizeHeaderValue.js",
-      "lib/helpers/shouldBypassProxy.js",
-      "lib/utils.js"
-    ],
+    "ref": "9d37faa754da23a6c5587a7a013561299b6c3051",
+    "args": [],
     "roots": ["lib"],
     "total": 599,
     "proofs": [
@@ -158,15 +142,21 @@
       "lib/adapters/fetch.js#maybeWithAuthCredentials",
       "lib/adapters/http.js#isNonFileSocketPath",
       "lib/core/AxiosError.js#isUnsafeSnapshotKey",
+      "lib/core/AxiosError.js#stringifySafely",
       "lib/core/AxiosHeaders.js#decodeQuotedString",
+      "lib/core/AxiosHeaders.js#headerSlot",
       "lib/core/AxiosHeaders.js#isValidHeaderName",
       "lib/core/AxiosHeaders.js#normalizeHeader",
       "lib/core/AxiosHeaders.js#trimOWS",
       "lib/core/InterceptorManager.js#countHandlers",
       "lib/core/InterceptorManager.js#normalizeHandlerId",
+      "lib/core/buildFullPath.js#redactQueryValues",
       "lib/core/dispatchRequest.js#elapsedSince",
+      "lib/defaults/index.js#defaults.validateStatus",
       "lib/helpers/ZlibHeaderTransformStream.js#hasZlibHeader",
       "lib/helpers/buildURL.js#encode",
+      "lib/helpers/combineURLs.js#combineURLs",
+      "lib/helpers/cookies.js#decodeCookieValue",
       "lib/helpers/estimateDataURLDecodedBytes.js#base64Bytes",
       "lib/helpers/estimateDataURLDecodedBytes.js#estimateBase64BufferAllocation",
       "lib/helpers/estimateDataURLDecodedBytes.js#estimatePercentDecodedBase64BufferAllocation",
@@ -176,17 +166,21 @@
       "lib/helpers/estimateDataURLDecodedBytes.js#isBase64Whitespace",
       "lib/helpers/estimateDataURLDecodedBytes.js#isHexDigit",
       "lib/helpers/estimateDataURLDecodedBytes.js#isPercentEncodedByte",
+      "lib/helpers/formDataToBlob.js#normalizeLines",
       "lib/helpers/isAbsoluteURL.js#isAbsoluteURL",
       "lib/helpers/sanitizeHeaderValue.js#trimSPorHTAB",
       "lib/helpers/shouldBypassProxy.js#isIPv6ZeroGroup",
+      "lib/helpers/shouldBypassProxy.js#isInSubnet",
       "lib/helpers/shouldBypassProxy.js#parseIPv4Octet",
+      "lib/helpers/shouldBypassProxy.js#parseNoProxyEntry",
       "lib/helpers/shouldBypassProxy.js#trimTrailingDots",
       "lib/utils.js#endsWith",
       "lib/utils.js#isBoolean",
       "lib/utils.js#isObject",
       "lib/utils.js#isUnsafeObjectKey",
       "lib/utils.js#stripBOM",
-      "lib/utils.js#toFiniteNumber"
+      "lib/utils.js#toFiniteNumber",
+      "lib/utils.js#trim"
     ]
   },
   "color.js": {
@@ -222,7 +216,7 @@
   "d3-array": {
     "upstream": "d3/d3-array",
     "base": "24c015e4d894ee44af6cf6a2cc9e300b1885b0d9",
-    "ref": "7efbc6a777c4a4d2cee2aa203576c89f35d00f43",
+    "ref": "0db3306f5810a05b447275ac1d909eb0db96d874",
     "args": ["--isolated", "--mixed", "-p", "verifyscript.tsconfig.json"],
     "roots": ["src"],
     "total": 151,
@@ -236,6 +230,7 @@
       "src/every.js#everyValues",
       "src/extent.js#extentValues",
       "src/filter.js#filterValues",
+      "src/fsum.js#Adder.add",
       "src/group.js#unique",
       "src/identity.js#identity",
       "src/max.js#maxValues",
@@ -245,17 +240,21 @@
       "src/minIndex.js#minIndexValues",
       "src/number.js#number",
       "src/pairs.js#pair",
+      "src/permute.js#permute",
+      "src/quickselect.js#swap",
       "src/some.js#someValues",
       "src/sort.js#ascendingDefined",
       "src/sum.js#sumValues",
+      "src/superset.js#intern",
       "src/transpose.js#length (transpose.js)",
       "src/variance.js#varianceValues"
-    ]
+    ],
+    "moreArgs": [["--config", "verify.classes.config.js"]]
   },
   "d3-ease": {
     "upstream": "d3/d3-ease",
     "base": "4a37057588130cd791ebaaaf079f1a8f9be2b88e",
-    "ref": "c22113b7772f032cc1eb988b1089b2315202d459",
+    "ref": "4163fddb58dfabdbbacbefe6f316f5e6bf81d0eb",
     "args": ["-p", "verifyscript.tsconfig.json"],
     "roots": ["src"],
     "total": 50,
@@ -284,7 +283,8 @@
       "src/quad.js#quadInOut",
       "src/quad.js#quadOut",
       "src/sin.js#sinIn",
-      "src/sin.js#sinOut"
+      "src/sin.js#sinOut",
+      "src/sin.js#sinInOut"
     ]
   },
   "dayjs": {
