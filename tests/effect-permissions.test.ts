@@ -102,3 +102,74 @@ test.each(['float64', 'safe-integer'] as const)(
     ]);
   },
 );
+
+const frameSource = `class Point {
+  x=0;
+  y=0;
+  /** @reads none
+   * @writes this.x
+   * @ensures Object.is(this.x, 0)
+   */
+  clear(){ this.x=0; }
+  /** @ensures this.x === 0 */
+  run(){ this.clear(); }
+}`;
+test('cache only the expansion after retrying an insufficient summary', async () => {
+  const session = createVerificationSession();
+  const opts = { ...options, checkedFrames: true };
+  const weak = frameSource.replace('Object.is(this.x, 0)', 'this.x>=0');
+  const paths = write(weak);
+  expect((await session.verify(paths, opts)).diagnostics).toEqual([]);
+  expect((await session.verify(paths, { ...opts, checkedFrames: false })).reused).toBe(2);
+  expect((await session.verify(paths, opts)).reused).toBe(0);
+  const changed = await session.verify(write(weak.replace('this.x=0;', 'this.x=1;')), opts);
+  expect(changed.verified).toEqual(['Point.clear']);
+  expect(changed.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+});
+
+test('checked frames require a current proof even when only the callee body changes', async () => {
+  const session = createVerificationSession();
+  const opts = { ...options, checkedFrames: true };
+  expect((await session.verify(write(frameSource), options)).diagnostics).toEqual([]);
+  expect((await session.verify(write(frameSource), opts)).reused).toBe(0);
+  expect((await session.verify(write(frameSource), opts)).reused).toBe(2);
+  for (const [change, reason] of [
+    ['this.x=1;', 'Postcondition failed'],
+    ['this.y=1; this.x=0;', 'Undeclared write of this.y'],
+    ['this.x=this.y; this.x=0;', 'Undeclared read of this.y'],
+  ]) {
+    const report = await session.verify(write(frameSource.replace('this.x=0;', change)), opts);
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics.map((d) => d.message)).toEqual([
+      expect.stringContaining(reason),
+      'Unverified callee Point.clear',
+    ]);
+  }
+});
+test('checked frames retain preservation checks even for a restored write', async () => {
+  const code = frameSource
+    .replace('this.x=0;', 'this.x=1; this.x=0;')
+    .replace(
+      '/** @ensures this.x === 0 */',
+      '/** @requires this.x === 0\n   * @preserves this.x\n   * @ensures this.x === 0 */',
+    );
+  const report = await verifyWithAssumptions(write(code), { ...options, checkedFrames: true });
+  expect(report.diagnostics).toMatchObject([{ message: 'Cannot prove the preservation of this.x' }]);
+});
+
+test('checked frames invalidate a cached caller when inferred writes grow', async () => {
+  const session = createVerificationSession();
+  const code = frameSource
+    .replace('@reads none\n   * @writes this.x\n   * ', '')
+    .replace('/** @ensures this.x === 0 */', '/** @preserves this.y\n   * @ensures this.x === 0 */');
+  const opts = { ...options, checkedFrames: true };
+  expect((await session.verify(write(code), opts)).diagnostics).toEqual([]);
+  expect((await session.verify(write(code), opts)).reused).toBe(2);
+  const restored = code.replace('this.x=0;', 'this.x=0; this.y=1; this.y=0;');
+  const report = await session.verify(write(restored), opts);
+  expect(report.verified).toEqual(['Point.clear']);
+  expect(report.diagnostics).toMatchObject([{ message: 'Cannot prove the preservation of this.y' }]);
+  const invalid = await session.verify(write(code.replace('this.x=0;', 'this.x=1;')), opts);
+  expect(invalid.verified).toEqual([]);
+  expect(invalid.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Unverified callee Point.clear']);
+});

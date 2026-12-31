@@ -7545,7 +7545,17 @@ async function solveAlone(
         for (const name of fn.relies ?? []) {
           const target = functions.find((other) => other.name === name);
           if (!target) throw new Unsupported(fn.loc, 'Unverified callee ' + shown(name));
-          if (target.unlisted) throw new Unsupported(fn.loc, target.unlisted);
+          if (fn.callFrame) {
+            const frame = fn.callFrame;
+            const observed = target.fieldEffects;
+            if (
+              fn.relies?.length !== 1 ||
+              !observed ||
+              !observed.reads.every((path) => frame.reads.includes(path)) ||
+              !observed.writes.every((path) => frame.writes.includes(path))
+            )
+              throw new Unsupported(fn.loc, 'Cannot confirm the field effects of ' + shown(name));
+          } else if (target.unlisted) throw new Unsupported(fn.loc, target.unlisted);
           if (throws.has(name))
             throw new Unsupported(
               fn.loc,

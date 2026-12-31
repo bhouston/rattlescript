@@ -399,6 +399,14 @@ The class lookup in `methods.ts` stops at the global `Error` and `EventTarget` c
 
 Locations of methods carry a marked file name (`methodFile` in `extensions.ts`), because the text at those positions is the original and not the projection. [Objects in the intermediate representation](https://github.com/bhouston/verifyscript/blob/main/docs/design/object-ir.md) explains how objects are modeled.
 
+**Checked frames (experimental).** By default the checker expands ordinary method bodies. With `checkedFrames`, `frameLeaf` in `method-lowering.ts` can select a direct call statement in an instance method. The target must be a synchronous, non-overridden method in the same file with an `@ensures` clause. It can return void or end with `return this` if its contract proves `result === this` and the caller discards the result. Calls, branches, accessors in the body, trusted methods and default arguments stay on the existing paths.
+
+For straight-line assignments to direct scalar data fields, the checker can infer a missing `@reads` or `@writes` list. Each field belongs to the receiver or a parameter of a resolved class. The checker collects reads from right-hand sides and every assignment target, even if a later assignment restores its value. An explicit list remains the upper bound for that effect. The `onCheckedFrame` callback reports a selection during lowering, before proof.
+
+The target still needs its own body proof including `checkAccess`. That lowering independently records the paths it accesses in `Fn.fieldEffects`. The engine rejects a direct summary if those effects are unavailable or if `Fn.callFrame` omits any read or write. Dynamic dispatch still requires explicit writes. The caller records the dependency in `Fn.relies`, so an unverified target blocks the caller even during proof reuse. The session key includes the option. The separate `strictStores` check still runs when enabled.
+
+At the call, the checker checks preconditions and takes a snapshot for `old`. The existing `contractEffects` and `applyMethodEffects` path gives each possible write a fresh value through `Heap.write`, checks preservation obligations and constrains the resulting heap with the proved postconditions. Aliases see those writes. A weak postcondition can lose a proof. For example, `this.x >= 0` admits positive values even when the implementation always sets zero. An abstract counterexample for a caller expecting zero can therefore be spurious. Rerun with expansion before treating it as a concrete bug.
+
 **Lemma calls in methods.** `method-lowering.ts` records the name and argument sorts of each lemma use. `checkGroup` in `pipeline.ts` links it to a proof in the same file and rejects mismatched arguments and dependencies on other functions. The class pass checks the original lemma body and measure again with its caller. The ordinary pass reports the lemma once. Isolated callers share the projected lemma directly.
 
 **Calls of functions in TypeScript methods.** The JavaScript form of a class has no functions of the program, so `linkedCall` in `method-lowering.ts` asks `linkedFunctions` in `pipeline.ts` for the signature from the ordinary pass. It gives only a verified function whose result is a scalar and whose inputs are scalars, and arrays of scalars and objects with scalar fields that it only reads, with every function that its proof needs. For an object, `linkedCall` reads each field at the call. `checkGroup` adds them to the functions of the class pass with the mark `linked`. The engine proves them again there, so that a method never relies on a loop guess or a string limit that its own run has not established, and leaves them out of the report.
@@ -426,6 +434,10 @@ VerifyScript has no verified backend and no proof that its translation is correc
 These can be wrong without making a false proof: guessed loop invariants, which the engine must prove, suggested properties, which the verifier checks, and the display of counterexamples.
 
 For what this means to a user, see [what you still have to trust](../verification.md#what-you-still-have-to-trust).
+
+### Retrying abstract method failures
+
+With checked frames enabled, plain `verify` and incremental verification in `verify.ts` retry the entire input once with expansion if a summary was selected and every diagnostic is an abstract postcondition failure. The retry uses the same store audit and solver limits and a fresh proof cache. The final report, counts and summaries come from one pass. Summary and progress callbacks wait for the decision. Query callbacks include work from both attempts, and `onFrameRetry` signals the second pass. Specialized collectors such as evidence, certificates, tests and clause coverage retain their single pass and can still report abstract failures.
 
 ### JavaScript bindings and isolated checks
 
@@ -468,3 +480,7 @@ For an empty local Map or Set, `newCollection` retains the numeric ranges of bot
 A Map parameter or field is an array of entries with the fields `key` and `value` (`mapShape`). A value that is an object has its fields below `value` (`valueShape`). `mapValue` in `lower-records.ts` gives `m.get(k)` the path to that object at the position of the key, behind an entry that can be missing.
 
 `identityMaps` in `declared-sorts.ts` recognizes top-level object-to-object map parameters. `frontend.ts` represents the key and value arrays, the corresponding parameter types and the result with the same opaque sort. It excludes numbers, null and undefined, so SameValueZero on keys is reference equality. A missing entry still yields undefined. The ordinary Map lookup handles `get` and `has`. For weak maps these operations observe only keys held by the caller. The checker exposes no enumeration or size. A required readonly field is a function of the identity in `generic-fields.ts`, so equal identities give equal field values while equal fields imply nothing about identity.
+
+### Inspecting selected call permissions
+
+The experimental `onCheckedFrame` callback receives copies of the effective read and write lists in the callee's vocabulary, with a separate origin for each list. The CLI collects these events and `onFrameRetry` counts only for `check --json --study-metrics`. A selection occurs before proof, so always inspect the final verification report.

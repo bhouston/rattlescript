@@ -1567,7 +1567,8 @@ async function checkClasses(
   };
   const offset = collectors.clauses?.goals.length ?? 0;
   // The caller gets each summary at once and not in the result, so give it its place here.
-  const { onSummary, onProgress } = config;
+  const { onSummary, onProgress, onCheckedFrame } = config;
+  if (onCheckedFrame) config.onCheckedFrame = (site) => onCheckedFrame(locate(site));
   if (onProgress)
     config.onProgress = (event) =>
       onProgress(event.status === 'verified' ? { ...event, summary: locate(event.summary) } : event);

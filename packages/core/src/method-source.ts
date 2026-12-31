@@ -3,6 +3,7 @@ import ts from 'typescript';
 import { declarationFile, describedScript, javascriptFile, mapped, methodFile } from './extensions.js';
 import { methodContracts } from './jsdoc.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
+import type { Options } from './verify.js';
 import type { ClassInputs } from './load-program.js';
 import { libraryTypes, type Libraries } from './library.js';
 import { hiddenMisfits, lostMember, unsetNames } from './undone-checks.js';
@@ -206,6 +207,8 @@ export class MethodSources {
     readonly browserObject?: ClassInputs['browserObject'],
     /** The members of built-ins that other code may replace, if an ordinary run has read that code. */
     readonly replacedNames?: ClassInputs['replacedNames'],
+    /** Present only when selecting calls for the checked field summary experiment. */
+    readonly frames?: Pick<Options, 'onCheckedFrame'>,
   ) {}
 
   /** The files that the method checker has parsed, for every method. */
