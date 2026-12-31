@@ -1453,7 +1453,15 @@ class Execution {
       return { term: { sort: 'generic', type, z }, domain: admitted(type, z) };
     }
     const flag = (key: 'null' | 'undefined') => (nil[key] ? this.ctx.Bool.const(name + key) : this.ctx.Bool.val(false));
-    const value = this.symbol(this.termSort(base!), name);
+    if (!base) {
+      const missing = flag('undefined');
+      const absent = flag('null');
+      return {
+        term: { sort: 'nullable', type: type as Nullable, null: absent, undefined: missing },
+        domain: absent.neq(missing),
+      };
+    }
+    const value = this.symbol(this.termSort(base), name);
     const term: NullableTerm = {
       sort: 'nullable',
       type: type as Nullable,
