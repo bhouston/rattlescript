@@ -148,19 +148,23 @@ export function recordResult(
   const given = schemaElement(element, checker, policy);
   if (given) return { ...given, made: true, ...(optional && { optional }) };
   // An object made from scalar parameters at the return cannot be an object modified elsewhere.
-  const freshResult = returnsLiterals(node, (literal) =>
+  let parametersOnly = true;
+  const scalarResult = returnsLiterals(node, (literal) =>
     literal.properties.every((field) => {
-      if (!ts.isPropertyAssignment(field) || !ts.isIdentifier(field.name)) return false;
-      const value = strip(field.initializer);
+      if (!(ts.isPropertyAssignment(field) || ts.isShorthandPropertyAssignment(field)) || !ts.isIdentifier(field.name))
+        return false;
+      const value = ts.isPropertyAssignment(field) ? strip(field.initializer) : field.name;
       const expected = checker.getPropertyOfType(result, field.name.text);
-      if (!ts.isIdentifier(value) || !expected) return false;
+      if (!expected) return false;
       const actual = checker.getTypeAtLocation(value);
       if (!(actual.flags & primitive) || !checker.isTypeAssignableTo(actual, checker.getTypeOfSymbol(expected)))
         return false;
-      const declaration = checker.getSymbolAtLocation(value)?.valueDeclaration;
-      return !!declaration && ts.isParameter(declaration) && declaration.parent === node;
+      const declaration = ts.isIdentifier(value) && checker.getSymbolAtLocation(value)?.valueDeclaration;
+      if (!declaration || !ts.isParameter(declaration) || declaration.parent !== node) parametersOnly = false;
+      return true;
     }),
   );
+  const freshResult = scalarResult ? (parametersOnly ? 'inputs' : 'expressions') : undefined;
   const shape =
     taggedShape(element, checker, policy) ??
     objectShape(element, checker, policy, { ...withUnions(checker, policy), freshResult });

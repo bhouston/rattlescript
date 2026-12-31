@@ -47,7 +47,7 @@ import {
 import type { MethodSources, Misfit } from './method-source.js';
 import { anyArguments, canName, changes, keyOf, outsideStores } from './outside-stores.js';
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
-import { bindingOf, namesOf } from './scopes.js';
+import { bindingOf, isGlobal, namesOf } from './scopes.js';
 import { sharedArrays } from './shared-arrays.js';
 import { beforeGuard, testedCast } from './tested-casts.js';
 import {
@@ -78,6 +78,8 @@ export type WrongStore = (
   isStatic?: boolean,
   /** The member of the class whose check asks. */
   checking?: ts.ClassElement,
+  /** A checked result with explicit scalar fields at every return. */
+  explicitResult?: boolean,
 ) => string | undefined;
 
 // For a store in a field or an array that is read-only, or a `delete` of such a field, TypeScript reports only that.
@@ -170,6 +172,102 @@ function constantBinding(id: ts.Expression, checker: ts.TypeChecker) {
     d.parent.flags & ts.NodeFlags.Const
   )
     return { declaration: d, list: d.parent };
+}
+
+/**
+ * A generic helper can cast a union of arrays and numeric records to a record
+ * before indexing. Its uninstantiated element T says nothing about the store.
+ * For a private table used just here, check every possible literal instead.
+ */
+function guardedLookup(call: ts.CallExpression, fn: ts.FunctionDeclaration, target: ts.Type, checker: ts.TypeChecker) {
+  const body = fn.body?.statements;
+  if (
+    !fn.typeParameters ||
+    !fn.name ||
+    reassigned(fn.name) ||
+    body?.length !== 3 ||
+    !ts.isIdentifier(call.expression) ||
+    bindingOf(call.expression) !== fn.name ||
+    fn.parameters.some((p) => !!p.initializer || !!p.dotDotDotToken || !ts.isIdentifier(p.name)) ||
+    call.arguments.some(ts.isSpreadElement)
+  )
+    return false;
+  const [read, guard, result] = body;
+  if (
+    !read ||
+    !guard ||
+    !result ||
+    !ts.isVariableStatement(read) ||
+    read.declarationList.declarations.length !== 1 ||
+    !ts.isIfStatement(guard) ||
+    guard.elseStatement ||
+    !ts.isThrowStatement(guard.thenStatement) ||
+    !ts.isReturnStatement(result) ||
+    !result.expression
+  )
+    return false;
+  const local = read.declarationList.declarations[0]!;
+  const lookup = local.initializer;
+  const test = guard.expression;
+  if (
+    !isConstant(local) ||
+    !ts.isIdentifier(local.name) ||
+    !lookup ||
+    !ts.isElementAccessExpression(lookup) ||
+    !ts.isBinaryExpression(test) ||
+    test.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken ||
+    !ts.isIdentifier(test.right) ||
+    test.right.text !== 'undefined' ||
+    !isGlobal(test.right) ||
+    !ts.isIdentifier(test.left) ||
+    bindingOf(test.left) !== local.name ||
+    !ts.isIdentifier(result.expression) ||
+    bindingOf(result.expression) !== local.name
+  )
+    return false;
+  const argument = (value: ts.Expression) => {
+    if (!ts.isIdentifier(value)) return;
+    const parameter = bindingOf(value);
+    return call.arguments[fn.parameters.findIndex((p) => p.name === parameter)];
+  };
+  const index = argument(lookup.argumentExpression);
+  const receiver = unwrap(lookup.expression);
+  if (!ts.isIdentifier(receiver)) return false;
+  // Even a throwing call could mutate the table or hand it to another caller.
+  const exposes = (node: ts.Node): boolean =>
+    (ts.isIdentifier(node) && (node.text === receiver.text || node.text === 'arguments')) ||
+    !!ts.forEachChild(node, exposes);
+  if (exposes(guard.thenStatement)) return false;
+  const table = argument(receiver);
+  if (
+    !index ||
+    !table ||
+    !ts.isIdentifier(table) ||
+    !(checker.getTypeAtLocation(unwrap(index)).flags & ts.TypeFlags.NumberLike)
+  )
+    return false;
+  const declaration = constantBinding(table, checker)?.declaration;
+  const source = table.getSourceFile();
+  if (
+    !declaration?.initializer ||
+    !ts.isExternalModule(source) ||
+    declaration.getSourceFile() !== source ||
+    ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export ||
+    namesOf(source)
+      .get(table.text)
+      ?.some((use) => use !== declaration.name && use !== table)
+  )
+    return false;
+  const literal = declaration.initializer;
+  const fits = (value: ts.Expression) =>
+    (ts.isStringLiteralLike(value) || ts.isNumericLiteral(value)) &&
+    checker.isTypeAssignableTo(checker.getTypeAtLocation(value), target);
+  return ts.isArrayLiteralExpression(literal)
+    ? literal.elements.every(fits)
+    : ts.isObjectLiteralExpression(literal) &&
+        literal.properties.every(
+          (p) => ts.isPropertyAssignment(p) && ts.isNumericLiteral(p.name) && fits(p.initializer),
+        );
 }
 
 /** TypeScript widens the key in `for (const k of ['s'])` to string. */
@@ -737,6 +835,13 @@ export function wrongStores(
         !signature.asteriskToken &&
         !signature.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)
       ) {
+        if (
+          !path.length &&
+          ts.isCallExpression(value) &&
+          ts.isFunctionDeclaration(signature) &&
+          guardedLookup(value, signature, target, checker)
+        )
+          return;
         if (!ts.isBlock(signature.body)) return among(signature.body);
         let problem: { message: string } | undefined;
         returnsOnly(signature.body, (result) => {
@@ -1775,6 +1880,7 @@ export function wrongStores(
     exact = false,
     /** The member of the class whose check asks. */
     asking?: ts.ClassElement,
+    explicitResult = false,
   ): string | undefined => {
     const path = from?.filter((step) => step !== element);
     /** Whether a function asks for the type of an object. */
@@ -2099,8 +2205,10 @@ export function wrongStores(
         const problem = pickedMismatch(field.initializer, target, from);
         if (problem) return `Field ${key} is given a value of another type ${at(field)}: ${problem.message}`;
       }
-      incomplete ??= [...files, ...apart].flatMap(spreads);
-      for (const { node, types, lost } of incomplete) {
+      // A different object can lose this field in a spread. A result whose
+      // fields the function supplies explicitly at every return cannot.
+      const possible = explicitResult ? [] : (incomplete ??= [...files, ...apart].flatMap(spreads));
+      for (const { node, types, lost } of possible) {
         const loss = lost.get(key);
         if (loss?.unset && checker.isTypeAssignableTo(checker.getUndefinedType(), target)) continue;
         const message = loss?.message;
@@ -2284,7 +2392,7 @@ export function wrongStores(
   };
   let run: (() => void) | undefined;
   let inner: WrongStore | undefined;
-  return (given, key, isStatic = false, checking) => {
+  return (given, key, isStatic = false, checking, explicitResult) => {
     if (!run) (run = follow())();
     let subject: Parameters<typeof judge>[0];
     // A method's inline parameter belongs to a second parse. Get its type from the original program.
@@ -2311,14 +2419,14 @@ export function wrongStores(
       if (!parameter) return;
       subject = checker.getTypeAtLocation(parameter);
     } else subject = given;
-    let found = judge(subject, key, isStatic, undefined, undefined, undefined, false, checking);
+    let found = judge(subject, key, isStatic, undefined, undefined, undefined, false, checking, explicitResult);
     while (asked.length) {
       run();
-      found = judge(subject, key, isStatic, undefined, undefined, undefined, false, checking);
+      found = judge(subject, key, isStatic, undefined, undefined, undefined, false, checking, explicitResult);
     }
     if (found || !withoutNullChecks) return found;
     inner ??= wrongStores(withoutNullChecks(), files, written, original, generated, apart, () => undefined);
-    return inner(given, key, isStatic, checking);
+    return inner(given, key, isStatic, checking, explicitResult);
   };
 }
 
