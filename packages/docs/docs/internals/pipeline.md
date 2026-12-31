@@ -99,6 +99,10 @@ With `strictStores`, `checkProgram` shares one lazy index from [strict-stores.ts
 - Direct calls by identifier with only scalar literals cannot pass an existing object as an argument. For other calls, computed writes, spreads of objects, decorators and unclassified expressions, the index cannot limit the effect to a name. Any proof that needs a field can lose its assumption, even in unrelated code.
 - `checkGroup` checks the lowered heap and record fields before solving, including those of expanded callees and overrides. Nested records and indirect fields are outside this experiment. A refusal blocks the proof before cache reuse and propagates to callers.
 
+When `storeIdentity` is enabled alongside `strictStores`, [store-identity.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/store-identity.ts) groups direct function-body `const` bindings by object literal allocation. Each immutable alias shares the same group. The pass checks every occurrence of the names, including uses in nested scopes. An escape, capture, shadowing declaration, unknown use, delete or computed access keeps the whole group in the ordinary audit. A direct write needs a data property defined by the literal because an inherited setter could otherwise run. Only effects confined to the allocation leave the shared index. The audit still visits initializer expressions and right-hand sides for other effects. Session options include both flags.
+
+The same pass infers effects for a `const` arrow helper whose block consists of assignments to the first parameter’s own fields. Other arguments must be scalar literals. A field used as a source must have a scalar literal initializer and stay scalar under direct stores. The pass collects direct calls in declaration order and binds the first parameter separately at each call. A second scan checks all uses of the helper and the object, including captures, shadowing and dynamic scope. Only after every binding passes can the audit exclude the call expressions and the helper’s writes. It still visits the children of those expressions. No type annotation supplies evidence of identity.
+
 The ordinary checks for early reads, hidden type errors and writes still run. This experiment checks the kinds of values stored in fields. It cannot establish when every field becomes initialized, validate every type guard or recover the contents of a mutable object on function entry.
 
 ## 3. Lower to the intermediate representation
@@ -440,6 +444,8 @@ For what this means to a user, see [what you still have to trust](../verificatio
 With checked frames enabled, plain `verify` and incremental verification in `verify.ts` retry the entire input once with expansion if a summary was selected and every diagnostic is an abstract postcondition failure. The retry uses the same store audit and solver limits and a fresh proof cache. The final report, counts and summaries come from one pass. Summary and progress callbacks wait for the decision. Query callbacks include work from both attempts, and `onFrameRetry` signals the second pass. Specialized collectors such as evidence, certificates, tests and clause coverage retain their single pass and can still report abstract failures.
 
 ### JavaScript bindings and isolated checks
+
+In isolated checks, `MethodSources.auditInputs` includes the original roots and the skipped files in `otherFiles`. The method checker scans both for subclasses that may override a call target before choosing expansion or a checked summary. Only the roots belong to `MethodSources.inputs`, so the audit does not request proofs for skipped files.
 
 The scan for ignored tags skips a detached line comment with `@requires` followed by a dependency name, a comma and prose that fails to parse as an expression. A direct write to a module object keeps its values unknown. The diagnostic explains how to move the state into a parameter for a postcondition.
 

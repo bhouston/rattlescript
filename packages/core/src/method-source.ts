@@ -209,6 +209,8 @@ export class MethodSources {
     readonly replacedNames?: ClassInputs['replacedNames'],
     /** Present only when selecting calls for the checked field summary experiment. */
     readonly frames?: Pick<Options, 'onCheckedFrame'>,
+    /** Include skipped files in isolated source audits without making them proof roots. */
+    readonly auditInputs: readonly string[] = inputs,
   ) {}
 
   /** The files that the method checker has parsed, for every method. */

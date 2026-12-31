@@ -19,6 +19,17 @@ interface Example {
 }
 
 const examples: Example[] = [
+  ...['this.y = k.z;', 'const t = k.z; this.y = t;'].map((write) => ({
+    issue: 2397,
+    reader: 'P.ok',
+    source: `export class P {
+  y: number = 0;
+  put(k: any): void { ${write} }
+  /** @ensures result === true */
+  ok(): boolean { return typeof this.y === 'number'; }
+}`,
+    witness: 'const p = new P(); p.put({}); return p.ok();',
+  })),
   {
     issue: 762,
     reader: 'A.bad',
@@ -175,9 +186,9 @@ export function use(l: L, b: number[]): void { l.n = b[0]!; }`,
   },
 ];
 
-test.each(examples)(
-  'strict stores refuse $reader (#$issue)',
-  async ({ reader, source, other, isolated, witness, existingReason }) => {
+test.each(examples.flatMap((example) => [false, true].map((storeIdentity) => ({ ...example, storeIdentity }))))(
+  'strict stores refuse $reader (#$issue), storeIdentity=$storeIdentity',
+  async ({ reader, source, other, isolated, witness, existingReason, storeIdentity }) => {
     const { outputText } = ts.transpileModule(`${source}\n${other ?? ''}\nfunction run() { ${witness} }`, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
     });
@@ -191,7 +202,7 @@ test.each(examples)(
         files.push(join(dir, 'b.ts'));
         writeFileSync(files[1], other);
       }
-      const { verified, diagnostics } = await verify(files, { isolated, strictStores: true });
+      const { verified, diagnostics } = await verify(files, { isolated, strictStores: true, storeIdentity });
       expect(verified).not.toContain(reader);
       // Some examples also have diagnostics in the writer. Only the reader's own refusal counts.
       const name = reader.slice(reader.lastIndexOf('.') + 1);

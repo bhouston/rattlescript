@@ -1792,7 +1792,7 @@ export class Methods {
       if (files.has(path) || !(this.checked?.generated?.has(path) || ts.sys.fileExists(path))) return;
       files.set(path, this.read(path));
     };
-    for (const path of this.checked?.inputs ?? []) add(resolve(path));
+    for (const path of this.checked?.auditInputs ?? []) add(resolve(path));
     // The loop also reaches the files that it adds.
     for (const file of files.values()) {
       if (this.checked?.generated?.has(resolve(file.fileName + '.js'))) add(resolve(file.fileName + '.js'));
@@ -1895,7 +1895,7 @@ export class Methods {
           yield other;
     // The other files of an isolated check. An ordinary check finds the subclasses in them, and `overridden` has those.
     const known = new Set([...this.filesOf(below)].map((file) => resolve(file.fileName)));
-    for (const path of this.checked?.generated ? [] : (this.checked?.inputs ?? []))
+    for (const path of this.checked?.generated ? [] : (this.checked?.auditInputs ?? []))
       if (!known.has(resolve(path)) && ts.sys.fileExists(path))
         for (const other of derivedClasses(this.read(resolve(path))))
           if (match(other) && !includesClass([cls], other) && this.mayDerive(other, cls)) yield other;
