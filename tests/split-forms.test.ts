@@ -223,6 +223,42 @@ test.each<[string, string, string, string, string, Record<string, string>, strin
   120_000,
 );
 
+test('a trimmed part is a part of the string', async () => {
+  const first = (found: string) =>
+    `for (const raw of s.split('\\n')) { const line = raw.trim(); ${found} } return undefined;`;
+  await prove([
+    ['s: string', 'string | undefined', 'result === undefined || s.includes(result)', first('if (line) return line;')],
+    [
+      's: string',
+      'string | undefined',
+      'result === undefined || s.includes(result)',
+      first("if (line.startsWith('a')) return line.slice(1).trimStart();"),
+    ],
+    ['s: string', 'string', 's.includes(result)', "return s.split(',')[0].trimEnd();"],
+  ]);
+  const wrong = `/** @ensures s.includes(result) */\nexport function f(s: string): string { return s.trim() + 'a'; }`;
+  expect(await check(wrong)).toEqual({ verified: [], messages: ['Postcondition failed'] });
+}, 120_000);
+
+test('some parts joined again are not longer than the string', async () => {
+  const joined = "s.split('/').filter((part) => part !== '.')";
+  await prove([
+    ['s: string', 'string', 'result.length <= s.length', `const p = ${joined}; return p.join('/');`],
+    ['s: string', 'string', 'result.length <= s.length', `const p = ${joined}; return p.join('');`],
+    ['s: string', 'string', 'result.length <= s.length', "const p = s.split(/\\s+/); return p.join(' ');"],
+    [
+      's: string',
+      'string | undefined',
+      "s !== '' || result === undefined",
+      `const named = ${joined}; const rest = named.join('/').replace(/\\/+$/, ''); if (rest === '') return undefined;
+      const parts = rest.split('/'); return parts.some((part) => part === '' || part === '..') ? undefined : rest;`,
+    ],
+  ]);
+  const wrong = (separator: string) => `/** @ensures result.length <= s.length */
+export function f(s: string): string { const p = ${joined}; return p.join('${separator}'); }`;
+  expect((await check(wrong('--'))).verified).toEqual([]);
+}, 240_000);
+
 test('a wrong contract on a part between alternatives fails', async () => {
   const source = (wrong: string) => `/** @ensures result !== '${wrong}' */
 export function f(s: string): string { return s.split(${lines})[1] ?? '-'; }`;

@@ -211,6 +211,11 @@ function replaceTemplates(ctx: Context, source: Seq, regex: string, replacement:
   return visit(source);
 }
 
+/** Whether a term is its first argument after a trim, or a slice of it. */
+const isPart = (ctx: Context, z: Seq) =>
+  ctx.isApp(z) &&
+  (z.decl().kind() === Op.Z3_OP_SEQ_EXTRACT || /^#string\.trim(?:Start|End)?$/.test(String(z.decl().name())));
+
 /** §22.1.3.20: every match of a pattern that is not empty changes, and `value` is put there as it is. */
 function replacedAll(ctx: Context, s: Seq, pattern: Seq, value: Seq, lemma: (fact: Bool) => void): Seq {
   const result = s.replaceAll(pattern, value);
@@ -371,6 +376,12 @@ export function stringOperation(
       // when a helper's contract hides the position of the whole match.
       if (ctx.isApp(needle) && needle.decl().kind() === Op.Z3_OP_SEQ_CONCAT) {
         for (const part of needle.children() as Seq[]) lemma(found.implies(s.contains(part)));
+      }
+      // A string that contains a text contains the trimmed text too, and each slice of it.
+      for (let part = needle; isPart(ctx, part);) {
+        const whole = part.children()[0] as Seq;
+        if (!whole.eqIdentity(s)) lemma(s.contains(whole).implies(s.contains(part)));
+        part = whole;
       }
       return { sort: 'boolean', z: found };
     }
