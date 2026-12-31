@@ -3113,3 +3113,20 @@ test.each<[string, boolean, string?]>([
     expect(result.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
   }
 });
+
+test.each<[string, boolean]>([
+  ['if (a) { this.link = this; } else { this.link = f(); }', true],
+  ['if (a) { this.link = this; } else { this.link = f(); } f();', false],
+  ['this.link = a ? this : f();', true],
+  ['this.link = a ? f() : this;', true],
+  ['this.link = a ? this : f(); f();', false],
+  ['this.link = a ? this : f(this);', false],
+])('conditional self assignment %s', async (body, safe) => {
+  const source = js(body + ' this.y = a;').replace(
+    '/** @type {number} */ a',
+    '/** @type {number} */ a, /** @type {(c?: C) => C} */ f',
+  );
+  const result = await check(source, { isolated: true });
+  if (safe) expect(result.verified, JSON.stringify(result.diagnostics)).toContain('C.read');
+  else expect(result.diagnostics.map((d) => d.message).join()).toMatch(possible);
+});
