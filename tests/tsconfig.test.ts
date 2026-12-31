@@ -1577,3 +1577,63 @@ test('numeric record methods isolate canvas dimensions from unrelated declaratio
   expect((await run('this.width', 'result.width === this.#context.limits.max')).messages.join()).toContain('TS2717');
   expect((await run('this.width', undefined, 'Limits["max"]')).messages.join()).toContain('TS2717');
 });
+
+const joining = `/** @requires xs.length === 0
+ * @ensures result === '' */
+export function joined(xs: readonly string[]): string { return xs.join(','); }
+export class Joiner {
+  /** @requires xs.length === 0
+   * @ensures result === '' */
+  joinAll(xs: readonly string[]): string { return xs.join(','); }
+}`;
+test.each([
+  "export class K { join: unknown; set(): void { this.join = () => 'x'; } } Reflect.apply(K.prototype.set, Array.prototype, []);",
+  "class Same { constructor(o: object) { return o; } } export class K extends Same { join = () => 'x'; } new K(Array.prototype);",
+  "export class K { set(o: object): void { Object.assign(this, o); } } Reflect.apply(K.prototype.set, Array.prototype, [{ join: () => 'x' }]);",
+  "export class K { constructor() { (new.target.prototype as any).join = () => 'x'; } } Reflect.construct(K, [], Array);",
+  joinsInConstructor + 'const target: object = Array.prototype; Object.assign(target, new K());',
+  joinsInConstructor + 'export function f(xs: string[]): void { Object.setPrototypeOf(xs, new K()); }',
+  joinsInConstructor + 'Reflect.construct(K, [], Array);',
+])('a built-in receiver passed to other code in %s', async (patch) => {
+  for (const start of ['', "import './b.js';\n"]) {
+    const report = await check({ 'a.ts': start + joining, 'b.ts': patch, 'tsconfig.json': config() });
+    expect(report.verified, report.messages.join()).not.toContain('joined');
+    expect(report.verified, report.messages.join()).not.toContain('Joiner.joinAll');
+  }
+});
+
+test.each([
+  [
+    "export class K { set(): void { Object.defineProperty(this, 'size', { get: () => 7 }); } } Reflect.apply(K.prototype.set, Set.prototype, []);",
+    '/** @requires s.size === 0\n * @ensures result === 0 */\nexport function size(s: ReadonlySet<number>): number { return s.size; }',
+    'size',
+  ],
+  [
+    'export class K { max: unknown; set(): void { this.max = () => 1; } } Reflect.apply(K.prototype.set, Math, []);',
+    '/** @ensures result === 5 */\nexport function max(): number { return Math.max(4, 5); }',
+    'max',
+  ],
+  [
+    `export function where(): any { const E: any = Error; E.prepareStackTrace = (_: any, sites: any) => sites; return new Error('x').stack ?? ''; }`,
+    `import { where } from './b.js'; export class D {
+      t: string = '';
+      mark(): void { this.t = where(); }
+      /** @ensures result === true */
+      ok(): boolean { return typeof this.t === 'string'; }
+    }`,
+    'D.ok',
+  ],
+])('a built-in receiver changes the value in %s', async (patch, source, name) => {
+  const report = await check({ 'a.ts': source, 'b.ts': patch, 'tsconfig.json': config() });
+  expect(report.verified, report.messages.join()).not.toContain(name);
+});
+
+test('an ordinary receiver passed to a method does not change a built-in', async () => {
+  const report = await check({
+    'a.ts': joining,
+    'b.ts':
+      "export class K { join: unknown; set(): void { this.join = () => 'x'; } } Reflect.apply(K.prototype.set, new K(), []);",
+    'tsconfig.json': config(),
+  });
+  expect(report.verified).toEqual(['Joiner.joinAll', 'joined']);
+});
