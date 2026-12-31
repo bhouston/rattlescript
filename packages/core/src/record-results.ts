@@ -1660,6 +1660,56 @@ function returnedFields(
   return [...made, { kind: 'return', loc, expr: { kind: 'literal', value: 1, loc }, fields }];
 }
 
+// A generic helper may always return the same variant. Keep the call, including its checks and identity,
+// but do not ask it for fields that are absent in every object it constructs.
+function fixedVariant(lowering: Lowering, node: ts.Expression, path: RecordPath, sort: Shape): Expr[] | undefined {
+  if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return;
+  const tag = sort.find((f) => f.tag && f.sort === 'boolean');
+  if (!tag) return;
+  const target = lowering.signatureOf(node.expression);
+  if (
+    !target ||
+    target.trusted ||
+    target.fn.trusted ||
+    !target.fn.recordResult ||
+    target.fn.recordResult.optional ||
+    target.fn.recordResult.array ||
+    target.fn.promise ||
+    !ts.isFunctionDeclaration(target.declaration) ||
+    !target.declaration.typeParameters?.length
+  )
+    return;
+  let fixed: boolean | undefined;
+  const always = returnsLiterals(target.declaration, (literal) => {
+    let found = false;
+    for (const field of literal.properties) {
+      if (!(ts.isPropertyAssignment(field) || ts.isShorthandPropertyAssignment(field)) || !ts.isIdentifier(field.name))
+        return false;
+      if (field.name.text !== tag.name) continue;
+      if (found || !ts.isPropertyAssignment(field)) return false;
+      const kind = field.initializer.kind;
+      if (kind !== ts.SyntaxKind.FalseKeyword && kind !== ts.SyntaxKind.TrueKeyword) return false;
+      const value = kind === ts.SyntaxKind.TrueKeyword;
+      if (fixed !== undefined && fixed !== value) return false;
+      fixed = value;
+      found = true;
+    }
+    return found;
+  });
+  if (!always || fixed === undefined) return;
+  const live = sort.filter((f) => f.when?.tag !== tag.name || f.when.values !== String(!fixed));
+  if (live.length === sort.length) return;
+  const given = fieldsOf(lowering, node, path, live, 'The returned objects');
+  const names = fieldArrays('', live);
+  const loc = location(node);
+  return fieldArrays('', sort).map(({ name, sort }): Expr => {
+    const index = names.findIndex((f) => f.name === name);
+    if (index >= 0 && name !== '[].' + tag.name) return given[index]!;
+    const value: Expr = index < 0 ? padding(elementSort(sort), loc) : { kind: 'literal', value: fixed!, loc };
+    return { kind: 'elements', sort, values: [value], loc };
+  });
+}
+
 /** Return an element of an array of records, or an array of them. */
 export function returnedRecords(
   lowering: Lowering,
@@ -1759,7 +1809,8 @@ export function returnedRecords(
     path = { ...source, name: only };
   }
   if (!value?.checked) checkFields(checker, node, type, array);
-  const fields = fieldsOf(lowering, node, path, result.sort, 'The returned objects');
+  const kept = !result.array && !result.optional && value ? fixedVariant(lowering, node, path, result.sort) : undefined;
+  const fields = kept ?? fieldsOf(lowering, node, path, result.sort, 'The returned objects');
   return [...made, { kind: 'return', loc, expr: { kind: 'length', name: firstField(path).name, loc }, fields }];
 }
 
