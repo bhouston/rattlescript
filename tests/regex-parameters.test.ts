@@ -185,8 +185,8 @@ test.each<[string, string, string, string, RegExp]>([
     'a function as the replacement',
     input,
     'boolean',
-    "return text.replace(pattern, (part) => part + 'b') === text || true;",
-    /^With a pattern of the type RegExp, the replacement must be a string/,
+    'return text.replace(pattern, (part, group: string) => part + group) === text || true;',
+    /^With a pattern of the type RegExp, a replacement function can take only the match/,
   ],
   [
     'new RegExp without an exception',

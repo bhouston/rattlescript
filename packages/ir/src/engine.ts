@@ -5121,6 +5121,7 @@ class Execution {
         // The same holds for a replacement whose text is unknown.
         if ((e.method === 'replace' || e.method === 'replaceAll') && !exactReplacement(e.method, args, e.regex))
           this.fresh++;
+        if ((e.method === 'replaceBy' || e.method === 'match') && e.regex && !exactMatch(e.regex)) this.fresh++;
         if (missing.length)
           return {
             sort: 'nullable',

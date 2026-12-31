@@ -649,6 +649,37 @@ function groupsOf(literal: string): { groups: AST.CapturingGroup[]; elements: AS
 }
 export const hasGroups = (literal: string): boolean => groupsOf(literal).groups.length > 0;
 
+/** For each group, a pattern for its whole text, and whether it takes part in every match. */
+export function groupPatterns(literal: string): { whole?: string; always: boolean }[] {
+  const flags = literal.slice(literal.lastIndexOf('/'));
+  const { branches } = parsed(literal);
+  const always = (node: AST.Node | null): boolean =>
+    !node ||
+    (node.type !== 'Assertion' &&
+      !('alternatives' in node && node.alternatives.length > 1) &&
+      !(node.type === 'Quantifier' && !node.min) &&
+      always(node.parent));
+  // An assertion can ask for a text around the group, and a backreference for another group.
+  return groupsOf(literal).groups.map((group) => ({
+    ...(branches.length && { whole: `/^${group.raw}$${flags}` }),
+    always: always(group),
+  }));
+}
+
+/** A pattern for the whole text of a match, or undefined if an assertion can ask for a text around it. */
+export function wholeMatch(literal: string): { whole: string; min: number } | undefined {
+  if (!parsed(literal).branches.length) return;
+  const at = literal.lastIndexOf('/');
+  const whole = `/^(?:${literal.slice(1, at)})$${literal.slice(at)}`;
+  try {
+    parseRegex(whole);
+  } catch {
+    // An anchor in an alternative is supported in fewer places than one at an end of the pattern.
+    return;
+  }
+  return { whole, min: matchFacts(literal).min };
+}
+
 /**
  * The parts of a replacement text such as `<$1>` for a pattern with this number of groups: texts, and the numbers of
  * groups, where 0 is the match. Undefined for a `$` that can stand for something else.
@@ -740,15 +771,21 @@ export type Place = { from: number; to?: number };
  * Where a match and its groups are, if each match that the pattern allows has them there, or undefined. The match has
  * the index 0. The place of a group follows from what has a fixed width between it and `^` or `$`. A group inside
  * another element has no place, because it may not take part in the match. Record top-level groups that
- * consume at least one code unit in `nonempty`, even when their exact place is unknown.
+ * consume at least one code unit in `nonempty`, even when their exact place is unknown. With `inMatch`, the places are
+ * those in the text of the match.
  */
-export function groupPlaces(literal: string, nonempty?: Set<number>): (Place | undefined)[] | undefined {
+export function groupPlaces(
+  literal: string,
+  nonempty?: Set<number>,
+  inMatch = false,
+): (Place | undefined)[] | undefined {
   const { branches, multiline } = parsed(literal);
   const [branch, ...others] = branches;
-  if (multiline || !branch || others.length) return;
-  const { start, end, items } = branch;
+  if ((multiline && !inMatch) || !branch || others.length) return;
+  const { items } = branch;
+  const [start, end] = [inMatch || branch.start, inMatch || branch.end];
   const { groups, elements: all } = groupsOf(literal);
-  const elements = all.slice(start ? 1 : 0);
+  const elements = all.slice(branch.start ? 1 : 0);
   const widths = items.map(widthOf);
   const sum = (some: (number | undefined)[]) =>
     some.reduce((all, width) => (all === undefined || width === undefined ? undefined : all + width), 0);

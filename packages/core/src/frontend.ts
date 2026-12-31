@@ -157,6 +157,7 @@ import {
 } from './lower-objects.js';
 import { forgetPage } from './page-state.js';
 import { matchRead, matchReads, patternArgument } from './lower-matches.js';
+import { callbackReplacement, replacementLoops, stepReturn } from './lower-replacements.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
 import { mathConstant } from './numeric-limits.js';
@@ -793,7 +794,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       (own.expr.kind === 'field' || ts.isPropertyAccessExpression(node) || ts.isNonNullExpression(node))
       ? narrowed(lowering, node, own, mode)
       : own;
-  const matched = matchRead(lowering, node, scope, mode, use.condition) ?? patternArgument(lowering, node, scope, mode);
+  const matched =
+    callbackReplacement(lowering, node, scope, mode) ??
+    matchRead(lowering, node, scope, mode, use.condition) ??
+    patternArgument(lowering, node, scope, mode);
   if (matched) return matched;
   const loc = location(node);
   const math = mathBinding(node, checker, constants);
@@ -1575,6 +1579,7 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
 
 const statement = (lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] => [
   ...matchReads(lowering, node, scope),
+  ...replacementLoops(lowering, node, scope),
   ...withUpdates(lowering, node, scope, () =>
     withAssignments(lowering, node, scope, () => plainStatement(lowering, node, scope)),
   ),
@@ -1611,6 +1616,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   const given = lowering.fn.generator && yields(lowering, node, scope);
   if (given) return given;
   if (ts.isReturnStatement(node)) {
+    const step = stepReturn(lowering, node, scope);
+    if (step) return step;
     if (returnsVoid && !node.expression) return [complete(loc)];
     if (!node.expression && omits(lowering)) return [returnsNothing(lowering, loc)];
     if (returnsVoid && node.expression) return returnedNothing(lowering, node.expression, scope, loc);
@@ -1651,8 +1658,9 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     return variables(lowering, node.declarationList, scope, ghost);
   }
   const update = ts.isExpressionStatement(node) ? node.expression : undefined;
-  // `matchReads` has lowered `it.next();`.
-  if (update && lowering.matches.has(unwrap(update))) return [];
+  // `matchReads` has lowered `it.next();`, and `replacementLoops` a call whose text nothing reads.
+  if (update && (lowering.matches.has(unwrap(update)) || (ts.isCallExpression(update) && lowering.updates.has(update))))
+    return [];
   // The value of `await e;` is dropped, like that of a call.
   const all = update && promiseAll(lowering, update);
   if (all) return startedTogether(lowering, all, scope);

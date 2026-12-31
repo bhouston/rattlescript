@@ -35,6 +35,7 @@ import {
 } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, narrowTo, once, type Lowering, type Mode } from './lowering.js';
+import { givesFunction } from './inner-functions.js';
 import { optionalPath } from './lower-records.js';
 import { tableRead } from './lower-tables.js';
 import { constantTable, constantText, namedConstant, regexOf, valueSymbol } from './module-scope.js';
@@ -102,7 +103,7 @@ type Pattern = { text: string; regex?: string; match?: Match };
 const withoutGlobal = ({ text: literal }: ts.RegularExpressionLiteral) => literal.replace(/g(?=[a-z]*$)/, '');
 
 /** The pattern of a split or a replacement. One that matches a single text is that text. */
-function patternOf(
+export function patternOf(
   lowering: Lowering,
   node: ts.Expression | undefined,
   global: boolean,
@@ -434,46 +435,73 @@ function partOf(lowering: Lowering, node: ts.Node, split: ts.CallExpression, str
   return { sort: !separator || part > 0 ? optional : 'string', expr };
 }
 
-/** The text before, between and after the uses of the match in a callback such as `(match) => open + match + close`. */
+/** The text of a replacement function that ignores the match and always gives the same literal, as in `() => ''`. */
+export function constantResult(node: ts.Expression): ts.StringLiteralLike | undefined {
+  const fn = unwrap(node);
+  if (!ts.isArrowFunction(fn) || fn.modifiers || fn.parameters.some((p) => !ts.isIdentifier(p.name) || p.initializer))
+    return;
+  if (ts.isBlock(fn.body)) return;
+  const text = unwrap(fn.body);
+  return ts.isStringLiteralLike(text) && !text.text.includes('$') ? text : undefined;
+}
+
+/**
+ * The text before, between and after the uses of the match in a callback such as `(match) => open + match + close`.
+ * Undefined for another form.
+ */
 function aroundMatch(
   lowering: Lowering,
-  node: ts.SignatureDeclaration,
+  given: ts.Expression,
   scope: Scope,
   mode: Mode,
   capture = false,
-): Expr[] {
-  const form =
-    'A function as the replacement is supported only as (match) => open + match + close, where each other part is a string literal or a variable';
-  if (!ts.isArrowFunction(node) || node.modifiers || node.parameters.length !== (capture ? 2 : 1))
-    return fail(node, form);
-  const names = node.parameters.map((param) => {
-    if (!ts.isIdentifier(param.name) || param.dotDotDotToken || param.initializer) return fail(node, form);
-    return param.name.text;
-  });
+): Expr[] | undefined {
+  const node = unwrap(given);
+  if (!ts.isArrowFunction(node) || node.modifiers || node.parameters.length !== (capture ? 2 : 1)) return;
+  if (node.parameters.some((p) => !ts.isIdentifier(p.name) || p.dotDotDotToken || p.initializer)) return;
+  const names = node.parameters.map(({ name }) => (name as ts.Identifier).text);
   const match = names.at(-1)!;
   const texts: Expr[] = [{ kind: 'literal', loc: location(node), value: '' }];
   const add = (right: Expr) => texts.push({ kind: 'binary', op: '+', loc: right.loc, left: texts.pop()!, right });
-  const read = (part: ts.Node): void => {
+  const { checker } = lowering;
+  const read = (part: ts.Node): boolean => {
     const loc = location(part);
     if (ts.isTemplateExpression(part)) {
       add({ kind: 'literal', loc, value: part.head.text });
-      for (const { expression, literal } of part.templateSpans) {
-        read(expression);
+      return part.templateSpans.every(({ expression, literal }) => {
+        if (!read(expression)) return false;
         add({ kind: 'literal', loc, value: literal.text });
-      }
-    } else if (ts.isParenthesizedExpression(part)) read(part.expression);
-    else if (ts.isBinaryExpression(part) && part.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-      read(part.left);
-      read(part.right);
-    } else if (capture && ts.isIdentifier(part) && part.text === names[0])
-      fail(part, 'Use the captured group alone in the replacement');
-    else if (ts.isIdentifier(part) && part.text === match) texts.push({ kind: 'literal', loc, value: '' });
-    else if (ts.isIdentifier(part) || ts.isStringLiteralLike(part)) add(lowering.expected(part, scope, mode, 'string'));
-    else fail(part, form);
+        return true;
+      });
+    }
+    if (ts.isParenthesizedExpression(part)) return read(part.expression);
+    if (ts.isBinaryExpression(part) && part.operatorToken.kind === ts.SyntaxKind.PlusToken)
+      return read(part.left) && read(part.right);
+    if (ts.isIdentifier(part) && part.text === match) texts.push({ kind: 'literal', loc, value: '' });
+    else if (
+      ts.isStringLiteralLike(part) ||
+      (ts.isIdentifier(part) && !names.includes(part.text) && stringType(checker.getTypeAtLocation(part)))
+    )
+      add(lowering.expected(part, scope, mode, 'string'));
+    else return false;
+    return true;
   };
-  read(node.body);
-  return texts.length > 1 ? texts : fail(node, form);
+  return read(node.body) && texts.length > 1 ? texts : undefined;
 }
+
+/** The texts around the one captured run of a global pattern, for a callback such as `(match, run) => open + run + close`. */
+function aroundCapture(lowering: Lowering, call: ts.CallExpression, scope: Scope, mode: Mode) {
+  const [first, given] = call.arguments as unknown as [ts.Expression, ts.Expression];
+  const literal = regexOf(first, lowering.checker, lowering.constants);
+  if (!literal || !/g[a-z]*$/.test(literal.text)) return;
+  const regex = parsed(withoutGlobal(literal), first);
+  const texts = capturePattern(regex) && aroundMatch(lowering, given, scope, mode, true);
+  return texts?.length === 2 ? { regex, texts } : undefined;
+}
+
+/** Whether a replacement function has a form of which more is known than of an arbitrary one. */
+export const keepsMatch = (lowering: Lowering, call: ts.CallExpression, scope: Scope, mode: Mode): boolean =>
+  !!aroundMatch(lowering, call.arguments[1]!, scope, mode) || !!aroundCapture(lowering, call, scope, mode);
 
 const optional = nullable('string', { null: false, undefined: true });
 
@@ -1034,19 +1062,24 @@ export function text(
   if (call.typeArguments || call.arguments.length < shape.required || call.arguments.length > shape.args.length)
     fail(node, `Invalid argument count for String method ${name}`);
   if (name === 'replace' || name === 'replaceAll') {
-    const [first, replacement] = call.arguments as unknown as [ts.Expression, ts.Expression];
+    const [first, given] = call.arguments as unknown as [ts.Expression, ts.Expression];
+    const replacement = constantResult(given) ?? given;
+    const called = givesFunction(lowering, replacement);
     const literal = regexOf(first, checker, lowering.constants);
     const global = !!literal && /g[a-z]*$/.test(literal.text);
-    if (literal && global && ts.isArrowFunction(replacement) && replacement.parameters.length === 2) {
-      const regex = parsed(withoutGlobal(literal), first);
-      if (!capturePattern(regex)) fail(first, 'Expected one captured run between two delimiters outside the run');
-      const around = aroundMatch(lowering, replacement, scope, mode, true);
-      if (around.length !== 2) fail(replacement, 'Use the captured group once in the replacement');
-      const args = [lowering.expected(access.expression, scope, mode, 'string'), ...around];
-      return { sort: 'string', expr: { loc, kind: 'string', method: 'replaceCapture', args, regex } };
-    }
     if (literal && name === 'replaceAll' && !global) fail(first, 'replaceAll throws a TypeError without the g flag');
-    if (literal && !ts.isFunctionLike(replacement)) {
+    const around = called ? aroundMatch(lowering, replacement, scope, mode) : undefined;
+    if (called && !around) {
+      const outside = aroundCapture(lowering, call, scope, mode);
+      if (!outside)
+        return fail(
+          replacement,
+          'In a contract, a callback or an optional chain, a function as the replacement is supported only as (match) => open + match + close, where each other part is a string literal or a variable',
+        );
+      const args: Expr[] = [lowering.expected(access.expression, scope, mode, 'string'), ...outside.texts];
+      return { sort: 'string', expr: { loc, kind: 'string', method: 'replaceCapture', args, regex: outside.regex } };
+    }
+    if (literal && !called) {
       const regex = parsed(global ? withoutGlobal(literal) : literal.text, first);
       const text = written(lowering, replacement);
       const sample: Expr = { kind: 'literal', value: '', loc };
@@ -1058,7 +1091,7 @@ export function text(
         );
       }
     }
-    const by = ts.isFunctionLike(replacement) ? undefined : written(lowering, replacement);
+    const by = called ? undefined : written(lowering, replacement);
     const plain = by !== undefined && !by.includes('$');
     let pattern = literal && patternOf(lowering, first, global, plain ? 'captures ignored' : 'captures');
     // For a match that is always the same text, `$&` and `$1` are constants too.
@@ -1068,12 +1101,11 @@ export function text(
       by === undefined || plain || only === undefined ? undefined : fixedReplacement(only, by, pattern?.regex);
     const known = fixed?.includes('$') ? undefined : fixed;
     if (pattern && known !== undefined) pattern = { text: only! };
-    const around = ts.isFunctionLike(replacement) && aroundMatch(lowering, replacement, scope, mode);
     if (pattern || around || known !== undefined) {
       const operands: Expr[] = [
         lowering.expected(access.expression, scope, mode, 'string'),
         pattern ? { kind: 'literal', loc, value: pattern.text } : lowering.expected(first, scope, mode, 'string'),
-        ...(around || [
+        ...(around ?? [
           known === undefined
             ? lowering.expected(replacement, scope, mode, 'string')
             : ({ kind: 'literal', loc, value: known } as const),
@@ -1096,7 +1128,9 @@ export function text(
     fail(node, `repeat needs a string literal to repeat, or a literal count of at most ${maxRepeat}`);
   const receiver = lowering.expected(access.expression, scope, mode, 'string');
   const args = call.arguments.map((arg, i): Expr =>
-    count === undefined ? lowering.expected(arg, scope, mode, shape.args[i]!) : { kind: 'literal', loc, value: count },
+    count === undefined
+      ? lowering.expected(constantResult(arg) ?? arg, scope, mode, shape.args[i]!)
+      : { kind: 'literal', loc, value: count },
   );
   const expr: Expr = { kind: 'string', loc, method: name as StringMethod, args: [receiver, ...args] };
   return shape.result === 'number' ? integer(lowering, expr) : { sort: shape.result, expr };

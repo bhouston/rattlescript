@@ -58,6 +58,8 @@ const texts = new Set<string>([
   'replace',
   'replaceAll',
   'replaceCapture',
+  'replaceBy',
+  'replaceAllBy',
   'repeat',
   'padStart',
   'padEnd',
