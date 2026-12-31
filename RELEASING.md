@@ -1,6 +1,6 @@
 # Releasing VerifyScript
 
-Merging to `main` runs CI. A maintainer starts a release manually. The public packages `@verifyscript/ir`, `@verifyscript/core`, `verifyscript` and `@verifyscript/typescript-plugin` share a version. The workspace root, `@verifyscript/docs` and `@verifyscript/three` stay private.
+`main` only receives commits that passed CI on `next`. A maintainer starts a release manually. The public packages `@verifyscript/ir`, `@verifyscript/core`, `verifyscript` and `@verifyscript/typescript-plugin` share a version. The workspace root, `@verifyscript/docs` and `@verifyscript/three` stay private.
 
 ## Before the first release
 

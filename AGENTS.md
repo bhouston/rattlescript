@@ -2,11 +2,16 @@
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for project setup and the contribution workflow.
 
-## Merging batches of pull requests
+## Merging pull requests
 
-- Merge independent PRs into `main` as soon as their checks pass and `main` is available. While it is busy, combine related PRs in small groups and run GitHub Actions on each group.
-- For a large queue, keep at least two groups independently mergeable. Stop each group at about half the queue or eight original PRs, whichever is smaller. Count the PRs inside nested merges, too. Split earlier when the changes are large or unrelated.
-- Keep each group on its own branch from `main`. Once a group enters CI, limit further changes to fixes for that group. If one group fails, keep merging the others as they pass.
+Follow [How a change reaches main](CONTRIBUTING.md#how-a-change-reaches-main). In short:
+
+- Open every PR against `next` with `gh pr create --base next`. Never target, merge into or push to `main`. The ci workflow moves `main` to each commit of `next` that passes.
+- Grouping is your job. When related PRs are waiting, combine them on an `integration/` branch cut from `main`, open the group as a PR against `next` and fix whatever its checks find. Group by what the PRs touch, so that changes likely to conflict meet in the group and not on `next`.
+- Keep a group to about 5 to 10 original PRs. Count the PRs inside nested merges, too. Split earlier when the changes are large or unrelated. Once a group enters CI, limit further changes to fixes for that group.
+- Merge a green group into `next` with `gh pr merge --merge`. If one group fails, keep merging the others as they pass.
+- When `next` is red, read the failing job and push a fix to `next`. Do not revert, and do not wait for it to be green before merging other groups.
+- Do not merge `next` into a PR branch. The one exception is an `integration/` branch that conflicts with `next`.
 
 ## Keeping the architecture docs current
 
