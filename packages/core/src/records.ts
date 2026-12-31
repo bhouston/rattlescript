@@ -191,6 +191,38 @@ function namedResult(type: ts.TypeNode, checker: ts.TypeChecker) {
     return declaration.type;
 }
 
+/** Required scalar properties of an inferred TypeScript result made by a literal at every return. */
+export function inferredFields(type: ts.Type, checker: ts.TypeChecker, numeric: Sort): Field[] | undefined {
+  if (!(type.flags & ts.TypeFlags.Object) || checker.getIndexInfosOfType(type).length) return;
+  const fields: Field[] = [];
+  for (const field of type.getProperties()) {
+    const member = field.valueDeclaration;
+    if (
+      !member ||
+      !(ts.isPropertyAssignment(member) || ts.isShorthandPropertyAssignment(member)) ||
+      !ts.isIdentifier(member.name) ||
+      field.name === '__proto__' ||
+      field.name !== member.name.getText() ||
+      field.flags & ts.SymbolFlags.Optional
+    )
+      return;
+    const { flags } = checker.getTypeOfSymbol(field);
+    const sort =
+      flags & ts.TypeFlags.Number
+        ? numeric
+        : flags & ts.TypeFlags.String
+          ? 'string'
+          : flags & ts.TypeFlags.Boolean
+            ? 'boolean'
+            : flags & ts.TypeFlags.BigInt
+              ? 'bigint'
+              : undefined;
+    if (!sort) return;
+    fields.push({ name: field.name, sort });
+  }
+  return fields.length ? fields : undefined;
+}
+
 /** Required scalar data properties of an inline JSDoc type.
  * A fresh literal cannot share mutable storage with its inputs. */
 export function jsdocFields(type: ts.TypeNode | undefined, numeric: Sort): Field[] | undefined {
