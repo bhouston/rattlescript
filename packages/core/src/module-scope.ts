@@ -2,7 +2,16 @@ import { isEntryDeclaration } from './entry-value.js';
 import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import { proofImport } from './proof-imports.js';
-import { arrowIn, frozenValue, onlyTested, tableOf, tableProblem, unwrap, type Table } from './constant-tables.js';
+import {
+  arrowIn,
+  frozenValue,
+  moduleView,
+  onlyTested,
+  tableOf,
+  tableProblem,
+  unwrap,
+  type Table,
+} from './constant-tables.js';
 import {
   assetDeclaration,
   assetExtension,
@@ -86,6 +95,8 @@ function moduleTable(
   constants: Constants,
   files?: ReadonlySet<ts.SourceFile>,
 ): Table | string | undefined {
+  const view = moduleView(d);
+  if (view) return view;
   if (d.initializer && ts.isIdentifier(d.initializer)) {
     const source = namedConstant(d.initializer, checker, constants);
     if (!source || source.getSourceFile() !== d.getSourceFile() || source.end > d.pos) return;
