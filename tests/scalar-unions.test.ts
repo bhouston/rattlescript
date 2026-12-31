@@ -324,7 +324,7 @@ test.each([
     'return 0;',
     'A union of scalar types with undefined cannot have a default',
   ],
-  ['xs: readonly (string | number)[]', 'number', 'return xs.length;', 'found an array'],
+  ['xs: readonly (string | number)[]', 'number', "return typeof xs[0] === 'number' ? 1 : 0;", 'found an array'],
   [
     'm: ReadonlyMap<string, string | number>',
     'number',
@@ -1199,5 +1199,21 @@ export function field(o: { v: O }): number { return typeof o.v === 'number' ? 1 
   const guards = await compile([fixture(held)], { checkedExports: true });
   expect(guards.diagnostics.map((d) => d.message)).toContain(
     'Checked exports cannot check a value that can be a scalar or an object',
+  );
+});
+
+test('a JavaScript number or array result can return its input by name', async () => {
+  const code = (claim: string) => `/**
+ * @param {number[]} a
+ * @returns {number | number[]}
+ * @ensures ${claim}
+ */
+export function flatten(a) {
+  return a.length === 0 ? 0 : a;
+}`;
+  expect(await check(code('a.length !== 0 || result === 0'), 'js')).toEqual({ verified: ['flatten'], messages: [] });
+  expect(await check(code('result === 0'), 'js')).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  expect((await check(code('true').replace('return a.length', 'a.push(1); return a.length'), 'js')).verified).toEqual(
+    [],
   );
 });
