@@ -61,6 +61,7 @@ import {
   inferredFields,
   jsdocFields,
   recordFields,
+  namedResult,
   presentType,
   recordShape,
   extraFields,
@@ -3179,7 +3180,37 @@ export function lower(
           assumed.add(name);
           checkTrusted(node, checker, library);
         }
-        if (isAsync(node) || givesPromise(node)) checkAsync(node, checker, trusts || !!external);
+        const settled =
+          isAsync(node) && !isGenerator(node) && !trusts && !external && node.type && resultAnnotation(node, checker);
+        const record = settled && (ts.isTypeLiteralNode(settled) ? settled : namedResult(settled, checker));
+        const freshRecord =
+          !!record &&
+          !!fulfilled(returnType(node, checker), checker) &&
+          record.members.length > 0 &&
+          record.members.every(
+            (p) =>
+              ts.isPropertySignature(p) &&
+              !p.questionToken &&
+              p.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword) &&
+              p.type &&
+              [
+                ts.SyntaxKind.StringKeyword,
+                ts.SyntaxKind.BooleanKeyword,
+                ts.SyntaxKind.NumberKeyword,
+                ts.SyntaxKind.BigIntKeyword,
+              ].includes(p.type.kind),
+          ) &&
+          returnsLiterals(node, (o) =>
+            o.properties.every(
+              (p) =>
+                (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) &&
+                ts.isIdentifier(p.name) &&
+                p.name.text !== 'then' &&
+                p.name.text !== '__proto__',
+            ),
+          );
+        if (isAsync(node) || givesPromise(node))
+          checkAsync(node, checker, trusts || !!external, undefined, false, freshRecord);
         const trusted = external?.trusted ?? (trusts ? trustedDeclaration(node, name) : undefined);
         const objects: Libraries = new Map();
         const records: NonNullable<Fn['records']> = [];
@@ -3875,7 +3906,7 @@ export function lower(
                     checker,
                     numericPolicy.defaultSort,
                     fail,
-                    trusts,
+                    trusts || freshRecord,
                   ));
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
         // Only the check of the body can show that a result of type `T[]` is a new array.

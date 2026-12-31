@@ -399,13 +399,14 @@ export function checkAsync(
   method?: (param: ts.ParameterDeclaration) => boolean,
   /** The method makes an array of plain objects and gives it without a wait. */
   objects = false,
+  freshRecord = false,
 ) {
   const atOnce = !!method && runsAtOnce(node, checker);
   if (ts.getEffectiveTypeParameterDeclarations(node).length)
     fail(node, 'Type parameters are unsupported in an async function, because a value of such a type can be a promise');
   if (overloaded(node)) fail(node, 'Overloads are unsupported on an async function. Write one signature');
   if (isGenerator(node)) checkGenerator(node, checker, trusted);
-  else checkResult(node, checker, trusted, objects);
+  else if (!freshRecord) checkResult(node, checker, trusted, objects);
   if (trusted) return;
   if (method) resultAnnotation(node, checker);
   for (const param of node.parameters)
