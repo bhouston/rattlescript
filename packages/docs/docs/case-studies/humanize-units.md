@@ -70,6 +70,20 @@ humanizeVolume(1000); // '1km^3'
 
 Regression tests caught both table errors. The selector's contract alone cannot tell whether the caller supplied the right table.
 
+## Why coverage stops here
+
+The proof covers selection and scaling on normal returns. The postconditions leave open which inputs throw and whether the public formatter prints the right text. The regression tests call the public formatter to check rejection and the zero fallback.
+
+Each of the three other functions stops at a construct of its own.
+
+The table lists all 3 functions that are not verified. Some have more than one blocker, and the table counts them once.
+
+| Limitation                                                                                                            | Functions | Example        | Issue                                                                                                                                                                                       |
+| --------------------------------------------------------------------------------------------------------------------- | --------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A function as a result                                                                                                | 1         | `createHelper` | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                 |
+| The contents of a constant table of objects, and powers of ten that are no safe integer or have a calculated exponent | 1         | `metricPowers` | [#2553](https://github.com/bhouston/verifyscript/issues/2553), [#2676](https://github.com/bhouston/verifyscript/issues/2676), [#2945](https://github.com/bhouston/verifyscript/issues/2945) |
+| A list that a pattern takes from one of two objects, and `Intl.NumberFormat`                                          | 1         | `humanizeUnit` | [#2803](https://github.com/bhouston/verifyscript/issues/2803), [#2946](https://github.com/bhouston/verifyscript/issues/2946)                                                                |
+
 ## Where the contracts and fixes are
 
 - **The contracts:** [PR #74](https://github.com/bhouston/humanize-units/pull/74) has the first contract and the CI check, and [PR #82](https://github.com/bhouston/humanize-units/pull/82) has the `scaleValue` contract and the full selection rule.
@@ -95,6 +109,12 @@ We wrote the contracts in JSDoc and installed `verifyscript` as a development de
 
 The [study contracts](https://github.com/bhouston/humanize-units/blob/main/src/humanizeUnit.ts) require a scale of one to preserve the value, including the sign of zero. They also check that scaling NaN produces NaN.
 
+## Scope
+
+The total counts the functions in `src`. The helpers for each quantity, such as `humanizeArea`, are results of `createHelper` and do not count as functions of their own. The total leaves out callbacks and functions inside other functions.
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 1 of the 2 contracts allows only one result for each permitted input. The review gives no answer for the last one.
+
 ## Run it yourself
 
 ```sh
@@ -104,10 +124,4 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 2 functions. Last checked with VerifyScript 0.0.21.
-
-## Limits to further coverage
-
-The proof covers selection and scaling on normal returns. The helper factory, the table builder and the public formatter remain unchecked. The postconditions leave open which inputs throw and whether the public formatter prints the right string. The regression tests call the public formatter to check rejection and the zero fallback. The formatter reads a shared defaults object through optional parameters ([#1414](https://github.com/bhouston/verifyscript/issues/1414)).
-
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 1 of the 2 contracts allows only one result for each permitted input. The review gives no answer for the last one.
+The check verifies 2 functions. The project uses VerifyScript 0.0.21. We last checked it with 0.0.24, with the same result.

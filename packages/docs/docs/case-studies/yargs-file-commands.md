@@ -44,11 +44,33 @@ sidebar_label: yargs-file-commands
 
 **The correct behavior.** The [regression test and fix](https://github.com/bhouston/yargs-file-commands/pull/118/files) cover both plural directory names, both kinds of path separator and an explicit override of the defaults. A directory named `my__tests__tools` stays visible. This is a filesystem test, outside the five helper proofs.
 
+## Why coverage stops here
+
+The contracts cover path parsing and the choice of names. Which files a directory scan visits also depends on the file system. The other functions load command files and pass command modules of yargs on, mostly in async functions. Support for objects as their results would extend coverage the most.
+
+The table lists all 20 functions that are not verified. Some have more than one blocker, and the table counts them once.
+
+| Limitation                                                                                                                                         | Functions | Example                               | Issue                                                                                                                                                                                       |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Nothing to state: the handlers and builders of the command files for the tests, and an empty handler                                               | 7         | `noopHandler`                         | None                                                                                                                                                                                        |
+| Async functions with an object or a list of objects as the result                                                                                  | 4         | `fileCommands`                        | [#2597](https://github.com/bhouston/verifyscript/issues/2597)                                                                                                                               |
+| Lists of tree nodes, whose type is an intersection with a union                                                                                    | 3         | `buildSegmentTree`                    | [#2285](https://github.com/bhouston/verifyscript/issues/2285)                                                                                                                               |
+| Async functions inside another function. One of them also reads a directory                                                                        | 2         | `scanDirectory`                       | [#491](https://github.com/bhouston/verifyscript/issues/491), [#1422](https://github.com/bhouston/verifyscript/issues/1422)                                                                  |
+| Command modules of yargs, with fields that are a text or a list, or a function or a dictionary, and a function as a parameter of an async function | 2         | `validatePositionals`                 | [#2598](https://github.com/bhouston/verifyscript/issues/2598), [#2782](https://github.com/bhouston/verifyscript/issues/2782), [#2814](https://github.com/bhouston/verifyscript/issues/2814) |
+| A text or a list as a parameter in a project with the types of Node.js, and `exec` in a loop                                                       | 1         | `extractPositionalsFromCommandString` | [#2678](https://github.com/bhouston/verifyscript/issues/2678), [#2834](https://github.com/bhouston/verifyscript/issues/2834)                                                                |
+| A cast of an unknown value to an object type                                                                                                       | 1         | `defineCommand`                       | [#2951](https://github.com/bhouston/verifyscript/issues/2951)                                                                                                                               |
+
 ## How it was integrated
 
 We wrote the [contracts](https://github.com/bhouston/yargs-file-commands/pull/114/files) in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/yargs-file-commands`. GitHub Actions checks pull requests.
 
 The [study contracts](https://github.com/bhouston/yargs-file-commands/tree/main/packages/yargs-file-commands/src/lib) check that both default command names map to `$0` and that every registered positional is missing when none are declared.
+
+## Scope
+
+The total counts the functions in `packages/yargs-file-commands/src`, including six functions of the command files in `src/lib/fixtures`. It leaves out callbacks and functions inside other functions.
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 3 of the 5 contracts allow only one result for each permitted input, and 1 of these repeats the body of the function. The review gives no answer for the other 2.
 
 ## Run it yourself
 
@@ -59,10 +81,4 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 5 functions. Last checked with VerifyScript 0.0.21.
-
-## Limits to further coverage
-
-The contracts cover path parsing. Which files a directory scan visits also depends on the file system. A command can be a string or an array of strings in an optional parameter ([#1412](https://github.com/bhouston/verifyscript/issues/1412)).
-
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 3 of the 5 contracts allow only one result for each permitted input, and 1 of these repeats the body of the function. The review gives no answer for the other 2.
+The check verifies 5 functions. The project uses VerifyScript 0.0.21. We last checked it with 0.0.24, with the same result.

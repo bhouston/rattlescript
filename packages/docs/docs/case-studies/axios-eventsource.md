@@ -112,6 +112,27 @@ An invalid encoding made the decoder constructor throw after the client had lock
 
 The client [constructs the decoder](https://github.com/bhouston/axios-eventsource/pull/100/files) before taking the lock and releases the reader in a `finally` block.
 
+## Why coverage stops here
+
+The client is a class that extends `EventTarget` and overrides `addEventListener` and `removeEventListener`. VerifyScript refuses every member of such a class, so support for these overrides would extend coverage the most. In a copy without the overrides, five accessors, such as `readyState` and `url`, can be checked.
+
+The loop that reconnects is an async function inside the method `_start`. It carries the delay and the last event ID between attempts and stays unchecked, as does the body of the parser. VerifyScript can check [async generators of scalar values and their consumers](../supported/async.md#async-generators), but these events are objects.
+
+The table lists all 23 functions that are not verified. Some have more than one blocker, and the table counts them once.
+
+| Limitation                                                                                                                                         | Functions | Example                           | Issue                                                                                                                                                                                                                                                      |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Members of `AxiosEventSource`, which extends `EventTarget` and overrides two of its methods. Some of them also use an `AbortController` in a field | 13        | `AxiosEventSource.close`          | [#2828](https://github.com/bhouston/verifyscript/issues/2828), [#2942](https://github.com/bhouston/verifyscript/issues/2942)                                                                                                                               |
+| Async functions with an object as the result or an `AbortSignal` as a parameter, and `await` of a new promise                                      | 2         | `resolveAuthHeaders`              | [#2597](https://github.com/bhouston/verifyscript/issues/2597), [#2598](https://github.com/bhouston/verifyscript/issues/2598), [#2652](https://github.com/bhouston/verifyscript/issues/2652)                                                                |
+| An async generator that yields objects. It also reads and decodes a stream                                                                         | 1         | `parseSseStream`                  | [#2290](https://github.com/bhouston/verifyscript/issues/2290), [#2943](https://github.com/bhouston/verifyscript/issues/2943)                                                                                                                               |
+| `typeof btoa === 'function'`, `btoa`, `TextEncoder` and `Buffer.from`                                                                              | 1         | `toBase64`                        | [#2290](https://github.com/bhouston/verifyscript/issues/2290), [#2714](https://github.com/bhouston/verifyscript/issues/2714), [#2861](https://github.com/bhouston/verifyscript/issues/2861), [#2868](https://github.com/bhouston/verifyscript/issues/2868) |
+| `new URL(text)` and its fields                                                                                                                     | 1         | `getOrigin`                       | [#2448](https://github.com/bhouston/verifyscript/issues/2448)                                                                                                                                                                                              |
+| A cast of an object to another object type                                                                                                         | 1         | `getResponseUrl`                  | [#2944](https://github.com/bhouston/verifyscript/issues/2944)                                                                                                                                                                                              |
+| A field whose name is no identifier, such as `content-type`                                                                                        | 1         | `isEventStreamResponse`           | [#2866](https://github.com/bhouston/verifyscript/issues/2866)                                                                                                                                                                                              |
+| A parameter that is a boolean or an object                                                                                                         | 1         | `isSchemaAddEventListenerOptions` | [#2456](https://github.com/bhouston/verifyscript/issues/2456)                                                                                                                                                                                              |
+| A property of an unknown value after a cast                                                                                                        | 1         | `isAxiosInstance`                 | [#2460](https://github.com/bhouston/verifyscript/issues/2460)                                                                                                                                                                                              |
+| An arrow function whose constant has a type with overloads                                                                                         | 1         | `axiosEventSource`                | [#2726](https://github.com/bhouston/verifyscript/issues/2726)                                                                                                                                                                                              |
+
 ## How it was integrated
 
 We wrote the [contracts](https://github.com/bhouston/axios-eventsource/pull/108/files) in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/axios-eventsource`. GitHub Actions checks pull requests.
@@ -122,6 +143,12 @@ The [reconnect configuration contract](https://github.com/bhouston/axios-eventso
 
 We checked five [additional study contracts](https://github.com/bhouston/axios-eventsource/blob/main/packages/axios-eventsource/src/reconnect.ts) on the same reconnect helpers. With no options, the first delay is 1,000 ms and the maximum is 30,000 ms. The retry limit stays undefined exactly when the caller omits it or supplies `undefined`. A valid maximum takes effect unless the initial delay is larger. A missing or `NaN` maximum uses the same rule with 30,000 ms. Each backoff step doubles the delay up to the effective maximum.
 
+## Scope
+
+The total counts the functions, methods and accessors in `packages/axios-eventsource/src`. It leaves out constructors, callbacks and functions inside other functions.
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 3 of the 7 contracts allow only one result for each permitted input. One more allows more than one result for some input. The review gives no answer for the other 3.
+
 ## Run it yourself
 
 ```sh
@@ -131,10 +158,4 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 7 functions. Last checked with VerifyScript 0.0.21.
-
-## Limits to further coverage
-
-The reconnect handler consumes parsed events from an [async generator](https://github.com/bhouston/verifyscript/issues/1406) inside a local async function. VerifyScript checks [bounded consumers of scalar values](../supported/async.md#bounded-async-iteration). The nested handler and generator body remain unchecked, including how they carry the delay and last event ID between attempts.
-
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 3 of the 7 contracts allow only one result for each permitted input. One more allows more than one result for some input. The review gives no answer for the other 3.
+The check verifies 7 functions. The project uses VerifyScript 0.0.21. We last checked it with 0.0.24, with the same result.
