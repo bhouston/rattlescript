@@ -305,6 +305,18 @@ function namesGeneric(alias: ts.Declaration): boolean {
   return !!type && ts.isTypeReferenceNode(type) && !!type.typeArguments && !arrayNames.has(type.typeName.getText());
 }
 
+/** Intersecting string with an empty record leaves all strings admissible. */
+function openString(type: ts.Type) {
+  return (
+    type.isIntersection() &&
+    type.types.some((t) => t.flags & ts.TypeFlags.String) &&
+    type.types.every(
+      (t) =>
+        t.flags & ts.TypeFlags.String || (t.flags & ts.TypeFlags.Object && !t.getProperties().length && harmless(t)),
+    )
+  );
+}
+
 /** The sort of a scalar type. `nil` names the null or undefined beside it, which the caller has removed. */
 export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
   refuseEnum(type, node);
@@ -331,7 +343,7 @@ export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
   if (type.flags & ts.TypeFlags.BigIntLike) return 'bigint';
   if (type.flags & ts.TypeFlags.NumberLike) return 'number';
   if (type.flags & ts.TypeFlags.BooleanLike) return 'boolean';
-  if (type.flags & ts.TypeFlags.StringLike) return 'string';
+  if (type.flags & ts.TypeFlags.StringLike || openString(type)) return 'string';
   if (
     type.isIntersection() &&
     (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)) &&
@@ -602,6 +614,30 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
   visit(node);
 }
 
+/** A string constraint can also carry a phantom brand. A cast proves only the string. */
+function brandedString(type: ts.Type) {
+  return (
+    type.isIntersection() &&
+    type.types.some((t) => t.flags & ts.TypeFlags.String) &&
+    type.types.every(
+      (t) =>
+        t.flags & ts.TypeFlags.String ||
+        (t.flags & ts.TypeFlags.Object &&
+          t
+            .getSymbol()
+            ?.declarations?.every(
+              (d) =>
+                ts.isTypeLiteralNode(d) &&
+                d.members.every(
+                  (m) =>
+                    ts.isPropertySignature(m) &&
+                    m.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ReadonlyKeyword),
+                ),
+            )),
+    )
+  );
+}
+
 /**
  * Whether `x as T` is a result of a function `f<T extends string>(...): T`. It claims only that the result is a string,
  * and `refuseCastResult` keeps callers from a claim about T.
@@ -625,7 +661,10 @@ export function castResult(node: ts.AssertionExpression, checker: ts.TypeChecker
   const signature = checker.getSignatureFromDeclaration(code);
   // Not the constraint 'a' | 'b', and no name of a type, which could be a numeric one.
   return (
-    own?.kind === ts.SyntaxKind.StringKeyword && !!signature && checker.getReturnTypeOfSignature(signature) === type
+    (own?.kind === ts.SyntaxKind.StringKeyword ||
+      (!!own && ts.isIntersectionTypeNode(own) && brandedString(checker.getTypeFromTypeNode(own)))) &&
+    !!signature &&
+    checker.getReturnTypeOfSignature(signature) === type
   );
 }
 
@@ -742,6 +781,8 @@ function parameterizedSort(
   const constraint = parameter.getConstraint();
   const own = constraint ? nilOf(constraint) : { null: true, undefined: true };
   const value = constraint && checker.getNonNullableType(constraint);
+  if (value && brandedString(value))
+    return nullable('string', { null: nil.null || own.null, undefined: nil.undefined || own.undefined });
   const scalars = (value?.isUnion() ? value.types : [value]).map((t) =>
     [ts.TypeFlags.BigIntLike, ts.TypeFlags.NumberLike, ts.TypeFlags.BooleanLike, ts.TypeFlags.StringLike].find(
       (flags) => t && t.flags & flags,
@@ -1031,6 +1072,20 @@ export function aliased(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode
   return alias.typeExpression && ts.isJSDocTypeExpression(alias.typeExpression) ? alias.typeExpression.type : undefined;
 }
 
+// Substitute only the whole element parameter. Data<uint8> must keep the written
+// range, and Data<T> = (T | null)[] must not lose null.
+function directArray(body: ts.TypeNode, checker: ts.TypeChecker) {
+  const inner = ts.isTypeOperatorNode(body) && body.operator === ts.SyntaxKind.ReadonlyKeyword ? body.type : body;
+  if (ts.isArrayTypeNode(inner) && ts.isTypeReferenceNode(inner.elementType))
+    return { element: inner.elementType, readonly: inner !== body };
+  if (!ts.isTypeReferenceNode(inner) || !builtIn(checker.getSymbolAtLocation(inner.typeName)?.declarations?.[0]))
+    return;
+  const name = inner.typeName.getText();
+  const element = inner.typeArguments?.[0];
+  if ((name === 'ReadonlyArray' || name === 'Array') && element && ts.isTypeReferenceNode(element))
+    return { element, readonly: name === 'ReadonlyArray' };
+}
+
 /**
  * The type of the elements that an array type names, and whether the array is readonly. The TypeScript type does not say
  * that an element is a `uint8`, so this follows parentheses, `Readonly` and aliases to the place that names it. `type`
@@ -1091,6 +1146,21 @@ export function arrayType(
         readonly: arraysIn(type, checker).every((array) => array?.readonly),
       }
     );
+  if (ts.isTypeReferenceNode(type) && checker.isArrayType(checker.getTypeFromTypeNode(type))) {
+    const alias = resolveSymbol(type.typeName, checker)?.declarations?.find(ts.isTypeAliasDeclaration);
+    const parameter = alias?.typeParameters?.[0];
+    const value = type.typeArguments?.[0] ?? parameter?.default;
+    if (alias && parameter && alias.typeParameters?.length === 1 && value) {
+      const direct = directArray(alias.type, checker);
+      const given = checker.getTypeFromTypeNode(value);
+      if (
+        direct &&
+        checker.getSymbolAtLocation(direct.element.typeName) === checker.getSymbolAtLocation(parameter.name) &&
+        (anything(given) || knownSort(given))
+      )
+        return { type, element: elementNode(value), readonly: direct.readonly };
+    }
+  }
   return arrayType(aliased(type, checker), checker);
 }
 
@@ -1450,7 +1520,15 @@ export function parameterSort(
     return collection.sort;
   }
   const array = arraySort(annotation, checker, policy, 'parameter');
-  if (nil && !array && !param.initializer && opaqueUnion(checker.getTypeAtLocation(param))) {
+  // A structural record may itself be an array. Leave both alternatives
+  // unrestricted and require a runtime guard before reading a length.
+  const given = checker.getTypeAtLocation(param);
+  const recordOrArray =
+    given.isUnion() &&
+    given.types.every((t) => t.flags & ts.TypeFlags.Object) &&
+    given.types.some((t) => checker.isArrayType(t)) &&
+    given.types.some((t) => !checker.isArrayLikeType(t));
+  if (nil && !array && !param.initializer && (opaqueUnion(given) || recordOrArray)) {
     refuseRestricted(annotation, checker, policy);
     return 'unknown';
   }

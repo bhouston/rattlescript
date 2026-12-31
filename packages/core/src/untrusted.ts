@@ -657,6 +657,33 @@ function canonicalInferredType(type: string) {
   const file = ts.createSourceFile('type.ts', 'type T = ' + type, ts.ScriptTarget.Latest);
   const ranges: [number, number, string][] = [];
   visitAll(file, (node) => {
+    // A mapped type such as { readonly [K in Keys]: K } can expose the same
+    // permutation as its keys. Never reorder overloads or computed properties.
+    if (
+      ts.isTypeLiteralNode(node) &&
+      node.members.length > 1 &&
+      node.members.every(
+        (member) =>
+          ts.isPropertySignature(member) &&
+          !member.questionToken &&
+          member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword) &&
+          (ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) &&
+          member.type &&
+          ts.isLiteralTypeNode(member.type) &&
+          ts.isStringLiteral(member.type.literal) &&
+          member.name.text === member.type.literal.text,
+      )
+    )
+      ranges.push([
+        node.getStart(file),
+        node.end,
+        '{ ' +
+          node.members
+            .map((m) => m.getText(file))
+            .toSorted()
+            .join(' ') +
+          ' }',
+      ]);
     if (ts.isUnionTypeNode(node) && node.types.every(ts.isLiteralTypeNode))
       ranges.push([
         node.getStart(file),
@@ -671,10 +698,10 @@ function canonicalInferredType(type: string) {
 }
 
 // Independent checkers can intern literals in different orders. Normalize only
-// literal unions, preserving all other syntax, including a possible undefined.
+// literal unions and readonly key maps, preserving a possible undefined.
 export function sameInferredType(a: string, b: string | undefined): boolean {
   if (a === b) return true;
-  if (!b || a.length !== b.length || !a.includes('|') || !b.includes('|')) return false;
+  if (!b || a.length !== b.length || !(/[|{]/.test(a) && /[|{]/.test(b))) return false;
   return canonicalInferredType(a) === canonicalInferredType(b);
 }
 
