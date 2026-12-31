@@ -1834,3 +1834,20 @@ test('an array in the data of safeParse needs a check of success of the same res
     cases.map(([, field, tag = 'r.success']) => `${field} can be read only if ${tag} is true`),
   );
 });
+
+test.each([
+  'export type Model = { name: string };',
+  "import { z } from 'zod'; export const Schema = z.object({ name: z.string() }); export type Model = z.infer<typeof Schema>;",
+])('a class method returns a fresh object with the imported shape %s', async (model) => {
+  fixture(model, 'schema-model.ts');
+  const source = `import type { Model } from './schema-model.js';
+    export class Factory {
+      /** @ensures result.name === name */
+      make(name: string): Model { return { name }; }
+    }`;
+  expect((await check(source)).diagnostics).toEqual([]);
+  expect((await check(source.replace('===', '!=='))).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: expect.any(Object),
+  });
+});

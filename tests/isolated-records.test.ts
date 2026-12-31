@@ -150,3 +150,25 @@ test('a @typedef in front of another statement (#1979)', async () => {
   expect(messages).toContainEqual(expect.stringContaining("Property 'z' does not exist"));
   expect(messages).toContainEqual(expect.stringContaining("Cannot find name 'WithClass'"));
 });
+
+test('a numeric parameter field can coexist with a nested nullable object', async () => {
+  const source = `export class B {
+    /** @type {Set<number>} */
+    ids;
+    constructor() { this.ids = new Set(); }
+    /** @param {{id: number, name: {value: string} | null}} identifier
+     * @returns {boolean}
+     * @ensures result === this.ids.has(identifier.id)
+     */
+    used(identifier) { return this.ids.has(identifier.id); }
+  }`;
+  expect(await check(source)).toMatchObject({ verified: ['B.used'], diagnostics: [] });
+  expect((await check(source.replace('===', '!=='))).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: expect.any(Object),
+  });
+  expect(
+    (await check(source.replace('return this.ids.has(identifier.id);', 'return identifier.name === null;')))
+      .diagnostics[0]?.message,
+  ).toContain('Undeclared numeric record field name');
+});

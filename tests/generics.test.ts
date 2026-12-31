@@ -305,6 +305,27 @@ test('a cast of the result to a type parameter says only that it is a string', a
   expect(messages).toEqual(['Postcondition failed', 'Postcondition failed']);
 });
 
+test('a cast to Uppercase<T> gives no unproved literal to a caller', async () => {
+  const { verified, messages } = await check(`
+    /** @ensures result === text */
+    export function unchanged<T extends string>(text: T): Uppercase<T> { return text as Uppercase<T>; }
+    /** @ensures result === 'A' */
+    export function wrong(): string { return unchanged('a'); }`);
+  expect(verified).toEqual(['unchanged']);
+  expect(messages).toEqual([expect.stringContaining('unchanged casts its result to a type parameter')]);
+});
+
+test('conditional result cannot swap the number and string branches', async () => {
+  const { verified, messages } = await check(`
+    type Inverted<T> = T extends string ? number : string;
+    /** @ensures true */
+    export function wrong<T extends string | number>(value: T): Inverted<T> {
+      return value as unknown as Inverted<T>;
+    }`);
+  expect(verified).toEqual([]);
+  expect(messages).toEqual([expect.stringContaining('Expected bigint, number, boolean or string')]);
+});
+
 test('a cast to a branded string cannot prove the brand for a caller', async () => {
   const { verified, messages } = await check(`
     /** @ensures result === value */
@@ -738,6 +759,22 @@ test.each([
   const { verified, messages } = await check(`${held}\n/** @ensures true */\nexport function f${head} { ${body} }`);
   expect(verified).toEqual(['one']);
   expect(messages).toEqual([expect.stringContaining(message)]);
+});
+
+test('a generic class can read the length of an array of its type parameter', async () => {
+  const source = `export class Tokens<T> {
+    /** @ensures count: result === tokens.length */
+    count(tokens: readonly T[]): number { return tokens.length; }
+  }`;
+  expect(await check(source)).toMatchObject({ verified: ['Tokens.count'], messages: [] });
+  expect((await check(source.replace('return tokens.length;', 'return tokens[0] ? 1 : 0;'))).messages[0]).toContain(
+    'Arrays of T are unsupported here',
+  );
+  expect((await check(source.replace('===', '!=='))).diagnostics[0]).toMatchObject({
+    clause: 'count',
+    message: expect.stringMatching(/^Postcondition failed/),
+    counterexample: expect.any(Object),
+  });
 });
 
 test('angle bracket casts cannot promise a generic string result to callers', async () => {

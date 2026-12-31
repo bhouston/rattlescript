@@ -1,11 +1,12 @@
 import ts from 'typescript';
 import { numericConstructor, numericGetters } from './untrusted.js';
 import { commentText as type } from './contract-docs.js';
+import { intersectionFields } from './records.js';
 import { arrayType } from './declared-sorts.js';
 import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { hasContractTag, trustedBody } from './contract-expression.js';
 import { contractClass, isStaticMember, otherClass, plainClass } from './methods.js';
-import { memberKey, moduleWrites, storing } from './module-writes.js';
+import { memberKey, moduleWrites, returnsOnly, storing } from './module-writes.js';
 import { boundArrow, resolveSymbol } from './module-scope.js';
 import { mayDerive } from './patches.js';
 import { viewNamed } from './lower-views.js';
@@ -76,15 +77,57 @@ const universal = (node: ts.TypeNode): boolean =>
 const numberLike = (t: ts.Type): boolean =>
   t.isUnion() ? t.types.every(numberLike) : !!(t.flags & ts.TypeFlags.NumberLike);
 
+// Fresh object results can use the inline record checker even when the annotation is an imported alias.
+// Only the scalar shape matters. The method makes the object itself, so no accessor can come from the caller.
+function freshResult(method: ts.MethodDeclaration, checker: ts.TypeChecker) {
+  const node = method.type;
+  if (!node || !ts.isTypeReferenceNode(node) || !method.body || !returnsOnly(method.body, ts.isObjectLiteralExpression))
+    return;
+  const alias = resolveSymbol(node.typeName, checker)?.declarations;
+  if (
+    alias?.length !== 1 ||
+    !ts.isTypeAliasDeclaration(alias[0]!) ||
+    alias[0]!.getSourceFile() === method.getSourceFile()
+  )
+    return;
+  const result = checker.getTypeFromTypeNode(node);
+  if (
+    !(result.flags & ts.TypeFlags.Object) ||
+    result.getCallSignatures().length ||
+    result.getConstructSignatures().length ||
+    checker.getIndexInfosOfType(result).length
+  )
+    return;
+  const fields: string[] = [];
+  for (const field of result.getProperties()) {
+    if (
+      !(field.flags & ts.SymbolFlags.Property) ||
+      field.flags & ts.SymbolFlags.Optional ||
+      field.name === '__proto__' ||
+      !/^[a-zA-Z_$][a-zA-Z_$0-9]*$/.test(field.name)
+    )
+      return;
+    const value = checker.getTypeOfSymbolAtLocation(field, node);
+    if (!(value.flags & (ts.TypeFlags.String | ts.TypeFlags.Number | ts.TypeFlags.Boolean | ts.TypeFlags.BigInt)))
+      return;
+    fields.push(field.name + ': ' + checker.typeToString(value));
+  }
+  if (fields.length) return '{ ' + fields.join(', ') + ' }';
+}
+
 // The members of an interface or object type as a class of data fields. The
 // `structural` tag records that any object of that shape may be passed.
-function structural(name: string, node: ts.Declaration, local: boolean): string | undefined {
+function structural(name: string, node: ts.Declaration, local: boolean, checker: ts.TypeChecker): string | undefined {
   const members = ts.isInterfaceDeclaration(node)
     ? !node.heritageClauses && !node.typeParameters && node.members
-    : ts.isTypeAliasDeclaration(node) && !node.typeParameters && ts.isTypeLiteralNode(node.type) && node.type.members;
+    : ts.isTypeAliasDeclaration(node) &&
+      !node.typeParameters &&
+      (ts.isTypeLiteralNode(node.type)
+        ? node.type.members
+        : ts.isIntersectionTypeNode(node.type) && intersectionFields(node.type, checker));
   if (!members) return;
   const simple = (t: ts.TypeNode): boolean =>
-    local ||
+    (local && t.getSourceFile() === node.getSourceFile()) ||
     ts.isToken(t) ||
     ts.isLiteralTypeNode(t) ||
     (ts.isUnionTypeNode(t) && t.types.every(simple)) ||
@@ -226,7 +269,8 @@ function context(
     const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
     const [declaration, ...rest] = target?.declarations ?? [];
     named(id.text, target?.valueDeclaration);
-    const shape = declaration && !rest.length && structural(id.text, declaration, declaration.parent === program);
+    const shape =
+      declaration && !rest.length && structural(id.text, declaration, declaration.parent === program, checker);
     if (declaration && ts.isTypeAliasDeclaration(declaration) && classArrays.has(declaration))
       text += `/** @typedef {${type(declaration.type)}} ${id.text} */\n`;
     else if (shape) text += shape;
@@ -613,7 +657,8 @@ export function classesAsJavaScript(
         remove(param.type, param.type.getFullStart() - 1);
       }
       if (method.type) {
-        tags.push('@returns {' + (numericArray(same.type) ?? annotation(method.type, same.type)) + '}');
+        const record = ts.isMethodDeclaration(same) ? freshResult(same, checker) : undefined;
+        tags.push('@returns {' + (record ?? numericArray(same.type) ?? annotation(method.type, same.type)) + '}');
         remove(method.type, method.type.getFullStart() - 1);
       }
       document(method, tags);

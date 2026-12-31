@@ -513,7 +513,7 @@ test.each([
     'return x.toString === undefined ? 0 : 1;',
     'Every object has a member toString',
   ],
-  ['x: readonly (readonly number[] | null)[]', 'return 0;', 'need the type directly, as in (number | null)[]'],
+  ['x: readonly (readonly number[] | null)[]', 'return x[0]!.length;', 'Array index out of bounds'],
   ['x: readonly (number | null)[]', 'const y: readonly number[] = x as number[]; return y.length;', ''],
   ['x: int', 'const y = [null, x]; return y.length;', 'Declare the type of an array whose first element is null'],
   ['x: boolean', 'const y: (boolean | null)[] = [x]; y.push(null); return 0;', 'numeric, bigint or string type'],
