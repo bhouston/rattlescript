@@ -2526,7 +2526,7 @@ function lowerWith(
       const { elements: type, items, field: arrayField } = object.object ?? {};
       const binding =
         !arrayField &&
-        (type || !items) &&
+        (type ?? !items) &&
         ts.isIdentifier(node.expression) &&
         localDeclaration(node.expression, checker);
       const parameter = binding && ts.isParameter(binding);
