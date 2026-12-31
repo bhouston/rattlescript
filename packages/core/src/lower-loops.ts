@@ -1,5 +1,6 @@
 import { bucketStep } from './bucket-results.js';
 import ts from 'typescript';
+import { iterationTable, tableOf } from './constant-tables.js';
 import type { Expr, Scalar, Sort, Stmt } from '@verifyscript/ir';
 import {
   arrayName,
@@ -482,6 +483,61 @@ function forAwait(lowering: Lowering, node: ts.ForOfStatement, scope: Scope): St
   ];
 }
 
+// A short search of a fixed list can run in order, including the first iteration.
+function searchTable(lowering: Lowering, node: ts.ForOfStatement, binding: ts.BindingName, scope: Scope) {
+  const { checker, constants } = lowering;
+  if (lowering.projected || !ts.isIdentifier(node.expression)) return;
+  const d = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+  if (!d || !ts.isVariableDeclaration(d) || !constants.has(d)) return;
+  const table = tableOf(d);
+  const entries = typeof table === 'object' && iterationTable(d, table);
+  if (!entries) return;
+  const body = ts.isBlock(node.statement) ? node.statement.statements : [node.statement];
+  const first = body[0];
+  if (
+    body.length !== 1 ||
+    !first ||
+    !ts.isIfStatement(first) ||
+    first.elseStatement ||
+    !ts.isReturnStatement(first.thenStatement)
+  )
+    fail(node, 'Search a list of functions or patterns with if (test) return value');
+  if (entries.functions) {
+    const symbol = checker.getSymbolAtLocation(binding)!;
+    return entries.functions.flatMap((fn) => {
+      lowering.passes.set(symbol, fn);
+      const made = lowering.statement(first, new Map(scope));
+      lowering.passes.delete(symbol);
+      return made;
+    });
+  }
+  const [label, pattern] = ts.isArrayBindingPattern(binding) ? binding.elements : [];
+  if (
+    !label ||
+    !pattern ||
+    !ts.isBindingElement(label) ||
+    !ts.isIdentifier(label.name) ||
+    !ts.isBindingElement(pattern)
+  )
+    fail(binding, 'Use [name, pattern] to search a table of patterns');
+  const name = lowering.freshCallbackBinding();
+  const loc = location(node);
+  const result: Stmt[] = [{ kind: 'const', name, expr: { kind: 'literal', value: 0, loc }, loc }];
+  for (const row of entries.rows) {
+    const inner = new Map(scope);
+    inner.set(name, 'number');
+    const key = lowering.freshCallbackBinding();
+    lowering.introduce(label.name, inner, true, key);
+    inner.set(key, 'string');
+    lowering.patterns.set(checker.getSymbolAtLocation(pattern.name)!, { name, literals: [row.pattern] });
+    result.push(
+      { kind: 'const', name: key, expr: { kind: 'literal', value: row.label.text, loc }, loc },
+      ...lowering.statement(first, inner),
+    );
+  }
+  return result;
+}
+
 function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, iterable: ts.Expression): Stmt[] {
   const loc = location(node);
   const list = node.initializer;
@@ -492,6 +548,8 @@ function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, 
     list.declarations.length !== 1
   )
     fail(node, 'Expected for (const x of xs) or for (const [i, x] of xs.entries())');
+  const search = searchTable(lowering, node, list.declarations[0]!.name, scope);
+  if (search) return search;
   const enumeration =
     isObjectKeys(node.expression, lowering.checker) &&
     ts.isCallExpression(node.expression) &&

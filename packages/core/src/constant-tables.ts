@@ -269,6 +269,70 @@ export function isLabel(id: ts.Identifier) {
   return (parent as ts.NamedDeclaration).name === id;
 }
 
+/** Recognize a private list whose only readers bind and immediately test or call each entry. */
+export function iterationTable(d: ts.VariableDeclaration, table: Table) {
+  const file = d.getSourceFile();
+  if (
+    table.kind !== 'array' ||
+    table.entries.length > 16 ||
+    !table.entries.length ||
+    !ts.isIdentifier(d.name) ||
+    !(ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const) ||
+    ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export ||
+    !ts.isExternalModule(file) ||
+    usesEval(file)
+  )
+    return;
+  const values = table.entries.map((e) => e.value);
+  const functions = values.every(ts.isArrowFunction);
+  const rows: { label: ts.StringLiteral; pattern: ts.RegularExpressionLiteral }[] = [];
+  if (!functions)
+    for (const value of values) {
+      if (!ts.isArrayLiteralExpression(value) || value.elements.length !== 2) return;
+      const [label, pattern] = value.elements;
+      if (
+        !label ||
+        !ts.isStringLiteral(label) ||
+        !pattern ||
+        !ts.isRegularExpressionLiteral(pattern) ||
+        /[gy]/.test(pattern.text.slice(pattern.text.lastIndexOf('/') + 1))
+      )
+        return;
+      rows.push({ label, pattern });
+    }
+  const names = namesOf(file);
+  for (const id of names.get(d.name.text)!) {
+    if (id === d.name || isLabel(id) || !bindingsOf(id).includes(d.name)) continue;
+    const loop = id.parent;
+    if (
+      !ts.isForOfStatement(loop) ||
+      loop.expression !== id ||
+      loop.awaitModifier ||
+      !ts.isVariableDeclarationList(loop.initializer) ||
+      !(loop.initializer.flags & ts.NodeFlags.Const)
+    )
+      return;
+    const binding = loop.initializer.declarations[0]!.name;
+    let item: ts.Identifier;
+    if (functions && ts.isIdentifier(binding)) item = binding;
+    else if (
+      !functions &&
+      ts.isArrayBindingPattern(binding) &&
+      binding.elements.length === 2 &&
+      binding.elements.every(
+        (e) => ts.isBindingElement(e) && ts.isIdentifier(e.name) && !e.initializer && !e.dotDotDotToken,
+      )
+    )
+      item = (binding.elements[1] as ts.BindingElement).name as ts.Identifier;
+    else return;
+    for (const use of names.get(item.text)!) {
+      if (use === item || isLabel(use) || !bindingsOf(use).includes(item)) continue;
+      if (functions ? !ts.isCallExpression(use.parent) || use.parent.expression !== use : !onlyTested(use)) return;
+    }
+  }
+  return functions ? { functions: values } : { rows };
+}
+
 // A shallow freeze allows writes through aliases of a row. Check every use in
 // the original file, before an isolated projection can drop an alias or write.
 export function privateRows(d: ts.VariableDeclaration): boolean {
