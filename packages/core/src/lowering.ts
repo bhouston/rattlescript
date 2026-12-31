@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { providerCall } from './module-provider.js';
 import type {
   ArraySort,
   ExternalMethod,
@@ -1113,6 +1114,8 @@ export class Lowering {
   signatureOf(node: ts.Node | undefined) {
     const name = this.functionName(node);
     const signature = name ? this.signatures.get(name) : undefined;
+    if (signature && node && providerCall(signature.declaration, this.checker))
+      fail(node, 'A replaceable module function can change shared state. Check its wrapper separately');
     if (signature && node) refuseCastResult(node, signature.declaration, this.checker);
     // A JSX presence flag cannot be exposed as a scalar to another function.
     if (signature?.fn.rowInputs && node) fail(node, 'Calls taking nested arrays are unsupported');

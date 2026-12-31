@@ -344,6 +344,7 @@ import type { LibraryImport, LibraryImports, LibraryUse } from './library-import
 import { predicateClaims } from './type-predicates.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import type { browserArguments, BuiltinWrite } from './wrong-stores.js';
+import { providerCall, providerSetter } from './module-provider.js';
 import { checkVars, isModule, numberVariable } from './var-scope.js';
 import {
   isParse,
@@ -792,6 +793,36 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   // The variable can also hold null or undefined, and an assignment has the type of the value alone.
   if (updated) return isAssignment(node) ? narrowed(lowering, node, updated, mode) : updated;
   if (use.position) return recordCall(lowering, node as ts.CallExpression, scope, mode)!;
+  if (ts.isCallExpression(node) && providerCall(lowering.declaration, checker) === node) {
+    if (lowering.proofContext(mode) || lowering.fn.spec || lowering.fn.lemma || (!float64 && !mixed))
+      fail(node, 'A replaceable module function needs executable float64 code');
+    const name = node.expression.getText();
+    const loc = location(node);
+    return {
+      sort: 'float64',
+      expr: {
+        kind: 'external',
+        receiver: '',
+        args: [],
+        loc,
+        spec: {
+          name,
+          params: [],
+          fields: new Set(),
+          float64: true,
+          sort: 'float64',
+          requires: [],
+          ensures: [],
+          throws: true,
+          declaration: {
+            name,
+            ...loc,
+            declaration: 'Every replacement callback returns a number if it returns normally.',
+          },
+        },
+      },
+    };
+  }
   const ofModule = moduleVariable(lowering, node, scope, mode);
   if (ofModule) return ofModule;
   const methodThere = methodTest(node, checker);
@@ -2859,7 +2890,11 @@ export function lower(
   // A top-level `let` with an arrow function is a function only while no code gives it another value.
   const stableArrow = (use: ts.Identifier, d: ts.Declaration | undefined) => {
     const unstable = d && !projected && names.has(d) && !inTypeQuery(use) && unstableArrow(d, checker);
-    if (unstable) fail(use, unstable);
+    if (unstable) {
+      const fn = ts.findAncestor(use, ts.isFunctionLike);
+      if (fn && providerCall(fn, checker)?.expression === use) return;
+      fail(use, unstable);
+    }
   };
   // Every name of a module that a function uses must lead to a checked declaration or to one of a package. The types
   // that it uses can name others.
@@ -3068,6 +3103,17 @@ export function lower(
           checker.getSymbolAtLocation(node.expression)?.declarations?.some((d) => d.getSourceFile() === file)
         )
           return;
+        if (
+          !projected &&
+          ts.isFunctionDeclaration(node) &&
+          providerSetter(node, checker) &&
+          !statesContract(node, checker)
+        ) {
+          unsupported.add(owner!);
+          unread.add(file);
+          skipped++;
+          return;
+        }
         const unstable = !projected && unstableArrow(item, checker);
         if (unstable) {
           if (statesContract(node, checker)) fail((item as ts.VariableDeclaration).name, unstable);
