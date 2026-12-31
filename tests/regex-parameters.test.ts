@@ -1,5 +1,6 @@
 // Regular expressions whose text and flags are unknown, because a caller gives them.
 import { expect, test } from 'vitest';
+import { containsParts } from '../packages/ir/src/regex.js';
 import type { Options } from '../packages/core/src/verify.js';
 import { checker } from './adversarial-helpers.js';
 
@@ -14,6 +15,8 @@ const inFirst = (params: string, claim: string, type: string, body: string) =>
   `${first}/** @ensures ${claim} */\nexport function f(${params}): ${type} { ${body} }`;
 const m = 'const m = text.match(pattern);';
 const input = 'text: string, pattern: RegExp';
+const list = 'text: string, patterns: readonly RegExp[]';
+const anyOf = 'for (const pattern of patterns) if (pattern.test(text)) return true;';
 
 test.each<Options>([{}, { isolated: true }])('a match is a part of the text with options %j', async (options) => {
   const source = (claim: string) => `/** @param {string} text
@@ -55,6 +58,20 @@ test.each([
   [input, 'result.length <= text.length', 'string', "return text.replaceAll(pattern, '');"],
   [input, 'result.length >= 0', 'string', "return text.replace(pattern, '$1-');"],
   [input, 'result || !result', 'boolean', 'return pattern.test(text);'],
+  [input, 'result >= -1 && result <= text.length', 'number', 'return text.search(pattern);'],
+  [list, 'patterns.length !== 0 || !result', 'boolean', `${anyOf} return false;`],
+  [
+    'text: string, patterns: RegExp[]',
+    'patterns.length !== 0 || result === undefined',
+    'RegExp | undefined',
+    'for (const pattern of patterns) if (text.search(pattern) !== -1) return pattern; return;',
+  ],
+  [
+    list,
+    'result === undefined || result instanceof RegExp',
+    'RegExp | undefined',
+    'return patterns.length > 0 ? patterns[0] : undefined;',
+  ],
   [input, 'result === null || text.includes(result)', 'string | null', `${m} return m ? (m[1] ?? null) : null;`],
   [input, 'text.includes(result)', 'string', "const m = pattern.exec(text); return m?.[2] ?? '';"],
   [input, 'result', 'boolean', `${m} return m ? m[1] === m[1] : true;`],
@@ -82,7 +99,7 @@ test.each([
 });
 
 const reads = /^Use the result of match only as a condition/;
-const uses = /^A pattern of the type RegExp can only be tested, passed on and given to match or replace/;
+const uses = /^A pattern of the type RegExp can only be tested, passed on and given to match, search or replace/;
 const form = /^match and exec with a pattern of the type RegExp are supported only as the value of a const/;
 const running = /^A pattern of the type RegExp can only be used in code that runs/;
 test.each<[string, string, string, string, RegExp]>([
@@ -118,7 +135,30 @@ test.each<[string, string, string, string, RegExp]>([
   ['a let', input, 'boolean', 'let m = text.match(pattern); return m !== null;', form],
   ['no name', input, 'boolean', 'return text.match(pattern) !== null;', form],
   ['exec without a name', input, 'boolean', 'return pattern.exec(text) !== null;', form],
-  ['search', input, 'boolean', 'return text.search(pattern) >= -1;', /./],
+  ['a search that finds something', input, 'boolean', 'return text.search(pattern) >= 0;', /^Postcondition failed/],
+  ['a search after the text', input, 'boolean', 'return text.search(pattern) < text.length;', /^Postcondition failed/],
+  [
+    'the same search twice',
+    input,
+    'boolean',
+    'return text.search(pattern) === text.search(pattern);',
+    /^Postcondition failed/,
+  ],
+  [
+    'a search that throws',
+    input,
+    'boolean',
+    'try { return text.search(pattern) < 9 || true; } catch { return false; }',
+    /^Postcondition failed/,
+  ],
+  ['a list without a match', list, 'boolean', `${anyOf} return false;`, /^Postcondition failed/],
+  [
+    'a list of other objects',
+    'text: string, given: readonly unknown[]',
+    'boolean',
+    'const pattern = given[0] as RegExp; return pattern.test(text) || true;',
+    /./,
+  ],
   ['split', input, 'boolean', 'return text.split(pattern).length > 0;', /./],
   ['a missing group', input, 'boolean', `${m} return m ? (m[1] ?? null) !== null : true;`, /^Postcondition failed/],
   ['a group of no match', input, 'boolean', `${m} return (m![1] ?? '') === '' || true;`, /^There may be no match here/],
@@ -237,6 +277,70 @@ test.each<[string, string, string, string, RegExp]>([
   expect(report.verified).toEqual(['first']);
   expect(report.diagnostics).toHaveLength(1);
   expect(report.diagnostics[0]!.message).toMatch(message);
+});
+
+const word = '/^[a-z]+$/.test(name)';
+const digits = '/^[0-9]+$/.test(name)';
+const nonempty = "text !== '' || !result";
+const made = (requires: string, claim: string, pattern: string, flags = '') =>
+  check(
+    `/** @requires ${requires}
+ * @ensures ${claim} */
+export const f = (text: string, name: string, other: string) => new RegExp(${pattern}${flags && `, '${flags}'`}).test(text);`,
+    {},
+    'ts',
+  );
+test.each([
+  [word, nonempty, '`\\\\b${name}\\\\b`'],
+  [word, 'text.includes(name) || !result', "'^(a|b)' + name + '$'"],
+  [word, nonempty, '`(^|/)${name}`', 'gi'],
+  [
+    "!name.includes('\\\\') && " + word + ' && /^x+$/.test(other)',
+    'text.includes(other) || !result',
+    '`${name}-${other}`',
+  ],
+])('with %s, a test shows %s for %s', async (requires, claim, pattern, flags?: string) => {
+  const report = await made(requires, claim, pattern, flags);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['f']);
+});
+test.each([
+  ['true', nonempty, '`${name}`'],
+  ["name !== ''", nonempty, '`${name}`'],
+  [word, 'text.includes(name) || !result', 'name', 'i'],
+  [word, '!result', 'name'],
+  [word, 'text !== name || result', 'name'],
+  [word, nonempty, '`${name}*`'],
+  [word, nonempty, '`${name}|`'],
+  [word, nonempty, '`[^${name}]*`'],
+  [word, nonempty, '`(?!${name})`'],
+  [digits, nonempty, '`()\\\\${name}`'],
+  [digits, nonempty, '`()\\\\1${name}`'],
+  [digits, nonempty, '`a{${name}}`'],
+])('with %s, a test does not show %s for %s', async (requires, claim, pattern, flags?: string) => {
+  const report = await made(requires, claim, pattern, flags);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+});
+
+test('a pattern contains the texts between its parts', () => {
+  const befores = ['', '^', 'a', '(', '[', '[a]', 'a|', '\\', '\\\\', '\\1', '()\\1', '\\x', '\\x4', '\\u004', '\\c'];
+  const afters = ['', '$', '*', '?', '{0}', ')', ']', ']*', '|b', '|', '+', '(?=a)', '}', ')?', ',2}'];
+  const names = ['0', '1', '01', '41', 'A', 'ab', 'x', ',', '-'];
+  const texts = [...names, '', 'a', 'aa', 'aab', 'a1', 'A1', '\u0001', '\u0010', '-1', '\\'];
+  let accepted = 0;
+  for (const before of [...befores, 'a{', '(?', '(?<', '\\k<'])
+    for (const after of afters) {
+      if (!containsParts([before, after])) continue;
+      accepted++;
+      for (const name of names) {
+        const pattern = new RegExp(before + name + after);
+        for (const text of texts)
+          if (pattern.test(before + text) || pattern.test(text))
+            expect((pattern.test(text) ? text : before + text).includes(name), `${pattern} ${text}`).toBe(true);
+      }
+    }
+  expect(accepted).toBeGreaterThan(20);
 });
 
 test('a class derived from RegExp can have an exec of its own', async () => {

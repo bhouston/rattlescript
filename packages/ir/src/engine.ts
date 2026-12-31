@@ -5202,7 +5202,7 @@ class Execution {
       }
       case 'apply': {
         const args = e.args.map((x): Term => {
-          const value = e.name.startsWith('#RegExp.') ? this.anyExpr(x, env, path) : evaluate(x);
+          const value = /^#(?:RegExp|Error)\./.test(e.name) ? this.anyExpr(x, env, path) : evaluate(x);
           if (value.sort !== 'unknown') return value as Term;
           // A property such as the source belongs to the object.
           return { sort: 'bigint', z: value.identity ?? this.ctx.Int.const('#identity' + this.fresh++) };

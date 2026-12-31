@@ -1,7 +1,18 @@
 import ts from 'typescript';
 import { isArrayTest } from './array-reads.js';
 import { allKinds, castResult, isAny, knownSort, literalValues, plain, reliedOn } from './declared-sorts.js';
-import { isArray, isGeneric, isNullable, predicate, sortParts, type Expr, type Stmt, tags } from '@verifyscript/ir';
+import {
+  isArray,
+  isGeneric,
+  isNullable,
+  predicate,
+  sortParts,
+  type Expr,
+  type Location,
+  type Stmt,
+  tags,
+} from '@verifyscript/ir';
+import { builtIn } from './extensions.js';
 import { platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, type Lowering, type Mode } from './lowering.js';
@@ -86,17 +97,35 @@ function equalSort(lowering: Lowering, node: ts.Expression) {
   }
 }
 
-/** `x.length` where x can be any value, and `x[i]` after `Array.isArray(x)`. */
+/** Whether a name is `message` of the standard Error. */
+const ofError = (name: ts.MemberName, { checker }: Lowering) =>
+  name.text === 'message' &&
+  !!checker
+    .getSymbolAtLocation(name)
+    ?.declarations?.every((d) => builtIn(d) && ts.isInterfaceDeclaration(d.parent) && d.parent.name.text === 'Error');
+
+/** The message of a value that has to be an Error. It is unknown and never changes. */
+export function messageOf(value: Expr, loc: Location, name: string): Expr {
+  const error: Expr = { kind: 'var', name, loc };
+  const expr: Expr = { kind: 'test', test: 'instanceof', of: 'Error', operand: error, loc };
+  const check = { expr, message: 'The value may not be an Error here' };
+  const body: Expr = { kind: 'apply', name: '#Error.message', sort: 'string', args: [error], loc };
+  return { kind: 'binding', name, value, check, body, loc };
+}
+
+/** `x.length` where x can be any value, `x.message` after `x instanceof Error`, and `x[i]` after `Array.isArray(x)`. */
 export function unknownRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   const length = ts.isPropertyAccessExpression(node) && node.name.text === 'length';
+  const message = ts.isPropertyAccessExpression(node) && ofError(node.name, lowering);
   const element = ts.isElementAccessExpression(node) && node;
-  if (!(length || element) || node.questionDotToken) return;
+  if (!(length || message || element) || node.questionDotToken) return;
   let object = inner(node.expression);
   while (ts.isAssertionExpression(object)) object = inner(object.expression);
   if (!ts.isIdentifier(object) || scope.get(lowering.nameOf(object)) !== 'unknown') return;
   if (lowering.unionArray(object)) return;
   const { expr: operand, sort } = lowering.expression(node.expression, scope, mode);
   if (sort !== 'unknown') return;
+  if (message) return { sort: 'string', expr: messageOf(operand, location(node), lowering.freshCallbackBinding()) };
   const array = lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(node.expression));
   if (element) {
     if (!array) return;

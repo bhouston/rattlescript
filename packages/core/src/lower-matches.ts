@@ -3,7 +3,9 @@ import { unwrap } from './constant-tables.js';
 import { always } from './evaluation-order.js';
 import { builtIn } from './extensions.js';
 import {
+  containsParts,
   groupPlaces,
+  plainText,
   nullable,
   predicate,
   type Expr,
@@ -17,6 +19,7 @@ import type { Scope } from './loop-inference.js';
 import {
   constantRegExp,
   constantResult,
+  integer,
   isMatchAll,
   matchAllPattern,
   parsed,
@@ -24,7 +27,7 @@ import {
   textAt,
 } from './lower-strings.js';
 import { convert, executable, narrowTo, nothing, once, type Lowering, type Mode } from './lowering.js';
-import { namedConstant, regexOf, valueSymbol } from './module-scope.js';
+import { constantText, namedConstant, regexOf, valueSymbol } from './module-scope.js';
 import { isAccess } from './module-writes.js';
 import { numeric, type Typed } from './scalar.js';
 import { proofOnly } from './syntax.js';
@@ -57,7 +60,7 @@ function isNext({ checker }: Lowering, node: ts.Node): node is ts.CallExpression
 const firstForm =
   'match and exec with a pattern of the type RegExp are supported only as the value of a const, as in const m = s.match(pattern)';
 const patternUse =
-  'A pattern of the type RegExp can only be tested, passed on and given to match or replace, as in pattern.test(s), const m = s.match(pattern) and s.replace(pattern, t). Code can also read its source and flags. Its lastIndex is unknown';
+  'A pattern of the type RegExp can only be tested, passed on and given to match, search or replace, as in pattern.test(s), const m = s.match(pattern), s.search(pattern) and s.replace(pattern, t). Code can also read its source and flags. Its lastIndex is unknown';
 const firstReads =
   'Use the result of match only as a condition, in a comparison with null, or as m[0], m[1] or m?.[1] with the number of a group';
 
@@ -69,7 +72,7 @@ export function patternCall(lowering: Lowering, node: ts.Expression) {
   const [first, ...others] = node.arguments;
   if (!first || ts.isSpreadElement(first)) return;
   const ofPattern = name.text === 'test' || name.text === 'exec';
-  if (!ofPattern && !['match', 'replace', 'replaceAll'].includes(name.text)) return;
+  if (!ofPattern && !['match', 'search', 'replace', 'replaceAll'].includes(name.text)) return;
   const [text, pattern] = ofPattern ? [first, receiver] : [receiver, first];
   const value = unwrap(pattern);
   if (
@@ -200,13 +203,18 @@ export const someValue = (
   name: string,
   sort: Sort,
   loc: Location,
-  { args = [], ensures = [], throws }: { args?: Expr[]; ensures?: Expr[]; throws?: true },
+  {
+    args = [],
+    ensures = [],
+    throws,
+    names = ['text', 'replacement'],
+  }: { args?: Expr[]; ensures?: Expr[]; throws?: true; names?: string[] },
 ): Expr => ({
   kind: 'external',
   receiver: '',
   spec: {
     name,
-    params: args.map((_, i) => ({ name: ['text', 'replacement'][i]!, sort: 'string' })),
+    params: args.map((_, i) => ({ name: names[i]!, sort: 'string' })),
     fields: new Set(),
     float64: true,
     sort,
@@ -315,7 +323,73 @@ export function lastIndexStore(lowering: Lowering, node: ts.Expression, scope: S
   return numeric(value.sort) ? value : fail(node.right, 'The lastIndex of a regular expression must be a number');
 }
 
-/** `pattern.test(s)` and `s.replace(pattern, t)` for a pattern of the type RegExp, which give a new value in each call. */
+/** The known texts of `a${name}b` or `'a' + name + 'b'`, and the names of strings between them. */
+function textParts(lowering: Lowering, given: ts.Expression): { texts: string[]; names: ts.Identifier[] } | undefined {
+  const node = unwrap(given);
+  const known = constantText(node, lowering.checker, lowering.constants);
+  if (known !== undefined) return { texts: [known], names: [] };
+  if (ts.isIdentifier(node))
+    return lowering.checker.getTypeAtLocation(node).flags & ts.TypeFlags.StringLike
+      ? { texts: ['', ''], names: [node] }
+      : undefined;
+  const written = (text: string) => ({ texts: [text], names: [] });
+  const parts = ts.isTemplateExpression(node)
+    ? [
+        written(node.head.text),
+        ...node.templateSpans.flatMap((span) => [textParts(lowering, span.expression), written(span.literal.text)]),
+      ]
+    : ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken
+      ? [textParts(lowering, node.left), textParts(lowering, node.right)]
+      : [undefined];
+  return parts.reduce((left, right) => {
+    if (!left || !right) return;
+    const middle = left.texts.at(-1)! + right.texts[0]!;
+    return {
+      texts: [...left.texts.slice(0, -1), middle, ...right.texts.slice(1)],
+      names: [...left.names, ...right.names],
+    };
+  });
+}
+
+/**
+ * What a match of `new RegExp(`a${name}b`).test(text)` shows: the text includes the name, if no name in the pattern has
+ * a character with a meaning of its own. With the i flag it is only known to be as long.
+ */
+function partsFound(lowering: Lowering, given: ts.Expression, text: ts.Expression, scope: Scope, mode: Mode) {
+  const none = { args: [], names: [], ensures: [] };
+  const made = unwrap(given);
+  const at = unwrap(text);
+  // Nothing between the names and the test can change them.
+  if (!ts.isNewExpression(made) || !(ts.isIdentifier(at) || ts.isStringLiteralLike(at) || isAccess(at))) return none;
+  const [pattern, flag] = made.arguments ?? [];
+  const parts = pattern && textParts(lowering, pattern);
+  const flags = flag ? constantText(flag, lowering.checker, lowering.constants) : '';
+  if (!parts?.names.length || !/^[gimsy]*$/.test(flags ?? '?') || !containsParts(parts.texts)) return none;
+  const loc = location(made);
+  const names = parts.names.map((_, i) => 'part' + i);
+  const [source, ...values] = ['text', ...names].map((name): Expr => ({ kind: 'var', name, loc }));
+  const both = (left: Expr, right: Expr): Expr => ({ kind: 'binary', op: '&&', left, right, loc });
+  const plain = values
+    .map((value): Expr => ({ kind: 'string', method: 'test', regex: plainText, args: [value], loc }))
+    .reduce(both);
+  const length = (of: Expr): Expr => ({ kind: 'string', method: 'length', args: [of], loc });
+  const found = values
+    .map((value): Expr =>
+      flags!.includes('i')
+        ? { kind: 'binary', op: '<=', left: length(value), right: length(source!), loc }
+        : { kind: 'string', method: 'includes', args: [source!, value], loc },
+    )
+    .reduce(both);
+  const test = both({ kind: 'var', name: 'result', loc }, plain);
+  const yes: Expr = { kind: 'literal', value: true, loc };
+  return {
+    args: parts.names.map((name) => lowering.expected(name, scope, mode, 'string')),
+    names,
+    ensures: [{ kind: 'conditional', test, yes: found, else: yes, loc } satisfies Expr],
+  };
+}
+
+/** `pattern.test(s)`, `s.search(pattern)` and `s.replace(pattern, t)` for a pattern of the type RegExp, which give a new value in each call. */
 function patternResult(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   const call = patternCall(lowering, node);
   if (!call) return;
@@ -325,7 +399,7 @@ function patternResult(lowering: Lowering, node: ts.Expression, scope: Scope, mo
   const replacement = given && (constantResult(given) ?? given);
   const test = method === 'test';
   if (!runs(lowering, mode) && ts.isNewExpression(unwrap(pattern))) return;
-  if (!plain || others.length !== (test ? 0 : 1)) return fail(node, patternUse);
+  if (!plain || others.length !== (test || method === 'search' ? 0 : 1)) return fail(node, patternUse);
   if (!runs(lowering, mode))
     return fail(node, 'A pattern of the type RegExp can only be used in code that runs, outside callbacks');
   const loc = location(node);
@@ -335,14 +409,20 @@ function patternResult(lowering: Lowering, node: ts.Expression, scope: Scope, mo
   });
   const { expr, sort } = lowering.expression(pattern, scope, mode);
   if (sort !== 'unknown') return fail(pattern, 'Only a top-level function can take a RegExp');
-  if (test)
+  const known = test ? partsFound(lowering, pattern, text, scope, mode) : undefined;
+  if (known)
     return {
       sort: 'boolean',
       expr: withPattern(
         lowering,
         expr,
         loc,
-        someValue('RegExp.test', 'boolean', loc, { args: [operand(text).expr], throws: true }),
+        someValue('RegExp.test', 'boolean', loc, {
+          args: [operand(text).expr, ...known.args],
+          names: ['text', ...known.names],
+          ensures: known.ensures,
+          throws: true,
+        }),
       ),
     };
   // Without a new text, each match only takes something away.
@@ -352,6 +432,16 @@ function patternResult(lowering: Lowering, node: ts.Expression, scope: Scope, mo
     return { kind: 'string', method: 'length', args: [{ kind: 'var', name, loc }], loc };
   });
   const shorter: Expr = { kind: 'binary', op: '<=', left: after!, right: before!, loc };
+  if (method === 'search') {
+    // A match can start at the end of the text.
+    const result: Expr = { kind: 'var', name: 'result', loc };
+    const least: Expr = { kind: 'binary', op: '<=', left: { kind: 'literal', value: -1, loc }, right: result, loc };
+    const most: Expr = { kind: 'binary', op: '<=', left: result, right: before!, loc };
+    return once(lowering, operand(text), ({ expr: source }) => {
+      const found = someValue('String.search', 'number', loc, { args: [source], ensures: [least, most], throws: true });
+      return integer(lowering, withPattern(lowering, expr, loc, found));
+    });
+  }
   return once(lowering, operand(text), (source) => ({
     sort: 'string',
     expr: withPattern(
@@ -518,6 +608,36 @@ function matchCall(lowering: Lowering, node: ts.Expression) {
   if (name.text !== 'match' || !stringType(checker.getTypeAtLocation(receiver))) return;
   const literal = regexOf(argument, checker, constants);
   return literal && { regex: literal.text, text: receiver, stateful: false };
+}
+
+/** Whether a function returns the value of an expression. */
+function isReturned(node: ts.Node): boolean {
+  const { parent } = node;
+  if (ts.isParenthesizedExpression(parent)) return isReturned(parent);
+  if (ts.isConditionalExpression(parent)) return parent.condition !== node && isReturned(parent);
+  return ts.isReturnStatement(parent) || (ts.isArrowFunction(parent) && parent.body === node);
+}
+
+/** `return /a/.exec(s)`: null, or an object of which nothing else is known. */
+export function matchValue(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  const known = isReturned(node) && runs(lowering, mode) ? matchCall(lowering, node) : undefined;
+  if (!known) return;
+  const loc = location(node);
+  const regex = parsed(known.regex, node);
+  const text: Typed = { sort: 'string', expr: lowering.expected(known.text, scope, mode, 'string') };
+  const object = predicate('object', { kind: 'var', name: 'result', loc }, 'unknown')!;
+  return once(lowering, text, ({ expr }) => ({
+    sort: 'unknown',
+    expr: {
+      kind: 'conditional',
+      test: known.stateful
+        ? matchesFrom(expr, regex, loc)
+        : { kind: 'string', method: 'test', regex, args: [expr], loc },
+      yes: someValue('RegExp.exec', 'unknown', loc, { ensures: [object] }),
+      else: convert(nothing(null, loc), 'unknown', node),
+      loc,
+    },
+  }));
 }
 
 /** `const m = WORD.exec(s)` for `const WORD = /[a-z]/y`. The first match in the text can be before lastIndex. */

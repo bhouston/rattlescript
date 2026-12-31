@@ -1114,3 +1114,24 @@ function lowered(ctx: Context, regex: Regex, known: Map<Regex, Re>): Re {
     }
   }
 }
+
+/** A literal that matches the texts without a character that has a meaning of its own in a pattern. */
+export const plainText = '/^[^\\\\^$.*+?()[\\]{}|]*$/';
+
+/**
+ * Whether each match of a pattern contains the unknown texts that are between `texts`, if they are all `plainText`. The
+ * pattern has no u or v flag.
+ */
+export function containsParts(texts: string[]): boolean {
+  const hole = '\ue000';
+  // An unknown text can go on with an escape such as \x4 or \1, or with a repetition count.
+  const open = /(?<!\\)(?:\\\\)*\\(?:x[\da-f]?|u[\da-f]{0,3}|c|\d+)?$|\{[^}]*$/i;
+  if (texts.some((text) => text.includes(hole)) || texts.slice(0, -1).some((text) => open.test(text))) return false;
+  try {
+    const { alternatives } = new RegExpParser().parsePattern(texts.join(hole));
+    const parts = alternatives[0]!.elements.filter((part) => part.type === 'Character' && part.raw === hole);
+    return alternatives.length === 1 && parts.length === texts.length - 1;
+  } catch {
+    return false;
+  }
+}
