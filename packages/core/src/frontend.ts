@@ -160,6 +160,7 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
+import { counterCache } from './module-cache.js';
 import { forgetPage } from './page-state.js';
 import { matchRead, matchReads, patternArgument } from './lower-matches.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
@@ -2312,7 +2313,14 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   };
   // Each @requires with the number of requirements before it.
   const clauses: [number, ts.Expression][] = [];
+  const cache = !fn.trusted && !methods ? counterCache(declaration, checker) : undefined;
   for (const node of implementation.statements) {
+    if (cache && node === cache.test) {
+      const value = moduleVariable(lowering, cache.step, locals, executable);
+      if (!value || value.sort !== fn.sort) fail(cache.step, 'A module counter needs a float64 result');
+      lowering.updates.set(cache.ret.expression!, value);
+      continue;
+    }
     if (inPrologue && methods && ts.isVariableStatement(node)) {
       const { initializer } = node.declarationList.declarations[0]!;
       if (initializer && ts.isCallExpression(initializer) && marker(checker, initializer) === 'snapshot') {
@@ -2402,6 +2410,9 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
               ...resultPath(result, fn.recordResult, param, inner),
               ...(fn.collectionResult && { map: true }),
             });
+          // There are no writes between returning this entry and evaluating the guarantee.
+          for (const read of cache?.reads ?? [])
+            lowering.updates.set(read, { sort: fn.sort, expr: { kind: 'var', name: result, loc: location(read) } });
           if (fn.rows) rowReads(lowering, arg.body, param, result, inner, fn.rows);
           if (fn.buckets) bucketReads(checker, arg.body, param);
           if (signature.jsxFactory) checkJsxResult(arg.body, param, checker);
@@ -2913,7 +2924,8 @@ export function lower(
         sources.includes(d.getSourceFile()) &&
         isModuleValue(d) &&
         !constants.has(d) &&
-        numberVariable(d, checker) !== undefined
+        numberVariable(d, checker) !== undefined &&
+        counterCache(ts.findAncestor(node, ts.isFunctionDeclaration) ?? node, checker)?.d !== d
       )
         if (
           !ts.findAncestor(node, ts.isTypeNode) &&
@@ -4471,6 +4483,8 @@ export function lower(
       if (text && !isModule(declaration.getSourceFile(), checker))
         fail(declaration, `${declaredName(fn.name)} ${mayReplace(text)}`);
       const parts = readParts(declaration);
+      if ((unknown || replaced.has('Object') || replaced.has('create')) && counterCache(declaration, checker))
+        fail(declaration, 'Other code may replace Object.create before the cache is initialized');
       if (unknown || replaced.has('Symbol')) {
         const check = (node: ts.Node): void => {
           const d = ts.isIdentifier(node) && namedConstant(node, checker, constants);
