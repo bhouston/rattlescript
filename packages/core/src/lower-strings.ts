@@ -14,6 +14,7 @@ import {
   type Stmt,
   type StringMethod,
   capturePattern,
+  codePoint,
   type Groups,
   groupPlaces,
   fixedReplacement,
@@ -365,6 +366,12 @@ export function splitArray(lowering: Lowering, node: ts.Expression, scope: Scope
   if (!isSplit(node, lowering.checker)) return;
   const { expression: source } = node.expression as ts.PropertyAccessExpression;
   return partsOf(lowering, node, lowering.expected(source, scope, mode, 'string'), scope, mode);
+}
+
+/** The array of what the iterator of a string gives. */
+export function codePoints(lowering: Lowering, text: ts.Expression, scope: Scope, mode: Mode) {
+  const operand = lowering.expected(text, scope, mode, 'string');
+  return { sort: 'string[]', expr: { kind: 'matches', operand, regex: codePoint, loc: location(text) } } as const;
 }
 
 /** Whether a use of the name of a split reads one part, the length or a pattern of parts, which need no array. */

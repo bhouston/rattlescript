@@ -26,7 +26,7 @@ import {
   visitedPath,
 } from './lower-records.js';
 import { unnamed } from './record-results.js';
-import { splitArray } from './lower-strings.js';
+import { codePoints, splitArray, stringType } from './lower-strings.js';
 import { executedMatches, visitedMatch, visitedMatches } from './lower-matches.js';
 import {
   contract,
@@ -558,10 +558,13 @@ function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, 
   const records = path?.array && path;
   if (!records && !ts.isIdentifier(element))
     fail(binding, 'Expected for (const x of xs) or for (const [i, x] of xs.entries())');
-  const split = splitArray(lowering, source, scope, executable);
+  const points =
+    stringType(lowering.checker.getTypeAtLocation(source)) && codePoints(lowering, source, scope, executable);
+  const split = points || splitArray(lowering, source, scope, executable);
   const name = records
     ? firstField(records).name
-    : (lowering.listName(source) ??
+    : ((points ? '#parts' + node.pos : undefined) ??
+      lowering.listName(source) ??
       (lowering.isName(source) && !local ? lowering.irName(source) : '#parts' + node.pos));
   if (split) scope.set(name, split.sort);
   // The entries that the collection has now. The loop cannot change it.
@@ -575,7 +578,7 @@ function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, 
   if (!isArray(array))
     fail(
       node.expression,
-      'for...of is only supported over a readonly array parameter, a Map or Set that is a local or a parameter of a function, or a const array local. Strings, other Maps and Sets and other iterables are unsupported',
+      'for...of is only supported over a readonly array parameter, a Map or Set that is a local or a parameter of a function, or a const array local or a string. Other Maps and Sets and other iterables are unsupported',
     );
   // Extra own fields may have any type, even when all the listed fields are numbers.
   if (values) {

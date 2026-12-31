@@ -692,6 +692,9 @@ function widthOf(regex: Regex): number | undefined {
   return min === max ? min : undefined;
 }
 
+/** Its matches in a text are what the iterator of the text gives: a pair of surrogates, or any other code unit. */
+export const codePoint = '/[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]|[\\s\\S]/';
+
 /** What the text of each match has the form of, and whether only the start of the input can have one. */
 export function matchForm(literal: string): { text: Regex; once: boolean } {
   const { branches, multiline } = parsed(literal);

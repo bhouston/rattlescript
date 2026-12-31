@@ -36,7 +36,7 @@ import { unsupportedMethod } from './array-reads.js';
 import { sortedNumbers } from './comparators.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
-import { frozenValue } from './constant-tables.js';
+import { unwrap, frozenValue } from './constant-tables.js';
 import { namedConstant, resolveSymbol, valueSymbol } from './module-scope.js';
 import {
   convert,
@@ -66,7 +66,7 @@ import {
   unsupportedCall,
   visitedPath,
 } from './lower-records.js';
-import { mappedMatchLengths, splitArray } from './lower-strings.js';
+import { codePoints, mappedMatchLengths, splitArray, stringType } from './lower-strings.js';
 import { numeric, untested, type Typed } from './scalar.js';
 import { canBe, checked } from './tagged-unions.js';
 import { typedParameter, typedResult, typeOf } from './typed-callbacks.js';
@@ -1052,6 +1052,17 @@ export function isArrayFrom(
   );
 }
 
+/** The string `s` in `[...s]` and `Array.from(s)`. */
+export function iteratedText({ checker }: Lowering, given: ts.Expression): ts.Expression | undefined {
+  const node = unwrap(given);
+  const [only, ...others] = ts.isArrayLiteralExpression(node)
+    ? node.elements.map((e) => (ts.isSpreadElement(e) ? e.expression : undefined))
+    : isArrayFrom(node, checker)
+      ? node.arguments
+      : [];
+  return only && !others.length && stringType(checker.getTypeAtLocation(only)) ? only : undefined;
+}
+
 // Array-valued expressions: a binding, a dense literal, a literal with spreads, map, filter, slice or a call to a
 // function with an array result. Returns undefined for anything else.
 export function arrayValue(
@@ -1080,6 +1091,7 @@ export function arrayValue(
   }
   const call = ts.isAwaitExpression(node) ? node.expression : node;
   const callee = ts.isCallExpression(call) ? lowering.signatureOf(call.expression) : undefined;
+  const text = iteratedText(lowering, node);
   if (callee) {
     const sort = callee.fn.arrayResult;
     if (!sort) return;
@@ -1101,6 +1113,8 @@ export function arrayValue(
     if (mutable.has(name) && !returning)
       fail(node, 'A mutable local array cannot be aliased. Return it or read it with .length and indexing');
     result = { sort, expr: { kind: 'array', loc, name } };
+  } else if (text) {
+    result = codePoints(lowering, text, scope, mode);
   } else if (ts.isArrayLiteralExpression(node) && node.elements.some(ts.isSpreadElement)) {
     result = joined(lowering, node, scope, mode, target);
   } else if (ts.isArrayLiteralExpression(node)) {

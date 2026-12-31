@@ -344,15 +344,6 @@ test.each([
   expect(result.messages).toEqual([message]);
 });
 
-test('rejects for...of over a string', async () => {
-  const result = await check(
-    `export function f(s: string): number { let n = 0; for (const c of s) { n += 1; } return n; }`,
-  );
-  expect(result.messages).toEqual([
-    'for...of is only supported over a readonly array parameter, a Map or Set that is a local or a parameter of a function, or a const array local. Strings, other Maps and Sets and other iterables are unsupported',
-  ]);
-});
-
 test('strings work in float64 and mixed modes; inconclusive answers never verify', async () => {
   const pure = `export function f(s: string): boolean { requires(s.length > 0); ensures((r: boolean) => r === (s[0] === 'a')); return s.startsWith('a'); }`;
   for (const mode of ['float64', 'mixed'] as const) expect((await check(pure, mode)).verified).toEqual(['f']);
