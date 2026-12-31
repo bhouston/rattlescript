@@ -113,13 +113,13 @@
     ]
   },
   "pixijs": {
-    "ref": "307fbe79d5ceca701cf44f30b374a668b1810ee0",
+    "ref": "f5675e6be0d7591358139ef60390bd962872b073",
     "manager": "npm",
     "args": ["-p", ".configs/tsconfig.build.json"],
     "added": ["bucketKey", "isCornerWithinStroke"]
   },
   "recharts": {
-    "ref": "0e3aebc9388b73827aa48373e9b1465d7a05fd0d",
+    "ref": "b315d1e9c6a29072a9fd17c8db70b30539953ef4",
     "manager": "npm",
     "args": ["-p", "tsconfig.json"],
     "added": ["makeDomainFinite"]
