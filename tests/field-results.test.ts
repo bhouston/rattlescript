@@ -1,7 +1,9 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
+import { misfitOf } from '../packages/core/src/methods.js';
 import { verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-field-results-'));
@@ -89,4 +91,66 @@ test.each([
   const report = await check(coords + `/** @ensures ${claim} */\n` + code);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message).join()).toMatch(/Field x/);
+});
+
+const define = `function define<T>(table:Record<string,T>,key:string,value:T){
+ Object.defineProperty(table,key,{value});
+}
+`;
+const point = `interface Point {x:number}
+ /** @ensures result */
+ export function valid(point:Point):boolean {return typeof point.x==='number';}
+`;
+test('a private descriptor helper fills only new dictionaries', async () => {
+  const report = await check(
+    point +
+      define +
+      `
+ export function numbers(key:string){const table:Record<string,number>={};define(table,key,1);return table;}
+ function make<T>(key:string,value:T):Record<string,T>{
+ const table:Record<string,T>={}; define(table,key,value); return table;
+ }
+ function text(key:string,s:string):string|{en:string;[key:string]:string}{
+ const table:Record<string,string>={}; define(table,key,s);
+ if(!Object.hasOwn(table,'en')) throw new Error();
+ return table as {en:string;[key:string]:string};
+ }`,
+  );
+  expect(report).toMatchObject({ verified: ['valid'], diagnostics: [] });
+});
+test.each([
+  'function write(table:Record<string,unknown>){define(table,"x","bad");}',
+  'function write(){const table:Record<string,string>={};define(table,"x","bad");return table as unknown as Point;}',
+  'function write(){const table:Record<string,string>={};define(table,"x","bad");const alias=table;return alias;}',
+  'export {define};',
+])('keeps descriptor checks for %s', async (code) => {
+  const report = await check(point + define + code);
+  expect(report.diagnostics.map((d) => d.message).join()).toMatch(/Field x/);
+});
+test('unrelated writes cannot reach the object made at a scalar return', async () => {
+  const report = await check(`type Point = {x:number};
+ function write(p:Point){p.x=undefined as any;}
+ /** @ensures Object.is(result.x,x+1) */
+ export function make(x:number):Point{return {x:x+1};}`);
+  expect(report).toMatchObject({ verified: ['make'], diagnostics: [] });
+});
+
+test.each([
+  ['name: local', false],
+  ['[name]: local', true],
+  ['key: local = name', true],
+] as const)('traces variables in destructuring %s', (pattern, reaches) => {
+  const code = `function write(record, value) { record.x = value; }
+ function update(input) {
+ const name = invalid();
+ const {${pattern}} = input;
+ write({},local);
+ }`;
+  const source = ts.createSourceFile('example.ts', code, ts.ScriptTarget.Latest, true);
+  const start = code.indexOf('invalid()');
+  const misfit = { start, end: start + 9, argument: true, message: 'unexpected argument', provable: false };
+  const write = source.statements[0] as ts.FunctionDeclaration;
+  const statement = write.body!.statements[0] as ts.ExpressionStatement;
+  const store = (statement.expression as ts.BinaryExpression).left;
+  expect(!!misfitOf(store, [misfit])).toBe(reaches);
 });

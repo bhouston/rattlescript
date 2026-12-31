@@ -3788,6 +3788,8 @@ export function misfitOf(
     follow(giver);
   };
   const follow = (inner: ts.Node): void => {
+    // In `{ chars: existingChars }`, chars names a property, even if a local shares the name.
+    if (ts.isIdentifier(inner) && ts.isBindingElement(inner.parent) && inner.parent.propertyName === inner) return;
     const binding = ts.isIdentifier(inner) && bindingOf(inner);
     if (binding)
       for (const use of namesOf(inner.getSourceFile()).get(inner.text)!)

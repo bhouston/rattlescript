@@ -317,6 +317,72 @@ function argumentsFor(name: ts.Identifier): ts.Expression[] | undefined {
   return found;
 }
 
+/** A private dictionary builder cannot change an existing record. Check
+ * every receiver and reject aliases, including a return as the record type. */
+function buildsDictionaries(call: ts.CallExpression, shape: ts.Type, checker: ts.TypeChecker) {
+  const object = call.arguments[0];
+  if (!object || !ts.isIdentifier(object) || !ts.isExpressionStatement(call.parent)) return false;
+  const binding = bindingOf(object);
+  if (!binding) return false;
+  const args = argumentsFor(binding);
+  if (!args?.length) return false;
+  // The helper must not expose its receiver through a second use.
+  for (const use of namesOf(call.getSourceFile()).get(object.text) ?? [])
+    if (use !== binding && use !== object && bindingOf(use) === binding) return false;
+  const body = call.parent.parent;
+  if (
+    !ts.isBlock(body) ||
+    body.parent !== binding.parent.parent ||
+    body.statements.length !== 1 ||
+    namesOf(call.getSourceFile())
+      .get('arguments')
+      ?.some((use) => body.pos <= use.pos && use.end <= body.end)
+  )
+    return false;
+  const separate = (type: ts.Type) =>
+    (type.isUnion() ? type.types : [type]).every(
+      (part) =>
+        !!(part.flags & ts.TypeFlags.StringLike) ||
+        (!!part.getStringIndexType() && !mayFitType(part, shape, checker, true)),
+    );
+  return args.every((arg) => {
+    const d = constantBinding(arg, checker)?.declaration;
+    if (
+      !d ||
+      !ts.isIdentifier(d.name) ||
+      !d.initializer ||
+      !ts.isObjectLiteralExpression(d.initializer) ||
+      d.initializer.properties.length ||
+      !separate(checker.getTypeAtLocation(d.name))
+    )
+      return false;
+    const fn = ts.findAncestor(d, ts.isFunctionLike);
+    if (!fn) return false;
+    for (const use of namesOf(arg.getSourceFile()).get(d.name.text) ?? []) {
+      if (use === d.name || args.includes(use) || bindingOf(use) !== d.name) continue;
+      const parent = use.parent;
+      if (
+        ts.isCallExpression(parent) &&
+        parent.arguments[0] === use &&
+        ts.isPropertyAccessExpression(parent.expression) &&
+        parent.expression.getText() === 'Object.hasOwn' &&
+        builtIn(checker.getSymbolAtLocation(parent.expression.expression)?.valueDeclaration)
+      )
+        continue;
+      const result = outermost(use);
+      if (
+        !ts.isReturnStatement(result.parent) ||
+        ts.findAncestor(result, ts.isFunctionLike) !== fn ||
+        !separate(checker.getTypeAtLocation(result))
+      )
+        return false;
+      const signature = checker.getSignatureFromDeclaration(fn);
+      if (!signature || !separate(signature.getReturnType())) return false;
+    }
+    return true;
+  });
+}
+
 /** A fresh list passed only to this helper and populated only with push. */
 function localItems(arg: ts.Expression, args: ts.Expression[], checker: ts.TypeChecker) {
   if (ts.isArrayLiteralExpression(arg)) return arg.elements;
@@ -1944,6 +2010,17 @@ export function wrongStores(
         if (problem)
           return `Field ${key} of the object returned through any ${at(expression)} has another type. ${problem.message}`;
       }
+    if (asked && target) {
+      for (const field of assertedMembers(key)) {
+        const type = checker.getContextualType(field.parent) ?? checker.getTypeAtLocation(field.parent);
+        if (!mayFitType(type, owner, checker, true)) continue;
+        const problem = pickedMismatch(field.initializer, target, from);
+        if (problem) return `Field ${key} is given a value of another type ${at(field)}: ${problem.message}`;
+      }
+      // At a return of a new scalar literal no other code has had
+      // the opportunity to change its fields. Lowering checks each value.
+      if (explicitResult) return;
+    }
     if (!stores) {
       stores = new Map();
       for (const store of [...files, ...apart].flatMap(fieldChanges)) {
@@ -2178,6 +2255,16 @@ export function wrongStores(
         if (dynamic && (path || isUnread(object))) continue;
         if (!mayBe(object, dynamic) || !isExact(object) || (isApart.has(source) && !elsewhere!.holds(object, cls)))
           continue;
+        if (
+          asked &&
+          !indexType &&
+          dynamic &&
+          ts.isCallExpression(node) &&
+          reflected(node) === 'defineProperty' &&
+          node.arguments[0] === object &&
+          buildsDictionaries(node, owner, checker)
+        )
+          continue;
         if (dynamic && cls && ts.isCallExpression(node) && reflected(node) === 'deleteProperty') {
           const receivers = loopReceivers(object, node.arguments[1]!, key, checker);
           if (receivers && receivers.every((receiver) => !isAny(receiver) && !mayBe(receiver))) continue;
@@ -2199,15 +2286,7 @@ export function wrongStores(
     if (found) return sharedProblem(key, found);
     // A function gets a new object also without a store. A method compares it with the field that holds it.
     if (asked && target) {
-      for (const field of assertedMembers(key)) {
-        const type = checker.getContextualType(field.parent) ?? checker.getTypeAtLocation(field.parent);
-        if (!mayFitType(type, owner, checker, true)) continue;
-        const problem = pickedMismatch(field.initializer, target, from);
-        if (problem) return `Field ${key} is given a value of another type ${at(field)}: ${problem.message}`;
-      }
-      // A different object can lose this field in a spread. A result whose
-      // fields the function supplies explicitly at every return cannot.
-      const possible = explicitResult ? [] : (incomplete ??= [...files, ...apart].flatMap(spreads));
+      const possible = (incomplete ??= [...files, ...apart].flatMap(spreads));
       for (const { node, types, lost } of possible) {
         const loss = lost.get(key);
         if (loss?.unset && checker.isTypeAssignableTo(checker.getUndefinedType(), target)) continue;
