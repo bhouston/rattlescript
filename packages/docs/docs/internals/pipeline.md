@@ -388,6 +388,8 @@ For a function with result type `any` that always returns an empty object litera
 
 For a function parameter or result that admits only `null`, `undefined` or both, `scalarSort` uses a nullable sort without a scalar part. In `Execution.arbitrary` exactly one missing-value flag must hold. A disallowed flag is always false. The checker keeps `void` separate because a callback typed as returning `void` can return a value.
 
+**Generic key reads.** For a function that directly returns `object[key]` with result type `T[keyof T]`, `indexedProjection` in `generic-fields.ts` checks that both arguments use the same type parameter constrained by `object`. The key can be a string, a number or a symbol. The read produces a fresh value of unknown type, just like a read through an unknown receiver. A contract cannot assume that a second read gives the same value.
+
 **Projections of type parameters.** For a finite `Pick<T, K>`, `utilityMembers` checks that each field has one declaration and uses its scalar constraint as an upper bound. When a function directly returns its parameter under `Omit<T, K>` or `Partial<T>`, `projectedIdentity` retains the sort of the parameter. The result still has the same identity. This rule does not apply to a copy or a cast.
 
 **Throwing helpers.** When a synchronous function explicitly returns `never`, has no contract and contains just a throw, `throwingHelper` in `tagged-unions.ts` lets the frontend skip its body. A caller must prove that control cannot reach the call, including in the last branch of a tagged union. A reachable call fails the proof.

@@ -586,3 +586,41 @@ export function projectedIdentity(
   )
     return arg;
 }
+
+/** A direct lookup preserves the association of the key and the object in T[keyof T].
+ * Neither a cast nor a different object with the same constraint is sufficient. */
+export function indexedProjection(fn: ts.FunctionLikeDeclaration, checker: ts.TypeChecker) {
+  if (!ts.isFunctionDeclaration(fn) || !fn.type || !ts.isIndexedAccessTypeNode(fn.type) || !fn.body) return;
+  const [statement, ...rest] = fn.body.statements.filter((s) => !isClause(s));
+  if (rest.length || !statement || !ts.isReturnStatement(statement)) return;
+  const read = statement.expression;
+  if (!read || !ts.isElementAccessExpression(read) || read.questionDotToken) return;
+  const parameter = (id: ts.Expression) => {
+    const p = ts.isIdentifier(id) && checker.getSymbolAtLocation(id)?.valueDeclaration;
+    if (
+      p &&
+      ts.isParameter(p) &&
+      p.parent === fn &&
+      ts.isIdentifier(p.name) &&
+      !p.initializer &&
+      !p.questionToken &&
+      !p.dotDotDotToken
+    )
+      return p;
+  };
+  const object = parameter(read.expression);
+  const key = parameter(read.argumentExpression);
+  if (!object || !key) return;
+  const type = checker.getTypeAtLocation(object);
+  const index = checker.getTypeAtLocation(key);
+  if (
+    !(type.flags & ts.TypeFlags.TypeParameter) ||
+    type.getConstraint()?.flags !== ts.TypeFlags.NonPrimitive ||
+    !(index.flags & ts.TypeFlags.Index) ||
+    (index as ts.IndexType).type !== type ||
+    checker.getTypeFromTypeNode(fn.type.objectType) !== type ||
+    checker.getTypeFromTypeNode(fn.type.indexType) !== index
+  )
+    return;
+  return { key, read };
+}

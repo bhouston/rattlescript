@@ -10,7 +10,18 @@ import {
   reliedOn,
   widenedParameter,
 } from './declared-sorts.js';
-import { isArray, isGeneric, isNullable, predicate, sortParts, type Expr, type Stmt, tags } from '@verifyscript/ir';
+import {
+  isArray,
+  isGeneric,
+  isNullable,
+  predicate,
+  sortParts,
+  type Expr,
+  type Location,
+  type Stmt,
+  tags,
+} from '@verifyscript/ir';
+import { indexedProjection } from './generic-fields.js';
 import { platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, type Lowering, type Mode } from './lowering.js';
@@ -191,6 +202,17 @@ function everyType(lowering: Lowering, node: ts.CallExpression, scope: Scope, mo
   };
 }
 
+function freshMember(sort: 'unknown' | 'boolean', loc: Location): Expr {
+  // Getters and proxies can return a different value on each evaluation.
+  return {
+    kind: 'external',
+    receiver: '',
+    spec: { name: '', params: [], fields: new Set(), float64: true, sort, requires: [], ensures: [] },
+    args: [],
+    loc,
+  };
+}
+
 /** A membership test gives no guarantee about the value, even for an inherited key. */
 function opaqueMember(
   lowering: Lowering,
@@ -221,14 +243,7 @@ function opaqueMember(
   const check: Expr = boxed
     ? { kind: 'binary', op: '!=', left: ref, right: { kind: 'literal', value: null, loc }, loc }
     : predicate('object', ref, 'unknown')!;
-  // Getters and proxies can return a different value on each evaluation.
-  const body: Expr = {
-    kind: 'external',
-    receiver: '',
-    spec: { name: '', params: [], fields: new Set(), float64: true, sort, requires: [], ensures: [] },
-    args: [],
-    loc,
-  };
+  const body = freshMember(sort, loc);
   return {
     sort,
     expr: {
@@ -253,6 +268,9 @@ export function unknownRead(lowering: Lowering, node: ts.Expression, scope: Scop
   )
     return opaqueMember(lowering, node, node.expression, scope, mode, 'unknown');
   if (ts.isElementAccessExpression(node) && !node.questionDotToken) {
+    if (!lowering.proofContext(mode) && indexedProjection(lowering.declaration, lowering.checker)?.read === node) {
+      return { sort: 'unknown', expr: freshMember('unknown', location(node)) };
+    }
     const key = inner(node.argumentExpression);
     if (
       ts.isPropertyAccessExpression(key) &&
