@@ -1,3 +1,4 @@
+import { argumentsUnsupported } from './unsupported.js';
 import { normalizeClause } from './verified-es.js';
 import { clauseSyntax, implicationEdits, type ClauseSyntax } from './clause-syntax.js';
 import ts from 'typescript';
@@ -415,6 +416,14 @@ export function strayTag(source: ts.SourceFile, offset: number, message: string)
   const statement = source.statements.find((s) => s.pos <= offset && offset < s.end);
   if (statement && addsToPrototype(statement)) return oldClassUnsupported;
   if (statement && assignsFunction(statement)) return assignedFunctionUnsupported;
+  if (statement && ts.isVariableStatement(statement) && offset < statement.getStart()) {
+    const fn = statement.declarationList.declarations[0]?.initializer;
+    const readsArguments = (n: ts.Node): boolean =>
+      ts.isIdentifier(n)
+        ? n.text === 'arguments' && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)
+        : !ts.isFunctionExpression(n) && !ts.isFunctionDeclaration(n) && !!ts.forEachChild(n, readsArguments);
+    if (fn && ts.isFunctionExpression(fn) && readsArguments(fn.body)) return argumentsUnsupported;
+  }
   if (!inBody(source, offset)) return message;
   if (name === 'invariant') return invariantPlace;
   return name === 'decreases'
