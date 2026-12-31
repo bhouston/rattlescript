@@ -90,6 +90,7 @@ module.exports = {
             'case-studies/validatorjs',
             'case-studies/verifyscript',
             'case-studies/vitest-gpu',
+            'case-studies/worldmonitor',
             'case-studies/yargs-file-commands',
             'case-studies/zstdify',
           ],

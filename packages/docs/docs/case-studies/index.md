@@ -4,13 +4,13 @@ title: Case studies
 
 # Case studies
 
-We used VerifyScript to find **548 bugs in 66 of 75 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
+We used VerifyScript to find **558 bugs in 67 of 76 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
 
 We count a mistake once, even if it affects several functions. We reproduce each bug through the original project’s public API. We list suspected bugs separately and exclude them from the totals.
 
 ## Open source case studies
 
-We checked forks of 62 open-source projects. We found **514 bugs affecting 780 functions and methods** in 55 of them. Some bugs require unusual inputs or extreme values.
+We checked forks of 63 open-source projects. We found **524 bugs affecting 801 functions and methods** in 56 of them. Some bugs require unusual inputs or extreme values.
 
 | Project                                       | Bugs | Functions affected | What we found                                                                                                                                           |
 | --------------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -76,6 +76,7 @@ We checked forks of 62 open-source projects. We found **514 bugs affecting 780 f
 | [Understand-Anything](understand-anything.md) |   51 |                 48 | Two steps with the same name become one, and an answer of the language model is lost if one of its texts contains a code fence.                         |
 | [uuid](uuid.md)                               |    1 |                  1 | The browser version of `v3` returned another UUID than the Node version for names of 256 MiB and more.                                                  |
 | [validator.js](validatorjs.md)                |   35 |                 26 | `isCreditCard` accepted `5108`, and the rules for many countries rejected valid numbers or accepted invalid ones.                                       |
+| [World Monitor](worldmonitor.md)              |   10 |                 21 | Bold and plain text change places in a brief, and “Bank holds rates” counts as a headline about Boeing.                                                 |
 
 ## Projects that use VerifyScript
 
