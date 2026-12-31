@@ -44,6 +44,24 @@ async function framed(source: string, count = 1) {
   return result;
 }
 
+test('report each permission source without handing the observer a mutable proof input', async () => {
+  const source = point(bump.replace('@writes this.x', ''), '@ensures this.x===3', 'this.x=1; this.clear();');
+  const sites: unknown[] = [];
+  const result = await check(source, {
+    isolated: true,
+    checkedFrames: true,
+    onCheckedFrame(site) {
+      sites.push({ ...site, reads: [...site.reads], writes: [...site.writes] });
+      (site.writes as string[]).pop();
+      (site.reads as string[]).pop();
+    },
+  });
+  expect(sites).toMatchObject([
+    { callee: 'Point.clear', reads: ['this.x'], writes: ['this.x'], readsSource: 'declared', writesSource: 'inferred' },
+  ]);
+  expect(result.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+});
+
 test('checked frames take a fresh old snapshot on each call', async () => {
   const source = point(bump, '@ensures this.x === 3', 'this.x=1;this.clear();this.clear();');
   expect((await framed(source, 2)).diagnostics).toEqual([]);
@@ -77,12 +95,38 @@ test('checked frames leave calls without guarantees and conditional returns on e
   }
 });
 
-test('checked frames can lose a proof with a weak postcondition', async () => {
+test('expand once after a weak summary, publishing only the final counts and proofs', async () => {
   const source = point(leaf.replace('Object.is(this.x, 0)', 'this.x>=0'), '@ensures this.x===0');
-  expect((await check(source)).diagnostics).toEqual([]);
-  const report = await framed(source);
-  expect(report.verified).toEqual(['Point.clear']);
-  expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed', abstract: true }]);
+  const counts: number[] = [];
+  const baseline = await check(source, { isolated: true, onChecked: (n) => counts.push(n) });
+  const actual: number[] = [];
+  const names: string[] = [];
+  const progress: string[] = [];
+  let retries = 0;
+  const options = {
+    isolated: true,
+    checkedFrames: true,
+    onFrameRetry: () => retries++,
+    onProgress: (event: { status: string }) => progress.push(event.status),
+    onChecked: (n: number) => actual.push(n),
+    onSummary: (s: { name: string }) => names.push(s.name),
+  };
+  const result = await check(source, options);
+  expect(retries).toBe(1);
+  expect(progress.filter((s) => s === 'verified')).toHaveLength(2);
+  expect(progress).not.toContain('failed');
+  expect(actual).toEqual(counts);
+  expect(names.toSorted()).toEqual(baseline.verified.toSorted());
+  expect(result.verified).toEqual(baseline.verified);
+  expect(result.diagnostics).toEqual([]);
+  const wrong = await check(source.replace('this.x===0', 'this.x===1'), options);
+  expect(retries).toBe(2);
+  expect(wrong.verified).toEqual(['Point.clear']);
+  expect(wrong.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+  expect(wrong.diagnostics[0]?.abstract).toBeFalsy();
+  const broken = await check(source.replace('this.x=0;', 'this.x=0;this.y=0;'), options);
+  expect(broken.diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining('Undeclared write'));
+  expect(retries).toBe(2);
 });
 
 test('checked frames keep strict store refusals', async () => {

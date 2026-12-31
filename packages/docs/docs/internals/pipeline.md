@@ -439,6 +439,10 @@ These can be wrong without making a false proof: guessed loop invariants, which 
 
 For what this means to a user, see [what you still have to trust](../verification.md#what-you-still-have-to-trust).
 
+### Retrying abstract method failures
+
+With checked frames enabled, plain `verify` and incremental verification in `verify.ts` retry the entire input once with expansion if a summary was selected and every diagnostic is an abstract postcondition failure. The retry uses the same store audit and solver limits and a fresh proof cache. The final report, counts and summaries come from one pass. Summary and progress callbacks wait for the decision. Query callbacks include work from both attempts, and `onFrameRetry` signals the second pass. Specialized collectors such as evidence, certificates, tests and clause coverage retain their single pass and can still report abstract failures.
+
 ### JavaScript bindings and isolated checks
 
 The scan for ignored tags skips a detached line comment with `@requires` followed by a dependency name, a comma and prose that fails to parse as an expression. A direct write to a module object keeps its values unknown. The diagnostic explains how to move the state into a parameter for a postcondition.
@@ -480,3 +484,7 @@ For an empty local Map or Set, `newCollection` retains the numeric ranges of bot
 A Map parameter or field is an array of entries with the fields `key` and `value` (`mapShape`). A value that is an object has its fields below `value` (`valueShape`). `mapValue` in `lower-records.ts` gives `m.get(k)` the path to that object at the position of the key, behind an entry that can be missing.
 
 `identityMaps` in `declared-sorts.ts` recognizes top-level object-to-object map parameters. `frontend.ts` represents the key and value arrays, the corresponding parameter types and the result with the same opaque sort. It excludes numbers, null and undefined, so SameValueZero on keys is reference equality. A missing entry still yields undefined. The ordinary Map lookup handles `get` and `has`. For weak maps these operations observe only keys held by the caller. The checker exposes no enumeration or size. A required readonly field is a function of the identity in `generic-fields.ts`, so equal identities give equal field values while equal fields imply nothing about identity.
+
+### Inspecting selected call permissions
+
+The experimental `onCheckedFrame` callback receives copies of the effective read and write lists in the callee's vocabulary, with a separate origin for each list. The CLI collects these events and `onFrameRetry` counts only for `check --json --study-metrics`. A selection occurs before proof, so always inspect the final verification report.

@@ -16,6 +16,17 @@ function fixture() {
   return { cwd, write, run };
 }
 
+test('study metrics are opt-in and distinguish call selection from solver work', () => {
+  const { run } = fixture();
+  const plain = JSON.parse(run('check', '--json', 'discount.js').stdout);
+  expect(plain).not.toHaveProperty('metrics');
+  const result = JSON.parse(run('check', '--json', '--study-metrics', 'discount.js').stdout);
+  expect(result.verified).toEqual(plain.verified);
+  expect(result.metrics.sites).toEqual([]);
+  expect(result.metrics.attempts).toBeGreaterThan(0);
+  expect(result.metrics.peakRSSKiB).toBeGreaterThan(0);
+}, 60000);
+
 test('bare vsc uses computed TS defaults, CLI flags and explicit inputs win', () => {
   const { write, run } = fixture();
   write('verify.config.js', 'throw Error("wrong priority")');

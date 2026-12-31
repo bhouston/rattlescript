@@ -5,6 +5,11 @@ on:
       studies:
         description: Names from projects.json, separated by spaces. Leave empty to run all of them.
         default: ''
+      effects:
+        description: Compare checked frames with expansion or identity tracking with strict stores.
+        type: choice
+        options: ['off', frames, identity]
+        default: 'off'
       strict_stores:
         description: Compare contracted proofs with and without --strict-stores instead of checking coverage.
         type: boolean
@@ -48,7 +53,7 @@ jobs:
           ref: ${{ matrix.ref }}
           path: target
           persist-credentials: false
-      - run: node studies/expansion/compare.mjs "${{ matrix.name }}" target ${{ inputs.strict_stores && '--strict-stores' || '' }}
+      - run: node studies/expansion/compare.mjs "${{ matrix.name }}" target ${{ inputs.effects == 'frames' && '--frames' || inputs.effects == 'identity' && '--identity' || inputs.strict_stores && '--strict-stores' || '' }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:

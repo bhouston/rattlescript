@@ -47,3 +47,11 @@ jq -s '{projects:length, baseline:map(.baseline)|add, strict:map(.strict)|add,
   lost:map(.lost|length)|add, gained:map(.gained|length)|add,
   reasons:map(.diagnostics[].reason)|group_by(.)|map({reason:.[0],count:length})}' results/*/strict-stores.json
 ```
+
+## Compare method and store effects
+
+In Study coverage, choose one `effects` value. It takes precedence over `strict_stores`. The local equivalents are `--frames` and `--identity` after the checkout directory. Frames compares expansion with `--checked-frames`. Identity compares `--strict-stores` with the same audit plus `--store-identity`. Use a branch that implements the selected option. Both checks use the same contracted checkout including any patch.
+
+Each artifact contains the raw JSON checks and `effects.json`. Compare `lost` and `gained` by declaration, and inspect new `diagnostics` and `resolved` diagnostics separately. Each side contains distinct selected call sites, even if proof failed, and counts only verified declarations with nontrivial postconditions. The runner uses `check --json --study-metrics` to sum solver attempts, resource units and elapsed verification milliseconds across invocations. Peak RSS is the largest process high-water mark in KiB. Run several pairs on comparable workers before drawing conclusions about speed.
+
+To inspect permission inference on a single check, run `vsc check --json --study-metrics --checked-frames` with the usual project or file arguments. Each entry in `metrics.sites` includes `reads` and `writes` relative to the callee. The corresponding `readsSource` and `writesSource` values are `inferred` or `declared`. A declared list can allow more than the body uses. Review inferred fields before pinning a dependency boundary with `@reads` or `@writes`. An empty declared list means `none`. The `retries` count records checks repeated with expansion after an abstract failure. Solver measurements include both attempts.

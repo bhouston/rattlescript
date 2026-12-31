@@ -38,3 +38,37 @@ export function compareStores(project, cwd, baseline, strict) {
     diagnostics,
   };
 }
+
+// A selected site records lowering, even if the proof subsequently fails.
+export function compareEffects(project, cwd, before, after) {
+  function metrics(reports, proofs) {
+    const sites = new Map();
+    let retries = 0;
+    let attempts = 0,
+      resources = 0,
+      elapsedMs = 0,
+      peakRSSKiB = 0;
+    for (const { metrics: m } of reports) {
+      for (const site of m.sites) {
+        const local = { ...site, file: relative(cwd, site.file) };
+        sites.set(JSON.stringify(local), local);
+      }
+      retries += m.retries ?? 0;
+      attempts += m.attempts;
+      resources += m.resources;
+      elapsedMs += m.elapsedMs;
+      peakRSSKiB = Math.max(peakRSSKiB, m.peakRSSKiB);
+    }
+    return { proofs, retries, attempts, resources, elapsedMs, peakRSSKiB, sites: [...sites.values()] };
+  }
+  const { baseline, strict, lost, gained, diagnostics } = compareStores(project, cwd, before, after);
+  return {
+    project,
+    before: metrics(before, baseline),
+    after: metrics(after, strict),
+    lost,
+    gained,
+    diagnostics,
+    resolved: compareStores(project, cwd, after, before).diagnostics,
+  };
+}

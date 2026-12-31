@@ -79,6 +79,23 @@ export const command = defineCommand({
         type: 'boolean',
         describe: 'Also list each number in code with a contract that has no numeric type, such as int or float64',
       },
+      'study-metrics': {
+        type: 'boolean',
+        implies: 'json',
+        conflicts: [
+          'trace-solver',
+          'watch',
+          'clause-coverage',
+          'review',
+          'review-changes',
+          'assumptions',
+          'evidence',
+          'proof',
+          'init-proof',
+          'gen-tests',
+        ],
+        describe: 'Include solver work, selected method calls and process measurements in a JSON check',
+      },
       'trace-solver': { type: 'boolean', describe: 'Write solver attempts as JSON lines on stderr' },
       json: { type: 'boolean', describe: 'Print the report as JSON' },
       'clause-coverage': {
@@ -229,6 +246,31 @@ export const command = defineCommand({
         : args.review || args.reviewChanges
           ? (paths: string[], config: typeof options) => reviewContracts(paths, config, { changes: args.reviewChanges })
           : verify;
+    if (args.studyMetrics) {
+      const sites = new Map<string, Parameters<NonNullable<typeof options.onCheckedFrame>>[0]>();
+      let retries = 0;
+      options.onFrameRetry = () => retries++;
+      let attempts = 0;
+      let resources = 0;
+      options.onQuery = (q) => {
+        attempts++;
+        resources += q.resources;
+      };
+      options.onCheckedFrame = (site) => sites.set(JSON.stringify(site), site);
+      const start = performance.now();
+      const report = await run(files, options);
+      const metrics = {
+        retries,
+        attempts,
+        resources,
+        sites: [...sites.values()],
+        elapsedMs: performance.now() - start,
+        peakRSSKiB: process.resourceUsage().maxRSS,
+      };
+      const measured = { ...report, ...rest, metrics };
+      printReport(measured, true);
+      return;
+    }
     if (display) {
       options.onProgress = display.update;
       delete options.onSummary;
