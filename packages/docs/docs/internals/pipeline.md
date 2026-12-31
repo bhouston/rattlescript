@@ -202,6 +202,8 @@ For a generic rest parameter, `instantiation` in `lower-calls.ts` infers the ele
 
 A nullish choice between two type parameters, or between a type parameter and a string, can return an opaque value. `anyValue` preserves the distinguished codes for null, undefined and NaN in both directions so the choice and strict equality tests agree before and after conversion.
 
+For a type parameter constrained by an object with a nullable nested record, `nestedField` makes the null test and each scalar projection separate functions of the receiver. A projection must prove the nested record is present. An optional read of a required field on a nullable generic receiver instead selects undefined when its receiver is absent.
+
 ## 4. Execute symbolically
 
 `solve` in [engine.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/engine.ts) first calls `validate` in [validate.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/validate.ts). It checks that names are declared once and before use, that sorts agree, that every jump has a target and that calls match a signature. It also reads code that no execution can reach, which the engine skips. A function that fails has no proof, and neither have its callers. Its diagnostic asks for a report, because only a bug in the lowering can cause it. When lowering already refused a callee, the validator can lack the sort of a result such as `f().slice(2)`. In that case it leaves the missing dependency to `solve`, which rejects the caller.
