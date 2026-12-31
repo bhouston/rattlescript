@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { getContext } from '../packages/ir/src/engine.js';
 import { compile, verify } from '../packages/core/src/index.js';
+import { removedUnit } from '../packages/ir/src/regex.js';
 import { replacedMatches } from '../packages/ir/src/string-functions.js';
 import { stringLiteral } from '../packages/ir/src/terms.js';
 import { expectProofPair } from './proof-pair.js';
@@ -141,6 +142,9 @@ const wrong = [
   ['result.length <= s.length', "return s.replace(/<(a+)>/g, '$1$1');"],
   ['result.length >= s.length', "return s.replace(/<(a+)>/g, '$1');"],
   ['result === s', "return s.replace(/([ab])([ab])/, '$2-$1');"],
+  // `$1` puts the removed unit back.
+  ["!result.includes('b')", "return s.replace(/(b)/g, '$1$1').split('/')[0]!;"],
+  ["!result.includes('b')", "return s.replace(/(b)+/g, '$1').split('/')[0]!;"],
   // The groups of a match can be missing.
   ["!s.includes('b') || result.length >= s.length", "return s.replace(/(?:(a)|b)c?/g, '$1$1');"],
   ["!result.includes('foo')", String.raw`return s.replace(/\bfoo\b/g, '');`],
@@ -351,3 +355,17 @@ test('agrees with Node.js on random inputs', async () => {
   expect(report.verified.filter((name) => name.startsWith('wrong'))).toEqual([]);
   expect(right.length).toBeGreaterThan(10);
 }, 300_000);
+
+test('global replacement excludes a character from all retained split parts (#3133)', async () => {
+  const code = String.raw`
+/** @ensures result.every((line) => !line.includes('\r')) */
+export function lines(s: string, keep: boolean): readonly string[] {
+  const normalized = s.replace(/\r\n?/g, '\n').split('\n');
+  return normalized.filter((line) => keep || line.length > 0);
+}`;
+  expect((await check(code)).messages).toEqual([]);
+  expect(removedUnit('/\\r\\n?/', '\n')).toBe('\r');
+  expect(removedUnit('/\\r\\n/', '\n')).toBeUndefined();
+  expect(removedUnit('/\\r\\n?/', '\r')).toBeUndefined();
+  expect(removedUnit('/^\\r\\n?/', '\n')).toBeUndefined();
+});

@@ -726,6 +726,14 @@ export function matchFacts(literal: string): { min: number; max: number; units: 
   return { min, max, units: units.union(...sets) };
 }
 
+/** A single code unit that a global search cannot skip and the literal replacement does not put back. */
+export function removedUnit(literal: string, text: string): string | undefined {
+  const [unit, other] = matchFacts(literal).units.ranges;
+  if (!unit || other || unit.min !== unit.max) return;
+  const char = String.fromCharCode(unit.min);
+  return text.includes(char) ? undefined : char;
+}
+
 /** The arguments of a `slice` of the input. */
 export type Place = { from: number; to?: number };
 /**

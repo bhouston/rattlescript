@@ -113,7 +113,8 @@ import { numeric, type Typed } from './scalar.js';
 import { parameterType, resultType } from './signature-types.js';
 import { canBe, elementsShape, taggedShape, withUnions } from './tagged-unions.js';
 import { primitive } from './class-types.js';
-import { unwrap } from './constant-tables.js';
+import { frozenValue, unwrap } from './constant-tables.js';
+import { closed, namedConstant } from './module-scope.js';
 import { fail, literalResult, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 import { parsed } from './schema-parses.js';
@@ -1635,6 +1636,22 @@ function returnedFields(
   return [...made, { kind: 'return', loc, expr: { kind: 'literal', value: 1, loc }, fields }];
 }
 
+/** A frozen literal in the same module keeps its scalar fields across calls. */
+function frozenResult(lowering: Lowering, node: ts.Expression) {
+  const { checker, constants } = lowering;
+  const d = ts.isIdentifier(node) && namedConstant(node, checker, constants);
+  if (!d || !d.initializer || d.getSourceFile() !== node.getSourceFile()) return;
+  const value = frozenValue(d.initializer);
+  if (!value?.frozen || !ts.isObjectLiteralExpression(value.node)) return;
+  if (
+    value.node.properties.every(
+      (field) =>
+        ts.isPropertyAssignment(field) && ts.isIdentifier(field.name) && closed(field.initializer, checker, constants),
+    )
+  )
+    return value.node;
+}
+
 /** Return an element of an array of records, or an array of them. */
 export function returnedRecords(
   lowering: Lowering,
@@ -1672,7 +1689,12 @@ export function returnedRecords(
   const type = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(lowering.declaration)!);
   const element = result.array ? checker.getIndexTypeOfType(type, ts.IndexKind.Number) : type;
   const declared = { sort: result.sort, ...(element && { type: element }) };
-  const value = lowering.parts.has(node) ? undefined : created(lowering, node, name, scope, declared);
+  const frozen = !result.array && frozenResult(lowering, node);
+  const value = lowering.parts.has(node)
+    ? undefined
+    : frozen
+      ? created(lowering, frozen, name, new Map(), declared)
+      : created(lowering, node, name, scope, declared);
   const made = value?.made ?? [];
   let path = value?.path ?? recordPath(lowering, node, scope, executable);
   // `return p` for an object that can be undefined gives it, or no element.
