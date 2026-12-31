@@ -89,8 +89,7 @@ test('fork manifests, reports, index and homepage agree', () => {
     }
     return total;
   };
-  // The part about recent projects is checked too, but the totals leave it out.
-  const [forks, users] = index.split(/^## (?:Projects that use VerifyScript|Recent projects)$/m).map(count);
+  const [forks, users] = index.split(/^## Projects that use VerifyScript$/m).map(count);
   const manifests = Object.keys(projects).filter((repo) => projects[repo].proofs);
   expect(checked).toHaveLength(manifests.length);
   expect(new Set(checked)).toEqual(new Set(manifests));
@@ -103,7 +102,7 @@ test('fork manifests, reports, index and homepage agree', () => {
   const home = readFileSync(join(docs, 'src/pages/index.jsx'), 'utf8');
   for (const page of [index, home]) {
     const text = page.replace(/<\/?strong>|\*\*/g, '');
-    expect(text).toContain(`${forks.projects} popular open-source projects`);
+    expect(text).toContain(`${forks.projects} open-source projects`);
     expect(text).toContain(
       `${forks.bugs} bugs affecting ${forks.functions} functions and methods in ${forks.buggy} of them`,
     );

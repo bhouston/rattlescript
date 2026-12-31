@@ -59,6 +59,8 @@ The [cast functions](https://github.com/bhouston/immer/blob/verifyscript-contrac
 
 We scanned the production source and tried specific contracts on 22 functions and methods. Seven arrow bindings use `const` on the fork because `let` prevents contract recognition ([#1497](https://github.com/bhouston/verifyscript/issues/1497)). We checked that the bindings have no reassignments, exercised the casts, predicates and settings in Node and ran `yarn test:size` on both trees. The full import measured 8,966 bytes in each run.
 
+## Limits to further coverage
+
 The [draft predicates](https://github.com/bhouston/immer/blob/verifyscript-contracts/src/utils/common.ts) read an imported symbol, which isolated checking cannot resolve. The state selectors `latest` and `getFinalValue` return object references. Contracts using strings in their place would miss the production values, so those selectors remain outside the count.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 7 of the 13 contracts allow only one result for each permitted input, and 4 of these repeat the body of the function. Another 2 allow more than one result for some input. The review gives no answer for the other 4.
