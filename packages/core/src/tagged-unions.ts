@@ -89,6 +89,7 @@ export function taggedShape(
   policy: Policy,
   nil = false,
   around?: Reading,
+  splitFields = false,
 ): Shape | undefined {
   const { Null, Undefined } = ts.TypeFlags;
   const types = (type ? membersOf(type, checker) : []).filter(
@@ -138,6 +139,13 @@ export function taggedShape(
       };
       const same = alike(fields);
       if (same) return same;
+      // A scalar z and the leaves z.q of a required object occupy disjoint inputs.
+      // Keep each half guarded by its own tag, including in caller projections.
+      if (splitFields && fields.every((f) => !f || (!f.optional && !f.nil && !f.array && !f.when))) {
+        const scalar = alike(fields.map((f) => (typeof f?.sort === 'string' ? f : undefined)));
+        const object = alike(fields.map((f) => (typeof f?.sort === 'object' ? f : undefined)));
+        if (scalar && object) return [...scalar, ...object];
+      }
       // A read of such a field is an error. See `recordPath`.
       if (fields.some((f) => f && typeof f.sort !== 'string')) return [];
       const cases = fields.flatMap((f, i) =>

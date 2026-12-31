@@ -519,3 +519,23 @@ test('contracts that `vsc build` wrote are read in a project', async () => {
   writeFileSync(join(dir, 'app/main.ts'), main().replace('<= 5n', '<= 4n'));
   expect((await verify(files, { compilerOptions })).diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
 });
+
+const treeGuard = (property: string, contract = '/** @ensures true */') => ({
+  'node_modules/acme/package.json': manifest(),
+  'node_modules/acme/index.d.ts': `export interface Token { readonly width: number }
+export interface Name { readonly width: number; readonly text: string }
+${contract}
+export declare function isName(node: Token): node is Name;`,
+  'main.ts': `import {isName, type Token} from 'acme';
+/** @ensures ${property} */
+export function f(node:Token):number{return isName(node)?node.text.length:0;}`,
+});
+test('a contracted package type guard adds a readonly string on success', async () => {
+  expect(await check(treeGuard('true'))).toEqual(accepted);
+  await rejected(treeGuard('result !== 0'), 'Postcondition failed');
+  await rejected(treeGuard('result === 0'), 'Postcondition failed');
+});
+test('a package type guard still needs an approved contract', async () => {
+  await rejected(treeGuard('true', ''), 'no contract');
+  await rejected(treeGuard('true'), 'not approved', { approvedContracts: [] });
+});

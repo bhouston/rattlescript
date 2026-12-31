@@ -8,6 +8,7 @@ import { returnType } from './accessors.js';
 import { written as isWritten } from './array-reads.js';
 import { checkEntryValue } from './entry-value.js';
 import { builtIn } from './extensions.js';
+import { switchStatement } from './lower-switch.js';
 import { componentSwitch } from './component-switch.js';
 import {
   arraySort,
@@ -1625,6 +1626,13 @@ function lowerWith(
     // The copy of a TypeScript class has other declarations.
     const instances = !sources.generated?.has(resolve(file.fileName));
     for (const [i, param] of method.parameters.entries()) {
+      const form = sources.generated?.get(resolve(file.fileName));
+      const tagged = form?.tagged(form.origin(param.name.getStart()), policy);
+      if (tagged) {
+        for (const field of tagged) stableKeys.add(field.name);
+        records.push({ name: param.name.getText(), sort: tagged });
+        continue;
+      }
       const given = annotated(method, param);
       if (!given || given.supported || given.declared || param.initializer || canBeOmitted(param)) continue;
       const shape = plainElements(commentType(declaration.parameters[i]!), checker, policy, file, instances);
@@ -1769,7 +1777,9 @@ function lowerWith(
       }
       const plainObjects = records.find(({ name }) => name === param.name.getText());
       if (plainObjects) {
-        params.push(...arrayInputs(plainObjects));
+        params.push(
+          ...(plainObjects.array ? arrayInputs(plainObjects) : leaves(plainObjects.name, plainObjects.sort as Shape)),
+        );
         continue;
       }
       const given = annotated(method, param);
@@ -3404,6 +3414,22 @@ function lowerWith(
           const other = given.find((one) => hasCall(one, checker));
           if (other) fail(other, `Store the result in a const, and pass that to ${callee.text}`);
           const key = param.name.slice(record.name.length + 1);
+          if (typeof record.sort !== 'string' && record.sort.some((f) => f.tag)) {
+            const symbol = ts.isIdentifier(arg) && checker.getSymbolAtLocation(arg);
+            const path = symbol && lowering.recordParams.get(symbol);
+            if (
+              !path ||
+              !symbol.valueDeclaration ||
+              !ts.isParameter(symbol.valueDeclaration) ||
+              symbol.valueDeclaration.parent !== declaration ||
+              path.array ||
+              path.index ||
+              path.nil ||
+              JSON.stringify(path.sort) !== JSON.stringify(record.sort)
+            )
+              return fail(arg, 'Expected the same tagged object parameter');
+            return { kind: 'var', name: path.name + '.' + key, loc };
+          }
           const object = lowering.expression(arg, scope, mode);
           if (!object.object) return fail(arg, `Expected an object with the field ${key}`);
           const declared = data(object, key, arg, undefined, views);
@@ -4467,6 +4493,28 @@ function lowerWith(
         const taken = test ? node.thenStatement : node.elseStatement;
         if (test === undefined) return;
         return taken ? lowering.statement(taken, scope) : [];
+      }
+      if (
+        ts.isSwitchStatement(node) &&
+        ts.isMethodDeclaration(method) &&
+        ts.isPropertyAccessExpression(node.expression)
+      ) {
+        const selector = node.expression;
+        const source = selector.expression;
+        const tagged = ts.isIdentifier(source) && lowering.recordParams.get(checker.getSymbolAtLocation(source)!);
+        if (
+          tagged &&
+          typeof tagged.sort !== 'string' &&
+          tagged.sort.some((field) => field.tag && field.name === selector.name.text)
+        )
+          return switchStatement(lowering, node, scope);
+      }
+      if (ts.isSwitchStatement(node) && ts.isMethodDeclaration(method) && ts.isIdentifier(node.expression)) {
+        const selector = node.expression;
+        const parameter = method.parameters.find((p) => p.name.getText() === selector.text);
+        const type = parameter && commentType(parameter);
+        if (type && ts.isUnionTypeNode(type) && type.types.every(ts.isLiteralTypeNode))
+          return switchStatement(lowering, node, scope);
       }
       if (ts.isSwitchStatement(node) && ts.isMethodDeclaration(method) && componentSwitch(method)) {
         const selector = lowering.expression(node.expression, scope, {});
