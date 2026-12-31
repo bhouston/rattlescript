@@ -1309,7 +1309,18 @@ export function createdLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
       return movingLocal(lowering, d as typeof d & { name: ts.Identifier }, symbol, path, value?.made ?? [], scope);
     // An object, or null or undefined, that is no element of an array gets an array of its own.
     const own = path?.index ? undefined : declaredObjects(lowering, d);
-    if (own && maybeOf(own.sort)) {
+    const binding = ts.isIdentifier(init) && checker.getSymbolAtLocation(init)?.valueDeclaration;
+    const parameter =
+      !lowering.methods &&
+      path &&
+      !path.array &&
+      !path.nil &&
+      typeof path.sort !== 'string' &&
+      binding &&
+      ts.isParameter(binding) &&
+      binding.parent === lowering.declaration;
+    if (parameter || (own && maybeOf(own.sort))) {
+      if (parameter) checkFields(checker, init, checker.getTypeAtLocation(d.name));
       const before = value?.made ?? [];
       const first = listed(
         lowering,
