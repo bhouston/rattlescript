@@ -355,6 +355,11 @@ export function objectNamed(
   return { name, sort, ...(nil && { nil }) };
 }
 
+function singleRecord(lowering: Lowering, call: ts.CallExpression) {
+  const result = lowering.signatureOf(call.expression)?.fn.recordResult;
+  return !!result && !result.array && !result.optional && !lowering.chains(call);
+}
+
 /** A name for the object that a call gives in `f(x) ?? y` or `f(x) && y`, which run the call first. */
 function leftCall(lowering: Lowering, given: ts.Expression, scope: Scope): Stmt[] {
   const choice = choiceOf(given);
@@ -1231,13 +1236,16 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
       return;
     }
     if (ts.isOptionalChain(node)) return visit(node.expression);
-    // An object argument must be evaluated once before the caller reads any
+    // An object argument or the receiver of a field read must be evaluated once before the caller reads any
     // of its fields. checkEarly verifies that no earlier obligation moves.
     if (
       ts.isCallExpression(node) &&
-      ts.isCallExpression(node.parent) &&
-      node.parent.arguments.includes(node) &&
-      lowering.signatureOf(node.parent.expression) &&
+      ((ts.isCallExpression(node.parent) &&
+        node.parent.arguments.includes(node) &&
+        lowering.signatureOf(node.parent.expression)) ||
+        (ts.isPropertyAccessExpression(node.parent) &&
+          node.parent.expression === node &&
+          singleRecord(lowering, node))) &&
       !lowering.parts.has(node)
     ) {
       const callee = lowering.signatureOf(node.expression)?.fn;
@@ -1271,7 +1279,24 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
     if (whole) nameArray(given);
     return before;
   }
-  if (!whole && !lowering.methods) visit(given);
+  if (!whole && !lowering.methods) {
+    // In a returned literal made entirely of calls, bind the calls in source order.
+    // A mixed literal could have earlier checks that must run before a later call.
+    const literal = strip(given);
+    const fields = ts.isReturnStatement(given.parent) && ts.isObjectLiteralExpression(literal) && literal.properties;
+    if (
+      fields &&
+      fields.every(
+        (p): p is ts.PropertyAssignment =>
+          ts.isPropertyAssignment(p) &&
+          ts.isIdentifier(p.name) &&
+          ts.isCallExpression(p.initializer) &&
+          singleRecord(lowering, p.initializer),
+      )
+    ) {
+      for (const field of fields) before.push(...nameLeft(lowering, field.initializer, scope));
+    } else visit(given);
+  }
   const after = lower();
   checkEarly(early, given.parent, [...statements(after)].flatMap(expressions));
   return [...before, ...after];

@@ -109,6 +109,9 @@ export const unbound = 'Bind a call that returns objects of an array directly to
 
 const unboundObject = 'Bind a call that returns an object directly to a const, or return it';
 
+const unboundResult = ({ object, recordResult }: Fn) =>
+  object || (recordResult && !recordResult.array && !recordResult.optional) ? unboundObject : unbound;
+
 const optionalScalar =
   'The object behind ?. has no name here. Test the object before it first, or read a scalar field, as in item?.price';
 
@@ -230,7 +233,7 @@ export function optionalPath(
   if (!parent) {
     const object = ts.isNonNullExpression(node.expression) ? node.expression.expression : node.expression;
     const made = ts.isCallExpression(object) ? lowering.signatureOf(object.expression)?.fn : undefined;
-    if (made?.recordResult || made?.object) fail(object, made.object ? unboundObject : unbound);
+    if (made?.recordResult || made?.object) fail(object, unboundResult(made));
     return;
   }
   const { name, array } = parent;
@@ -1651,7 +1654,7 @@ export function recordArgument(
   );
   if (arms) return arms;
   const made = ts.isCallExpression(arg) && lowering.signatureOf(arg.expression)?.fn;
-  if (made && (made.object || made.recordResult)) fail(arg, made.object ? unboundObject : unbound);
+  if (made && (made.object || made.recordResult)) fail(arg, unboundResult(made));
   const local = isPair(all) && lowering.isName(arg) && !lowering.isSet(arg) ? lowering.irName(arg) : '';
   const elements = scope.get(local);
   if (isArray(elements)) {

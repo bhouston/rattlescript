@@ -6291,7 +6291,13 @@ class Execution {
     // What the clause says about the inputs at a return would be wrong for the arguments.
     const promises = fn.ensures.filter((post) => !post.exit);
     // A result type alone, such as `-1 | 0 | 1`, says too little about the result, so callers use the body too.
-    const refined = fn.ensures.length > 0 && fn.ensures.every((post) => post.refinement);
+    // A literal true clause on a single record also gives no information about its fields.
+    const record = fn.recordResult && !fn.recordResult.array && !fn.recordResult.optional;
+    const refined =
+      fn.ensures.length > 0 &&
+      fn.ensures.every(
+        (post) => post.refinement || (record && post.expr.kind === 'literal' && post.expr.value === true),
+      );
     // Measured functions keep their induction boundary.
     const inline =
       call &&
