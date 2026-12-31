@@ -7,6 +7,7 @@ import type { UnsetField } from './early-reads.js';
 import {
   calculates,
   fieldChanges,
+  heldField,
   modifies,
   placesOf,
   placeValue,
@@ -417,6 +418,15 @@ export function wrongStores(
   const isParameter = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.TypeParameter);
   const isAny = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Any);
   const partsOf = (type: ts.Type) => (type.isUnion() ? type.types : [type]);
+  /** TypeScript accepts a member of `any` in every field. Check the type at the store so a test can narrow it. */
+  const uncheckedMember = (value: ts.Expression, target: ts.Type) => {
+    if (target.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) || !isAny(value)) return;
+    const member = heldField(value);
+    if (member && isAny(member.object))
+      return {
+        message: `${value.getText()} comes from a member of a value of type any. Read it once into a constant and check that it has type ${checker.typeToString(target)} before storing it`,
+      };
+  };
   /** The type of a member of an object, or of any element without a key. */
   const memberType = (type: ts.Type, key: string | undefined): ts.Type | undefined => {
     if (type.flags & ts.TypeFlags.Any) return type;
@@ -1062,6 +1072,7 @@ export function wrongStores(
             : (wrong ??
               override ??
               hidden ??
+              (value && target && replaces(store.node) ? uncheckedMember(value, target) : undefined) ??
               (hiding(store)
                 ? { message: `${placeValue(store)!.getText()} hides that the value is missing` }
                 : undefined));
