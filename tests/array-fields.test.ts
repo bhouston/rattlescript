@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
+import { expectProofPair } from './proof-pair.js';
 import { runCases } from './record-cases.js';
 
 // An array in a field of an object parameter, as in `order.items` (#598). In the repository, `zod` resolves.
@@ -658,4 +659,29 @@ export function wrong(shop: Shop, cart: Cart): boolean { return both(shop.orders
   ]);
   expect(verified).toEqual(['both', 'pattern', 'alias', 'some', 'field', 'called', 'pushed', 'empty']);
   expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});
+
+const nullableArray = 'type Line = { width: number; extras: number[] | null };';
+
+test('a writer can leave a nullable array field untouched', async () => {
+  await expectProofPair({
+    source: `${nullableArray}
+    /** @ensures target: line.width === 0 */
+    export function subject(line: Line): void { line.width = 0; }`,
+    property: 'line.width === 0',
+    replacement: 'implies(old(line.width) === 4, line.width === 4)',
+    witness: { 'line.width': '4' },
+  });
+});
+
+test.each([
+  ['read', 'line.width = line.extras!.length;', 'The field extras can be missing'],
+  ['replace', 'line.extras = null;', 'The field extras can be missing'],
+  ['alias', 'line.width = 0; values[0] = true;', 'Two arrays can be the same object'],
+])('a writer still checks a nullable array field for %s', async (kind, body, message) => {
+  const other = kind === 'alias' ? ', values: boolean[]' : '';
+  const found = await messages(`${nullableArray}
+  /** @ensures true */
+  export function f(line: Line${other}): void { ${body} }`);
+  expect(found).toContain(message);
 });
