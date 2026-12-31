@@ -230,3 +230,67 @@ export function testedCast(value: ts.Expression, checker: ts.TypeChecker): boole
     );
   });
 }
+
+/** A predicate whose body tests exactly the primitive type it claims, on both outcomes. */
+function primitiveTest(signature: ts.Signature, predicate: ts.TypePredicate) {
+  const fn = signature.declaration;
+  if (!fn || !('body' in fn) || !fn.body || predicate.kind !== ts.TypePredicateKind.Identifier) return false;
+  const body = fn.body;
+  const only = ts.isBlock(body) && body.statements.length === 1 ? body.statements[0] : undefined;
+  const result = only && ts.isReturnStatement(only) ? only.expression : body;
+  if (!result || !ts.isBinaryExpression(result) || result.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken)
+    return false;
+  const { left, right } = result;
+  if (!ts.isTypeOfExpression(left) || !ts.isIdentifier(left.expression) || !ts.isStringLiteral(right)) return false;
+  const parameter = fn.parameters[predicate.parameterIndex];
+  return (
+    parameter &&
+    !parameter.initializer &&
+    !parameter.dotDotDotToken &&
+    bindingOf(left.expression) === parameter.name &&
+    !!(predicate.type.flags & (kinds[right.text]?.plain ?? 0))
+  );
+}
+
+/** The type a store might receive if an unchecked guard lies about its result. */
+export function beforeGuard(value: ts.Expression, checker: ts.TypeChecker): ts.Type | undefined {
+  const predicateOf = (signature: ts.Signature | undefined) => {
+    if (!signature) return;
+    const predicate = checker.getTypePredicateOfSignature(signature);
+    if (predicate && !primitiveTest(signature, predicate)) return predicate;
+  };
+  const guardedCallback = (call: ts.CallExpression) => {
+    const callback = call.arguments[0];
+    return callback && checker.getTypeAtLocation(callback).getCallSignatures().some(predicateOf);
+  };
+  if (ts.isCallExpression(value) && ts.isPropertyAccessExpression(value.expression)) {
+    const { name, expression } = value.expression;
+    if (!['filter', 'find'].includes(name.text) || !guardedCallback(value)) return;
+    const type = checker.getTypeAtLocation(expression);
+    return name.text === 'find' ? type.getNumberIndexType() : type;
+  }
+  const object = ts.isPropertyAccessExpression(value) ? value.expression : value;
+  if (!ts.isIdentifier(object)) return;
+  const binding = bindingOf(object);
+  if (!binding) return;
+  const narrow = checker.getTypeAtLocation(object);
+  const declared = checker.getTypeAtLocation(binding);
+  if (declared === narrow) return;
+  for (const use of namesOf(object.getSourceFile()).get(object.text) ?? []) {
+    if (use.pos >= object.pos || bindingOf(use) !== binding) continue;
+    const parent = use.parent;
+    const method = ts.isPropertyAccessExpression(parent) && parent.expression === use;
+    const call = method ? parent.parent : parent;
+    if (!ts.isCallExpression(call)) continue;
+    const predicate = predicateOf(checker.getResolvedSignature(call));
+    if (method) {
+      if (call.expression !== parent) continue;
+      const narrowsThis = predicate && predicate.parameterIndex === undefined;
+      if (!narrowsThis && !(parent.name.text === 'every' && guardedCallback(call))) continue;
+    } else if (!predicate || predicate.parameterIndex === undefined || call.arguments[predicate.parameterIndex] !== use)
+      continue;
+    if (!ts.isPropertyAccessExpression(value)) return declared;
+    const field = checker.getPropertyOfType(declared, value.name.text);
+    return field ? checker.getTypeOfSymbol(field) : checker.getUnknownType();
+  }
+}
