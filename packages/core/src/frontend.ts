@@ -3130,7 +3130,12 @@ export function lower(
           if (!ts.isFunctionDeclaration(node) && !ts.isArrowFunction(node)) {
             unread.add(file);
             owner = '';
-            if (ts.isEnumDeclaration(node) && !contracted(node, checker)) return;
+            // Keep the file in unread so its effects still invalidate assumptions in checked code.
+            if (
+              (ts.isEnumDeclaration(node) || ts.isIfStatement(node) || ts.isIterationStatement(node, false)) &&
+              !contracted(node, checker)
+            )
+              return;
             if (ts.isExportAssignment(node) && createsFunction(node.expression)) skipped++;
             // There is nothing to add a contract to.
             if (

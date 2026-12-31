@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { memberKey, reflected, usesEval, wrapper } from './module-writes.js';
-import { bindingsOf, isGlobal, namesOf } from './scopes.js';
+import { bindingOf, bindingsOf, isGlobal, namesOf } from './scopes.js';
 import { assigned } from './untrusted.js';
 
 // Lookup tables in top-level constants: a Set, a Map, an array or an object whose contents the initializer lists.
@@ -11,6 +11,8 @@ export interface Table {
   entries: { name?: string; key?: ts.Expression; value: ts.Expression; part?: string }[];
   /** Whether `Object.freeze` protects the contents, which are scalars. */
   frozen: boolean;
+  /** The single initialization push of a table filled by a counted loop. */
+  fill?: ts.Identifier;
 }
 
 /** Each use of a table expands to one comparison for each entry. */
@@ -122,6 +124,71 @@ export function tableOf(
     kind,
     pairs.includes(undefined) ? undefined : pairs.map((pair) => ({ key: pair![0]!, value: pair![1]! })),
   );
+}
+
+// A private empty array followed immediately by a counted loop. The loop
+// cannot call user code or expose any intermediate state of the table.
+export function filledTable(d: ts.VariableDeclaration): Table | undefined {
+  const statement = d.parent.parent;
+  if (
+    !ts.isVariableStatement(statement) ||
+    !ts.isSourceFile(statement.parent) ||
+    !ts.isExternalModule(statement.parent) ||
+    statement.declarationList.declarations.length !== 1
+  )
+    return;
+  const list = statement.parent.statements;
+  const loop = list[list.indexOf(statement) + 1];
+  if (!loop || !ts.isForStatement(loop)) return;
+  const { initializer, condition, incrementor } = loop;
+  if (
+    !initializer ||
+    !ts.isVariableDeclarationList(initializer) ||
+    !(initializer.flags & ts.NodeFlags.Let) ||
+    initializer.declarations.length !== 1 ||
+    !condition ||
+    !ts.isBinaryExpression(condition) ||
+    condition.operatorToken.kind !== ts.SyntaxKind.LessThanToken ||
+    !ts.isNumericLiteral(condition.right) ||
+    !incrementor ||
+    !(ts.isPrefixUnaryExpression(incrementor) || ts.isPostfixUnaryExpression(incrementor)) ||
+    incrementor.operator !== ts.SyntaxKind.PlusPlusToken
+  )
+    return;
+  const counter = initializer.declarations[0]!;
+  const readsCounter = (node: ts.Expression) => ts.isIdentifier(node) && bindingOf(node) === counter.name;
+  if (
+    !counter.initializer ||
+    !ts.isNumericLiteral(counter.initializer) ||
+    !readsCounter(condition.left) ||
+    !readsCounter(incrementor.operand)
+  )
+    return;
+  const start = Number(counter.initializer.text);
+  const end = Number(condition.right.text);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start || end - start > limit) return;
+  const body = ts.isBlock(loop.statement) ? loop.statement.statements : [loop.statement];
+  if (body.length !== 1 || !ts.isExpressionStatement(body[0]!)) return;
+  const push = body[0].expression;
+  if (
+    !ts.isCallExpression(push) ||
+    !ts.isPropertyAccessExpression(push.expression) ||
+    push.expression.name.text !== 'push' ||
+    !ts.isIdentifier(push.expression.expression) ||
+    bindingOf(push.expression.expression) !== d.name ||
+    push.arguments.length !== 1
+  )
+    return;
+  const text = push.arguments[0]!;
+  if (
+    !ts.isCallExpression(text) ||
+    globalName(text.expression) !== 'String' ||
+    text.arguments.length !== 1 ||
+    !readsCounter(text.arguments[0]!)
+  )
+    return;
+  const entries = Array.from({ length: end - start }, (_, i) => ({ value: condition.right, part: String(start + i) }));
+  return { kind: 'array', frozen: false, entries, fill: push.expression.expression };
 }
 
 /** Methods that only read a table. Another one can change it, return it or pass it on. */
@@ -300,7 +367,7 @@ export function privateRows(d: ts.VariableDeclaration): boolean {
 /** Why the contents of a table are unknown when a function runs. It reads the whole file, so pass the original. */
 export function tableProblem(
   d: ts.VariableDeclaration,
-  { kind, entries, frozen }: Table,
+  { kind, entries, frozen, fill }: Table,
   known: (value: ts.Expression) => boolean,
   /** A more exact reason why a value is unknown. */
   reason: (value: ts.Expression) => string | undefined = () => undefined,
@@ -350,7 +417,13 @@ export function tableProblem(
     use = namesOf(file)
       .get((binding.name as ts.Identifier).text)!
       .find((id) => {
-        if (id === binding.name || isLabel(id) || !bindingsOf(id).includes(binding.name as ts.Identifier)) return false;
+        if (
+          id === fill ||
+          id === binding.name ||
+          isLabel(id) ||
+          !bindingsOf(id).includes(binding.name as ts.Identifier)
+        )
+          return false;
         const alias = id.parent;
         if (
           followAliases &&

@@ -2,7 +2,16 @@ import { isEntryDeclaration } from './entry-value.js';
 import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import { proofImport } from './proof-imports.js';
-import { arrowIn, frozenValue, onlyTested, tableOf, tableProblem, unwrap, type Table } from './constant-tables.js';
+import {
+  arrowIn,
+  filledTable,
+  frozenValue,
+  onlyTested,
+  tableOf,
+  tableProblem,
+  unwrap,
+  type Table,
+} from './constant-tables.js';
 import {
   assetDeclaration,
   assetExtension,
@@ -19,7 +28,7 @@ import {
 import { knownNumericType, lostConstantType } from './jsdoc-numeric.js';
 import type { LoweredMethod } from './method-lowering.js';
 import type { LibraryImports } from './library-imports.js';
-import { wrapper } from './module-writes.js';
+import { namedWrites, wrapper } from './module-writes.js';
 import { bindingOf, bindingsOf, namesOf } from './scopes.js';
 import { assigned } from './untrusted.js';
 import { isNative, proofOnly, commentType } from './syntax.js';
@@ -86,6 +95,10 @@ function moduleTable(
   constants: Constants,
   files?: ReadonlySet<ts.SourceFile>,
 ): Table | string | undefined {
+  if (d.initializer && ts.isArrayLiteralExpression(d.initializer) && !d.initializer.elements.length) {
+    const table = filledTable(d);
+    if (table) return table;
+  }
   if (d.initializer && ts.isIdentifier(d.initializer)) {
     const source = namedConstant(d.initializer, checker, constants);
     if (!source || source.getSourceFile() !== d.getSourceFile() || source.end > d.pos) return;
@@ -1054,6 +1067,17 @@ export function constant(
       if (problem) unknown(d, problem);
       else constants.add(d);
     } else if (table && ts.isIdentifier(d.name)) {
+      if (
+        typeof table === 'object' &&
+        table.fill &&
+        (running ?? [d.getSourceFile()]).some((file) => {
+          const writes = namedWrites(file);
+          return writes.properties.has('push') || writes.globals.has('String') || writes.bindings.has('String');
+        })
+      ) {
+        unknown(d, 'The initialization loop may call a replacement for push or String');
+        continue;
+      }
       const problem = unknownTable(d, table, checker, constants);
       if (problem) unknown(d, problem);
       else constants.add(d);
