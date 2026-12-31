@@ -7,6 +7,17 @@ sidebar_label: Floating UI
 
 [Floating UI](https://github.com/floating-ui/floating-ui) positions tooltips, menus and other floating elements, and handles their keyboard and pointer events in React. We verified contracts on **71 of 783 functions and methods** and found that typing in a list never reaches a second item with the same label, that the up arrow in a grid can select a disabled item, and that `limitShift` can move an element that already fits.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/floating-ui.git
+cd floating-ui
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 71 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                                        | Affected                                                  |
@@ -169,14 +180,3 @@ The total covers the `src` folders of the packages `utils`, `core`, `dom`, `reac
 The contracts cover placements and sides, overflow and shifting, the available size, scale and rounding, the position of the arrow, list and grid navigation, pointer checks and the safe area for hovering. Most of the verified functions are calculations that the branch moves out of a larger function, and the original functions call them. The unit tests of the project give the same results before and after these changes, with 480 passed and 37 skipped. We did not run its visual tests in a browser.
 
 Many contracts state part of the behavior, such as a range or the result for a special value. A clause that is narrower than the documentation names a known limit. The contract for a bug often looks at the calculation alone, in a small model with single numbers. We confirmed each bug by calling the original library. The tests for the React bugs run in jsdom.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/floating-ui.git
-cd floating-ui
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 71 functions. Last checked with VerifyScript 0.0.24.

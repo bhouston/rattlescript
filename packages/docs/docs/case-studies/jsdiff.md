@@ -7,6 +7,17 @@ sidebar_label: jsdiff
 
 [jsdiff](https://github.com/kpdecker/jsdiff), published on npm as `diff`, compares texts and creates, parses and applies patches. We verified contracts on **54 of 176 functions and methods** and found that patch emails with Windows line endings do not parse, that a patch can add a stray carriage return to a file, and that the option `oneChangePerToken` changes the context of a patch.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/jsdiff.git
+cd jsdiff
+yarn install --immutable
+yarn verify
+```
+
+The check verifies 54 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                                                                                                                                     | Affected                                                |
@@ -138,14 +149,3 @@ The contracts cover common prefixes and suffixes, line endings, the lines and ra
 Many contracts state part of the behavior, such as a range or the result for a special value. A clause that is narrower than the documentation names a known limit. Two small functions are trusted: one builds an error text and one decodes UTF-8. Their contracts claim nothing. Some functions with a `@requires` are called from code without a contract, where nothing checks the requirement.
 
 Each contract for a bug looks at the calculation alone, in a small model that is not part of the branch. We read the code before we wrote these contracts and suspected most of the bugs then. We confirmed each bug by calling the original library. Reports in the project gave us more bugs, which we do not list because contracts did not lead to them.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/jsdiff.git
-cd jsdiff
-yarn install --immutable
-yarn verify
-```
-
-The check verifies 54 functions. Last checked with VerifyScript 0.0.24.

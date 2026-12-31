@@ -540,3 +540,46 @@ test('a generic spread can drop an inherited property required by the constraint
   expect(report.verified).toEqual([]);
   expect(report.messages).toContain('enumerable');
 });
+
+test('generic fields behind nullable receiver tests', async () => {
+  const source = `type Window = { end: number }
+/** @ensures window !== null || result === null */
+export function current<W extends Window>(window: W | null, now: number): W | null {
+  return window && window.end > now ? window : null
+}
+/** @ensures window !== null || result === null */
+export function endOf<W extends Window | null>(window: W): number | null {
+  return window?.end ?? null
+}`;
+  expect((await check(source)).messages).toEqual('');
+  expect((await check(source.replaceAll('result === null', 'result !== null'))).verified).toEqual([]);
+});
+
+test('generic fields behind a nested null check', async () => {
+  const source = `type Reading = { session: { used: number } | null }
+/** @ensures reading.session !== null || result === 0 */
+export function used<T extends Reading>(reading: T): number {
+  return reading.session === null ? 0 : reading.session.used
+}`;
+  expect((await check(source)).messages).toEqual('');
+  expect((await check(source.replace('result === 0', 'result === 1'))).messages).toEqual('Postcondition failed');
+});
+
+test('a generic writer proves its update through the constraint', async () => {
+  const source = `interface Entry { name: string }
+ /** @ensures entry.name === name */
+ export const rename = <T extends Entry>(entry: T, name: string): void => {
+  entry.name = name
+ }`;
+  expect(await check(source)).toMatchObject({ messages: '', verified: ['rename'] });
+  expect((await check(source.replace('===', '!=='))).messages).toContain('Postcondition failed');
+
+  const narrow = await check(
+    source +
+      `
+  /** @ensures e.name === 'fixed' */
+  export function unsafe(e: {name:'fixed'}):void {rename(e,'changed');}`,
+  );
+  expect(narrow.verified).not.toContain('unsafe');
+  expect(narrow.messages).toContain('Field name is given a value of another type');
+});

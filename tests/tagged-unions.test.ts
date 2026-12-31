@@ -1053,3 +1053,18 @@ test('a tagged parameter cannot hide a getter from a method', async () => {
   }`;
   expect((await check(text)).verified).not.toContain('Reader.read');
 });
+
+test('a throwing helper without a never parameter requires an unreachable call', async () => {
+  const source = `function fail(message: string): never { throw new Error(message); }
+  /** @ensures result >= 0n */
+  export function area(s: Shape): bigint {
+    if (s.kind === 'square') return s.side * s.side;
+    if (s.kind === 'none') return 0n;
+    return fail('bad shape');
+  }`;
+  expect(await check(source)).toEqual({ verified: ['area'], messages: [] });
+  expect(await check(source.replace("if (s.kind === 'none') return 0n;", ''))).toEqual({
+    verified: [],
+    messages: [never],
+  });
+});

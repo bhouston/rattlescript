@@ -7,6 +7,17 @@ sidebar_label: Formal JavaScript
 
 [Formal JavaScript](https://github.com/aidenybai/formaljs) is an open index of formally verified JavaScript, with a website and a script that checks its models. We verified contracts on **22 of 176 functions and methods** and found that the script can accept a Lean proof that rests on its own axiom, that it rejects a TLA+ proof whose module list spans two lines, and that the search of the website can put the project that the reader named last.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/formaljs.git
+cd formaljs
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 22 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                                     | Affected       |
@@ -148,14 +159,3 @@ The total covers the `src` folder of the website, the script `verify.ts` and the
 The contracts cover the words, the order, the status and the rows of the search, the light, the size and the labels of the bugs, the bug below the pointer, the speed of the animation, and how the script recognizes proofs and axioms. All verified functions are calculations. The branch moves them out of larger functions or into files without imports, and the original code calls them. The project has no unit tests. Its format, lint, type, build and model checks pass before and after these changes.
 
 Some contracts state only a part of the behavior, such as a range. We confirmed each bug on the original code, with the built website in Chrome and with the original script in a folder with the files above.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/formaljs.git
-cd formaljs
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 22 functions. Last checked with VerifyScript 0.0.24.

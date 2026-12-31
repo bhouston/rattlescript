@@ -2,17 +2,54 @@ import { nextState, validSeed } from './verified-sampling.js';
 
 export const sampleSeed = 114;
 
-/** A comparison in a precondition between parameters, or of a parameter with a number. */
+/** Arithmetic in a precondition guides generation only. Always recheck it on the finished row. */
+export type Side = string | number | { op: string; a: Side; b?: Side };
 export interface Limit {
-  left: string | number;
+  left: Side;
   op: string;
-  right: string | number;
+  right: Side;
 }
 
+export const combine = (op: string, a?: Side, b?: Side): Side | undefined =>
+  a !== undefined && (op === 'abs' || (b !== undefined && ['+', '-', '*'].includes(op))) ? { op, a, b } : undefined;
+
 const comparisons = ['<', '<=', '>', '>=', '==='];
-/** The limit that a comparison gives, if there is one. */
-export const limitOf = (left?: string | number, op?: string, right?: string | number): Limit[] =>
+export const limitOf = (left?: Side, op?: string, right?: Side): Limit[] =>
   left !== undefined && op && right !== undefined && comparisons.includes(op) ? [{ left, op, right }] : [];
+
+// Turn a comparison into one upper bound per positive coefficient and one lower
+// bound per negative coefficient. A sum uses the other terms' smallest values.
+function bounds({ left, op, right }: Limit) {
+  const terms = new Map<string, number>();
+  let offset = 0;
+  const add = (side: Side, scale: number): boolean => {
+    if (typeof side === 'number') offset += scale * side;
+    else if (typeof side === 'string') terms.set(side, (terms.get(side) ?? 0) + scale);
+    else {
+      const { op: operation, a, b } = side;
+      if (b === undefined) return false;
+      if (operation === '*')
+        return typeof a === 'number' ? add(b, scale * a) : typeof b === 'number' && add(a, scale * b);
+      return add(a, scale) && add(b, operation === '+' ? scale : -scale);
+    }
+    return true;
+  };
+  const strict = op === '<' || op === '>';
+  const order = (low: Side, high: Side) => {
+    terms.clear();
+    offset = 0;
+    if (!add(low, 1) || !add(high, -1) || !Number.isFinite(offset)) return [];
+    const entries = [...terms].filter(([, c]) => c !== 0);
+    if (entries.some(([, c]) => !Number.isFinite(c))) return [];
+    const constant = -offset;
+    return entries.map(([name, c]) => ({ name, c, constant, strict, others: entries.filter(([key]) => key !== name) }));
+  };
+  const upper = (low: Side, high: Side) =>
+    typeof low === 'object' && low.op === 'abs'
+      ? [...order(low.a, high), ...order({ op: '*', a: -1, b: low.a }, high)]
+      : order(low, high);
+  return [...(op.startsWith('>') ? [] : upper(left, right)), ...(op.startsWith('<') ? [] : upper(right, left))];
+}
 
 const view = new DataView(new ArrayBuffer(8));
 /** The next smaller binary64 value. */
@@ -38,25 +75,32 @@ export function numbersWithin(
   const word = () => (state = nextState(state));
   // All 53 bits, because sums and products of shorter fractions need no rounding
   const random = () => (word() * 2 ** 21 + (word() >>> 11)) / 2 ** 53;
-  // Each limit as `low < high` or `low <= high`
-  const orders = limits.flatMap(({ left, op, right }) => {
-    const strict = op === '<' || op === '>';
-    return [
-      ...(op.startsWith('>') ? [] : [{ low: left, high: right, strict }]),
-      ...(op.startsWith('<') ? [] : [{ low: right, high: left, strict }]),
-    ];
-  });
+  const orders = limits.flatMap(bounds);
   type Range = [min: number, max: number];
   const tighten = (ranges: Map<string, Range>) => {
-    const of = (x: string | number): Range =>
-      typeof x === 'number' ? [x, x] : (ranges.get(x) ?? [-Infinity, Infinity]);
-    // A chain such as `a <= b && b <= c` has one step for each name.
-    for (let step = 0; step < names.length; step++)
-      for (const { low, high, strict } of orders) {
-        const [a, b] = [of(low), of(high)];
-        a[1] = Math.min(a[1], strict ? below(b[1]) : b[1]);
-        b[0] = Math.max(b[0], strict ? -below(-a[0]) : a[0]);
+    for (let step = 0; step < names.length; step++) {
+      let changed = false;
+      for (const { name, c, constant, strict, others } of orders) {
+        const range = ranges.get(name);
+        if (!range) continue;
+        let value = constant;
+        for (const [key, coefficient] of others) {
+          const other = ranges.get(key);
+          value -= other ? coefficient * other[coefficient > 0 ? 0 : 1] : -Infinity;
+        }
+        const edge = value / c;
+        const bound = strict ? (c > 0 ? below(edge) : -below(-edge)) : edge;
+        if (c > 0 && bound < range[1]) {
+          range[1] = bound;
+          changed = true;
+        }
+        if (c < 0 && bound > range[0]) {
+          range[0] = bound;
+          changed = true;
+        }
       }
+      if (!changed) break;
+    }
   };
   let row = 0;
   return () => {

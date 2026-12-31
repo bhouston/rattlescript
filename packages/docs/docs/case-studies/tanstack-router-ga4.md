@@ -7,6 +7,17 @@ sidebar_label: tanstack-router-ga4
 
 [tanstack-router-ga4](https://github.com/bhouston/tanstack-router-ga4) connects TanStack Router to Google Analytics 4 and sends a page view when a visitor navigates to a different pathname. We verified contracts on **5 of 11 functions** and found that page views could reach a previous analytics stream.
 
+## Run it yourself
+
+```sh
+git clone https://github.com/bhouston/tanstack-router-ga4.git
+cd tanstack-router-ga4
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 5 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                              | Affected          |
@@ -76,14 +87,3 @@ The [study contracts](https://github.com/bhouston/tanstack-router-ga4/blob/main/
 The total counts the functions in `packages/tanstack-router-ga4/src`. It leaves out callbacks and functions inside other functions, such as the commands that `useGoogleAnalytics` returns.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 2 of the 5 contracts allow only one result for each permitted input. The review gives no answer for the other 3.
-
-## Run it yourself
-
-```sh
-git clone https://github.com/bhouston/tanstack-router-ga4.git
-cd tanstack-router-ga4
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 5 functions. Last checked with VerifyScript 0.0.24.

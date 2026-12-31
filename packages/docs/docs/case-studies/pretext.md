@@ -7,6 +7,17 @@ sidebar_label: Pretext
 
 [Pretext](https://github.com/chenglou/pretext) calculates how a browser wraps a text into lines, and how high the text is, without a layout by the browser. We verified contracts on **68 of 228 functions and methods** and found that text with emoji measures too wide if the font size is written as `calc(24px / 2)` or `12PX`.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/pretext.git
+cd pretext
+bun install --frozen-lockfile
+bun run verify
+```
+
+The check verifies 68 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                           | Affected                                              |
@@ -83,14 +94,3 @@ The contracts cover line starts and line ends, white space, the kinds of text se
 The function `hasProperty` looks up Unicode properties with regular expressions. VerifyScript does not check it and takes its contract as given. The contract says which characters below U+0370 are combining marks, and that the two zero-width joiners are not.
 
 Some verified functions are calculations that the branch moves out of a larger function, and the original functions call them. The 341 tests of the project pass before and after these changes. The branch also checks the public functions with generated inputs and a simple canvas: every way to lay out a text gives the same lines, a wider box never needs more lines, and paragraphs prepared apart have as many lines as the whole text.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/pretext.git
-cd pretext
-bun install --frozen-lockfile
-bun run verify
-```
-
-The check verifies 68 functions. Last checked with VerifyScript 0.0.24.

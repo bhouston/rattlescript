@@ -7,6 +7,17 @@ sidebar_label: humanize-units
 
 [humanize-units](https://github.com/bhouston/humanize-units) formats numbers with a unit chosen from a table of thresholds, so 1,500 with kilometres at 1,000 and metres at 1 becomes `1.5km`. We verified contracts on **2 of 5 functions**, `selectUnit` and `scaleValue`, and found that conversions lost signs, used linear scales for areas and volumes, and put two prefixes on kilograms.
 
+## Run it yourself
+
+```sh
+git clone https://github.com/bhouston/humanize-units.git
+cd humanize-units
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 2 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                               | Affected                                                                          |
@@ -114,14 +125,3 @@ The [study contracts](https://github.com/bhouston/humanize-units/blob/main/src/h
 The total counts the functions in `src`. The helpers for each quantity, such as `humanizeArea`, are results of `createHelper` and do not count as functions of their own. The total leaves out callbacks and functions inside other functions.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 1 of the 2 contracts allows only one result for each permitted input. The review gives no answer for the last one.
-
-## Run it yourself
-
-```sh
-git clone https://github.com/bhouston/humanize-units.git
-cd humanize-units
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 2 functions. Last checked with VerifyScript 0.0.24.

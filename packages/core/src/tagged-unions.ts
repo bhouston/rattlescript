@@ -242,6 +242,18 @@ function ruledOut(node: ts.Expression, checker: ts.TypeChecker): boolean {
   return ts.isIdentifier(node) && !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Never);
 }
 
+/** A call to a plain throwing helper must be proved unreachable, like an explicit throw. */
+export function throwingHelper(node: ts.Node): boolean {
+  return (
+    ts.isFunctionDeclaration(node) &&
+    !node.asteriskToken &&
+    !node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) &&
+    node.type?.kind === ts.SyntaxKind.NeverKeyword &&
+    node.body?.statements.length === 1 &&
+    ts.isThrowStatement(node.body.statements[0]!)
+  );
+}
+
 /** Whether an expression says so in a part that always runs. */
 function saysNever(node: ts.Expression, checker: ts.TypeChecker): boolean {
   const says = (part: ts.Expression) => saysNever(part, checker);
@@ -255,7 +267,9 @@ function saysNever(node: ts.Expression, checker: ts.TypeChecker): boolean {
   // No field can be read from it, so only a cast allows this.
   if (ts.isPropertyAccessExpression(node)) return ruledOut(node.expression, checker);
   if ((!ts.isCallExpression(node) && !ts.isNewExpression(node)) || ts.isOptionalChain(node)) return false;
-  const parameters = checker.getResolvedSignature(node)?.declaration?.parameters;
+  const declaration = checker.getResolvedSignature(node)?.declaration;
+  if (declaration && throwingHelper(declaration)) return true;
+  const parameters = declaration?.parameters;
   // The code of a class does not know the types of the functions outside it.
   const anyway = !parameters || node.expression.getText() === 'JSON.stringify';
   return !!node.arguments?.some(
