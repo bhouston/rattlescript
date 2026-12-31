@@ -1,11 +1,11 @@
 import ts from 'typescript';
 import { basename } from 'node:path';
-import { arrayKinds, arrayType } from './declared-sorts.js';
+import { anything, arrayKinds, arrayType, scalarUnion } from './declared-sorts.js';
 import { builtIn } from './extensions.js';
 import { unwrapped } from './field-types.js';
 import type { Fn } from '@verifyscript/ir';
 import { platformGlobal } from './library.js';
-import type { CheckedFunction } from './module-scope.js';
+import { valueSymbol, type CheckedFunction } from './module-scope.js';
 import { parameterType } from './signature-types.js';
 import { fail } from './unsupported.js';
 
@@ -65,6 +65,42 @@ export function written(node: ts.Expression): boolean {
       parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
       parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment)
   );
+}
+
+/** A list whose elements have no single supported shape still has a length.
+ * Check the contracts and body before omitting every element field. */
+export function lengthInput(param: ts.ParameterDeclaration, checker: ts.TypeChecker): boolean {
+  if (!ts.isIdentifier(param.name) || param.dotDotDotToken || param.initializer || checker.isOptionalParameter(param))
+    return false;
+  const type = checker.getTypeAtLocation(param);
+  const arrays = type.isUnion() ? type.types : [type];
+  if (!arrays.every((part) => checker.isArrayType(part))) return false;
+  const opaque = arrays.some((part) => {
+    const element = checker.getIndexTypeOfType(part, ts.IndexKind.Number);
+    if (!element) return false;
+    if (scalarUnion(element)) return true;
+    if (!(element.flags & ts.TypeFlags.Object) || checker.isArrayType(element)) return false;
+    const props = element.getProperties();
+    return type.isUnion() || (props.length > 0 && props.every((p) => anything(checker.getTypeOfSymbol(p))));
+  });
+  if (!opaque) return false;
+  const symbol = checker.getSymbolAtLocation(param.name);
+  if (!symbol) return false;
+  let seen = false;
+  const other = (node: ts.Node): boolean => {
+    if (ts.isIdentifier(node) && node !== param.name && valueSymbol(node, checker) === symbol) {
+      const access = node.parent;
+      seen = true;
+      return (
+        !ts.isPropertyAccessExpression(access) ||
+        access.expression !== node ||
+        access.name.text !== 'length' ||
+        written(access)
+      );
+    }
+    return !!ts.forEachChild(node, other);
+  };
+  return !other(param.parent) && seen;
 }
 
 /** Whether a node is a call of the built-in Array.isArray. */
