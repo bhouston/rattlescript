@@ -107,6 +107,8 @@ An isolated projection sees the ES declarations and the packs, but no globals of
 
 **Index signatures with array alternatives.** For a read-only use of a dictionary such as `Record<string, string | string[]>`, `recordField` tracks the kind of the value and includes a missing key. A test can distinguish an array without reading its elements.
 
+**A record or an array.** For a parameter such as `Patch | readonly Patch[]`, `parameterSort` leaves the value unrestricted. Even a structural record can be an array. A runtime check such as `Array.isArray` lets `unknownRead` read its length.
+
 **A generic table lookup.** When a field gets its value from a generic helper that indexes a table, throws for an absent entry and returns the entry, `guardedLookup` in `wrong-stores.ts` checks the actual entries against the field type. This needs a private constant array or numeric record of literals used only at that call. A cast in an entry or another use of the table leaves the ordinary check in place.
 
 **Deletes in a loop.** For a calculated `Reflect.deleteProperty`, `loopReceivers` in [wrong-stores.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/wrong-stores.ts) pairs each receiver with the key from the same record. It follows a list passed to a local arrow function that only iterates it, directly or in reverse with `toReversed()`. The caller can supply an array literal or build a local list with `push`. Clearing that list with `length = 0` cannot introduce another receiver, so the check still considers every entry that the caller added. If the helper can escape, the list has other uses, or a record cannot be traced, the check uses the declared receiver type.
