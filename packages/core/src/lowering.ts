@@ -186,19 +186,16 @@ export function hasCall(node: ts.Node, checker: ts.TypeChecker): boolean {
   return !!ts.forEachChild(node, (child) => !ts.isStatement(child) && hasCall(child, checker));
 }
 
-export type DestructuredParameter = ts.ParameterDeclaration & { name: ts.ObjectBindingPattern };
+export type DestructuredParameter = ts.ParameterDeclaration & { name: ts.BindingPattern };
 
-/** Whether a parameter is an object pattern. Only a function has one, and `patternShape` checks what it contains. */
+/** Whether a parameter of a function is an object or tuple pattern. */
 export const isDestructured = (param: ts.ParameterDeclaration): param is DestructuredParameter =>
-  ts.isObjectBindingPattern(param.name) && ts.isFunctionLike(param.parent) && !ts.isClassElement(param.parent);
+  !ts.isIdentifier(param.name) && ts.isFunctionLike(param.parent) && !ts.isClassElement(param.parent);
 
 /** The name of a parameter. One of a function can have a default, be optional or be a rest parameter. */
 export function parameterName(param: ts.ParameterDeclaration, defaults = false) {
   if (!ts.isIdentifier(param.name))
-    fail(
-      param,
-      'Only object patterns in the parameters of top-level functions can be destructured. Name the parameter',
-    );
+    fail(param, 'Only top-level functions can destructure object and tuple parameters. Name the parameter');
   if (param.name.text === 'this') fail(param, thisUnsupported);
   if (((param.dotDotDotToken || param.questionToken || param.initializer) && !defaults) || param.modifiers?.length) {
     return fail(param, 'Only simple required parameters are supported');
@@ -586,6 +583,7 @@ export class Lowering {
     for (const entry of this.fn.records ?? []) {
       const { name } = this.declaration.parameters.find((p) => parameterKey(p) === entry.name)!;
       // A pattern binds names of its own, and those of its scalar fields are ordinary parameters.
+      if (ts.isArrayBindingPattern(name)) continue; // A tuple pattern binds only scalars.
       const bound = ts.isObjectBindingPattern(name) ? bindings(name, entry.sort as Shape) : [[name, entry] as const];
       for (const [id, { sort, nil, array }] of bound)
         if (typeof sort !== 'string')

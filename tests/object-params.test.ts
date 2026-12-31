@@ -335,7 +335,9 @@ test.each([
   ['a rest element', '{ ...r }: S', 'Rest elements are unsupported'],
   ['a computed key', "{ ['a']: x }: S", 'Computed and quoted keys are unsupported'],
   ['a quoted key', "{ 'a': x }: S", 'Computed and quoted keys are unsupported'],
-  ['an array pattern', '[x]: bigint[]', 'Only object patterns'],
+  ['an array pattern', '[x]: bigint[]', 'fixed-length tuple parameter'],
+  ['a tuple pattern with a rest element', '[x,...xs]:[bigint,bigint]', 'without defaults or rest'],
+  ['a tuple pattern with a default', '[x = 1n]:[bigint]', 'without defaults or rest'],
   ['a nested array pattern', '{ xs: [x] }: S', 'Array patterns are unsupported'],
   ['an array', '{ length }: bigint[]', 'needs an inline object type'],
   ['a generic type', '{ size }: Map<"a", bigint>', 'needs an inline object type'],
@@ -966,4 +968,29 @@ export function replyUrl(reply: Reply): string | undefined {
   expect(() => replyUrl(Object.defineProperty({ status: 200 }, 'url', { get: () => 'url' }))).toThrow(
     'invalid argument reply.url',
   );
+});
+
+test('a tuple parameter gives names to the contract and the body', async () => {
+  const source = `/** @requires Number.isFinite(a) && Number.isFinite(b)
+    * @ensures notNegative: !(result < 0) */
+   export function gap([a, b]: readonly [number, number]): number {
+     return Math.abs(b - a);
+   }`;
+  expect(await verify([save(source)])).toEqual({ verified: ['gap'], diagnostics: [] });
+  expect((await verify([save(source.replace('!(result < 0)', 'result < 0'))])).diagnostics).toMatchObject([
+    {
+      line: 2,
+      clause: 'notNegative',
+      message: 'Postcondition failed',
+      counterexample: { a: expect.any(String), b: expect.any(String) },
+    },
+  ]);
+});
+
+test('a caller supplies the skipped tuple elements as well', async () => {
+  const source = `/** @ensures result === b */
+  export function last([,b]: readonly [bigint,bigint]):bigint {return b;}
+  /** @ensures result === x */
+  export function read(x:bigint):bigint { return last([42n,x]); }`;
+  expect(await verify([save(source)])).toEqual({ verified: ['last', 'read'], diagnostics: [] });
 });
