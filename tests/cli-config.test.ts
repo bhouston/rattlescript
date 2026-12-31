@@ -70,3 +70,27 @@ test('skip executable config for metadata and opt-out, diagnose broken or missin
     expect(run()).toMatchObject({ status: 2, stderr: expect.stringContaining('verify.config.js') });
   }
 }, 60000);
+
+test('strict store checking is opt-in through check and its config', () => {
+  const { write, run } = fixture();
+  write(
+    'counter.ts',
+    `
+    export class Counter {
+      n: number = 0;
+      set(x: number): void { this.n = x; }
+      /** @ensures result === true */
+      isNumber(): boolean { return typeof this.n === 'number'; }
+    }
+    export function change(c: Counter): void { (c as any).set('x'); }
+  `,
+  );
+  const check = (...args: string[]) => JSON.parse(run('check', 'counter.ts', '--json', ...args).stdout);
+  const strict = check('--strict-stores');
+  expect(strict.diagnostics).toEqual(
+    expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('Strict stores:') })]),
+  );
+  write('verify.config.js', 'export default { strictStores: true }');
+  expect(check()).toEqual(strict);
+  expect(check('--no-strict-stores')).toEqual(check('--no-config'));
+}, 60000);
