@@ -1820,3 +1820,46 @@ export const create = (v: number): Point => ({ x: 'wrong' as any, y: v });
   expect(result.verified).not.toContain('create');
   expect(result.messages.join()).toContain('Field x');
 });
+
+test.each([
+  ['entries.length = 0', true],
+  ["entries[0] = {target:new Canvas(), key:'width'}", false],
+])('checks a restore helper that also runs %s (#2406)', async (change, accepts) => {
+  const files = {
+    'canvas.ts': `export class Canvas {
+  constructor(public width = 300) {}
+  /** @ensures result === this.width */
+  get clientWidth(): number { return this.width; }
+}`,
+    'index.ts': `/// <reference lib="es2023.array" />
+import { Canvas } from './canvas.js';
+type Saved = { target: object; key: PropertyKey; descriptor?: PropertyDescriptor };
+const restore = (properties: Saved[]): void => {
+  for (const { target, key, descriptor } of properties.toReversed()) {
+    if (descriptor) Object.defineProperty(target, key, descriptor);
+    else Reflect.deleteProperty(target, key);
+  }
+};
+export default {
+  setup(global: Record<string, unknown>, key: string) {
+    const entries: Saved[] = [];
+    try {
+      entries.push({target:global, key, descriptor:Object.getOwnPropertyDescriptor(global,key)});
+      const nav = global.navigator as object;
+      entries.push({target:nav, key:'gpu'});
+    } catch (error) {
+      restore(entries);
+      throw error;
+    }
+    return { teardown() { ${change}; restore(entries); entries.length = 0; } };
+  }
+};`,
+  };
+  const folder = fieldFiles(files);
+  const result = await verify(
+    Object.keys(files).map((name) => join(folder, name)),
+    { numericMode: 'safe-integer' },
+  );
+  if (!accepts) expect(result.diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining('Field width'));
+  expect(result.verified.includes('Canvas.get.clientWidth'), JSON.stringify(result)).toBe(accepts);
+});

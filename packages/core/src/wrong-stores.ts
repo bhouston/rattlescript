@@ -230,10 +230,21 @@ function localItems(arg: ts.Expression, args: ts.Expression[], checker: ts.TypeC
   for (const use of namesOf(arg.getSourceFile()).get(name.text) ?? []) {
     if (use === name || args.includes(use) || bindingOf(use) !== name) continue;
     const access = use.parent;
-    if (!ts.isPropertyAccessExpression(access) || access.expression !== use || access.name.text !== 'push') return;
-    const call = access.parent;
-    if (!ts.isCallExpression(call) || call.expression !== access) return;
-    items.push(...call.arguments);
+    if (!ts.isPropertyAccessExpression(access) || access.expression !== use) return;
+    // Clearing the list can remove receivers but cannot introduce a new one.
+    const write = access.parent;
+    if (
+      access.name.text === 'length' &&
+      ts.isBinaryExpression(write) &&
+      write.left === access &&
+      write.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isNumericLiteral(write.right) &&
+      write.right.text === '0'
+    )
+      continue;
+    if (access.name.text !== 'push') return;
+    if (!ts.isCallExpression(write) || write.expression !== access) return;
+    items.push(...write.arguments);
   }
   return items;
 }
