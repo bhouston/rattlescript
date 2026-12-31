@@ -1578,6 +1578,30 @@ export function objectKeys(lowering: Lowering, node: ts.Expression, scope: Scope
       node,
       'Object.keys on an array needs every index to be an enumerable own property and no extra enumerable string keys. The array type alone does not guarantee this. Use length to count elements',
     );
+  if (
+    sort === 'unknown' &&
+    object &&
+    ts.isIdentifier(object) &&
+    !lowering.methods &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === 'keys'
+  ) {
+    const value = lowering.expression(object, scope, mode);
+    if (value.sort === 'unknown') {
+      const name = lowering.freshCallbackBinding();
+      const test = predicate('object', { kind: 'var', name, loc }, 'unknown')!;
+      return keys([
+        {
+          kind: 'binding',
+          name,
+          value: value.expr,
+          check: { expr: test, message: 'The value may not be an object' },
+          body: { kind: 'literal', value: true, loc },
+          loc,
+        },
+      ]);
+    }
+  }
   // Every value but null and undefined has an array of keys.
   if (
     ts.isPropertyAccessExpression(node.expression) &&
@@ -1854,11 +1878,10 @@ export function recordArgument(
         : 'Expected a record parameter or a fresh record literal',
     );
   if (ts.isObjectLiteralExpression(arg) && returnedSpread(arg)) {
-    // Restrict copies to complete, flat parameter records. A narrower
-    // structural type could hide another field which the spread overwrites.
+    // The parameter must declare every result field that survives projection.
+    // An optional field may be absent and leave a previous value in place.
     const values = new Map<string, Expr>();
-    const flat = (fields: Shape) =>
-      fields.every((f) => typeof f.sort === 'string' && !f.optional && !f.when && !f.array && !f.nil);
+    const flat = (fields: Shape) => fields.every((f) => typeof f.sort === 'string' && !f.when && !f.array && !f.nil);
     for (const p of arg.properties) {
       if (ts.isSpreadAssignment(p)) {
         const id = p.expression;
@@ -1882,12 +1905,18 @@ export function recordArgument(
         lowering.fn.spread = location(p);
         for (const field of shape) {
           const prior = values.get(field.name);
+          if (prior && fields.some((f) => f.name === field.name && f.optional))
+            fail(p, 'An optional spread field can leave an earlier value in place');
           if (prior) unread.push(prior);
           values.set(field.name, scalar(source, field.name, field.sort as Sort));
         }
       } else {
         const [name, value] = namedField(p);
         const field = shape.find((f) => f.name === name);
+        if (!field && shape.some((f) => f.optional) && ts.isSpreadAssignment(arg.properties.at(-1)!)) {
+          unread.push(lowering.expression(value, scope, mode).expr);
+          continue;
+        }
         if (!field || typeof field.sort !== 'string' || field.array) fail(p, 'Expected a scalar result field');
         const prior = values.get(name);
         if (prior) unread.push(prior);
