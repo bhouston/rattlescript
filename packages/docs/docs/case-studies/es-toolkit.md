@@ -7,6 +7,21 @@ sidebar_label: es-toolkit
 
 [es-toolkit](https://github.com/toss/es-toolkit) provides typed JavaScript utilities for collections, objects and strings. We verified contracts on **178 of 643 functions and methods** and found that `pullAt` can delete the wrong property when it gets a string index.
 
+## Run it yourself
+
+```sh
+git clone --branch rattlescript-contracts https://github.com/bhouston/es-toolkit.git
+cd es-toolkit
+yarn install --immutable
+yarn verify
+```
+
+The check verifies 184 functions. Last checked with VerifyScript 0.0.24.
+
+Some of the contracts are [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/es-toolkit). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks them together with the branch.
+
+The denominator is the [saved inventory](https://github.com/bhouston/verifyscript/blob/main/studies/projects/es-toolkit.json) of 641 entries plus the empty functions `noop` and `asyncNoop`, which it [excludes](https://github.com/bhouston/verifyscript/blob/main/studies/projects/README.md#all-of-es-toolkit). A full project run with these additional contracts verifies 192 functions with zero diagnostics, including 14 private helpers outside the inventory.
+
 ## Bugs found
 
 | Bug                                                                                                | Affected                               |
@@ -59,21 +74,6 @@ The compatibility helpers accept values of any type. Their contracts cover primi
 - `toNumber` preserves numbers, including negative zero and `NaN`. A symbol or `undefined` gives `NaN`, `null` and `false` give zero, and `true` gives one.
 - `toFinite` returns a finite number and `toInteger` an integer. Both return an argument that already is one unchanged.
 - `gt`, `gte`, `lt` and `lte` match the corresponding JavaScript operator for two numbers or two strings. They return `false` when either argument is a symbol.
-
-## Run it yourself
-
-```sh
-git clone --branch rattlescript-contracts https://github.com/bhouston/es-toolkit.git
-cd es-toolkit
-yarn install --immutable
-yarn verify
-```
-
-The check verifies 184 functions. Last checked with VerifyScript 0.0.24.
-
-Some of the contracts are [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/es-toolkit). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks them together with the branch.
-
-The denominator is the [saved inventory](https://github.com/bhouston/verifyscript/blob/main/studies/projects/es-toolkit.json) of 641 entries plus the empty functions `noop` and `asyncNoop`, which it [excludes](https://github.com/bhouston/verifyscript/blob/main/studies/projects/README.md#all-of-es-toolkit). A full project run with these additional contracts verifies 192 functions with zero diagnostics, including 14 private helpers outside the inventory.
 
 ## Why coverage stops here
 

@@ -7,6 +7,17 @@ sidebar_label: OpenSpec
 
 [OpenSpec](https://github.com/Fission-AI/OpenSpec) keeps the specifications of a program as Markdown files, and coding agents propose changes to them. We verified contracts on **141 of 646 functions and methods** in the parsing, validation and generation code. We found 6 bugs. For example, `openspec archive` reports success for a change but keeps a requirement that the change removes.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/OpenSpec.git
+cd OpenSpec
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 141 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                                                        | Affected                                                                                                                |
@@ -185,14 +196,3 @@ The branch rewrites some code so that VerifyScript can check it:
 - Some calculated arrays get a name, some results are `readonly`, and one class declares its fields in place of parameter properties.
 
 The 5,366 tests of the project pass before and after these changes. The completion scripts for all four shells and the command files are the same with both versions. The branch also checks public functions with generated inputs, which are samples and not a proof.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/OpenSpec.git
-cd OpenSpec
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 141 functions. Last checked with VerifyScript 0.0.24.

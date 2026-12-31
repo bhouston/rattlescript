@@ -7,6 +7,17 @@ sidebar_label: PlayCanvas
 
 [PlayCanvas](https://github.com/playcanvas/engine) is a 3D engine for the web with rendering, animation, physics, sound and input. We verified contracts on **437 of 10,452 functions and methods** and found that an animation can miss its exit time and loop forever, that a character can freeze if its speed is above the last point of a blend tree, and that the exporters can write a texture without rows.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/engine.git
+cd engine
+npm ci
+npm run verify
+```
+
+The check verifies 437 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                                       | Affected                                                                                                |
@@ -230,14 +241,3 @@ The contracts cover vectors, colors, curves, quaternions, boxes, spheres, planes
 A `@requires` clause that is narrower than the documentation names a limit from the table of bugs, or a range in which the solver can decide the claim. We confirmed every bug by calling the original code through the public API.
 
 The project's Node tests pass as before: 5,617 pass and 78 are skipped. We did not run the tests that need a browser or a GPU.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/engine.git
-cd engine
-npm ci
-npm run verify
-```
-
-The check verifies 437 functions. Last checked with VerifyScript 0.0.24.

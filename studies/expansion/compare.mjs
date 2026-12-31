@@ -31,7 +31,7 @@ for (const file of ['annotations.patch', 'predicates.patch']) {
   if (existsSync(join(here, name, file))) applyPatch(file);
 }
 
-// JSR repackaged deno_graph 0.86.9. Keep pnpm's frozen install and registry checks for both comparisons.
+// JSR repackaged three archives. Keep pnpm's frozen install and registry checks for both comparisons.
 if (name === 'date-fns') applyPatch('lockfile.patch');
 
 if (manager === 'npm') run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']);
