@@ -6,7 +6,7 @@
 <p align="center">
   <a href="https://www.npmjs.com/package/verifyscript"><img src="https://img.shields.io/npm/v/verifyscript" alt="npm version"></a>
   <a href="https://www.npmjs.com/package/verifyscript"><img src="https://img.shields.io/npm/dw/verifyscript" alt="npm downloads"></a>
-  <a href="https://github.com/bhouston/verifyscript/actions/workflows/ci.yml"><img src="https://github.com/bhouston/verifyscript/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/bhouston/verifyscript/actions/workflows/main-ci.yml?query=branch%3Amain"><img src="https://github.com/bhouston/verifyscript/actions/workflows/main-ci.yml/badge.svg?branch=main&amp;event=push" alt="CI on main"></a>
   <a href="https://verifyscript.org/"><img src="https://raw.githubusercontent.com/bhouston/verifyscript/verifyscript-badges/verified.svg" alt="Verified IR, core and CLI declarations"></a>
   <a href="https://github.com/bhouston/verifyscript/actions/workflows/coverage.yml"><img src="https://raw.githubusercontent.com/bhouston/verifyscript/verifyscript-badges/coverage.svg" alt="Test line coverage"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>

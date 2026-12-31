@@ -4,10 +4,12 @@ Bug reports, small programs that VerifyScript handles badly, documentation fixes
 
 ## Set up
 
+GitHub opens the repository and new pull requests on `next`. Clone `main` explicitly to start from a commit that has passed CI. In an existing clone, fetch and branch from `origin/main`.
+
 Use the Node version in `.nvmrc` and the pnpm version in `package.json`.
 
 ```sh
-git clone https://github.com/bhouston/verifyscript.git
+git clone --branch main https://github.com/bhouston/verifyscript.git
 cd verifyscript
 pnpm install --frozen-lockfile
 pnpm build
@@ -123,7 +125,7 @@ pnpm check:core
 
 Use `pnpm format` and `pnpm lint:fix` to apply routine fixes.
 
-Coverage is optional. `pnpm test --coverage` runs the full suite with the thresholds in [vitest.config.ts](vitest.config.ts). CI does not measure coverage. To measure it on GitHub, run `gh workflow run coverage.yml`. On `main`, the [coverage workflow](.github/workflows/coverage.yml) also updates the badge in the README. Add `--ref <branch>` to measure a branch.
+Coverage is optional. `pnpm test --coverage` runs the full suite with the thresholds in [vitest.config.ts](vitest.config.ts). CI does not measure coverage. To measure it on GitHub, run `gh workflow run coverage.yml --ref main`. On `main`, the [coverage workflow](.github/workflows/coverage.yml) also updates the badge in the README. Replace `main` with another branch name to measure that branch.
 
 Solver budgets count Z3's steps, so they do not depend on machine load. The message says which limit stopped the solver. Only the 60-second wall-clock backstop and Vitest's own test timeouts depend on load. The budgets in [solver-limits.ts](packages/ir/src/solver-limits.ts) are calibrated for one Z3 version. After a `z3-solver` upgrade, run the full suite and `pnpm check:core`, and compare `resources` with `resourceLimit` in `--trace-solver` output if a proof becomes inconclusive.
 

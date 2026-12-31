@@ -49,6 +49,8 @@ jobs:
           coverage: ${{ needs.verify.outputs.coverage }}
 ```
 
+The badge action defaults to the repository’s default branch. To publish from another branch with a version of the action that supports the `branch` input, set that input and match the push trigger and job condition to the same branch. VerifyScript uses `main` for all public badges.
+
 The second job uses the built-in GitHub token. It creates the `verifyscript-badges` branch on the first run, then updates `verified.svg` only when the image changes. Reserve this path for the publisher. Repository rules must allow the job to create and update that branch. Pull requests only run the read-only job.
 
 For a public repository, replace `OWNER` and `REPO` in this README link. GitHub hosts the image directly. You need no server, Pages site or separate secret.
