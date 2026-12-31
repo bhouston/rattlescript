@@ -672,7 +672,8 @@ test.each([
   const contract = '@ensures result <= 0 || result > 0 || Number.isNaN(result)';
   const code = `${types}
 export class A {
-  e: E | F = 0 as any;
+  e: E | F;
+  constructor(e: E | F) { this.e = e; }
   /** ${contract} */
   m() { return this.e; }
 }`;

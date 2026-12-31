@@ -526,6 +526,33 @@ test.each([
   expect(messages).toEqual(inLine('\\d+ of main\\.ts'));
 });
 
+// A cast in a member of a stored literal, or in the initial value of a field, hides a wrong value like one in the store.
+const plain = '{ id: 1, size: { width: 1 } }';
+test.each([
+  [plain, "this.box = { id: 2, size: { width: '12' } as unknown as Size };", false],
+  [plain, 'this.box = { id: 2, size: {} as Size };', false],
+  [plain, "this.box = { id: 2, size: { width: '12' as any } };", false],
+  [plain, "this.box = { id: 2, size: this.box.id > 1 ? ({ width: '12' } as unknown as Size) : { width: 1 } };", false],
+  [plain, "const size = { width: '12' as any }; this.box = { id: 2, size };", false],
+  ["{ id: 1, size: { width: '12' } as unknown as Size }", '', false],
+  ["{ id: 1, size: '12' } as any", '', false],
+  ['{ id: 1, size: { width: 1 as any } } as Box', 'this.box = { id: 2, size: { width: 2 } as unknown as Size };', true],
+])('judges a cast inside the value of a field: %s %s', async (initial, body, valid) => {
+  const { verified, messages } = await run({
+    'main.ts': `type Size = { width: number };
+type Box = { id: number; size: Size };
+export class Label {
+  box: Box = ${initial};
+  load(): void { ${body} }
+  /** @ensures result === true */
+  claim(): boolean { return typeof this.box.size.width === 'number'; }
+}
+`,
+  });
+  expect(verified).toEqual(valid ? ['Label.claim'] : []);
+  expect(messages.join()).toMatch(valid ? /^$/ : /^Field box.* is given a value of another type in line/);
+});
+
 // `++` and the arithmetic operators store a number, a bigint or a text. A cast hides that from TypeScript.
 test.each<[string, string[], string[]]>([
   [
