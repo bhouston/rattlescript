@@ -635,7 +635,12 @@ export function firstField({ name, sort }: RecordPath) {
  * `p[key]` with a string that names one of several scalar fields: those that the type of the key lists, or else all. The
  * key has to name one of them, so the read finds a field of the object itself. Undefined for any other read.
  */
-function chosenField(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+function chosenField(
+  lowering: Lowering,
+  node: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+): (Typed & Pick<RecordPath, 'indexed'>) | undefined {
   const { checker } = lowering;
   if (!ts.isElementAccessExpression(node) || lowering.skips(node) || literalKey(node) !== undefined) return;
   const { argumentExpression: at } = node;
@@ -678,7 +683,8 @@ function chosenField(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   };
   const chosen = (path: { index?: Expr }) =>
     once(lowering, lowering.expression(at, scope, mode), ({ expr }) => ({ sort, expr: read(expr, path) }));
-  return owner.index ? withIndex(lowering, owner, (index) => chosen({ index })) : chosen({});
+  const value = owner.index ? withIndex(lowering, owner, (index) => chosen({ index })) : chosen({});
+  return fields.some((f) => f.indexed) ? { ...value, indexed: true } : value;
 }
 
 /**
