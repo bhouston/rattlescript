@@ -167,18 +167,20 @@ export function copiedValues(
   };
   /**
    * The methods that a call through the type `any`, or through a cast, can run: those of the objects that the code gives the
-   * receiver. An object of an unknown type and a calculated name are not found.
+   * receiver. A calculated name can select any compatible method on that object.
    */
   const hiddenMethods = (access: ts.Expression, visited: Set<ts.Node>): Code[] => {
     if (!isAccess(access)) return [];
     const name = ts.isPropertyAccessExpression(access) ? access.name.text : constantKey(access.argumentExpression);
-    if (name === undefined || (!isAny(access.expression) && unwrap(access.expression) === access.expression)) return [];
+    if (!isAny(access.expression) && unwrap(access.expression) === access.expression) return [];
     return findOrigins(access.expression).flatMap((origin) => {
       if (isAny(origin)) return [];
-      const member = partsOf(typeOf(origin)).flatMap((type) => checker.getPropertyOfType(type, name) ?? []);
+      const member = partsOf(typeOf(origin)).flatMap((type) =>
+        name !== undefined ? (checker.getPropertyOfType(type, name) ?? []) : checker.getPropertiesOfType(type),
+      );
       return member.flatMap((symbol) =>
         (symbol.declarations ?? []).flatMap((d) => {
-          if (hasBody(d)) return withOverrides(d, name);
+          if (hasBody(d)) return withOverrides(d, symbol.name);
           const value = (d as { initializer?: ts.Expression }).initializer;
           return value ? functionsOf(value, visited) : [];
         }),
@@ -307,7 +309,17 @@ export function copiedValues(
   /** The function, the arguments and the list of arguments of a call such as `f.call(o, 1)` and `Reflect.apply(f, o, xs)`. */
   const appliedBy = (node: ts.CallExpression | ts.NewExpression) => {
     const callee = unwrap(node.expression);
-    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(callee)) return;
+    if (!ts.isCallExpression(node)) return;
+    if (
+      ts.isCallExpression(callee) &&
+      ts.isPropertyAccessExpression(callee.expression) &&
+      callee.expression.name.text === 'bind'
+    ) {
+      const code = functionsOf(callee.expression.expression);
+      if (code.length)
+        return { code, args: written([...callee.arguments.slice(1), ...node.arguments]), isUnchecked: true };
+    }
+    if (!ts.isPropertyAccessExpression(callee)) return;
     const name = callee.name.text;
     const isReflect = name === 'apply' && callee.expression.getText() === 'Reflect';
     if (!isReflect && name !== 'call' && name !== 'apply') return;
@@ -351,7 +363,7 @@ export function copiedValues(
         for (const [i, { value, isList }] of given.entries())
           // A list can give a value to each parameter from there on.
           if (j === i || (j < i && p.dotDotDotToken) || (j > i && !isKnown && i >= list)) {
-            const why = isUnchecked ? unchecked(node, p, value, isList) : undefined;
+            const why = isUnchecked || isAny(value) ? unchecked(node, p, value, isList) : undefined;
             add(p, { value, from: [] }, [], {
               index: p.dotDotDotToken && (list < 0 || i < list) ? i - j : undefined,
               why,

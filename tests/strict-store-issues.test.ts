@@ -50,6 +50,7 @@ export class A {
   },
   {
     issue: 2038,
+    existingReason: /Field m .*from a call .*build\(\)/,
     reader: 'L.bad',
     isolated: true,
     source: `/** @returns {number} */
@@ -73,6 +74,7 @@ export function put(l) { l.set(build()); }`,
   },
   {
     issue: 2077,
+    existingReason: /Field n .*The call .*gives the parameter x a value of another type/,
     reader: 'N.isNumber',
     source: `export class N {
   n: number = 0;
@@ -86,6 +88,7 @@ export function go(v: N): void { (v as any).set('x'); }`,
   },
   {
     issue: 2168,
+    existingReason: /Field n .*Field xs is given a value of another type/,
     reader: 'L.bad',
     source: `export class L {
   xs: number[] = [1];
@@ -170,6 +173,7 @@ export const r = wide(d.parts);`,
   },
   {
     issue: 2369,
+    existingReason: /suppressions are unsupported in code that L uses/,
     reader: 'L.bad',
     source: `export class L {
   n: number = 0;
@@ -189,7 +193,7 @@ export function use(l: L, b: number[]): void { l.n = b[0]!; }`,
 
 test.each(examples.flatMap((example) => [false, true].map((storeIdentity) => ({ ...example, storeIdentity }))))(
   'strict stores refuse $reader (#$issue), storeIdentity=$storeIdentity',
-  async ({ reader, source, other, isolated, witness, existingReason, storeIdentity }) => {
+  async ({ issue, reader, source, other, isolated, witness, existingReason, storeIdentity }) => {
     const { outputText } = ts.transpileModule(`${source}\n${other ?? ''}\nfunction run() { ${witness} }`, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
     });
@@ -209,6 +213,9 @@ test.each(examples.flatMap((example) => [false, true].map((storeIdentity) => ({ 
       const name = reader.slice(reader.lastIndexOf('.') + 1);
       const line = source.split('\n').findIndex((text) => text.includes(name + '(')) + 1;
       const messages = diagnostics.filter((d) => d.file === files[0] && d.line === line).map((d) => d.message);
+      // A hidden error is reported at the suppression and names each class that depends on it.
+      if (issue === 2369)
+        messages.push(...diagnostics.filter((d) => d.file === files[1] && d.line === 3).map((d) => d.message));
       expect(messages.join('\n')).toMatch(existingReason ?? /^Strict stores:/m);
     } finally {
       rmSync(dir, { recursive: true, force: true });

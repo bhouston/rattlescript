@@ -301,6 +301,8 @@ ${after}`,
 
   // What a function with `v: N` and `x: any` runs, other code of the file, and other members of the class.
   const calls: [name: string, call: string, code?: string, members?: string][] = [
+    ['a method name from a parameter', 'put(v, "set");', 'function put(v: N, key: string) { (v as any)[key](X); }'],
+    ['a bound method', '(v.set.bind(v) as any)(X);'],
     ['a cast of the method', '(v.set as any)(X);'],
     ['a cast of the object', '(v as any).set(X);'],
     ['a constant', 'const a: any = v; a.set(X);'],
@@ -388,6 +390,21 @@ export function go(v: N${i}): void { ${call} }
     expect(forms.filter((_, i) => verified.includes(`N${i}.claim`)).map(([name]) => name)).toEqual(
       proved.map(([name]) => name),
     );
+  });
+
+  test('a checked constructor call with an argument cast to any (#2077)', async () => {
+    for (const type of ['number', 'boolean']) {
+      const program = `export class P {
+  xs: number[] = [];
+  n: number = 0;
+  constructor(v: number[]) { this.xs = v; }
+  up(): void { this.n = this.xs[0]!; }
+  /** @ensures result === true */
+  claim(): boolean { return typeof this.n === 'number'; }
+}
+export const make = (v: ${type}[]): P => new P(v as any);`;
+      expect((await check(program, 'ts')).verified.includes('P.claim')).toBe(type === 'number');
+    }
   });
 
   test('from a call through any in JavaScript (#2077)', async () => {
