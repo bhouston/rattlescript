@@ -26,7 +26,7 @@ jobs:
         run: |
           targets=$(jq -ce '(env.STUDIES | [splits("\\s+")] - [""]) as $only
             | if $only - keys != [] then error("Unknown studies: \($only - keys)") else . end
-            | to_entries | map(select($only == [] or IN(.key; $only[])) | {name: .key, ref: .value.ref})' studies/expansion/projects.json)
+            | to_entries | map(select($only == [] or IN(.key; $only[])) | {name: .key, ref: .value.ref}) + [{name:"three.js",ref:"02bf5c9bb00981ae7bdb630bd35b9f6f1147d9b5"}]' studies/expansion/projects.json)
           echo "targets=$targets" >> "$GITHUB_OUTPUT"
   study:
     needs: list
@@ -41,17 +41,42 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup
       - uses: actions/checkout@v7
         with:
           repository: bhouston/${{ matrix.name }}
           ref: ${{ matrix.ref }}
           path: target
           persist-credentials: false
-      - run: node studies/expansion/compare.mjs "${{ matrix.name }}" target ${{ inputs.strict_stores && '--strict-stores' || '' }}
+      - name: Count explicit permission annotations
+        env:
+          PROJECT: ${{ matrix.name }}
+        run: |
+          if test -f "studies/expansion/$PROJECT/expanded.patch"; then
+            patch -d target --batch --forward --fuzz=0 -p1 <"studies/expansion/$PROJECT/expanded.patch"
+          fi
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          from collections import Counter
+          import os,json,re
+          project=os.environ["PROJECT"]
+          stats=Counter()
+          hits=[]
+          for path in Path('target').rglob('*'):
+              if path.is_symlink() or path.suffix not in {'.ts','.js','.mjs','.mts','.cjs','.cts','.jsx','.tsx','.vts'} or not path.is_file():continue
+              source=path.read_text(errors='replace')
+              stats['files']+=1
+              masks=[bool(re.search(r'@'+tag+r'\b',source)) for tag in ['reads','writes','ensures']]
+              for match,key in zip(masks,['reads','writes','ensures']):
+                  if match:stats[key]+=1
+              if all(masks):
+                  stats['all']+=1
+                  hits.append(str(path))
+          assert stats['files']>0
+          data={'project':project,'counts':stats,'hits':hits}
+          print(data)
+          Path('permission-inventory.json').write_text(json.dumps(data))
+          PYTHON
       - uses: actions/upload-artifact@v7
-        if: always()
         with:
           name: ${{ matrix.name }}
-          path: study-results/
-          if-no-files-found: ignore
+          path: permission-inventory.json
