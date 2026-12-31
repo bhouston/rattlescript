@@ -71,7 +71,7 @@ import {
 } from './records.js';
 import { callbackContracts } from './callback-contract.js';
 import { genericStep } from './callback-context.js';
-import { calledParameter, functionType, parameterCall } from './function-parameters.js';
+import { calledParameter, functionFields, functionType, parameterCall } from './function-parameters.js';
 import { genericField, resultField, projectedIdentity } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
@@ -3401,6 +3401,15 @@ export function lower(
             continue;
           }
           if (!trusted && !external && !param.questionToken && !param.initializer) {
+            const data = functionFields(param, type, checker);
+            const shape = data && recordShape(data, checker, numericPolicy, reading());
+            if (shape?.length && shape.every((field) => typeof field.sort === 'string' && isScalar(field.sort))) {
+              firstOrder(param, 'Function properties');
+              fixed(param, 'A function with inspected properties');
+              records.push({ name: id, sort: shape });
+              params.push(...inputsOf(id, shape));
+              continue;
+            }
             const value = checker.getTypeAtLocation(param);
             const symbol = value.getSymbol();
             if (
