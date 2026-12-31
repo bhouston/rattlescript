@@ -791,6 +791,13 @@ export function scalarSort(
   const value = checker.getNonNullableType(type);
   if (value === type) return declared(primitive(type, node), annotation, checker, policy);
   const nil = nilOf(type);
+  // Void can conceal other return values. Only explicit missing values have no scalar part.
+  if (
+    dates &&
+    (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || (ts.isParameter(node) && !node.initializer)) &&
+    (type.isUnion() ? type.types : [type]).every((part) => part.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined))
+  )
+    return nullable(undefined, nil);
   const names = [nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join(' and ');
   return nullable(declared(primitive(value, node, names), scalarAnnotation(annotation), checker, policy), nil);
 }
