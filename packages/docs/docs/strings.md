@@ -73,10 +73,31 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 
 - Numeric arguments must be safe integers. A helper can calculate one in a `number` parameter or result, such as a position limited to `0..s.length`. Its contract must say when it returns its argument, for example `implies(low <= x && x <= high, result === x)`, and the caller must require `Number.isSafeInteger(x)`.
 - The separator of `split` must be a string literal or a [regular expression](#replace-and-split-with-a-regular-expression). The filler of `padStart` and `padEnd` must be a string literal of one code unit. A top-level `const` whose text VerifyScript can calculate, such as `'-' + '-'`, counts as a literal.
-- Iterate with an index `while` loop or a [counted `for` loop](vts/loops.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
+- Iterate with an index `while` loop or a [counted `for` loop](vts/loops.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` [visits code points](#visit-each-character) instead of code units.
 - Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat` and `localeCompare`. `x?.toString()` is rejected too.
 - Inside a quantifier or an array callback, these report `String method X is unsupported in a quantifier or an array callback`: `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `normalize`, `padStart`, `padEnd`, the `length` of a split, `repeat` with a count that is not a literal, and `replace`, `split` and `search` with a character class or quantifier in a regular expression.
 - Checked exports guard string parameters with `typeof x === "string"` and evaluate string preconditions at runtime.
+
+## Visit each character
+
+`for...of` over a string visits its code points. Save this as `indent.ts` and run `vsc check indent.ts`:
+
+```ts
+/** @ensures result >= 0 && result <= text.length */
+export function indent(text: string): number {
+  let count = 0;
+  for (const char of text) {
+    if (char !== ' ') break;
+    count++;
+  }
+  return count;
+}
+```
+
+- An element has one code unit, or two for a pair of surrogates such as `'😀'`. A surrogate without its other half is an element of its own. So the number of elements can be less than `text.length`.
+- `[...text]` and `Array.from(text)` give the same elements as an array of strings.
+- The verifier knows that each element is a part of the text, that the text starts with the first and ends with the last, and that a text without surrogates has `text.length` elements. It does not know which element is at a later index. For that, read `text[i]` in a counted loop.
+- An array pattern as in `for (const [c] of text)`, a mapper in `Array.from(text, f)` and more than one element in the literal, as in `[...text, 'x']`, are unsupported.
 
 ## Guard a part that can be missing
 

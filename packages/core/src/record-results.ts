@@ -27,6 +27,7 @@ import {
 import { strip } from './inner-functions.js';
 import type { Scope } from './loop-inference.js';
 import {
+  iteratedText,
   arrayValue,
   isArrayFrom,
   dropsMissing,
@@ -1157,6 +1158,7 @@ export const recordPush = (lowering: Lowering, call: ts.CallExpression, scope: S
  */
 export function makesArray(lowering: Lowering, given: ts.Expression): boolean {
   const node = strip(given);
+  if (iteratedText(lowering, node)) return true;
   if (ts.isBinaryExpression(node) && isChoice(lowering, node))
     return isList(lowering.checker.getTypeAtLocation(node), lowering.checker);
   if (ts.isArrayLiteralExpression(node) && node.elements.length === 1 && ts.isSpreadElement(node.elements[0]!)) {

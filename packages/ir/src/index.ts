@@ -38,6 +38,7 @@ export {
   type Groups,
   groupFacts,
   hasEmptyMatch,
+  codePoint,
   startAlternative,
   endAlternatives,
   hasGroups,

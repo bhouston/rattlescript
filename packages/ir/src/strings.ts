@@ -10,6 +10,7 @@ import {
   exactMatch,
   matchElements,
   matchFacts,
+  codePoint,
   matchForm,
   removedUnit,
   parseMatch,
@@ -764,6 +765,20 @@ export function matchTexts(ctx: Context, s: Seq, literal: string, assume: (fact:
   const facts = [s.contains(part), part.length().le(s.length()), part.length().ge(min)];
   if (max < Infinity) facts.push(part.length().le(max));
   if (text !== anything) facts.push(ctx.InRe(part, regexTerm(ctx, text)));
+  if (literal === codePoint) {
+    assume(length.mul(2).ge(s.length()));
+    assume(
+      length.gt(0).implies(
+        at(ctx.Int.val(0))
+          .prefixOf(s)
+          .and(at(length.sub(1)).suffixOf(s)),
+      ),
+    );
+    // Without the first half of a pair, each code unit is an element. A fact for each index would make the search for a
+    // counterexample slow.
+    const single = ctx.InRe(s, regexTerm(ctx, parseRegex('/^[^\\uD800-\\uDBFF]*$/')));
+    assume(single.implies(length.eq(s.length())));
+  }
   assume(
     ctx.ForAll(
       [k],
