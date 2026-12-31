@@ -67,6 +67,8 @@ The real insertion is on one line, the original comment stays in place, and an i
 
 **Comments inside a body** become calls in the same way. `@invariant` and `@decreases` before a loop go to the start of its body. `@assert` and the use of a lemma, `@lemma name(a)`, go before their statement. `bodyComments` in [contract-expression.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/contract-expression.ts) finds them. A tag that nothing reads is an error.
 
+**Overloads.** When an implementation has no result annotation, `insertClauses` uses `unknown` for the result parameter of the postcondition marker. `ReturnType` would select the last overload. Lowering uses the result sort inferred from the body of the implementation.
+
 **Methods of a constant object.** Before `annotate` reads a file, `copyObjectMethods` in [object-methods.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/object-methods.ts) adds a copy of each method with a contract to the end of the text, as a top-level function, and hides the contract tags of the original. An object literal has no scope of its own, so the copy means the same if it does not use `this` or `super`. Every later step, also of an isolated check, sees only a function. The name of the copy has a letter in place of the dot, which `shownName` replaces in reports, and `origin` maps positions back.
 
 **Native proof dependencies.** For a leading named `@import` from a relative `.vts` file, `checkedImport` in `proof-imports.ts` substitutes a same-length import in the checked module only. It marks that declaration for module resolution and rejects names used in source code. The native dependency is checked as a proof module. Emission reads the original file.
@@ -134,6 +136,8 @@ The ordinary checks for early reads, hidden type errors and writes still run. Th
 
 ## 3. Lower to the intermediate representation
 
+For a constant whose type gives an arrow its signature, `signature-types.ts` reads the parameter and result annotations. When the alias declares an array of a type parameter, it substitutes the argument from the use of the alias and checks that TypeScript reads exactly the instantiated array type. The copy keeps the element annotation in its original scope.
+
 The `--closed-regex-imports` option adds an explicit assumption to module proofs. Every consumer of an exported regular expression must be in the supplied program and use static ES imports. In `module-scope.ts`, `regexProblem` and `otherUse` follow named imports through TypeScript symbols, including renamed bindings, across checked and unchecked files. They reject escapes, re-exports, changes and stateful patterns. The proof inventory records this assumption. Isolated projections cannot establish these uses.
 
 `lower` in [frontend.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/frontend.ts) collects every function signature and follows the imports that each function uses (`importUse` in [module-scope.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/module-scope.ts)). Then `lowerBody` translates each body to the language in [ir.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/ir.ts). For `clamp`, abbreviated:
@@ -195,6 +199,8 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 **Arrays of arrays.** `rowShape` in [records.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/records.ts) represents a parameter such as `ring: number[][]` as an array of objects with one field, the length of the row, and the identity of each row. An element `ring[i][j]` is an uninterpreted function of the identity of the row and of `j`, with a proof that both indices are in bounds. See `readCell` in `lower-records.ts`. This is sound because no checked function changes a row. A call passes the lengths and the identities, so the called function reads the same elements.
 
+**Pure predicate results.** `function-parameters.ts` accepts a predicate returning `boolean | undefined`. For a symbolic predicate, the engine uses two independent Boolean functions of the same arguments. One records whether the result is undefined and the other records its value when present. A checked function passed as the predicate still runs its own body.
+
 **Numeric reductions of rows.** `checkRows` in `lower-arrays.ts` finds a function that returns a map of pure numeric reductions of a readonly matrix, with an explicit seed, and otherwise reads only the outer length. Only the length of the input reaches the proof. An external array expression gives the same length and arbitrary binary64 values. The assumption report records the nested type and standard map and reduce behavior. Calls and generated guards reject this representation because they cannot validate individual rows.
 
 **A scalar or an array.** For a parameter `c: string | readonly string[]`, `arrayUnion` in [records.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/records.ts) gives the function two inputs: `c` with the sort `unknown`, and an array that exists only if `c` is one. `typeof`, `Array.isArray` and comparisons use the first. Where TypeScript has narrowed `c` to the array, reads use the second, and the engine must prove that `c` is an array there. The narrowing selects the input and proves nothing.
@@ -206,6 +212,8 @@ For an array local declared without an initializer, `undefinedLocal` uses `missi
 For a string-or-array result, `returned` checks each return arm against its type. The engine evaluates every operation of the array expression before converting it to a tagged value of sort `unknown`. It retains the array tag and leaves identity unconstrained. A contract can distinguish the two cases and compare the string, but cannot inspect the array contents.
 
 **A result that is one object.** If the result type is written in place with scalar `readonly` fields and every `return` gives an object literal, the result is a list of fields (`recordFields` in `records.ts`). No other name can lead to such an object. In any other case `recordResult` in `record-results.ts` returns the object as the only element of an array, which has its fields and its identity. When the return names a module constant initialized with `Object.freeze`, `frozenResult` takes the scalar fields from the literal in module scope. The identity is unconstrained, so callers cannot assume that each call returns a distinct object. An isolated function with such a result uses mixed mode.
+
+**Overloaded constants.** `explicitArrow` in `signature-types.ts` checks each signature against the annotated implementation. Each supplied argument must fit its parameter, an omitted one needs an optional parameter, and all results must agree. For rest arguments, `overloadResult` in `overloads.ts` compares each argument with the element type of the implementation's rest array.
 
 **Type predicates.** For a checked top-level function, `lowerBody` adds the return type obligations from `predicateClaims` in `type-predicates.ts` to `fn.ensures`. For `v is number`, a true result requires a number and a false result excludes every number, including NaN. An assertion such as `asserts v is number` requires a number on each normal return. If the checker cannot express either branch, it refuses the guard. Overloads can restrict these obligations to the inputs they accept. The [limits on structural types and unchecked calls](../supported/values.md#type-predicates) apply.
 
@@ -295,6 +303,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **Throwing helpers.** When a synchronous function explicitly returns `never`, has no contract and contains just a throw, `throwingHelper` in `tagged-unions.ts` lets the frontend skip its body. A caller must prove that control cannot reach the call, including in the last branch of a tagged union. A reachable call fails the proof.
 
+**Generic function values.** For a single generic signature without properties or a construct signature, `function-parameters.ts` leaves a parameter without `@pure` to the ordinary `Function` refinement in `declared-sorts.ts`. A proof can test the value but no call signature is added to the functions the engine can apply.
+
 **Type assertions.** `lower-unknown.ts` checks the value behind both `x as T` and `<T>x`. A literal union needs proof that the value belongs to it. For a return cast to a string type parameter, `refuseCastResult` in `declared-sorts.ts` stops callers from assuming a narrower result.
 
 **Boolean conversion to a number.** `conversion` in `lower-math.ts` lowers a call to the global `Number(b)` on a boolean to `b ? 1 : 0`. The test evaluates the argument once and `integer` gives the result the numeric sort of the current mode.
@@ -334,6 +344,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 For `Array.from(s.matchAll(/a+/g), m => m[0].length)`, `mappedMatchLengths` checks the literal pattern and mapper and emits a `matchLengths` expression. The engine uses the same non-overlapping matches as a split. There is one fewer match than split parts. The first three matches have exact lengths from the regex decomposition. Later reads at the same index agree and give a positive length at most `s.length`. This approximation can leave a claim about later matches unproved.
 
 **The text of an array.** `listText` lowers an array in a template or in `String(x)` to a `joined` expression. For strings this uses the model of `join`. For numbers, booleans and bigints it is an unknown text for each length and content, and empty for no elements. The source does not name the methods that JavaScript calls here. The expression is therefore marked `implicit`, and a function that has one is refused if other code may replace `join` or `toString`.
+
+**Optional callback arguments.** `functionType` in `function-parameters.ts` records only the required parameters of a pure callback. Every application must pass exactly those arguments. When a caller forwards a callback, `functionArgument` in `local-functions.ts` compares the types at these positions. No proof depends on a supplied optional value.
 
 **Array callback proofs.** `callbackBody` in `lower-arrays.ts` sequences a comment calling a lemma as an unused binding. The engine evaluates the initializer as erased proof code. After checking the preconditions, it guards the lemma's guarantee with the path and preconditions and universally quantifies all enclosing array indices. This permits the fact to be used in a callback without leaking a free index. The usual purity checks still reject other calls that introduce assumptions.
 

@@ -174,8 +174,14 @@ export function overloadResult(
   const { name } = target.fn;
   const other = ts.isArrowFunction(target.declaration) ? 'its type' : 'an overload';
   for (const [i, arg] of node.arguments.entries()) {
-    const parameter = target.declaration.parameters[i]!;
-    if (!accepts(checker.getTypeAtLocation(parameter), checker.getTypeAtLocation(arg), checker))
+    const params = target.declaration.parameters;
+    const parameter = params[i] ?? params.at(-1)!;
+    const declared = checker.getTypeAtLocation(parameter);
+    const taken =
+      parameter.dotDotDotToken && !ts.isSpreadElement(arg)
+        ? checker.getIndexTypeOfType(declared, ts.IndexKind.Number)
+        : declared;
+    if (!taken || !accepts(taken, checker.getTypeAtLocation(arg), checker))
       fail(arg, `The implementation of ${name} does not take a value of this type, although ${other} does`);
   }
   // The value of a call of an async function is that of its promise.

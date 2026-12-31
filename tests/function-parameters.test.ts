@@ -13,6 +13,28 @@ async function check(code: string, ext = 'ts', isolated = false) {
   const { verified, diagnostics } = await verify([path], { isolated });
   return { verified, messages: diagnostics.map((d) => d.message).join('\n') };
 }
+test('a pure predicate may return undefined', async () => {
+  const code = `/**
+ * @param {number} value
+ * @param {(value: number) => boolean | undefined} predicate
+ * @returns {boolean}
+ * @pure predicate
+ * @ensures result === true || result === false
+ */
+export function test(value, predicate) {
+  return !!predicate(value);
+}`;
+  const run = (post: string) => check(code.replace('result === true || result === false', post), 'js');
+  expect(await check(code, 'js')).toEqual({ verified: ['test'], messages: '' });
+  expect(await run('result === (predicate(value) === true)')).toEqual({ verified: ['test'], messages: '' });
+  expect(await run('predicate(value) === predicate(value)')).toEqual({ verified: ['test'], messages: '' });
+  expect(await run('predicate(value) !== undefined')).toEqual({ verified: [], messages: 'Postcondition failed' });
+  expect(await run('result === (predicate(value) !== false)')).toEqual({
+    verified: [],
+    messages: 'Postcondition failed',
+  });
+});
+
 const int = "import type { int, uint8 } from '@verifyscript/core';\n";
 
 test.each([
@@ -556,4 +578,48 @@ test('reading metadata does not authorize calling an unchecked handler', async (
 export function invoke(handler:()=>number):number {return handler.length>1?1:handler();}`)
     ).verified,
   ).toEqual([]);
+});
+
+test('calls omit trailing optional arguments of a pure function', async () => {
+  const code = `type Translate = (key: string, fallback: string, options?: object) => string
+/** @pure translate
+ * @ensures implies(ready, result === null)
+ */
+export function note(ready: boolean, translate: Translate): string | null {
+  return ready ? null : translate('note', 'Not ready')
+}`;
+  expect(await check(code)).toEqual({ verified: ['note'], messages: '' });
+  expect(await check(code.replace('=== null', '!== null'))).toEqual({ verified: [], messages: 'Postcondition failed' });
+  expect((await check(code.replace("'Not ready'", "'Not ready', {}"))).messages).toContain('Pass exactly the 2');
+  expect(
+    await check(
+      code +
+        `
+/** @pure t
+ * @ensures result === null */
+export function caller(t: Translate): string | null { return note(true, t); }`,
+    ),
+  ).toEqual({ verified: ['note', 'caller'], messages: '' });
+});
+
+test('a generic handler is a value without a proof of its calls', async () => {
+  const code = `type Handler = <T>(value: T) => T
+/** @ensures result === text */
+export const apply = (text: string, handler: Handler): string => (handler === undefined ? text : text)`;
+  expect(await check(code)).toEqual({ verified: ['apply'], messages: '' });
+  expect(await check(code.replace('result === text', 'result !== text'))).toEqual({
+    verified: [],
+    messages: 'Postcondition failed',
+  });
+  expect(await check(code.replace('result === text', "typeof handler === 'function'"))).toEqual({
+    verified: ['apply'],
+    messages: '',
+  });
+  expect(await check(code.replace('result === text', 'handler === undefined'))).toEqual({
+    verified: [],
+    messages: 'Postcondition failed',
+  });
+  expect((await check(code.replace('? text : text', '? text : handler(text)'))).messages).toContain(
+    'Only direct calls',
+  );
 });
