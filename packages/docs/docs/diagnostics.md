@@ -298,8 +298,8 @@ Download [scan.vts](https://github.com/bhouston/verifyscript/blob/main/examples/
 
 **Scope**
 
-- The review checks return values only. It never executes application code.
-- Functions with an object, array or no result, functions that change an object or [may throw](supported/statements.md#functions-that-throw), functions with a recursion measure, async functions, methods, specifications and lemmas are `unsupported`.
+- Static methods without heap state are reviewed like free functions. The review checks return values only. It never executes application code.
+- Functions with an object, array or no result, functions that change an object or [may throw](supported/statements.md#functions-that-throw), functions with a recursion measure, async functions, instance methods, specifications and lemmas are `unsupported`.
 - Use `--review` separately from `build` and `--gen-tests`. It does not change the normal verification exit code.
 - `--json` or `reviewContracts(paths, options)` from `@verifyscript/core` lists the status, example and preconditions of each function in `strength`. It lists every replacement in `review`: `allowed` (with a model where results differ, which may be abstract), `equivalent` (equality proved), `rejected` (the candidate failed verification) or `inconclusive`. The CLI shows allowed and inconclusive cases.
 

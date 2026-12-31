@@ -7315,7 +7315,7 @@ async function solveAlone(
     policy?: (fn: Fn) => string | undefined;
     tape?: ProofTape;
     pass?: ProofPass;
-    review?: Review & { summarize: (fn: Fn) => ContractSummary };
+    review?: Review & { staticMethods?: ReadonlySet<Fn>; summarize: (fn: Fn) => ContractSummary };
     evidence?: Map<string, ProofGoal[]>;
     unsupported?: Set<string>;
     /** The same functions with fewer integers. */
@@ -7734,7 +7734,7 @@ async function solveAlone(
         !fn.relies &&
         !fn.overrides &&
         !raises.has(fn.name) &&
-        !(options.methodNames && declaredName(fn.name).includes('$'));
+        (!options.methodNames || !declaredName(fn.name).includes('$') || !!review.staticMethods?.has(fn));
       limits = limited.has(fn.name) ? limited : undefined;
       const check = async (variant: Fn, uniqueness = false) => {
         try {

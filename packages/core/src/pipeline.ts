@@ -54,7 +54,7 @@ import { Inexpressible } from './contract-docs.js';
 import { emit, emitSources } from './emit.js';
 import { methodPlan, methodReplay } from './method-replay.js';
 import { regressionCase, replayPath, replayPlan } from './regression.js';
-import { classInvariants, contractClass } from './methods.js';
+import { classInvariants, contractClass, isStaticMember } from './methods.js';
 import { schemaNames } from './schemas.js';
 import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
 import { declaresType, importsHelper, leaveCallers, wordsOf } from './isolated.js';
@@ -683,6 +683,7 @@ async function checkGroup(
   };
   lowerings.filter((method) => !method.functions[0]!.overrides).forEach(rely);
   const methods = lowerings.filter(({ key, functions: [method] }) => !method!.overrides || relied.has(key));
+  const staticMethods = review && new Set<Fn>();
   if (methods.length && !lowered.fatal) {
     const expanded: Fn[] = [];
     const named = new Map(
@@ -712,6 +713,14 @@ async function checkGroup(
     } of methods) {
       const [method, ...callees] = found.map(linked);
       const fn = { ...method!, name: named.get(key) ?? names.get(declaration)! };
+      if (
+        staticMethods &&
+        ts.isMethodDeclaration(declaration) &&
+        isStaticMember(declaration) &&
+        !returnsVoid &&
+        !fn.heap
+      )
+        staticMethods.add(fn);
       // Only an approved, unambiguous declaration in the same file may discharge this call.
       // Reuse its contract and name so proof dependencies and may-throw analysis follow the call.
       const missing = contractHelpers?.find(({ name, params, sort, lemma }) => {
@@ -863,6 +872,7 @@ async function checkGroup(
     }
   const throws = mayThrow(functions);
   const { onProgress } = config;
+  const firstReplacement = review?.cases.length ?? 0;
   const { verified, diagnostics: failures } = await solve(functions, config, {
     onProgress:
       onProgress &&
@@ -875,13 +885,20 @@ async function checkGroup(
         );
       }),
     pass,
-    review: review && { ...review, summarize },
+    review: review && { ...review, summarize, staticMethods },
     evidence: goals,
     tape,
     policy: config.requirePostconditions ? policy : undefined,
     unsupported,
     wider: lowered.wider,
   });
+  for (const item of review?.cases.slice(firstReplacement) ?? []) {
+    item.name = displayName(item.name, config);
+    const at = parsedSource(item.file)?.original({ file: item.file, line: item.line ?? 1, column: 1, message: '' });
+    if (!at) continue;
+    item.file = at.file;
+    if (item.line) item.line = at.line;
+  }
   if (refusals.size)
     for (const issue of failures) {
       const fn = refusals.get(diagnosticKey(issue));
@@ -1616,6 +1633,16 @@ async function checkClasses(
     firstCase,
     kinds: kinds || !!collectors.clauses,
   });
+  const { review } = collectors;
+  if (review) {
+    for (const item of review.strength)
+      item.file = classes.generated.get(resolve(item.file))?.source.fileName ?? item.file;
+    for (const item of review.cases) {
+      const at = locate({ file: item.file, line: item.line ?? 1, column: 1 });
+      item.file = at.file;
+      if (item.line) item.line = at.line;
+    }
+  }
   const goals = collectors.clauses?.goals;
   if (goals) for (let i = offset; i < goals.length; i++) goals[i] = locate(goals[i]);
   // The JavaScript form of a class has no schemas, so an error there does not name them.

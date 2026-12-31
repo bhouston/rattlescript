@@ -288,3 +288,26 @@ test('measures the functions that verified beside one that failed', async () => 
     strength: [{ name: 'good', status: 'exact' }],
   });
 });
+
+test('reviews static methods with their public names and leaves instance methods out', async () => {
+  const file = fixture(
+    'convert.ts',
+    `
+    export class Convert {
+      /** @ensures result === value */
+      static identity(value: string): string { return value; }
+      /** @ensures result.length >= 0 */
+      static any(value: string): string { return value; }
+      /** @ensures result === value */
+      instance(value: string): string { return value; }
+    }`,
+  );
+  const { diagnostics, strength, review } = await reviewContracts([file]);
+  expect(diagnostics).toEqual([]);
+  expect(strength).toMatchObject([
+    { file, name: 'Convert.identity', status: 'exact', restated: true },
+    { file, name: 'Convert.any', status: 'loose', restated: false },
+    { file, name: 'Convert.instance', status: 'unsupported' },
+  ]);
+  expect(review).toContainEqual(expect.objectContaining({ file, name: 'Convert.any', status: 'allowed' }));
+});
