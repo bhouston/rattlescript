@@ -2,6 +2,8 @@
 
 Run [Study coverage](https://github.com/bhouston/verifyscript/actions/workflows/studies.yml) with **Run workflow**. Enter project names to run only those studies. Each job checks out one source revision from [projects.json](projects.json) and runs the workspace verifier. Where dependencies are needed, the job installs them with lifecycle scripts disabled.
 
+The date-fns job applies [a lockfile patch](date-fns/lockfile.patch) to the disposable checkout before installation. JSR regenerated the npm archive of `@jsr/deno__graph` 0.86.9 at revision 14. The patch pins its published URL and SHA-512 digest for both checks. Hono and React Three Fiber checks use an 8 GiB Node old-space limit because checking each TypeScript project exceeds the default 4 GiB on Linux runners.
+
 To check a single project locally, build VerifyScript with `pnpm build` and use a disposable checkout of the study fork. For example, from the VerifyScript root, run the following commands.
 
 ```sh
