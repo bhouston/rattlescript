@@ -294,8 +294,8 @@ export default function Home() {
         <section aria-labelledby="case-studies">
           <h2 id="case-studies">Bugs found in open-source projects</h2>
           <p>
-            We used VerifyScript to check 53 open-source projects. We found{' '}
-            <strong>379 bugs affecting 623 functions and methods</strong> in 45 of them.
+            We used VerifyScript to check 54 open-source projects. We found{' '}
+            <strong>397 bugs affecting 641 functions and methods</strong> in 46 of them.
           </p>
           <table className={styles.studies}>
             <thead>

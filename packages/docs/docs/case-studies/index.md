@@ -4,13 +4,13 @@ title: Case studies
 
 # Case studies
 
-We used VerifyScript to find **413 bugs in 56 of 66 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
+We used VerifyScript to find **431 bugs in 57 of 67 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
 
 We count a mistake once, even if it affects several functions. We reproduce each bug through the original project’s public API. We list suspected bugs separately and exclude them from the totals.
 
 ## Open source case studies
 
-We checked forks of 53 open-source projects. We found **379 bugs affecting 623 functions and methods** in 45 of them. Some bugs require unusual inputs or extreme values.
+We checked forks of 54 open-source projects. We found **397 bugs affecting 641 functions and methods** in 46 of them. Some bugs require unusual inputs or extreme values.
 
 | Project                                   | Bugs | Functions affected | What we found                                                                                                                                           |
 | ----------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -51,6 +51,7 @@ We checked forks of 53 open-source projects. We found **379 bugs affecting 623 f
 | [Motion](motion.md)                       |   17 |                 12 | The easings `circIn` and `circOut` were swapped in animations that the browser runs.                                                                    |
 | [node-semver](node-semver.md)             |    1 |                 29 | Distinct large prerelease or build numbers compared equal.                                                                                              |
 | [nodemon](nodemon.md)                     |    2 |                  2 | Quoted words swallowed CLI options and fractional milliseconds were read as seconds.                                                                    |
+| [OpenCode](opencode.md)                   |   18 |                 18 | An inline formula shows (a/b)² as a/b², and a patch changes the line endings of Windows files.                                                          |
 | [OpenLayers](openlayers.md)               |   11 |                 18 | The interior point of a polygon could lie outside it, simplifying a polygon with heights could give only NaN, and padding moved a rotated map.          |
 | [PixiJS](pixijs.md)                       |    5 |                  7 | A matrix multiplied by itself was wrong and query strings changed asset formats.                                                                        |
 | [PlayCanvas](playcanvas.md)               |   24 |                 40 | An animation could miss its exit time and loop forever, a 1D blend tree froze outside its points, and an exported texture could have no rows.           |
