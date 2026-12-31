@@ -324,7 +324,7 @@ test.each([
     'return 0;',
     'A union of scalar types with undefined cannot have a default',
   ],
-  ['xs: readonly (string | number)[]', 'number', 'return xs.length;', 'found an array'],
+  ['xs: readonly (string | number)[]', 'number', "return typeof xs[0] === 'number' ? 1 : 0;", 'found an array'],
   [
     'm: ReadonlyMap<string, string | number>',
     'number',
@@ -1221,4 +1221,20 @@ export function g(args: readonly string[]): string | undefined | typeof INVALID 
   expect((await check(two)).messages).toContain('Postcondition failed');
   const shadowed = 'function Symbol(description: string) {return description;}\n' + source;
   expect((await check(shadowed)).verified).not.toContain('f');
+});
+
+test('a JavaScript number or array result can return its input by name', async () => {
+  const code = (claim: string) => `/**
+ * @param {number[]} a
+ * @returns {number | number[]}
+ * @ensures ${claim}
+ */
+export function flatten(a) {
+  return a.length === 0 ? 0 : a;
+}`;
+  expect(await check(code('a.length !== 0 || result === 0'), 'js')).toEqual({ verified: ['flatten'], messages: [] });
+  expect(await check(code('result === 0'), 'js')).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  expect((await check(code('true').replace('return a.length', 'a.push(1); return a.length'), 'js')).verified).toEqual(
+    [],
+  );
 });
