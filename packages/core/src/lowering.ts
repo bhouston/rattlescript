@@ -1217,7 +1217,14 @@ export class Lowering {
       (name === '#return' ? this.scalarOrArray?.kinds : undefined) ??
       numericAnnotationName(array ? scalarAnnotation(array.element) : type, this.checker) ??
       (this.fn.heap && !this.fn.page
-        ? (listedValues(type) ?? booleanOrLiterals(type))
+        ? (listedValues(type) ??
+          booleanOrLiterals(type) ??
+          (sort === 'string[]' &&
+          array?.readonly &&
+          ts.isTypeOperatorNode(array.element) &&
+          array.element.operator === ts.SyntaxKind.KeyOfKeyword
+            ? this.listed(type, true)
+            : undefined))
         : this.listed(type, isArray(sort)));
     if (numericType) {
       const expr = numericRefinement(
