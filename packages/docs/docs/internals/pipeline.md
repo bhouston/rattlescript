@@ -461,6 +461,8 @@ Grouping files for a call can introduce nullable parameters in unrelated methods
 
 **Classes in ordinary modules** take a second pass. The first pass skips them. Then `analyze` calls `checkClasses`, which runs the same stages with isolated checking on the files that contain contract classes. `classInputs` chooses those files, and `classesAsJavaScript` converts TypeScript classes to JavaScript with JSDoc types. `checkClasses` maps the results back to the TypeScript source.
 
+`classCaller` in `ts-classes.ts` selects a synchronous function with a postcondition and one parameter of a local contract class with a string type parameter. A direct method call on that parameter needs the method checker to see the same heap. The projection retains the caller and widens references to the class type parameter to its string constraint. In `isolated.ts` the method checker checks the call against its preconditions and follows writes to the receiver. Other module functions stay in the ordinary pass.
+
 ## Where a mistake can cause a false proof
 
 VerifyScript has no verified backend and no proof that its translation is correct. A bug in any of these can produce a wrong "verified":
