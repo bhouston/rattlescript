@@ -43,10 +43,10 @@ export function packageGuard(node: ts.FunctionDeclaration, checker: ts.TypeCheck
     ![given, wanted].every(
       (t) =>
         t.isClassOrInterface() &&
-        !t.isClass() &&
         !t.getStringIndexType() &&
         !t.getNumberIndexType() &&
-        !t.getCallSignatures().length,
+        !t.getCallSignatures().length &&
+        !t.isClass(),
     )
   )
     return;
