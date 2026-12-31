@@ -191,3 +191,16 @@ export function malformed() { return true }`,
   });
   expect(stdout).toContain('implies(count === 0, result === 1)');
 });
+
+test('uses sums, absolute values and constant factors to limit nested record fields', () => {
+  writeFileSync(
+    join(dir, 'field.ts'),
+    `
+  /** @requires 0.91 < p.x && Math.abs(p.x) < 0.92
+   * @requires p.y.z > 9.07 && p.x + p.y.z <= 10
+   * @requires p.y.z <= 2 * t && t < 4.55
+   * @ensures result */
+  export function check(p:{x:number,y:{z:number}}, t:number){return true}`,
+  );
+  expect(run('field.ts')).toMatchObject({ status: 0, stdout: expect.stringContaining('no failure in 12 inputs') });
+});
