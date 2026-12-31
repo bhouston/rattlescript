@@ -3083,14 +3083,17 @@ export function lower(
         const approves = library?.approves ?? (() => true);
         // A pack describes its own type and the standard library's, not one of
         // the same name that the project declares, even in a `.d.ts` file.
-        const libraryOf = (type: ts.TypeNode | undefined) =>
-          type &&
-          ts.isTypeReferenceNode(type) &&
-          ts.isIdentifier(type.typeName) &&
-          !type.typeArguments &&
-          !checker.getSymbolAtLocation(type.typeName)?.declarations?.some((d) => foreign(d, libs))
+        const libraryOf = (type: ts.TypeNode | undefined) => {
+          if (!type) return;
+          const view = viewOf(checker.getTypeFromTypeNode(type));
+          if (view) return libs.get(view);
+          return ts.isTypeReferenceNode(type) &&
+            ts.isIdentifier(type.typeName) &&
+            !type.typeArguments &&
+            !checker.getSymbolAtLocation(type.typeName)?.declarations?.some((d) => foreign(d, libs))
             ? libs.get(type.typeName.text)
             : undefined;
+        };
         const identity =
           !external && !trusted && !proofOnly(node) && !isAsync(node) && !uncallable
             ? identityMaps(node, checker)
