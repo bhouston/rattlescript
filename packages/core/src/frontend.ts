@@ -58,6 +58,7 @@ import {
   reading,
   readableField,
   readsFieldArray,
+  inferredFields,
   jsdocFields,
   recordFields,
   presentType,
@@ -2583,9 +2584,23 @@ const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'floa
 
 // Collect signatures first so that calls can refer to later declarations.
 // A declaration that is neither in a contract pack nor in the standard library or @types/node.
-function foreign(node: ts.Declaration, libs: Libraries) {
-  const source = node.getSourceFile();
-  return !platformFile(source) && ![...libs.values()].some((lib) => lib.file === source.fileName);
+function foreign(declarations: readonly ts.Declaration[] | undefined, libs: Libraries) {
+  // An empty declaration can accompany a platform interface (for example in React's global types).
+  // Require the platform declaration too, so a local namesake cannot stand in for it.
+  const platform = declarations?.some((d) => platformFile(d.getSourceFile()));
+  return declarations?.some((node) => {
+    const source = node.getSourceFile();
+    if (
+      platform &&
+      source.isDeclarationFile &&
+      ts.isInterfaceDeclaration(node) &&
+      !node.members.length &&
+      !node.heritageClauses &&
+      !node.typeParameters
+    )
+      return false;
+    return !platformFile(source) && ![...libs.values()].some((lib) => lib.file === source.fileName);
+  });
 }
 
 export function lower(
@@ -3138,14 +3153,17 @@ export function lower(
         const approves = library?.approves ?? (() => true);
         // A pack describes its own type and the standard library's, not one of
         // the same name that the project declares, even in a `.d.ts` file.
-        const libraryOf = (type: ts.TypeNode | undefined) =>
-          type &&
-          ts.isTypeReferenceNode(type) &&
-          ts.isIdentifier(type.typeName) &&
-          !type.typeArguments &&
-          !checker.getSymbolAtLocation(type.typeName)?.declarations?.some((d) => foreign(d, libs))
+        const libraryOf = (type: ts.TypeNode | undefined) => {
+          if (!type) return;
+          const view = viewOf(checker.getTypeFromTypeNode(type));
+          if (view) return libs.get(view);
+          return ts.isTypeReferenceNode(type) &&
+            ts.isIdentifier(type.typeName) &&
+            !type.typeArguments &&
+            !foreign(checker.getSymbolAtLocation(type.typeName)?.declarations, libs)
             ? libs.get(type.typeName.text)
             : undefined;
+        };
         const identity =
           !external && !trusted && !proofOnly(node) && !isAsync(node) && !uncallable
             ? identityMaps(node, checker)
@@ -3705,14 +3723,23 @@ export function lower(
               )
           );
         const freshFields =
-          node.flags & ts.NodeFlags.JavaScriptFile &&
+          !written &&
+          !external &&
           !trusted &&
           !callback &&
           !proofOnly(node) &&
-          (newFields || !plain) &&
-          (projected || readonlyResult(commentReturnType(node)))
-            ? jsdocFields(commentReturnType(node), numericPolicy.defaultSort)
-            : undefined;
+          !givesPromise(node) &&
+          !(node.flags & ts.NodeFlags.JavaScriptFile) &&
+          newFields
+            ? inferredFields(result, checker, numericPolicy.defaultSort)
+            : node.flags & ts.NodeFlags.JavaScriptFile &&
+                !trusted &&
+                !callback &&
+                !proofOnly(node) &&
+                (newFields || !plain) &&
+                (projected || readonlyResult(commentReturnType(node)))
+              ? jsdocFields(commentReturnType(node), numericPolicy.defaultSort)
+              : undefined;
         const fields =
           identityResult || factory || uncallable
             ? undefined
