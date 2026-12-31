@@ -950,6 +950,7 @@ ${other}
   // Other code gets the object under the type `T`, and can use it as any object.
   for (const own of [
     'get(): T { return this.parts; }',
+    'add(name: string, f: (this: Size) => boolean): void { (this.parts as any)[name] = f; } run(): boolean { return (this.parts as any).check(); }',
     'get(): T | null { return this.parts || null; }',
     'get(): T { const { ...q } = this; return q.parts; }',
     'get(): T { const { put, ...q } = this; return q.parts; }',
@@ -960,6 +961,26 @@ ${other}
   ])
     expect((await store('', own)).verified, own).toEqual([]);
   expect((await store('', '', 'export const get = <T>(p: Parts<T>): T => p.parts;')).verified).toEqual([]);
+});
+
+test.each([
+  ['', '', 'p.parts'],
+  ['as { a?: number }', 'get(): unknown { return this.parts; }', 'p.get() as Size'],
+])('a dictionary can reach a class reader after a calculated write %s %s', async (type, getter, argument) => {
+  const written = (value: string) =>
+    run({
+      'main.ts': `export class Size { width: number = 1; }
+    /** @ensures result === true */
+    export function claim(s: Size): boolean { return typeof s.width !== 'string'; }
+    export class Parts {
+      readonly parts = Object.create(null) ${type};
+      put(name: string): void { (this.parts as any)[name] = ${value}; }
+      ${getter}
+    }
+    const p = new Parts(); p.put('width'); claim(${argument});`,
+    });
+  expect((await written("'a'")).verified).not.toContain('claim');
+  expect((await written('1')).verified).toContain('claim');
 });
 
 test('compares the new element of an array behind a cast or in a wider type', async () => {
