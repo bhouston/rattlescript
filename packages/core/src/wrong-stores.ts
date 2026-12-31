@@ -628,7 +628,11 @@ export function wrongStores(
         if (!found) return among(from);
         return { message: `${found.message}. The cast to ${checker.typeToString(chosen!)} hides it` };
       }
-      if (isRight(value, target)) return;
+      if (testedCast(value, checker)) {
+        if (checker.isTypeAssignableTo(checker.getTypeAtLocation(value), target)) return;
+        // The test establishes the chosen type, but a wider alias can accept more than the field does.
+        return mismatchAt(chosen!, target, path) ?? mismatchAt(given!, target, path);
+      }
       const found = mismatchAt(given!, target, path);
       if (!found) return among(from);
       const type = checker.typeToString(chosen!);

@@ -190,7 +190,7 @@ Other limitations made us rewrite code or drop a claim:
 - A method cannot have a parameter with a nested or nullable field ([#2264](https://github.com/bhouston/verifyscript/issues/2264)), contain a `switch` ([#2265](https://github.com/bhouston/verifyscript/issues/2265)) or push to an array in a field.
 - An object cannot be passed to an imported function, and a `Map` in an object parameter cannot be read through a local ([#2267](https://github.com/bhouston/verifyscript/issues/2267)).
 - Patterns with alternatives, such as `/\r\n|\n|\r/`, are unsupported in `split` ([#2266](https://github.com/bhouston/verifyscript/issues/2266)).
-- A method that writes a field is refused if another checked file imports a file with syntax that only Flow reads ([#2268](https://github.com/bhouston/verifyscript/issues/2268)). So the study checks the compiler's files with a command of their own.
+- The study checks the compiler's files separately. A file with Flow syntax can stop a method check when imports connect it to the class.
 - A contract with a name is refused in a function that another checked file imports ([#1679](https://github.com/bhouston/verifyscript/issues/1679)).
 
 ## Example contract

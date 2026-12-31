@@ -765,7 +765,10 @@ function wrongRead(
   path: ReadPath,
   wrong: WrongField,
   checker: ts.TypeChecker,
+  open: readonly ts.Expression[] = [],
 ): string | undefined {
+  // A parameter default can read another parameter whose default reads the first.
+  if (open.includes(value)) return;
   const arrays = new Set<ts.Expression>();
   for (const read of sources(value, checker, new Set(), path[0] !== optional, arrays)) {
     const { symbol, object } = fieldRead(read, checker) ?? {};
@@ -774,7 +777,9 @@ function wrongRead(
     const found =
       symbol &&
       (wrong(symbol, from, object) ??
-        (object && ts.isExpression(object) && wrongRead(object, [symbol.name, ...from], wrong, checker)));
+        (object &&
+          ts.isExpression(object) &&
+          wrongRead(object, [symbol.name, ...from], wrong, checker, [...open, value])));
     if (found) return found;
   }
 }
