@@ -672,6 +672,26 @@ export function genericUnionShapes(
   return shapes.every((s): s is Shape => !!s) ? shapes : undefined;
 }
 
+// Keep the origin of a record input for reporting. A class field and a plain field have the same solver sort.
+const instance = new WeakMap<Shape[number], string>();
+function rememberClass(field: Shape[number], node: ts.Node) {
+  if (isClassField(node)) {
+    const owner = ts.findAncestor(node, ts.isClassLike)?.name?.text;
+    if (owner) instance.set(field, owner + '.' + field.name);
+  }
+  return field;
+}
+
+/** Class fields used as inputs to a free function, including fields of nested records. */
+export function instanceFields(sort: Sort | Shape): string[] {
+  if (typeof sort === 'string') return [];
+  return sort.flatMap((field) => {
+    const own = instance.get(field);
+    const inner = instanceFields(field.sort);
+    return own ? [own, ...inner] : inner;
+  });
+}
+
 function shapeOf(
   found: Members | undefined,
   type: ts.TypeNode,
@@ -719,6 +739,7 @@ function shapeOf(
           all,
           key,
         );
+        rememberClass(field, member.node);
         // An object without an input is there only for the code that names it.
         // One that can be missing is there only for a function that asks. A call could not give it from another type.
         // The same goes for an array, which a call has to give by its name.
@@ -1251,14 +1272,17 @@ export function patternShape(
       if (!prop || !isData(prop) || member.optional) return missingField(element, prop, checker, member);
       if (isClassField(prop)) plainField(prop, memberName(prop)!, checker, policy);
       if (member.problem) unsupported(element, member.problem);
-      return [{ name: key, sort: patternShape(name, typeOf(prop), checker, policy, member) }];
+      return [rememberClass({ name: key, sort: patternShape(name, typeOf(prop), checker, policy, member) }, prop)];
     }
     // The pattern reads the field, whether the function uses the name or not.
     if (!member || ts.isAccessor(member.node)) return missingField(element, prop, checker, member);
     let field: Shape[number];
     try {
       const inner = { ...reading(() => readKeys(name, checker)), open: [found.owner], arrays: true };
-      field = recordField(member, checker, policy, inner, !!initializer, own ? undefined : key);
+      field = rememberClass(
+        recordField(member, checker, policy, inner, !!initializer, own ? undefined : key),
+        member.node,
+      );
     } catch (e) {
       // Like a field of a record, it is an error only where the function uses it.
       if (e instanceof Unsupported && !initializer && own) return [];
@@ -1352,7 +1376,11 @@ export function elementFields(shape: Shape, element: ts.Node): Shape {
       if (field.array) return [];
       if (typeof field.sort === 'string') return field.sort === 'unknown' ? [] : [field];
       const sort = known(field.sort);
-      return sort.length || field.nil ? [{ ...field, sort }] : [];
+      if (!sort.length && !field.nil) return [];
+      const copy = { ...field, sort };
+      const own = instance.get(field);
+      if (own) instance.set(copy, own);
+      return [copy];
     });
     // Without one of its elements, an array would have another length.
     return isPair(fields) && read.length < fields.length ? [] : read;

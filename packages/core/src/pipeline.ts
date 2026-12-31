@@ -943,6 +943,10 @@ function proofLevel(item: Assumptions): NonNullable<CompileReport['proofLevels']
   if (item.scope === 'isolated') reasons.push('isolated declarations and field types hold at runtime');
   if (item.closedRegexImports) reasons.push('all regular expression imports are known');
   if (item.smallAngleTrig) reasons.push('trigonometric accuracy of ' + item.smallAngleTrig.implementation);
+  if (item.instanceFields)
+    reasons.push('class fields are initialized plain data of their declared types: ' + item.instanceFields.join(', '));
+  for (const global of item.globalObjects ?? [])
+    reasons.push('properties of ' + global + ' are writable data of their declared types or undefined');
   if (item.nativeQueuePush) reasons.push(item.nativeQueuePush + ' uses native push');
   for (const declaration of item.trusted)
     reasons.push('contract of ' + declaration.name + (declaration.package ? ' from ' + declaration.package : ''));

@@ -222,3 +222,29 @@ test('lists the declarations of a nested library object that a function reads', 
   expect(names).toContain('URLSearchParams.size');
   expect(assumptions[0]!.parameters.map((p) => p.name)).toEqual(['url.searchParams.size']);
 });
+
+test('proof levels follow class field assumptions through plain record callers', async () => {
+  const path = join(dir, 'instances.ts');
+  writeFileSync(
+    path,
+    `class Box { x: bigint = 0n; }
+/** @ensures result === b.x */
+export function read(b: Box): bigint { return b.x; }
+/** @ensures result === b.x */
+export function indirect(b: { x: bigint }): bigint { return read(b); }
+/** @ensures result === b.x */
+export function plain(b: { x: bigint }): bigint { return b.x; }`,
+  );
+  const report = await verifyWithAssumptions([path], { proofLevels: true });
+  expect(report.diagnostics).toEqual([]);
+  expect(report.assumptions).toMatchObject([
+    { name: 'read', instanceFields: ['Box.x'] },
+    { name: 'indirect', callees: ['read'], instanceFields: ['Box.x'] },
+    { name: 'plain' },
+  ]);
+  expect(report.proofLevels).toMatchObject([
+    { name: 'read', level: 'conditional', reasons: [expect.stringContaining('Box.x')] },
+    { name: 'indirect', level: 'conditional', reasons: [expect.stringContaining('Box.x')] },
+    { name: 'plain', level: 'core', reasons: [] },
+  ]);
+});
