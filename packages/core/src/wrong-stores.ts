@@ -6,6 +6,7 @@ import { hidesNil } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
 import {
   calculates,
+  castType,
   fieldChanges,
   heldField,
   modifies,
@@ -34,6 +35,7 @@ import {
   memberKey,
   namedWrites,
   reflected,
+  returnsOnly,
   unwrap,
   wrapper,
 } from './module-writes.js';
@@ -416,7 +418,7 @@ export function wrongStores(
     const among = (one: ts.Expression, type = target) => pickedMismatch(one, type, path, seen);
     if (ts.isNonNullExpression(value) && hidesNil(value, target, checker))
       return { message: `${value.getText()} hides that the value is missing` };
-    if (ts.isAssertionExpression(value)) {
+    if (ts.isAssertionExpression(value) || castType(value)) {
       const from = unwrap(value);
       const [given, chosen] = [from, value].map((at) => checker.getNonNullableType(checker.getTypeAtLocation(at)));
       const parts = partsOf(given!);
@@ -485,7 +487,78 @@ export function wrongStores(
       return;
     }
     const variable = ts.isIdentifier(value) && bindingOf(value)?.parent;
-    if (variable && ts.isParameter(variable) && variable.initializer) return among(variable.initializer);
+    if (variable && ts.isParameter(variable)) {
+      const initial = variable.initializer && among(variable.initializer);
+      if (initial) return initial;
+      // A directly called method can receive a cast even though its parameter has the right type.
+      const method = variable.parent;
+      if (ts.isMethodDeclaration(method) && ts.isIdentifier(method.name)) {
+        const index = method.parameters.indexOf(variable);
+        for (const name of namesOf(method.getSourceFile()).get(method.name.text) ?? []) {
+          const access = name.parent;
+          if (!ts.isPropertyAccessExpression(access) || access.name !== name) continue;
+          const call = access.parent;
+          if (
+            !ts.isCallExpression(call) ||
+            call.expression !== access ||
+            checker.getResolvedSignature(call)?.declaration !== method
+          )
+            continue;
+          const argument = call.arguments[index];
+          const found = argument && among(argument);
+          if (found) return found;
+        }
+      }
+    }
+    if (ts.isCallExpression(value) || ts.isNewExpression(value)) {
+      const args = value.arguments ?? [];
+      const callee = value.expression;
+      const name = callee.getText();
+      const signature = checker.getResolvedSignature(value)?.declaration;
+      if (
+        signature &&
+        'body' in signature &&
+        signature.body &&
+        !signature.asteriskToken &&
+        !signature.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)
+      ) {
+        if (!ts.isBlock(signature.body)) return among(signature.body);
+        let problem: { message: string } | undefined;
+        returnsOnly(signature.body, (result) => {
+          problem = among(result);
+          return !problem;
+        });
+        if (problem) return problem;
+      }
+      if (checker.isArrayType(target)) {
+        if (name === 'Array.from' && args.length === 1) return among(args[0]!);
+        const method = ts.isPropertyAccessExpression(callee) && callee.name.text;
+        if (method === 'map' && ts.isPropertyAccessExpression(callee) && args[0] && ts.isArrowFunction(args[0])) {
+          const [item] = args[0].parameters;
+          const result = args[0].body;
+          if (item && ts.isIdentifier(result) && bindingOf(result) === item.name) return among(callee.expression);
+        }
+        if (
+          method &&
+          ['slice', 'toSorted', 'toReversed', 'concat'].includes(method) &&
+          ts.isPropertyAccessExpression(callee)
+        ) {
+          const found = among(callee.expression);
+          if (found) return found;
+        }
+        if (name === 'Array.of' || name === 'Array' || method === 'concat') {
+          const item = memberType(target, undefined)!;
+          for (const arg of args) {
+            const spread = ts.isSpreadElement(arg);
+            const list = spread || (method === 'concat' && checker.isArrayType(checker.getTypeAtLocation(arg)));
+            const found = list
+              ? among(spread ? arg.expression : arg)
+              : pickedMismatch(arg, item, inElement(path), seen);
+            if (found) return found;
+          }
+        }
+      }
+    }
     if (ts.isCallExpression(value) && value.arguments[0] && reflected(value) === 'freeze')
       return among(value.arguments[0]);
     if (
@@ -605,6 +678,17 @@ export function wrongStores(
     }
     if (!type) return;
     const added = addedValues(node);
+    const pattern = node.parent;
+    if (
+      ts.isArrayLiteralExpression(pattern) &&
+      ts.isExpression(node) &&
+      modifies(pattern.parent) &&
+      pattern.parent.left === pattern &&
+      ts.isArrayLiteralExpression(pattern.parent.right)
+    ) {
+      const item = pattern.parent.right.elements[pattern.elements.indexOf(node)];
+      if (item) return pickedMismatch(item, type, path);
+    }
     const value = added ? undefined : placeValue({ node, object: store.object });
     // The constructor check judges a missing initial value, which the constructor can replace.
     if (value && ts.isClassLike(store.object) && hidesNil(value, type, checker)) return;
