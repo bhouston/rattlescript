@@ -279,6 +279,7 @@ import {
   arrowBinding,
   checkModule,
   closed,
+  constantEpoch,
   constantPower,
   exponentOfTwo,
   constant,
@@ -835,6 +836,12 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       };
     }
     wholeTable(lowering, node);
+    const epoch = constantEpoch(named.initializer!, checker);
+    if (epoch !== undefined)
+      return {
+        sort: float64 && !mixed ? 'float64' : 'number',
+        expr: { kind: 'literal', value: epoch, floating: float64 && !mixed, loc },
+      };
     const value = constantText(named.initializer!, checker, constants);
     if (value !== undefined) return { sort: 'string', expr: { kind: 'literal', value, loc } };
     return lowering.expression(named.initializer!, new Map(), mode);

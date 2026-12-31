@@ -1010,6 +1010,27 @@ export function symbolConstant(d: ts.VariableDeclaration, checker: ts.TypeChecke
   );
 }
 
+// Only the canonical UTC format has a portable round trip, independent
+// of the host's time zone and its handling of nonstandard date strings.
+export function constantEpoch(node: ts.Expression, checker: ts.TypeChecker): number | undefined {
+  if (
+    !ts.isCallExpression(node) ||
+    node.questionDotToken ||
+    !ts.isPropertyAccessExpression(node.expression) ||
+    node.expression.questionDotToken ||
+    node.expression.name.text !== 'parse' ||
+    node.expression.expression.getText() !== 'Date' ||
+    !globalObject(node.expression.expression, checker) ||
+    node.arguments.length !== 1 ||
+    !ts.isStringLiteralLike(node.arguments[0]!)
+  )
+    return;
+  const text = node.arguments[0].text;
+  if (!text.endsWith('Z')) return;
+  const time = Date.parse(text);
+  if (Number.isFinite(time) && new Date(time).toISOString() === text) return time;
+}
+
 /** Add the constants of a statement whose value is known, and give `unknown` the other declarations. */
 export function constant(
   node: ts.VariableStatement,
@@ -1033,6 +1054,7 @@ export function constant(
     const known =
       !!d.initializer &&
       (closed(d.initializer, checker, constants) ||
+        (kind === ts.NodeFlags.Const && constantEpoch(d.initializer, checker) !== undefined) ||
         constantText(d.initializer, checker, constants, d.pos) !== undefined ||
         (kind === ts.NodeFlags.Const &&
           ts.isPropertyAccessExpression(d.initializer) &&
