@@ -54,6 +54,7 @@ module.exports = {
             'case-studies/mathjs',
             'case-studies/matterjs',
             'case-studies/moment',
+            'case-studies/motion',
             'case-studies/node-prewarm',
             'case-studies/node-semver',
             'case-studies/nodemon',

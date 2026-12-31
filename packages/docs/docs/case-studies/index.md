@@ -4,13 +4,13 @@ title: Case studies
 
 # Case studies
 
-We used VerifyScript to find **313 bugs in 48 of 58 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
+We used VerifyScript to find **330 bugs in 49 of 59 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
 
 We count a mistake once, even if it affects several functions. We reproduce each bug through the original project’s public API. We list suspected bugs separately and exclude them from the totals.
 
 ## Finding bugs in mature projects
 
-We checked forks of 45 popular open-source projects. We found **279 bugs affecting 505 functions and methods** in 37 of them. Some bugs require unusual inputs or extreme values.
+We checked forks of 46 popular open-source projects. We found **296 bugs affecting 517 functions and methods** in 38 of them. Some bugs require unusual inputs or extreme values.
 
 | Project                                   | Bugs | Functions affected | What we found                                                                                                                                          |
 | ----------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -18,6 +18,7 @@ We checked forks of 45 popular open-source projects. We found **279 bugs affecti
 | [Math.js](mathjs.md)                      |   26 |                 35 | `toString` dropped parentheses that change the value, `isPrime(2.5)` was true, and `combinations` and `coth` gave `NaN`.                               |
 | [PlayCanvas](playcanvas.md)               |   24 |                 40 | An animation could miss its exit time and loop forever, a 1D blend tree froze outside its points, and an exported texture could have no rows.          |
 | [Turf](turf.md)                           |   21 |                 27 | Mean directions to the west and south were wrong, reducers skipped items, and weights had no effect.                                                   |
+| [Motion](motion.md)                       |   17 |                 12 | The easings `circIn` and `circOut` were swapped in animations that the browser runs.                                                                   |
 | [Luxon](luxon.md)                         |   16 |                 25 | `DateTime.utc` changed the options of its caller, and relative times lost a hundredth.                                                                 |
 | [Anime.js](animejs.md)                    |   12 |                 16 | Random numbers could leave their range, reversing did not turn many endless animations around, and a documented loop value ended an animation at once. |
 | [Matter.js](matterjs.md)                  |   11 |                 23 | Moving a composite left nested ones behind, and a time scale of 0 made positions `NaN`.                                                                |
