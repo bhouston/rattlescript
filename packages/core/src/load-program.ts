@@ -44,16 +44,25 @@ import { classStandIns, standInForClass, sourceProgram } from './class-types.js'
 import { earlyReads, type UnsetField } from './early-reads.js';
 import { usedClasses, type Overrider, type StaticScope } from './patches.js';
 import { location } from './unsupported.js';
-import type { Diagnostic, Location } from '@verifyscript/ir';
+import type { Policy } from './declared-sorts.js';
+import type { Diagnostic, Location, Shape } from '@verifyscript/ir';
 import type { Settings } from './settings.js';
 import type { indirectStores } from './outside-stores.js';
 import { wrongStores, type BrowserObject, type OtherMap, type SeenAs, type WrongStore } from './wrong-stores.js';
+
+/** The JavaScript form of a TypeScript class module, with the original types of its tagged parameters. */
+export interface ClassProjection {
+  text: string;
+  origin: (offset: number) => number;
+  source: ts.SourceFile;
+  tagged: (offset: number, policy: Policy) => Shape | undefined;
+}
 
 /** The classes of an ordinary run, which the isolated method checker reads in a second pass. */
 export interface ClassInputs {
   roots: string[];
   /** Rewritten TypeScript classes, also those that only another class uses, by the path of the generated .js file. */
-  generated: ReadonlyMap<string, { text: string; origin: (offset: number) => number; source: ts.SourceFile }>;
+  generated: ReadonlyMap<string, ClassProjection>;
   /** The members of rewritten classes that name a schema, with these names, by the path of the original file. */
   schemas: ReadonlyMap<string, { member: ts.Node; names: string[] }[]>;
   /** The global values of that run, whose declaration files the second pass leaves out. */
