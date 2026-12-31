@@ -1,6 +1,7 @@
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { builtIn, javascriptFile } from './extensions.js';
+import { onlyStored } from './checked-values.js';
 import { hidesNil } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
 import { calculates, fieldChanges, modifies, placesOf, placeValue, replaces, type FieldChange } from './field-types.js';
@@ -482,7 +483,10 @@ export function wrongStores(
     if (code && ts.isConstructorDeclaration(code)) return;
     const field = checker.getPropertyOfType(checker.getTypeAtLocation(store.object), key);
     if (!field || checker.isTypeAssignableTo(checker.getTypeOfSymbol(field), target)) return;
-    return given.map((type) => mismatch(type, target)).find((found) => found);
+    const wrong = given.map((type) => mismatch(type, target)).find((found) => found);
+    // The type of a new object does not say that a spread can make a member `undefined`.
+    const lost = !wrong && value && lostMember(value, [], checker, target);
+    return lost ? { message: lost } : wrong;
   };
   // A write to a prototype leaves an instance's own field alone. But in S.prototype.read()
   // the method reads the prototype itself.
@@ -537,6 +541,8 @@ export function wrongStores(
       if (name === 'assign' && !unusedPrototype(object)) {
         // Nothing reads a new `{}` before the call ends, so a later literal with the name replaces the values before it.
         const isNew = ts.isObjectLiteralExpression(object) && !object.properties.length;
+        // The store of the new object finds each member that can be `undefined` in it, unless the code checks it before.
+        const known = isNew && onlyStored(call, checker);
         const sets = (p: ts.ObjectLiteralElementLike) =>
           (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && memberKey(p.name) === key;
         const first = call.arguments.findLastIndex(
@@ -554,7 +560,8 @@ export function wrongStores(
               const index = part.getStringIndexType();
               const given =
                 typeOf(part, key, from) ?? (index && !omitsKey(call, from, key, checker) ? index : undefined);
-              if (given) add(call, object, given);
+              for (const one of given?.isUnion() ? given.types : [given ?? []].flat())
+                if (!known || !(one.flags & ts.TypeFlags.Undefined)) add(call, object, one);
               const symbol = checker.getPropertyOfType(part, key);
               const message = unsetField({ symbol, object: from }, from, { checker, unset, passed: passed() });
               if (message && !path.length && !checker.isTypeAssignableTo(checker.getUndefinedType(), target))
