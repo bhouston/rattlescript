@@ -1366,3 +1366,21 @@ export function f(v: unknown): boolean { ${body} }`;
   ] as const)
     expect(await check(program(body))).toMatchObject({ verified: [], messages: [failed + claim] });
 });
+
+test('a runtime filter can satisfy its boolean contract and fail its type predicate (#3111)', async () => {
+  const { verified, messages } = await check(`
+/** @ensures result === (typeof x === 'number' && !Number.isNaN(x)) */
+export function numeric(x: unknown): boolean { return typeof x === 'number' && !Number.isNaN(x); }
+/** @ensures result === (typeof x === 'number' && !Number.isNaN(x)) */
+export function numericGuard(x: unknown): x is number { return typeof x === 'number' && !Number.isNaN(x); }
+/** @ensures result === (typeof x === 'symbol' || x instanceof Symbol) */
+export function symbolLike(x: unknown): boolean { return typeof x === 'symbol' || x instanceof Symbol; }
+/** @ensures result === (typeof x === 'symbol' || x instanceof Symbol) */
+export function symbolGuard(x: unknown): x is symbol { return typeof x === 'symbol' || x instanceof Symbol; }
+`);
+  expect(verified.toSorted()).toEqual(['numeric', 'symbolLike']);
+  expect(messages.toSorted()).toEqual([
+    'Return type invariant failed: x is number',
+    'Return type invariant failed: x is symbol',
+  ]);
+});
