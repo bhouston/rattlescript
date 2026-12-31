@@ -326,6 +326,37 @@ test.each([
   expect(messages(report).join('\n')).toContain(message);
 });
 
+test('the type of a parameter pattern can follow from scalar defaults', async () => {
+  const source = `/** @ensures lossy: result === allowLossy */
+  export function isAllowed(size:number, { allowLossy = false } = {}): boolean {
+    return allowLossy;
+  }`;
+  expect(await verify([save(source)])).toEqual({ verified: ['isAllowed'], diagnostics: [] });
+  const failure = await verify([save(source.replace('result === allowLossy', 'result === false'))]);
+  expect(failure.diagnostics).toMatchObject([
+    {
+      line: 1,
+      clause: 'lossy',
+      message: 'Postcondition failed',
+      counterexample: { allowLossy: 'true', $result: 'true' },
+    },
+  ]);
+});
+
+test('calls supply or override inferred defaults by field name', async () => {
+  const source = `/** @ensures result === label + suffix */
+  function text({prefix:label = 'A', suffix = 'B'} = {}): string { return label + suffix; }
+  /** @ensures result === 'ABACDB' */
+  export function read(): string { return text() + text({suffix:'C'}) + text({prefix:'D'}); }`;
+  expect(await verify([save(source)])).toEqual({ verified: ['text', 'read'], diagnostics: [] });
+});
+
+test('a default alone cannot supply an inferred object field', async () => {
+  const source = `/** @ensures true */
+  export function read({ config = {size: 0} } = {}): number { return config.size; }`;
+  expect(messages(await verify([save(source)]))[0]).toMatch(/only number, bigint, boolean and string fields/);
+});
+
 test('a value that nothing reads can be a name or a literal', async () => {
   const report = await verify([save(calls.replace('VALUE', 'g({ b: x }) + g({ b: 1n }) + g({ b: q.b })'))]);
   expect(report).toMatchObject({ verified: ['g', 'fails', 'f'], diagnostics: [] });

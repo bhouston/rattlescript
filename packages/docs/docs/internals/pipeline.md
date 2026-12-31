@@ -336,6 +336,8 @@ For a function with result type `any` that always returns an empty object litera
 
 **Functions in a table.** `tableRead` lowers a call such as `checks[key](x)` to a choice of the bodies, which `inline` lowers as for a function inside the checked one. `tableProblem` accepts only arrow functions, because a call gives them no `this`. A call with a calculated key keeps a table without `Object.freeze` known only if `keyNames` in `module-scope.ts` finds that each value of the key names an entry. Another key could reach `__defineGetter__`. The type of a variable does not count alone, because a cast can hide its value.
 
+**Inferred parameter fields.** For an object parameter pattern without a declared type, `patternShape` in `records.ts` requires a default on each field. It uses the scalar type TypeScript infers for the bound name after defaulting. The argument still supplies the original property name, even for a renamed binding.
+
 **Defaults in object patterns.** `tableProblem` checks mutation and escape of the whole table before `defaultsPattern` selects fields from `options ?? DEFAULTS`. A nested literal or imported array can coexist with scalar fields. `tableIn` refuses to read its contents because an alias can mutate them independently.
 
 **Byte inputs.** `byteInput` in `lower-views.ts` replaces a `Uint8Array` parameter by an array of numbers, if the function only does what gives the same for both. The input is `typed`, so its length can be greater than that of an ordinary array, and its elements are from 0 to 255 without a union. Any other use, such as `Array.isArray(bytes)`, keeps the library object.
