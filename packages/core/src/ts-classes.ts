@@ -352,6 +352,14 @@ export function classesAsJavaScript(
     else edits.push({ start: node.getStart(), end: node.getStart(), text: '\n/**\n' + lines + ' */\n' });
   }
   const classArrays = new Set<ts.TypeAliasDeclaration>();
+  // A union of numeric literals can use the number heap. A read may give any number.
+  function numericArray(same: ts.TypeNode | undefined) {
+    if (!same || !ts.isTypeReferenceNode(same)) return;
+    const array = arrayType(same, checker);
+    if (!array || array.type !== same || array.readonly || !ts.isTypeReferenceNode(array.element)) return;
+    const items = checker.getTypeFromTypeNode(array.element);
+    if (items.isUnion() && items.types.every((item) => item.isNumberLiteral())) return 'Array<number>';
+  }
   // The names of the program have symbols. The numeric types mean the same in every file.
   function annotation(node: ts.TypeNode, same: ts.TypeNode | undefined) {
     const array = arrayType(same, checker);
@@ -457,7 +465,8 @@ export function classesAsJavaScript(
         if (member.exclamationToken) remove(member.exclamationToken);
         if (member.questionToken) remove(member.questionToken);
         if (member.type) {
-          const code = type(member.type);
+          const original = twin.members[cls.members.indexOf(member)] as ts.PropertyDeclaration;
+          const code = numericArray(original.type) ?? type(member.type);
           const whole = ts.isFunctionOrConstructorTypeNode(member.type) || ts.isConditionalTypeNode(member.type);
           const declared = member.questionToken ? `${whole ? `(${code})` : code}|undefined` : code;
           document(member, [`@type {${declared}}`]);
@@ -502,7 +511,7 @@ export function classesAsJavaScript(
         remove(param.type, param.type.getFullStart() - 1);
       }
       if (method.type) {
-        tags.push('@returns {' + annotation(method.type, same.type) + '}');
+        tags.push('@returns {' + (numericArray(same.type) ?? annotation(method.type, same.type)) + '}');
         remove(method.type, method.type.getFullStart() - 1);
       }
       document(method, tags);
