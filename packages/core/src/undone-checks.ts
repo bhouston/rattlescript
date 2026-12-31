@@ -46,7 +46,7 @@ const nameSymbol = (name: ts.Identifier, checker: ts.TypeChecker) =>
     : checker.getSymbolAtLocation(name);
 
 /** A property that a literal supplies, also when a pattern reads it. */
-function literalProperty(value: ts.Expression, checker: ts.TypeChecker) {
+export function literalProperty(value: ts.Expression, checker: ts.TypeChecker) {
   const property = fieldRead(value, checker)?.symbol?.valueDeclaration;
   if (property && ts.isPropertyAssignment(property)) return property.initializer;
   if (property && ts.isShorthandPropertyAssignment(property)) return property.name;
@@ -335,7 +335,7 @@ function returnedArgument(call: ts.CallExpression, checker: ts.TypeChecker) {
 }
 
 /** The array of which an expression reads an element: `xs[i]`, or `n` after `const [n] = xs` or in `for (const n of xs)`. */
-function heldArray(value: ts.Expression, checker: ts.TypeChecker) {
+export function heldArray(value: ts.Expression, checker: ts.TypeChecker) {
   const access = ts.isNonNullExpression(value) ? value.expression : value;
   if (ts.isElementAccessExpression(access)) {
     const { expression: list, argumentExpression: index } = access;

@@ -499,6 +499,19 @@ export class P {
     expect(await claims(...of)).toBe(false);
   });
 
+  test.each([
+    'let w: number[]; w = v as number[]; this.xs = w;',
+    'let w: number[]; this.xs = w = v as number[];',
+    'this.xs = (void 0, v as number[]);',
+    'const { w } = { w: v as number[] }; this.xs = w;',
+    'const [w] = [v as number[]]; this.xs = w!;',
+    'this.xs.push((v as number[])[0]!);',
+    'for (const x of v as number[]) this.xs.push(x);',
+  ])('follows a union cast through a local or an element in %s', async (body) => {
+    expect(await claims('v: number[] | string[]', body)).toBe(false);
+    expect(await claims('v: number[]', body)).toBe(true);
+  });
+
   test('a cast is right after a test of the first element that replaces every other array', async () => {
     const form = (change: [from: string, to: string] = ['', ''], start = 'v') =>
       `let flat = ${start}; if (typeof flat[0] !== 'number') { const p: number[] = []; for (let i = 0; i < flat.length; i++) { p.push((flat[i] as Q).x); } flat = p; } this.xs = flat as number[];`.replace(
