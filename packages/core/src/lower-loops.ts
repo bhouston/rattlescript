@@ -14,7 +14,7 @@ import {
 } from '@verifyscript/ir';
 import { literalValues } from './declared-sorts.js';
 import { assignments } from './patches.js';
-import { guess, inferLoop, type Scope } from './loop-inference.js';
+import { guess, inferLoop, unsignedStores, type Scope } from './loop-inference.js';
 import { afterWait } from './lower-await.js';
 import { setUses } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
@@ -197,7 +197,8 @@ function loop(
     }
     invariants.push(lowering.expected(arg, scope, contract, 'boolean'));
   }
-  const annotations = invariants.length + (decreases ? 1 : 0);
+  const written = invariants.length;
+  const annotations = written + (decreases ? 1 : 0);
   const first = statements[annotations];
   if (
     decreases &&
@@ -284,6 +285,16 @@ function loop(
     if (!decreases) {
       decreases = candidate.decreases;
       inferred.decreases = candidate.distance;
+    }
+  }
+  if (written) {
+    const loc = location(node);
+    for (const name of unsignedStores(body)) {
+      if (scope.get(name) !== 'number') continue;
+      const value: Expr = { kind: 'var', name, loc };
+      const bound = (n: number): Expr => ({ kind: 'literal', value: n, loc });
+      candidates.push({ kind: 'binary', op: '<=', left: bound(0), right: value, loc });
+      candidates.push({ kind: 'binary', op: '<=', left: value, right: bound(2 ** 32 - 1), loc });
     }
   }
   if (after) {
