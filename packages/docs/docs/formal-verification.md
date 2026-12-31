@@ -1,5 +1,5 @@
 ---
-description: See how formal verification checks a rule across permitted inputs and how a counterexample can reveal a bug that unit tests missed.
+description: See how formal verification checks a rule across permitted inputs, why AI agents make it practical and how it finds bugs that unit tests missed.
 title: Why use formal verification?
 sidebar_label: Formal verification
 ---
@@ -60,6 +60,33 @@ To protect the shop as well as the customer, add these two promises to the same 
 Now the customer pays exactly the remaining balance when the discounts fall short, and zero when they cover the bill. Both rules verify for the fixed function. Returning zero for every order breaks the second rule.
 
 A short contract gives reviewers something concrete to check against the business decision, including when [an AI agent wrote the implementation](ai-agents.md). Someone still has to decide whether unused credit should be saved for the next order. None of these guarantees addresses that question.
+
+## Why it is practical now
+
+Formal verification is decades old. Few teams used it, because the contracts, loop invariants and lemmas had to be written by hand, and that often took longer than writing the code.
+
+Coding agents change the cost. They are good at the reasoning that a proof needs, and they do not tire of it.
+
+- **The agent writes the contracts.** Give it the [setup prompt](agent-setup.md) and it adds contracts to your functions, one at a time. VerifyScript helps: it [infers many loop invariants](loop-invariants.md#sum-an-array-in-order) and [suggests guarantees](diagnostics.md#suggest-postconditions-and-loop-annotations).
+- **The verifier checks the agent.** A proof does not depend on who wrote the code. If the agent is wrong, the check fails, and the counterexample gives the agent an exact input to fix.
+- **You review the contract.** A few lines of `@requires` and `@ensures` state what the function promises. They are shorter than the implementation and easier to compare with what you asked for.
+
+[Use it with AI agents](ai-agents.md) describes the workflow.
+
+## What it finds in tested code
+
+Formal verification complements unit tests. A test suite covers the inputs its authors thought of. A contract makes the solver search the rest.
+
+We added contracts to widely used open-source projects that have test suites of their own, and found [hundreds of bugs](case-studies/index.md).
+
+| Project                              | A bug that VerifyScript found                             |
+| ------------------------------------ | --------------------------------------------------------- |
+| [lodash](case-studies/lodash.md)     | `lastIndexOf` returned an index outside the array.        |
+| [date-fns](case-studies/date-fns.md) | A calendar day skipped by a time zone broke 23 functions. |
+| [Day.js](case-studies/dayjs.md)      | A negative duration became positive.                      |
+| [PixiJS](case-studies/pixijs.md)     | Multiplying a matrix by itself gave a wrong matrix.       |
+
+Many of these bugs need an input that nobody thought to test: a calendar day that a time zone skips, a duration of zero, a very large number or the same object passed twice.
 
 ## Where tests still help
 

@@ -1410,7 +1410,7 @@ function lowerWith(
     );
   }
 
-  // Opt in only for direct calls from a checked method to a synchronous leaf with its own proof input.
+  // Select only direct calls from a checked method to a synchronous leaf with its own proof input.
   // The separate body proof runs checkAccess. The summary must name the very same data fields,
   // without dispatch through a getter or a path whose intermediate object might be replaced.
   function frameLeaf(target: ts.MethodDeclaration, receiver: ClassRef): Frame | undefined {

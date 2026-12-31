@@ -276,6 +276,8 @@ describe('a write to a method name of a class in another file', () => {
     const wrong = ticker.replace('@ensures this.count === 1', '@ensures this.count === 2');
     const { verified, messages } = await check(writes, { 'ticker.ts': wrong });
     expect(verified).not.toContain('Ticker.start');
-    expect(messages).toEqual(['Postcondition failed']);
+    // restart relies on start's contract and cannot use a failed proof.
+    expect(verified).not.toContain('Ticker.restart');
+    expect(messages).toEqual(['Postcondition failed', 'Unverified callee Ticker.start']);
   });
 });

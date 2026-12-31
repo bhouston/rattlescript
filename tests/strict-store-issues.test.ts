@@ -191,9 +191,9 @@ export function use(l: L, b: number[]): void { l.n = b[0]!; }`,
   },
 ];
 
-test.each(examples.flatMap((example) => [false, true].map((storeIdentity) => ({ ...example, storeIdentity }))))(
-  'strict stores refuse $reader (#$issue), storeIdentity=$storeIdentity',
-  async ({ issue, reader, source, other, isolated, witness, existingReason, storeIdentity }) => {
+test.each(examples)(
+  'strict stores refuse $reader (#$issue)',
+  async ({ issue, reader, source, other, isolated, witness, existingReason }) => {
     const { outputText } = ts.transpileModule(`${source}\n${other ?? ''}\nfunction run() { ${witness} }`, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
     });
@@ -207,7 +207,7 @@ test.each(examples.flatMap((example) => [false, true].map((storeIdentity) => ({ 
         files.push(join(dir, 'b.ts'));
         writeFileSync(files[1], other);
       }
-      const { verified, diagnostics } = await verify(files, { isolated, strictStores: true, storeIdentity });
+      const { verified, diagnostics } = await verify(files, { isolated, strictStores: true });
       expect(verified).not.toContain(reader);
       // Some examples also have diagnostics in the writer. Only the reader's own refusal counts.
       const name = reader.slice(reader.lastIndexOf('.') + 1);

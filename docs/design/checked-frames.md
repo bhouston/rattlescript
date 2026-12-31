@@ -1,10 +1,10 @@
 # Reusing checked method contracts
 
-Keep expanding ordinary calls by default. [Pilot #2494](https://github.com/bhouston/verifyscript/issues/2494) tested whether callers can use the verified postcondition and keep facts about fields outside the write set. A method that sets `x` to zero but promises only `x >= 0` illustrates the cost. A caller that needs zero can get an abstract counterexample even though the implementation always writes zero. When a summary was selected and all failures are abstract postcondition failures, plain verification and incremental sessions retry once with expansion. See [the regression tests](../../tests/checked-frames.test.ts).
+Ordinary checks and verification sessions use checked contracts by default for eligible calls. [Pilot #2494](https://github.com/bhouston/verifyscript/issues/2494) tested whether callers can use the verified postcondition and keep facts about fields outside the write set. A method that sets `x` to zero but promises only `x >= 0` illustrates the cost. A caller that needs zero can get an abstract counterexample even though the implementation always writes zero. When a summary was selected and an abstract counterexample occurs, plain verification and incremental sessions retry once with expansion. See [the regression tests](../../tests/checked-frames.test.ts).
 
 ## Inferring simple effects
 
-[Experiment #2503](https://github.com/bhouston/verifyscript/issues/2503) infers missing read and write lists from direct field assignments. The method checker independently records accesses in the verified body. The engine compares them before using the proposed frame. This lets a project opt in without adding effect tags to every method. Explicit tags still catch unexpected dependencies.
+[Experiment #2503](https://github.com/bhouston/verifyscript/issues/2503) infers missing read and write lists from direct field assignments. The method checker independently records accesses in the verified body. The engine compares them before using the proposed frame. This lets a project reuse summaries without adding effect tags to every method. Explicit tags still catch unexpected dependencies.
 
 For the PlayCanvas revision below, verify only `src/scene/immediate/line-writer.js` with `isolated: true`, keeping its Color dependency available. The unchanged `reset` call to `setColor` at line 80 selected a summary. Both runs proved `reset`, `setColor` and the `filled` getter. Solver attempts fell from 45 to 34 and resource units from 851 to 68. With strict stores both runs refused the slice before solving. This is evidence of reduced solver work at one site. It gives no wall-time estimate.
 
@@ -12,13 +12,13 @@ For the PlayCanvas revision below, verify only `src/scene/immediate/line-writer.
 
 [Experiment #2513](https://github.com/bhouston/verifyscript/issues/2513) uses the same PlayCanvas revision, four input files, query limits and isolated verification settings as the explicit experiment below. Run each setting in a fresh Node process with exactly those inputs. Compare sorted `verified` names and count unique `onCheckedFrame` locations, since lowering can revisit a file.
 
-Six calls to `Vec3.copy` selected a summary, two each in Ray, Plane and BoundingBox. One more call in Plane used the contract of `Vec3.set`. Expansion and summaries proved exactly the same 39 methods with no diagnostics. Attempts rose from 1,069 to 1,526 and resource units from 1,926,385 to 2,065,393. One paired run took 26.26 seconds with expansion and 43.38 seconds with summaries on a busy machine. Both the extra solver work and the sensitivity to machine load warrant keeping the feature opt-in.
+Six calls to `Vec3.copy` selected a summary, two each in Ray, Plane and BoundingBox. One more call in Plane used the contract of `Vec3.set`. Expansion and summaries proved exactly the same 39 methods with no diagnostics. Attempts rose from 1,069 to 1,526 and resource units from 1,926,385 to 2,065,393. One paired run took 26.26 seconds with expansion and 43.38 seconds with summaries on a busy machine. This early result motivated the optimization below.
 
 ### Reusing exact values and non-null facts
 
-[Experiment #2515](https://github.com/bhouston/verifyscript/issues/2515) uses exact floating-point copy guarantees and avoids a null check when its negation is already an unconditional fact in the same query stream. Measure with `check --json --study-metrics --isolated` on those four files, alternating runs with and without `--checked-frames`. Check the selected sites, proof names, diagnostics and retries before comparing cost.
+[Experiment #2515](https://github.com/bhouston/verifyscript/issues/2515) uses exact floating-point copy guarantees and avoids a null check when its negation is already an unconditional fact in the same query stream. Measure with `check --json --study-metrics --isolated` on those four files, alternating the baseline verifier and the current verifier. Check the selected sites, proof names, diagnostics and retries before comparing cost.
 
-Three pairs of fresh Node 26.3 processes on the optimized branch selected seven sites and kept the same 39 verified names with zero diagnostics. The median time fell from 18.092 to 10.721 seconds, peak RSS from 585.6 to 569.9 MiB, attempts from 1,069 to 302 and resource units from 1,926,385 to 1,775,966. These times describe one slice. Compare other programs before changing the default.
+Three pairs of fresh Node 26.3 processes on the optimized branch selected seven sites and kept the same 39 verified names with zero diagnostics. The median time fell from 18.092 to 10.721 seconds, peak RSS from 585.6 to 569.9 MiB, attempts from 1,069 to 302 and resource units from 1,926,385 to 1,775,966. These times describe one slice.
 
 ## Measurements with explicit permissions
 

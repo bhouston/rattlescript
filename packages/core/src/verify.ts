@@ -56,6 +56,12 @@ export interface Options {
    * that hangs. A low value makes the result depend on the machine, so use `queryResourceLimit` to limit work.
    */
   queryTimeoutMs?: number;
+  /** Study telemetry from each attempt, including groups and direct strict-store refusals. */
+  onStudy?: (
+    event:
+      | { kind: 'group'; files: string[]; elapsedMs: number }
+      | { kind: 'stores'; file: string; name: string; reasons: string[] },
+  ) => void;
   /** Optional solver attempt telemetry, including unsuccessful probes. */
   onQuery?: (timing: QueryTiming) => void;
   /** Receive the number of non-trusted source functions submitted for verification in each group. */
@@ -96,12 +102,8 @@ export interface Options {
   inlineCalls?: boolean;
   /** Assume all consumers of exported regular expressions are supplied and use static ES module imports. */
   closedRegexImports?: boolean;
-  /** With strictStores, separate writes confined to fresh local data objects. */
-  storeIdentity?: boolean;
   /** Experimentally require evidence of understood stores for proofs that depend on fields. */
   strictStores?: boolean;
-  /** Experimentally use proved contracts with inferred or explicit field effects at simple method calls. */
-  checkedFrames?: boolean;
   /** A call selected for a checked summary during lowering. A retry can report the same site again. */
   onCheckedFrame?: (call: {
     file: string;
@@ -114,7 +116,7 @@ export interface Options {
     readsSource: 'declared' | 'inferred';
     writesSource: 'declared' | 'inferred';
   }) => void;
-  /** A plain check will expand once to validate an abstract postcondition failure. */
+  /** A plain check will expand once to validate an abstract counterexample. */
   onFrameRetry?: () => void;
   /** Verify only JSDoc annotated JavaScript functions and instance methods. */
   isolated?: boolean;
@@ -162,7 +164,6 @@ export async function verify(paths: string[], config: Options = {}): Promise<Rep
 // A summary may hide a fact that expansion proves. Keep each report and its successful
 // declarations together. Never mix proof cache entries from different lowering modes.
 async function checkWithFrames(paths: string[], config: Options, session?: { pass: ProofPass }) {
-  if (!config.checkedFrames) return analyze(paths, false, config, session);
   const { onSummary, onChecked, onCheckedFrame, onFrameRetry, onProgress } = config;
   const summaries: ContractSummary[] = [];
   const progress: Parameters<NonNullable<Options['onProgress']>>[0][] = [];
@@ -178,20 +179,11 @@ async function checkWithFrames(paths: string[], config: Options, session?: { pas
       onCheckedFrame?.(site);
     },
   };
-  const first = await analyze(paths, false, options, session);
-  if (
-    selections > 0 &&
-    first.diagnostics.length &&
-    first.diagnostics.every((d) => d.abstract && d.message === 'Postcondition failed')
-  ) {
+  const first = await analyze(paths, false, options, { ...session, useFrames: true });
+  if (selections > 0 && first.diagnostics.some((d) => d.abstract)) {
     onFrameRetry?.();
     if (session) session.pass = new ProofPass();
-    return analyze(
-      paths,
-      false,
-      { ...options, checkedFrames: false, onCheckedFrame: undefined, onSummary, onChecked, onProgress },
-      session,
-    );
+    return analyze(paths, false, { ...options, onCheckedFrame: undefined, onSummary, onChecked, onProgress }, session);
   }
   if (onProgress) for (const event of progress) onProgress(event);
   if (onChecked) for (const count of counts) onChecked(count);
@@ -348,8 +340,6 @@ export function createVerificationSession() {
         inlineCalls: config.inlineCalls,
         closedRegexImports: config.closedRegexImports,
         strictStores: config.strictStores,
-        storeIdentity: config.storeIdentity,
-        checkedFrames: config.checkedFrames,
         requireCertificates: config.requireCertificates,
         failFast: config.failFast,
         requirePostconditions: config.requirePostconditions,
@@ -369,6 +359,7 @@ export function createVerificationSession() {
           ...options,
           otherFiles,
           onQuery: config.onQuery,
+          onStudy: config.onStudy,
           onProgress: config.onProgress,
           onSummary: config.onSummary,
           onCheckedFrame: config.onCheckedFrame,
@@ -377,7 +368,8 @@ export function createVerificationSession() {
         session,
       );
       const { pass } = session;
-      previous = { options: initial === pass ? options : { ...options, checkedFrames: false }, proofs: pass.next };
+      // Expansion proofs cannot be reused by the next summary pass.
+      previous = initial === pass ? { options, proofs: pass.next } : undefined;
       const { reused, checked, declarations } = pass;
       return { ...report, reused, checked, declarations };
     },

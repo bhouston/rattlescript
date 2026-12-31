@@ -5,8 +5,10 @@ import type { Options } from './verify.js';
 export interface Settings extends Omit<Options, 'isolated' | 'numericMode'>, EngineSettings {
   /** Read a projection of each file, which holds only its declarations with contracts, in place of the whole file. */
   projected: boolean;
+  /** Only ordinary checks can retry with expansion. */
+  useFrames?: boolean;
   /** The same audit of the original program applies to generated methods. */
-  storePolicy?: (fn: Fn) => string | undefined;
+  storePolicy?: (fn: Fn, reasons?: Set<string>) => string | undefined;
   /** Leave top-level functions out of the projection, because the ordinary run checks them. */
   classesOnly: boolean;
   /** Plain `number` is binary64 and not a safe integer. */
