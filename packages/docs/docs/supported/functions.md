@@ -93,7 +93,7 @@ export const least: Choose<bigint> = (a, b) => (a < b ? a : b);
 ```
 
 - The type can be a function type, an alias, an interface, a type from another file or a package, or `typeof g`.
-- For a generic alias or interface, a type such as `T` stands for the argument, so `Choose<uint8>` checks the range of the parameters and the result.
+- For a generic alias or interface, a type such as `T` stands for the argument, so `Choose<uint8>` checks the range of the parameters and the result. The checker also substitutes a direct array element in `T[]`, `readonly T[]`, `Array<T>` and `ReadonlyArray<T>`.
 - Callers see the result type of the constant, even if the function returns less, and know the rest from the contract.
 - The function can have fewer parameters than its type. A checked call then passes only the ones that it has, and the types of the others have no effect.
 - In JavaScript, `/** @type {F} */` before the constant does the same.
@@ -101,7 +101,7 @@ export const least: Choose<bigint> = (a, b) => (a < b ? a : b);
 **Limits.**
 
 - The type needs a call signature without type parameters of its own or a type predicate as the result. For multiple signatures, write the types on the arrow too. Each signature must have the same result type as the arrow. A rest parameter can supply optional parameters followed by a rest parameter on a fully typed arrow.
-- A type that only contains `T`, such as `readonly T[]`, cannot be read. Write the types on the function too, as in `const count: Count<bigint> = (xs: readonly bigint[]): number => xs.length`.
+- For deeper nesting such as `readonly T[][]`, write the types on the function too.
 - A type on the function itself comes first. It must take every value that the type of the constant lets callers pass, also where TypeScript accepts less for a method. A type such as `uint8` or `int` on the constant must then also be on the function.
 - If the result is `void`, the function cannot return a value.
 - In JavaScript, a type with `@template` and one from `@callback` are not supported.

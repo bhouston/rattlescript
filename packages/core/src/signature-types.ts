@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { builtIn } from './extensions.js';
 import { arrowBinding, inertArrowBinding, resolveSymbol } from './module-scope.js';
 import { isNative, commentReturnType, commentType } from './syntax.js';
 
@@ -60,6 +61,47 @@ function argument(node: ts.TypeNode, type: ts.TypeNode, checker: ts.TypeChecker)
   return type.typeArguments?.[typeParameters!.indexOf(own)];
 }
 
+// Lowering compares annotations by identity. Keep one view per use of an alias and written array.
+const arrays = new WeakMap<ts.TypeNode, Map<ts.TypeNode, ts.TypeNode>>();
+
+/** Substitute a direct array element without moving the argument out of its scope. */
+function arrayArgument(node: ts.TypeNode, type: ts.TypeNode, checker: ts.TypeChecker, expected: ts.Type) {
+  if (!checker.isArrayType(expected)) return;
+  const prior = arrays.get(type)?.get(node);
+  if (prior) return prior;
+  const inner = ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.ReadonlyKeyword ? node.type : node;
+  let result: ts.TypeNode;
+  if (ts.isArrayTypeNode(inner)) {
+    const element = argument(inner.elementType, type, checker);
+    if (!element) return;
+    result = ts.factory.updateArrayTypeNode(inner, element);
+    if (ts.isTypeOperatorNode(node)) {
+      const readonly = ts.factory.updateTypeOperatorNode(node, result);
+      Object.assign(result, { parent: readonly, flags: inner.flags });
+      result = readonly;
+    }
+  } else {
+    if (
+      !ts.isTypeReferenceNode(node) ||
+      node.typeArguments?.length !== 1 ||
+      !['Array', 'ReadonlyArray'].includes(node.typeName.getText()) ||
+      !builtIn(checker.getSymbolAtLocation(node.typeName)?.declarations?.[0])
+    )
+      return;
+    const element = argument(node.typeArguments[0]!, type, checker);
+    if (!element) return;
+    result = ts.factory.updateTypeReferenceNode(node, node.typeName, ts.factory.createNodeArray([element]));
+  }
+  // The checker follows a synthetic node back to its generic original. Keep the parsed
+  // flags on the copy and require the checker to recover exactly the instantiated type.
+  Object.assign(result, { parent: node.parent, flags: node.flags });
+  if (checker.getTypeFromTypeNode(result) !== expected) return;
+  const cache = arrays.get(type) ?? new Map<ts.TypeNode, ts.TypeNode>();
+  cache.set(node, result);
+  arrays.set(type, cache);
+  return result;
+}
+
 /** What the type `F` of `const f: F = (x) => x` says about the parameters and the result. */
 export function constantType(fn: ts.Node, checker: ts.TypeChecker): Given | undefined {
   const d = fn.parent;
@@ -95,6 +137,9 @@ export function constantType(fn: ts.Node, checker: ts.TypeChecker): Given | unde
     const wanted = types[i];
     if (rest && i >= types.length - 1) return refuse(`its rest parameter covers ${own.name.getText()}`);
     if (!stated(own)) {
+      // Where the implementation states a type, checkGiven must still inspect the original alias.
+      const at = declarations[i] && stated(declarations[i]);
+      if (wanted && at) params[i] ??= arrayArgument(at, type, checker, wanted);
       if (wanted && !params[i]) return refuse(`it does not write the type of ${own.name.getText()} out`);
     } else if (wanted) {
       // TypeScript lets the parameter of a method take less than its type says.
@@ -110,7 +155,8 @@ export function constantType(fn: ts.Node, checker: ts.TypeChecker): Given | unde
     return refuse('its result is void, but the function returns a value');
   const { declaration } = signature;
   const at = declaration && !ts.isJSDocSignature(declaration) ? stated(declaration) : undefined;
-  const node = written(at, () => checker.getTypeFromTypeNode(at!) === result);
+  let node = written(at, () => checker.getTypeFromTypeNode(at!) === result);
+  if (at && !stated(fn)) node ??= arrayArgument(at, type, checker, result);
   if (!node && !stated(fn)) return refuse('it does not write the type of the result out');
   return { params, result: node, type };
 }
