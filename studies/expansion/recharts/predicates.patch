@@ -1,0 +1,65 @@
+diff --git a/src/chart/Sankey.tsx b/src/chart/Sankey.tsx
+index dc76c973faa..16b91d73e9d 100644
+--- a/src/chart/Sankey.tsx
++++ b/src/chart/Sankey.tsx
+@@ -709 +709 @@ type SankeyTooltipPayload = { payload: SankeyNode | SankeyLink; name: unknown; v
+-function isPaint(value: unknown): value is string {
++function isPaint(value: unknown): boolean {
+@@ -729 +729 @@ function getRenderedPaint(props: PaintedProps | undefined, key: 'fill' | 'stroke
+-    return isPaint(fromStyle) ? fromStyle : undefined;
++    return isPaint(fromStyle) && typeof fromStyle === 'string' ? fromStyle : undefined;
+@@ -732 +732 @@ function getRenderedPaint(props: PaintedProps | undefined, key: 'fill' | 'stroke
+-  return isPaint(fromAttribute) ? fromAttribute : undefined;
++  return isPaint(fromAttribute) && typeof fromAttribute === 'string' ? fromAttribute : undefined;
+@@ -1844 +1844 @@ function SankeyImpl(props: InternalSankeyProps) {
+-  if (!isPositiveNumber(width) || !isPositiveNumber(height) || !data || !data.links || !data.nodes) {
++  if (!isPositiveNumber(width) || !isPositiveNumber(height) || typeof width !== 'number' || typeof height !== 'number' || !data || !data.links || !data.nodes) {
+diff --git a/src/chart/Treemap.tsx b/src/chart/Treemap.tsx
+index 50cc112ca5c..0d19d2580e7 100644
+--- a/src/chart/Treemap.tsx
++++ b/src/chart/Treemap.tsx
+@@ -1697 +1697 @@ function TreemapDispatchInject(
+-  if (!isPositiveNumber(width) || !isPositiveNumber(height)) {
++  if (!isPositiveNumber(width) || !isPositiveNumber(height) || typeof width !== 'number' || typeof height !== 'number') {
+diff --git a/src/component/Label.tsx b/src/component/Label.tsx
+index 28d49928569..8f833ec4045 100644
+--- a/src/component/Label.tsx
++++ b/src/component/Label.tsx
+@@ -290 +290 @@ const getLabel = (props: Props): RenderableText => {
+-export const isLabelContentAFunction = (content: unknown): content is (props: Props) => React.ReactNode => {
++export const isLabelContentAFunction = (content: unknown): content is Function => {
+diff --git a/src/container/RootSurface.tsx b/src/container/RootSurface.tsx
+index 30722f178e3..3e0a1da373a 100644
+--- a/src/container/RootSurface.tsx
++++ b/src/container/RootSurface.tsx
+@@ -39 +39 @@ const MainChartSurface = forwardRef<SVGSVGElement, RootSurfaceProps>((props: Roo
+-  if (!isPositiveNumber(width) || !isPositiveNumber(height)) {
++  if (!isPositiveNumber(width) || !isPositiveNumber(height) || typeof width !== 'number' || typeof height !== 'number') {
+diff --git a/src/context/chartLayoutContext.tsx b/src/context/chartLayoutContext.tsx
+index 02a8adcc08e..dd9d5c4dea6 100644
+--- a/src/context/chartLayoutContext.tsx
++++ b/src/context/chartLayoutContext.tsx
+@@ -245 +245 @@ export const ReportChartSize = (props: {
+-    if (!isPanorama && isPositiveNumber(width) && isPositiveNumber(height)) {
++    if (!isPanorama && isPositiveNumber(width) && isPositiveNumber(height) && typeof width === 'number' && typeof height === 'number') {
+diff --git a/src/theme/labelTheme.ts b/src/theme/labelTheme.ts
+index d3d8458d455..deaa04aaf42 100644
+--- a/src/theme/labelTheme.ts
++++ b/src/theme/labelTheme.ts
+@@ -132 +132 @@ export type ShapeColors = {
+-function isPainted(color: string | undefined): color is string {
++function isPainted(color: string | undefined): boolean {
+diff --git a/src/util/DataUtils.ts b/src/util/DataUtils.ts
+index 7bc8dbdb7d3..8b622eb9ce2 100644
+--- a/src/util/DataUtils.ts
++++ b/src/util/DataUtils.ts
+@@ -26 +26 @@ export const mathSign = (value: float64) => {
+-export const isNan = (value: unknown): value is float64 => {
++export const isNan = (value: unknown): boolean => {
+diff --git a/src/util/isWellBehavedNumber.ts b/src/util/isWellBehavedNumber.ts
+index 860595dd1cc..0a389c8b619 100644
+--- a/src/util/isWellBehavedNumber.ts
++++ b/src/util/isWellBehavedNumber.ts
+@@ -13 +13 @@ export function isWellBehavedNumber(n: unknown): n is float64 {
+-export function isPositiveNumber(n: unknown): n is float64 {
++export function isPositiveNumber(n: unknown): boolean {
