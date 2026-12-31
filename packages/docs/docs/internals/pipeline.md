@@ -513,6 +513,8 @@ A caller runs the body of a function that changes an object, through an `expande
 
 For an isolated function with a string parameter, the default numeric policy uses integer lengths and positions alongside floating-point numbers. A function with a loop that has no `decreases` clause gets the same policy (`infersLoops` in `frontend.ts`), because only an integer can count its steps. An explicit numeric mode still takes precedence. A required record field read with `?.` follows the same path as a direct read. Nullable records keep their conditional access. Inline readonly scalar results declared with JSDoc use the same fresh object checks as other scalar records.
 
+For method parameters with a default and no annotation, `classesAsJavaScript` copies the number, string or boolean type inferred by TypeScript into the projection. `scalarDefault` accepts either infinity constant on the unshadowed global `Number` as a numeric default.
+
 When projecting TypeScript classes, `classesAsJavaScript` substitutes a numeric default helper's single closed return expression. It checks the original binding and excludes reassigned, trusted, asynchronous and effectful helpers. Calls that omit the argument evaluate this expression, and the method's contract sees the resulting parameter value.
 
 ### Object identities in maps

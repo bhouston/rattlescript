@@ -3978,6 +3978,17 @@ export function scalarDefault(p: ts.ParameterDeclaration) {
       commentType(p)?.kind === ts.SyntaxKind.BooleanKeyword &&
       (value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword)
     );
+  if (
+    ts.isPropertyAccessExpression(value) &&
+    !value.questionDotToken &&
+    ts.isIdentifier(value.expression) &&
+    value.expression.text === 'Number' &&
+    isGlobal(value.expression) &&
+    ['POSITIVE_INFINITY', 'NEGATIVE_INFINITY'].includes(value.name.text)
+  ) {
+    const writes = moduleWrites(p.getSourceFile());
+    return !writes.bindings.has('Number') && !writes.globals.has('Number');
+  }
   const all = p.parent.parameters;
   const earlier = all.slice(0, all.indexOf(p));
   const arithmetic = (n: ts.Expression): boolean =>

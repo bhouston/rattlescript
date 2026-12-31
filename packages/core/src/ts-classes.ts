@@ -496,7 +496,15 @@ export function classesAsJavaScript(
           edits.push({ start: param.initializer.getStart(), end: param.initializer.end, text: helper.getText() });
         const optional = param.questionToken;
         if (optional) remove(optional);
-        if (!param.type) continue;
+        if (!param.type) {
+          if (param.initializer && ts.isIdentifier(param.name)) {
+            const inferred = checker.getTypeAtLocation(same.parameters[i]!);
+            if (inferred.flags & ts.TypeFlags.Number) tags.push('@param {number} ' + param.name.text);
+            else if (inferred.flags & ts.TypeFlags.String) tags.push('@param {string} ' + param.name.text);
+            else if (inferred.flags & ts.TypeFlags.Boolean) tags.push('@param {boolean} ' + param.name.text);
+          }
+          continue;
+        }
         const given = annotation(param.type, same.parameters[i]!.type);
         tags.push('@param {' + (optional ? `(${given})|undefined` : given) + '} ' + param.name.getText());
         remove(param.type, param.type.getFullStart() - 1);
