@@ -1200,3 +1200,38 @@ export function f(p: { x: bigint }): void { if (p.x > 0n) { p.x += 1n; f(p); } }
   expect(verified).toEqual([]);
   expect(messages).toContain(message);
 });
+
+test('old reads a field or element at entry, never a snapshot of the whole parameter', async () => {
+  const source = `/** @requires b.length > 1
+ * @ensures b[0] === old(b)[0] */
+export function first(b: Uint8Array): void { b[0] = 8; }
+/** @requires b.length > 0
+ * @ensures b.every((x, i) => x === old(b)[i]) */
+export function all(b: Uint8Array): void { b[0] = 8; }
+/** @ensures o.n === old(o).n */
+export function field(o: { n: number }): void { o.n = 8; }
+/** @requires b.length > 1
+ * @ensures b[0] === old(b[0]) */
+export function kept(b: Uint8Array): void { b[1] = 8; }
+/** @requires b.length > 1
+ * @ensures b[0] === old(b[0]) */
+export function changed(b: Uint8Array): void { b[0] = 8; }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual(['kept']);
+  expect(messages(report)).toEqual([
+    ...Array(3).fill(expect.stringContaining('old(b[i]) or old(o.n)')),
+    'Postcondition failed',
+  ]);
+});
+
+test('old cannot snapshot the receiver or an object parameter of a method', async () => {
+  const source = `export class Cell {
+  n: number = 0;
+  /** @ensures this.n === old(this).n */
+  first(): void { this.n = 8; }
+  /** @ensures other.n === old(other).n */
+  second(other: Cell): void { other.n = 8; }
+}`;
+  const report = await verify([save(source)]);
+  expect(messages(report)).toEqual(Array(2).fill(expect.stringContaining('old(b[i]) or old(o.n)')));
+});

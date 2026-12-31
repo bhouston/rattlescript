@@ -172,6 +172,8 @@ These common [JSDoc type tags](https://www.typescriptlang.org/docs/handbook/jsdo
 
 Inside a clause, `result` names the return value and `old(this.x)` refers to a field on entry. A parameter with a `number`, `bigint`, `boolean` or `string` always means its value at the call, even if the body assigns it, so `x` and `old(x)` are the same in `@ensures`. Use [`implies`](jsdoc.md#state-a-conditional-guarantee) for conditional guarantees and [`forall` or `exists`](jsdoc.md#prove-an-array-access-is-in-bounds) for a range of indexes. These expressions go inside a tag.
 
+To compare a field or element with its value on entry, put the read inside `old`, as in `old(o.n)` or `old(b[0])`. VerifyScript refuses `old(o).n`, `old(b)[0]` and `old(this).n` because a reference to the whole object or array does not save its contents. If a field holds an object, `old(o.child)` gives the reference the field held on entry. Then `old(o.child).n` reads that object's **current** field, and `old(o.child.n)` reads its **entry** value.
+
 You may see `@structural` in generated code. VerifyScript adds it internally when translating TypeScript object shapes for the class checker. In source, declare the interface or object type directly.
 
 ## Tag syntax
