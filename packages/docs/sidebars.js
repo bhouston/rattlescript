@@ -81,6 +81,7 @@ module.exports = {
             'case-studies/turf',
             'case-studies/tweenjs',
             'case-studies/underscore',
+            'case-studies/understand-anything',
             'case-studies/uuid',
             'case-studies/validatorjs',
             'case-studies/verifyscript',
