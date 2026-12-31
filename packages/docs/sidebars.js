@@ -48,6 +48,7 @@ module.exports = {
             'case-studies/hdrify',
             'case-studies/hono',
             'case-studies/humanize-units',
+            'case-studies/hyperframes',
             'case-studies/ies-tools',
             'case-studies/immer',
             'case-studies/jest-gpu',
