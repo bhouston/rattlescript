@@ -17,14 +17,18 @@ export function reviewCounts(reports, { proofs, strip = [], upstreamProofs } = {
         .replace(/^.*\/target\//, '')
         .replace(/\.ts\.js$/, '.ts');
       const source = strip.find((item) => item.output === path)?.source ?? path;
-      return source + '#' + name.replace(/ \(.*\)$/, '');
+      return source + '#' + name;
     };
     const levels = new Map(report.proofLevels.map((item) => [id(item), item.level]));
     const strengths = new Map(report.strength.map((item) => [id(item), item]));
     for (const summary of report.summaries ?? report.proofLevels) {
       if (summary.postconditions !== undefined && summary.postconditions <= summary.trivialPostconditions) continue;
       const key = id(summary);
-      if ((inventory && !inventory.has(key)) || (upstreamProofs && !upstreamProofs.includes(summary.name))) continue;
+      if (
+        (inventory && !inventory.has(key) && !inventory.has(key.replace(/ \(.*\)$/, ''))) ||
+        (upstreamProofs && !upstreamProofs.includes(summary.name))
+      )
+        continue;
       ok(!included.has(key), 'Duplicate proof ' + key);
       included.add(key);
       const level = levels.get(key);
