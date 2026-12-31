@@ -111,7 +111,9 @@ Another object of the class has the field too, as in `other.#n`, and it can be t
 
 A method can read scalar data fields from a class instance with `const { width, height: h } = this.size;`. The method evaluates the object once and reads the fields in order.
 
-A local declared with `let v;` can get its first value in both arms of an `if`, as in `if (this.n > 0) v = 1; else v = 2;`.
+A local declared with `let v;` can get its first value in both arms of an `if`, as in `if (this.n > 0) v = 1; else v = 2;`. For several locals, initialize the same names once in each arm, in the same order. A later assignment can read a value set earlier in the arm.
+
+A method can return an assignment to a scalar field on the receiver, as in `return (this.size = size)`. The right side runs once. The method stores its value and returns it.
 
 **Limits.**
 
