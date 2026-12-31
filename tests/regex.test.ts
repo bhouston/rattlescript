@@ -700,3 +700,22 @@ export function f(s) { return patterns.DE.test(s); }`;
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]!.message).toContain('Other code can change its regular expressions');
 });
+
+test('literal alternatives decide membership even with a long optional suffix (#3133)', async () => {
+  const source = String.raw`
+    /** @ensures implies(id === "" || id === "task-" || id === "build" || id === "task-1a", result === undefined) */
+    export function numbered(id: string): string | undefined {
+      const match = /^task(?:name)?-(\d+)(?:-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})?$/i.exec(id);
+      return match === null ? undefined : match[1];
+    }`;
+  let steps = 0;
+  const proved = await verify([fixture(source)], {
+    queryResourceLimit: 100_000,
+    onQuery: ({ resources }) => (steps += resources),
+  });
+  expect(steps).toBeLessThan(10_000);
+  expect(proved.diagnostics.map((d) => d.message)).toEqual([]);
+  expect(proved.verified).toEqual(['numbered']);
+  const refuted = await verify([fixture(source.replace('task-1a', 'task-1'))]);
+  expect(refuted.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});
