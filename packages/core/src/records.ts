@@ -564,6 +564,7 @@ export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | u
       list: [{ node: type, optional: false, readonly: false, keys: checker.getTypeFromTypeNode(type) }],
     };
   }
+  if (ts.isIndexedAccessTypeNode(type)) return typeMembers(checker.getTypeFromTypeNode(type), type, [type], checker);
   if (!ts.isTypeReferenceNode(type)) return;
   let symbol = checker.getSymbolAtLocation(type.typeName);
   if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
@@ -573,6 +574,8 @@ export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | u
   const declaration = declarations[0]!;
   if (type.typeArguments && platformFile(declaration.getSourceFile())) {
     if (symbol.name === 'ReturnType') return resultMembers(type, checker);
+    if (symbol.name === 'Extract' || symbol.name === 'NonNullable')
+      return typeMembers(checker.getTypeFromTypeNode(type), type, [type], checker);
     // JSDoc also has Object<string, T>.
     if (/^(?:Record|Object)$/.test(symbol.name) && type.typeArguments.length === 2)
       return {
@@ -652,6 +655,24 @@ export const recordShape = (
   policy: Policy,
   reading?: Reading,
 ): Shape | undefined => type && shapeOf(members(type, checker), type, checker, policy, reading);
+
+/** Only for callers that already represent absence separately. A generic alias
+ * or an indexed access can hide a union with null or undefined inside one node. */
+export function presentRecordShape(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  around: Reading,
+): Shape | undefined {
+  if (!type) return;
+  const given = checker.getTypeFromTypeNode(type);
+  if (given.isUnion() && (ts.isIndexedAccessTypeNode(type) || (ts.isTypeReferenceNode(type) && type.typeArguments))) {
+    const own = checker.getNonNullableType(given);
+    if (own !== given && own.getSymbol()?.declarations?.some(ts.isTypeLiteralNode))
+      return shapeOf(typeMembers(own, type, [type], checker), type, checker, policy, around);
+  }
+  return recordShape(type, checker, policy, around);
+}
 
 /** Inspect each instantiated arm of a generic union with explicit object members.
  * Keep the source of type arguments so fieldType can reject hidden numeric refinements.
