@@ -1245,6 +1245,9 @@ export function functionCall(
     }
     if (!arg && !defaults[i])
       return [convert({ sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } }, sort as Sort, node)];
+    const initial = defaults[i];
+    if (!arg && isArray(sort) && initial && ts.isArrayLiteralExpression(initial) && !initial.elements.length)
+      return [{ kind: 'elements', sort, values: [], loc }];
     if (!arg) return [defaultOf(i)];
     if (isCollection(sort)) {
       if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort) fail(arg, `Expected a ${sort} binding`);

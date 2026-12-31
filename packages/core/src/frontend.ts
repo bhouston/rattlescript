@@ -2202,6 +2202,16 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     if (isDestructured(parameter)) {
       const shape = fn.records!.find((r) => r.name === parameterKey(parameter))!.sort as Shape;
       fn.body.push(...checkDefaults(lowering, parameter, shape));
+    } else if (
+      !methods &&
+      parameter.initializer &&
+      (unreadParameter(parameter, checker) ||
+        (ts.isArrayLiteralExpression(parameter.initializer) &&
+          !parameter.initializer.elements.length &&
+          isArray(params.get(parameter.name.getText()))))
+    ) {
+      // Reading a function declaration or creating an empty array has no expression to check.
+      continue;
     } else if (!methods && objectLiteralDefault(parameter, checker, lowering.constants)) {
       const shape = fn.records!.find((r) => r.name === parameterKey(parameter))!.sort as Shape;
       fn.body.push(...checkDefaults(lowering, parameter, shape));
@@ -3339,10 +3349,17 @@ export function lower(
           if (param.initializer) {
             firstOrder(param, 'Defaults');
             const earlier = node.parameters.slice(0, node.parameters.indexOf(param));
+            const empty =
+              ts.isArrayLiteralExpression(param.initializer) &&
+              !param.initializer.elements.length &&
+              checker.isArrayType(checker.getTypeAtLocation(param)) &&
+              !!arraySort(parameterType(param, checker), checker, general, 'parameter');
             if (
-              objectDefault
+              !empty &&
+              (external || !unreadParameter(param, checker)) &&
+              (objectDefault
                 ? !constantDefault(objectDefault)
-                : !closed(param.initializer, checker, constants, true, earlier)
+                : !closed(param.initializer, checker, constants, true, earlier))
             )
               fail(
                 param.initializer,
