@@ -1,11 +1,54 @@
 import ts from 'typescript';
 import { isClause } from './contract-expression.js';
 import { isLabel } from './constant-tables.js';
+import { builtIn } from './extensions.js';
 import { modifies } from './field-types.js';
-import { unwrap, wrapper } from './module-writes.js';
-import { bindingOf, namesOf } from './scopes.js';
+import { isConstant, unwrap, wrapper } from './module-writes.js';
+import { bindingOf, isGlobal, namesOf } from './scopes.js';
 
 const partsOf = (type: ts.Type) => (type.isUnion() ? type.types : [type]);
+
+/** In `Number.isFinite(x) ? { x: x as number } : null`, TypeScript does not narrow x.
+ * Only a local constant keeps the tested value. A second read of a property can run a getter. */
+export function finiteCast(value: ts.Expression, checker: ts.TypeChecker): boolean {
+  if (
+    !ts.isAsExpression(value) ||
+    value.type.kind !== ts.SyntaxKind.NumberKeyword ||
+    !ts.isIdentifier(value.expression)
+  )
+    return false;
+  const property = value.parent;
+  if (
+    !ts.isPropertyAssignment(property) ||
+    property.initializer !== value ||
+    !ts.isObjectLiteralExpression(property.parent)
+  )
+    return false;
+  const choice = property.parent.parent;
+  if (!ts.isConditionalExpression(choice) || choice.whenTrue !== property.parent) return false;
+  const name = bindingOf(value.expression);
+  if (!name || !(ts.isVariableDeclaration(name.parent) || ts.isBindingElement(name.parent)) || !isConstant(name.parent))
+    return false;
+  const checked = (expr: ts.Expression): boolean => {
+    if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+      return checked(expr.left) || checked(expr.right);
+    if (!ts.isCallExpression(expr) || expr.arguments.length !== 1) return false;
+    const callee = expr.expression;
+    const arg = expr.arguments[0]!;
+    return (
+      ts.isPropertyAccessExpression(callee) &&
+      callee.name.text === 'isFinite' &&
+      ts.isIdentifier(callee.expression) &&
+      callee.expression.text === 'Number' &&
+      isGlobal(callee.expression) &&
+      builtIn(checker.getSymbolAtLocation(callee.expression)?.valueDeclaration) &&
+      ts.isIdentifier(arg) &&
+      bindingOf(arg) === name &&
+      builtIn(checker.getResolvedSignature(expr)?.declaration)
+    );
+  };
+  return checked(choice.condition);
+}
 
 /** The types that `typeof` tells apart: the type itself, and the flags of all its types, such as literals. */
 const kinds: Record<string, { plain: ts.TypeFlags; like: ts.TypeFlags }> = {
