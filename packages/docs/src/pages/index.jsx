@@ -316,6 +316,7 @@ export default function Home() {
               </p>
             </section>
           </div>
+          <Link to="/docs/formal-verification">Read why to use formal verification</Link>
         </section>
 
         <section aria-labelledby="case-studies">
