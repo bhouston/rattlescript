@@ -8,6 +8,7 @@ import type {
   Fn,
   Nullable,
   Param,
+  Groups,
   Place,
   Presence,
   Scalar,
@@ -488,9 +489,11 @@ export class Lowering {
   readonly patterns = new Map<ts.Symbol, { name: string; literals: ts.RegularExpressionLiteral[] }>();
   /**
    * The constants with the result of `s.match(pattern)`, by the local that has the whole input, with the places of the
-   * match and its groups that are known.
+   * match and its groups that are known, and what the pattern says of its groups.
    */
-  readonly firstMatches = new Map<ts.Symbol, { name: string; places: (Place | undefined)[] }>();
+  readonly firstMatches = new Map<ts.Symbol, { name: string; places: (Place | undefined)[]; groups?: Groups }>();
+  /** The constants with all matches of `[...s.matchAll(/a/g)]`, by the local that has their texts, with the pattern. */
+  readonly matchLists = new Map<ts.Symbol, { name: string; regex: string }>();
   /** A let can receive another array, so its presence must be checked on every read. */
   readonly reboundArrays = new Set<string>();
   /** The arrays that can be null or undefined, with the sort of the input that says so. See `presenceOf`. */

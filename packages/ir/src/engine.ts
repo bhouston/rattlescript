@@ -165,6 +165,7 @@ import {
   exactReplacement,
   joinedText,
   matchLengths,
+  matchTexts,
   splitParts,
   stringOperation,
   type StringTerm,
@@ -3065,6 +3066,7 @@ class Execution {
       e.kind === 'pick' ||
       e.kind === 'sorted' ||
       e.kind === 'matchLengths' ||
+      e.kind === 'matches' ||
       e.kind === 'parts' ||
       (e.kind === 'external' && isArray(e.spec.sort as Sort)) ||
       e.kind === 'keys' ||
@@ -3184,6 +3186,7 @@ class Execution {
         return freshArray(this.ctx, 'string[]', name, length);
       }
       case 'matchLengths':
+      case 'matches':
       case 'parts': {
         const text = (x: Expr) => (this.expr(x, env, path) as StringTerm).z;
         const { z } = this.expr(e.operand, env, path) as StringTerm;
@@ -3193,7 +3196,9 @@ class Execution {
         const array =
           e.kind === 'parts'
             ? splitParts(this.ctx, z, text(e.separator), e.regex, define)
-            : matchLengths(this.ctx, z, e.regex, e.floating, define);
+            : e.kind === 'matches'
+              ? matchTexts(this.ctx, z, e.regex, define)
+              : matchLengths(this.ctx, z, e.regex, e.floating, define);
         // JavaScript throws a RangeError for more parts than an array can hold.
         this.reach('string', lengthBound({ sort: 'string', z }), path, e.loc, this.short(z));
         this.queries.push({ assume: array.length.le(z.length().add(1)) });
@@ -5364,6 +5369,7 @@ class Execution {
       case 'pick':
       case 'sorted':
       case 'matchLengths':
+      case 'matches':
       case 'parts':
       case 'keys':
         throw new Unsupported(loc, 'Arrays support only .length and indexed reads');

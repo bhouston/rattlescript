@@ -84,7 +84,7 @@ Start at `lower` near the end of `frontend.ts`. It calls `lowerBody` for each fu
 | `lower-strings`, `lower-math`    | String operations, and `Math` with its contracts                                     |
 | `lower-records`, `lower-objects` | Records, and objects of a library                                                    |
 | `page-state`                     | What a function forgets after it changes a library object                            |
-| `lower-matches`                  | The iterator of `matchAll`, as the text that it has not searched yet                 |
+| `lower-matches`                  | The results of `match`, `exec` and `matchAll`, their groups and the loops over them  |
 | `lower-replacements`             | The functions that `replace` and `replaceAll` call for each match                    |
 | `lower-dates`                    | `Date`                                                                               |
 | `lower-calls`                    | Calls                                                                                |

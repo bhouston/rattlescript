@@ -10,6 +10,7 @@ import {
   endAlternatives,
   exactMatch,
   groupPlaces,
+  groupFacts,
   parseMatch,
   startAlternative,
 } from '../packages/ir/src/regex.js';
@@ -235,6 +236,34 @@ test.each([
     if (match)
       for (const [k, place] of places.entries()) if (place) expect(s.slice(place.from, place.to), s).toBe(match[k]);
   }
+});
+
+test.each([
+  ['a(b)', 1],
+  ['(a)(?=b)', 0],
+  ['(?=(a))a', 0],
+  ['(?<x>a+)(b)', 2],
+  ['(?<x>a+)(b)(c?)', 0],
+  ['(a|bc)(?<y>a)$', 2],
+  ['^(a)|b', 0],
+  ['(?:(a)|b)+c', 0],
+  ['(?!(b))(a|c)', 0],
+  ['(a){2}(b)?', 0],
+] as [string, number][])('the groups of /%s/ in the text of each match are those in Node.js', (pattern, count) => {
+  const places = groupPlaces(`/${pattern}/`, undefined, true)?.slice(1) ?? [];
+  const { certain, names } = groupFacts(`/${pattern}/`);
+  expect(places.filter(Boolean)).toHaveLength(count);
+  const absent = new Set<number>();
+  for (const s of words('abc', 6))
+    for (const match of s.matchAll(new RegExp(pattern, 'g'))) {
+      for (const [k, place] of places.entries())
+        if (place) expect(match[0].slice(place.from, place.to), s).toBe(match[k + 1]);
+      for (const [name, [k]] of names) expect(match.groups![name], s).toBe(match[k!]);
+      for (const k of match.keys()) if (match[k] === undefined) absent.add(k);
+    }
+  // A group that is not certain is missing in some match.
+  const all = Array.from(new RegExp(pattern + '|').exec('')!.keys()).slice(1);
+  expect(all.filter((k) => !certain.has(k))).toEqual(all.filter((k) => absent.has(k)));
 });
 
 test.each(['a(b)', 'a$|^b', '^(a)|b', '(a)'])('/%s/ can match in several places', (pattern) => {
