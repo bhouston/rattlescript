@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/index.js';
-import { firstMatch, lastPart } from '../packages/ir/src/string-functions.js';
+import { aroundFirst, firstMatch, lastPart } from '../packages/ir/src/string-functions.js';
 import {
   coversSet,
   endAlternatives,
@@ -139,7 +139,8 @@ const patterns = [
   '^a?a?$',
 ];
 
-test.each(patterns)('the facts about /%s/ have one solution, the match in Node.js', (pattern) => {
+const more = ['a+b+$', '[ab]+c?$', 'a{2,}b?c*$', '(a)(ab)', '(?:a|b)+(c)?', '((a)b)$', '^(a+)b'];
+test.each([...patterns, ...more])('the facts about /%s/ have one solution, the match in Node.js', (pattern) => {
   const literal = `/${pattern}/`;
   const { start, end, lead, tail, uniquePrefix } = parseMatch(literal);
   const names =
@@ -173,6 +174,37 @@ test.each(patterns)('the facts about /%s/ have one solution, the match in Node.j
     const read: string[] = [];
     for (let [match, rest] = steps.get(s)!; match; [match, rest] = steps.get(rest!)!) read.push(match);
     expect(read, s).toEqual(Array.from(s.matchAll(new RegExp(pattern, 'g')), ([match]) => match));
+  }
+});
+
+test.each([
+  '(?:ab)+',
+  'a|bc',
+  '^a|^bc',
+  'ab$|c$',
+  'a+[ab]',
+  'a+b?a',
+  'a+[ab]c$',
+  '(a|bc)*$',
+  'a+?b',
+  'a*',
+  '^a+[ab]',
+  'a(?=b)',
+])('the facts about /%s/ hold for the match in Node.js', (pattern) => {
+  const literal = `/${pattern}/`;
+  const facts: Term<boolean>[] = [];
+  const found = bool((v) => new RegExp(pattern).test(v.get(input)!)) as unknown as Bool;
+  aroundFirst(context, subject, literal, found, (fact) => facts.push(term(fact)));
+  expect(facts.length).toBeGreaterThan(0);
+  for (const s of words('abc', 5)) {
+    const { index, 0: match } = new RegExp(pattern).exec(s) ?? { index: 0, 0: '' };
+    const values = new Map([
+      [input, s],
+      [`before ${literal}`, s.slice(0, index)],
+      [`match ${literal}`, match],
+      [`after ${literal}`, s.slice(index + match.length)],
+    ]);
+    for (const fact of facts) expect(fact(values), s).toBe(true);
   }
 });
 
@@ -269,17 +301,20 @@ test.each([
   ['a*b*c', 'several optional parts before the part that every match has'],
   ['a*', 'a pattern that can match an empty string'],
   ['a|b', 'alternatives'],
-  ['(a)', 'a group'],
+  ['(a|bc)', 'a group'],
   ['(?:ab)+', 'a group'],
   ['a+?', 'a lazy quantifier'],
-  ['[ab]+c?$', 'a match at the end that can start in several places'],
+  ['[ab]+a$', 'a match at the end that can start in several places'],
   ['a{21}', 'a match of more than 20 characters'],
-  ['a\\b', 'word boundaries'],
+  ['a\\b', 'backreferences, lookahead, lookbehind, word boundaries and anchors inside the pattern'],
+  ['(?<=a)b', 'backreferences, lookahead, lookbehind, word boundaries and anchors inside the pattern'],
 ])('rejects /%s/', (pattern, message) => {
   expect(() => parseMatch(`/${pattern}/`)).toThrow(message);
 });
 test('rejects flags that change where a match can be', () => {
-  for (const flag of ['m', 'g', 'y', 'u', 'v']) expect(() => parseMatch(`/^a/${flag}`)).toThrow(`the ${flag} flag`);
+  for (const flag of ['m', 'g', 'y', 'v']) expect(() => parseMatch(`/^a/${flag}`)).toThrow(`the ${flag} flag`);
+  expect(parseMatch('/^a/u').runs).toHaveLength(1);
+  expect(() => parseMatch('/^[^a]/u')).toThrow('a set such as . or [^a] with the u flag');
 });
 
 const root = mkdtempSync(join(tmpdir(), 'verifyscript-regex-'));
