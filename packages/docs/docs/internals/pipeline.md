@@ -307,6 +307,7 @@ For an integer bound `k` with `|k| < 2^52`, `roundedComparison` in `float64.ts` 
 - when the result is NaN
 - its sign, also for a product that underflows to 0
 - bounds that follow because rounding is monotone. A factor of size at most 1 does not increase the size of the other factor, and `x / y` is at most 1 if the size of `x` is at most that of `y`.
+- `Math.sqrt(x * x + y * y)` is at least the size of `x` if the sum is at least the rounded `x * x` and that size is at least 2^-511. The square of a smaller number can underflow, and then the root can be below `x`.
 
 Comparisons with literals that hold for the whole query also give a range for each operand. Interval arithmetic with the corners of these ranges, as in `binary64-range.ts`, bounds the results, such as a polynomial of an input from 0 to 1. A converted safe integer keeps its order relative to the others. What a quantifier says about its own variable gets no such facts.
 

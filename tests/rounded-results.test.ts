@@ -80,6 +80,29 @@ export function position(last: number, p: number): number {
     ['result <= last', '(result > 0 || last * p === 0 && (last === 0 || p === 0))'],
   ],
   [
+    'a side is at most the diagonal',
+    `/**
+ * @requires 1e-150 <= x && x <= 1000 && 0 <= y && y <= 1000
+ * @ensures 0 <= result && result <= 1
+ */
+export function part(x: number, y: number): number {
+  return x / Math.sqrt(x * x + y * y);
+}`,
+    // The square of a smaller number underflows.
+    ['1e-150 <= x', '0 < x'],
+  ],
+  [
+    'a component of a unit vector is from -1 to 1',
+    `/**
+ * @requires Math.abs(x) >= 1 && Math.abs(x) <= 1000 && Math.abs(y) <= 1000 && Math.abs(z) <= 1000
+ * @ensures -1 <= result && result <= 1
+ */
+export function component(x: number, y: number, z: number): number {
+  return x / Math.sqrt(y * y + x * x + z * z);
+}`,
+    ['Math.abs(x) >= 1', 'Math.abs(x) >= 0'],
+  ],
+  [
     'a quotient keeps the sign',
     `/**
  * @requires 0 <= distance && 0 < time && time <= 1
