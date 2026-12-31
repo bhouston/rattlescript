@@ -161,7 +161,7 @@ export function dictionaryPresence(param: ts.ParameterDeclaration, checker: ts.T
   const type = checker.getTypeAtLocation(param);
   if (
     !type.isUnion() ||
-    !type.types.some((t) => t.getStringIndexType() || (!checker.isArrayType(t) && t.getNumberIndexType()))
+    !type.types.some((t) => t.getStringIndexType() ?? (!checker.isArrayType(t) && t.getNumberIndexType()))
   )
     return false;
   const symbol = valueSymbol(param.name, checker);
