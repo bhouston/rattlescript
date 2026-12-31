@@ -2054,6 +2054,42 @@ function checkCalls(lowering: Lowering, root: ts.Node) {
   visit(root);
 }
 
+/** A checked scalar helper called on earlier parameters. Never expand another default while checking this call. */
+function defaultCall(node: ts.Expression, checker: ts.TypeChecker, previous: readonly ts.ParameterDeclaration[]) {
+  if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression) || node.questionDotToken || node.typeArguments)
+    return false;
+  const fn = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+  if (
+    !fn ||
+    !ts.isFunctionDeclaration(fn) ||
+    !fn.body ||
+    !ts.isSourceFile(fn.parent) ||
+    !contracted(fn, checker) ||
+    fn.typeParameters ||
+    fn.parameters.some((p) => p.initializer ?? p.dotDotDotToken) ||
+    node.arguments.length !== fn.parameters.length
+  )
+    return false;
+  return node.arguments.every((arg) => {
+    if (!ts.isIdentifier(arg)) return false;
+    const d = checker.getSymbolAtLocation(arg)?.valueDeclaration;
+    return (
+      !!d &&
+      ts.isParameter(d) &&
+      previous.includes(d) &&
+      !d.initializer &&
+      !!(
+        checker.getTypeAtLocation(arg).flags &
+        (ts.TypeFlags.Unknown |
+          ts.TypeFlags.NumberLike |
+          ts.TypeFlags.StringLike |
+          ts.TypeFlags.BooleanLike |
+          ts.TypeFlags.BigIntLike)
+      )
+    );
+  });
+}
+
 function lowerBody(signature: Signature, environment: Environment, numbers: Numbers) {
   if (!signature.fn.trusted) {
     checkArrayReads(signature.declaration, environment.checker, environment.functions, signature.fn);
@@ -2205,6 +2241,27 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     } else if (!methods && objectLiteralDefault(parameter)) {
       const shape = fn.records!.find((r) => r.name === parameterKey(parameter))!.sort as Shape;
       fn.body.push(...checkDefaults(lowering, parameter, shape));
+    } else if (
+      parameter.initializer &&
+      !methods &&
+      defaultCall(parameter.initializer, checker, declaration.parameters.slice(0, i))
+    ) {
+      const sort = params.get(parameter.name.getText());
+      if (!sort || isArray(sort) || isCollection(sort) || sort === 'object')
+        fail(parameter, 'A call in a default must return a scalar');
+      const name = '#default:' + i;
+      const value = lowering.expected(parameter.initializer, params, executable, sort);
+      const checks = lowering.write(
+        { kind: 'const', name, loc: location(parameter.initializer), expr: value },
+        parameterType(parameter, checker),
+        name,
+        parameter.initializer,
+        sort,
+      );
+      // An expression-bodied arrow has no contract prologue. Even there the helper can throw only on omission.
+      for (const check of checks) check.early = {};
+      defaults.push([i, checks]);
+      fn.body.push(...checks);
     }
     // A default of a function that reads the parameters before it. A caller that leaves the argument out gives no value
     // that a requirement could restrict. So the checks of the default are a clause of their own, which comes before
@@ -3342,7 +3399,8 @@ export function lower(
             if (
               objectDefault
                 ? !constantDefault(objectDefault)
-                : !closed(param.initializer, checker, constants, true, earlier)
+                : !closed(param.initializer, checker, constants, true, earlier) &&
+                  !defaultCall(param.initializer, checker, earlier)
             )
               fail(
                 param.initializer,
