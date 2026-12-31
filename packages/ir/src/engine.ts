@@ -1333,7 +1333,11 @@ class Execution {
   }
 
   /** The result of a parameter that is a function. It has no assumptions, so that a quantifier can have one. */
-  private apply({ name, sort, loc, args: given, fresh }: Extract<Expr, { kind: 'apply' }>, args: Term[]): Term {
+  private apply(
+    { name, sort, loc, args: given, fresh }: Extract<Expr, { kind: 'apply' }>,
+    args: Term[],
+    component = '',
+  ): Term {
     // Nothing links two reads of a promise: an object with a `then` of its own can give another value each time.
     const read = fresh ? ` await ${this.fresh++}` : '';
     const inputs = args.flatMap((arg, i) => {
@@ -1354,9 +1358,11 @@ class Execution {
       );
     const owner = object?.sort === 'generic' && name.startsWith('.') ? parameterOf(object.type) : '';
     const call = (part: string, result: AnySort) =>
-      this.ctx.Function.declare(`#apply ${part}${owner}${name}${read}`, ...inputs.map((z) => z.sort), result).call(
-        ...inputs,
-      );
+      this.ctx.Function.declare(
+        `#apply ${component}${part}${owner}${name}${read}`,
+        ...inputs.map((z) => z.sort),
+        result,
+      ).call(...inputs);
     const { Int, Bool, Float, String } = this.ctx;
     if (isGeneric(sort)) return { sort: 'generic', type: sort, z: call('', Int.sort()) as Arith };
     if (sort === 'bigint') return { sort, z: call('', Int.sort()) as Arith };
@@ -5217,8 +5223,21 @@ class Execution {
           };
         }
         const given = this.passed(e);
-        if (!given) return this.apply(e, args);
-        return 'name' in given ? this.apply({ ...e, name: given.name }, args) : this.computed(given, args, path, e.loc);
+        if (given && !('name' in given)) return this.computed(given, args, path, e.loc);
+        const call = given ? { ...e, name: given.name } : e;
+        // Missing and false are distinct results. Both components use the same
+        // function identity, argument encoding and evaluation of the arguments.
+        if (call.sort === 'boolean|undefined') {
+          const predicate = { ...call, sort: 'boolean' } as const;
+          return {
+            sort: 'nullable',
+            type: call.sort,
+            null: this.ctx.Bool.val(false),
+            undefined: this.apply(predicate, args, 'missing ').z as Bool,
+            value: this.apply(predicate, args),
+          };
+        }
+        return this.apply(call, args);
       }
       case 'record': {
         const term: GenericTerm = { sort: 'generic', type: e.sort, z: this.ctx.Int.const('#record' + this.fresh++) };
