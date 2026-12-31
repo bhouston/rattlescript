@@ -5,8 +5,6 @@ sidebar_label: 'Rejected methods'
 
 # Rejected methods and trusted fields
 
-This page says what to do when VerifyScript rejects a method, which stores and values make it reject the methods that rely on a field or a class, and what it does not find.
-
 ## When a method is rejected
 
 VerifyScript reports a method or accessor that it cannot check, and still checks the others in the file. The message names the problem. Fix or remove every reported problem before you rely on a verified method of the same class, because a verified method is only as good as the rest of its class.

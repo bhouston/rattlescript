@@ -16,13 +16,13 @@
 
 # verifyscript
 
-Use `vsc` to check contracts in JavaScript and TypeScript from your terminal or CI. When a contract fails, VerifyScript shows you an input that breaks it.
+Use `vsc` to check JavaScript and TypeScript contracts from your terminal or CI. A counterexample shows which inputs break a contract.
 
 [Playground](https://verifyscript.org/playground) · [Tutorial](https://verifyscript.org/docs/tutorial) · [CLI reference](https://verifyscript.org/docs/cli) · [GitHub](https://github.com/bhouston/verifyscript)
 
 ## Check your first contract
 
-In your project, install `verifyscript` as a development dependency and add a script that runs its `vsc` command to `package.json`:
+Run these commands to install `verifyscript` and add a `verify` script to `package.json`.
 
 ```sh
 npm install --save-dev verifyscript

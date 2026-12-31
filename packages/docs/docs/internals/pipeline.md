@@ -5,7 +5,7 @@ sidebar_label: The pipeline in code
 
 # The pipeline in code
 
-This page follows one function from source text to diagnostic, for people about to read or change the verifier. Read the [overview](index.md) first for the ideas behind it. Steps 1 to 3 and 6 are in [packages/core](https://github.com/bhouston/verifyscript/tree/main/packages/core/src). Steps 4 and 5 are in [packages/ir](https://github.com/bhouston/verifyscript/tree/main/packages/ir/src), which core depends on and which imports nothing from core.
+Trace a function from source to diagnostic. For the design, see the [overview](index.md). Steps 1 to 3 and 6 are in [packages/core](https://github.com/bhouston/verifyscript/tree/main/packages/core/src). Steps 4 and 5 are in [packages/ir](https://github.com/bhouston/verifyscript/tree/main/packages/ir/src). Core imports IR. IR never imports core.
 
 Every step is driven by `analyze` in [pipeline.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/pipeline.ts). The entry points in [verify.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/verify.ts) all call it, and so do replay, contract suggestions and loop proofs. `analyze` only connects the stages:
 

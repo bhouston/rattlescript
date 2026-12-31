@@ -1,6 +1,6 @@
 # Advanced numerical examples
 
-This page shows two ways to bound the rounding error of floating-point code such as a midpoint or a geometric kernel: `verifyBounds` for one expression and error predicates in a contract. Read [Numeric modes](numbers.md) first.
+To bound rounding error, use `verifyBounds` for a single expression or error predicates in a contract. Start with [Numeric modes](numbers.md).
 
 ## Binary64 intervals and error budgets
 

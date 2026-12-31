@@ -4,7 +4,7 @@ sidebar_label: Dafny
 
 # VerifyScript versus Dafny
 
-[Dafny](https://dafny.org/) is a language with built-in contracts, loop invariants and termination checks, and this page proves its [linear search example](https://dafny.org/dafny/OnlineTutorial/guide#arrays) in both tools.
+[Dafny](https://dafny.org/) is a language with built-in contracts, loop invariants and termination checks. Compare the proofs of the [linear search example](https://dafny.org/dafny/OnlineTutorial/guide#arrays) in both tools.
 
 ## Prove a search found the first match
 

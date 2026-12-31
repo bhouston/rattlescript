@@ -1,12 +1,10 @@
 # Use it with AI agents
 
-A contract gives a person something short to review and gives an agent a concrete failure to fix; this page covers the workflow, the skill file, the JSON report, the ways an agent can cheat and contract patterns to copy.
-
-To start in a project that does not use VerifyScript yet, give your agent the prompt in [Set up a project with an agent](agent-setup.md).
+To get started, give your agent the [setup prompt](agent-setup.md).
 
 ## Follow the workflow
 
-The contracts on this page are JSDoc comments. [Common functions](common-functions.md) has whole functions for an agent to start from.
+For working JSDoc examples, see [Common functions](common-functions.md).
 
 1. **Write the contract first,** from the request and not from the code. A person can review it before there is an implementation.
 2. **Write the function** and run the check with JSON output.

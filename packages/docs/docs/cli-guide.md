@@ -4,7 +4,7 @@ description: Use the vsc command to verify JavaScript and TypeScript contracts, 
 
 # CLI guide
 
-This page shows how to run the `vsc` subcommands, starting with `check`, and links to the generated list of flags.
+Start with `vsc check` to verify contracts. Select a command below for its options.
 
 | Command                                             | What it does                                                               | Runs your code |
 | --------------------------------------------------- | -------------------------------------------------------------------------- | -------------- |

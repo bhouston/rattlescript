@@ -5,7 +5,7 @@ sidebar_label: Lemmas and induction
 
 # Specifications, lemmas and induction
 
-This page shows how a [`.vts` module](../vts.md) names a property with a `spec function`, proves a fact once with a `lemma function` and proves recursive code by induction, none of which appears in the emitted JavaScript.
+In a [`.vts` module](../vts.md), name a property with a `spec function` or prove a reusable fact with a `lemma function`. VerifyScript omits both from the JavaScript output.
 
 ## Specify an algorithm
 

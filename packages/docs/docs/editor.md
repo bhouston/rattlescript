@@ -1,6 +1,6 @@
 # See failures in your editor
 
-A plugin for the TypeScript language service underlines each failed contract in `.ts` and `.js` files as you type, with the same results as `vsc check`; this page sets it up, tries it and lists its options and limits.
+The VerifyScript plugin for the TypeScript language service underlines failed contracts in `.ts` and `.js` files as you type. It uses the same checks as `vsc check`.
 
 ## Set it up
 

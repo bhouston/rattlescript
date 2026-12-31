@@ -5,11 +5,9 @@ sidebar_label: Async functions
 
 # Async functions
 
-This page describes what VerifyScript checks in an `async` function and what the function knows after an `await`.
-
 ## Promises and `await`
 
-The contract of an `async` function describes the value that its promise is fulfilled with, and a rejection is a `throw`.
+For an `async` function, write the postcondition for the value you get after `await`. VerifyScript treats a rejection as a `throw`.
 
 ```ts
 /** @ensures result >= 0n */

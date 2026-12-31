@@ -7,6 +7,6 @@
 
 # @verifyscript/docs
 
-This private Docusaurus site hosts the [VerifyScript documentation](https://verifyscript.org/). From the workspace root run `pnpm docs:dev` to preview or `pnpm docs:build` for production. Both commands regenerate the CLI reference from the compiled CLI with clidoc.
+Run `pnpm docs:dev` from the workspace root to preview the [VerifyScript documentation](https://verifyscript.org/). Run `pnpm docs:build` for production. Both commands use clidoc to regenerate the CLI reference from the compiled CLI.
 
-The API tab uses TypeDoc to generate `docs/api/core/` from the JSDoc on public exports in `packages/core/src/index.ts`. Edit the source comments and regenerate the site. Run `pnpm --filter @verifyscript/docs check:api` to check documentation coverage alone.
+TypeDoc generates `docs/api/core/` from JSDoc on public exports in `packages/core/src/index.ts`. Edit those comments and regenerate the site. To check coverage alone, run `pnpm --filter @verifyscript/docs check:api`.

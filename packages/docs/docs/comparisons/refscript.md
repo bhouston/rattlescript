@@ -4,7 +4,7 @@ sidebar_label: RefScript
 
 # VerifyScript versus RefScript
 
-[RefScript](https://github.com/UCSD-PL/refscript) adds predicates to TypeScript types and can [infer bounds inside a loop](https://ranjitjhala.github.io/static/refinement_types_for_typescript.pdf#page=4), and this page ties an index to its array in both tools.
+[RefScript](https://github.com/UCSD-PL/refscript) adds predicates to TypeScript types and can [infer bounds inside a loop](https://ranjitjhala.github.io/static/refinement_types_for_typescript.pdf#page=4).
 
 ## Tie an index to an array
 

@@ -5,8 +5,6 @@ sidebar_label: Functions and parameters
 
 # Functions and parameters
 
-This page lists which calls, parameters, overloads, arrow functions, function parameters and functions inside functions a checked function can use.
-
 | Feature                          | Status      | Notes                                                                                                                                                                                                                                            |
 | -------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Recursion                        | Supported   | Needs `@decreases` with a value that shrinks on every call.                                                                                                                                                                                      |

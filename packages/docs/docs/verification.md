@@ -1,12 +1,12 @@
 # How verification works
 
-This page explains what a passing check means, how VerifyScript reaches that result, what it checks and what you still have to trust. For the intermediate language, the solver queries and proof replay, see [VerifyScript internals](internals/index.md).
+For details on the intermediate language, solver queries and proof replay, see [VerifyScript internals](internals/index.md).
 
 ## What a passing check means
 
-The function met its stated guarantees for every permitted input, in the verifier's model. A permitted input is one that has the declared types and satisfies each `@requires`. The guarantees are each `@ensures` and the built-in checks, such as index bounds, division by zero and safe integer arithmetic.
+A passing check means the function met its guarantees for every permitted input in the verifier’s model. Inputs must match the declared types and satisfy every `@requires` clause. VerifyScript checks each `@ensures` clause and built-in rules such as array bounds, division by zero and safe integer arithmetic.
 
-Four things limit what that tells you:
+Keep four limits in mind.
 
 - **Only what the contract states.** A function with no postconditions can pass the built-in checks without establishing its intended result. Try [`vsc check --review`](ai-agents.md#review-the-contract) to see whether the contract allows more than one result.
 - **Normal returns.** Postconditions are checked for every normal return. A contract cannot say when a function throws, or what holds then. The JSON report lists [possible throws](supported/statements.md#functions-that-throw) under `mayThrow`. For an [async function](supported/async.md), the postconditions describe the value that its promise is fulfilled with, and a rejection is a throw. VerifyScript does not check cancellation, or that a promise ever settles. Stack, time and memory limits are outside the model.

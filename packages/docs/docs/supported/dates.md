@@ -5,8 +5,6 @@ sidebar_label: Dates
 
 # Dates
 
-This page shows how a checked function reads, makes, changes and returns a `Date`.
-
 ## Read a Date
 
 A parameter of a top-level function can be a `Date`, alone or in a union with scalar types, `null` and `undefined`:

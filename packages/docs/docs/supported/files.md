@@ -5,11 +5,9 @@ sidebar_label: Files and imports
 
 # Files, imports and JSX
 
-This page says which code of a file is checked, which forms of `import` and `export` work, and what happens to JSX.
-
 ## Code that is not checked
 
-A file can hold code that VerifyScript does not read, and the functions beside it are still checked. The table applies to a check of named files and to a project check with `--all`:
+VerifyScript can skip some top-level code and still check other functions in the file. The table applies to named files and project checks with `--all`.
 
 | Top-level code without a contract                                                                                                                                                                         | Effect on the check                                                                                                                                                                                                                        |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

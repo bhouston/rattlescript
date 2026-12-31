@@ -5,7 +5,7 @@ sidebar_label: Older JavaScript
 
 # Older JavaScript constructs
 
-This page says, for each older JavaScript construct that VerifyScript leaves out by decision, why no proof can rely on it and what to write instead; [Unsupported features](../unsupported.md) has the short table.
+See [Unsupported features](../unsupported.md) for a quick list of alternatives.
 
 ## CommonJS
 

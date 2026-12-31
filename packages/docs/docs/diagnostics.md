@@ -1,10 +1,8 @@
 # Diagnosing failures and reviewing guarantees
 
-This page shows how to read each kind of failed check and what to do next, and then the commands that turn failures into tests, suggest contracts and review guarantees.
-
 ## What to do with each result
 
-Look at the last line of the failure.
+Match the last line of the diagnostic to the table below.
 
 | Last line                                                       | What it is                                                                 | What to do                                                                                                                                                   |
 | --------------------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
