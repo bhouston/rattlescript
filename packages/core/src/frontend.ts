@@ -3433,10 +3433,16 @@ export function lower(
             const held =
               external || trusted
                 ? undefined
-                : objectUnion(type, checker, numericPolicy, {
-                    ...reading(keys),
-                    ...withUnions(checker, numericPolicy),
-                  });
+                : objectUnion(
+                    type,
+                    checker,
+                    numericPolicy,
+                    {
+                      ...reading(keys),
+                      ...withUnions(checker, numericPolicy),
+                    },
+                    true,
+                  );
             if (held) {
               const what = 'A parameter that can be a scalar or an object';
               firstOrder(param, 'Parameters that can be a scalar or an object');
@@ -3444,6 +3450,17 @@ export function lower(
               records.push({ name: id, ...held });
               params.push(...objectLeaves(id, held));
               continue;
+            }
+            // A tuple beside a scalar is opaque. In particular, a string cannot pass Array.isArray.
+            if (!external && !trusted && given.isUnion()) {
+              const tuples = given.types.filter((t) => checker.isTupleType(t));
+              const kinds = tuples.length && scalarUnion(given, undefined, false, false, tuples);
+              if (kinds) {
+                firstOrder(param, 'A tuple beside a scalar');
+                fixed(param, 'A tuple beside a scalar');
+                params.push({ name: id, sort: 'unknown', refinement: kinds });
+                continue;
+              }
             }
             const either = external || trusted ? undefined : arrayUnion(type, given, checker, numericPolicy);
             if (either) {

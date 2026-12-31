@@ -1492,30 +1492,43 @@ export function arrayUnion(
 
 /**
  * The object in a union with scalars, such as `{ min: number } | number | undefined`, and the kinds of all members for
- * `predicate`. There is none for more than one object type.
+ * `predicate`. For a parameter, several objects can share the same scalar fields.
  */
 export function objectUnion(
   type: ts.TypeNode | undefined,
   checker: ts.TypeChecker,
   policy: Policy,
   reading?: Reading,
+  parameter = false,
 ): { sort: Shape; nil: 'unknown'; kinds: string } | undefined {
   const given = type && checker.getTypeFromTypeNode(type);
   if (!given?.isUnion()) return;
   const objects = given.types.filter((t) => t.flags & ts.TypeFlags.Object);
-  const [held] = objects;
-  if (objects.length !== 1 || !isObject(held!, checker) || held!.getCallSignatures().length) return;
-  // A type of the platform such as Date is no plain object. `scalarUnion` knows those that can be in a union.
-  if (held!.getSymbol()?.declarations?.some(builtIn)) return;
-  // A scalar in the place of the object would not have the kind `object`.
-  if (canBeFalse(held!, checker) || takesScalar(held!, checker)) return;
-  const kinds = scalarUnion(given, nilOf(given), false, false, held);
-  const members = kinds ? membersOf(type!, checker) : [];
+  if (!objects.length || (!parameter && objects.length !== 1)) return;
+  const kinds = scalarUnion(given, nilOf(given), false, false, objects);
+  if (!kinds) return;
+  for (const held of objects) {
+    if (!isObject(held, checker) || held.getCallSignatures().length) return;
+    if (held.getSymbol()?.declarations?.some(builtIn)) return;
+    // A scalar in the place of the object would not have the kind `object`.
+    if (canBeFalse(held, checker) || takesScalar(held, checker)) return;
+  }
+  const members = membersOf(type!, checker);
   const object = members.filter((member) => checker.getTypeFromTypeNode(member).flags & ts.TypeFlags.Object);
-  if (!kinds || object.length !== 1) return;
-  const sort = recordShape(object[0], checker, policy, reading);
-  if (!sort) return;
-  for (const member of members) if (member !== object[0]) refuseRestricted(member, checker, policy);
+  if (object.length !== objects.length) return;
+  const shapes = object.map((member) => recordShape(member, checker, policy, reading));
+  const [first, ...others] = shapes;
+  if (!first || others.includes(undefined)) return;
+  // A member missing a field can supply any value at that key. Keep only identical scalar fields.
+  const sort = !others.length
+    ? first
+    : first.filter(
+        (field) =>
+          typeof field.sort === 'string' &&
+          others.every((shape) => shape!.some((other) => JSON.stringify(field) === JSON.stringify(other))),
+      );
+  if (others.length && !sort.length) return;
+  for (const member of members) if (!object.includes(member)) refuseRestricted(member, checker, policy);
   return { sort, nil: 'unknown', kinds };
 }
 
