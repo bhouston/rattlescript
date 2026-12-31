@@ -158,7 +158,7 @@ import {
 import { forgetPage } from './page-state.js';
 import { matchRead, matchReads, patternArgument } from './lower-matches.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
-import { lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
+import { dictionaryPresence, lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
 import { mathConstant } from './numeric-limits.js';
 import { isGlobal, namesOf } from './scopes.js';
 import {
@@ -3251,6 +3251,11 @@ export function lower(
           }
           if (!external && unreadParameter(param, checker)) {
             firstOrder(param, 'Function parameters');
+            continue;
+          }
+          if (!external && !trusted && dictionaryPresence(param, checker)) {
+            firstOrder(param, 'Dictionary unions');
+            params.push({ name: id, sort: 'unknown' });
             continue;
           }
           const called = trusted
