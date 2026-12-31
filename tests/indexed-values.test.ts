@@ -2,6 +2,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
+import { analyze } from '../packages/core/src/pipeline.js';
+import type { Fn } from '../packages/ir/src/ir.js';
 import { verify } from '../packages/core/src/verify.js';
 
 const root = mkdtempSync(join(tmpdir(), 'verifyscript-array-reads-'));
@@ -87,4 +89,23 @@ export function ${name}(xs: readonly number[]): boolean {
   );
   expect(report.verified).toEqual(['nearOne', 'isOne']);
   expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});
+
+// In a loop over headings, tying the second capture's presence to its text exhausts the
+// solver budget on an invariant about line numbers. Check the lowering directly (#3152).
+test('only the indexed capture of a heading needs a nonempty substring', async () => {
+  const file = save(String.raw`/** @ensures result === '' || line.length > 0 */
+export function heading(line: string): string {
+  const match = line.match(/^(#{1,6})\s+(.+)/);
+  if (!match || match[1] === undefined) return '';
+  return match[1][0] === '#' ? (match[2] ?? '').trim() : '';
+}`);
+  const verifiedFunctions: Fn[] = [];
+  const report = await analyze([file], false, {}, { verifiedFunctions });
+  expect(report.diagnostics).toEqual([]);
+  const flags = verifiedFunctions[0]!.body.filter((stmt) => stmt.kind === 'const' && stmt.name.includes('#there'));
+  expect(flags).toMatchObject([
+    { expr: { kind: 'binary', op: '!==' } },
+    { expr: { kind: 'external', spec: { sort: 'boolean' } } },
+  ]);
 });
