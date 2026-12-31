@@ -736,11 +736,11 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
     const wide = certainRead ? undefined : walk(node, chain, checker, files, reached, keys);
     const early = certainRead ?? wide!.early;
     if (members && ts.isSourceFile(node.parent)) indexed.set(idOf(node.parent.fileName, node.name?.text, ''), members);
-    for (const [key, message] of [...keys, ...(wide?.exposed ?? [])])
+    for (const [key, message] of [...(wide?.abandoned ?? []), ...keys, ...(wide?.exposed ?? [])])
       for (const at of chain) {
         left.set(at, (left.get(at) ?? new Map<string, string>()).set(key, message));
         if (ts.isSourceFile(at.parent))
-          for (const map of wide?.exposed.has(key) ? [exposed, fields] : [fields])
+          for (const map of wide?.exposed.has(key) || wide?.abandoned.has(key) ? [exposed, fields] : [fields])
             map.set(idOf(at.parent.fileName, at.name?.text, key), message);
       }
     // Any field can get a value that this code calculates from the missing one.
@@ -878,6 +878,7 @@ function walk(
   early?: EarlyRead;
   unset: Map<string, string>;
   exposed: Map<string, string>;
+  abandoned: Map<string, string>;
   members?: Set<string>;
 } {
   const wide = !!reached;
@@ -965,11 +966,15 @@ function walk(
   }
   const adds = merged && instance && checker.getIndexInfosOfType(instance).length;
   const members = adds ? new Set(checker.getPropertiesOfType(instance).map(fieldName)) : undefined;
-  if (!fields.size) return { waited, exposed: new Map(), unset: new Map(), ...(members && { members }) };
+  if (!fields.size)
+    return { waited, abandoned: new Map(), exposed: new Map(), unset: new Map(), ...(members && { members }) };
 
   let found: EarlyRead | undefined;
   /** The fields that code which the walk does not follow can read before they are set, each with a message. */
   const exposed = new Map<string, string>();
+  // A throw can leave the object in the hands of another function even though new returns no value.
+  const abandoned = new Map<string, string>();
+  let caught = false;
   let set: Fields = new Set();
   const names = new Map<ts.Symbol, Known>();
   const contents = new Map<string, Known>();
@@ -1591,6 +1596,7 @@ function walk(
       patched,
       leaked,
       capturing.size,
+      caught,
       running.has(code),
       sources.size,
       ...[...set].filter((key) => typeof key === 'string'),
@@ -1638,7 +1644,8 @@ function walk(
     const previous = argumentsOf.get(code);
     argumentsOf.set(code, args);
     const start = copy(set);
-    const outer = [exits, breaks, body, checked, setterValue, emptyReturn] as const;
+    const outer = [exits, breaks, body, checked, setterValue, emptyReturn, caught] as const;
+    caught ||= !!(ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async);
     emptyReturn = checked || invariant ? undefined : emptyReturnGuard(code);
     setterValue = present;
     checked ||= isChecked(code);
@@ -1666,7 +1673,7 @@ function walk(
     if (ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async || isGenerator(code)) set = both(start, set);
     // Another function, which does not throw, can run instead of this one.
     if (guess) set ??= start;
-    [exits, breaks, body, checked, setterValue, emptyReturn] = outer;
+    [exits, breaks, body, checked, setterValue, emptyReturn, caught] = outer;
     strangers = known;
     if (previous) argumentsOf.set(code, previous);
     else argumentsOf.delete(code);
@@ -2432,6 +2439,16 @@ function walk(
     if (!unset.length) return;
     const of = isAccess(node) ? node.expression : undefined;
     const { code, reads, unknown, given } = reached().step(node);
+    if (!caught && (ts.isThrowStatement(node) || reached().canThrow(code))) {
+      const { file, line } = location(node);
+      for (const key of unset) {
+        if (abandoned.has(key)) continue;
+        abandoned.set(
+          key,
+          `The constructor can throw before setting \`${key}\` in line ${line} of ${basename(file)} after other code got the object. Set \`${key}\` first`,
+        );
+      }
+    }
     const own = !!of && known(of, self) === 'object';
     if (leaked && !(of && isOther(of)))
       for (const one of reads) {
@@ -2676,7 +2693,10 @@ function walk(
       else set = both(before, states.reduce(both, end));
     } else if (ts.isTryStatement(node)) {
       const before = copy(set);
+      const outer = caught;
+      caught ||= !!node.catchClause;
       next(node.tryBlock);
+      caught = outer;
       if (node.catchClause) {
         const after = set;
         set = copy(before);
@@ -2797,7 +2817,7 @@ function walk(
 
   // The arguments are older than the new object.
   construct(0, [], true, ({ parameters }) => parameters.map(() => true));
-  // After `throw` there is no object.
+  // The fields left on throwing paths are recorded separately in abandoned.
   const lacks = (key: string) =>
     deleted.has(key) || optional.has(key) || (!set!.has(certainly(key)) && !promised.has(key));
   const left = new Set(set ? [...fields].filter(lacks) : []);
@@ -2811,6 +2831,7 @@ function walk(
   return {
     ...(found && { early: found }),
     exposed,
+    abandoned,
     ...(members && { members }),
     waited,
     unset: new Map([...[...left].map((key): [string, string] => [key, message(key)]), ...unclear]),

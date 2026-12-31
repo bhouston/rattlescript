@@ -499,5 +499,31 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
     }
     return { code: [...seen], reads, unknown };
   }
-  return { step, reach, overrides, functions };
+  // Even a helper with no reference to the new object can interrupt its construction.
+  const throws = new Map<Body, { direct: boolean; calls: Body[] }>();
+  function canThrow(from: Body[]): boolean {
+    if (!from.length) return false;
+    const seen = new Set(from);
+    for (const body of seen) {
+      if (ts.isFunctionLike(body) && ts.getCombinedModifierFlags(body) & ts.ModifierFlags.Async) continue;
+      let cached = throws.get(body);
+      if (!cached) {
+        const calls: Body[] = [];
+        const visit = (node: ts.Node): boolean => {
+          if (ts.isTypeNode(node) || ts.isFunctionLike(node)) return false;
+          if (ts.isThrowStatement(node)) return true;
+          if (ts.isTryStatement(node) && node.catchClause)
+            return visit(node.catchClause) || (!!node.finallyBlock && visit(node.finallyBlock));
+          calls.push(...step(node).code);
+          return !!ts.forEachChild(node, visit);
+        };
+        cached = { direct: !!ts.forEachChild(body, visit), calls };
+        throws.set(body, cached);
+      }
+      if (cached.direct) return true;
+      for (const call of cached.calls) seen.add(call);
+    }
+    return false;
+  }
+  return { step, reach, overrides, functions, canThrow };
 }

@@ -46,6 +46,7 @@ const notFound = new Set([
   'a parameter that is the object or a function',
   'a write in a class that is made elsewhere',
   'a write in a function that a list holds',
+  'a write before throw in a recursion',
   'another prototype',
   'another prototype that a class gives the same object',
   'descriptor of any',
@@ -2880,5 +2881,52 @@ export function claim(a) { return typeof a.x === 'number'; }`;
     const { verified, diagnostics } = await check(text(x), { isolated: true });
     expect(verified).toEqual([]);
     expect(diagnostics.map((d) => d.message).join()).toMatch(/x can be undefined in a new A/);
+  });
+});
+
+describe('a constructor that throws after giving away the object', () => {
+  const open = 'let last: P | undefined;';
+  const fail = "if (a > 5) throw new Error('a');";
+  const parse = `function parse(a: number): number { ${fail} return a; }`;
+  const run = async (body: string, before = '', base = '') => {
+    const source = `${before}
+export class P ${base} {
+  x: number;
+  y: number = 0;
+  constructor(a: number) { ${body} }
+  log(): void { this.get(); }
+  /** @ensures typeof result === 'number' */
+  get(): number { return this.x; }
+  /** @ensures typeof result === 'number' */
+  other(): number { return this.y; }
+}`;
+    return check(source, { ext: 'ts' });
+  };
+
+  test.each([
+    ['a module variable', 'last = this;', open, '', `${fail} this.x = a;`],
+    ['a promise callback', 'void Promise.resolve().then(() => this.log());', '', '', `${fail} this.x = a;`],
+    ['a helper that throws', 'last = this;', open + parse, '', 'this.x = parse(a);'],
+    [
+      'a base constructor',
+      'super();',
+      `${open} class B { constructor() { last = this as P; } }`,
+      'extends B',
+      `${fail} this.x = a;`,
+    ],
+  ])('protects the missing field after an escape through %s', async (_, give, before, base, after) => {
+    const bad = await run(`${give} ${after}`, before, base);
+    expect(bad.verified).not.toContain('P.get');
+    expect(bad.verified).toContain('P.other');
+    expect(bad.diagnostics.map((d) => d.message).join()).toContain('throw before setting `x`');
+    const good = await run(`${give} this.x = 1; ${after}`, before, base);
+    expect(good.verified, JSON.stringify(good.diagnostics)).toContain('P.get');
+  });
+  test.each([
+    `${fail} this.x = a; last = this;`,
+    `last = this; try { ${fail} } catch {} this.x = a;`,
+    'last = this; this.x = a;',
+  ])('does not lose a proof for %s', async (body) => {
+    expect((await run(body, open)).verified).toContain('P.get');
   });
 });
