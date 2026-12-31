@@ -72,7 +72,14 @@ const mixed = (shapes: Shape[], names: string[], policy: Policy): Shape =>
     if (fields.some((f) => f && typeof f.sort !== 'string')) return [];
     const all = fields.map((f) => f && !f.optional && kinds(f, policy));
     const refinement = all.every(Boolean) && [...new Set(all)].join('|');
-    return [{ name, sort: 'unknown', ...(refinement ? { refinement } : { optional: true }) }];
+    return [
+      {
+        name,
+        sort: 'unknown',
+        ...(refinement ? { refinement } : { optional: true }),
+        ...(fields.some((field) => !field || field.optional) && { absentInMember: true as const }),
+      },
+    ];
   });
 
 /** The fields of a tagged union of object types, or undefined for any other type. With `nil`, null and undefined can be beside them. */
@@ -313,9 +320,11 @@ export function wherePresent(when: When | undefined, condition: Expr, inputs: re
 /** The values of a tag, for a message. */
 export const tagValues = ({ sort, values }: When) =>
   sort === 'unknown'
-    ? values === 'object'
-      ? 'an object'
-      : 'an array'
+    ? values === 'NonCallableObject'
+      ? 'a non-callable object'
+      : values === 'object'
+        ? 'an object'
+        : 'an array'
     : listed(values)!
         .map((value) => (typeof value === 'bigint' ? value + 'n' : JSON.stringify(value)))
         .join(' or ');

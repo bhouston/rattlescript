@@ -155,6 +155,44 @@ export function unreadParameter(param: ts.ParameterDeclaration, checker: ts.Type
   return found;
 }
 
+/** A dictionary in a union needs no shape when the only observation is a nullish test. */
+export function dictionaryPresence(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
+  if (!ts.isIdentifier(param.name) || param.initializer || param.dotDotDotToken) return false;
+  const type = checker.getTypeAtLocation(param);
+  if (
+    !type.isUnion() ||
+    // A single nullable record already carries a presence input. Its callers
+    // still have to prove that evaluating the argument is safe.
+    type.types.filter((t) => !(t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined))).length < 2 ||
+    // Strings and arrays have a numeric index too. Keep their scalar or array
+    // representation, including the runtime guards for checked exports.
+    !type.types.some(
+      (t) =>
+        t.flags & ts.TypeFlags.Object &&
+        !t.getProperties().length &&
+        !t.getCallSignatures().length &&
+        !t.getConstructSignatures().length &&
+        (t.getStringIndexType() ?? t.getNumberIndexType()),
+    )
+  )
+    return false;
+  const symbol = valueSymbol(param.name, checker);
+  let tested = false;
+  const accepts = (node: ts.Node): boolean => {
+    if (ts.isIdentifier(node) && node !== param.name && valueSymbol(node, checker) === symbol) {
+      const { parent } = node;
+      if (!ts.isBinaryExpression(parent) || !/^[!=]==?$/.test(parent.operatorToken.getText())) return false;
+      const other = parent.left === node ? parent.right : parent.left;
+      tested = true;
+      return (
+        other.kind === ts.SyntaxKind.NullKeyword || !!(checker.getTypeAtLocation(other).flags & ts.TypeFlags.Undefined)
+      );
+    }
+    return !ts.forEachChild(node, (child) => !accepts(child));
+  };
+  return accepts(param.parent) && tested;
+}
+
 function isUnread(param: ts.ParameterDeclaration, checker: ts.TypeChecker): boolean {
   const { name, parent } = param;
   const type = checker.getTypeAtLocation(param);
