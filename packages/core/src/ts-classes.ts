@@ -356,6 +356,12 @@ export function classesAsJavaScript(
   const classArrays = new Set<ts.TypeAliasDeclaration>();
   // The names of the program have symbols. The numeric types mean the same in every file.
   function annotation(node: ts.TypeNode, same: ts.TypeNode | undefined) {
+    // Inline a scalar record only for fresh method results. A parameter or
+    // a method returning an input object must keep the named type.
+    if (same && ts.isMethodDeclaration(same.parent)) {
+      const record = aliased(same, checker);
+      if (record && jsdocFields(record, 'float64') && returnsLiterals(same.parent)) return type(record);
+    }
     const array = arrayType(same, checker);
     if (!array || array.type === same) return type(node);
     const { element, readonly } = array;
@@ -504,14 +510,7 @@ export function classesAsJavaScript(
         remove(param.type, param.type.getFullStart() - 1);
       }
       if (method.type) {
-        // A fresh object with only scalar fields can use the inline result
-        // form. Keep the named type when a return can share an input object.
-        const alias = ts.isMethodDeclaration(same) && same.type && aliased(same.type, checker);
-        const result =
-          alias && jsdocFields(alias, 'float64') && returnsLiterals(same)
-            ? type(alias)
-            : annotation(method.type, same.type);
-        tags.push('@returns {' + result + '}');
+        tags.push('@returns {' + annotation(method.type, same.type) + '}');
         remove(method.type, method.type.getFullStart() - 1);
       }
       document(method, tags);
