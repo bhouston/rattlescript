@@ -10,7 +10,7 @@ import { fail, replacesNames, Unsupported } from './unsupported.js';
 // A proof relies on the built-ins and on the methods of a class as they are declared. This finds the statements that
 // name what they change, such as `Math.max = f` and `Counter.prototype.next = f`. A property counts by its name, on any
 // object. Every other way to change a built-in or a method at run time is assumed not to happen: one that calculates the
-// name, or that reaches the object through another name, a call or another package.
+// name, or that reaches the object through arbitrary aliases, a call or another package.
 
 /** A stored value, or `unseen` for one that a pattern, a loop or a call supplies. */
 export type Stored = ts.Expression | 'unseen';
@@ -226,7 +226,15 @@ export function reflected(node: ts.Node) {
 }
 
 /** The text of a key, also of one in a constant, as in `Object[key]` with `const key = 'assign'`. */
-const constantKey = (key: ts.Expression) => literalKey(constantValue(key));
+function constantKey(key: ts.Expression): string | undefined {
+  let node = constantValue(key);
+  const seen = new Set<ts.Expression>();
+  while (ts.isIdentifier(node) && !seen.has(node)) {
+    seen.add(node);
+    node = constantValue(node);
+  }
+  return literalKey(node);
+}
 
 /** Whether an expression is `Object` or `Reflect`, or one that another module may export. */
 function reflects(expression: ts.Expression) {
@@ -237,13 +245,23 @@ function reflects(expression: ts.Expression) {
   return !!object && 'text' in object && ['Object', 'Reflect'].includes(object.text as string);
 }
 
+// A built-in or its prototype, including a constant initialized with one. Neither the result of a call
+// nor an arbitrary member such as Array.from has the same identity as its owner.
+function builtinReceiver(given: ts.Expression) {
+  let node = constantValue(given);
+  if (isAccess(node) && accessKey(node)?.text === 'prototype') node = unwrap(node.expression);
+  const name =
+    isAccess(node) && globalObject(node.expression) ? accessKey(node) : ts.isIdentifier(node) ? node : undefined;
+  if (name && intrinsics.has(name.text) && !['undefined', 'NaN', 'Infinity'].includes(name.text)) return name;
+}
+
 /**
  * The name of the built-in in `Math`, `Array.prototype` or `window.Math.max`. In `g.Math.max` it counts too, because
  * `g` can be a module that exports the built-in. A new value for `g.Math` itself only changes `g`.
  */
 function builtin(given: ts.Expression, member = false): ts.MemberName | ts.LiteralExpression | undefined {
   const node = unwrap(given);
-  if (ts.isIdentifier(node)) return intrinsics.has(node.text) ? node : undefined;
+  if (ts.isIdentifier(node)) return intrinsics.has(node.text) ? node : member ? builtinReceiver(node) : undefined;
   if (!isAccess(node)) return;
   const key = accessKey(node);
   if (key && intrinsics.has(key.text) && (member || globalObject(node.expression))) return key;
@@ -279,6 +297,19 @@ export function classBinding(name: ts.Node) {
   return declared && (ts.isClassLike(declared) || ts.isImportSpecifier(declared) || ts.isImportClause(declared))
     ? declared
     : undefined;
+}
+
+// A derived class normally initializes its fields on a fresh instance. Follow local base
+// constructors until one can return a different object, or its implementation is unknown.
+function baseReturnsValue(cls: ts.ClassLikeDeclaration, seen = new Set<ts.Node>()): boolean {
+  const base = cls.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+  if (!base) return false;
+  const parent = classBinding(unwrap(base));
+  if (!parent || !ts.isClassLike(parent) || seen.has(parent) || isAmbient(parent)) return true;
+  seen.add(parent);
+  const body = parent.members.find((m) => ts.isConstructorDeclaration(m) && m.body);
+  if (body && ts.isConstructorDeclaration(body) && !returnsOnly(body.body!, () => false)) return true;
+  return baseReturnsValue(parent, seen);
 }
 
 /** Whether an expression is an object literal, or a constant that holds one. */
@@ -1046,6 +1077,10 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     const [object, key, value] = old ? [callee.expression, call.arguments[0]] : call.arguments;
     const name = old ? 'defineProperty' : reflected(call);
     if (!name || !object || silencesConsole(call)) return;
+    // Reflect.apply gives its second argument to the method as this. Reflect.construct gives
+    // the constructor access to the third argument's prototype through new.target.
+    const receiver = name === 'apply' ? key : name === 'construct' ? value : undefined;
+    if (receiver) refuse(builtinReceiver(receiver));
     const change = (key: string | undefined, value?: Stored, accessor = false, source?: ts.Expression) => {
       if (!globalObject(object)) refuse(builtin(object, true));
       else if (key === undefined || intrinsics.has(key)) reject(object, replaced(key ?? object.getText()));
@@ -1068,8 +1103,19 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     const literal = key && constantKey(key);
     if (name === 'defineProperty') define(literal, value);
     else if (name === 'defineProperties') each(key, define);
-    else if (name === 'setPrototypeOf') define(undefined);
-    else if (name === 'set') change(literal, 'unseen');
+    else if (name === 'setPrototypeOf') {
+      define(undefined);
+      // A member of a newly constructed prototype can replace a method even though setting
+      // the member on the new object alone does not affect any built-in.
+      const proto = key && constantValue(key);
+      const cls = proto && ts.isNewExpression(proto) && classBinding(proto.expression);
+      if (cls && ts.isClassLike(cls))
+        for (const member of cls.members) {
+          if (!member.name || ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) continue;
+          const name = memberKey(member.name);
+          if (name !== undefined) property(name, object, 'unseen');
+        }
+    } else if (name === 'set') change(literal, 'unseen');
     else if (name === 'deleteProperty') {
       remove(object, literal);
       change(literal);
@@ -1112,6 +1158,16 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     if ((ts.isForOfStatement(node) || ts.isForInStatement(node)) && !ts.isVariableDeclarationList(node.initializer))
       target(node.initializer, 'unseen');
     if (ts.isCallExpression(node)) reflective(node);
+    if (ts.isNewExpression(node) && node.arguments?.length) {
+      // A base constructor may return one of the arguments. The derived class initializes
+      // its fields on that object, even if its constructor contains no explicit assignment.
+      const cls = classBinding(node.expression);
+      if (cls && ts.isClassLike(cls) && cls.heritageClauses)
+        for (const arg of node.arguments) {
+          const receiver = builtinReceiver(arg);
+          if (receiver && baseReturnsValue(cls)) refuse(receiver);
+        }
+    }
     // A comparison such as `key === 'prototype'` gives nothing.
     const compared =
       !ts.isSourceFile(node) &&

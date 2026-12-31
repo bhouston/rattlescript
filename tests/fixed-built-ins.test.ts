@@ -291,3 +291,37 @@ test.each([
   ]);
   expect(await verified({ 'a.js': js + code })).not.toContain('abs');
 });
+
+test('a derived initializer can overwrite a built-in in an isolated file', async () => {
+  const source = (argument: string) => `class Same { constructor(/** @type {object} */ o) { return o; } }
+class Derived extends Same { join = () => 'x'; }
+new Derived(${argument});
+/** @param {readonly string[]} xs
+ * @returns {string}
+ * @requires xs.length === 0
+ * @ensures result === '' */
+export function joined(xs) { return xs.join(','); }`;
+  expect(await verified({ 'a.js': source('Array.prototype') }, true)).not.toContain('joined');
+  expect(await verified({ 'a.js': source('{}') }, true)).toContain('joined');
+  const fresh = source('Array.prototype').replace('return o;', 'this.option = o;');
+  expect(await verified({ 'a.js': fresh }, true)).toContain('joined');
+});
+
+test('a direct Error alias in an imported file changes stack values (#2253)', async () => {
+  const files = save({
+    'a.ts': `import { where } from './set.js';
+export class D {
+  t: string = '';
+  mark(): void { this.t = where(); }
+  /** @ensures result === true */
+  ok(): boolean { return typeof this.t === 'string'; }
+}`,
+    'set.ts': `const f: any = (_: any, sites: any) => sites;
+export function where(): any {
+  const E: any = Error;
+  E.prepareStackTrace = f;
+  return new Error('x').stack ?? '';
+}`,
+  });
+  expect((await verify([files[0]!])).verified).not.toContain('D.ok');
+});

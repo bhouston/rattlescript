@@ -146,7 +146,7 @@ With the write before the `throw`, the check fails with `The class invariant of 
 
 - **Fields keep what was written.** Postconditions cover only returns, and nothing undoes the writes before a `throw`. A `catch` sees them.
 - **A call that can throw needs a statement of its own.** `return this.next() + 1` is rejected if `next` can throw. Write `const n = this.next();` first. In a `try`, this holds for each call that writes a field and is followed by more work that can throw.
-- **A constructor can throw,** and its object does not need its invariants then. It must not store that object in a field of another object before it throws.
+- **A constructor can throw.** Its object does not need its invariants then. It must not store that object in a field of another object before it throws. Set fields before giving other code the object, for example by saving `this` in a module variable or passing a callback that uses `this` to `then`. A throw in the constructor or a helper can leave an unset field visible through that reference. VerifyScript rejects proofs that read the missing field even if every normal return sets it. The check follows explicit `throw` statements in available code and can miss implicit exceptions.
 - **Notifications** that the [application can replace](aliasing-and-calls.md#follow-calls-between-methods) cannot be used in a method with a `try`.
 
 ## Async methods

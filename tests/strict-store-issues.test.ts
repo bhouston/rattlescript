@@ -33,6 +33,7 @@ const examples: Example[] = [
   })),
   {
     issue: 762,
+    existingReason: /can be read before the constructor sets it/,
     reader: 'A.bad',
     source: `type Options = { size: number };
 type Part = { options?: Options };

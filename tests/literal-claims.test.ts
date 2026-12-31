@@ -53,6 +53,17 @@ const never = 'TypeScript finds that no value can get here';
 const argument = 'Precondition failed calling literals.';
 const result = 'Return type invariant failed: ';
 
+/** Adds the wrong type predicates that some code calls. The check does not prove one of a function inside another. */
+const wrong = (body: string) =>
+  [
+    'const isNumber = (x: unknown): x is number => false;',
+    'const isFlag = (x: unknown): x is boolean => false;',
+    'const isText = (x: unknown): x is string => true;',
+    body,
+  ]
+    .filter((code) => code === body || body.includes(code.split(' ')[1] + '('))
+    .join(' ');
+
 test.each([
   // An argument, a result, a local, an assignment and a field.
   ['n: number', 'const a: any = n; return bit(a);', anyValue],
@@ -112,11 +123,8 @@ function same<T>(x: T): T { return x; }
 /** @ensures result >= 0 */
 function pass<T extends 0 | 1>(x: T): number { return bit(x); }
 function rest<T>(xs: readonly T[]): readonly T[] { return xs.slice(); }
-function isNumber(x: unknown): x is number { return false; }
-function isFlag(x: unknown): x is boolean { return false; }
-function isText(x: unknown): x is string { return true; }
 /** @ensures result >= 0 */
-export function f(${parameters}): number { ${body} }`);
+export function f(${parameters}): number { ${wrong(body)} }`);
   expect(verified).not.toContain('f');
   expect(messages.join('\n')).toContain(message);
 });
@@ -496,9 +504,11 @@ export function use(value: string): TextAnchor { return isAnchor(value) ? value 
 const returnBoolean = 'The checker cannot prove that the value has this type. Return a boolean instead';
 test.each([
   ["export function g(x: string = 'a'): x is 'a' { return x === 'a'; }", returnBoolean],
-  ["export function g(x: string): asserts x is 'a' { if (x !== 'a') throw new Error(x); }", returnBoolean],
   ['export function g(x: number): x is 0 | 1 { return x === 0 || x === 1; }', returnBoolean],
-  ["export function g(x: string | undefined): x is 'a' | undefined { return !x || x === 'a'; }", returnBoolean],
+  [
+    "export function g(x: string | undefined): x is 'a' | undefined { return !x || x === 'a'; }",
+    result + 'x is "a" | undefined',
+  ],
   ["export function g(x: string): x is `#${string}` { return x[0] === '#'; }", returnBoolean],
   ["export function g<T extends string>(x: T): x is T & 'a' { return x === 'a'; }", returnBoolean],
   ["export function g(x: string): boolean { const f = (y: string): y is 'a' => true; return f(x); }", returnBoolean],

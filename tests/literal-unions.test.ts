@@ -102,7 +102,11 @@ const falsy = 'TypeScript leaves false values such as NaN out of the type of thi
 test.each([
   ['(n: number): number', 'return bit(n && 1);', call('bit')],
   ['(n: number): number', 'const y = n && 1; return bit(y);', call('bit')],
-  ['(n: number): number', 'if (isText(n)) return 0; return bit(n);', call('bit')],
+  [
+    '(n: number): number',
+    'const isText = (x: unknown): x is number => false; if (isText(n)) return 0; return bit(n);',
+    call('bit'),
+  ],
   ['(n: number): 0 | 1', 'return n && 1;', 'Return type invariant failed: 0|1'],
   ['(n: number): 0 | 1 | null', 'return n > 5 ? null : n && 1;', 'Return type invariant failed: 0|1'],
   ['(n: any): Dir', 'return n;', 'got a value that can have another type'],
@@ -135,7 +139,6 @@ test.each([
   ['(d: Dir): Dir', 'd = flip(d); return d;', ''],
 ])('rejects f%s { %s }', async (signature, body, message) => {
   const { verified, messages } = await check(`${types}
-function isText(x: unknown): x is number { return false; }
 function record(r: { b: 0 | 1 }): number { return bit(r.b); }
 function generic<T extends 0 | 1>(x: T): T { return x; }
 ${message ? '' : '/** @ensures result === d */'}

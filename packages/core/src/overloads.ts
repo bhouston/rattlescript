@@ -23,7 +23,7 @@ import { fail } from './unsupported.js';
 import { commentReturnType, commentType } from './syntax.js';
 
 /** The overload signatures of a function, also those of `@overload` tags. */
-function overloads(node: CheckedFunction, checker: ts.TypeChecker) {
+export function overloads(node: CheckedFunction, checker: ts.TypeChecker) {
   const { name } = functionBinding(node);
   const symbol = name && checker.getSymbolAtLocation(name);
   if (!symbol) return [];
@@ -31,7 +31,7 @@ function overloads(node: CheckedFunction, checker: ts.TypeChecker) {
   return signatures.flatMap(({ declaration }) => (declaration && declaration !== node ? [declaration] : []));
 }
 
-function numericNames(node: ts.Node | undefined, checker: ts.TypeChecker) {
+export function numericNames(node: ts.Node | undefined, checker: ts.TypeChecker) {
   const found = new Map<string, ts.Node>();
   (function visit(child: ts.Node) {
     const name = ts.isTypeNode(child) && numericAnnotationName(child, checker);

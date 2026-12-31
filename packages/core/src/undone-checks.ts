@@ -569,12 +569,16 @@ export function unsetField(
       (ts.isVariableDeclaration(holder) && holder.initializer && ts.isObjectLiteralExpression(holder.initializer)));
   const making = ts.findAncestor(read, (n) => ts.isConstructorDeclaration(n) || ts.isPropertyDeclaration(n))?.parent;
   const own = making && ts.isClassLike(making) && (making === cls || mayDerive(making, cls, checker));
-  if (own && !other) return;
+  if (own && !other) {
+    // Code that the constructor does not follow can run a function there at any time.
+    const direct = ts.findAncestor(read, ts.isFunctionLike)?.parent === making;
+    return direct ? undefined : unset(cls.getSourceFile().fileName, cls.name.text, symbol!.name, 'making');
+  }
   const code =
     object?.kind === ts.SyntaxKind.ThisKeyword &&
     ts.findAncestor(read, (n) => ts.isFunctionLike(n) && !ts.isArrowFunction(n));
   if (code && 'body' in code && setsField(code.body as ts.Block | undefined, symbol!.name, read)) return;
-  return unset(cls.getSourceFile().fileName, cls.name.text, symbol!.name);
+  return unset(cls.getSourceFile().fileName, cls.name.text, symbol!.name, 'copy');
 }
 
 // Elements of a fixed argument list, including a tuple written as `[x] as const`.
