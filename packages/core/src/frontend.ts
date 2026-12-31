@@ -62,6 +62,7 @@ import {
   recordFields,
   presentType,
   recordShape,
+  extraFields,
   recordValues,
   rowShape,
   valueShape,
@@ -3411,6 +3412,7 @@ export function lower(
             records.push({ name: id, sort: maybe, nil: sort });
             params.push(...objectLeaves(id, { sort: maybe, nil: sort }));
           } else if (shape) {
+            if (checked && !isAsync(node)) extraFields(param, shape, checker);
             records.push({ name: id, sort: shape });
             params.push(...inputsOf(id, shape));
           } else if (elements) {
