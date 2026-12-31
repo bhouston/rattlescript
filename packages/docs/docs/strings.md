@@ -243,17 +243,30 @@ As in JavaScript, the pattern matches UTF-16 code units, or code points with the
 - `s`, so that `.` matches every code unit.
 - `m`, so that `^` and `$` also match next to a line terminator.
 - `i` uses UTF-16 case pairs, including `é` and `É`. Without `u`, `/k/i` does not match the Kelvin sign.
-- `u`, so that `.` and `[^a]` match a whole surrogate pair, and with the escapes `\u{...}` and `\p{...}`. A property can have at most 16 ranges of characters, such as `\p{ASCII}` and `\p{White_Space}`, and has the characters that it has in the Node.js version that runs `vsc`. Without the flag, `/^.$/` matches no emoji.
+- `u`, so that `.` and `[^a]` match a whole surrogate pair, and with the escapes `\u{...}` and `\p{...}`. Without the flag, `/^.$/` matches no emoji. A property has the characters that it has in the Node.js version that runs `vsc`. See [Unicode properties](#unicode-properties) for what is known of one such as `\p{L}`.
 
 **Rejected**
 
 Everything else reports `Unsupported regular expression`:
 
 - The `g` and `y` flags on `test`, which make it depend on `lastIndex`, and the `v` and `d` flags.
-- Named groups, modifiers, larger properties such as `\p{L}`, `\cX`, octal escapes, an escape of a character that needs none, as in `\q`, and a range with a class at its end, as in `[\d-z]`.
+- Named groups, modifiers, `\p{...}` without the `u` flag, `\cX`, octal escapes, an escape of a character that needs none, as in `\q`, and a range with a class at its end, as in `[\d-z]`.
 - An anchor, a word boundary, a lookahead or a lookbehind in a group that can repeat, as in `/(?:(?!--).)*/`.
 - With the `u` flag, a class with surrogates, such as `.` or `[^a]`, in a group that can repeat or in a lookbehind of several characters. Also a pattern that can match an empty string at a word boundary, a lookahead or a lookbehind, as in `/\B/u`, because Node.js can find such a match inside a surrogate pair.
 - A regular expression in a local variable, unless the code [only tests it](#choose-between-regular-expressions), `exec` and the properties of a regular expression other than [`source`](#name-a-regular-expression).
+
+### Unicode properties
+
+A property of few ranges of characters, such as `\p{ASCII}` or `\p{White_Space}`, is exact. For one with more than 16 ranges, such as `\p{L}`, a class that contains it is exact up to U+00FF. From there on, only its longest ranges surely match, such as the Chinese characters for `\p{L}`, and characters below its first or above its last one surely do not:
+
+```ts
+/** @ensures implies(result, name !== '' && !name.includes(' ')) && implies(name === 'été', result) */
+export function isWord(name: string): boolean {
+  return /^[\p{L}\p{N}]+$/u.test(name);
+}
+```
+
+For any other character both answers are possible, so a claim about it fails with a counterexample that can be impossible. The same test of the same text always has the same answer. Such a property is unsupported in a negative lookahead or lookbehind.
 
 ### Name a regular expression
 

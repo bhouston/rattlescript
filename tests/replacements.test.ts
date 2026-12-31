@@ -72,6 +72,7 @@ const yes = [
   [`s.includes('"') || result === s`, String.raw`return s.replace(/(?<!\\)"/g, '\\"');`],
   ['/^[a-z]*$/.test(s) ? result === s : true', String.raw`return s.replace(/[^\p{ASCII}]+/gu, '-');`],
   ["!result.includes('a')", "return s.replace(/a+/gu, '');"],
+  ['/^[a-z0-9]*$/.test(s) ? result === s : true', String.raw`return s.replace(/[^\p{L}\p{N}]+/gu, '-');`],
   // The same call gives the same text.
   ['result === s.replaceAll(t, v)', 'return s.replaceAll(t, v);'],
   ['result === s.replaceAll(/a/g, (x) => t + x + v)', 'return s.replaceAll(/a/g, (m) => t + (m + v));'],
@@ -121,6 +122,7 @@ const wrong = [
   ["!result.includes('foo')", String.raw`return s.replace(/\bfoo\b/g, '');`],
   [`!result.includes('"')`, String.raw`return s.replace(/(?<!\\)"/g, '');`],
   ['result === s', "return s.replace(/[^a]/gu, '-');"],
+  ['result === s', String.raw`return s.replace(/\p{L}+/gu, '-');`],
 ] as const;
 test('rejects contracts that some replacement breaks, and marks the counterexample', async () => {
   const report = await check(wrong.map(print).join(''));

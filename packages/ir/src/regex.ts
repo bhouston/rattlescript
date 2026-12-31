@@ -15,7 +15,7 @@ const MAX_COUNT = 1000;
 const MAX_TEXTS = 64;
 /** The most elements that lowering visits, with those copies. */
 const MAX_VISITS = 4096;
-/** The most ranges of a set with a Unicode property. The time of the solver grows with a power of their number. */
+/** The most ranges of a set with a Unicode property that stay exact. The solver needs too long for more of them. */
 const MAX_RANGES = 16;
 const lineTerminators = { kind: 'units', units: CharSet.fromCharacters(0xffff, [10, 13, 0x2028, 0x2029]) } as const;
 export const anyUnit: Regex = { kind: 'units', units: CharSet.all(0xffff) };
@@ -73,7 +73,31 @@ interface Pattern {
   /** Why only `membership` is known, and not the match. `branches` is then empty. */
   membershipOnly?: string;
   membership?: Regex;
+  /** Strings that surely match, if `membership` also has strings that may not match. */
+  surely?: Regex;
   match?: Match;
+}
+
+/**
+ * A set with fewer ranges that has all characters of a large set, or that has only characters of it. Both have the same
+ * ones up to U+00FF and the same surrogates.
+ */
+function near(set: CharSet, within: boolean): CharSet {
+  const exact = [
+    { min: 0, max: 0xff },
+    { min: 0xd800, max: 0xdfff },
+  ].flatMap((range) => set.intersect(range).ranges);
+  const others = [
+    { min: 0x100, max: 0xd7ff },
+    { min: 0xe000, max: 0xffff },
+    { min: 0x10000, max: 0x10ffff },
+  ].flatMap((range) => {
+    const { ranges } = set.intersect(range);
+    if (!ranges.length) return [];
+    if (!within) return [{ min: ranges[0]!.min, max: ranges.at(-1)!.max }];
+    return [ranges.reduce((a, b) => (b.max - b.min > a.max - a.min ? b : a))];
+  });
+  return CharSet.empty(set.maximum).union(exact, others);
 }
 
 function unsupported(literal: string, what: string): never {
@@ -144,7 +168,8 @@ function propertySet(raw: string, flags: string): CharSet {
 
 // Lower only our supported subset. The parser accepts Annex B syntax, including identity and octal
 // escapes and character classes with a class escape at a range boundary. Check their original spelling.
-function lower(literal: string): Pattern {
+// `within` is about large sets: whether to find only strings that surely match.
+function lower(literal: string, within = false): Pattern {
   const refuse = (what: string) => unsupported(literal, what);
   const delimiter = literal.lastIndexOf('/');
   const source = literal.slice(1, delimiter);
@@ -170,6 +195,7 @@ function lower(literal: string): Pattern {
   }
 
   const sets = new Map<AST.Element, CharSet>();
+  let large = false;
   /** The characters of a class, an escape or a single character: code points with the u flag, and code units without it. */
   function setOf(node: AST.Character | AST.CharacterSet | AST.CharacterClass): CharSet {
     const known = sets.get(node);
@@ -198,11 +224,14 @@ function lower(literal: string): Pattern {
       node.type === 'CharacterClass'
         ? node.elements.some((part) => part.type === 'CharacterSet' && part.kind === 'property')
         : node.type === 'CharacterSet' && node.kind === 'property';
-    const set = property
+    let set = property
       ? propertySet(node.raw, ignoreCase ? 'iu' : 'u')
       : JS.parseCharSet(node as AST.Character, { dotAll, ignoreCase, unicode });
-    if (property && set.ranges.length > MAX_RANGES)
-      refuse(`a Unicode property of more than ${MAX_RANGES} ranges of characters`);
+    if (property && set.ranges.length > MAX_RANGES) {
+      if (negated(node)) refuse('a large Unicode property in a negative lookahead or lookbehind');
+      large = true;
+      set = near(set, within);
+    }
     sets.set(node, set);
     return set;
   }
@@ -437,6 +466,16 @@ function lower(literal: string): Pattern {
     const last = elements.at(-1)?.raw === '$';
     return { start, end: last, elements: elements.slice(start ? 1 : 0, last ? -1 : undefined) };
   });
+  /** Only the matching strings are known, and with a large set only some that match and some that do not. */
+  const onlyMembership = (what: string, membership: Regex): Pattern => ({
+    branches: [],
+    multiline,
+    lazy,
+    delimitedCapture: false,
+    membershipOnly: what,
+    membership,
+    ...(large && !within && { surely: lower(literal, true).membership }),
+  });
   const parted = edges.some(({ elements }) => elements.some((element) => asserts(element) || refersBack(element)));
   if (parted || edges.some(({ elements }) => elements.some(wide))) {
     if (unicode) tell(highs);
@@ -447,28 +486,27 @@ function lower(literal: string): Pattern {
         if (node.kind === 'lookbehind') tell(lastUnit(node)?.units ?? CharSet.empty(0xffff));
       },
     });
-    return {
-      branches: [],
-      multiline,
-      lazy,
-      delimitedCapture: false,
-      membershipOnly: parted
+    return onlyMembership(
+      parted
         ? 'backreferences, lookahead, lookbehind, word boundaries and anchors inside the pattern'
         : 'a set such as . or [^a] with the u flag',
-      membership: alternatives(pattern.alternatives.map(search)),
-    };
+      alternatives(pattern.alternatives.map(search)),
+    );
   }
   const branches = edges.map(({ start, end: last, elements }) => ({
     start,
     end: last,
     items: elements.map((e) => atom(e)),
   }));
+  if (large) return onlyMembership('a large Unicode property', padded(branches, multiline));
   const parts = pattern.alternatives[0]!.elements;
   const delimitedCapture = parts.length === 3 && parts[1]?.type === 'CapturingGroup';
   return { branches, multiline, lazy, delimitedCapture };
 }
 
 const wideInside = 'a set such as . or [^a] in a repeated group or a lookbehind with the u flag';
+const negated = (node: AST.Node | null): boolean =>
+  !!node && ((node.type === 'Assertion' && 'negate' in node && node.negate) || negated(node.parent));
 const setNode = (node: AST.Element): node is AST.Character | AST.CharacterSet | AST.CharacterClass =>
   node.type === 'Character' || node.type === 'CharacterSet' || node.type === 'CharacterClass';
 const contains = (test: (node: AST.Element) => boolean) =>
@@ -582,10 +620,8 @@ function parsed(literal: string): Pattern {
 }
 
 /** test() succeeds on a substring. Pad each top-level alternative unless an anchor pins that side. */
-export function parseRegex(literal: string): Regex {
-  const pattern = parsed(literal);
-  const { branches, multiline } = pattern;
-  return (pattern.membership ??= alternatives(
+const padded = (branches: Branch[], multiline: boolean): Regex =>
+  alternatives(
     branches.map(({ start, end, items }) => ({
       kind: 'seq',
       items: [
@@ -594,7 +630,19 @@ export function parseRegex(literal: string): Regex {
         end ? (multiline ? lineEnd : nothing) : anything,
       ],
     })),
-  ));
+  );
+
+/** Strings that surely match, and all that may match. Both are the same unless the pattern has a large Unicode property. */
+export function matchBounds(literal: string): { surely: Regex; maybe: Regex } {
+  const pattern = parsed(literal);
+  const maybe = (pattern.membership ??= padded(pattern.branches, pattern.multiline));
+  return { surely: pattern.surely ?? maybe, maybe };
+}
+
+/** The strings that match, for a pattern without a large Unicode property. */
+export function parseRegex(literal: string): Regex {
+  const { surely, maybe } = matchBounds(literal);
+  return surely === maybe ? maybe : unsupported(literal, 'a large Unicode property here');
 }
 
 /** For replacement without capture references, (a|b) and a|b consume exactly the same unit as [ab].

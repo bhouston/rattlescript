@@ -25,7 +25,7 @@ import {
   fixedText,
   literalParts,
   parseMatch,
-  parseRegex,
+  matchBounds,
   type Match,
   maxRepeat,
   overlaps,
@@ -572,7 +572,7 @@ const matchForm =
 /** A regular expression that test() can take, or the reason why not. */
 function parsed(regex: string, node: ts.Node): string {
   try {
-    parseRegex(regex);
+    matchBounds(regex);
     return regex;
   } catch (error) {
     return fail(node, (error as Error).message);

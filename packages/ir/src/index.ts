@@ -39,6 +39,7 @@ export {
   endAlternatives,
   type Place,
   parseMatch,
+  matchBounds,
   parseRegex,
 } from './regex.js';
 export {
