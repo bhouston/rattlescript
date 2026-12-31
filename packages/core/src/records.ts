@@ -618,6 +618,8 @@ export interface Reading {
   keys?: () => Keys | undefined;
   /** Reject a type with a field that cannot be read. */
   all?: boolean;
+  /** A plain array field at the outer level of a union may be tested as an unknown value. */
+  opaqueArrays?: boolean;
   /** Whether a field can be an array: in a parameter that is one object, and in the objects that it always has. */
   arrays?: boolean;
   /** In an element of an array, the fields with an array whose length can be read. */
@@ -677,7 +679,7 @@ function shapeOf(
   type: ts.TypeNode,
   checker: ts.TypeChecker,
   policy: Policy,
-  { open, budget, all, keys, arrays, lengths, unions, freshResult }: Reading = reading(),
+  { open, budget, all, keys, arrays, lengths, unions, freshResult, opaqueArrays }: Reading = reading(),
 ): Shape | undefined {
   if (!found) return;
   const { owner, list } = found;
@@ -713,6 +715,7 @@ function shapeOf(
             ...(all && { all }),
             ...(inner && { keys: inner }),
             ...(arrays && { arrays }),
+            ...(opaqueArrays && { opaqueArrays }),
             ...(lengths && { lengths }),
             ...(unions && { unions }),
           },
@@ -889,7 +892,16 @@ function recordField(
         ...mark,
       };
   }
-  const array = written ? !!arrayType(list, checker) : checker.isArrayType(checker.getNonNullableType(whole));
+  const explicitArray = written && arrayType(list, checker);
+  const array = written ? !!explicitArray : checker.isArrayType(checker.getNonNullableType(whole));
+  if (
+    explicitArray &&
+    reading?.opaqueArrays &&
+    reading.open.length === 1 &&
+    !policy.changes &&
+    anything(checker.getTypeFromTypeNode(explicitArray.element))
+  )
+    return { name, sort: 'unknown', ...mark };
   // An array inside an element is an object of which only the length is known.
   const length: Shape = [{ name: 'length', sort: 'number', refinement: 'uint32' }];
   const nested =
