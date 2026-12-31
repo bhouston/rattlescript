@@ -272,6 +272,8 @@ export function lowerMethod(
         return lowerWith(source, name, mixed, sources, methods, found, integers, known, base);
       } catch (e) {
         if (!(e instanceof Again)) throw e;
+      } finally {
+        methods.checking = undefined;
       }
   };
   let lowered: ReturnType<typeof lowerWith> | undefined;
@@ -4781,6 +4783,7 @@ function lowerWith(
     return member;
   }
   const member = rootDeclaration();
+  methods.checking = ts.isClassElement(member) ? member : undefined;
   const root = base ?? member;
   const checked = lowerCallable(
     type,
