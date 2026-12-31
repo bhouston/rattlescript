@@ -301,3 +301,51 @@ test('two empty parameter patterns keep their own field types and evaluate both 
     'Division by zero',
   );
 });
+
+test('checked exports guard unread arrays and optional records, including their numeric ranges', async () => {
+  const file = save(
+    `import type { uint8 } from '@verifyscript/core';
+/** @ensures result >= 0 */
+export function g(o: { readonly xs: readonly uint8[]; readonly ys?: readonly uint8[] }): number {
+  return o.xs.length;
+}
+/** @ensures result === o.a */
+export function f(o: { readonly a: uint8; readonly d?: { readonly e: uint8 } | null }): number {
+  return o.a;
+}
+/** @ensures result === 1 */
+export function required(o: { readonly ys: readonly { readonly n: uint8 }[] }): number {
+  return 1;
+}
+/** @ensures result === 2 */
+export function nested(o: { readonly data: { readonly xs: readonly uint8[] } }): number {
+  return 2;
+}`,
+    'ts',
+  );
+  const result = await compile([file], { checkedExports: true });
+  expect(result.diagnostics).toEqual([]);
+  const { javascript, arrayScans } = result.outputs[0];
+  const { g, f, required, nested } = await load(javascript);
+  expect(g({ xs: [] })).toBe(0);
+  expect(g({ xs: [1], ys: undefined })).toBe(1);
+  expect(g({ xs: [], ys: [0, 255] })).toBe(0);
+  for (const ys of [7, null, [300], Array(1)]) expect(() => g({ xs: [], ys })).toThrow(/invalid argument o.ys/);
+  expect(() =>
+    g({
+      xs: [],
+      get ys() {
+        throw new Error('getter ran');
+      },
+    }),
+  ).toThrow(/invalid argument o.ys/);
+  expect(f({ a: 1 })).toBe(1);
+  for (const d of [undefined, null, { e: 255 }]) expect(f({ a: 1, d })).toBe(1);
+  for (const d of [7, {}, { e: 300 }]) expect(() => f({ a: 1, d })).toThrow(/invalid argument o.d/);
+  expect(required({ ys: [{ n: 255 }] })).toBe(1);
+  for (const o of [{}, { ys: 7 }, { ys: [{ n: -1 }] }]) expect(() => required(o)).toThrow(/invalid argument o.ys/);
+  expect(nested({ data: { xs: [0] } })).toBe(2);
+  for (const data of [{}, { xs: 7 }, { xs: [300] }])
+    expect(() => nested({ data })).toThrow(/invalid argument o.data.xs/);
+  expect(arrayScans).toEqual(['g.o.xs', 'g.o.ys', 'required.o.ys', 'nested.o.data.xs']);
+});
