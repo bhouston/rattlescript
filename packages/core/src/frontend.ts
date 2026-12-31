@@ -69,7 +69,7 @@ import {
 import { callbackContracts } from './callback-contract.js';
 import { genericStep } from './callback-context.js';
 import { calledParameter, functionType } from './function-parameters.js';
-import { genericField, resultField } from './generic-fields.js';
+import { genericField, resultField, projectedIdentity } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
 import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
@@ -2347,7 +2347,8 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
             !(resultType.flags & ts.TypeFlags.Unknown)
           ) {
             const [given, own] = [
-              sortParts(fn.sort).base === identitySort && resultType === returnType(lowering.declaration, checker)
+              (sortParts(fn.sort).base === identitySort || isGeneric(sortParts(fn.sort).base)) &&
+              resultType === returnType(lowering.declaration, checker)
                 ? fn.sort
                 : scalarSort(resultType, param, undefined, checker, lowering.policy, true),
               fn.sort,
@@ -3536,7 +3537,8 @@ export function lower(
         const unionResult =
           plain && !external && !givesPromise(node) ? arrayUnion(written, result, checker, numericPolicy) : undefined;
         const stringOrArray = unionResult?.kinds === 'string|Array' ? unionResult.sort : undefined;
-        const whole = identityResult || !!stringOrArray || !!scalarUnion(result, undefined, true);
+        const projection = plain && !external && !givesPromise(node) && projectedIdentity(node, written, checker);
+        const whole = identityResult || !!projection || !!stringOrArray || !!scalarUnion(result, undefined, true);
         const object = plain && !whole ? objectResult(node, checker, numericPolicy) : undefined;
         // With 'results', a claim about the array changes the mode.
         const refused = float64 && !numericPolicy.mixed && !uncallable && !trusted;
@@ -3682,7 +3684,9 @@ export function lower(
                 ? (object?.nil ?? 'boolean')
                 : stringOrArray
                   ? 'unknown'
-                  : scalarSort(result, node, written, checker, numericPolicy, !external && !proofOnly(node));
+                  : projection
+                    ? scalarSort(checker.getTypeFromTypeNode(projection), node, projection, checker, numericPolicy)
+                    : scalarSort(result, node, written, checker, numericPolicy, !external && !proofOnly(node));
         const fresh = !external && freshTag(node);
         if (fresh && !hasDate(result)) fail(fresh, '@fresh is supported only for a function that returns a Date');
         const changing = !trusted && !uncallable && writes.signature(node, name, numericPolicy);
