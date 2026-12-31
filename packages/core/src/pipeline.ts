@@ -150,7 +150,7 @@ function connectedFiles(
       const target = specifier && checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
       if (!target || (!relativePath(specifier.text) && !aliased(target))) continue;
       // It describes a file that is not code, which `checkModule` tests.
-      if (assetDeclaration(target.fileName)) continue;
+      if (assetDeclaration(target.fileName) || target.flags & ts.NodeFlags.JsonFile) continue;
       yield {
         dependency: resolve(target.fileName),
         typesOnly: loadsNothing(node, verbatim),
