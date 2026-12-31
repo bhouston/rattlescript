@@ -63,6 +63,8 @@ The real insertion is on one line, the original comment stays in place, and an i
 
 **`@snapshot dx = x - y`** becomes `const dx = __verifyscript_js_snapshot(x - y)` before the clauses. A local of the body with that name puts the rest of the body in a block of its own. A call of a function does not run its body, so the lowering puts the value of a snapshot into each `@ensures` that reads it, as a `binding`.
 
+**Names in postconditions.** The inserted postcondition normally gets its result type from `ReturnType<typeof f>`. A parameter or a hoisted `var` can hide `f` even at the first line of the function. In that case the marker uses the written return type or `unknown`, and lowering reads the implementation’s result type.
+
 **`Math.sign || function (x) { ... }`** with a contract becomes an arrow function, like each function expression with a contract. `boundExpressions` keeps the built-in in a comment before it, and `insertClauses` writes `if (__verifyscript_js_native('Math.sign')) return Math.sign(x);` after the clauses. The frontend gives that call a boolean that nothing determines, so the contract is proved for both functions.
 
 **Comments inside a body** become calls in the same way. `@invariant` and `@decreases` before a loop go to the start of its body. `@assert` and the use of a lemma, `@lemma name(a)`, go before their statement. `bodyComments` in [contract-expression.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/contract-expression.ts) finds them. A tag that nothing reads is an error.

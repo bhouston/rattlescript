@@ -1,3 +1,4 @@
+import { bindingsFrom, scopeOf } from './scopes.js';
 import { contains, stableModuleVar } from './var-scope.js';
 import { clauseSyntax } from './clause-syntax.js';
 import { callbackAlias, callbackTags } from './callback-contract.js';
@@ -449,7 +450,13 @@ function insertClauses(file: string, input: string, functions: readonly Contract
       const start = text.length;
       text += (assigned && 'const ' + assigned) + prefix + kind + '(';
       if (kind === 'ensures' && expr) {
-        // A parameter can hide the function itself.
+        // A parameter or a hoisted var can hide the function, even after the
+        // block around the original body moves lexical bindings out of the way.
+        const hidden =
+          !!fn &&
+          !!body &&
+          !method &&
+          bindingsFrom(name, fn, body).some((id) => ts.isVariableDeclaration(id.parent) && scopeOf(id) === fn);
         // Outside of a generic function its type parameters are unknown.
         const written = fn?.type ?? commentReturnType(node);
         const generic =
@@ -458,14 +465,14 @@ function insertClauses(file: string, input: string, functions: readonly Contract
         // constant can have a wider result than its function.
         const hasOverloads = !method && overloaded(node);
         const own = hasOverloads || (!method && !!fn && ts.isVariableDeclaration(fn.parent) && !!fn.parent.type);
-        const declared = (method || generic || own || params.has(name)) && written;
-        // Without a declared result an overload needs unknown in the marker. Lowering reads
+        const declared = (method || generic || own || hidden || params.has(name)) && written;
+        // An overload or a hidden name with no declared result needs unknown in the marker. Lowering reads
         // the inferred result of the implementation itself.
         let resultType = declared
           ? own && declared.kind === predicate
             ? 'boolean'
             : declared.getText()
-          : hasOverloads
+          : hasOverloads || hidden
             ? 'unknown'
             : 'ReturnType<typeof ' + name + '>';
         // The contract of an async function describes the value that its promise is fulfilled with, and that of an async
