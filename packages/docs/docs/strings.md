@@ -140,7 +140,7 @@ export function fileName(path: string): string {
 - After `const p = s.split(',')`, a guard such as `p.length > 3` proves that `p[3]` exists.
 - `const [name, value = ''] = line.split('=')` reads the parts one by one. A name without a default can be `undefined`, except the first one. The pattern takes no `...rest`. Use `slice` for that.
 - An empty separator gives the code units, so `''.split('')` has no parts. A separator that is a parameter can be empty, so `s.split(separator)[0]` can be `undefined` unless the contract says `separator !== ''`.
-- `s.split(',', n)` keeps the first `n` parts. The limit is an integer, and JavaScript takes it modulo 2<sup>32</sup>, so 0 gives no parts and -1 gives all of them.
+- `s.split(',', n)` keeps the first `n` parts. The limit is any number. JavaScript drops its fraction and takes it modulo 2<sup>32</sup>, so 0, 0.5, `NaN` and `Infinity` give no parts and -1 gives all of them. For a limit that is not a safe integer, VerifyScript knows only that there are at most `n` parts if `n` is not negative.
 
 ### Use the whole array
 

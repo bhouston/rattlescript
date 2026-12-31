@@ -85,7 +85,7 @@ export const constantRegExp = (lowering: Lowering, node: ts.Expression) =>
 // the array needs all parts, of which less is known.
 const maxPart = 8;
 const separatorForm =
-  'split needs a string or a regular expression as the separator, and at most an integer as the limit. A regular expression is a literal in the call or a constant';
+  'split needs a string or a regular expression as the separator, and at most a number as the limit. A regular expression is a literal in the call or a constant';
 const splitForm = `The array of a split without a name supports [index], .length, .at(index), .pop(), .shift(), join and the searches of an array. The index of .at(index) is a literal from 0 to ${maxPart}, or -1. For another use, give it a name, as in const parts = s.split(',')`;
 const splitInCallback =
   'Inside a callback or a quantifier, only a part at a literal index can be read from a split, with a string as the separator and without a limit';
@@ -307,7 +307,9 @@ function partsOf(lowering: Lowering, split: ts.CallExpression, operand: Expr, sc
     text === undefined
       ? lowering.expected(given!, scope, mode, 'string')
       : { kind: 'literal', loc: location(given!), value: text };
-  let limit = most && lowering.expected(most, scope, mode, 'number');
+  const bound = most && lowering.expression(most, scope, mode);
+  // The engine converts a float64 to an integer, as JavaScript does, so any number is a limit.
+  let limit = bound && (bound.sort === 'float64' ? bound.expr : convert(bound, 'number', most));
   // The solver need not calculate the remainder of a literal such as -1.
   if (limit?.kind === 'unary' && limit.op === '-' && limit.operand.kind === 'literal')
     limit = { ...limit.operand, value: 0 - Number(limit.operand.value) };

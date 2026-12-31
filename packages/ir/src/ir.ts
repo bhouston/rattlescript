@@ -405,7 +405,7 @@ export type Expr = { loc: Location } & (
   // Array.from consumes a fresh matchAll iterator and maps each whole match to its length.
   | { kind: 'matchLengths'; operand: Expr; regex: string; floating: boolean }
   // The parts of a string between the matches of a separator, which is the literal of a RegExp if `regex` is given.
-  // At most `limit` parts are kept, modulo 2^32.
+  // At most `limit` parts are kept, modulo 2^32. It is a number or a float64.
   | { kind: 'parts'; operand: Expr; separator: Expr; regex?: string; limit?: Expr }
   // `Object.keys(o)`: a new array of strings, about which nothing else is known. `checks` prove that there is an object.
   // With valuesOf, a parallel array of unknown values of the same length as the named keys.

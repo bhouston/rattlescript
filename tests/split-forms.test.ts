@@ -25,7 +25,7 @@ const texts = ['', ',', 'a', 'a,b', ',a,,b', 'aaa', 'a\r\nb\rc\n', 'x and y or z
 const samples: Record<string, unknown[]> = {
   s: texts,
   t: ['', ',', 'a', 'aa', '$&', '\n'],
-  n: [0, 1, 2, 3, -1, 2 ** 32, 2 ** 32 + 1, 0.5, NaN],
+  n: [0, 1, 2, 3, -1, 2 ** 32, 2 ** 32 + 1, 0.5, 1.5, -0.5, 2 ** 53, NaN, Infinity, -Infinity],
 };
 
 /** The claims hold in Node for the samples, and the verifier proves them. */
@@ -281,7 +281,7 @@ test.each([
   ['return s.split(/(,)|;/)[0];', 'a capturing group in split'],
   ['return s.split(/^a|b/)[0];', 'the anchors ^ and $ in split'],
   ['return s.split(/a*|b/)[0];', 'a pattern that can match an empty string'],
-  ["return s.split(',', 1.5)[0];", 'integer'],
+  ["return s.split(',', n > 1 ? n : undefined)[0];", 'Expected number, got number|undefined'],
   ["return a.every((x) => x.split(',').includes('a')) ? 'a' : '';", 'Inside a callback or a quantifier'],
   ["return s.split(',').at(-2) ?? '';", 'or -1'],
 ])('refuses %s', async (body, message) => {
@@ -301,6 +301,29 @@ test('no part has a character that a replacement removed', async () => {
   const wrong = `/** @ensures ${claim} */\nexport function f(s: string): readonly string[] { ${lines('$&')} }`;
   expect((await check(wrong)).verified).toEqual([]);
 }, 60_000);
+
+test('any number can be a limit', async () => {
+  const [params, split] = ['s: string, n: number', "return s.split(',', n);"];
+  await prove([
+    [params, 'readonly string[]', '!(n >= 0) || result.length <= n', split],
+    [params, 'readonly string[]', "result.length <= s.split(',').length", split],
+    [params, 'readonly string[]', '!(Number.isNaN(n) || (n > -1 && n < 1)) || result.length === 0', split],
+    [params, 'readonly string[]', 'result.length === 0 || s.startsWith(result[0])', split],
+    ['s: string', 'number', 'result <= 1', "return s.split(',', 1.5).length;"],
+    ['s: string', 'number', 'result === 0', "return s.split(',', NaN).length + s.split(',', Infinity).length;"],
+    ['s: string', 'number', 'result === 0', "return s.split(',', -0.5).length + s.split(',', 2 ** 32).length;"],
+  ]);
+  const f = (requires: string, ensures: string) => `/** @requires ${requires}
+ * @ensures ${ensures} */
+export function f(s: string, n: number): readonly string[] { ${split} }`;
+  expect((await check(f('Number.isInteger(n) && n >= 0', 'result.length <= n'))).messages).toEqual([]);
+  for (const [requires, ensures] of [
+    ['true', 'result.length <= n'],
+    ['true', "result.length === s.split(',').length"],
+    ['n >= 1', 'result.length >= 1'],
+  ] as const)
+    expect((await check(f(requires, ensures))).messages, ensures).toEqual(['Postcondition failed']);
+}, 240_000);
 
 test('works on JavaScript, with the built-in functions only', async () => {
   const code = (own: string) => `${own}
