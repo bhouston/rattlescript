@@ -42,7 +42,16 @@ import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, measurement, objectPath, presence, setField } from './lower-objects.js';
 import { genericPattern, heldRecord } from './generic-fields.js';
 import { matchLocal } from './lower-matches.js';
-import { bindRecord, changedRecord, elementAssign, mergedLocal, ofRecord, recordLocal } from './lower-records.js';
+import { calledParameter, parameterCall } from './function-parameters.js';
+import {
+  bindPath,
+  bindRecord,
+  changedRecord,
+  elementAssign,
+  mergedLocal,
+  ofRecord,
+  recordLocal,
+} from './lower-records.js';
 import { defaultsPattern } from './lower-tables.js';
 import {
   chained,
@@ -104,6 +113,44 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     const matches = !ghost && (patternLocal(lowering, d, scope) ?? matchLocal(lowering, d, scope));
     if (matches) return matches;
     const note = d.type ?? commentType(d);
+    if (
+      !ghost &&
+      !note &&
+      flags === ts.NodeFlags.Const &&
+      ts.isIdentifier(d.name) &&
+      d.initializer &&
+      ts.isCallExpression(d.initializer)
+    ) {
+      const call = d.initializer;
+      const callee = calledParameter(lowering, call);
+      const type = callee && lowering.fn.functions?.[callee];
+      if (type && type.second) {
+        const projection = parameterCall(lowering, call, scope, executable, false, 0)!.expr;
+        if (projection.kind !== 'apply') return fail(call, 'Expected a pure callback');
+        const loc = location(call);
+        const made: Stmt[] = [];
+        // Evaluate the arguments once before projecting both components.
+        const args = projection.args.map((expr): Expr => {
+          const name = lowering.freshCallbackBinding();
+          made.push({ kind: 'const', name, expr, loc });
+          return { kind: 'var', name, loc };
+        });
+        const name = lowering.freshCallbackBinding();
+        const sort = [type.sort, type.second].map((item, index) => {
+          const key = name + '.' + index;
+          scope.set(key, item);
+          made.push({
+            kind: 'const',
+            name: key,
+            loc,
+            expr: { ...projection, args, sort: item, name: index ? projection.name + ', item 1' : projection.name },
+          });
+          return { name: String(index), sort: item };
+        });
+        bindPath(lowering, d.name, { name, sort }, scope);
+        return made;
+      }
+    }
     const record =
       !ghost &&
       (undefinedLocal(lowering, d, scope) ??

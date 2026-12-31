@@ -795,6 +795,8 @@ export interface FunctionType {
   /** The sort of a collection stands for a Map parameter. */
   params: (Sort | ArraySort | CollectionSort)[];
   sort: Sort;
+  /** For a readonly pair, sort describes the first item. */
+  second?: Sort;
   void?: true;
   /** The parameter is a `Promise<T>` of an async function, and each read of it is a `fresh` call without arguments. */
   promise?: true;
