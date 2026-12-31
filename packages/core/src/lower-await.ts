@@ -732,6 +732,26 @@ export function awaited(
     if (lowering.parts.has(node)) return;
     fail(node, unnamedParse);
   }
+  // Resolve preserves primitives. For an object it can instead invoke a user-defined then.
+  if (
+    ts.isCallExpression(value) &&
+    !ts.isOptionalChain(value) &&
+    !value.typeArguments &&
+    ts.isPropertyAccessExpression(value.expression) &&
+    value.expression.name.text === 'resolve' &&
+    ts.isIdentifier(value.expression.expression) &&
+    value.expression.expression.text === 'Promise' &&
+    platformGlobal(value.expression.expression, checker) &&
+    checker.getSymbolAtLocation(value.expression.name)?.declarations?.every(builtIn) &&
+    value.arguments.length === 1
+  ) {
+    const arg = value.arguments[0]!;
+    if (!ts.isSpreadElement(arg) && immutable(checker.getTypeAtLocation(arg))) {
+      const result = lowering.expression(arg, scope, mode, use);
+      if (['number', 'bigint', 'string', 'boolean', 'float64', 'float32'].includes(result.sort)) return result;
+      fail(arg, 'Resolve a primitive number, bigint, string or boolean');
+    }
+  }
   if (lowering.methods && ts.isCallExpression(value)) {
     const result = lowering.expression(value, scope, mode, use);
     if (result.sort === 'object') fail(value, 'Unsupported await of an object');

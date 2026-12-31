@@ -2576,3 +2576,15 @@ test.each([
   expect(report.verified).not.toContain('f');
   expect(report.messages.join('\n')).toContain(message);
 });
+
+test('awaiting Promise.resolve of a number preserves the value', async () => {
+  const source = `/** @ensures target: Object.is(result, n) */
+export async function next(n: number): Promise<number> {
+ const value = await Promise.resolve(n);
+ return value;
+}`;
+  expect(await check(source)).toMatchObject({ verified: ['next'], diagnostics: [] });
+  expect((await check(source.replace('Object.is', '!Object.is'))).diagnostics).toMatchObject([
+    { line: 1, clause: 'target', message: 'Postcondition failed', counterexample: { n: expect.any(String) } },
+  ]);
+});
