@@ -1,6 +1,6 @@
 import { marker } from './contract-expression.js';
 import ts from 'typescript';
-import { innerDeclaration } from './local-functions.js';
+import { innerDeclaration, localFunctionField, isScalar } from './local-functions.js';
 import { aliased, arraySort, arrayType, declared, nilOf, primitive, refuseAny, scalarSort } from './declared-sorts.js';
 import type { ArraySort, Expr, Sort, Stmt } from '@verifyscript/ir';
 import {
@@ -479,6 +479,21 @@ export function assign(
   if (!assignment && !step) return;
   const left = target ?? (assignment ? assignment.left : step!.operand);
   if (!saved && assignment && ts.isExpressionStatement(node)) {
+    const field = localFunctionField(lowering, left);
+    if (field) {
+      if (
+        scope.has(field) ||
+        assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+        node.parent !== declaration.body ||
+        node.expression !== assignment
+      )
+        fail(left, 'Set a local function property once in the body of the enclosing function');
+      const value = lowering.expression(assignment.right, scope, executable);
+      if (!isScalar(value.sort) || value.object)
+        fail(assignment.right, 'A local function property needs a scalar value');
+      scope.set(field, value.sort);
+      return [{ kind: 'const', name: field, expr: value.expr, loc }];
+    }
     const pairs = lowering.literalStores(assignment);
     if (
       pairs?.every(({ target }) => {
