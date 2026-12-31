@@ -1234,7 +1234,7 @@ const canBeNull = ({ params }: Fn, { name }: ts.ParameterDeclaration) =>
 
 function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: Location): Stmt[] {
   const { fn } = lowering;
-  if (lowering.stringOrArray) {
+  if (lowering.scalarOrArray) {
     const arms = returnedArms(lowering, value, scope, (arm, inner) => returned(lowering, arm, inner, loc));
     if (arms) return arms;
     const before: Stmt[] = [];
@@ -1243,11 +1243,12 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
       value,
       scope,
       executable,
-      lowering.stringOrArray,
+      lowering.scalarOrArray.sort,
       true,
       chained(lowering, scope, before),
     );
-    const operand = array ? array.expr : lowering.expected(value, scope, executable, 'string');
+    const scalar = lowering.scalarOrArray.kinds === 'string|Array' ? 'string' : lowering.policy.defaultSort;
+    const operand = array ? array.expr : lowering.expected(value, scope, executable, scalar);
     return [...before, { kind: 'return', loc, expr: { kind: 'convert', target: 'unknown', operand, loc } }];
   }
   if (fn.collectionResult) {
@@ -2338,7 +2339,10 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
             !fn.fields &&
             !fn.arrayResult &&
             !fn.recordResult &&
-            !(signature.stringOrArray && scalarUnion(resultType, undefined, false, true) === 'string|Array') &&
+            !(
+              signature.scalarOrArray &&
+              scalarUnion(resultType, undefined, false, true) === signature.scalarOrArray.kinds
+            ) &&
             !(resultType.flags & ts.TypeFlags.Unknown)
           ) {
             const [given, own] = [
@@ -3530,8 +3534,9 @@ export function lower(
         const written = resultAnnotation(node, checker);
         const unionResult =
           plain && !external && !givesPromise(node) ? arrayUnion(written, result, checker, numericPolicy) : undefined;
-        const stringOrArray = unionResult?.kinds === 'string|Array' ? unionResult.sort : undefined;
-        const whole = identityResult || !!stringOrArray || !!scalarUnion(result, undefined, true);
+        const scalarOrArray =
+          unionResult?.kinds === 'string|Array' || unionResult?.kinds === 'number|Array' ? unionResult : undefined;
+        const whole = identityResult || !!scalarOrArray || !!scalarUnion(result, undefined, true);
         const object = plain && !whole ? objectResult(node, checker, numericPolicy) : undefined;
         // With 'results', a claim about the array changes the mode.
         const refused = float64 && !numericPolicy.mixed && !uncallable && !trusted;
@@ -3675,7 +3680,7 @@ export function lower(
               ? 'number'
               : returnsVoid || fields
                 ? (object?.nil ?? 'boolean')
-                : stringOrArray
+                : scalarOrArray
                   ? 'unknown'
                   : scalarSort(result, node, written, checker, numericPolicy, !external && !proofOnly(node));
         const fresh = !external && freshTag(node);
@@ -3689,7 +3694,7 @@ export function lower(
           returnsVoid,
           ...(uncallable && { uncallable }),
           ...(factory && { jsxFactory: factory }),
-          ...(stringOrArray && { stringOrArray }),
+          ...(scalarOrArray && { scalarOrArray }),
           ...(trusted && { trusted }),
           preconditions: 0,
           objects,
@@ -3710,6 +3715,10 @@ export function lower(
               (arrayResult && !missing && !trusted && !givesPromise(node) && returnsInput(node, checker)
                 ? { sharesInput: true }
                 : { newArray: true })),
+            ...(scalarOrArray &&
+              !trusted &&
+              !givesPromise(node) &&
+              returnsInput(node, checker) && { sharesInput: true }),
             ...(recordsResult && { recordResult: recordsResult }),
             ...(callback && { callback }),
             ...(callbackContract && { callbackContract }),
