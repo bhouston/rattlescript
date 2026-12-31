@@ -2,7 +2,16 @@ import { isEntryDeclaration } from './entry-value.js';
 import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import { proofImport } from './proof-imports.js';
-import { arrowIn, frozenValue, onlyTested, tableOf, tableProblem, unwrap, type Table } from './constant-tables.js';
+import {
+  iterationTable,
+  arrowIn,
+  frozenValue,
+  onlyTested,
+  tableOf,
+  tableProblem,
+  unwrap,
+  type Table,
+} from './constant-tables.js';
 import {
   assetDeclaration,
   assetExtension,
@@ -210,6 +219,7 @@ function keyNames(key: ts.Expression, checker: ts.TypeChecker, seen: readonly ts
 
 /** Why the contents of a lookup table are unknown, or undefined if they are known. */
 function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker: ts.TypeChecker, constants: Constants) {
+  if (typeof table === 'object' && iterationTable(d, table)) return;
   return typeof table === 'string'
     ? table
     : tableProblem(

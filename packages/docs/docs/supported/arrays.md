@@ -236,6 +236,8 @@ A function can use `has`, `size`, `get(k) ?? fallback` and [updates to a local](
 
 ## Lookup tables
 
+A private top-level array of up to 16 arrow functions can be searched with `for (const pass of passes) { if (pass(a) === pass(b)) return true; }`. For pairs of a string and a regular expression, use `for (const [name, pattern] of kinds) { if (pattern.test(text)) return name; }`. Use the table only for these searches. Omit the stateful flags `g` and `y`.
+
 A function can read a table that a top-level `const` lists in full, and the contents count in the proof.
 
 ```ts
