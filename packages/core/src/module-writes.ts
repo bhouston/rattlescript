@@ -2,6 +2,7 @@ import { isEntryDeclaration } from './entry-value.js';
 import ts from 'typescript';
 import { bodyTags, clauseCalls, confusedLimit, limitName, operations, trustedBody } from './contract-expression.js';
 import { errorChecks } from '@verifyscript/ir';
+import { javascriptFile } from './extensions.js';
 import { bindingName, unnamedType } from './jsdoc-numeric.js';
 import { bindingOf, bindingsOf, isAmbient, isFileVar, isGlobal, isVoidZero, namesOf } from './scopes.js';
 import { fail, replacesNames, Unsupported } from './unsupported.js';
@@ -379,6 +380,14 @@ function plainName(use: ts.Node): ts.Identifier | undefined {
     : name;
 }
 
+/** Where a variable or a function gets a value: its declaration, and each store in it. */
+const storesOf = (name: ts.Identifier) =>
+  namesOf(name.getSourceFile())
+    .get(name.text)!
+    .filter(
+      (at) => at === name || (bindingOf(at) === name && (isStored(at) || ts.isShorthandPropertyAssignment(at.parent))),
+    );
+
 const isStackOption = (given: ts.Expression, key: string) => {
   const node = unwrap(given);
   if (!ts.isPropertyAccessExpression(node) || node.name.text !== key) return false;
@@ -394,11 +403,7 @@ const isStackOption = (given: ts.Expression, key: string) => {
 function holdsStackOption(use: ts.Identifier, key: string): boolean {
   const name = plainName(use);
   if (!name || !ts.isVariableDeclaration(name.parent)) return false;
-  const stores = namesOf(use.getSourceFile())
-    .get(use.text)!
-    .filter(
-      (at) => at === name || (bindingOf(at) === name && (isStored(at) || ts.isShorthandPropertyAssignment(at.parent))),
-    );
+  const stores = storesOf(name);
   const code = codeAround(use);
   if (!code || stores.some((at) => codeAround(at) !== code)) return false;
   const before = stores.filter((at) => at.pos < use.pos);
@@ -452,6 +457,139 @@ function keepsStack(node: ts.Expression, value: Stored | undefined): boolean {
   if (!isStackOption(node, 'prepareStackTrace')) return false;
   const isUndefined = ts.isIdentifier(given) && given.text === 'undefined' && isGlobal(given);
   return isUndefined || isVoidZero(given) || holds('prepareStackTrace');
+}
+
+/** The methods of `console` that give nothing. */
+const outputs = new Set(['log', 'info', 'warn', 'error', 'debug', 'group', 'groupCollapsed', 'groupEnd']);
+const isGlobalName = (node: ts.Node, name: string) => ts.isIdentifier(node) && node.text === name && isGlobal(node);
+const isOutput = (given: ts.Expression) => {
+  const node = unwrap(given);
+  return ts.isPropertyAccessExpression(node) && outputs.has(node.name.text) && isGlobalName(node.expression, 'console');
+};
+
+/**
+ * Whether the JavaScript of a file certainly has an import or an export. TypeScript takes each file for a module here, but
+ * a file without one can run as a script. A type and an import that only a type uses are not in the JavaScript.
+ */
+const staysModule = (file: ts.SourceFile) => {
+  const typed = !javascriptFile.test(file.fileName);
+  return file.statements.some((node) => {
+    if (ts.isImportDeclaration(node))
+      return typed ? !node.importClause : node.moduleSpecifier.getText().slice(1, -1) !== '@verifyscript/core';
+    if (ts.isExportDeclaration(node)) return !typed;
+    if (!ts.isVariableStatement(node) && !ts.isClassDeclaration(node) && !(ts.isFunctionDeclaration(node) && node.body))
+      return false;
+    const has = (kind: ts.SyntaxKind) => !!node.modifiers?.some((each) => each.kind === kind);
+    return has(ts.SyntaxKind.ExportKeyword) && !has(ts.SyntaxKind.DeclareKeyword);
+  });
+};
+
+/** The same as `plainName`, if no other file can store in the name either. A script shares its own names with others. */
+function closedName(node: ts.Node): ts.Identifier | undefined {
+  const name = plainName(node);
+  // The name of a function is outside its own code.
+  const outer = name && codeAround(ts.isFunctionDeclaration(name.parent) ? name.parent.parent : name);
+  return name && (outer || staysModule(name.getSourceFile())) ? name : undefined;
+}
+
+/** The only value of a name, as a function or an expression, or the node itself. */
+function onlyValue(given: ts.Expression): ts.Node {
+  const node = unwrap(given);
+  const name = closedName(node);
+  if (!name || storesOf(name).length > 1) return node;
+  if (ts.isFunctionDeclaration(name.parent)) return name.parent;
+  return ts.isVariableDeclaration(name.parent) && name.parent.initializer ? unwrap(name.parent.initializer) : node;
+}
+
+/** Whether a value is an empty function, a method of `console`, or a variable that only ever holds such a method. */
+function isQuiet(given: ts.Expression): boolean {
+  if (isOutput(given)) return true;
+  const name = closedName(unwrap(given));
+  if (
+    name &&
+    storesOf(name).every(({ parent }) =>
+      ts.isVariableDeclaration(parent)
+        ? ts.isVariableStatement(parent.parent.parent) && (!parent.initializer || isOutput(parent.initializer))
+        : ts.isBinaryExpression(parent) &&
+          parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          // Not a default in a pattern.
+          !isStored(parent) &&
+          isOutput(parent.right),
+    )
+  )
+    return true;
+  const fn = onlyValue(given);
+  return (
+    (ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn) || ts.isArrowFunction(fn)) &&
+    !fn.modifiers?.length &&
+    !fn.asteriskToken &&
+    fn.parameters.every((p) => ts.isIdentifier(p.name) && !p.initializer) &&
+    !!fn.body &&
+    ts.isBlock(fn.body) &&
+    !fn.body.statements.length
+  );
+}
+
+const callsAssign = (node: ts.Node): node is ts.CallExpression => {
+  if (!ts.isCallExpression(node)) return false;
+  const callee = onlyValue(node.expression);
+  return (
+    ts.isPropertyAccessExpression(callee) && callee.name.text === 'assign' && isGlobalName(callee.expression, 'Object')
+  );
+};
+const definesConsole = (node: ts.Node): node is ts.CallExpression =>
+  ts.isCallExpression(node) &&
+  reflected(node) === 'defineProperties' &&
+  !!node.arguments[0] &&
+  isGlobalName(unwrap(node.arguments[0]), 'console');
+
+/** Whether an object literal, or a variable with one that no code can change, describes a property with a quiet value. */
+function isQuietPart(given: ts.Expression): boolean {
+  const object = onlyValue(given);
+  if (!ts.isObjectLiteralExpression(object)) return false;
+  const name = object === unwrap(given) ? undefined : closedName(unwrap(given));
+  // Only these uses give no other code the object.
+  const kept = (use: ts.Identifier) => {
+    const { parent } = use;
+    if (callsAssign(parent)) return parent.arguments.indexOf(use) > 0;
+    const call = parent.parent.parent;
+    return ts.isPropertyAssignment(parent) && definesConsole(call) && call.arguments[1] === parent.parent;
+  };
+  if (name && ts.getCombinedModifierFlags(name.parent as ts.Declaration)) return false;
+  if (name)
+    for (const use of namesOf(name.getSourceFile()).get(name.text)!)
+      if (use !== name && bindingOf(use) === name && !kept(use)) return false;
+  return object.properties.every((p) => {
+    if (!ts.isPropertyAssignment(p)) return false;
+    const key = memberKey(p.name);
+    // Minified code writes `!0` for true.
+    const flag = ts.isPrefixUnaryExpression(p.initializer) ? p.initializer.operand : p.initializer;
+    return key === 'value'
+      ? isQuiet(p.initializer)
+      : ['configurable', 'enumerable', 'writable'].includes(key ?? '') &&
+          (ts.isNumericLiteral(flag) ||
+            flag.kind === ts.SyntaxKind.TrueKeyword ||
+            flag.kind === ts.SyntaxKind.FalseKeyword);
+  });
+}
+
+/**
+ * Whether a call only turns methods of `console` off and on again, as React does. A method gives nothing and stores
+ * nothing then, as before. With any other function a call of it could give or store a value that no check sees.
+ */
+function silencesConsole(call: ts.CallExpression): boolean {
+  const methods = call.arguments[1];
+  return (
+    definesConsole(call) &&
+    !!methods &&
+    ts.isObjectLiteralExpression(methods) &&
+    methods.properties.every((p) => {
+      if (!ts.isPropertyAssignment(p) || !outputs.has(memberKey(p.name) ?? '')) return false;
+      const given = unwrap(p.initializer);
+      if (!callsAssign(given)) return isQuietPart(given);
+      return ts.isObjectLiteralExpression(given.arguments[0] ?? given) && given.arguments.every(isQuietPart);
+    })
+  );
 }
 
 // A data descriptor written out in full cannot run code on a read.
@@ -907,7 +1045,7 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     const old = isAccess(callee) && /^__define[GS]etter__$/.test(accessKey(callee)?.text ?? '');
     const [object, key, value] = old ? [callee.expression, call.arguments[0]] : call.arguments;
     const name = old ? 'defineProperty' : reflected(call);
-    if (!name || !object) return;
+    if (!name || !object || silencesConsole(call)) return;
     const change = (key: string | undefined, value?: Stored, accessor = false, source?: ts.Expression) => {
       if (!globalObject(object)) refuse(builtin(object, true));
       else if (key === undefined || intrinsics.has(key)) reject(object, replaced(key ?? object.getText()));
