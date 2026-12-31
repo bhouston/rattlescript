@@ -1207,6 +1207,28 @@ const namedField = (p: ts.ObjectLiteralElementLike): [name: string, value: ts.Ex
 };
 export const dataFields = (literal: ts.ObjectLiteralExpression) => literal.properties.map(namedField);
 
+/** A nested literal may add one optional field on the true arm of a conditional. */
+function conditionalField(node: ts.ObjectLiteralExpression) {
+  if (!ts.isPropertyAssignment(node.parent)) return;
+  const spreads = node.properties.filter(ts.isSpreadAssignment);
+  if (spreads.length !== 1) return;
+  const choice = strip(spreads[0]!.expression);
+  if (!ts.isConditionalExpression(choice)) return;
+  const yes = strip(choice.whenTrue);
+  const no = strip(choice.whenFalse);
+  if (
+    !ts.isObjectLiteralExpression(yes) ||
+    yes.properties.length !== 1 ||
+    !ts.isObjectLiteralExpression(no) ||
+    no.properties.length
+  )
+    return;
+  const added = namedField(yes.properties[0]!);
+  const fields = node.properties.map((p) => (ts.isSpreadAssignment(p) ? added : namedField(p)));
+  if (fields.some((field) => field !== added && field[0] === added[0])) return;
+  return { value: added[1], test: choice.condition, fields };
+}
+
 /** The values in a new array with a fixed length, by index. */
 export const pairValues = (literal: ts.ArrayLiteralExpression) =>
   literal.elements.map((value, i): [name: string, value: ts.Expression] =>
@@ -1328,7 +1350,7 @@ export function checkFields(
     const fitting = members.filter((to) => checker.isTypeAssignableTo(given, to));
     const explicit = returnedSpread(node)
       ? node.properties.filter((p) => !ts.isSpreadAssignment(p)).map(namedField)
-      : dataFields(node);
+      : (conditionalField(node)?.fields ?? dataFields(node));
     for (const [name, value] of explicit)
       for (const to of fitting.length ? fitting : members) {
         const field = checker.getPropertyOfType(to, name);
@@ -1735,13 +1757,28 @@ export function recordArgument(
     }
     return shape.map((f) => values.get(f.name)!);
   }
-  const given = pair ? pairValues(arg) : dataFields(arg as ts.ObjectLiteralExpression);
+  const conditional = ts.isObjectLiteralExpression(arg) ? conditionalField(arg) : undefined;
+  const given = pair ? pairValues(arg) : (conditional?.fields ?? dataFields(arg as ts.ObjectLiteralExpression));
   if (pair && !pairs && given.length !== all.length) fail(arg, otherLength);
   const values = new Map<string, Expr[]>();
   if (pairs) values.set('length', [{ kind: 'literal', value: given.length, loc }]);
   for (const [name, part] of given) {
     const value = armOf(lowering, part);
     const field = shape.find((f) => f.name === name);
+    if (conditional && part === conditional.value) {
+      if (!field?.optional || typeof field.sort !== 'string' || field.array || field.when || element(name)?.initializer)
+        fail(part, 'A conditional spread needs an optional scalar field');
+      values.set(name, [
+        {
+          kind: 'conditional',
+          test: lowering.condition(conditional.test, scope, mode),
+          yes: convert(lowering.expression(part, scope, mode), field.sort, part),
+          else: convert(absent, field.sort, part),
+          loc: location(part),
+        },
+      ]);
+      continue;
+    }
     // The default also replaces undefined.
     if (element(name)?.initializer && isUndefined(lowering, value, scope)) continue;
     if (!field) {

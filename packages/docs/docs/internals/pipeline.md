@@ -521,7 +521,7 @@ When projecting TypeScript classes, `classesAsJavaScript` substitutes a numeric 
 
 For an empty local Map or Set, `newCollection` retains the numeric ranges of both the declaration and the constructor. `collectionUpdate` binds each argument once and checks each applicable numeric refinement on a write. Reads need no additional assumptions about stored entries.
 
-`mergedLocal` in `lower-records.ts` lowers a `const` with an object spread to one constant for each scalar field, in the order of the members. A spread drops every earlier field that its type does not declare. Where an optional field reads as `undefined`, an unknown boolean decides whether it replaces the earlier value.
+`mergedLocal` in `lower-records.ts` lowers a `const` with an object spread to one constant for each scalar field, in the order of the members. For a nested object literal, `conditionalField` recognizes a spread such as `...(proof ? { proof } : {})`. The new optional scalar field must have no other definition. `recordArgument` evaluates the field only on the true branch and supplies `undefined` on the other. A spread from a structural type drops every earlier field that its type does not declare. Where an optional field reads as `undefined`, an unknown boolean decides whether it replaces the earlier value.
 
 A Map parameter or field is an array of entries with the fields `key` and `value` (`mapShape`). A value that is an object has its fields below `value` (`valueShape`). `mapValue` in `lower-records.ts` gives `m.get(k)` the path to that object at the position of the key, behind an entry that can be missing.
 
