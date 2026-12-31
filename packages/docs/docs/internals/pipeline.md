@@ -206,6 +206,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **32-bit results as integers.** `joined` in `engine.ts` gives the result of `x << k`, of an `|` or `^` whose operands have no bit in common and of `>>> 0` as integer arithmetic. `Word.zeros` counts the lowest bits that a shift has cleared. These equations are only in the attempt that can prove but not refute, where a free integer stands for the bits. `x & -(2 ** k)` of an integer is a remainder in every attempt. `alsoWords` goes the other way: for sums of masked numbers, that attempt compares the bits in place of the integers. A comparison of a 32-bit result with a literal uses the bits, also after a division by a power of two. The bits of `(x >>> 0) / 2 ** 32` alone show that it is below 1, so the solver need not follow how `x` is made.
 
+**Boolean conversion to a number.** `conversion` in `lower-math.ts` lowers a call to the global `Number(b)` on a boolean to `b ? 1 : 0`. The test evaluates the argument once and `integer` gives the result the numeric sort of the current mode.
+
 **Built-ins with an unknown result.** `Number(text)` and `2 ** x` for a fraction can have a result that the engine does not describe. `Problem.hosted` lists such calls with a function that calculates the result in the engine that runs the check. If a model of a failure has a different result for its input, `hostFacts` states the right one for that input alone, and the solver looks for another model. After eight rounds, or without another model, the answer is inconclusive. These facts never prove a goal.
 
 **Exceptions.** A `throw` ends the path without a result.

@@ -86,6 +86,16 @@ export function conversion(lowering: Lowering, node: ts.Expression, scope: Scope
   const value = lowering.expression(arg!, scope, mode);
   const { sort, expr } = value;
   if (method === 'Boolean') return { sort: 'boolean', expr: truth(value, arg!, fail) };
+  if (sort === 'boolean' && method === 'Number') {
+    const loc = location(node);
+    return integer(lowering, {
+      kind: 'conditional',
+      test: expr,
+      yes: { kind: 'literal', value: 1, loc },
+      else: { kind: 'literal', value: 0, loc },
+      loc,
+    });
+  }
   if (sort === 'unknown' && method === 'Number')
     return {
       sort: 'float64',
