@@ -106,7 +106,7 @@ export function f(s) { ${body} }`,
     ["const m = s.match(/^(a)?b$/); return m ? m[1] : '';", undefined, 'string|undefined'],
     ['const m = s.match(/^(a)b$/); return m[1];', undefined, "'m' is possibly 'null'"],
     ["const m = s.match(/^(a)b$/); return m ? m[2] : '';", undefined, 'string|undefined'],
-    ["const m = s.match(/^(a)b$/g); return m ? m[1] : '';", undefined, 'the g flag'],
+    ["const m = s.match(/^(a)b$/g); return m ? m[1] : '';", undefined, 'Array index out of bounds'],
   ] as [string, string | undefined, string][])('%s', async (body, claim, wrong) => {
     if (claim === undefined) {
       const { verified, messages } = await run(body, 'true');

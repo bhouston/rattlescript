@@ -72,7 +72,7 @@ function lower(literal: string): Pattern {
   /** The code units that each group with a backreference has consumed. */
   type Texts = ReadonlyMap<AST.CapturingGroup, number[]>;
   const plainGroup = (node: AST.Group | AST.CapturingGroup) => {
-    if (node.type === 'Group' ? node.modifiers : node.name) refuse('named groups and modifiers');
+    if (node.type === 'Group' && node.modifiers) refuse('modifiers');
   };
 
   /** An element without an assertion. Only the texts of earlier groups can change what it matches. */
@@ -349,6 +349,13 @@ function widthOf(regex: Regex): number | undefined {
   return min === max ? min : undefined;
 }
 
+/** What the text of each match has the form of, and whether only the start of the input can have one. */
+export function matchForm(literal: string): { text: Regex; once: boolean } {
+  const { branches, multiline } = parsed(literal);
+  const text = branches.length ? alternatives(branches.map(({ items }) => ({ kind: 'seq', items }))) : anything;
+  return { text, once: !multiline && !!branches.length && branches.every(({ start }) => start) };
+}
+
 /** Whether a pattern has alternatives at its top level, of which the first match can be any. */
 export const hasAlternatives = (literal: string): boolean => parsed(literal).branches.length > 1;
 
@@ -378,17 +385,23 @@ export type Place = { from: number; to?: number };
  * Where a match and its groups are, if each match that the pattern allows has them there, or undefined. The match has
  * the index 0. The place of a group follows from what has a fixed width between it and `^` or `$`. A group inside
  * another element has no place, because it may not take part in the match. Record top-level groups that
- * consume at least one code unit in `nonempty`, even when their exact place is unknown.
+ * consume at least one code unit in `nonempty`, even when their exact place is unknown. With `within`, the places are
+ * those in the text of the match itself.
  */
-export function groupPlaces(literal: string, nonempty?: Set<number>): (Place | undefined)[] | undefined {
+export function groupPlaces(
+  literal: string,
+  nonempty?: Set<number>,
+  within = false,
+): (Place | undefined)[] | undefined {
   const { branches, multiline } = parsed(literal);
   const [branch, ...others] = branches;
-  if (multiline || !branch || others.length) return;
-  const { start, end, items } = branch;
+  if ((multiline && !within) || !branch || others.length) return;
+  const { items } = branch;
+  const [start, end] = [within || branch.start, within || branch.end];
   const groups: AST.CapturingGroup[] = [];
   const pattern = new RegExpParser().parsePattern(literal.slice(1, literal.lastIndexOf('/')));
   visitRegExpAST(pattern, { onCapturingGroupEnter: (group) => void groups.push(group) });
-  const elements = pattern.alternatives[0]!.elements.slice(start ? 1 : 0);
+  const elements = pattern.alternatives[0]!.elements.slice(branch.start ? 1 : 0);
   const widths = items.map(widthOf);
   const sum = (some: (number | undefined)[]) =>
     some.reduce((all, width) => (all === undefined || width === undefined ? undefined : all + width), 0);
@@ -412,9 +425,16 @@ export function groupPlaces(literal: string, nonempty?: Set<number>): (Place | u
   ];
 }
 
-/** The groups that have a text in each match: no alternative, quantifier or negative lookahead can leave them out. */
-export function certainGroups(literal: string): Set<number> {
+/** What a pattern says of its groups, by their numbers. */
+export interface Groups {
+  /** Those that have a text in each match: no alternative, quantifier or negative lookahead can leave them out. */
+  certain: Set<number>;
+  /** Those with a name. Groups in several alternatives can share one. */
+  names: Map<string, number[]>;
+}
+export function groupsOf(literal: string): Groups {
   const certain = new Set<number>();
+  const names = new Map<string, number[]>();
   let count = 0;
   const always = (node: AST.Node): boolean => {
     if (node.type === 'Quantifier' && !node.min) return false;
@@ -426,9 +446,10 @@ export function certainGroups(literal: string): Set<number> {
     onCapturingGroupEnter(group) {
       count++;
       if (always(group.parent)) certain.add(count);
+      if (group.name) names.set(group.name, [...(names.get(group.name) ?? []), count]);
     },
   });
-  return certain;
+  return { certain, names };
 }
 
 /**

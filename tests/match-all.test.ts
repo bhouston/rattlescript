@@ -150,10 +150,9 @@ test.each([
     'const it = value.matchAll({ [Symbol.matchAll]: () => [][Symbol.iterator]() } as any);' + done,
     'needs a regular expression literal in the call',
   ],
-  ['let it = value.matchAll(/a/g);' + done, 'matchAll is supported only as the value of a const'],
-  ['const it = value.matchAll(/a/g), m = it.next(); return !m.done;', 'matchAll is supported only as'],
-  ['return !value.matchAll(/a/g).next().done;', 'matchAll is supported only as the value of a const'],
-  ['for (const m of value.matchAll(/a/g)) return true; return false;', 'for...of is only supported over'],
+  ['let it = value.matchAll(/a/g);' + done, 'matchAll is supported only in a loop'],
+  ['const it = value.matchAll(/a/g), m = it.next(); return !m.done;', 'matchAll is supported only in a loop'],
+  ['return !value.matchAll(/a/g).next().done;', 'matchAll is supported only in a loop'],
   // Its uses.
   [start + 'const other = it; other.next();' + done, using],
   [start + 'Array.from(it);' + done, using],

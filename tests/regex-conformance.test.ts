@@ -6,7 +6,20 @@ import { verify } from '../packages/core/src/verify.js';
 
 // Keep Node's computation independent of the code that the verifier reads. In particular, do not use
 // the verifier's pattern parser to select cases or decide what results to expect.
-type Operation = 'test' | 'match' | 'match[1]' | 'split[0]' | 'split[1]' | 'replace' | 'replace capture' | 'normalize';
+type Operation =
+  | 'test'
+  | 'match'
+  | 'match[1]'
+  | 'groups.n'
+  | 'count'
+  | 'global[1]'
+  | 'matchAll count'
+  | 'matchAll[1]'
+  | 'split[0]'
+  | 'split[1]'
+  | 'replace'
+  | 'replace capture'
+  | 'normalize';
 function operation(kind: Operation, pattern: RegExp, input: string) {
   const re = new RegExp(pattern);
   switch (kind) {
@@ -16,6 +29,25 @@ function operation(kind: Operation, pattern: RegExp, input: string) {
       return { body: `return input.match(${re}) !== null;`, value: input.match(re) !== null };
     case 'match[1]':
       return { body: `const m = input.match(${re}); return m ? m[1] : '';`, value: input.match(re)?.[1] ?? '' };
+    case 'groups.n':
+      return {
+        body: `const m = input.match(${re}); return m?.groups?.n ?? '!';`,
+        value: input.match(re)?.groups?.['n'] ?? '!',
+      };
+    case 'count':
+      return { body: `return (input.match(${re}) ?? []).length;`, value: (input.match(re) ?? []).length };
+    case 'global[1]':
+      return {
+        body: `const m = input.match(${re}); return m && m.length > 1 ? m[1] : '!';`,
+        value: input.match(re)?.[1] ?? '!',
+      };
+    case 'matchAll count':
+      return { body: `return [...input.matchAll(${re})].length;`, value: [...input.matchAll(re)].length };
+    case 'matchAll[1]':
+      return {
+        body: `const all = [...input.matchAll(${re})]; return all.length > 1 ? all[1][0] : '!';`,
+        value: [...input.matchAll(re)][1]?.[0] ?? '!',
+      };
     case 'split[0]':
       return { body: `return input.split(${re})[0];`, value: input.split(re)[0]! };
     case 'split[1]':
@@ -31,6 +63,7 @@ function operation(kind: Operation, pattern: RegExp, input: string) {
 }
 
 const membership: Operation[] = ['test', 'match'];
+const counts: Operation[] = ['count', 'matchAll count'];
 const rows: [RegExp, string[], Operation[], string?][] = [
   [/a/, ['', 'a', 'baa'], [...membership, 'replace', 'split[0]', 'split[1]']],
   [/a/g, ['aa', 'baab'], ['match', 'replace']],
@@ -38,6 +71,9 @@ const rows: [RegExp, string[], Operation[], string?][] = [
   [/^.$/, ['😀', '\ud83d', '\n'], membership],
   [/a*/, ['', 'b'], membership],
   [/^(\d)(\d)$/, ['12', 'x'], [...membership, 'match[1]', 'replace capture']],
+  [/^(?<n>\d)-(?<m>\d)$/, ['1-2', '1-'], [...membership, 'match[1]', 'groups.n']],
+  [/a+/g, ['aabaaa'], [...counts, 'global[1]', 'matchAll[1]']],
+  [/[^,]+/g, [',,', 'ab,c'], counts],
   [/\r?\n/, ['a\r\nb', '\n', 'a\nb\nc'], ['split[0]', 'split[1]']],
   [/a+b+$/, ['aabb'], membership],
   [/a+b+$/, ['aabb'], ['replace'], 'a match at the end that can start in several places'],
@@ -79,7 +115,7 @@ beforeAll(async () => {
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
-}, 120_000);
+}, 240_000);
 
 test.each(cases.map((item, index) => ({ ...item, index })))(
   '$label',

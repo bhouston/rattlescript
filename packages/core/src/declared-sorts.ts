@@ -223,6 +223,14 @@ const isFunction = (type: ts.Type) =>
   type.getCallSignatures().length > 0 &&
   !type.getProperties().length;
 
+/** Whether a type is an array, also `[]` and that of a global match, whose interface TypeScript does not count as one. */
+export function isList(type: ts.Type, checker: ts.TypeChecker): boolean {
+  if (type.isUnion()) return type.types.every((part) => isList(part, checker));
+  if (checker.isTupleType(type)) return !checker.getTypeArguments(type as ts.TypeReference).length;
+  const symbol = type.getSymbol();
+  return checker.isArrayType(type) || (symbol?.name === 'RegExpMatchArray' && !!symbol.declarations?.every(builtIn));
+}
+
 /** Whether a type is the RegExp of the platform. A subclass can have an `exec` of its own. */
 export function isRegExp(type: ts.Type): boolean {
   const { name, declarations } = type.getSymbol() ?? {};

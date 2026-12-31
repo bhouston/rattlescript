@@ -65,6 +65,8 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 | `s.split(/pattern/)[k]`                          | Read like a split with a string. The same patterns as `replace`, without `^`, `$` or alternatives.                                                                                    |
 | `s.search(/pattern/)`                            | The index of the first match, or `-1`. See [search and match](#search-and-match).                                                                                                     |
 | `s.match(/pattern/) !== null`                    | The same as `/pattern/.test(s)`. See [search and match](#search-and-match).                                                                                                           |
+| `s.match(/pattern/g)`                            | The texts of all matches, or `null` without one. See [read all matches](#read-all-matches).                                                                                           |
+| `for (const m of s.matchAll(/pattern/g))`        | Visits each match with its groups. See [read all matches](#read-all-matches).                                                                                                         |
 | `const it = s.matchAll(/pattern/g)`              | `it.next()` gives the matches in order. See [read each match](#read-each-match).                                                                                                      |
 
 **Details**
@@ -230,7 +232,7 @@ As in JavaScript, the pattern matches UTF-16 code units, and without anchors it 
 
 - Literal characters, the escapes `\t \n \v \f \r \0 \xHH \uHHHH`, escaped syntax characters, `\d \D \w \W \s \S` and `.`, which excludes `\n`, `\r`, U+2028 and U+2029.
 - Character classes with ranges and negation. A negated class such as `[^a]` matches any other code unit, including a lone surrogate.
-- Groups `(...)` and `(?:...)`, and alternation.
+- Groups `(...)`, `(?<name>...)` and `(?:...)`, and alternation.
 - The greedy or lazy quantifiers `*`, `+`, `?`, `{m}`, `{m,}` and `{m,n}` with counts up to 1000.
 - `^` and `$`, also inside groups, as in `/(^|,)a(,|$)/`. `^` cannot come after another part, as in `/a?^b/`.
 - Lookahead `(?=...)` and `(?!...)`. For example, `/^(?!00)[0-9]{2}$/` accepts two digits other than `00`.
@@ -247,9 +249,9 @@ As in JavaScript, the pattern matches UTF-16 code units, and without anchors it 
 Everything else reports `Unsupported regular expression`:
 
 - The `g` and `y` flags on `test`, which make it depend on `lastIndex`, and the `u`, `v` and `d` flags.
-- Lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, and Annex B forms such as a literal `{` or `]`.
+- Lookbehind, modifiers such as `(?i:...)`, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, and Annex B forms such as a literal `{` or `]`.
 - An anchor or a lookahead in a group that can repeat, as in `/(?:(?!--).)*/`.
-- A regular expression in a local variable, unless the code [only tests it](#choose-between-regular-expressions), `exec` and the properties of a regular expression other than [`source`](#name-a-regular-expression).
+- A regular expression in a local variable, unless the code [only tests it](#choose-between-regular-expressions) or [runs `exec` with it in a loop](#read-all-matches), and the properties of a regular expression other than [`source`](#name-a-regular-expression).
 
 ### Name a regular expression
 
@@ -306,10 +308,13 @@ export function year(date: string): string {
 }
 ```
 
-- Use the result as a condition, compare it with `null`, or read `match[0]`, `match[1]` or `match?.[1]`. The verifier proves that there is a match for `match[1]`.
+- Use the result as a condition, compare it with `null`, or read `match[0]`, `match[1]` or `match?.[1]`. A pattern such as `const [, year] = match` reads groups, too. The verifier proves that there is a match for each of them except `match?.[1]`.
+- Read a named group as `match.groups.year` or `match?.groups?.year`, or with `const { year } = match.groups`. In TypeScript, write `match.groups!`.
+- A group that takes part in each match is a string. A group that an alternative, a quantifier such as `?` or `*`, or a negative lookahead can leave out is a string or `undefined`, as in `/^(a)?b$/`. Write `match[1] ?? ''` for such a group.
 - The text of a group is exact if everything between it and `^`, and between it and `$`, has a fixed width. If only one side does, the group needs a fixed width too. So all groups of `/^(\d{4})-(\d{2})$/` are exact, and none of `/^(a+)(b+)$/`.
-- Every other group is only known to be a part of the text or `undefined`, so write `match[1] ?? ''`. That includes an optional group, as in `/^(a)?b$/`, and a group inside another one. A match without a fixed place is a part of the text.
-- Named groups, `index`, `length` and the `g` flag are unsupported.
+- Every other group is only known to be a part of the text, if it takes part. That includes a group inside another one. A match without a fixed place is a part of the text.
+- `Number(match[1])` and `+match[1]` are `NaN` for a group that is `undefined`.
+- `index` and `length` are unsupported. With the `g` flag, `match` gives [the texts of all matches](#read-all-matches) without their groups.
 - A decimal digit after an optional sign suffices to rule out `NaN` for `parseInt(match[1], 10)`, as with `/^UTC([+-]\d{1,2})$/`.
 
 `s.search(/pattern/)` is the index of the first match in UTF-16 code units, or `-1`:
@@ -323,8 +328,8 @@ export function path(url: string): string {
 ```
 
 - The index is exact for the patterns whose match [`replace`](#replace-and-split-with-a-regular-expression) knows exactly. For other patterns that `test` takes, such as `/a|b/`, it is exactly `-1` if there is no match, and otherwise only known to be from `0` to `s.length`.
-- Without a name for the result, `s.match(/pattern/)` is supported only where code asks whether there is a match: compared with `null`, or as a condition, as in `if (s.match(/a/))` and `!s.match(/a/)`.
-- Both ignore the `g` flag here, and need a regular expression as the argument, not a string.
+- Without a name for the result and without the `g` flag, `s.match(/pattern/)` is supported only where code asks whether there is a match: compared with `null`, or as a condition, as in `if (s.match(/a/))` and `!s.match(/a/)`.
+- `search` and such a condition ignore the `g` flag. Both need a regular expression as the argument, not a string.
 
 ### Match a pattern from a caller
 
@@ -355,6 +360,55 @@ export function strip(text: string, letters: string): string {
 }
 ```
 
+### Read all matches
+
+With the `g` flag, `s.match(/pattern/g)` is an array with the text of each match, or `null` if there is none:
+
+```ts
+/** @ensures (result === 0) === !text.includes('a') */
+export function count(text: string): number {
+  return (text.match(/a/g) ?? []).length;
+}
+```
+
+Loop over `s.matchAll(/pattern/g)` to read the groups:
+
+```ts
+/** @ensures result.every((name) => name.length > 0) */
+export function names(text: string): string[] {
+  const found: string[] = [];
+  for (const [, name] of text.matchAll(/\{(\w+)\}/g)) found.push(name);
+  return found;
+}
+```
+
+- There is a match exactly if `/pattern/.test(s)`. Each one is a part of the text that the pattern matches. The first three are exact for the patterns whose match [`replace`](#replace-and-split-with-a-regular-expression) knows exactly, without `^` and `$`.
+- The pattern can be each one that `test` takes. `matchAll` needs a literal in the call.
+- In the loop, read `m[0]`, the groups and the named groups as in [search and match](#search-and-match). The head can have a pattern, as in `for (const [whole, name] of ...)`. `m.index` is unsupported.
+- Copy the matches with `const all = [...s.matchAll(/pattern/g)]` or `Array.from`. Of the copy, code can read `all.length` and `all[i][0]`, and visit it with `for...of`. In `all[i][1]`, the group needs a fixed distance to the start or the end of the match.
+- The array of `match` cannot change. Copy it with `slice` first.
+
+A loop with `exec` visits the same matches:
+
+```js
+/**
+ * @param {string} text
+ * @returns {int}
+ * @ensures result >= 0
+ */
+export function words(text) {
+  const pattern = /[a-z]+/g;
+  let count = 0;
+  let match;
+  while ((match = pattern.exec(text)) !== null) count++;
+  return count;
+}
+```
+
+- The pattern is a `const` in the same block as the loop. The loop is its only use, so each run starts at `lastIndex` 0.
+- The pattern cannot match the empty string. Such a match does not move `lastIndex`, so the loop would not end.
+- The loop does not assign the text. Only the body of the loop reads the match, outside nested functions.
+
 ### Read each match
 
 `const it = s.matchAll(/pattern/g)` gives an iterator. You can [collect match lengths](supported/arrays.md#collect-match-lengths) directly with `Array.from`. Each `it.next()` reads the next match, from left to right and without overlaps.
@@ -371,7 +425,7 @@ export function firstRun(text: string): number {
 The matches are exact, so a run that ``/`+/g`` finds is as long as it can be. After the last match, `done` stays true.
 
 - The pattern is a literal in the call, with the `g` flag. It is one whose match [`replace`](#replace-and-split-with-a-regular-expression) knows exactly, without `^`, `$` or alternatives, and cannot match an empty string. Without the `g` flag, `matchAll` throws.
-- The iterator is a `const` that only `it.next()` uses, outside nested functions. Passing it, copying its name, spreading it and `for...of` are unsupported.
+- The iterator is a `const` that only `it.next()` uses, outside nested functions. Passing it, copying its name, spreading it and `for...of` over it are unsupported. Use `s.matchAll(...)` directly in the loop or the spread instead.
 - `it.next()` is the value of a `const`, a statement, or a part of a `return`, an assignment or the test of an `if` that always runs. It is unsupported in `try`, in an argument, in a loop test and to the right of `&&` or `||`.
 - Of a result `m`, code can read `m.done`, `m.value[0]` and `m.value?.[0]`. The verifier proves that there is a match for `m.value[0]`. Groups and `m.value.index` are unsupported.
 - A loop can read an iterator, but a contract cannot name the text that is left, so the loop needs a bound of its own, such as a counter.
@@ -403,7 +457,7 @@ A match starts as far to the left as it can, and each quantifier takes as much a
 
 - Alternatives of which all but the last start with `^`, without the `g` flag, as in `/^0\.?0*|\./`. Each alternative is a pattern from the list above.
 - Single characters as alternatives, as in `/a|b/`, which is the same as `/[ab]/`.
-- With a string literal as the replacement, any pattern whose match and groups have a [known place](#search-and-match). The replacement can use `$1` to `$9`, `$&` and `$$`. So `s.replace(/^"(.+)"$/, '$1')` removes the quotes around a text.
+- With a string literal as the replacement, any pattern whose match and groups have a [known place](#search-and-match). The replacement can use `$1` to `$9`, `$<name>`, `$&` and `$$`. So `s.replace(/^"(.+)"$/, '$1')` removes the quotes around a text.
 
 For other alternatives, such as `/ab|c/`, the result is an unknown string, of which [some facts](#computed-replacements) are known. If the replacement is a string literal without `$`, its length is known too, up to the difference between the shortest and the longest match.
 

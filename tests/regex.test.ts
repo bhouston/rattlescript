@@ -350,8 +350,6 @@ test.each([
   ['/(?<!a)b/', 'Unsupported regular expression /(?<!a)b/: lookbehind'],
   ['/(?:(?!a).)*/', 'Unsupported regular expression /(?:(?!a).)*/: an assertion in a repeated group'],
   ['/(?=\\bx)/', 'Unsupported regular expression /(?=\\bx)/: word boundaries'],
-  ['/(?<x>a)/', 'Unsupported regular expression /(?<x>a)/: named groups and modifiers'],
-  ['/(?<x>a)$b/', 'Unsupported regular expression /(?<x>a)$b/: named groups and modifiers'],
   ['/\\bx/', 'Unsupported regular expression /\\bx/: word boundaries'],
   ['/\\p{L}/', 'Unsupported regular expression /\\p{L}/: the escape \\p'],
   ['/a{,2}/', 'Unsupported regular expression /a{,2}/: an unescaped {'],
@@ -372,7 +370,7 @@ test.each([
 });
 
 const matchForm =
-  'match is supported only with a regular expression literal, or a constant that holds one, where its result is compared with null or is a condition, as in s.match(/a/) !== null';
+  'match is supported only with a regular expression literal, or a constant that holds one. Name its result in a const, compare it with null or use it as a condition, as in s.match(/a/) !== null';
 const searchForm = 'search needs one argument, which is a regular expression literal or a constant that holds one';
 
 test('rejected patterns are reported at the literal', async () => {

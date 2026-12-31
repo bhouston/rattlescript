@@ -511,7 +511,7 @@ test('operations outside the model never verify', async () => {
     ['x: int, y: int', 'x === 1 && y === 0', 'Math.floor(x / y)'],
     ['x: bigint, y: bigint', 'x === 1n && y === 0n', 'x / y'],
     ...['g', 'y', 'u', 'd'].map((flag): [string, string, string] => ['x: string', 'x === "a"', `/a/${flag}.test(x)`]),
-    ...['/a\\b/', '/(?<=b)a/', '/(?<n>a)/', '/\\cJ/', '/a{,2}/', '/(?:^a)*/'].map((regex): [string, string, string] => [
+    ...['/a\\b/', '/(?<=b)a/', '/\\cJ/', '/a{,2}/', '/(?:^a)*/'].map((regex): [string, string, string] => [
       'x: string',
       'x === "a"',
       regex + '.test(x)',

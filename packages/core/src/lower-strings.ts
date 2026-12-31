@@ -14,7 +14,9 @@ import {
   type Stmt,
   type StringMethod,
   capturePattern,
+  type Groups,
   groupPlaces,
+  groupsOf,
   hasAlternatives,
   replacementPattern,
   startAlternative,
@@ -96,7 +98,7 @@ const isSplit = (node: ts.Expression, checker: ts.TypeChecker): node is ts.CallE
 type Pattern = { text: string; regex?: string; match?: Match };
 
 /** The g flag changes which matches a method uses, not what matches. */
-const withoutGlobal = ({ text: literal }: ts.RegularExpressionLiteral) => literal.replace(/g(?=[a-z]*$)/, '');
+export const withoutGlobal = ({ text: literal }: ts.RegularExpressionLiteral) => literal.replace(/g(?=[a-z]*$)/, '');
 
 /** The pattern of a split or a replacement. One that matches a single text is that text. */
 function patternOf(
@@ -136,14 +138,19 @@ export function textAt(source: Expr, { from, to }: Place): Expr {
 }
 
 /** The parts of a replacement text such as `<$1>`, or undefined for a `$` that stands for an unknown text. */
-function expanded(text: string, source: Expr, places: (Place | undefined)[]): Expr[] | undefined {
+function expanded(text: string, source: Expr, places: (Place | undefined)[], { names }: Groups): Expr[] | undefined {
   // With ten groups, `$10` would not be the first group and a 0.
   if (places.length > 10) return;
   const parts: Expr[] = [];
   let at = 0;
-  for (const { 0: part, 1: sign, 2: group, index } of text.matchAll(/\$(?:([$&])|0?([1-9]))|\$(?![`'<\d])|[^$]+/g)) {
+  const each = /\$(?:([$&])|0?([1-9])|<([^>]*)>)|\$(?![`'<\d])|[^$]+/g;
+  for (const { 0: part, 1: sign, 2: number, 3: name, index } of text.matchAll(each)) {
     if (index !== at) return;
     at += part.length;
+    // Without named groups, `$<` stands for itself. Groups in several alternatives can share a name.
+    const [own, ...others] = (name !== undefined && names.get(name)) || [];
+    if (name !== undefined && (!own || others.length)) return;
+    const group = number ?? own;
     if (sign === '&' || group) {
       const place = places[Number(group ?? 0)];
       if (!place) return;
@@ -194,7 +201,7 @@ function replaceFirst(
   }
   const places = text !== undefined && !(plain && exact) ? groupPlaces(regex) : undefined;
   const whole = places?.[0];
-  const parts = whole && expanded(text!, source, places!);
+  const parts = whole && expanded(text!, source, places!, groupsOf(regex));
   if (parts) {
     if (whole.from) parts.unshift(textAt(source, { from: 0, to: whole.from }));
     if (whole.to !== undefined) parts.push(textAt(source, { from: whole.to }));
@@ -568,10 +575,10 @@ export function integer(lowering: Lowering, expr: Expr): Typed {
 
 const searchForm = 'search needs one argument, which is a regular expression literal or a constant that holds one';
 const matchForm =
-  'match is supported only with a regular expression literal, or a constant that holds one, where its result is compared with null or is a condition, as in s.match(/a/) !== null';
+  'match is supported only with a regular expression literal, or a constant that holds one. Name its result in a const, compare it with null or use it as a condition, as in s.match(/a/) !== null';
 
 /** A regular expression that test() can take, or the reason why not. */
-function parsed(regex: string, node: ts.Node): string {
+export function parsed(regex: string, node: ts.Node): string {
   try {
     parseRegex(regex);
     return regex;
@@ -992,6 +999,7 @@ export function text(
     const inner = access.expression;
     if (
       ts.isCallExpression(inner) &&
+      !lowering.parts.has(inner) &&
       ts.isPropertyAccessExpression(inner.expression) &&
       stringType(checker.getTypeAtLocation(inner.expression.expression))
     )
@@ -1108,10 +1116,11 @@ export const isMatchAll = (
   node.expression.name.text === 'matchAll' &&
   stringType(checker.getTypeAtLocation(node.expression.expression));
 
-export function matchAllPattern(
+/** The pattern of `s.matchAll(/a/g)` without the g flag. All of its matches are visited, so they need not be known exactly. */
+export function matchAllLiteral(
   value: ts.CallExpression & { expression: ts.PropertyAccessExpression },
   checker: ts.TypeChecker,
-): string {
+): { regex: string; literal: ts.RegularExpressionLiteral } {
   const declarations = checker.getSymbolAtLocation(value.expression.name)?.declarations;
   if (ts.isOptionalChain(value) || !declarations?.length || !declarations.every(builtIn))
     return fail(value, 'Expected the built-in String.matchAll method');
@@ -1123,7 +1132,15 @@ export function matchAllPattern(
       'matchAll needs a regular expression literal in the call. Another object can have a lastIndex or a matcher of its own',
     );
   if (!/g[a-z]*$/.test(literal.text)) return fail(literal, 'matchAll throws a TypeError without the g flag');
-  const regex = withoutGlobal(literal);
+  return { regex: parsed(withoutGlobal(literal), literal), literal };
+}
+
+/** The same for an iterator, whose matches are found one after the other. */
+export function matchAllPattern(
+  value: ts.CallExpression & { expression: ts.PropertyAccessExpression },
+  checker: ts.TypeChecker,
+): string {
+  const { regex, literal } = matchAllLiteral(value, checker);
   let match: Match;
   try {
     match = parseMatch(regex);
