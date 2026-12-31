@@ -57,7 +57,6 @@ More limitations affected our work:
 
 - A module constant that a loop at the top level fills has unknown contents ([#2362](https://github.com/bhouston/verifyscript/issues/2362)). The branch calculates the hexadecimal digits instead of reading them from such a table.
 - A regular expression cannot come from another file ([#2216](https://github.com/bhouston/verifyscript/issues/2216)). The branch moves the pattern into `validate.ts`.
-- The assignment `state.nsecs ??= 0` to a field is unsupported ([#2361](https://github.com/bhouston/verifyscript/issues/2361)).
 - The length of `text.toLowerCase()` is not proven where the text consists of 16 calculated pairs of digits ([#2366](https://github.com/bhouston/verifyscript/issues/2366)). The contract of `unsafeStringify` therefore says only that the result is in lower case.
 - The result of `parseInt(digit, 16)` is unknown ([#1711](https://github.com/bhouston/verifyscript/issues/1711)), and `throw TypeError(…)` needs `new` ([#2061](https://github.com/bhouston/verifyscript/issues/2061)).
 

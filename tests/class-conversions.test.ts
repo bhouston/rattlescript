@@ -98,3 +98,29 @@ test('a primitive conversion hook takes priority over valueOf', async () => {
   );
   expect(result.verified).not.toContain('Day.isBefore');
 });
+
+test('retains the inferred number of a defaulted method parameter', async () => {
+  const source = `export class Limits {
+    /** @ensures implies(size <= 0, result) */
+    fits(size: number, limit = Number.POSITIVE_INFINITY): boolean {
+      return size <= 0 || size <= limit;
+    }
+  }`;
+  expect(await check(source, false, 'ts')).toEqual({ verified: ['Limits.fits'], diagnostics: [] });
+  expect((await check(source.replace(', result)', ', !result)'), false, 'ts')).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: expect.any(Object),
+  });
+  expect(
+    (await check(source.replace('limit = Number.POSITIVE_INFINITY', 'limit'), false, 'ts')).diagnostics.length,
+  ).toBeGreaterThan(0);
+});
+
+test('refuses an infinity default read from a local object', async () => {
+  const source = `const Number = {get POSITIVE_INFINITY(){ throw new Error(); }};
+    export class Limits {
+      /** @ensures result */
+      fits(limit: number = Number.POSITIVE_INFINITY): boolean { return true; }
+    }`;
+  expect((await check(source, false, 'ts')).diagnostics.length).toBeGreaterThan(0);
+});
