@@ -1135,6 +1135,11 @@ export function mergedLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
       continue;
     }
     const source = strip(p.expression);
+    if (lowering.checker.getTypeAtLocation(source).flags & ts.TypeFlags.TypeParameter)
+      return fail(
+        p,
+        'A type parameter can have inherited or non-enumerable fields that a spread omits. Copy the required fields explicitly and return their declared type',
+      );
     const path = ts.isIdentifier(source) ? recordPath(lowering, source, scope, executable) : undefined;
     if (!path || typeof path.sort === 'string' || path.array || path.index || path.optional || path.when)
       return fail(p, 'Spread an object parameter or a const with an object by its name, as in { min: 0, ...options }');
