@@ -194,6 +194,8 @@ A tuple parameter of such a function is an object in the heap with the fields `0
 
 For a parameter of type `Point | undefined` in a function that changes an object, `object-writes.ts` uses the same heap as for a required `Point`. The null reference represents `undefined`. Strict comparisons with `undefined` and guards such as `if (!point)` test that reference. Other uses must prove the object is present, including reads through a TypeScript non-null assertion. When present, the object may alias the target of a write.
 
+For `for...of` over an array literal, `literalList` in `lower-loops.ts` stores the elements once before the hidden index loop. A literal in a module constant is available only if the checks for table reads establish that its contents are known. Its elements are read in the scope of the module.
+
 A `let` local initialized with an array literal can take another literal, including a spread. `lower-locals.ts` checks the same element sort on every replacement. The engine evaluates the new array before updating the local in the path environment. Other bindings keep their old array, and a loop forgets the replaced value before checking the invariant.
 
 For an unannotated string local assigned in a loop, `lower-loops.ts` proposes membership in its inferred union of string literals. This goes through the usual candidate limit and the checks at entry and on each back edge.
