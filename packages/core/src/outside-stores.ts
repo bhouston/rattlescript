@@ -64,7 +64,11 @@ export function canName(index: ts.Expression, name: string, checker: ts.TypeChec
   const types = type.isUnion() ? type.types : [type];
   // The key of `K extends keyof T` can be any name.
   if (type !== given && types.some(({ flags }) => flags & ts.TypeFlags.String)) return true;
-  return types.some((t) => t.isStringLiteral() && t.value === name);
+  return types.some(
+    (t) =>
+      (t.isStringLiteral() && t.value === name) ||
+      (!!(t.flags & ts.TypeFlags.TemplateLiteral) && checker.isTypeAssignableTo(checker.getStringLiteralType(name), t)),
+  );
 }
 
 // `object`, or a type that depends on a type parameter.
