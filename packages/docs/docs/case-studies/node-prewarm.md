@@ -52,6 +52,22 @@ The event loop and the network remain outside this proof. The tests use a fake m
 
 **The correct behavior.** Both API and CLI inputs are validated before the cache is cleared or a child is spawned, and the child and the probe get the same validated port. The [contracts and tests](https://github.com/bhouston/node-prewarm/pull/84/files) cover the predicates and the rejection paths respectively.
 
+## Why coverage stops here
+
+Most of the other functions start a process, wait for a socket, read the cache directory or parse the command line. Contracts for these functions of Node.js would extend coverage the most. The [Node contract pack](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/node/README.md#functions-that-you-import) lets `fs.existsSync` return either boolean on each call, because a later read can fail even if the path existed. The scan of the cache also needs a proof that the recursion ends.
+
+The proofs of the formatters check which `toFixed` call supplies the text. VerifyScript can prove [exact digits for constants](../strings.md#convert-integers-to-strings), while the digits for other inputs, and even their number, remain unspecified ([#2949](https://github.com/bhouston/verifyscript/issues/2949)).
+
+The table lists all 11 functions that are not verified. Some have more than one blocker, and the table counts them once.
+
+| Limitation                                                                                 | Functions | Example            | Issue                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------ | --------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Functions of Node.js that read directories, remove files or open sockets                   | 3         | `getDirectorySize` | [#1422](https://github.com/bhouston/verifyscript/issues/1422), [#2652](https://github.com/bhouston/verifyscript/issues/2652)                                                                |
+| Calls of yargs and clidoc, which have no contracts                                         | 3         | `parseArgv`        | [By design](../contracts.md#contracts-of-packages)                                                                                                                                          |
+| Fields of `process`, also imported from `node:process`, and `import.meta`                  | 2         | `checkNodeVersion` | [#2627](https://github.com/bhouston/verifyscript/issues/2627), [#2947](https://github.com/bhouston/verifyscript/issues/2947), [#2948](https://github.com/bhouston/verifyscript/issues/2948) |
+| Async functions with an object as the result, or an object of functions as a default value | 2         | `prewarm`          | [#2597](https://github.com/bhouston/verifyscript/issues/2597), [#2647](https://github.com/bhouston/verifyscript/issues/2647)                                                                |
+| A new promise as the result                                                                | 1         | `delay`            | [#2705](https://github.com/bhouston/verifyscript/issues/2705)                                                                                                                               |
+
 ## How it was integrated
 
 We wrote the [contracts](https://github.com/bhouston/node-prewarm/pull/86/files) in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against the root TypeScript project. GitHub Actions checks pull requests.
@@ -63,6 +79,12 @@ The [additional study contracts](https://github.com/bhouston/node-prewarm/blob/m
 - For byte counts with magnitude below 1,024, the formatter uses the sign, the absolute value formatted with `toFixed(0)` and the suffix ` B`. The loop invariant uses `Object.is` to distinguish positive and negative zero.
 - For durations of at least one second that round to less than a minute, the formatter uses one decimal place below ten seconds and zero decimal places otherwise, followed by `s`.
 
+## Scope
+
+The total counts the named top-level functions in `src`. It leaves out callbacks and functions inside other functions.
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 5 of the 8 contracts allow only one result for each permitted input. The other 3 allow more than one result for some input.
+
 ## Run it yourself
 
 ```sh
@@ -72,10 +94,4 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 8 functions. Last checked with VerifyScript 0.0.21.
-
-## Limits to further coverage
-
-The proofs check which `toFixed` call supplies the text. VerifyScript can prove [exact digits for constants](../strings.md#convert-integers-to-strings), while the digits for [symbolic inputs](https://github.com/bhouston/verifyscript/issues/1410) remain unspecified. A direct call to `net.createConnection` still needs a model of asynchronous effects. The [Node contract pack](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/node/README.md#functions-that-you-import) lets `fs.existsSync` return either boolean on each call. A later read can fail even if the path existed. The cache scan still needs directory enumeration, metadata and a proof that recursive traversal terminates.
-
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 5 of the 8 contracts allow only one result for each permitted input. Another 2 allow more than one result for some input. The review gives no answer for the last one.
+The check verifies 8 functions. The project uses VerifyScript 0.0.21. We last checked it with 0.0.24, with the same result.
