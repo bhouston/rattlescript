@@ -98,6 +98,7 @@ interface Math {
    * @ensures -4 < result && result < 4
    * @ensures (y <= 0 || result >= 0) && (y >= 0 || result <= 0)
    * @ensures x <= 0 || (-2 < result && result < 2)
+   * @ensures y !== 0 || x <= 0 || result === 0
    */
   atan2(y: float64, x: float64): float64;
 
@@ -114,6 +115,7 @@ interface Math {
    * @ensures x < 1 || y < 0 || result > 0.5
    * @ensures x < 0 || x > 10 || y < 0 || y > 300 || result < 1e301
    * @ensures x < 0 || x > 1e100 || y < 0 || y > 3 || result < 1e301
+   * @ensures y !== 3 || x < -1e100 || x > 1e100 || (-1e301 < result && result < 1e301)
    */
   pow(x: float64, y: FiniteNumber): float64;
 

@@ -209,3 +209,46 @@ export function centralAngle(a) {
   expect(verified).toEqual([]);
   expect(diagnostics).toMatchObject([{ message: 'Assertion failed', counterexample: { a: '1' } }]);
 }, 60_000);
+
+test('rounding each scaled component of a zero vector preserves zero', async () => {
+  const file = join(directory, 'vector.js');
+  const source = `/**
+ * @param {Array<number>} color
+ * @return {number}
+ * @requires color.length >= 4
+ * @ensures implies(color[0] === 0 && color[1] === 0 && color[2] === 0 && color[3] === 0, result === 0)
+ */
+export function colorDecodeId(color) {
+  let id = 0;
+  const radix = 256;
+  const mult = radix - 1;
+  id += Math.round(color[0] * radix * radix * radix * mult);
+  id += Math.round(color[1] * radix * radix * mult);
+  id += Math.round(color[2] * radix * mult);
+  id += Math.round(color[3] * mult);
+  return id;
+}`;
+  writeFileSync(file, source);
+  let steps = 0;
+  const report = await verify([file], {
+    isolated: true,
+    onQuery(query) {
+      steps += query.resources;
+    },
+  });
+  expect(steps).toBeLessThan(1_000_000);
+  expect(report).toMatchObject({ verified: ['colorDecodeId'], diagnostics: [] });
+  // A single product can give -0. The bounds must include both signs.
+  writeFileSync(
+    file,
+    `/**
+ * @param {number} x
+ * @returns {number}
+ * @requires x === 0
+ * @ensures Object.is(result, 0)
+ */
+export function roundOne(x) { return Math.round(x * 255); }`,
+  );
+  const wrong = await verify([file], { isolated: true });
+  expect(wrong.diagnostics).toMatchObject([{ message: 'Postcondition failed', counterexample: expect.any(Object) }]);
+}, 60_000);

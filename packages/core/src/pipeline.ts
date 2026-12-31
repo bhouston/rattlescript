@@ -564,7 +564,8 @@ function stoppedFunctions(
       if (diagnostics.some(own)) return [];
       const place = `${basename(cause.file)}:${cause.line}`;
       const message = `${shownName(name.getText(source))} is not checked. A problem in ${place} stops the check of all files that imports connect to it. ${cause.message}`;
-      return [original({ ...at, message })];
+      // checkProgram maps every diagnostic in the group back to the original source.
+      return [{ ...at, message }];
     });
   });
 }

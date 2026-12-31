@@ -153,7 +153,7 @@ The table lists all 6,426 functions that are not verified. Some have more than o
 | Arithmetic that the solver leaves undecided                                                        | 24        | `roundToStep`                         | [#1577](https://github.com/bhouston/verifyscript/issues/1577), [#1642](https://github.com/bhouston/verifyscript/issues/1642), [#1848](https://github.com/bhouston/verifyscript/issues/1848), [#2408](https://github.com/bhouston/verifyscript/issues/2408)                                                              |
 | A file that reaches an import of JSON                                                              | 12        | `setLanguage`                         | [#2202](https://github.com/bhouston/verifyscript/issues/2202)                                                                                                                                                                                                                                                           |
 
-A function that calls a blocked function is in the row of that function. A narrower parameter type, such as only the fields that a function reads, moved many functions out of the second row. While we wrote the contracts, the check also stopped with an internal error for a function with overloads that another checked file imports ([#2501](https://github.com/bhouston/verifyscript/issues/2501)). It blocks no function of the branch.
+A function that calls a blocked function is in the row of that function. A narrower parameter type, such as only the fields that a function reads, moved many functions out of the second row.
 
 ## Example contract
 

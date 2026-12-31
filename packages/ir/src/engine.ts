@@ -6043,6 +6043,14 @@ class Execution {
         assume: path.implies(fp.smallAngleBound(method, x.z, result.z)),
       });
     }
+    if (spec.name === 'Math.log2' && spec.params.length === 1 && result.sort === 'float64') {
+      const x = env.get(spec.params[0].name);
+      if (x?.sort === 'float64')
+        this.queries.push({
+          source: { kind: 'external', name: spec.name },
+          assume: path.implies(fp.log2Bounds(x.z, result.z)),
+        });
+    }
     if (spec.name === 'NumberConstructor.parseInt' && result.sort === 'float64' && call.args.length === 2) {
       const text = env.get(spec.params[0]!.name);
       const radix = env.get(spec.params[1]!.name);

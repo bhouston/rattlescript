@@ -858,7 +858,7 @@ export class Methods {
   }
 
   /** The syntax of a file, whatever its code does. */
-  private read(path: string) {
+  private read(path: string, invalid?: Map<string, Error>) {
     const cached = this.files.get(path) ?? this.parsed.get(path);
     if (cached) return cached;
     const text = this.checked?.generated?.get(path)?.text ?? ts.sys.readFile(path);
@@ -885,8 +885,13 @@ export class Methods {
     if (named) source = parse(named.text);
     const namespaces = this.checked && !this.checked.generated ? namedNamespaces(source) : undefined;
     if (namespaces) source = parse(namespaces.text);
-    if ((source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length)
-      throw new Error('Invalid JavaScript in ' + path);
+    if ((source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length) {
+      const error = new Error('Invalid JavaScript in ' + path);
+      if (!invalid) throw error;
+      invalid.set(path, error);
+      // Keep the recovered syntax for the audit alone. A later direct read must still fail.
+      return source;
+    }
     this.parsed.set(path, source);
     return source;
   }
@@ -1792,16 +1797,37 @@ export class Methods {
   private program() {
     if (this.all) return this.all;
     const files = new Map(this.roots.map((file) => [resolve(file.fileName), file]));
+    const invalid = new Map<string, Error>();
     const add = (path: string) => {
       if (files.has(path) || !(this.checked?.generated?.has(path) || ts.sys.fileExists(path))) return;
-      files.set(path, this.read(path));
+      files.set(path, this.read(path, this.checked?.generated ? undefined : invalid));
     };
     for (const path of this.checked?.auditInputs ?? []) add(resolve(path));
+    // Track imports in both directions. Another root that imports the class can also change it.
+    const edges = new Map<string, Set<string>>();
+    const link = (from: string, to: string) => {
+      if (!edges.has(from)) edges.set(from, new Set());
+      edges.get(from)!.add(to);
+    };
     // The loop also reaches the files that it adds.
-    for (const file of files.values()) {
+    for (const [from, file] of files) {
       if (this.checked?.generated?.has(resolve(file.fileName + '.js'))) add(resolve(file.fileName + '.js'));
       for (const name of relativeNames(file, this.checked?.options))
-        for (const path of sourceCandidates(resolve(dirname(file.fileName), name))) add(path);
+        for (const path of sourceCandidates(resolve(dirname(file.fileName), name))) {
+          add(path);
+          if (!this.checked?.generated && files.has(path)) {
+            link(from, path);
+            link(path, from);
+          }
+        }
+    }
+    if (invalid.size) {
+      const connected = new Set(this.roots.map((file) => resolve(file.fileName)));
+      for (const path of connected) {
+        const error = invalid.get(path);
+        if (error) throw error;
+        for (const other of edges.get(path) ?? []) connected.add(other);
+      }
     }
     return (this.all = [...files.values()]);
   }
