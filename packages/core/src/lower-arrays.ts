@@ -8,6 +8,7 @@ import {
   arrayType,
   declared,
   nilOf,
+  knownSort,
   nullableElements,
   primitive,
   refuseAny,
@@ -71,7 +72,7 @@ import { numeric, untested, type Typed } from './scalar.js';
 import { canBe, checked } from './tagged-unions.js';
 import { typedParameter, typedResult, typeOf } from './typed-callbacks.js';
 import { fail, holesUnsupported, location } from './unsupported.js';
-import { commentReturnType, commentType } from './syntax.js';
+import { commentReturnType, commentType, isNative } from './syntax.js';
 
 export function aliasing(operation: string) {
   return (
@@ -1372,6 +1373,40 @@ function mutableCopy(
   ];
 }
 
+/** TypeScript evolves the element type of an empty local with each push.
+ * Choose one common kind for the IR. Every store still checks its operand. */
+function pushedSort(d: ts.VariableDeclaration, { checker, policy }: Lowering): ArraySort | undefined {
+  if (isNative(d.getSourceFile())) return;
+  const symbol = checker.getSymbolAtLocation(d.name);
+  if (!symbol) return;
+  const kinds = new Set<ArraySort | undefined>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isFunctionLike(node)) return;
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'push' &&
+      ts.isIdentifier(node.expression.expression) &&
+      valueSymbol(node.expression.expression, checker) === symbol
+    ) {
+      for (const arg of node.arguments) {
+        const sort = knownSort(checker.getTypeAtLocation(arg));
+        kinds.add(
+          sort === 'string' || sort === 'bigint'
+            ? arrayOf(sort)
+            : sort === 'float64'
+              ? arrayOf(policy.defaultSort)
+              : undefined,
+        );
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  const fn = ts.findAncestor(d, ts.isFunctionLike);
+  if (fn) ts.forEachChild(fn, visit);
+  if (kinds.size === 1) return [...kinds][0];
+}
+
 // `const r: number[] = []` or `let r = [a, b]` that the body later mutates.
 export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name: string, scope: Scope): Stmt[] {
   const { checker, fn, policy, mutable } = lowering;
@@ -1447,7 +1482,7 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
         ? newArrayWith(values, init)
         : annotation
           ? undefined
-          : fn.arrayResult);
+          : (fn.arrayResult ?? pushedSort(d, lowering)));
   if (!annotation) countElements(lowering, d, name, sort);
   if (annotation) refuseAny(d, checker, sort);
   if (!sort)

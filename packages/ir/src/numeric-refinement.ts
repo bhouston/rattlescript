@@ -52,6 +52,24 @@ function oneOf(type: string, value: Expr): Expr | undefined {
   const tests = membersOf(type).map((text): Expr | undefined => {
     if (/^(?:number|string|bigint|boolean|symbol)$/.test(text))
       return { kind: 'test', test: 'typeof', of: text, operand: value, loc };
+    if (text === 'Uint8Array') {
+      // Typed arrays are objects with a numeric length. They never satisfy Array.isArray.
+      const length: Expr = { kind: 'lengthOf', operand: value, loc };
+      const checks: Expr[] = [
+        { kind: 'test', test: 'typeof', of: 'object', operand: value, loc },
+        { kind: 'test', test: 'instanceof', of: text, operand: value, loc },
+        { kind: 'unary', op: '!', operand: { kind: 'test', test: 'isArray', of: 'Array', operand: value, loc }, loc },
+        { kind: 'test', test: 'typeof', of: 'number', operand: length, loc },
+        {
+          kind: 'binary',
+          op: '>=',
+          left: { kind: 'convert', target: 'float64', operand: length, loc },
+          right: { kind: 'literal', value: 0, floating: true, loc },
+          loc,
+        },
+      ];
+      return checks.reduce((left, right) => ({ kind: 'binary', op: '&&', left, right, loc }));
+    }
     if (text === 'Date' || text === 'RegExp' || text === 'Error') {
       const object: Expr = { kind: 'test', test: 'typeof', of: 'object', operand: value, loc };
       const right: Expr = { kind: 'test', test: 'instanceof', of: text, operand: value, loc };
