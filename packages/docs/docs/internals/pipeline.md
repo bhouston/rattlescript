@@ -202,6 +202,8 @@ A record parameter can contain an untouched array of records. `object-array-writ
 
 A conditional `for` update lowers to an `if` in the loop tail, including on `continue` paths. For opposite strict comparisons of the same integer locals, `directional` proposes a distance to the limit, bounds on the index and a relation to a counter. For a sum over an array, `linear` proposes that the sum retains its entry value when the array is empty. The engine checks termination and drops any guess it cannot prove.
 
+For a `let` pattern on a fixed-length tuple, `recordLocal` in `lower-records.ts` copies each scalar field into a separate local. Assignments to those names leave the original tuple unchanged.
+
 For `let item = first` with a record parameter, `createdLocal` in `record-results.ts` gives the local its own single-element array. `moveLocal` replaces the stored fields on reassignment. A `const` bound to the earlier value keeps its original fields. Functions that can write through an object parameter still require a `const` alias.
 
 For a local `const out = Array(n)` followed by a filling `for` loop, `mutableLocal` checks the capacity and starts with an empty initialized prefix. Until the end of the loop only indexed uses are allowed. Indexed stores can extend that prefix by one, and reads must stay within it. `forLoop` checks that its final length equals the saved capacity.

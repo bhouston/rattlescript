@@ -1049,6 +1049,40 @@ export function recordLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
   const fixed = (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
   // A let holds the position of an element, which an assignment replaces. See `elementAssign`.
   const stored = !fixed && !pattern && !!path.index && isElement(path);
+  // A let pattern takes copies. Changes to the locals must never write through to the tuple.
+  if (
+    d.parent.flags & ts.NodeFlags.Let &&
+    ts.isArrayBindingPattern(d.name) &&
+    !d.type &&
+    !ts.getJSDocType(d) &&
+    !path.index &&
+    !path.nil &&
+    !path.when &&
+    !path.optional &&
+    !path.array &&
+    isPair(path.sort)
+  ) {
+    const made: Stmt[] = [];
+    for (const [i, item] of d.name.elements.entries()) {
+      if (ts.isOmittedExpression(item)) continue;
+      const field = path.sort.at(i);
+      if (
+        !field ||
+        field.array ||
+        typeof field.sort !== 'string' ||
+        field.refinement ||
+        !ts.isIdentifier(item.name) ||
+        item.initializer ||
+        item.dotDotDotToken
+      )
+        return fail(item, 'Use plain names for the scalar elements of a tuple in a let pattern');
+      const name = lowering.introduce(item.name, scope, true);
+      const loc = location(item);
+      scope.set(name, field.sort);
+      made.push({ kind: 'let', name, expr: readField(lowering, fieldOf(path, field), loc), loc, calls: true });
+    }
+    return made;
+  }
   if (!fixed && !stored)
     fail(
       d,
