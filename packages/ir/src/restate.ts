@@ -382,6 +382,17 @@ export function parts(t: Bool, holds = true): Part[] {
   return [[t, holds]];
 }
 
+/** The cases of a part of which at least one holds. */
+function casesOf([t, holds]: Part): Part[] | undefined {
+  const kind = kindOf(t);
+  if (kind === Op.Z3_OP_IMPLIES && holds)
+    return [
+      [t.arg(0) as Bool, false],
+      [t.arg(1) as Bool, true],
+    ];
+  if (kind === (holds ? Op.Z3_OP_OR : Op.Z3_OP_AND)) return t.children().map((each) => [each as Bool, holds]);
+}
+
 const anything: Binary64Range = { min: -Infinity, max: Infinity, mayNaN: true };
 /** What is in both ranges. If nothing is, the formulas contradict each other, and then either range will do. */
 function overlap(a: Binary64Range, b: Binary64Range): Binary64Range {
@@ -413,6 +424,9 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
   }
   function compared([part, holds]: Part) {
     if (kindOf(part) === Op.Z3_OP_FPA_IS_ZERO && holds) add(part.arg(0), hull([-0, 0]));
+    // If the ranges exclude all cases but one, that one holds, such as the limits of a cosine for a finite angle.
+    const left = casesOf([part, holds])?.filter((each) => !excluded(each));
+    if (left?.length === 1) parts(...left[0]!).forEach(compared);
     const op = comparisons.get(kindOf(part)!) ?? integerComparisons.get(kindOf(part)!);
     if (!op || (op === '===' && !holds)) return;
     for (const [t, other, order] of [
@@ -439,9 +453,41 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
       add(t, { min: below ? -Infinity : bound, max: below ? bound : Infinity, mayNaN: !holds });
     }
   }
-  // A limit goes from one term to the next, as in a <= b && b <= c && c <= 1.
-  for (let pass = 0; pass < maxPasses; pass++) facts.forEach(compared);
+  /** Whether the ranges say that a part of a formula cannot hold, or cannot fail. */
+  function excluded([part, holds]: Part): boolean {
+    const key = (holds ? '' : '-') + part.id();
+    let result = checked.get(key);
+    if (result === undefined) checked.set(key, (result = excludes([part, holds])));
+    return result;
+  }
+  function excludes([part, holds]: Part): boolean {
+    const cases = casesOf([part, holds]);
+    if (cases) return cases.every(excluded);
+    const all = parts(part, holds);
+    if (all.length !== 1 || !all[0]![0].eqIdentity(part)) return all.some(excluded);
+    const kind = kindOf(part);
+    if (kind === (holds ? Op.Z3_OP_FALSE : Op.Z3_OP_TRUE)) return true;
+    if (!part.ctx.isApp(part) || !part.numArgs() || !isDouble(part.arg(0))) return false;
+    const x = rangeOf(part.arg(0));
+    if (kind === Op.Z3_OP_FPA_IS_NAN) return holds && !x.mayNaN;
+    if (kind === Op.Z3_OP_FPA_IS_INF) return holds && Number.isFinite(x.min) && Number.isFinite(x.max);
+    const op = comparisons.get(kind!);
+    if (!op) return false;
+    const y = rangeOf(part.arg(1));
+    const [low, high] = op === '<' || op === '<=' ? [x, y] : [y, x];
+    const strict = op === '<' || op === '>';
+    // A comparison with NaN does not hold.
+    if (holds) return strict ? low.min >= high.max : low.min > high.max;
+    return !x.mayNaN && !y.mayNaN && (strict ? low.max < high.min : low.max <= high.min);
+  }
   const found = new Map<number, Binary64Range>();
+  const checked = new Map<string, boolean>();
+  // A limit goes from one term to the next, as in a <= b && b <= c && c <= 1.
+  for (let pass = 0; pass < maxPasses; pass++) {
+    facts.forEach(compared);
+    found.clear();
+    checked.clear();
+  }
   function calculated(t: Z3Expr): Binary64Range {
     if (!isDouble(t)) return anything;
     const value = fp.constant(t);
