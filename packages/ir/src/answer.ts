@@ -1134,7 +1134,8 @@ export class Answering {
         }
         if (status === 'unknown') status = await attempt('solver', allowed, () => solver.check());
         // The steps for earlier goals can lead the main solver astray. A new one finds the parts of a known string at once.
-        if (status === 'unknown' && !guessed && !brief && !translated && !tape && !eager) {
+        const anew = allowed > resourceLimits.quick && !guessed && !brief && !translated && !eager;
+        if (status === 'unknown' && anew && !tape && !requireCertificates) {
           status = await search(facts, Math.min(allowed, resourceLimits.fresh));
           if (status === 'sat') first = 'sat';
         }
