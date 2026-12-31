@@ -3,6 +3,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
+import { expectProofPair } from './proof-pair.js';
 import { compile, verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-object-writes-'));
@@ -1063,9 +1064,9 @@ test.each([
     'Declare each field by name',
   ],
   [
-    'a callee default',
-    'function f(a: Account) { a.value++; return get(a); }\nfunction get(a:Account, n:bigint=0n) { return a.value+n; }',
-    'Name each parameter and pass it explicitly',
+    'a nonliteral callee default',
+    'function f(a: Account) { a.value++; return get(a); }\nfunction get(a:Account, n:bigint=1n+2n) { a.value += n; return a.value; }',
+    'Use a scalar literal as the default',
   ],
 ])('gives guidance for %s', async (_, body, message) => {
   const report = await verify([save(account + '/** @ensures true */\nexport ' + body)]);
@@ -1234,4 +1235,36 @@ test('old cannot snapshot the receiver or an object parameter of a method', asyn
 }`;
   const report = await verify([save(source)]);
   expect(messages(report)).toEqual(Array(2).fill(expect.stringContaining('old(b[i]) or old(o.n)')));
+});
+
+test('a writer checks the value after a scalar default takes effect', async () => {
+  const property = 'Object.is(range.min, old(range.min) + distance)';
+  await expectProofPair({
+    source: `interface Range { min: number; max: number }
+    /** @ensures target: ${property} */
+    export function subject(range: Range, distance: number = 0): void {
+      range.min += distance;
+    }`,
+    property,
+    replacement: 'implies(distance === 2, Object.is(range.min, old(range.min)))',
+    witness: { distance: '2' },
+  });
+});
+
+test('a call that changes an object supplies omitted and undefined scalar arguments', async () => {
+  await expectProofPair({
+    source: `type Account = { value: bigint };
+    /** @ensures a.value === old(a.value) + n */
+    function add(a: Account, n: bigint = 3n): void { a.value += n; }
+    /** @requires a.value === 0n
+     * @ensures target: a.value === 8n */
+    export function subject(a: Account): void {
+      add(a);
+      add(a, undefined);
+      add(a, 2n);
+    }`,
+    property: 'a.value === 8n',
+    replacement: 'a.value === 6n',
+    witness: { 'a.value': '0' },
+  });
 });

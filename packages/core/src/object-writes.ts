@@ -22,6 +22,7 @@ import {
   convert,
   declaredFunction,
   generated,
+  isUndefined,
   marker,
   type Lowering,
   type Mode,
@@ -40,6 +41,7 @@ import {
 } from './declared-sorts.js';
 import { iterate } from './lower-arrays.js';
 import { arrayChange, arrayFields, declareArray, moveElements, readArray, writeArray } from './object-array-writes.js';
+import { literal } from './store-identity.js';
 import { plainInstances } from './class-fields.js';
 import { converted, element, newView, viewLength, viewOf, type ViewName } from './lower-views.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
@@ -563,10 +565,15 @@ export class ObjectWrites {
           (ts.isCallExpression(part) && this.changing.has(calleeOf(part, checker)!)),
       );
     for (const param of node.parameters) {
-      if (!ts.isIdentifier(param.name) || param.initializer || param.questionToken || param.dotDotDotToken)
+      if (!ts.isIdentifier(param.name) || param.questionToken || param.dotDotDotToken)
         fail(
           param,
-          'A function that takes an object which can change supports only simple required parameters. Name each parameter and pass it explicitly',
+          'A function that takes an object which can change needs named parameters without a question mark or rest syntax',
+        );
+      if (param.initializer && !literal(param.initializer))
+        fail(
+          param.initializer,
+          'Use a scalar literal as the default in a function that takes an object which can change',
         );
       const id = param.name.text;
       const promise = promiseType(param, checker, policy);
@@ -1105,10 +1112,13 @@ export class ObjectWrites {
         refuseUnawaited(lowering, node);
       }
       if (target.returnsVoid && !statement && !isAsync(callee)) fail(node, 'Void functions cannot be used as values');
-      if (node.arguments.length !== target.fn.params.length || node.questionDotToken)
-        fail(node, 'Wrong argument count');
-      const args = node.arguments.map((arg, i): Expr => {
-        const { sort } = target.fn.params[i]!;
+      if (node.arguments.length > target.fn.params.length || node.questionDotToken) fail(node, 'Wrong argument count');
+      const args = target.fn.params.map(({ sort }, i): Expr => {
+        const arg = node.arguments[i];
+        const fallback = callee.parameters[i]!.initializer;
+        if (fallback && (!arg || isUndefined(lowering, arg, scope)))
+          return lowering.expected(fallback, new Map(), mode, sort as Sort);
+        if (!arg) return fail(node, 'Wrong argument count');
         if (sort === 'object') {
           if (!passed.includes(arg))
             fail(
