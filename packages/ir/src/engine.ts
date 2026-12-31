@@ -159,6 +159,7 @@ import {
 import { exactMatch, parseRegex, regexTerm } from './regex.js';
 import { casedTest, literalPattern, replacedLengths, type Cased } from './string-functions.js';
 import {
+  comparedUnit,
   constant as constantText,
   decimal,
   exactReplacement,
@@ -4265,13 +4266,13 @@ class Execution {
               return bool(e.op === '===' ? test : test.not());
             }
             case '<':
-              return bool(a.z.lt(b.z));
+              return bool(comparedUnit('<', a.z, b.z) ?? a.z.lt(b.z));
             case '<=':
-              return bool(a.z.le(b.z));
+              return bool(comparedUnit('<=', a.z, b.z) ?? a.z.le(b.z));
             case '>':
-              return bool(b.z.lt(a.z));
+              return bool(comparedUnit('<', b.z, a.z) ?? b.z.lt(a.z));
             case '>=':
-              return bool(b.z.le(a.z));
+              return bool(comparedUnit('<=', b.z, a.z) ?? b.z.le(a.z));
             case '+':
               return this.concat(a.z.concat(b.z), path);
           }
@@ -5129,7 +5130,8 @@ class Execution {
             undefined: this.ctx.Or(...missing),
             value: result,
           };
-        if (e.method === 'toLowerCase' || e.method === 'toUpperCase') {
+        const changesCase = e.method === 'toLowerCase' || e.method === 'toUpperCase';
+        if (changesCase && constantText(result.z as Seq) === undefined) {
           // Convert the entire literal so contextual mappings and expansions are preserved.
           for (const value of this.caseLiterals) {
             const known = (args[0]!.z as Seq).eq(stringLiteral(this.ctx, value));

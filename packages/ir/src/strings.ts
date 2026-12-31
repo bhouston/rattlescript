@@ -131,6 +131,8 @@ function charAt(ctx: Context, s: Seq, i: Arith): Seq {
   if (!ctx.isApp(s) || s.decl().kind() !== Op.Z3_OP_SEQ_CONCAT) return s.at(i);
   const parts = s.children() as Seq[];
   let start = i;
+  const known = constant(s);
+  if (known !== undefined && ctx.isIntVal(i)) return stringLiteral(ctx, known.charAt(Number(i.value())));
   const starts = parts.map((part) => {
     const own = start;
     start = start.sub(part.length());
@@ -173,6 +175,67 @@ function replaceTemplates(ctx: Context, source: Seq, regex: string, replacement:
 /**
  * Exact String.prototype semantics (ECMA-262 §22.1.3) on safe-integer
  * arguments. `obligation` records a state in which the JS result would not be
+/** Whether a term reads one character, so that it has no more than one code unit. */
+const singleUnit = (z: Seq) => z.ctx.isApp(z) && z.decl().kind() === Op.Z3_OP_SEQ_AT;
+
+/**
+ * §7.2.13 for texts of which one is a single code unit, as in `c >= '0'`, by the first code unit of the other one.
+ * Undefined for other texts. `at(0)` is '' for an empty text, and its code is -1, which is below every code unit.
+ */
+export function comparedUnit(op: '<' | '<=', a: Seq, b: Seq): Bool | undefined {
+  const [left, right] = [constant(a), constant(b)];
+  const code = (z: Seq) => (singleUnit(z) ? z : z.at(0)).toCode();
+  if (right?.length === 1) {
+    const unit = right.charCodeAt(0);
+    if (op === '<') return code(a).lt(unit);
+    return singleUnit(a) ? code(a).le(unit) : code(a).lt(unit).or(a.eq(b));
+  }
+  if (left?.length !== 1) return;
+  const unit = left.charCodeAt(0);
+  if (op === '<=') return code(b).ge(unit);
+  return singleUnit(b) ? code(b).gt(unit) : code(b).ge(unit).and(b.neq(a));
+}
+
+/**
+ * Whether `needle` occurs in the constant text `s`, by the code units of `s`. `found` is the same question for the solver,
+ * which does not find out that each code unit of a text occurs in it.
+ */
+function unitIn(s: Seq, needle: Seq, found: Bool, lemma: (fact: Bool) => void): Bool {
+  const known = constant(s);
+  if (!known || known.length > 200) return found;
+  const { ctx } = s;
+  const unit = singleUnit(needle);
+  // The parts of another term say more themselves, and this would only make them slower.
+  const text = unit ? (needle.children()[0] as Seq) : needle;
+  if (!ctx.isConst(text) || constant(text) !== undefined) return found;
+  const set = (repeat: string) =>
+    ctx.InRe(needle, regexTerm(ctx, parseRegex(`/^[${literalPattern(known)}]${repeat}$/`)));
+  if (unit) return set('?');
+  lemma(set('').implies(found));
+  lemma(found.implies(set('*')));
+  return found;
+}
+
+/** Whether a term is the part of `s` from the start to some position. */
+function startOf(part: Seq, s: Seq): boolean {
+  if (!s.ctx.isApp(part) || part.decl().kind() !== Op.Z3_OP_SEQ_EXTRACT) return false;
+  const [source, from] = part.children() as [Seq, Arith, Arith];
+  return source.eqIdentity(s) && from.eqIdentity(s.ctx.Int.val(0));
+}
+
+/** Methods whose result for constants is a constant too, so that more is known of what code does with it. */
+const folded = new Set<StringMethod>(['slice', 'substr', 'substring', 'toLowerCase', 'toUpperCase']);
+
+/** The result of a method in `folded` for constants, or undefined if an argument is not a constant. */
+function foldedText(method: StringMethod, args: Operand[]): string | undefined {
+  if (!folded.has(method)) return;
+  const [text, ...rest] = args.map(({ sort, z }) =>
+    sort === 'string' ? constant(z) : z.ctx.isIntVal(z) ? Number(z.value()) : undefined,
+  );
+  if (text === undefined || rest.includes(undefined)) return;
+  return (text as unknown as Record<string, (...args: unknown[]) => string>)[method]!(...rest);
+}
+
  * the modeled value (undefined or NaN), so the caller must rule it out.
  * `define` records a fact about a function that Z3 does not have. A `lemma` only helps the solver.
  */
@@ -218,6 +281,8 @@ export function stringOperation(
   const s = text(0);
   const n = s.length();
   // A prefix or suffix of the end piece also borders the concatenation.
+  const fold = foldedText(method, args);
+  if (fold !== undefined) return str(stringLiteral(ctx, fold));
   const border = (needle: Seq, first: boolean) => {
     const check = (piece: Seq) => (first ? needle.prefixOf(piece) : needle.suffixOf(piece));
     const all = check(s);
@@ -272,7 +337,14 @@ export function stringOperation(
     case 'indexOf': {
       // §22.1.3.9: the start clamps to [0, length]; an empty needle matches there.
       const from = optional(2);
-      return num(s.indexOf(text(1), from ? clamp(from) : 0));
+      const needle = text(1);
+      const start = from ? clamp(from) : ctx.Int.val(0);
+      const at = s.indexOf(needle, start);
+      lemma(
+        at.eq(-1).or(at.ge(start).and(at.add(needle.length()).le(n)).and(s.extract(at, needle.length()).eq(needle))),
+      );
+      if (!from) lemma(at.ge(0).eq(unitIn(s, needle, at.ge(0), lemma)));
+      return num(at);
     }
     case 'lastIndexOf': {
       // §22.1.3.10: the last match that starts at or before the clamped position.
@@ -287,7 +359,7 @@ export function stringOperation(
     case 'includes': {
       const from = optional(2);
       const needle = text(1);
-      const found = from ? s.indexOf(needle, clamp(from)).ge(0) : s.contains(needle);
+      const found = from ? s.indexOf(needle, clamp(from)).ge(0) : unitIn(s, needle, s.contains(needle), lemma);
       // A match of a concatenation witnesses a match of each part, even
       // when a helper's contract hides the position of the whole match.
       if (ctx.isApp(needle) && needle.decl().kind() === Op.Z3_OP_SEQ_CONCAT) {
@@ -298,7 +370,8 @@ export function stringOperation(
     case 'startsWith': {
       const t = text(1);
       const from = optional(2);
-      if (!from) return { sort: 'boolean', z: border(t, true) };
+      // The part from the start is a prefix, whatever the solver makes of its end.
+      if (!from) return { sort: 'boolean', z: startOf(t, s) ? ctx.Bool.val(true) : border(t, true) };
       const start = clamp(from);
       return { sort: 'boolean', z: start.add(t.length()).le(n).and(s.extract(start, t.length()).eq(t)) };
     }
@@ -331,6 +404,7 @@ export function stringOperation(
       return str(s.extract(from, ctx.If(to.gt(from), to.sub(from), ctx.Int.val(0))));
     }
     case 'substr': {
+      if (ctx.isIntVal(int(1)) && int(1).eqIdentity(ctx.Int.val(0))) return str(s.extract(0, to));
       const from = slicePosition(int(1), n);
       const count = optional(2);
       // SMT extract truncates at the end and returns empty for a negative count.
