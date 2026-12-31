@@ -56,8 +56,9 @@ export function arrayFields(at: ts.Node, heap: HeapField[], shape: Shape) {
       continue;
     }
     if (field.array) {
-      if (typeof field.sort !== 'string' || field.nil || field.optional)
-        fail(at, 'Use a required array field with scalar elements');
+      // ObjectWrites.field rejects access to a nullable array. When present it can
+      // still alias another array, so check its element type with the others.
+      if (typeof field.sort !== 'string' || field.optional) fail(at, 'Use a required array field with scalar elements');
       declareArray(at, heap, field.sort, !!field.refinement);
     } else if (typeof field.sort !== 'string') arrayFields(at, heap, field.sort);
   }
