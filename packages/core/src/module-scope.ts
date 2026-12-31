@@ -743,7 +743,7 @@ export function inexactPower(node: ts.Node, checker: ts.TypeChecker, constants: 
 
 /**
  * `imports` admits imported constants. A module can run before one that it imports, if they import each other.
- * `earlier` admits a read of these parameters, and the length or an element of an array, for the default of a later one.
+ * `earlier` admits a read of these parameters, their scalar fields and array reads in the default of a later one.
  */
 export function closed(
   node: ts.Expression,
@@ -756,10 +756,7 @@ export function closed(
   const recurse = (child: ts.Expression) => closed(child, checker, constants, imports, earlier);
   if (ts.isNonNullExpression(node) && ts.isElementAccessExpression(node.expression) && earlier?.length)
     return recurse(node.expression);
-  const read =
-    (ts.isPropertyAccessExpression(node) && node.name.text === 'length') || ts.isElementAccessExpression(node)
-      ? node.expression
-      : node;
+  const read = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node.expression : node;
   const declared = ts.isIdentifier(read) && checker.getSymbolAtLocation(read)?.valueDeclaration;
   if (declared && earlier?.includes(declared)) {
     const scalar = (type: ts.Type): boolean =>
@@ -786,6 +783,17 @@ export function closed(
       );
     }
     if (read === node) return scalar(type);
+    if (ts.isPropertyAccessExpression(node) && !checker.isArrayType(checker.getNonNullableType(type))) {
+      const property = type.getProperty(node.name.text);
+      return (
+        !!(type.flags & ts.TypeFlags.Object) &&
+        !node.questionDotToken &&
+        !!property &&
+        scalar(checker.getTypeOfSymbol(property)) &&
+        !!property.declarations?.every(ts.isPropertySignature)
+      );
+    }
+    if (ts.isPropertyAccessExpression(node) && node.name.text !== 'length') return false;
     if (ts.isPropertyAccessExpression(node) && node.questionDotToken)
       return (
         checker.isArrayType(checker.getNonNullableType(type)) &&

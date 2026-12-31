@@ -57,7 +57,8 @@ import { platformFile } from './library.js';
 import { builtIn } from './extensions.js';
 import { webType } from './patches.js';
 import { dateHint, fail as unsupported, location, Unsupported } from './unsupported.js';
-import { valueSymbol } from './module-scope.js';
+import { namedConstant, valueSymbol, type Constants } from './module-scope.js';
+import { frozenValue } from './constant-tables.js';
 import { asDeclared, sameForEachKey } from './property-origin.js';
 import { onlyArrays, readKeys, type Keys } from './read-keys.js';
 import { namesOf } from './scopes.js';
@@ -1515,9 +1516,17 @@ export function bindings(pattern: ts.ObjectBindingPattern, shape: Shape): [id: t
 }
 
 /** The object that a parameter with a name takes if the call gives none, as in `options = {}`. */
-export function objectLiteralDefault({ name, initializer }: ts.ParameterDeclaration) {
+export function objectLiteralDefault(
+  { name, initializer }: ts.ParameterDeclaration,
+  checker: ts.TypeChecker,
+  constants: Constants,
+) {
   const value = initializer && ts.isIdentifier(name) && strip(initializer);
-  return value && ts.isObjectLiteralExpression(value) ? value : undefined;
+  if (!value) return;
+  if (ts.isObjectLiteralExpression(value)) return value;
+  const declaration = namedConstant(value, checker, constants);
+  const frozen = declaration?.initializer && frozenValue(declaration.initializer);
+  if (frozen?.frozen && ts.isObjectLiteralExpression(frozen.node)) return frozen.node;
 }
 
 /** Empty binding patterns can repeat. Keep their record shapes and unnamed field inputs separate. */

@@ -41,7 +41,7 @@ import { builtIn } from './extensions.js';
 import { harmless } from './harmless.js';
 import { isFunctionValue, strip } from './inner-functions.js';
 import { changesArgument, functionArgument, isScalar } from './local-functions.js';
-import { collectionFields, parameterKey } from './records.js';
+import { collectionFields, objectLiteralDefault, parameterKey } from './records.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { entryOnly, entryScalars, isEntryCall } from './entry-value.js';
 import type { Scope } from './loop-inference.js';
@@ -747,7 +747,7 @@ export function functionCall(
   const parameters = target.declaration.parameters.slice(offset, generic ? -1 : undefined);
   const inputs = parameters.map(parameterKey);
   // Omitted trailing arguments take their constant defaults or are undefined.
-  const defaults = parameters.map((p) => p.initializer);
+  const defaults = parameters.map((p) => objectLiteralDefault(p, checker, lowering.constants) ?? p.initializer);
   const unreadInputs = parameters.map((p) => unreadParameter(p, checker));
   // The arguments from a rest parameter on are the elements of its array, which can be empty.
   const rest = parameters.at(-1)?.dotDotDotToken ? inputs.length - 1 : -1;
@@ -972,7 +972,32 @@ export function functionCall(
           arg ?? node,
           `The default of ${inputs[i]} reads ${input}. Pass ${inputs[i]}, or pass a name or a literal for ${input}`,
         );
-      if (!param || isCollection(param.sort) || target.fn.records?.some((r) => r.name === input)) return refuse();
+      const record = target.fn.records?.find((r) => r.name === input);
+      if (
+        record &&
+        !record.array &&
+        !record.nil &&
+        typeof record.sort !== 'string' &&
+        ts.isPropertyAccessExpression(at)
+      ) {
+        const source = arg ?? defaults[j];
+        const fields = record.sort;
+        const index = fields.findIndex((field) => field.name === at.name.text);
+        const field = fields.at(index);
+        if (
+          !source ||
+          !(ts.isIdentifier(source) || ts.isObjectLiteralExpression(source)) ||
+          index < 0 ||
+          !field ||
+          typeof field.sort !== 'string' ||
+          !fields.every((f) => typeof f.sort === 'string' && !f.array && !f.when)
+        )
+          return refuse();
+        const expr = recordArgument(lowering, source, fields, arg ? scope : new Map(), mode)[index]!;
+        if (!repeatableArgument(expr)) return refuse();
+        return { sort: field.sort, expr };
+      }
+      if (!param || isCollection(param.sort) || record) return refuse();
       if (isArray(param.sort)) {
         const name = arg && ts.isIdentifier(arg) ? lowering.irName(arg) : '';
         if (!isArray(scope.get(name))) return refuse();

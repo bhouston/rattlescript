@@ -2202,7 +2202,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     if (isDestructured(parameter)) {
       const shape = fn.records!.find((r) => r.name === parameterKey(parameter))!.sort as Shape;
       fn.body.push(...checkDefaults(lowering, parameter, shape));
-    } else if (!methods && objectLiteralDefault(parameter)) {
+    } else if (!methods && objectLiteralDefault(parameter, checker, lowering.constants)) {
       const shape = fn.records!.find((r) => r.name === parameterKey(parameter))!.sort as Shape;
       fn.body.push(...checkDefaults(lowering, parameter, shape));
     }
@@ -3335,7 +3335,7 @@ export function lower(
               if (!isArray(sort)) fail(param, 'A rest parameter must be an array of scalars, as in ...xs: number[]');
             }
           }
-          const objectDefault = objectLiteralDefault(param);
+          const objectDefault = objectLiteralDefault(param, checker, constants);
           if (param.initializer) {
             firstOrder(param, 'Defaults');
             const earlier = node.parameters.slice(0, node.parameters.indexOf(param));

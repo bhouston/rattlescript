@@ -53,7 +53,16 @@ import {
 } from './lowering.js';
 import { isFunctionValue, strip } from './inner-functions.js';
 import { search } from './value-search.js';
-import { extraCast, missingField, mixedElement, maybeOf, padding, propertyKey, refuseKey } from './records.js';
+import {
+  extraCast,
+  objectLiteralDefault,
+  missingField,
+  mixedElement,
+  maybeOf,
+  padding,
+  propertyKey,
+  refuseKey,
+} from './records.js';
 import { canBe, checked, onlyIf, present, tagValues } from './tagged-unions.js';
 import { builtIn } from './extensions.js';
 import { platformFile, platformGlobal } from './library.js';
@@ -2503,7 +2512,8 @@ export function checkDefaults(lowering: Lowering, parameter: ts.ParameterDeclara
   };
   if (ts.isObjectBindingPattern(parameter.name)) visit(parameter.name, shape);
   if (parameter.initializer) {
-    const values = recordArgument(lowering, parameter.initializer, shape, new Map(), contract, parameter.name);
+    const initial = objectLiteralDefault(parameter, lowering.checker, lowering.constants) ?? parameter.initializer;
+    const values = recordArgument(lowering, initial, shape, new Map(), contract, parameter.name);
     leaves('', shape).forEach(({ sort, refinement }, i) => check(values[i]!, sort, refinement));
   }
   return checked;
