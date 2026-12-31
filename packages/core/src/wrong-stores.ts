@@ -383,6 +383,98 @@ function buildsDictionaries(call: ts.CallExpression, shape: ts.Type, checker: ts
   });
 }
 
+/** An ignored Object.assign into a fresh dictionary cannot change a named
+ * record if only its entries leave the function and its local helpers. */
+function localAssignment(call: ts.CallExpression, checker: ts.TypeChecker) {
+  const target = call.arguments[0];
+  if (!target || !ts.isExpressionStatement(call.parent)) return false;
+  const d = constantBinding(target, checker)?.declaration;
+  if (
+    !d ||
+    !ts.isIdentifier(d.name) ||
+    !d.initializer ||
+    !ts.isObjectLiteralExpression(d.initializer) ||
+    d.initializer.properties.length ||
+    !ts.findAncestor(d, ts.isFunctionLike)
+  )
+    return false;
+  const source = call.getSourceFile();
+  const names = namesOf(source);
+  const examined = new Set<ts.Identifier>();
+  const confined = (name: ts.Identifier): boolean => {
+    if (examined.has(name)) return true;
+    examined.add(name);
+    const type = checker.getNonNullableType(checker.getTypeAtLocation(name));
+    if (type.getStringIndexType()?.flags !== ts.TypeFlags.Unknown || type.getProperties().length) return false;
+    for (const use of names.get(name.text) ?? []) {
+      if (use === name || use === target || bindingOf(use) !== name) continue;
+      const parent = use.parent;
+      if (
+        ts.isBinaryExpression(parent) &&
+        parent.operatorToken.kind === ts.SyntaxKind.InKeyword &&
+        parent.right === use
+      )
+        continue;
+      if (isAccess(parent) && parent.expression === use) {
+        const outer = parent.parent;
+        if (
+          ts.isBinaryExpression(outer) &&
+          outer.left === parent &&
+          outer.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          ts.isPropertyAccessExpression(parent) &&
+          parent.name.text !== '__proto__'
+        )
+          continue;
+        // A method call or tag would also pass the dictionary as this.
+        if (
+          ts.isElementAccessExpression(parent) &&
+          ts.isCallExpression(outer) &&
+          outer.arguments.includes(parent) &&
+          checker.getTypeAtLocation(parent).flags & ts.TypeFlags.Unknown
+        )
+          continue;
+      }
+      if (
+        ts.isBinaryExpression(parent) &&
+        parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+        parent.left === use &&
+        ts.isObjectLiteralExpression(parent.right) &&
+        !parent.right.properties.length &&
+        ts.isVariableDeclaration(parent.parent) &&
+        isConstant(parent.parent) &&
+        ts.isIdentifier(parent.parent.name) &&
+        confined(parent.parent.name)
+      )
+        continue;
+      if (!ts.isCallExpression(parent)) return false;
+      const at = parent.arguments.indexOf(use);
+      if (
+        at === 0 &&
+        ts.isPropertyAccessExpression(parent.expression) &&
+        parent.expression.getText() === 'Object.entries' &&
+        builtIn(checker.getSymbolAtLocation(parent.expression.expression)?.valueDeclaration)
+      )
+        continue;
+      if (at < 0 || !ts.isIdentifier(parent.expression) || parent.arguments.some(ts.isSpreadElement)) return false;
+      const fn = bindingOf(parent.expression)?.parent;
+      if (
+        !fn ||
+        !ts.isFunctionDeclaration(fn) ||
+        !fn.body ||
+        !fn.name ||
+        reassigned(fn.name) ||
+        fn.parameters.some((p) => !!p.dotDotDotToken || p.name.getText() === 'this') ||
+        names.get('arguments')?.some((id) => fn.pos <= id.pos && id.end <= fn.end)
+      )
+        return false;
+      const param = fn.parameters[at];
+      if (!param || !ts.isIdentifier(param.name) || !confined(param.name)) return false;
+    }
+    return true;
+  };
+  return confined(d.name);
+}
+
 /** A fresh list passed only to this helper and populated only with push. */
 function localItems(arg: ts.Expression, args: ts.Expression[], checker: ts.TypeChecker) {
   if (ts.isArrayLiteralExpression(arg)) return arg.elements;
@@ -1454,6 +1546,7 @@ export function wrongStores(
   // The trace of copies asks about many fields, so what does not depend on the field is looked up once.
   let stores: Map<string | undefined, FieldChange[]> | undefined;
   const misfitsIn = memo(find);
+  const localAssignments = memo((call: ts.CallExpression) => localAssignment(call, checker));
   const misfitAt = (store: FieldChange, asks: Parameters<typeof misfitOf>[2]) => {
     // `xs.splice(i, 1)` adds nothing.
     if (addedValues(changedElement(store).node)?.length === 0) return;
@@ -2263,6 +2356,15 @@ export function wrongStores(
           reflected(node) === 'defineProperty' &&
           node.arguments[0] === object &&
           buildsDictionaries(node, owner, checker)
+        )
+          continue;
+        if (
+          asked &&
+          property &&
+          ts.isCallExpression(node) &&
+          reflected(node) === 'assign' &&
+          node.arguments[0] === object &&
+          localAssignments(node)
         )
           continue;
         if (dynamic && cls && ts.isCallExpression(node) && reflected(node) === 'deleteProperty') {

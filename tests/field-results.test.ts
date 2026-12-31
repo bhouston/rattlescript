@@ -154,3 +154,64 @@ test.each([
   const store = (statement.expression as ts.BinaryExpression).left;
   expect(!!misfitOf(store, [misfit])).toBe(reaches);
 });
+
+const options = `interface Options {ctrl?:boolean}
+/** @ensures result */
+export function valid(o:Options):boolean{return o.ctrl===undefined || typeof o.ctrl==='boolean';}
+`;
+const copyOptions = `export function collect(extra:Record<string,unknown>){
+ const values:Record<string,unknown>={};
+ values.name='title';
+ Object.assign(values,extra);
+ consume(values);
+}
+function consume(input?:Record<string,unknown>){
+ const copy = input ?? {};
+ for(const [key,value] of Object.entries(copy)) console.log(key,value);
+ log(copy,'ctrl');
+}
+function log(dict:Record<string,unknown>,key:string){
+ if(key in dict) console.log(dict[key]);
+}
+`;
+test('a local assignment used only as dictionary entries cannot reach an options object', async () => {
+  expect(await check(options + copyOptions)).toMatchObject({ verified: ['valid'], diagnostics: [] });
+});
+test.each([
+  copyOptions.replace('consume(values);', 'valid(values);'),
+  copyOptions.replace('consume(values);', 'return {values};'),
+  copyOptions.replace('consume(values);', 'return () => values;'),
+  copyOptions.replace("log(copy,'ctrl');", "log(copy,'ctrl');valid(copy);"),
+  copyOptions.replace('if(key in dict)', 'valid(dict);if(key in dict)'),
+  copyOptions.replace('consume(values);', 'return values;'),
+  copyOptions.replace('Object.assign(values,extra);', 'valid(Object.assign(values,extra));'),
+  'export function collect(values:Record<string,unknown>,extra:Record<string,unknown>){Object.assign(values,extra);}',
+])('rejects a dictionary assignment with a possible alias %s', async (code) => {
+  const report = await check(options + code);
+  expect(report.diagnostics.map((d) => d.message).join()).toMatch(/Field ctrl/);
+});
+const nullablePoint = `type Point={x:number;y:number};
+function update(p:Point,value:unknown){p.x=value as number;}
+`;
+test.each(['return ok?{x,y}:null;', 'if(!ok)return null;return {x:x+1,y};'])(
+  'fresh nullable scalar return %s',
+  async (body) => {
+    const report = await check(
+      nullablePoint +
+        `/** @ensures result===null || Object.is(result.y,y) */
+ export function make(x:number,y:number,ok:boolean):Point|null{${body}}`,
+    );
+    expect(report).toMatchObject({ verified: ['make'], diagnostics: [] });
+  },
+);
+test.each(['return ok?p:null;', "return ok?{x:'bad' as unknown as number,y:0}:null;"])(
+  'retains checks on nullable returns %s',
+  async (body) => {
+    const report = await check(
+      nullablePoint +
+        `/** @ensures result===null || typeof result.x==='number' */
+ export function read(${body.includes('bad') ? '' : 'p:Point,'}ok:boolean):Point|null{${body}}`,
+    );
+    expect(report.diagnostics.map((d) => d.message).join()).toMatch(/Field x/);
+  },
+);

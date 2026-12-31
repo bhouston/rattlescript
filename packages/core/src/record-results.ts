@@ -147,38 +147,58 @@ export function recordResult(
   while (ts.isParenthesizedTypeNode(element)) element = element.type;
   const given = schemaElement(element, checker, policy);
   if (given) return { ...given, made: true, ...(optional && { optional }) };
-  // An object made from scalar parameters at the return cannot be an object modified elsewhere.
-  let parametersOnly = true;
-  const scalarResult = returnsLiterals(node, (literal) =>
-    literal.properties.every((field) => {
-      if (!(ts.isPropertyAssignment(field) || ts.isShorthandPropertyAssignment(field)) || !ts.isIdentifier(field.name))
-        return false;
-      const value = ts.isPropertyAssignment(field) ? strip(field.initializer) : field.name;
-      const expected = checker.getPropertyOfType(result, field.name.text);
-      if (!expected) return false;
-      const actual = checker.getTypeAtLocation(value);
-      if (!(actual.flags & primitive) || !checker.isTypeAssignableTo(actual, checker.getTypeOfSymbol(expected)))
-        return false;
-      const declaration = ts.isIdentifier(value) && checker.getSymbolAtLocation(value)?.valueDeclaration;
-      if (!declaration || !ts.isParameter(declaration) || declaration.parent !== node) parametersOnly = false;
-      return true;
-    }),
-  );
-  const freshResult = scalarResult ? (parametersOnly ? 'inputs' : 'expressions') : undefined;
+  const freshResult = freshScalars(node, result, checker);
   const shape =
     taggedShape(element, checker, policy) ??
     objectShape(element, checker, policy, { ...withUnions(checker, policy), freshResult });
   return shape && { sort: elementFields(shape, element), ...(optional && { optional }) };
 }
 
+function freshScalars(
+  node: ts.SignatureDeclaration,
+  result: ts.Type,
+  checker: ts.TypeChecker,
+  nullableResult = false,
+): 'inputs' | 'expressions' | undefined {
+  // An object made from scalar parameters at the return cannot be an object modified elsewhere.
+  let parametersOnly = true;
+  const scalarResult = returnsLiterals(
+    node,
+    (literal) =>
+      literal.properties.every((field) => {
+        if (
+          !(ts.isPropertyAssignment(field) || ts.isShorthandPropertyAssignment(field)) ||
+          !ts.isIdentifier(field.name)
+        )
+          return false;
+        const value = ts.isPropertyAssignment(field) ? strip(field.initializer) : field.name;
+        const expected = checker.getPropertyOfType(result, field.name.text);
+        if (!expected) return false;
+        const actual = checker.getTypeAtLocation(value);
+        if (!(actual.flags & primitive) || !checker.isTypeAssignableTo(actual, checker.getTypeOfSymbol(expected)))
+          return false;
+        const declaration = ts.isIdentifier(value) && checker.getSymbolAtLocation(value)?.valueDeclaration;
+        if (!declaration || !ts.isParameter(declaration) || declaration.parent !== node) parametersOnly = false;
+        return true;
+      }),
+    nullableResult,
+  );
+  return scalarResult ? (parametersOnly && !nullableResult ? 'inputs' : 'expressions') : undefined;
+}
+
 /** Whether every return of a function gives an object literal. */
 export function returnsLiterals(
   node: ts.SignatureDeclaration,
   accepts?: (value: ts.ObjectLiteralExpression) => boolean,
+  nullableResult = false,
 ): boolean {
   const { body } = node as ts.FunctionLikeDeclaration;
-  const literal = (value?: ts.Expression) => {
+  const literal = (value?: ts.Expression): boolean => {
     const expression = value && strip(value);
+    if (nullableResult && expression) {
+      if (expression.kind === ts.SyntaxKind.NullKeyword) return true;
+      if (ts.isConditionalExpression(expression)) return literal(expression.whenTrue) && literal(expression.whenFalse);
+    }
     return !!expression && ts.isObjectLiteralExpression(expression) && (!accepts || accepts(expression));
   };
   const other = (part: ts.Node): boolean =>
@@ -260,7 +280,9 @@ export function objectResult(
   const nil = nilOf(whole);
   const missing = nil.null || nil.undefined;
   const own = missing ? presentType(type, checker) : type;
-  const reads = { ...reading(), ...withUnions(checker, policy) };
+  const freshResult =
+    nil.null && own ? freshScalars(node, checker.getNonNullableType(whole), checker, true) : undefined;
+  const reads = { ...reading(), ...withUnions(checker, policy), freshResult };
   const either = objectUnion(type, checker, policy, reads);
   if (either) return either;
   // A union has several present members, so presentType cannot select one.
