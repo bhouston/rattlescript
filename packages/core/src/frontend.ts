@@ -2534,6 +2534,30 @@ function infersLoops(fn: ts.SignatureDeclaration, checker: ts.TypeChecker) {
 
 const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
 
+/** These inputs can be tested without assuming any library fields or methods.
+ * Keep the whole value opaque, including any scalar alternatives. */
+function opaquePlatformInput(type: ts.Type): boolean {
+  const parts = type.isUnion() ? type.types : [type];
+  let platform = false;
+  for (const part of parts) {
+    if (part.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.StringLike)) continue;
+    const symbol = part.getSymbol();
+    if (
+      !symbol?.declarations?.some((d) => {
+        if (!builtIn(d) || !ts.isInterfaceDeclaration(d)) return false;
+        if (symbol.name === 'Error') return true;
+        const parent = d.parent;
+        return (
+          ts.isModuleBlock(parent) && ts.isModuleDeclaration(parent.parent) && parent.parent.name.getText() === 'Intl'
+        );
+      })
+    )
+      return false;
+    platform = true;
+  }
+  return platform;
+}
+
 // Collect signatures first so that calls can refer to later declarations.
 // A declaration that is neither in a contract pack nor in the standard library or @types/node.
 function foreign(node: ts.Declaration, libs: Libraries) {
@@ -3278,6 +3302,10 @@ export function lower(
             continue;
           }
           const given = checker.getTypeAtLocation(param);
+          if (!external && !trusted && !param.initializer && !param.dotDotDotToken && opaquePlatformInput(given)) {
+            params.push({ name: id, sort: 'unknown' });
+            continue;
+          }
           const union = scalarUnion(given, undefined, true);
           if ((external || trusted) && union?.split('|').includes('Function'))
             fail(param, 'it takes a function, and nothing shows what a call of that function changes');
