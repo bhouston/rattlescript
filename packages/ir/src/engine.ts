@@ -2903,7 +2903,8 @@ class Execution {
     const { array, length, at } = this.keptPositions(e, env, path);
     const read = (i: Arith) => array.read(at(i));
     const sort = elementSort(e.sort!);
-    if (!isNullable(array.sort) || array.sort === sort) return { length, sort: array.sort, read };
+    if (!isNullable(array.sort) || array.sort === sort)
+      return { length, sort: array.sort, read, ...(array.within && { within: array.within }) };
     // The callback proves the excluded cases cannot occur at any retained index.
     return {
       length,
@@ -3285,6 +3286,7 @@ class Execution {
           parts && !parts.from && parts.to === undefined && first !== undefined && !e.to === (last === undefined);
         return {
           ...(known && { parts: { ...parts, from: first, to: last } }),
+          ...(array.within && { within: array.within }),
           length: this.ctx.If(to.gt(from), to.sub(from), this.ctx.Int.val(0)),
           sort: array.sort,
           read: (index) => array.read(from.add(index)),

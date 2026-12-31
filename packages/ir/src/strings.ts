@@ -8,6 +8,7 @@ import {
   exactMatch,
   matchElements,
   removedUnit,
+  matchFacts,
   parseMatch,
   parseRegex,
   parseSeparator,
@@ -607,7 +608,11 @@ export function splitParts(
 ): ArrayValue {
   const separator = constant(text);
   const unit = (index: Arith) => charAt(ctx, s, index);
-  const own = { sort: 'string', ...(!regex && { parts: { of: s, separator: text, from: 0 } }) } as const;
+  const own = {
+    sort: 'string',
+    ...(!regex && { parts: { of: s, separator: text, from: 0 } }),
+    within: { of: s, apart: regex ? ctx.Int.val(matchFacts(regex).min) : text.length() },
+  } as const;
   const array = (length: Arith, read: (index: Arith) => Seq): ArrayValue => ({
     ...own,
     length,
@@ -720,7 +725,7 @@ export function joinedText(
   define: (fact: Bool) => void,
   lemma: (fact: Bool) => void,
 ): { z: Seq; exact: boolean } {
-  const { length, parts } = array;
+  const { length, parts, within } = array;
   const text = constant(separator);
   if (parts) {
     const from = constant(parts.separator);
@@ -745,6 +750,7 @@ export function joinedText(
   define(more.implies(all.eq(at(0).concat(separator).concat(rest))));
   define(more.implies(separator.concat(at(length.sub(1))).suffixOf(all)));
   if (text) define(more.implies(all.length().ge(length.sub(1).mul(text.length))));
+  if (within) define(separator.length().le(within.apart).implies(all.length().le(within.of.length())));
   const k = ctx.Int.const('#joined');
   const inside = k.ge(0).and(k.lt(length));
   define(ctx.ForAll([k], inside.implies(all.contains(at(k)).and(at(k).length().le(all.length())))));
