@@ -4,13 +4,13 @@ title: Case studies
 
 # Case studies
 
-We used VerifyScript to find **558 bugs in 67 of 76 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
+We used VerifyScript to find **573 bugs in 68 of 77 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
 
 We count a mistake once, even if it affects several functions. We reproduce each bug through the original project’s public API. We list suspected bugs separately and exclude them from the totals.
 
 ## Open source case studies
 
-We checked forks of 63 open-source projects. We found **524 bugs affecting 801 functions and methods** in 56 of them. Some bugs require unusual inputs or extreme values.
+We checked forks of 64 open-source projects. We found **539 bugs affecting 818 functions and methods** in 57 of them. Some bugs require unusual inputs or extreme values.
 
 | Project                                       | Bugs | Functions affected | What we found                                                                                                                                           |
 | --------------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -40,6 +40,7 @@ We checked forks of 63 open-source projects. We found **524 bugs affecting 801 f
 | [gltf-progressive](gltf-progressive.md)       |   19 |                 15 | Textures lost their UV channel when a sharper version loaded, and a mesh could keep its most detailed version when it was far away.                     |
 | [God's Eye View](gods-eye-view.md)            |    2 |                  2 | Two aircraft position messages that do not belong together can give a latitude of 145°.                                                                 |
 | [Hono](hono.md)                               |    0 |                  0 | No bugs found.                                                                                                                                          |
+| [HyperFrames](hyperframes.md)                 |   15 |                 17 | Some animations that fade in are read as never visible, and a bent volume curve gets louder than its own points.                                        |
 | [Immer](immer.md)                             |    1 |                  1 | With the plugin for array methods, `slice` with a fraction returned empty elements.                                                                     |
 | [jsdiff](jsdiff.md)                           |    5 |                  7 | Patch emails with Windows line endings did not parse, and a patch could add a stray carriage return to a file.                                          |
 | [Koa](koa.md)                                 |    0 |                  0 | No bugs found.                                                                                                                                          |
