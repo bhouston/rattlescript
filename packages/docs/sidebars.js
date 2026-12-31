@@ -32,6 +32,7 @@ module.exports = {
             'case-studies/decimaljs',
             'case-studies/es-toolkit',
             'case-studies/express',
+            'case-studies/fabricjs',
             'case-studies/fastify',
             'case-studies/fastify-file-router',
             'case-studies/fflate',
