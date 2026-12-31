@@ -837,10 +837,13 @@ function recordField(
   if (!indexed && (!id || !ts.isIdentifier(id) || id.text === '__proto__'))
     return unsupported(prop, 'Expected a plain field name other than __proto__');
   const name = indexed?.name ?? (id as ts.Identifier).text;
-  if (isData(prop) && !isClassField(prop)) {
+  if (indexed || (isData(prop) && !isClassField(prop))) {
     const { parent } = prop;
-    const own = ts.isJSDocTypeLiteral(parent) ? checker.getTypeFromTypeNode(parent) : checker.getTypeAtLocation(parent);
-    const wrong = shapeStore(given.whole ?? own, name, checker);
+    const own =
+      given.keys ??
+      given.whole ??
+      (ts.isJSDocTypeLiteral(parent) ? checker.getTypeFromTypeNode(parent) : checker.getTypeAtLocation(parent));
+    const wrong = shapeStore(own, name, checker);
     if (wrong) unsupported(prop, wrong);
   }
   const missing = missingMember(prop, checker);

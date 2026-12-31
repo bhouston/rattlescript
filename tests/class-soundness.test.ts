@@ -4960,12 +4960,12 @@ const indirectAccessors: [string, string, string][] = [
   ['a cast through an array', 'const lit = { GET, d: 1 };', '([lit] as unknown as B[])[0]!'],
   [
     'a guard',
-    'const lit = { GET, d: 1 }; function isB(x: object): x is B { return true; }',
+    'const lit = { GET, d: 1, c: 1 }; function isB(x: object): x is B { return true; }',
     'isB(lit) ? lit : { a: 1, c: 1 }',
   ],
   [
     'a cast of a function result',
-    'type A = { a: number; d: number }; function mk(): A & { e: number } { return Object.assign<A, { e: number }>({ GET, d: 1 }, { e: 1 }); }',
+    'type A = { a: number; d: number; c: number }; function mk(): A & { e: number } { return Object.assign<A, { e: number }>({ GET, d: 1, c: 1 }, { e: 1 }); }',
     'mk() as unknown as B',
   ],
 ];
