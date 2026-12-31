@@ -917,8 +917,7 @@ export function wrongStores(
   const isRight = (value: ts.Expression, target: ts.Type) =>
     testedCast(value, checker) && checker.isTypeAssignableTo(checker.getTypeAtLocation(value), target);
   // A reader need not call Number itself, so its own checks of built-ins do not protect the guard.
-  let finiteIntact: boolean | undefined;
-  const keepsFinite = (file: ts.SourceFile) => {
+  const keepsNumberTest = (file: ts.SourceFile, method: string) => {
     try {
       const writes = namedWrites(file);
       return (
@@ -926,7 +925,7 @@ export function wrongStores(
         !writes.refused.size &&
         !writes.globals.has('Number') &&
         !writes.bindings.has('Number') &&
-        !writes.properties.has('isFinite') &&
+        !writes.properties.has(method) &&
         !writes.shadowing.some(({ node }) => ts.isIdentifier(node) && node.text === 'Number')
       );
     } catch (error) {
@@ -934,6 +933,7 @@ export function wrongStores(
       throw error;
     }
   };
+  const intact = memo((method: string) => [...files, ...apart].every((file) => keepsNumberTest(file, method)));
   const inElement = (path: ReadPath) => (path[0] === element ? path.slice(1) : path);
   /** The first parameter of the callback to `xs.forEach` takes its value from `xs`. */
   const callbackArray = (parameter: ts.Node | false | undefined) => {
@@ -981,8 +981,8 @@ export function wrongStores(
     if (ts.isNonNullExpression(value) && hidesNil(value, target, checker))
       return { message: `${value.getText()} hides that the value is missing` };
     if (ts.isAssertionExpression(value) || castType(value)) {
-      if (!path.length && finiteCast(value, checker) && (finiteIntact ??= [...files, ...apart].every(keepsFinite)))
-        return mismatch(checker.getNumberType(), target);
+      const method = !path.length && finiteCast(value, checker);
+      if (method && intact(method)) return mismatch(checker.getNumberType(), target);
       const from = unwrap(value);
       const [given, chosen] = [from, value].map((at) => checker.getNonNullableType(checker.getTypeAtLocation(at)));
       const parts = partsOf(given!);
