@@ -3149,3 +3149,15 @@ test.each<[string, string, boolean]>([
     expect(result.diagnostics.map((d) => d.message).join()).toMatch(/read before/);
   }
 });
+
+test.each([true, false])('method lookup precedes binding the new object, later callback %s', async (later) => {
+  const source = js(
+    `this.g = this.go.bind(this); ${later ? 'f();' : ''} this.x = a; this.y = a;`,
+    'go() { return this.x; }',
+    `function change(o, key, descriptor) { Object.defineProperty(o, key, descriptor); }
+     function setMethod(o, fn) { o.go = fn; }`,
+  ).replace('/** @type {number} */ a', '/** @type {number} */ a, /** @type {() => void} */ f');
+  const result = await check(source, { isolated: true });
+  if (later) expect(result.diagnostics.map((d) => d.message).join()).toMatch(possible);
+  else expect(result.verified, JSON.stringify(result.diagnostics)).toContain('C.read');
+});
