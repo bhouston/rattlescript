@@ -142,19 +142,19 @@ body:     if (x < low) return low
 
 `recordValue` in `lower-records.ts` keeps the possibility of a missing element in `items[i]?.value` so that a fallback can handle it even when TypeScript gives the field a definite type.
 
+A function can change one field while leaving a nullable scalar array in another field untouched. `arrayFields` in `object-array-writes.ts` still checks the element type because the array, when present, can alias another array. `ObjectWrites.field` refuses a read or write of the nullable field itself.
+
 For indexed writes and appends to a scalar array parameter, `indexedStore` routes the function and callers through the object heap. This keeps old values and aliasing visible when two indices coincide. In isolated functions a write inside a nested callback alone leaves the function with the read-only array parameter checker, which rejects the write at its source. A tuple result selects mixed mode for its fixed positions. A returned array reference retains its identity. `writeArray` checks the length limit for an append and checks that an index computed from the length before evaluating the right side still equals the length.
 
 `object-writes.ts` and `method-lowering.ts` lower the operand of `old` with reads directed to the entry heap. `checkEntryValue` in `entry-value.ts` rejects a bare object reference such as `old(b)`. An index outside that expression would read the current heap. A field read can still yield the reference held in the field on entry, even if the body replaces it.
 
-A function can change one field while leaving a nullable scalar array in another field untouched. `arrayFields` in `object-array-writes.ts` still checks the element type because the array, when present, can alias another array. `ObjectWrites.field` refuses a read or write of the nullable field itself.
-
 A tuple parameter of such a function is an object in the heap with the fields `0`, `1` and so on. `declare` in `object-writes.ts` refuses a function that has both such a parameter and another array, because the elements of the two would be in different heap fields. A write at a calculated index writes every one of these fields, and all but the one at the index keep their value.
-
-For `let item = first` with a record parameter, `createdLocal` in `record-results.ts` gives the local its own single-element array. `moveLocal` replaces the stored fields on reassignment. A `const` bound to the earlier value keeps its original fields. Functions that can write through an object parameter still require a `const` alias.
 
 A `let` local initialized with an array literal can take another literal, including a spread. `lower-locals.ts` checks the same element sort on every replacement. The engine evaluates the new array before updating the local in the path environment. Other bindings keep their old array, and a loop forgets the replaced value before checking the invariant.
 
 A conditional `for` update lowers to an `if` in the loop tail, including on `continue` paths. For opposite strict comparisons of the same integer locals, `directional` proposes a distance to the limit, bounds on the index and a relation to a counter. For a sum over an array, `linear` proposes that the sum retains its entry value when the array is empty. The engine checks termination and drops any guess it cannot prove.
+
+For `let item = first` with a record parameter, `createdLocal` in `record-results.ts` gives the local its own single-element array. `moveLocal` replaces the stored fields on reassignment. A `const` bound to the earlier value keeps its original fields. Functions that can write through an object parameter still require a `const` alias.
 
 For a local `const out = Array(n)` followed by a filling `for` loop, `mutableLocal` checks the capacity and starts with an empty initialized prefix. Until the end of the loop only indexed uses are allowed. Indexed stores can extend that prefix by one, and reads must stay within it. `forLoop` checks that its final length equals the saved capacity.
 
