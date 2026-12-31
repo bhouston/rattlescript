@@ -2398,6 +2398,7 @@ function walk(
     const symbol = p && ts.isIdentifier(p.name) && !p.dotDotDotToken && checker.getSymbolAtLocation(p.name);
     return !!symbol && isFixed(symbol, checker) && !/\barguments\b/.test(target.code.body.getText());
   }
+  const deferred = new Set<ts.ConditionalExpression>();
   const noted = new Set<ts.Node>();
   /** Note the uses of the object in a statement or an initial value, and the functions there that use it. */
   function noteUses(node: ts.Node, self: boolean, code?: ts.Node) {
@@ -2423,7 +2424,23 @@ function walk(
     }
     if (isObjectName(node, self)) {
       if (code) capturing.add(code);
-      if (!keeps(node)) leaked = true;
+      // In this.x = test ? this : f(), the store cannot expose this to f(). Keep the exposure for the
+      // assignment itself (including setters) and all subsequent calls. Never defer a closure capture.
+      const choice = node.parent;
+      if (
+        !code &&
+        node.kind === ts.SyntaxKind.ThisKeyword &&
+        ts.isConditionalExpression(choice) &&
+        choice.condition !== node &&
+        ts.isBinaryExpression(choice.parent) &&
+        choice.parent.right === choice &&
+        choice.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isExpressionStatement(choice.parent.parent) &&
+        ts.isPropertyAccessExpression(choice.parent.left) &&
+        choice.parent.left.expression.kind === ts.SyntaxKind.ThisKeyword
+      )
+        deferred.add(choice);
+      else if (!keeps(node)) leaked = true;
       return;
     }
     if (ts.isPropertyAccessExpression(node)) return noteUses(node.expression, self, code);
@@ -2710,13 +2727,21 @@ function walk(
       next(test);
       if (skippedBySuper(node, test)) return next(no);
       const before = copy(set);
+      // At the top level of a constructor only one arm can run. Retain either leak after the join.
+      const separate =
+        ts.isIfStatement(node) && ts.isBlock(node.parent) && ts.isConstructorDeclaration(node.parent.parent);
+      const previous = leaked;
       assume(test!, true, self);
       next(yes);
+      const thenLeak = leaked;
+      if (separate) leaked = previous;
       const after = set;
       set = before;
       assume(test!, false, self);
       next(no);
       set = both(after, set);
+      leaked ||= thenLeak;
+      if (ts.isConditionalExpression(node) && deferred.has(node)) leaked = true;
     } else if (ts.isIterationStatement(node, false)) {
       if (ts.isDoStatement(node)) loop(() => ts.forEachChild(node, next), true);
       else if (ts.isForStatement(node)) {

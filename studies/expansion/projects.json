@@ -186,7 +186,7 @@
   "color.js": {
     "upstream": "color-js/color.js",
     "base": "f70892151238c0c3f34113b363ed088711ee6900",
-    "ref": "c350d74df2509c5f647ee9fd2aac27aced090ede",
+    "ref": "9eb3026345010dac19c464a7d6bb5640bf11da05",
     "args": [],
     "roots": ["src"],
     "total": 388,
