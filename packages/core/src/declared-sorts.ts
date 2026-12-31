@@ -264,6 +264,7 @@ export function scalarUnion(
   dates = false,
   arrays = false,
   held?: ts.Type,
+  templateInput = false,
 ): string | undefined {
   const { Null, Undefined, Void, BigIntLike, NumberLike, BooleanLike, StringLike } = ts.TypeFlags;
   const { Number, String, BigInt, ESSymbol } = ts.TypeFlags;
@@ -280,12 +281,24 @@ export function scalarUnion(
   let object = false;
   let regex = false;
   let error = false;
+  let bytes = false;
   for (const t of type.isUnion() ? type.types : [type]) {
     if (t.flags & (Null | Undefined | Void) || (dated && isDate(t)) || (array && isArray(t))) continue;
     if (called && isFunction(t)) continue;
     if (t === held) continue;
     if (dates && (t.flags & ts.TypeFlags.NonPrimitive || (nil.null && named(t, matchTypes)))) {
       object = true;
+      continue;
+    }
+    if (
+      dates &&
+      type.isUnion() &&
+      type.types.length === 2 &&
+      type.types.some((x) => x.flags & ts.TypeFlags.String) &&
+      t.getSymbol()?.name === 'Uint8Array' &&
+      t.getSymbol()?.declarations?.every((d) => platformFile(d.getSourceFile()) || packFile(d.getSourceFile()))
+    ) {
+      bytes = true;
       continue;
     }
     if (dates && isRegExp(t)) {
@@ -298,7 +311,11 @@ export function scalarUnion(
     }
     // Only a whole symbol type admits every symbol. A unique symbol names one identity.
     const kind = [NumberLike, StringLike, BigIntLike, BooleanLike, ESSymbol].find((flags) => t.flags & flags);
-    const whole = [Number, String, BigInt, ESSymbol].findIndex((flag) => t.flags & flag);
+    // A template in a readonly input can safely admit every string. Do not
+    // weaken an obligation on a result or a stored value this way.
+    const whole = [Number, String | (templateInput ? ts.TypeFlags.TemplateLiteral : 0), BigInt, ESSymbol].findIndex(
+      (flag) => t.flags & flag,
+    );
     const text = whole < 0 ? literalText(t) : scalarKinds[whole];
     if (!kind || !text) return;
     kinds.add(kind);
@@ -309,7 +326,7 @@ export function scalarUnion(
       ? !kinds.size
       : arrays
         ? !array || !kinds.size
-        : kinds.size < 2 && !dated && !called && !object && !regex && !error
+        : kinds.size < 2 && !dated && !called && !object && !regex && !error && !bytes
   )
     return;
   if (found.has('true') && found.has('false')) for (const value of ['true', 'false']) found.delete(value);
@@ -324,6 +341,7 @@ export function scalarUnion(
     ...(object || held ? ['object'] : []),
     ...(regex ? ['RegExp'] : []),
     ...(error ? ['Error'] : []),
+    ...(bytes ? ['Uint8Array'] : []),
     ...values,
     ...(nil.null ? ['null'] : []),
     ...(nil.undefined ? ['undefined'] : []),
@@ -648,6 +666,18 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
   visit(node);
 }
 
+/** String transformations and a conditional that widens one to string. */
+function stringMapping(type: ts.Type, checker: ts.TypeChecker) {
+  if (type.flags & ts.TypeFlags.StringMapping) return true;
+  if (!(type.flags & ts.TypeFlags.Conditional)) return false;
+  const { trueType, falseType } = (type as ts.ConditionalType).root.node;
+  return (
+    trueType.kind === ts.SyntaxKind.StringKeyword &&
+    !!(checker.getTypeFromTypeNode(falseType).flags & ts.TypeFlags.StringMapping) &&
+    checker.isTypeAssignableTo(type, checker.getStringType())
+  );
+}
+
 /** A string constraint can also carry a phantom brand. A cast proves only the string. */
 function brandedString(type: ts.Type) {
   return (
@@ -678,7 +708,8 @@ function brandedString(type: ts.Type) {
  */
 export function castResult(node: ts.AssertionExpression, checker: ts.TypeChecker): boolean {
   const type = checker.getTypeAtLocation(node);
-  if (!(type.flags & ts.TypeFlags.TypeParameter)) return false;
+  const mapping = stringMapping(type, checker);
+  if (!mapping && !(type.flags & ts.TypeFlags.TypeParameter)) return false;
   let at: ts.Node = node;
   while (
     ts.isParenthesizedExpression(at.parent) ||
@@ -693,6 +724,11 @@ export function castResult(node: ts.AssertionExpression, checker: ts.TypeChecker
   if (!(ts.isFunctionDeclaration(code) || ts.isArrowFunction(code)) || !ts.isSourceFile(declared.parent)) return false;
   const own = code.typeParameters?.find((p) => checker.getTypeAtLocation(p) === type)?.constraint;
   const signature = checker.getSignatureFromDeclaration(code);
+  // A string mapping proves the string value, never a narrower literal to callers.
+  if (mapping && signature && code.typeParameters?.length) {
+    const result = checker.getReturnTypeOfSignature(signature);
+    return stringMapping(result, checker);
+  }
   // Not the constraint 'a' | 'b', and no name of a type, which could be a numeric one.
   return (
     (own?.kind === ts.SyntaxKind.StringKeyword ||
@@ -856,6 +892,21 @@ export function refuseRestricted(annotation: ts.TypeNode | undefined, checker: t
   if (annotation) visit(annotation);
 }
 
+/** A distributive conditional that only widens a primitive parameter to its own kind.
+ * A value of T is a valid result on either branch. */
+export function widenedParameter(type: ts.Type): ts.Type | undefined {
+  if (!(type.flags & ts.TypeFlags.Conditional)) return;
+  const { root, checkType } = type as ts.ConditionalType;
+  if (!root.isDistributive || !(checkType.flags & ts.TypeFlags.TypeParameter)) return;
+  const { trueType, falseType, extendsType } = root.node;
+  if (extendsType.kind !== trueType.kind) return;
+  const kinds = [ts.SyntaxKind.StringKeyword, ts.SyntaxKind.NumberKeyword];
+  if (trueType.kind === falseType.kind || !kinds.includes(trueType.kind) || !kinds.includes(falseType.kind)) return;
+  const constraint = checkType.getConstraint();
+  if (constraint?.isUnion() && constraint.types.every((t) => t.flags & (ts.TypeFlags.String | ts.TypeFlags.Number)))
+    return checkType;
+}
+
 /** The sort of a scalar type or a type parameter that can also admit null or undefined. */
 export function scalarSort(
   type: ts.Type,
@@ -866,6 +917,16 @@ export function scalarSort(
   dates = false,
 ): Sort {
   if (anything(type)) return 'unknown';
+  if (stringMapping(type, checker)) return 'string';
+  if (type.flags & ts.TypeFlags.Conditional) {
+    const bound = checker.getBaseConstraintOfType(type);
+    if (ts.isParameter(node) && annotation && bound && scalarUnion(bound)) {
+      refuseRestricted(annotation, checker, policy);
+      return 'unknown';
+    }
+    const parameter = widenedParameter(type);
+    if (parameter) return scalarSort(parameter, node, annotation, checker, policy);
+  }
   const parameterized = !(dates && hasDate(type)) && parameterizedSort(type, node, annotation, checker, policy);
   if (parameterized) return parameterized;
   if (scalarUnion(type, undefined, dates)) {
@@ -1320,6 +1381,8 @@ export function arraySort(
     const type = checker.getNonNullableType(checker.getTypeFromTypeNode(element));
     if (plain !== 'local' && !policy.method && literalValues(type))
       return of(declared(primitive(type, element), value, checker, policy) as Scalar);
+    // Nullable rows are handled by rowShape with a separate presence tag.
+    if (missing && plain === 'parameter' && checker.isArrayType(type)) return;
     // `elementShape` takes objects.
     if (missing && (!(type.flags & ts.TypeFlags.Object) || checker.isArrayLikeType(type)))
       fail(

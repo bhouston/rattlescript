@@ -8,9 +8,12 @@ import {
   isArray,
   isNullable,
   isPair,
+  predicate,
   sourceNames,
   statements as allStatements,
 } from '@verifyscript/ir';
+import { literalValues } from './declared-sorts.js';
+import { assignments } from './patches.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { afterWait } from './lower-await.js';
 import { setUses } from './lower-arrays.js';
@@ -257,6 +260,21 @@ function loop(
       }
       // Ahead of the other guesses, whose number is limited.
       candidates.push(...candidate.relations);
+      // An unannotated let has no explicit refinement assertion after a write.
+      // Propose its inferred alternatives and check them at entry and on every back edge.
+      const seen = new Set<string>();
+      assignments(node.statement, (id) => {
+        const name = lowering.nameOf(id);
+        if (scope.get(name) !== 'string' || seen.has(name)) return;
+        const binding = checker.getSymbolAtLocation(id)?.valueDeclaration;
+        if (!binding || !ts.isVariableDeclaration(binding) || binding.type) return;
+        const type = checker.getTypeAtLocation(binding);
+        const values = type.isUnion() && literalValues(type);
+        if (!values) return;
+        const test = predicate(values, { kind: 'var', name, loc: location(id) }, 'string');
+        if (test) guesses.push(test);
+        seen.add(name);
+      });
       const found = guess(index, sort, limit, scope, body, fn, candidate.down, guesses, candidate.counter);
       candidates.push(...found.guesses);
       filled.push(...found.filled);
