@@ -613,7 +613,7 @@ export interface Reading {
   /** Every return makes a new literal from scalar inputs or expressions. Only the latter still need cast checks. */
   freshResult?: 'inputs' | 'expressions';
   open: ts.Node[];
-  budget: { left: number };
+  budget: { left: number; selected?: boolean };
   /** The keys that the function reads. Without them, a key of an index signature cannot be read. */
   keys?: () => Keys | undefined;
   /** Reject a type with a field that cannot be read. */
@@ -645,7 +645,29 @@ export const recordShape = (
   checker: ts.TypeChecker,
   policy: Policy,
   reading?: Reading,
-): Shape | undefined => type && shapeOf(members(type, checker), type, checker, policy, reading);
+): Shape | undefined => {
+  if (!type) return;
+  const found = members(type, checker);
+  const limit = reading?.budget.left;
+  try {
+    return shapeOf(found, type, checker, policy, reading);
+  } catch (e) {
+    // An imported interface can have thousands of nested fields. Retry only a
+    // top-level input with known reads, keeping the same limit on the projection.
+    if (
+      !(e instanceof Unsupported) ||
+      !reading?.keys ||
+      reading.open.length ||
+      reading.all ||
+      policy.changes ||
+      reading.budget.left >= 0 ||
+      !limit ||
+      !reading.keys()?.size
+    )
+      throw e;
+    return shapeOf(found, type, checker, policy, { ...reading, budget: { left: limit, selected: true } });
+  }
+};
 
 /** Inspect each instantiated arm of a generic union with explicit object members.
  * Keep the source of type arguments so fieldType can reject hidden numeric refinements.
@@ -701,6 +723,7 @@ function shapeOf(
       const name = key ?? keyName(member.node)?.getText();
       try {
         const inner = keys && name !== undefined ? () => keys()?.get(name) : undefined;
+        if (budget.selected && keys && !inner?.()) continue;
         // A call has to give a package function its optional fields too. See `packageRecord`.
         const field = recordField(
           member,
