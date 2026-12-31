@@ -8,7 +8,7 @@ Follow [How a change reaches main](CONTRIBUTING.md#how-a-change-reaches-main). I
 
 - Open every PR against `next` with `gh pr create --base next`. Never target, merge into or push to `main`. The ci workflow moves `main` to each commit of `next` that passes.
 - Group related PRs when you can. It is recommended, not required: a PR may merge into `next` on its own once its checks pass. When related PRs are waiting, combine them on an `integration/` branch cut from `main`, open the group as a PR against `next` and fix whatever its checks find. Group by what the PRs touch, so that changes likely to conflict meet in the group and not on `next`.
-- Keep a group to at most about 10 original PRs. Count the PRs inside nested merges, too. Split earlier when the changes are large or unrelated. Once a group enters CI, limit further changes to fixes for that group.
+- A good size for a group is around 8 original PRs. Count the PRs inside nested merges, too. Split earlier when the changes are large or unrelated. Once a group enters CI, limit further changes to fixes for that group.
 - Merge a green group or a green single PR into `next` with `gh pr merge --merge`. If one group fails, keep merging the others as they pass.
 - When `next` is red, read the failing job and push a fix to `next`. Do not revert, and do not wait for it to be green before merging other groups.
 - Do not merge `next` into a PR branch. The one exception is an `integration/` branch that conflicts with `next`.

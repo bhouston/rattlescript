@@ -74,7 +74,7 @@ pull requests ──► integration/<topic> ──► next ──► main
                   checks, fix             checks, fix   fast-forward only
 ```
 
-1. **Group, where you can.** Pull requests that touch the same feature or the same part of the code are best combined on an `integration/` branch and checked together. Whatever breaks when they are combined is fixed on that branch. Related changes are the likeliest to conflict, so this is where the conflict is met, by someone who has both changes in front of them.
+1. **Group, where you can.** Pull requests that touch the same feature or the same part of the code are best combined on an `integration/` branch and checked together. Whatever breaks when they are combined is fixed on that branch. Breaks are most likely between changes to related code, so it is best to meet them early, before `next`, where someone has both changes in front of them. In practice this greatly reduces breaks on `next`.
 2. **Land on `next`.** A green group, or a green pull request on its own, is merged into `next` with a merge commit. CI runs on the tip of `next`. If it is red, push a fix to `next`.
 3. **Promote.** The [ci workflow](.github/workflows/ci.yml) pushes each commit of `next` that passes to `main` as a fast-forward.
 
@@ -88,7 +88,7 @@ The rules that keep this working:
 
 ### Build a group
 
-Grouping is a good practice and not a rule. Use it when several related pull requests are ready at once. Whoever combines them owns the group until it lands. Take up to 10 related pull requests whose own checks have passed.
+Grouping is a good practice and not a rule. Use it when several related pull requests are ready at once. Whoever combines them owns the group until it lands. Take the related pull requests whose own checks have passed. We found a good size for a group is around 8.
 
 ```sh
 git fetch origin
