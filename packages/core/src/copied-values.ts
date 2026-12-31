@@ -103,7 +103,7 @@ const hasBody = (node: ts.Node | undefined): node is Code =>
   !!node && ts.isFunctionLike(node) && 'body' in node && !!node.body;
 
 /** The values that a function returns. */
-function returned({ body }: Code): ts.Expression[] {
+function returnsOf({ body }: Code): ts.Expression[] {
   if (!ts.isBlock(body)) return [body as ts.Expression];
   const found: ts.Expression[] = [];
   const visit = (node: ts.Node): void => {
@@ -431,19 +431,41 @@ export function copiedValues(
     ts.TypeFlags.Void |
     ts.TypeFlags.Undefined |
     ts.TypeFlags.Null;
+  // A call can acquire more candidate functions, but their bodies and the types
+  // of the values in this program stay fixed throughout the traversal.
+  const results = new Map<Code, ts.Expression[]>();
+  const returned = (fn: Code) => {
+    const known = results.get(fn);
+    if (known) return known;
+    const found = returnsOf(fn);
+    results.set(fn, found);
+    return found;
+  };
   const maxMemberDepth = 4;
   /** How many members a path can read from a value of a type: none if the type shows that the first one is not there. */
-  const depthOf = (type: ts.Type, name: string, level = 0): number => {
-    if (type.isUnion()) return Math.max(...type.types.map((part) => depthOf(part, name, level)));
+  const memberDepth = (type: ts.Type, name: string, level = 0): number => {
+    if (type.isUnion()) return Math.max(...type.types.map((part) => memberDepth(part, name, level)));
     if (type.flags & nothing) return 0;
     const member = checker.getPropertyOfType(type, name);
     // ponytail: a type that contains itself has no longest path, so this follows four members, and two of a package.
     if (member) return member.declarations?.some((d) => !d.getSourceFile().isDeclarationFile) ? maxMemberDepth : 2;
     const inside = type.getNumberIndexType() ?? type.getStringIndexType();
-    if (inside) return level < 5 ? depthOf(inside, name, level + 1) : 0;
+    if (inside) return level < 5 ? memberDepth(inside, name, level + 1) : 0;
     const own = !!type.symbol?.declarations?.some((d) => !platformFile(d.getSourceFile()));
     // ponytail: the type any and a Map can have each member, so this follows two there.
     return own && checker.getPropertiesOfType(type).length ? 0 : 2;
+  };
+  // Only cache a complete search. An indexed type nested inside another has
+  // fewer levels left before the cycle guard in memberDepth.
+  const depths = new Map<ts.Type, Map<string, number>>();
+  const depthOf = (type: ts.Type, name: string) => {
+    let cache = depths.get(type);
+    if (!cache) depths.set(type, (cache = new Map()));
+    const known = cache.get(name);
+    if (known !== undefined) return known;
+    const found = memberDepth(type, name);
+    cache.set(name, found);
+    return found;
   };
   /** The arguments that `args[0]` can read from a rest parameter, if no code can move them to another place in the list. */
   const argumentsAt = (node: ts.ElementAccessExpression) => {
