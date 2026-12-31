@@ -1,9 +1,8 @@
 <p align="center">
   <a href="https://verifyscript.org/" target="_blank" rel="noopener noreferrer">
-    <img alt="VerifyScript logo" src="packages/docs/static/img/logo.svg" height="96">
+    <img alt="VerifyScript" src="packages/docs/static/img/lockup.svg" width="392">
   </a>
 </p>
-<br/>
 <p align="center">
   <a href="https://www.npmjs.com/package/verifyscript"><img src="https://img.shields.io/npm/v/verifyscript" alt="npm version"></a>
   <a href="https://www.npmjs.com/package/verifyscript"><img src="https://img.shields.io/npm/dw/verifyscript" alt="npm downloads"></a>
