@@ -1032,8 +1032,12 @@ test('a type predicate does not prove that the value is the array', async () => 
     function claims(x: unknown): x is string[] { return true; }
     /** @ensures result >= 0 */
     export function f(c: string | string[]): number { return claims(c) ? c.length : 0; }`);
+  expect(verified).not.toContain('claims');
   expect(verified).not.toContain('f');
-  expect(messages).toEqual(['c can be a value that is not an array']);
+  expect(messages).toEqual([
+    'The checker cannot prove that the value has this type. Return a boolean instead',
+    'Unverified callee claims',
+  ]);
 });
 
 const strings = 'string | string[]';
