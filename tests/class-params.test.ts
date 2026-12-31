@@ -363,3 +363,33 @@ test('a TypeScript method with the result type this', async () => {
   expect(report.verified).toEqual(['Box.set', 'Box.twice']);
   expect(report.messages).toEqual(['Postcondition failed']);
 });
+
+test.each([
+  [
+    `export class Failure {
+    /** @ensures result === (typeof error === 'string') */
+    static isText(error: unknown): boolean { return typeof error === 'string'; }
+  }`,
+    'Failure.isText',
+  ],
+  [
+    `export class Store {
+    private values: WeakMap<object, string> = new WeakMap();
+    /** @ensures result === this.values.has(key) */
+    has(key: object): boolean { return this.values.has(key); }
+  }`,
+    'Store.has',
+  ],
+  [
+    `export class Owners {
+    private count: number = 0;
+    /** @ensures implies(owner === undefined, !result) */
+    isOwned(owner: object | undefined): boolean { return owner !== undefined && this.count > 0; }
+  }`,
+    'Owners.isOwned',
+  ],
+])('checks opaque method arguments in %s', async (source, name) => {
+  expect(await check(source)).toMatchObject({ verified: [name], messages: [] });
+  const wrong = source.includes('!result') ? source.replace('!result', 'result') : source.replace('===', '!==');
+  expect((await check(wrong)).messages).toEqual(['Postcondition failed']);
+});
