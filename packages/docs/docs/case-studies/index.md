@@ -4,13 +4,13 @@ title: Case studies
 
 # Case studies
 
-We used VerifyScript to find **411 bugs in 55 of 65 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
+We used VerifyScript to find **413 bugs in 56 of 66 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
 
 We count a mistake once, even if it affects several functions. We reproduce each bug through the original project’s public API. We list suspected bugs separately and exclude them from the totals.
 
 ## Open source case studies
 
-We checked forks of 52 open-source projects. We found **377 bugs affecting 621 functions and methods** in 44 of them. Some bugs require unusual inputs or extreme values.
+We checked forks of 53 open-source projects. We found **379 bugs affecting 623 functions and methods** in 45 of them. Some bugs require unusual inputs or extreme values.
 
 | Project                                   | Bugs | Functions affected | What we found                                                                                                                                           |
 | ----------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -37,6 +37,7 @@ We checked forks of 52 open-source projects. We found **377 bugs affecting 621 f
 | [Fuse.js](fuse.md)                        |    3 |                  4 | Highlighted ranges were shifted after characters such as `İ`, and an invalid weight turned off all weights.                                             |
 | [glMatrix](gl-matrix.md)                  |    1 |                  4 | Interpolation missed its endpoint.                                                                                                                      |
 | [gltf-progressive](gltf-progressive.md)   |   19 |                 15 | Textures lost their UV channel when a sharper version loaded, and a mesh could keep its most detailed version when it was far away.                     |
+| [God's Eye View](gods-eye-view.md)        |    2 |                  2 | Two aircraft position messages that do not belong together can give a latitude of 145°.                                                                 |
 | [Hono](hono.md)                           |    0 |                  0 | No bugs found.                                                                                                                                          |
 | [Immer](immer.md)                         |    0 |                  0 | No bugs found.                                                                                                                                          |
 | [jsdiff](jsdiff.md)                       |    5 |                  7 | Patch emails with Windows line endings did not parse, and a patch could add a stray carriage return to a file.                                          |
