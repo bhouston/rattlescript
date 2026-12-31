@@ -58,3 +58,44 @@ test.each([
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('negating an optional object guards the following field read', async () => {
+  await expectProofPair({
+    source: `${point}
+    /** @ensures target: implies(anchor === undefined, target.x === 0)
+     * @ensures implies(anchor !== undefined, Object.is(target.x, old(anchor.x))) */
+    export function subject(target: Point, anchor: Point | undefined): void {
+      if (!anchor) { target.x = 0; return; }
+      target.x = anchor.x;
+    }`,
+    property: 'implies(anchor === undefined, target.x === 0)',
+    replacement: 'implies(anchor === undefined, target.x === 1)',
+    witness: { anchor: 'undefined' },
+  });
+});
+
+test('a writer can use a helper that guards a possibly absent object', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'optional-helper-'));
+  try {
+    const file = join(dir, 'guard.ts');
+    writeFileSync(
+      file,
+      `${point}
+    /** @ensures implies(label === undefined, !result) */
+    function overlaps(label: Point | undefined, bounds: Point): boolean {
+      if (!label) return false;
+      return label.x === bounds.x;
+    }
+    /** @ensures target.y === 1 */
+    export function mark(target: Point, other: Point): void {
+      target.y = 1;
+      overlaps(other, target);
+    }`,
+    );
+    const report = await verify([file]);
+    expect(report.diagnostics).toEqual([]);
+    expect(report.verified).toEqual(expect.arrayContaining(['overlaps', 'mark']));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
