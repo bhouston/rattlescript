@@ -913,6 +913,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   )
     return lowering.expression(node.right, scope, mode);
   if (ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText())) {
+    const nested = genericField(lowering, node, scope, mode);
+    if (nested) return nested;
     const differs = node.operatorToken.getText()[0] === '!';
     const same = returnsArray(lowering, node, scope, mode) ?? sameElement(lowering, node.left, node.right, scope, mode);
     if (same) return differs ? { sort: 'boolean', expr: { kind: 'unary', op: '!', operand: same.expr, loc } } : same;
