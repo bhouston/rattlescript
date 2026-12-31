@@ -20,6 +20,7 @@ Keep regression tests that run the code you ship against independently chosen ex
 VerifyScript reads your code with the TypeScript compiler in strict mode. It follows each branch of a function with symbols in place of values, and asks the Z3 solver whether any permitted input breaks a contract or a built-in check. If the solver finds one, you get it as a [counterexample](diagnostics.md).
 
 - **Calls.** The caller proves the callee's preconditions and then assumes its guarantees. A call can rely on the contract of another function only after its implementation is verified, unless the contract is [trusted](#what-you-still-have-to-trust).
+- **Simple method calls.** Ordinary checks can reuse a proved method contract and the fields it reads and writes. For example, if `clear()` writes only `this.x`, the caller can still rely on the old value of `this.y`. If a summary gives an abstract counterexample, VerifyScript retries once with the bodies expanded. Specialized reports such as evidence and clause coverage expand method bodies directly.
 - **Loops.** A loop is not run from its first iteration. VerifyScript checks the initial state, an arbitrary iteration, and progress, from the [invariants and the measure](loop-invariants.md) that you write or that it [infers](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan).
 - **Recursion.** Direct and [mutual recursion](vts/proofs.md#prove-mutually-recursive-calls) use the callee's postconditions as the induction hypothesis for strictly smaller nonnegative measures.
 - **Failures.** Unsupported syntax, contradictory preconditions and inconclusive solver answers fail the check. `build` never writes output while any diagnostic remains.
@@ -91,7 +92,7 @@ vsc check -p tsconfig.json --strict-stores
 
 The second command enables an experimental check. You can also set `strictStores: true` in the configuration file or pass it to `verify`. A `Strict stores` diagnostic means the checker could not justify the field assumption. The program might still be correct. Inspect the reported code and the affected declarations before changing the program.
 
-If an unrelated temporary object causes a refusal, try `--strict-stores --store-identity` or set both `strictStores` and `storeIdentity` to `true`. For example, in a function with `const tmp = { x: 0 }; const alias = tmp; alias.x = value;`, the write cannot change a caller’s `point.x`. The experiment checks all uses of the local object. Returning it, capturing it or writing a new key keeps the ordinary strict check. Writes to `this.x` and caller-supplied parameters still count.
+Strict stores tracks fresh local objects by default. For example, in a function with `const tmp = { x: 0 }; const alias = tmp; alias.x = value;`, the write cannot change a caller’s `point.x`. The experiment checks all uses of the local object. Returning it, capturing it or writing a new key keeps the ordinary strict check. Writes to `this.x` and caller-supplied parameters still count.
 
 A local helper can also initialize the temporary object. For example, these statements can appear together in a function body.
 
@@ -105,7 +106,7 @@ init(tmp, 1);
 
 Every use of `init` must be a direct call like this one, with a confined first argument and scalar literals for the rest. The helper may only assign existing data fields from scalar values. An additional call such as `init(point, 1)` on a parameter or returning `init` restores the ordinary audit for all its calls.
 
-Both options are off by default. `storeIdentity` alone has no effect. Neither option inserts runtime guards or checks code outside the supplied program. The other assumptions above still apply.
+Strict stores remains off by default. The audit adds no runtime guards and only considers the supplied program. The other assumptions above still apply.
 
 ## An example from Three.js
 

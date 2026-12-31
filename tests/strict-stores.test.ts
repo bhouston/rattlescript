@@ -105,16 +105,13 @@ test('store identity isolates only a fresh allocation and all of its immutable a
     }`,
     );
   const session = createVerificationSession();
-  const check = async (storeIdentity: boolean, strictStores = true) =>
-    (await session.verify([reader], { strictStores, storeIdentity, otherFiles: [join(dir, 'local.ts')] })).verified;
+  const check = async (strictStores = true) =>
+    (await session.verify([reader], { strictStores, otherFiles: [join(dir, 'local.ts')] })).verified;
   writer('return tmp.x;');
-  expect(await check(false)).toEqual([]);
-  expect(await check(true)).toEqual(['Counter.ok']);
-  expect(await check(false)).toEqual([]);
-  expect(await check(true)).toEqual(['Counter.ok']);
+  expect(await check()).toEqual(['Counter.ok']);
   writer('return first;');
-  expect(await check(true)).toEqual([]);
-  expect(await check(true, false)).toEqual(['Counter.ok']);
+  expect(await check()).toEqual([]);
+  expect(await check(false)).toEqual(['Counter.ok']);
   writer('return tmp.x;');
   expect(await check(true)).toEqual(['Counter.ok']);
 });
@@ -138,7 +135,7 @@ test('isolated JavaScript keeps unsafe parameter effects separate from confined 
       }
     `,
     );
-    return (await session.verify([file], { isolated: true, strictStores: true, storeIdentity: true })).verified;
+    return (await session.verify([file], { isolated: true, strictStores: true })).verified;
   };
   expect(await check('tmp')).toContain('Counter.ok');
   expect(await check('point')).not.toContain('Counter.ok');
@@ -146,7 +143,7 @@ test('isolated JavaScript keeps unsafe parameter effects separate from confined 
 
 test('isolated helper effects depend on the complete set of callers and the helper body', async () => {
   const session = createVerificationSession();
-  const check = async (extra: string, body = 'p.x = n;', storeIdentity = true) => {
+  const check = async (extra: string, body = 'p.x = n;') => {
     const file = source(
       'helper.js',
       `
@@ -163,10 +160,9 @@ test('isolated helper effects depend on the complete set of callers and the help
       }
     `,
     );
-    const result = await session.verify([file], { isolated: true, strictStores: true, storeIdentity });
+    const result = await session.verify([file], { isolated: true, strictStores: true });
     return result.verified;
   };
-  expect(await check('', undefined, false)).not.toContain('Counter.ok');
   expect(await check('')).toContain('Counter.ok');
   expect(await check("init(point, 'wrong');")).not.toContain('Counter.ok');
   expect(await check("point.x = 'wrong';")).not.toContain('Counter.ok');
@@ -174,4 +170,28 @@ test('isolated helper effects depend on the complete set of callers and the help
   expect(await check('return () => alias;')).not.toContain('Counter.ok');
   expect(await check('', 'p.x = n; return p;')).not.toContain('Counter.ok');
   expect(await check('')).toContain('Counter.ok');
+});
+
+test('study metrics report independent blockers without changing the first refusal', async () => {
+  const file = source(
+    'blockers.ts',
+    counter +
+      `
+    export function write(c: Counter, value: number, use: (c: Counter) => void) {
+      c.x = value;
+      use(c);
+    }
+  `,
+  );
+  const options = { strictStores: true, contractsOnly: true };
+  const events: unknown[] = [];
+  const report = await verify([file], { ...options, onStudy: (event) => events.push(event) });
+  expect(report).toEqual(await verify([file], options));
+  expect(events).toContainEqual({
+    kind: 'stores',
+    file,
+    name: 'Counter.ok',
+    reasons: ['nonliteral store', 'call with an untracked receiver or argument'],
+  });
+  expect(events).toContainEqual(expect.objectContaining({ kind: 'group', elapsedMs: expect.any(Number) }));
 });

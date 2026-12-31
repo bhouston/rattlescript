@@ -6,15 +6,16 @@ import { location } from './unsupported.js';
 
 // A field name is shared by all possible aliases, including objects seen through a structural type. Do not use
 // TypeScript to exclude an alias here: it might be precisely the type that an unchecked operation has broken.
-function index(files: readonly ts.SourceFile[], identity: boolean) {
+function index(files: readonly ts.SourceFile[]) {
   const local = new Set<ts.Node>();
   type Problem = { node: ts.Node; reason: string };
-  const uncertain = new Map<string, Problem>();
+  const uncertain = new Map<string | undefined, Map<string, Problem>>();
   const values = new Map<string, Map<Scalar, ts.Node>>();
-  let unknown: Problem | undefined;
+  // Keep one witness per reason. An unknown key can affect every field.
   const refuse = (node: ts.Node, reason: string, key?: string) => {
-    if (key === undefined) unknown ??= { node, reason };
-    else if (!uncertain.has(key)) uncertain.set(key, { node, reason });
+    const problems = uncertain.get(key) ?? new Map<string, Problem>();
+    if (!problems.has(reason)) problems.set(reason, { node, reason });
+    uncertain.set(key, problems);
   };
   const store = (key: ts.PropertyName, value?: ts.Expression) => {
     if (local.has(key)) return;
@@ -35,8 +36,7 @@ function index(files: readonly ts.SourceFile[], identity: boolean) {
   // passing an object to unknown code. A new expression kind has to be classified before a proof can use it.
   const visit = (node: ts.Node): void => {
     if (ts.isTypeNode(node)) return;
-    if (identity && ts.isBlock(node) && ts.isFunctionLike(node.parent))
-      for (const key of localStores(node)) local.add(key);
+    if (ts.isBlock(node) && ts.isFunctionLike(node.parent)) for (const key of localStores(node)) local.add(key);
     if (ts.isPropertyDeclaration(node) || ts.isPropertyAssignment(node)) store(node.name, node.initializer);
     else if (
       ts.isShorthandPropertyAssignment(node) ||
@@ -93,35 +93,50 @@ function index(files: readonly ts.SourceFile[], identity: boolean) {
     ts.forEachChild(node, visit);
   };
   for (const file of files) visit(file);
-  return (key: string, sort: string): Problem | undefined => {
-    const issue = uncertain.get(key);
-    if (issue) return issue;
+  return (key: string, sort: string, reasons?: Set<string>): Problem | undefined => {
+    let first: Problem | undefined;
+    const include = (problem: Problem) => {
+      first ??= problem;
+      reasons?.add(problem.reason);
+    };
+    for (const problem of uncertain.get(key)?.values() ?? []) include(problem);
     for (const [type, node] of values.get(key) ?? []) {
       if (type !== sort && !(type === 'number' && (sort === 'float64' || sort === 'float32')))
-        return { node, reason: 'conflicting literal types' };
+        include({ node, reason: 'conflicting literal types' });
     }
-    return unknown;
+    for (const problem of uncertain.get(undefined)?.values() ?? []) include(problem);
+    return first;
   };
 }
 
 /** An extra proof condition evaluated before solving, shared by the ordinary and method passes. */
-export function strictStores(files: () => readonly ts.SourceFile[], identity = false) {
+export function strictStores(files: () => readonly ts.SourceFile[]) {
   let check: ReturnType<typeof index> | undefined;
-  return (fn: Fn) => {
+  return (fn: Fn, reasons?: Set<string>) => {
+    let first: string | undefined;
     const fields = [...(fn.heap ?? [])];
     for (const record of fn.records ?? []) {
       if (Array.isArray(record.sort))
         for (const field of record.sort) {
-          if (Array.isArray(field.sort)) return 'Strict stores: nested record. Cannot track ' + field.name;
+          if (Array.isArray(field.sort)) {
+            reasons?.add('nested record');
+            first ??= 'Strict stores: nested record. Cannot track ' + field.name;
+            continue;
+          }
           fields.push({ name: field.name, sort: field.sort });
         }
     }
     for (const { name, sort } of fields) {
-      if (sort === 'object' || name.startsWith('#')) return 'Strict stores: indirect field. Cannot track ' + name;
-      const problem = (check ??= index(files(), identity))(name, sort);
-      if (!problem) continue;
+      if (sort === 'object' || name.startsWith('#')) {
+        reasons?.add('indirect field');
+        first ??= 'Strict stores: indirect field. Cannot track ' + name;
+        continue;
+      }
+      if (first && !reasons) break;
+      const problem = (check ??= index(files()))(name, sort, reasons);
+      if (!problem || first) continue;
       const { file, line, column } = location(problem.node);
-      return (
+      first =
         'Strict stores: ' +
         problem.reason +
         '. Cannot rely on ' +
@@ -134,8 +149,8 @@ export function strictStores(files: () => readonly ts.SourceFile[], identity = f
         column +
         ' (' +
         ts.SyntaxKind[problem.node.kind] +
-        ')'
-      );
+        ')';
     }
+    return first;
   };
 }

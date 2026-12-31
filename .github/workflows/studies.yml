@@ -48,6 +48,18 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - uses: actions/checkout@v7
+        if: inputs.effects != 'off'
+        with:
+          ref: 8c485c92530067e957ef8b96ab590355a590349f
+          path: baseline
+          persist-credentials: false
+      - name: Build the comparison verifier
+        if: inputs.effects != 'off'
+        working-directory: baseline
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter verifyscript... run build
+      - uses: actions/checkout@v7
         with:
           repository: bhouston/${{ matrix.name }}
           ref: ${{ matrix.ref }}
