@@ -1,0 +1,33 @@
+name: CI
+
+# Show the result for the commit on main, even while newer work is being tested on next.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  actions: read
+
+jobs:
+  promoted:
+    if: '!github.event.deleted'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Confirm that this commit passed the CI gate on next
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The push starts this workflow while the promote job can still be running.
+          # Check the completed gate, not the conclusion of the entire run.
+          api="repos/$GITHUB_REPOSITORY/actions"
+          runs=$(gh api "$api/workflows/ci.yml/runs?event=push&branch=next&head_sha=$GITHUB_SHA" --jq '.workflow_runs[].id')
+          for run in $runs; do
+            gate=$(gh api "$api/runs/$run/jobs?per_page=100" --jq '.jobs[] | select(.name == "ci" and .conclusion == "success") | .html_url')
+            if [ -n "$gate" ]; then
+              echo "[$GITHUB_SHA passed CI on next]($gate)" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "::error::No passing CI gate on next for $GITHUB_SHA"
+          exit 1
