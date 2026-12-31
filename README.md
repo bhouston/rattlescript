@@ -92,16 +92,6 @@ VerifyScript runs locally on Node.js 22.12 or later. It checks a [subset of Java
 
 Read more about [why to use formal verification](https://verifyscript.org/docs/formal-verification) and how to [use it with AI agents](https://verifyscript.org/docs/ai-agents).
 
-## Use it in your project
-
-- **TypeScript:** the same tags work, with types taken from the signature. `vsc check` reads your [`tsconfig.json`](https://verifyscript.org/docs/tsconfig).
-- **Existing JavaScript:** `vsc check --isolated file.js` checks only the functions that carry contracts.
-- **Numbers:** plain `number` includes fractions, NaN and infinities. Declare the [narrowest type](https://verifyscript.org/docs/numbers#narrow-your-numbers) that is true, such as `int` or `uint8`.
-- **Libraries:** calls to [packages you import](https://verifyscript.org/docs/contracts#contracts-of-packages) are checked against the contracts in their type declarations.
-- **Editor and CI:** [see failures in your editor](https://verifyscript.org/docs/editor), annotate pull requests with `--format github` and [add a verified coverage badge](badge/README.md).
-
-The [`verifyscript` README](packages/cli/README.md) lists the main commands and shows a config file.
-
 ## What it can check
 
 VerifyScript checks a subset of JavaScript and TypeScript: functions, classes and async code that use numbers, bigints, booleans, strings, records, arrays, `Map` and `Set`. Built-in checks cover array bounds, safe integer overflow and `bigint` division by zero, even without a contract.
@@ -129,4 +119,4 @@ VerifyScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/r
 | [`@verifyscript/typescript-plugin`](packages/typescript-plugin) | See failed contracts as you edit                                             | [Editor setup](https://verifyscript.org/docs/editor) |
 | [`@verifyscript/ir`](packages/ir)                               | Build on the intermediate language and its engine. Any release can change it | [Overview](https://verifyscript.org/docs/internals)  |
 
-Browse the [examples](examples/README.md), or read [CONTRIBUTING.md](CONTRIBUTING.md) and the [internals](https://verifyscript.org/docs/internals) to work on the verifier. Reports of [unsupported syntax](https://github.com/bhouston/verifyscript/issues/new/choose) you need are useful too.
+Browse the [examples](examples/README.md), [add a verified coverage badge](badge/README.md) to your README, or read [CONTRIBUTING.md](CONTRIBUTING.md) and the [internals](https://verifyscript.org/docs/internals) to work on the verifier. Reports of [unsupported syntax](https://github.com/bhouston/verifyscript/issues/new/choose) you need are useful too.
