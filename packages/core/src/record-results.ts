@@ -154,7 +154,7 @@ export function recordResult(
     objectShape(element, checker, policy, { ...withUnions(checker, policy), freshResult });
   // Diagnose the assertion before an identity claim on the result is lowered
   // through the internal array representation of a record.
-  if (shape && !scalarResult) {
+  if (shape && !freshResult) {
     const check = (value: ts.Expression) => {
       const cast = strip(value);
       if (
