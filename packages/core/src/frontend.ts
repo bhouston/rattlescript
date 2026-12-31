@@ -58,10 +58,12 @@ import {
   reading,
   readableField,
   readsFieldArray,
+  inferredFields,
   jsdocFields,
   recordFields,
   presentType,
   recordShape,
+  presentRecordShape,
   recordValues,
   rowShape,
   valueShape,
@@ -3431,7 +3433,7 @@ export function lower(
               ? (nullableSchema(array, checker, numericPolicy) ??
                 arrayLikeShape(array, checker, numericPolicy) ??
                 pairShape(array, checker, numericPolicy) ??
-                recordShape(array, checker, numericPolicy, {
+                presentRecordShape(array, checker, numericPolicy, {
                   ...reading(keys),
                   arrays: true,
                   ...withUnions(checker, numericPolicy),
@@ -3667,14 +3669,23 @@ export function lower(
               )
           );
         const freshFields =
-          node.flags & ts.NodeFlags.JavaScriptFile &&
+          !written &&
+          !external &&
           !trusted &&
           !callback &&
           !proofOnly(node) &&
-          (newFields || !plain) &&
-          (projected || readonlyResult(commentReturnType(node)))
-            ? jsdocFields(commentReturnType(node), numericPolicy.defaultSort)
-            : undefined;
+          !givesPromise(node) &&
+          !(node.flags & ts.NodeFlags.JavaScriptFile) &&
+          newFields
+            ? inferredFields(result, checker, numericPolicy.defaultSort)
+            : node.flags & ts.NodeFlags.JavaScriptFile &&
+                !trusted &&
+                !callback &&
+                !proofOnly(node) &&
+                (newFields || !plain) &&
+                (projected || readonlyResult(commentReturnType(node)))
+              ? jsdocFields(commentReturnType(node), numericPolicy.defaultSort)
+              : undefined;
         const fields =
           identityResult || factory || uncallable
             ? undefined

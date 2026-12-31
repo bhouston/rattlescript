@@ -30,6 +30,7 @@ import {
   scalarAnnotation,
   canBeFalse,
   scalarUnion,
+  scalarSort,
   takesScalar,
   type Policy,
 } from './declared-sorts.js';
@@ -190,6 +191,38 @@ function namedResult(type: ts.TypeNode, checker: ts.TypeChecker) {
     return declaration;
   if (ts.isTypeAliasDeclaration(declaration) && !declaration.typeParameters && ts.isTypeLiteralNode(declaration.type))
     return declaration.type;
+}
+
+/** Required scalar properties of an inferred TypeScript result made by a literal at every return. */
+export function inferredFields(type: ts.Type, checker: ts.TypeChecker, numeric: Sort): Field[] | undefined {
+  if (!(type.flags & ts.TypeFlags.Object) || checker.getIndexInfosOfType(type).length) return;
+  const fields: Field[] = [];
+  for (const field of type.getProperties()) {
+    const member = field.valueDeclaration;
+    if (
+      !member ||
+      !(ts.isPropertyAssignment(member) || ts.isShorthandPropertyAssignment(member)) ||
+      !ts.isIdentifier(member.name) ||
+      field.name === '__proto__' ||
+      field.name !== member.name.getText() ||
+      field.flags & ts.SymbolFlags.Optional
+    )
+      return;
+    const { flags } = checker.getTypeOfSymbol(field);
+    const sort =
+      flags & ts.TypeFlags.Number
+        ? numeric
+        : flags & ts.TypeFlags.String
+          ? 'string'
+          : flags & ts.TypeFlags.Boolean
+            ? 'boolean'
+            : flags & ts.TypeFlags.BigInt
+              ? 'bigint'
+              : undefined;
+    if (!sort) return;
+    fields.push({ name: field.name, sort });
+  }
+  return fields.length ? fields : undefined;
 }
 
 /** Required scalar data properties of an inline JSDoc type.
@@ -564,6 +597,7 @@ export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | u
       list: [{ node: type, optional: false, readonly: false, keys: checker.getTypeFromTypeNode(type) }],
     };
   }
+  if (ts.isIndexedAccessTypeNode(type)) return typeMembers(checker.getTypeFromTypeNode(type), type, [type], checker);
   if (!ts.isTypeReferenceNode(type)) return;
   let symbol = checker.getSymbolAtLocation(type.typeName);
   if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
@@ -573,6 +607,8 @@ export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | u
   const declaration = declarations[0]!;
   if (type.typeArguments && platformFile(declaration.getSourceFile())) {
     if (symbol.name === 'ReturnType') return resultMembers(type, checker);
+    if (symbol.name === 'Extract' || symbol.name === 'NonNullable')
+      return typeMembers(checker.getTypeFromTypeNode(type), type, [type], checker);
     // JSDoc also has Object<string, T>.
     if (/^(?:Record|Object)$/.test(symbol.name) && type.typeArguments.length === 2)
       return {
@@ -652,6 +688,24 @@ export const recordShape = (
   policy: Policy,
   reading?: Reading,
 ): Shape | undefined => type && shapeOf(members(type, checker), type, checker, policy, reading);
+
+/** Only for callers that already represent absence separately. A generic alias
+ * or an indexed access can hide a union with null or undefined inside one node. */
+export function presentRecordShape(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  around: Reading,
+): Shape | undefined {
+  if (!type) return;
+  const given = checker.getTypeFromTypeNode(type);
+  if (given.isUnion() && (ts.isIndexedAccessTypeNode(type) || (ts.isTypeReferenceNode(type) && type.typeArguments))) {
+    const own = checker.getNonNullableType(given);
+    if (own !== given && own.getSymbol()?.declarations?.some(ts.isTypeLiteralNode))
+      return shapeOf(typeMembers(own, type, [type], checker), type, checker, policy, around);
+  }
+  return recordShape(type, checker, policy, around);
+}
 
 /** Inspect each instantiated arm of a generic union with explicit object members.
  * Keep the source of type arguments so fieldType can reject hidden numeric refinements.
@@ -903,6 +957,18 @@ function recordField(
   const sort = numericSort(numericType);
   if (sort) return { name, sort: admit(sort), ...refined(numericType), ...mark };
   const whole = member.type ?? checker.getTypeFromTypeNode(propType);
+  if (
+    whole.flags & ts.TypeFlags.TypeParameter &&
+    !whole.getConstraint() &&
+    !optional &&
+    !indexed &&
+    !defaulted &&
+    !policy.changes &&
+    !policy.method &&
+    !reading?.all
+  ) {
+    return { name, sort: scalarSort(whole, prop, written, checker, policy) };
+  }
   // A package function could change an object in the field, or call a function there. A field that the function does not
   // read has no input, so that a caller can pass a value of any type there. In an object that can change, a field has one
   // type in all functions, and a write could end what a test has found.

@@ -1,6 +1,9 @@
 name: Publish VerifyScript coverage badge
-description: Publish verified coverage to the verifyscript-badges branch from pushes to the default branch or manual runs on it.
+description: Publish verified coverage to the verifyscript-badges branch from pushes or manual runs on the publishing branch.
 inputs:
+  branch:
+    description: Branch allowed to publish, defaults to the repository default branch
+    required: false
   coverage:
     description: Numeric coverage output of the VerifyScript check
     required: true

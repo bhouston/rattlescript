@@ -31,6 +31,7 @@ type Bytes = readonly uint8[];
 type Pair = readonly [number, number];
 type List<T> = readonly T[];
 type Named = List<number>;
+type Nullable<T> = readonly (T | null)[];
 type Numbers<T = number> = readonly T[];
 type Grid = readonly (readonly number[])[];
 type Tree = readonly Tree[];
@@ -41,6 +42,9 @@ const readonly = [
   'Readonly<Array<number>>',
   'Readonly<ReadonlyArray<number>>',
   'Row',
+  'List<number>',
+  'Numbers',
+  'Named',
   'Same',
   '(Row)',
   'Readonly<Mutable>',
@@ -59,12 +63,12 @@ export function f(xs: ${type}): ${type} { const ys: ${type} = xs.map((x) => x + 
     expect(await map('result.length > xs.length')).toEqual(failed);
   });
 
-  test('elements keep their numeric type', async () => {
+  test.each(['Bytes', 'List<uint8>'])('%s elements keep their numeric type', async (type) => {
     const source = (max: number) => `${types}/** @requires xs.length > 0\n * @ensures result <= ${max} */
-export function f(xs: Bytes): number { return xs[0]!; }`;
+export function f(xs: ${type}): number { return xs[0]!; }`;
     expect(await check(source(255))).toEqual({ verified: ['f'], messages: [] });
     expect(await check(source(254))).toEqual(failed);
-    expect((await check(`${types}export function f(n: number): Bytes { return [n]; }`)).verified).toEqual([]);
+    expect((await check(`${types}export function f(n: number): ${type} { return [n]; }`)).verified).toEqual([]);
     const { outputs } = await compile([save({ 'a.ts': source(255) })], { checkedExports: true });
     const { f } = (await import('data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript))) as {
       f: (xs: number[]) => number;
@@ -108,12 +112,16 @@ test.each(['(number[])', 'Mutable', '(Mutable)', 'Array<number>'])('%s is number
 });
 
 const expected = 'Expected bigint, number, boolean or string';
-const generic =
-  'which is an array. An alias with type parameters is unsupported here. Write the array type itself, such as readonly number[]';
+test('a generic array can default to unknown elements', async () => {
+  const source = (post: string) => `type Data<T = unknown> = ReadonlyArray<T>;
+/** @ensures ${post} */
+export function count(values: Data): number { return values.length; }`;
+  expect(await check(source('result === values.length'))).toEqual({ verified: ['count'], messages: [] });
+  expect(await check(source('result !== values.length'))).toEqual(failed);
+});
+
 test.each([
-  ['List<number>', `${expected}, found List, ${generic}`],
-  ['Numbers', `${expected}, found Numbers, ${generic}`],
-  ['Named', `${expected}, found Named, ${generic}`],
+  ['Nullable<number>', 'An alias with type parameters is unsupported here'],
   ['Readonly<Pair>', expected],
   ['Tree', `${expected}, found Tree, which is an array. Array parameters need elements that are scalars`],
 ])('%s is rejected', async (type, message) => {

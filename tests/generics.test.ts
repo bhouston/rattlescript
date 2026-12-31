@@ -305,6 +305,16 @@ test('a cast of the result to a type parameter says only that it is a string', a
   expect(messages).toEqual(['Postcondition failed', 'Postcondition failed']);
 });
 
+test('a cast to a branded string cannot prove the brand for a caller', async () => {
+  const { verified, messages } = await check(`
+    /** @ensures result === value */
+    export function brand<T extends string & { readonly tag: 'id' }>(value: string): T { return value as T; }
+    /** @ensures result === 'a' */
+    export function wrong(): string { return brand<'a' & { readonly tag: 'id' }>('b'); }`);
+  expect(verified).toEqual(['brand']);
+  expect(messages).toEqual([expect.stringContaining('brand casts its result to a type parameter')]);
+});
+
 const provesNothing = 'mirror casts its result to a type parameter, which proves nothing about that type';
 const noCast = 'as is supported only on a value of type unknown or any';
 test.each([
@@ -389,7 +399,6 @@ test.each([
   ['<T>(x: T | null = null): boolean', 'return x === null;', 'type parameter cannot have a default'],
   ['<T extends uint8>(x: T): T', 'return x;', 'Use a numeric annotation directly'],
   ['<T extends string | uint8>(x: T): T', 'return x;', 'Use a numeric annotation directly'],
-  ['<T>(x: { readonly a: T }): boolean', 'return x.a === x.a;', 'Record fields must be'],
   [
     '<T>(x: T): number',
     'const m = new Map<string, T>(); return m.size;',
@@ -548,7 +557,6 @@ test.each([
   ['<T, U extends T>(x: T): x is U { return true; }', 'cannot prove that the value has this type'],
   ['<T>(x: T): x is NonNullable<T> { return true; }', 'cannot prove that the value has this type'],
   ['<T extends E>(x: T): boolean { return x === 0; }', 'Numeric enums are unsupported'],
-  ['<T>({ a }: { a: T }): boolean { return a === a; }', 'Record fields must be'],
   ['<T extends { b: string }>({ b }: T): boolean { return b === b; }', 'a type alias of one'],
 ])('rejects %s', async (code, message) => {
   const { verified, messages } = await check(`enum E { A, B }\n/** @ensures true */ export function f${code}`);
@@ -732,14 +740,6 @@ test.each([
   expect(messages).toEqual([expect.stringContaining(message)]);
 });
 
-test('angle bracket casts cannot promise a generic string result to callers', async () => {
-  const code = mirror.replace("text.replace('a', 'b') as T", "<T>text.replace('a', 'b')");
-  const { verified, messages } = await check(`${code}
-    export function wrong(): 'abc' { return mirror('abc'); }`);
-  expect(verified).toEqual(['mirror']);
-  expect(messages).toEqual([expect.stringContaining(provesNothing)]);
-});
-
 test('a generic class can read the length of an array of its type parameter', async () => {
   const source = `export class Tokens<T> {
     /** @ensures count: result === tokens.length */
@@ -754,6 +754,38 @@ test('a generic class can read the length of an array of its type parameter', as
     message: expect.stringMatching(/^Postcondition failed/),
     counterexample: expect.any(Object),
   });
+});
+
+test('angle bracket casts cannot promise a generic string result to callers', async () => {
+  const code = mirror.replace("text.replace('a', 'b') as T", "<T>text.replace('a', 'b')");
+  const { verified, messages } = await check(`${code}
+    export function wrong(): 'abc' { return mirror('abc'); }`);
+  expect(verified).toEqual(['mirror']);
+  expect(messages).toEqual([expect.stringContaining(provesNothing)]);
+});
+
+test('a result can retain a field of an unconstrained type parameter', async () => {
+  const source = `interface R<T> { schema: T }
+    /** @ensures same: Object.is(result.schema, route.schema) */
+    export function f<T>(route: { schema: T }): R<T> { return route; }`;
+  expect(await check(source)).toMatchObject({ verified: ['f'], messages: [] });
+  expect((await check(source.replace('Object.is', '!Object.is'))).diagnostics[0]).toMatchObject({
+    message: expect.stringMatching(/^Postcondition failed/),
+    clause: 'same',
+    counterexample: expect.any(Object),
+  });
+});
+
+test.each([
+  ['x: { readonly a: T }', 'x.a'],
+  ['{ a }: { a: T }', 'a'],
+])('generic record %s keeps the NaN case', async (param, value) => {
+  const source = `/** @ensures result */
+ export function f<T>(${param}): boolean { return Object.is(${value},${value}); }`;
+  expect(await check(source)).toMatchObject({ verified: ['f'], messages: [] });
+  expect((await check(source.replace(`Object.is(${value},${value})`, `${value} === ${value}`))).messages).toEqual([
+    'Postcondition failed',
+  ]);
 });
 
 test('generic choices can return either input', async () => {
