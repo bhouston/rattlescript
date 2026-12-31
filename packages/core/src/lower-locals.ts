@@ -1,6 +1,6 @@
 import { marker } from './contract-expression.js';
 import ts from 'typescript';
-import { innerDeclaration } from './local-functions.js';
+import { inlineTuple, innerDeclaration } from './local-functions.js';
 import { aliased, arraySort, arrayType, declared, nilOf, primitive, refuseAny, scalarSort } from './declared-sorts.js';
 import type { ArraySort, Expr, Sort, Stmt } from '@verifyscript/ir';
 import {
@@ -170,6 +170,11 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (parts) return parts;
     if (!ghost && !note && flags === ts.NodeFlags.Const && ts.isArrayBindingPattern(d.name) && d.initializer) {
       const call = unwrap(d.initializer);
+      const tuple = ts.isCallExpression(call) && inlineTuple(lowering, call, scope);
+      if (tuple) {
+        bindPath(lowering, d.name, tuple.path, scope);
+        return tuple.made;
+      }
       const result = ts.isCallExpression(call) && lowering.signatureOf(call.expression)?.fn;
       if (result && result.arrayResult && !result.missing && !result.rows) {
         const before: Stmt[] = [];
