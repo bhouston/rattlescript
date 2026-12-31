@@ -1450,7 +1450,15 @@ export function parameterSort(
     return collection.sort;
   }
   const array = arraySort(annotation, checker, policy, 'parameter');
-  if (nil && !array && !param.initializer && opaqueUnion(checker.getTypeAtLocation(param))) {
+  // A structural record may itself be an array. Leave both alternatives
+  // unrestricted and require a runtime guard before reading a length.
+  const given = checker.getTypeAtLocation(param);
+  const recordOrArray =
+    given.isUnion() &&
+    given.types.every((t) => t.flags & ts.TypeFlags.Object) &&
+    given.types.some((t) => checker.isArrayType(t)) &&
+    given.types.some((t) => !checker.isArrayLikeType(t));
+  if (nil && !array && !param.initializer && (opaqueUnion(given) || recordOrArray)) {
     refuseRestricted(annotation, checker, policy);
     return 'unknown';
   }
