@@ -222,7 +222,7 @@ export function joinSlug(a: string, b: string): string {
 
 Import `requires` and `ensures` from `@verifyscript/core` to check this function. Join with `'--'` instead and the checker reports `a = "0", b = "0"`.
 
-As in JavaScript, the pattern matches UTF-16 code units, and without anchors it succeeds if any substring matches, so `/[0-9]+/.test(s)` does not imply `/^[0-9]+$/.test(s)`.
+As in JavaScript, the pattern matches UTF-16 code units, or code points with the `u` flag, and without anchors it succeeds if any substring matches, so `/[0-9]+/.test(s)` does not imply `/^[0-9]+$/.test(s)`.
 
 `test`, `match`, `search` and `replace` take every pattern listed below. `split` takes fewer, and the result of `replace` is [exact](#replace-and-split-with-a-regular-expression) for the same ones.
 
@@ -232,8 +232,10 @@ As in JavaScript, the pattern matches UTF-16 code units, and without anchors it 
 - Character classes with ranges and negation. A negated class such as `[^a]` matches any other code unit, including a lone surrogate.
 - Groups `(...)` and `(?:...)`, and alternation.
 - The greedy or lazy quantifiers `*`, `+`, `?`, `{m}`, `{m,}` and `{m,n}` with counts up to 1000.
-- `^` and `$`, also inside groups, as in `/(^|,)a(,|$)/`. `^` cannot come after another part, as in `/a?^b/`.
+- `^` and `$`, also inside groups, as in `/(^|,)a(,|$)/`.
+- Word boundaries `\b` and `\B`, as in `/\bimport\b/`.
 - Lookahead `(?=...)` and `(?!...)`. For example, `/^(?!00)[0-9]{2}$/` accepts two digits other than `00`.
+- Lookbehind `(?<=...)` and `(?<!...)`. At the start of the pattern it can hold any part without an assertion, and `^`, as in `/(?<=^|: )[a-z]+/`. After another part each alternative is a single character, a class or `^`.
 - A backreference such as `\1` to a group that can match at most 64 texts, as in `/^\d+([-:])\d+\1\d+$/`. The group must always be matched before the backreference, so `/(a)?\1/` is refused.
 
 **Supported flags**
@@ -241,14 +243,16 @@ As in JavaScript, the pattern matches UTF-16 code units, and without anchors it 
 - `s`, so that `.` matches every code unit.
 - `m`, so that `^` and `$` also match next to a line terminator.
 - `i` uses UTF-16 case pairs, including `é` and `É`. Without `u`, `/k/i` does not match the Kelvin sign.
+- `u`, so that `.` and `[^a]` match a whole surrogate pair, and with the escapes `\u{...}` and `\p{...}`. A property can have at most 16 ranges of characters, such as `\p{ASCII}` and `\p{White_Space}`, and has the characters that it has in the Node.js version that runs `vsc`. Without the flag, `/^.$/` matches no emoji.
 
 **Rejected**
 
 Everything else reports `Unsupported regular expression`:
 
-- The `g` and `y` flags on `test` of a literal or in a contract, because the answer depends on `lastIndex`. A constant with such a flag has [rules of its own](#patterns-with-a-lastindex). Also the `u`, `v` and `d` flags.
-- Lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, an escape of a character that needs none, as in `\q`, and a range with a class at its end, as in `[\d-z]`.
-- An anchor or a lookahead in a group that can repeat, as in `/(?:(?!--).)*/`.
+- The `g` and `y` flags on `test` of a literal or in a contract, because the answer depends on `lastIndex`. A constant with such a flag has [rules of its own](#patterns-with-a-lastindex). Also the `v` and `d` flags.
+- Named groups, modifiers, larger properties such as `\p{L}`, `\cX`, octal escapes, an escape of a character that needs none, as in `\q`, and a range with a class at its end, as in `[\d-z]`.
+- An anchor, a word boundary, a lookahead or a lookbehind in a group that can repeat, as in `/(?:(?!--).)*/`.
+- With the `u` flag, a class with surrogates, such as `.` or `[^a]`, in a group that can repeat or in a lookbehind of several characters. Also a pattern that can match an empty string at a word boundary, a lookahead or a lookbehind, as in `/\B/u`, because Node.js can find such a match inside a surrogate pair.
 - A regular expression in a local variable, unless the code [only tests it](#choose-between-regular-expressions), and the properties of a regular expression other than [`source`](#name-a-regular-expression).
 
 ### Name a regular expression
@@ -433,11 +437,11 @@ export function withoutHeader(pem: string): string {
 }
 ```
 
-For a pattern with a lookahead, a backreference or an anchor between other parts, the length of a match counts as unknown.
+For a pattern with a word boundary, a lookahead, a lookbehind, a backreference or an anchor between other parts, or with a class such as `[^a]` and the `u` flag, the length of a match counts as unknown.
 
 A `$&` or `$1` in the literal gives the text of the match or the group. The text is exact if the match is, and if the group and the parts before it have a fixed length, as in `s.replace(/([ab])(c)/, '$2$1')`.
 
-The `i` and `s` flags work as in `test`. `split` ignores the `g` flag, and takes no `^` or `$`. Its last part needs a pattern that is one character class, as in `/[\\/]/` or `/\s+/`.
+The `i`, `s` and `u` flags work as in `test`, but with `u` a class such as `[^a]` has no exact match. `split` ignores the `g` flag, and takes no `^` or `$`. Its last part needs a pattern that is one character class, as in `/[\\/]/` or `/\s+/`.
 
 With the `g` flag, `replace` and `replaceAll` change every match. The result is exact for a pattern that matches a single text, as in `s.replace(/_/g, '-')`. With a string literal without `$`, it is also exact for one alternative at the start and one at the end, as in `s.replace(/^\/+|\/+$/g, '')`, if neither can match an empty string. For other patterns it is an unknown string, of which [some facts](#computed-replacements) are known. If the replacement is a string literal, there are more:
 

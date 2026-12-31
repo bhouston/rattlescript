@@ -50,8 +50,14 @@ const rows: [RegExp, string[], Operation[], string?][] = [
   [/a*/, ['a'], ['split[0]'], 'a pattern that can match an empty string'],
   [/]/, ['a]b', '['], [...membership, 'replace', 'split[0]', 'split[1]']],
   [/,|;/, ['a;b'], ['split[0]'], 'alternatives'],
-  [/\ba/, ['a'], membership, 'word boundaries'],
-  [/^.$/u, ['😀'], membership, 'the u flag'],
+  [/\ba/, ['a', 'ba', ' a'], membership],
+  [/a\B/, ['a', 'ab', 'a-'], membership],
+  [/\ba/, ['a'], ['split[0]'], 'backreferences, lookahead, lookbehind, word boundaries and anchors inside the pattern'],
+  [/(?<=-)a/, ['a', '-a'], membership],
+  [/(?<!^|-)a/, ['a', '-a', 'ba'], membership],
+  [/^.$/u, ['😀', '\ud83d', 'ab', '\ude00\ud83d'], membership],
+  [/^\p{White_Space}$/u, ['\u3000', 'a'], membership],
+  [/a/u, ['', 'a', 'baa'], [...membership, 'replace', 'split[0]', 'split[1]']],
   [/\r\n?/g, ['\r'], ['normalize']],
 ];
 
