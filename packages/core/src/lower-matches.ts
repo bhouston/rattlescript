@@ -785,6 +785,8 @@ export function matchValue(lowering: Lowering, node: ts.Expression, scope: Scope
   const known = isReturned(node) && runs(lowering, mode) ? matchCall(lowering, node) : undefined;
   if (!known) return;
   const loc = location(node);
+  if (/g[a-z]*$/.test(known.regex))
+    fail(node, 'With the g flag, match gives an array. Declare the result as string[] | null');
   const regex = parsed(known.regex, node);
   const text: Typed = { sort: 'string', expr: lowering.expected(known.text, scope, mode, 'string') };
   const object = predicate('object', { kind: 'var', name: 'result', loc }, 'unknown')!;

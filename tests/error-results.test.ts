@@ -79,6 +79,11 @@ test.each([
   ['result === null', 'function f(text: string): RegExpExecArray | null { return /a/.exec(text); }', post],
   ['result !== null', 'function f(text: string): RegExpExecArray | null { return /a/.exec(text); }', post],
   [
+    'true',
+    'function f(text: string): RegExpMatchArray | null { return text.match(/a/g); }',
+    /^With the g flag, match gives an array/,
+  ],
+  [
     "!text.includes('a') || result !== null",
     'function f(text: string): RegExpExecArray | null { return LETTER.exec(text); }\nconst LETTER = /a/g;',
     post,
