@@ -259,6 +259,7 @@ import {
   taggedShape,
   withUnions,
   takesNever,
+  throwingHelper,
 } from './tagged-unions.js';
 import { fail, findJsx, literalResult, location, replacesNames, Unsupported } from './unsupported.js';
 import {
@@ -3053,7 +3054,10 @@ export function lower(
         let callback: string | undefined;
         const callbackContract = callbacks.get(node.parameters[0]);
         const callbackContext = ts.isFunctionDeclaration(node) ? genericStep(node, checker) : undefined;
-        const uncallable = !external && !proofOnly(node) && node.parameters.some((p) => takesNever(p, checker));
+        const uncallable =
+          !external &&
+          !proofOnly(node) &&
+          ((throwingHelper(node) && !contracted(node, checker)) || node.parameters.some((p) => takesNever(p, checker)));
         if (uncallable && contracted(node, checker))
           fail(
             node,
