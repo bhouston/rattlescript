@@ -132,6 +132,16 @@ test('an augmentation with a hidden error stops every check', async () => {
   expect(await check({ 'a.ts': one, 'b.ts': augment })).toEqual({ verified: [], problems: ['b.ts:3 global'] });
 });
 
+test('only an active file directive disables checking', async () => {
+  const mentions = '/** Whether a file has the comment `@ts-nocheck`. */\n' + one + 'const text = "@ts-nocheck";';
+  expect(await check({ 'a.ts': mentions })).toEqual({ verified: ['one'], problems: [] });
+  expect(await check({ 'a.ts': '// @ts-nocheck\n// @ts-check\n' + one })).toEqual({ verified: ['one'], problems: [] });
+  expect(await check({ 'a.ts': '// mention @ts-nocheck\n// @TS-NOCHECK\n' + one })).toEqual({
+    verified: [],
+    problems: ['a.ts:2 TypeScript diagnostic suppressions are unsupported'],
+  });
+});
+
 test('@ts-nocheck and an unused @ts-expect-error', async () => {
   const bad = "\nexport function bad(): number { return 'x'; }\n";
   for (const isolated of [false, true]) {
