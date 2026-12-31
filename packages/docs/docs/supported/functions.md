@@ -260,7 +260,8 @@ export function some<T>(xs: readonly T[], test: (x: T, i: number) => boolean): b
 **Limits.**
 
 - Literal types such as `0 | 1` are not assumed for a result. Test the value before you rely on it.
-- Unsupported: optional and rest parameters, a parameter that can be `undefined`, values that can be `null`, overloads, a type alias with type parameters, `test.call(...)`, passing a parameter with `@pure` on to an array method, methods of classes, and `.vts` files.
+- A callback may have trailing optional parameters if every call omits them. For example, call `translate(key, fallback)` when its third parameter is `options?: object`.
+- Unsupported: rest parameters, a parameter that can be `undefined`, values that can be `null`, overloads, a type alias with type parameters, `test.call(...)`, passing a parameter with `@pure` on to an array method, methods of classes, and `.vts` files.
 
 ## Functions as arguments
 

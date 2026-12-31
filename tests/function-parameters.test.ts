@@ -529,3 +529,25 @@ test('a generic callback must take every input that contributes to the same type
     expect(bad.messages, args).toContain('k has the type uint8 here');
   }
 });
+
+test('calls omit trailing optional arguments of a pure function', async () => {
+  const code = `type Translate = (key: string, fallback: string, options?: object) => string
+/** @pure translate
+ * @ensures implies(ready, result === null)
+ */
+export function note(ready: boolean, translate: Translate): string | null {
+  return ready ? null : translate('note', 'Not ready')
+}`;
+  expect(await check(code)).toEqual({ verified: ['note'], messages: '' });
+  expect(await check(code.replace('=== null', '!== null'))).toEqual({ verified: [], messages: 'Postcondition failed' });
+  expect((await check(code.replace("'Not ready'", "'Not ready', {}"))).messages).toContain('Pass exactly the 2');
+  expect(
+    await check(
+      code +
+        `
+/** @pure t
+ * @ensures result === null */
+export function caller(t: Translate): string | null { return note(true, t); }`,
+    ),
+  ).toEqual({ verified: ['note', 'caller'], messages: '' });
+});
