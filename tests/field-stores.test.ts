@@ -926,6 +926,12 @@ ${other}
   for (const use of [
     'claim(p.parts);',
     'const q: any = p; claim(q.parts);',
+    "const q = new Parts<{ a: number }>(); const a = q.parts; const isSize = (x: object): x is Size => 'width' in x; if (isSize(a)) claim(a);",
+    'const q = new Parts<{ a: number }>(); const a: unknown = q.parts; claim(a as Size);',
+    'Object.values(p).every((v) => claim(v));',
+    'Object.entries(p).every(([, v]) => claim(v));',
+    "const at = <O, K extends keyof O>(o: O, k: K): O[K] => o[k]; claim(at(p, 'parts'));",
+    "const o: Record<string, any> = p; const k: string = 'par' + 'ts'; claim(o[k]);",
     "claim(Reflect.get(p, 'parts'));",
     "const q = new Parts<any>(); q.put('width'); claim(q.parts);",
     "claim(p['parts']);",
@@ -1513,3 +1519,36 @@ test.each([
     expect(messages.join()).toMatch(valid ? /^$/ : /getter or a setter/);
   },
 );
+
+test.each([
+  "function put<T>(s: Partial<T>, name: string) { (s as any)[name] = 'a'; }",
+  "function put<T>(s: Readonly<T>, name: string) { (s as any)[name] = 'a'; }",
+  "function put<T, K extends keyof T>(o: T, k: K, name: string) { (o[k] as any)[name] = 'a'; }",
+  "function put<T>(s: T, name: string) { (s as unknown as Record<string, string>)[name] = 'a'; }",
+  "function put<T>(s: T, name: string) { const d = s as { [k: string]: any }; d[name] = 'a'; }",
+  "function put<T>(s: T, name: string) { Reflect.set(s as any, name, 'a'); }",
+  "function put<T>(s: T, name: string) { Object.assign(s as any, { [name]: 'a' }); }",
+  "function put<T>(s: Map<string, T>, name: string) { (s.get('a') as any)[name] = 'a'; }",
+  "function put<T extends { a: unknown }>(s: T, name: string) { (s['a'] as any)[name] = 'a'; }",
+  "function put<T>(s: T, name: string) { const k = `w${name}` as const; (s as any)[k] = 'a'; }",
+])('checks calculated stores through generic objects in %s', async (store) => {
+  const checkStore = (code: string) =>
+    run({
+      'main.ts': `export interface Size { width: number }
+  /** @ensures result === true */
+  export function claim(s: Size): boolean { return typeof s.width === 'number'; }
+  export ${code}`,
+    });
+  expect((await checkStore(store)).verified).toEqual([]);
+  expect(
+    (
+      await checkStore(
+        store
+          .replace('Record<string, string>', 'Record<string, number>')
+          .replace("= 'a';", '= 1;')
+          .replace("name, 'a'", 'name, 1')
+          .replace("[name]: 'a'", '[name]: 1'),
+      )
+    ).verified,
+  ).toEqual(['claim']);
+});

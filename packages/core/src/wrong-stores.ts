@@ -469,8 +469,7 @@ export function wrongStores(
       return;
     }
     const variable = ts.isIdentifier(value) && bindingOf(value)?.parent;
-    if (variable && ts.isParameter(variable) && variable.initializer)
-      return among(variable.initializer);
+    if (variable && ts.isParameter(variable) && variable.initializer) return among(variable.initializer);
     if (ts.isCallExpression(value) && value.arguments[0] && reflected(value) === 'freeze')
       return among(value.arguments[0]);
     if (
@@ -668,9 +667,23 @@ export function wrongStores(
     seen.add(name);
     return argumentsFor(name)?.some((arg) => canBe(arg, key, seen) || canName(arg, key, checker)) ?? true;
   };
+  /** A cast to a record or a mapped type can hide the object of an unconstrained parameter. */
+  const genericObject = (object: ts.Expression) => {
+    const base = origin(object);
+    const initial = constantBinding(base, checker)?.declaration.initializer;
+    const from = initial ? unwrap(initial) : base;
+    return partsOf(checker.getTypeAtLocation(from)).some(
+      (type) =>
+        !!(type.flags & (ts.TypeFlags.Instantiable | ts.TypeFlags.Unknown)) ||
+        !!(
+          (type as ts.ObjectType).objectFlags & ts.ObjectFlags.Mapped &&
+          type.aliasTypeArguments?.some((t) => t.flags & ts.TypeFlags.Instantiable)
+        ),
+    );
+  };
   /** Whether a store has a calculated key that can be this field. A dictionary has a type for its values. */
   const isCalculated = (index: ts.Expression, object: ts.Expression, key: string) =>
-    !checker.getTypeAtLocation(object).getStringIndexType() && canBe(index, key);
+    canBe(index, key) && (!checker.getTypeAtLocation(object).getStringIndexType() || genericObject(object));
   /** The stores of a value that does not fit by `Object.assign`, `Reflect.set` and the like, with the problem. */
   const reflectedStores = (source: ts.SourceFile, key: string, target: ts.Type, path: readonly string[] = []) => {
     const found: { node: ts.Node; object: ts.Expression; message: string; dynamic?: boolean }[] = [];
@@ -872,7 +885,13 @@ export function wrongStores(
       };
       const visit = (node: ts.Node): void => {
         if (ts.isPropertyAccessExpression(node)) add(node.name.text, node);
-        else if (ts.isCallExpression(node) && node.arguments[1] && reflected(node) === 'get') {
+        else if (
+          ts.isCallExpression(node) &&
+          node.arguments[0] &&
+          ['Object.values', 'Object.entries'].includes(node.expression.getText())
+        ) {
+          for (const member of checker.getTypeAtLocation(node.arguments[0]).getProperties()) add(member.name, node);
+        } else if (ts.isCallExpression(node) && node.arguments[1] && reflected(node) === 'get') {
           const key = literalKey(node.arguments[1]);
           if (key !== undefined) add(key, node);
         } else if (ts.isElementAccessExpression(node)) add(literalKey(node.argumentExpression), node);
@@ -888,6 +907,8 @@ export function wrongStores(
     const computed = (reads.get('') ?? []).filter(
       (node) =>
         !ts.isElementAccessExpression(node) ||
+        isOpen(node) ||
+        !!checker.getTypeAtLocation(node.expression).getStringIndexType() ||
         // An object that `o?.[key]` reads can be undefined.
         checker.getPropertyOfType(
           checker.getApparentType(checker.getNonNullableType(checker.getTypeAtLocation(node.expression))),
@@ -920,6 +941,9 @@ export function wrongStores(
       let node = read;
       while (wrapper(node.parent)) casts.push((node = node.parent as ts.Expression));
       if (onlyAsks(node)) return false;
+      // A local can later be narrowed by a guard or a cast. Enumeration hands the dictionary to another expression.
+      if (ts.isCallExpression(read) || (ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name)))
+        return true;
       const generic = (cast: ts.Expression) => isParameter(cast) || isOpen(cast);
       if (casts.some((cast) => !generic(cast) && fits(cast))) return true;
       // Other code can use a value of the type `T` as any object. A read or a change of one of its members cannot.
@@ -1148,7 +1172,8 @@ export function wrongStores(
       const own = checker.getTypeAtLocation(object).symbol?.declarations;
       return !!property?.declarations?.some(({ parent }) => own?.some((d) => d === parent));
     };
-    const mayBe = (object: FieldChange['object']) => {
+    const mayBe = (object: FieldChange['object'], dynamic = false) => {
+      if (dynamic && !ts.isClassLike(object) && genericObject(object)) return true;
       const from = ts.isClassLike(object) ? object : origin(object);
       // The object of a wider type, such as one with only optional members, is rarely the one of the parameter.
       if (asked) return [object, from].some((node) => mayFit(node, literal!, checker, !declares(node)));
@@ -1172,7 +1197,7 @@ export function wrongStores(
         // Such a store can be to any field of any object, so it says too little about a copy.
         if (store.key === undefined && path) continue;
         if (dynamic && isUnread(store.object)) continue;
-        if (!mayBe(store.object)) {
+        if (!mayBe(store.object, dynamic)) {
           // A caller can pass a wider interface on to another one that no longer fits the class.
           if (!target || !cls || !widerStore(store, key, target)) continue;
           const through = checker.getTypeAtLocation(store.object);
@@ -1255,7 +1280,7 @@ export function wrongStores(
     for (const { source } of target ? all : [])
       for (const { node, object, message, dynamic } of reflectedStores(source, key, target!, path)) {
         if (dynamic && (path || isUnread(object))) continue;
-        if (!mayBe(object) || (isApart.has(source) && !elsewhere!.holds(object, cls))) continue;
+        if (!mayBe(object, dynamic) || (isApart.has(source) && !elsewhere!.holds(object, cls))) continue;
         const place = placeOf(source, node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
