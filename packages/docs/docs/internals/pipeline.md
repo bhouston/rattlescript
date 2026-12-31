@@ -397,6 +397,8 @@ The solver does not connect a suffix with the slice of the same length. For a st
 
 **States that may be impossible.** `Problem.vague` lists where the engine knows too little about a value to trust a model, such as the rows of a slice loop with a float64 stride (`chunks` in `engine.ts`). If a model is in such a state, the query is tried again without these states. Without another model, the answer is inconclusive.
 
+**Return values in contract review.** After verification, `contractStrength` in `review.ts` creates two sets of inputs for the possible results. Both must satisfy the same postconditions on the same original input. For a record each scalar field has its own input per result, even when the lowerer stored it in a singleton array. Equality compares the presence of the records and the field values when present. A function that can throw still has a contract for its normal returns. The review skips replacement bodies for it because those would also need to preserve which inputs throw.
+
 **Limits.** Each attempt has a deterministic resource limit from [solver-limits.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/solver-limits.ts) and a backstop on processor time. The message says which one was reached. If Z3 runs out of memory, the function is inconclusive, and the engine discards the Z3 module and checks the remaining functions in a new one.
 
 **Retries.** Some queries are tried in several forms. A form with extra restrictions, such as sample inputs, short arrays or an array of the numbers 1, 2 and 1, can find a counterexample but cannot establish a proof. A form with fewer facts can establish a proof but cannot find a counterexample.
@@ -510,6 +512,8 @@ The class lookup in `methods.ts` stops at the global `Error` and `EventTarget` c
 
 Locations of methods carry a marked file name (`methodFile` in `extensions.ts`), because the text at those positions is the original and not the projection. [Objects in the intermediate representation](https://github.com/bhouston/verifyscript/blob/main/docs/design/object-ir.md) explains how objects are modeled.
 
+**Contract review.** For `--review`, `checkGroup` passes `solve` the static methods with a result and no heap. This lets the review distinguish them from instance methods whose projected returns can represent field writes. The review runs after verification, and no replacement can supply facts to callers.
+
 **Checked frames.** In ordinary verification and sessions, `frameLeaf` in `method-lowering.ts` can select a direct call statement in an instance method. The target must be a synchronous, non-overridden method with an `@ensures` clause. It can be in the same file or, in isolated JavaScript, in another explicit verification input. If the user supplies only the caller, the checker expands the imported body. A receiver or argument may be one direct data field of `this` or a parameter. The checker resolves that field before choosing a summary. It keeps the actual references so two fields can point to the same object. It can return void or end with `return this` if its contract proves `result === this` and the caller discards the result. Calls, branches, accessors in the body, trusted methods and default arguments stay on the existing paths.
 
 For straight-line assignments to direct scalar data fields, the checker can infer a missing `@reads` or `@writes` list. Each field belongs to the receiver or a parameter of a resolved class. The checker collects reads from right-hand sides and every assignment target, even if a later assignment restores its value. An explicit list remains the upper bound for that effect. The `onCheckedFrame` callback reports a selection during lowering, before proof.
@@ -553,6 +557,8 @@ These can be wrong without making a false proof: guessed loop invariants, which 
 For what this means to a user, see [what you still have to trust](../verification.md#what-you-still-have-to-trust).
 
 ### Retrying abstract method failures
+
+When the caller requests `proofLevels`, `describeProofs` collects the same transitive trusted declarations as `--assumptions`. The inventory also follows class fields retained by `rememberClass` on record inputs and global objects named by `pageSignature`. After mapping class positions to the original files, `analyze` applies `proofLevel` in verified order. The [classification](../verification.md#proof-levels) changes reporting only. It leaves proof obligations and solver budgets unchanged.
 
 Plain `verify` and incremental verification in `verify.ts` retry the entire input once with expansion if a summary was selected and at least one diagnostic is an abstract counterexample. The retry uses the same store audit and solver limits and a fresh proof cache. The final report, counts and summaries come from one pass. Summary and progress callbacks wait for the decision. Query callbacks include work from both attempts, and `onFrameRetry` signals the second pass. Specialized collectors such as evidence, certificates, tests and clause coverage expand directly in one pass. A session discards expansion proofs before its next summary pass.
 

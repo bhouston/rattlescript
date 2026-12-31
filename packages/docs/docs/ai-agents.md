@@ -135,13 +135,13 @@ vsc check --isolated --review pages.js
 
 `--review` says how much each verified contract rules out:
 
-| Status                      | Meaning                                                                                                    |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `exact`                     | The contract allows at most one result for each permitted input. It can still state the wrong rule         |
-| `loose`                     | It allows two results for some input. The report shows the input and both results                          |
-| `no guarantee`              | There is no `@ensures`                                                                                     |
-| `inconclusive`              | The solver gave up, so the contract can be either                                                          |
-| `not supported by --review` | The review covers functions that return a number, bigint, boolean or string, write nothing and never throw |
+| Status                      | Meaning                                                                                                       |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `exact`                     | The contract allows at most one result for each permitted input. It can still state the wrong rule            |
+| `loose`                     | It allows two results for some input. The report shows the input and both results                             |
+| `no guarantee`              | There is no `@ensures`                                                                                        |
+| `inconclusive`              | The solver gave up, so the contract can be either                                                             |
+| `not supported by --review` | The review covers scalar results and simple records when a function writes nothing. Only normal returns count |
 
 `repeats the body` is a note beside the status. For a one-line function, the formula may be the best contract.
 

@@ -58,3 +58,47 @@ For a public repository, replace `OWNER` and `REPO` in this README link. GitHub 
 ```
 
 The image appears after the first successful publication and may be cached for a few minutes. For private repositories, keep the result in the job summary unless you have an image host accessible to the intended readers.
+
+## Show proof levels separately
+
+Use a revision of the check action and CLI that supports [proof levels](../packages/docs/docs/verification.md#proof-levels). Add two outputs to the verify job.
+
+```yaml
+core: ${{ steps.check.outputs.core-coverage }}
+conditional: ${{ steps.check.outputs.conditional-coverage }}
+```
+
+Publish each percentage in its own file in the badge job. Both use the same denominator as verified coverage. Each percentage is rounded down independently to two decimal places.
+
+```yaml
+- uses: bhouston/verifyscript/badge@main
+  with:
+    label: core
+    file: core.svg
+    coverage: ${{ needs.verify.outputs.core }}
+- uses: bhouston/verifyscript/badge@main
+  with:
+    label: under assumptions
+    file: conditional.svg
+    coverage: ${{ needs.verify.outputs.conditional }}
+```
+
+## Show the share of exact contracts
+
+The review counts an exact contract as independent if it finds no repetition of the body. The share uses all verified functions as the denominator, even those outside the review’s scope. With no verified functions it is zero.
+
+Use a revision of the check action with the `independent-share` output and a CLI release that supports it. The original pin above predates these outputs. Add `args: --review` to the check step and expose another job output alongside `coverage` in the verify job.
+
+```yaml
+independent-share: ${{ steps.check.outputs.independent-share }}
+```
+
+Add this step after the coverage badge in the badge job. The two files can be linked separately from the README.
+
+```yaml
+- uses: bhouston/verifyscript/badge@012841c9b778c5d84c0585630c656b2440f3af0f
+  with:
+    coverage: ${{ needs.verify.outputs.independent-share }}
+    label: exact independent
+    file: strength.svg
+```

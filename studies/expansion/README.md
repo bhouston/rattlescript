@@ -72,6 +72,12 @@ Each artifact contains the raw JSON checks and `effects.json`. Compare `lost` an
 
 To inspect permission inference on a single check, run `vsc check --json --study-metrics` with the usual project or file arguments. Each entry in `metrics.sites` includes `reads` and `writes` relative to the callee. The corresponding `readsSource` and `writesSource` values are `inferred` or `declared`. A declared list can allow more than the body uses. Review inferred fields before pinning a dependency boundary with `@reads` or `@writes`. An empty declared list means `none`. The `retries` count records checks repeated with expansion after an abstract failure. Solver measurements include both attempts.
 
+## Collect proof levels and contract strength
+
+The ordinary workflow saves the review before checking the inventory. A failure in that inventory still fails the job. Compare the declarations in the report with the study before publishing counts. A review can include helpers without contracts, and a failed proof has no strength rating.
+
+A full run also uploads a `reviews` artifact for VerifyScript and Three.js. The former uses the options from the self-check. The latter uses the declarations in the study fork's baseline, excluding the rejected entries. To collect those two locally, build the workspace packages, provide the pinned Three.js study checkout at `target` and run `pnpm exec tsx scripts/extra-reviews.ts`.
+
 To compare the two proof levels and four review outcomes, download the artifacts of a Study coverage run that reports proof levels. Give each later run its own directory. The last report for a project takes precedence.
 
 ```sh
