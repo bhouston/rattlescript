@@ -150,8 +150,21 @@ export function g(x: Match): number { ensures((r: number) => r > 1); return x ==
   expect(await check({ 'a.ts': main, 'b.ts': b })).toEqual({ verified: ['f'], messages: ['Postcondition failed'] });
 });
 
+test('an imported union with an Error permits a type test but keeps the error opaque', async () => {
+  const run = (post: string, body: string) =>
+    check({
+      'a.ts': `import type { T } from './b.js';
+ /** @ensures ${post} */
+ export function f(x:T): boolean { return ${body}; }`,
+      'b.ts': 'export type T = string | Error;',
+    });
+  const testString = "typeof x === 'string'";
+  expect(await run("result === (typeof x === 'string')", testString)).toEqual({ verified: ['f'], messages: [] });
+  expect(await run('result', testString)).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  expect((await run('true', "typeof x === 'string' || x.message === ''")).verified).toEqual([]);
+});
+
 test.each([
-  ['a union with an Error', 'export type T = string | Error;', 'Expected bigint, number, boolean or string'],
   ['a tuple with an optional element', 'export type T = readonly [number, number?];', 'an optional or a rest element'],
   [
     'a class with an unknown base class',

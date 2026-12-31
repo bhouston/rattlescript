@@ -304,9 +304,13 @@ For a function with result type `any` that always returns an empty object litera
 
 **Dictionary writes.** For a mutable `Record<string, T>`, `object-writes.ts` uses two heap fields keyed by object identity and string. One stores the value. The other records a write so a read cannot assume that an arbitrary key was present on entry. The key is evaluated once and checked against `__proto__`.
 
+**Opaque platform parameters.** `opaquePlatformInput` recognizes library declarations of `Error` and `Intl` interfaces, including unions with text and missing values. The ordinary function input has sort `unknown`, so checking a tag or comparing with `undefined` assumes no fields or methods.
+
 **Host features.** `intlProbe` in `frontend.ts` gives a guarded availability check such as `typeof Intl !== "undefined" && !!Intl.RelativeTimeFormat` an unknown boolean result. It checks that both identifiers name the platform namespace. For `Date.UTC`, `Execution.external` supplies a whole time value or NaN and applies the bounds in the ES contract pack. As with the clock, different calls can give unrelated results.
 
 **Time zone.** One unknown time zone holds for a whole run. `Execution.dateValue` gives the time of a text as an uninterpreted function of the text, so equal texts have equal times. Known UTC literals keep their exact time. `Execution.getter` gives a local getter as an uninterpreted function of the time value if `host` is set on the call. The lowering sets it only for `new Date(x)`, because a parameter or the result of a call can be a `Date` of a subclass with its own time zone. Each use of a local setter takes new offsets.
+
+**Unused parameter assignments.** In `lower-locals.ts`, `unusedReset` skips a final assignment of `undefined as any` to a parameter only in a sequence of blocks and branches without later uses or a closure that could read the value. Postconditions refer to the parameter at entry.
 
 **Evaluation order.** For arithmetic returns, `lower-updates.ts` emits a leading prefix or compound update before the expression that reads the new value. For a conditional update it saves the condition in a temporary and branches on it. The lowering also recognizes a function parameter by its declaration for a `typeof` guard, and preserves the time value of a copied Date through unary plus.
 
@@ -325,6 +329,8 @@ For a function with result type `any` that always returns an empty object litera
 **Bits of a float64 sum.** `arithmeticWord` in `int32.ts` gives a float64 sum, difference or product that involves the result of a 32-bit operator a second form: the 32-bit operation on the low bits of its operands. The two agree if the operands are whole and the size of the result stays below 2^53, because the result is then exact. Masks and literals bound the size. A float64 symbol is tested for a whole number in the range of an int32 or uint32, and where a test fails the bits come from the float64 itself. The form is built only when a 32-bit operator reads the value. An attempt that can only prove a goal replaces the bits that come from a float64 by unknown ones.
 
 **32-bit results as integers.** `joined` in `engine.ts` gives the result of `x << k`, of an `|` or `^` whose operands have no bit in common and of `>>> 0` as integer arithmetic. `Word.zeros` counts the lowest bits that a shift has cleared. These equations are only in the attempt that can prove but not refute, where a free integer stands for the bits. `x & -(2 ** k)` of an integer is a remainder in every attempt. `alsoWords` goes the other way: for sums of masked numbers, that attempt compares the bits in place of the integers. A comparison of a 32-bit result with a literal uses the bits, also after a division by a power of two. The bits of `(x >>> 0) / 2 ** 32` alone show that it is below 1, so the solver need not follow how `x` is made.
+
+**Type tests in preconditions.** For an unknown value, `requiredSort` in `lower-unknown.ts` uses a direct `typeof` equality or a conjunction of such tests to choose a scalar conversion. The engine checks the runtime tag at each use. A reassignment can invalidate the test. A call to `toString()` on a value of type `any` can use the checked string conversion.
 
 **Type names in templates.** `typeTest` in `lower-unknown.ts` binds the operand of `typeof` once and selects the text with the same tag tests as a comparison. Objects and `null` both give `'object'`.
 
@@ -608,6 +614,8 @@ For a lemma used only in comments, the projection keeps a named import from a re
 For a direct throw of an imported error, `Methods.importedError` checks the original module for a stable, empty subclass of the global `Error`. The projection keeps that class under its imported name. The ordinary throw checker still checks the message and constructor.
 
 An isolated function that writes to an object parameter without a class takes the ordinary path through `ObjectWrites`. No class is known there, so `keepClasses` in `isolated.ts` first refuses writes to a field that a class invariant of the run reads, or that a class of the run declares with a narrower type (`narrowerField` in `methods.ts`). A function with a class parameter, and its callers, go to `lowerMethod`, which checks the invariants itself and calls `narrowerField` for each write to an object without a class. For TypeScript interfaces and object aliases, it reads the field type from the generated structural class. An optional field includes `undefined` in that type.
+
+In a function that changes an object, a required `unknown` parameter retains its runtime tag and scalar views. It adds no field assumptions to the heap, even if it refers to the object that changes.
 
 A caller runs the body of a function that changes an object, through an `expanded` copy. For a function that can call itself, that would never end, so `ObjectWrites` marks the copy as `recursive`. A call of it then checks `@requires` and the measure, gives a new value to every field that the body or its callees write, in all objects, and assumes `@ensures`. The copy names the function in `relies`, so both are in one call group and a caller is verified only if the function is.
 
