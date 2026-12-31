@@ -2,7 +2,7 @@ import { returnedRows, rowBody, rowReads } from './row-results.js';
 import { bucketBody, bucketShape, bucketReads } from './bucket-results.js';
 import { checkJsxResult, jsxFactory, returnedJsx } from './lower-jsx.js';
 import { isAssignment, withAssignments, withUpdates } from './lower-updates.js';
-import { checkArrayReads, methodTest, namesInput, returnsInput } from './array-reads.js';
+import { checkArrayReads, lengthInput, methodTest, namesInput, returnsInput } from './array-reads.js';
 import type {
   Wider,
   CallbackContract,
@@ -73,6 +73,7 @@ import { calledParameter, functionType } from './function-parameters.js';
 import { genericField, resultField } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
+import { classCaller } from './ts-classes.js';
 import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
 import { classStandIns, standInForClass } from './class-types.js';
 import {
@@ -261,6 +262,7 @@ import {
   taggedShape,
   withUnions,
   takesNever,
+  throwingHelper,
 } from './tagged-unions.js';
 import { fail, findJsx, literalResult, location, replacesNames, Unsupported } from './unsupported.js';
 import {
@@ -288,6 +290,7 @@ import {
   isModuleValue,
   loadsNothing,
   moduleValue,
+  constantText,
   namedConstant,
   mathBinding,
   resolveSymbol,
@@ -655,7 +658,13 @@ function isTested(node: ts.Expression): boolean {
 /** `left ?? right` for a left operand that can be null or undefined. */
 function coalesce(node: ts.BinaryExpression, left: Typed, right: Typed): Typed {
   const { base, ...nil } = sortParts(left.sort);
-  const sort = base ? either(base, right.sort, node, fail) : right.sort;
+  const other = sortParts(right.sort).base;
+  const sort =
+    base && other && base !== other && isGeneric(base) && (isGeneric(other) || other === 'string')
+      ? 'unknown'
+      : base
+        ? either(base, right.sort, node, fail)
+        : right.sort;
   const from = convert(left, nullable(sortParts(sort).base, nil), node.left);
   const expr: Expr = {
     kind: 'binary',
@@ -805,6 +814,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const named = namedConstant(node, checker, constants);
   if (named) {
     wholeTable(lowering, node);
+    const value = constantText(named.initializer!, checker, constants);
+    if (value !== undefined) return { sort: 'string', expr: { kind: 'literal', value, loc } };
     return lowering.expression(named.initializer!, new Map(), mode);
   }
   const power = constantPower(node, checker, constants);
@@ -915,6 +926,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   )
     return lowering.expression(node.right, scope, mode);
   if (ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText())) {
+    const nested = genericField(lowering, node, scope, mode);
+    if (nested) return nested;
     const differs = node.operatorToken.getText()[0] === '!';
     const same = returnsArray(lowering, node, scope, mode) ?? sameElement(lowering, node.left, node.right, scope, mode);
     if (same) return differs ? { sort: 'boolean', expr: { kind: 'unary', op: '!', operand: same.expr, loc } } : same;
@@ -1236,7 +1249,7 @@ const canBeNull = ({ params }: Fn, { name }: ts.ParameterDeclaration) =>
 
 function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: Location): Stmt[] {
   const { fn } = lowering;
-  if (lowering.stringOrArray) {
+  if (lowering.scalarOrArray) {
     const arms = returnedArms(lowering, value, scope, (arm, inner) => returned(lowering, arm, inner, loc));
     if (arms) return arms;
     const before: Stmt[] = [];
@@ -1245,11 +1258,12 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
       value,
       scope,
       executable,
-      lowering.stringOrArray,
+      lowering.scalarOrArray.sort,
       true,
       chained(lowering, scope, before),
     );
-    const operand = array ? array.expr : lowering.expected(value, scope, executable, 'string');
+    const scalar = lowering.scalarOrArray.kinds === 'string|Array' ? 'string' : lowering.policy.defaultSort;
+    const operand = array ? array.expr : lowering.expected(value, scope, executable, scalar);
     return [...before, { kind: 'return', loc, expr: { kind: 'convert', target: 'unknown', operand, loc } }];
   }
   if (fn.collectionResult) {
@@ -2340,11 +2354,15 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
             !fn.fields &&
             !fn.arrayResult &&
             !fn.recordResult &&
-            !(signature.stringOrArray && scalarUnion(resultType, undefined, false, true) === 'string|Array') &&
+            !(
+              signature.scalarOrArray &&
+              scalarUnion(resultType, undefined, false, true) === signature.scalarOrArray.kinds
+            ) &&
             !(resultType.flags & ts.TypeFlags.Unknown)
           ) {
             const [given, own] = [
-              sortParts(fn.sort).base === identitySort && resultType === returnType(lowering.declaration, checker)
+              (fn.sort === 'unknown' || sortParts(fn.sort).base === identitySort) &&
+              resultType === returnType(lowering.declaration, checker)
                 ? fn.sort
                 : scalarSort(resultType, param, undefined, checker, lowering.policy, true),
               fn.sort,
@@ -3039,6 +3057,11 @@ export function lower(
           return fail(node, unsupportedStatement(node, isNative(file)));
         }
         if (!external) checkOverloads(node, checker);
+        if (!external && !isNative(file) && ts.isFunctionDeclaration(node) && classCaller(node)) {
+          classes = true;
+          unread.add(file);
+          return;
+        }
         const name = names.get(functionBinding(node))!;
         if (signatures.has(name)) fail(node, 'Duplicate function');
         owner = name;
@@ -3055,7 +3078,10 @@ export function lower(
         let callback: string | undefined;
         const callbackContract = callbacks.get(node.parameters[0]);
         const callbackContext = ts.isFunctionDeclaration(node) ? genericStep(node, checker) : undefined;
-        const uncallable = !external && !proofOnly(node) && node.parameters.some((p) => takesNever(p, checker));
+        const uncallable =
+          !external &&
+          !proofOnly(node) &&
+          ((throwingHelper(node) && !contracted(node, checker)) || node.parameters.some((p) => takesNever(p, checker)));
         if (uncallable && contracted(node, checker))
           fail(
             node,
@@ -3113,6 +3139,7 @@ export function lower(
                     return (
                       // String lengths and positions are integer indices too.
                       (forceMixed === 'results' && type?.kind === ts.SyntaxKind.StringKeyword) ||
+                      lengthInput(p, checker) ||
                       array(type, 'parameter') ||
                       numericRows(type) ||
                       !!rowShape(present, checker, float64Policy) ||
@@ -3255,6 +3282,26 @@ export function lower(
             firstOrder(param, 'Function parameters');
             continue;
           }
+          if (!trusted && !external && !param.questionToken && !param.initializer) {
+            const value = checker.getTypeAtLocation(param);
+            const symbol = value.getSymbol();
+            if (
+              (symbol?.name === 'Function' && symbol.declarations?.every(builtIn)) ||
+              (value.flags & ts.TypeFlags.Object && value.getCallSignatures().length && !value.getProperties().length)
+            ) {
+              const keys = readKeys(param.name, checker);
+              const fields: Shape = [];
+              if (keys.has('name')) fields.push({ name: 'name', sort: 'string' });
+              if (keys.has('length')) fields.push({ name: 'length', sort: 'float64' });
+              if (fields.length) {
+                firstOrder(param, 'Function properties');
+                fixed(param, 'A function with inspected properties');
+                records.push({ name: id, sort: fields });
+                params.push(...inputsOf(id, fields));
+                continue;
+              }
+            }
+          }
           const called = trusted
             ? undefined
             : (promiseType(param, checker, general) ??
@@ -3288,6 +3335,12 @@ export function lower(
           const dated = hasDate(given);
           if (dated && external)
             fail(param, 'it takes a Date, and its declaration does not show that it leaves the Date unchanged');
+          if (!external && !trusted && !isAsync(node) && numericPolicy.mixed && lengthInput(param, checker)) {
+            const sort: Shape = [];
+            records.push({ name: id, sort, array: true });
+            params.push(...arrayInputs(id, { sort }));
+            continue;
+          }
           const bytes =
             !external && !trusted && !isAsync(node) && numericPolicy.mixed ? byteInput(param, checker) : undefined;
           if (bytes) {
@@ -3532,8 +3585,9 @@ export function lower(
         const written = resultAnnotation(node, checker);
         const unionResult =
           plain && !external && !givesPromise(node) ? arrayUnion(written, result, checker, numericPolicy) : undefined;
-        const stringOrArray = unionResult?.kinds === 'string|Array' ? unionResult.sort : undefined;
-        const whole = identityResult || !!stringOrArray || !!scalarUnion(result, undefined, true);
+        const scalarOrArray =
+          unionResult?.kinds === 'string|Array' || unionResult?.kinds === 'number|Array' ? unionResult : undefined;
+        const whole = identityResult || !!scalarOrArray || !!scalarUnion(result, undefined, true);
         const object = plain && !whole ? objectResult(node, checker, numericPolicy) : undefined;
         // With 'results', a claim about the array changes the mode.
         const refused = float64 && !numericPolicy.mixed && !uncallable && !trusted;
@@ -3561,14 +3615,14 @@ export function lower(
         const list = own && !isAny(own) && checker.isArrayLikeType(own) ? present : undefined;
         const collectionType = plain && !object && !givesPromise(node) ? (present ?? written) : undefined;
         const rows =
-          plain &&
-          written &&
-          ts.isArrayTypeNode(written) &&
-          ts.isArrayTypeNode(written.elementType) &&
-          ts.isFunctionDeclaration(node) &&
-          node.body &&
-          !givesPromise(node)
-            ? arraySort(written.elementType, checker, numericPolicy, 'parameter')
+          plain && ts.isFunctionDeclaration(node) && node.body && !givesPromise(node)
+            ? written
+              ? ts.isArrayTypeNode(written) && ts.isArrayTypeNode(written.elementType)
+                ? arraySort(written.elementType, checker, numericPolicy, 'parameter')
+                : undefined
+              : !external && checker.isArrayType(result) && !result.aliasSymbol
+                ? inferredArray(checker.getTypeArguments(result as ts.TypeReference)[0]!, checker, numericPolicy)
+                : undefined
             : undefined;
         const buckets =
           !present && ts.isFunctionDeclaration(node) && node.body ? bucketShape(collectionType, checker) : undefined;
@@ -3642,10 +3696,10 @@ export function lower(
         const arrayResult =
           factory || uncallable
             ? undefined
-            : plain && !written && !external && !givesPromise(node)
-              ? inferredArray(result, checker, numericPolicy)
-              : rows
-                ? 'number[]'
+            : rows
+              ? 'number[]'
+              : plain && !written && !external && !givesPromise(node)
+                ? inferredArray(result, checker, numericPolicy)
                 : (setResult ?? arraySort(list ?? written, checker, numericPolicy, trusted ? undefined : 'parameter'));
         if (arrayResult && (proofOnly(node) || callback))
           fail(node, 'Array results require an executable first-order function');
@@ -3677,7 +3731,7 @@ export function lower(
               ? 'number'
               : returnsVoid || fields
                 ? (object?.nil ?? 'boolean')
-                : stringOrArray
+                : scalarOrArray
                   ? 'unknown'
                   : scalarSort(result, node, written, checker, numericPolicy, !external && !proofOnly(node));
         const fresh = !external && freshTag(node);
@@ -3691,7 +3745,7 @@ export function lower(
           returnsVoid,
           ...(uncallable && { uncallable }),
           ...(factory && { jsxFactory: factory }),
-          ...(stringOrArray && { stringOrArray }),
+          ...(scalarOrArray && { scalarOrArray }),
           ...(trusted && { trusted }),
           preconditions: 0,
           objects,
@@ -3712,6 +3766,10 @@ export function lower(
               (arrayResult && !missing && !trusted && !givesPromise(node) && returnsInput(node, checker)
                 ? { sharesInput: true }
                 : { newArray: true })),
+            ...(scalarOrArray &&
+              !trusted &&
+              !givesPromise(node) &&
+              returnsInput(node, checker) && { sharesInput: true }),
             ...(recordsResult && { recordResult: recordsResult }),
             ...(callback && { callback }),
             ...(callbackContract && { callbackContract }),
@@ -3935,6 +3993,8 @@ export function lower(
   let exposedString: boolean | undefined;
   let exposedRegex: boolean | undefined;
   const mayBeBuiltin = (given: ts.Expression, key: string) => {
+    // Each regular expression has a lastIndex of its own, and no prototype has one.
+    if (key === 'lastIndex') return false;
     const object = unwrap(given);
     const code = ts.isPropertyAccessExpression(object) && object.name.text === 'prototype' && codeOf(object.expression);
     if (code)

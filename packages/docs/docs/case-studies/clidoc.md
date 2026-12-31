@@ -7,6 +7,17 @@ sidebar_label: clidoc
 
 [clidoc](https://github.com/bhouston/clidoc) generates command-line reference documentation for Docusaurus from the same command definitions that produce `--help`. We verified contracts on **15 of 49 functions** and found no bugs.
 
+## Run it yourself
+
+```sh
+git clone https://github.com/bhouston/clidoc.git
+cd clidoc
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 15 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 We found no bugs.
@@ -31,17 +42,6 @@ We wrote the contracts in JSDoc and installed `verifyscript` as a development de
 The [contracts](https://github.com/bhouston/clidoc/pull/246/files) check that usage text keeps the flag name and that readable route names stay within the length and character limits. The [contract for `unscopedName`](https://github.com/bhouston/clidoc/pull/250/files) checks that the default executable name is a suffix of the package name and that a name without a slash survives unchanged.
 
 The [study contracts](https://github.com/bhouston/clidoc/tree/main/packages/core/src) check that Markdown headings start with a hash and that stripping a package scope leaves unscoped names intact.
-
-## Run it yourself
-
-```sh
-git clone https://github.com/bhouston/clidoc.git
-cd clidoc
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 15 functions. Last checked with VerifyScript 0.0.24.
 
 ## Why coverage stops here
 

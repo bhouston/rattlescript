@@ -15,7 +15,8 @@ import {
   type StringMethod,
   capturePattern,
   groupPlaces,
-  hasAlternatives,
+  fixedReplacement,
+  hasGroups,
   replacementPattern,
   startAlternative,
   type Place,
@@ -29,13 +30,14 @@ import {
   parseRegex,
   type Match,
   maxRepeat,
+  templateParts,
   overlaps,
 } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, narrowTo, once, type Lowering, type Mode } from './lowering.js';
 import { optionalPath } from './lower-records.js';
 import { tableRead } from './lower-tables.js';
-import { constantTable, namedConstant, regexOf, valueSymbol } from './module-scope.js';
+import { constantTable, constantText, namedConstant, regexOf, valueSymbol } from './module-scope.js';
 import { isAccess } from './module-writes.js';
 import { namesOf } from './scopes.js';
 import { numeric, toText, untested, type Typed } from './scalar.js';
@@ -67,15 +69,16 @@ const stringMethods: Partial<Record<StringMethod, { args: Sort[]; required: numb
   normalize: { args: ['string'], required: 0, result: 'string' },
 };
 
-/** The value of a string literal in the source, or of a constant that is one. */
-function written({ checker, constants }: Lowering, node: ts.Expression | undefined) {
-  const value = node && unwrap(namedConstant(node, checker, constants)?.initializer ?? node);
-  return value && (ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value)) ? value.text : undefined;
-}
+/** The value of a string literal in the source, or of a constant whose text is known. Both lower to a literal. */
+const written = ({ checker, constants }: Lowering, node: ts.Expression | undefined) =>
+  node && (ts.isStringLiteralLike(unwrap(node)) || namedConstant(unwrap(node), checker, constants))
+    ? constantText(node, checker, constants)
+    : undefined;
 
 /** Whether an expression is a `new RegExp` whose arguments are constants. */
 export const constantRegExp = (lowering: Lowering, node: ts.Expression) =>
-  ts.isNewExpression(node) && !!node.arguments?.every((arg) => written(lowering, arg) !== undefined);
+  ts.isNewExpression(node) &&
+  !!node.arguments?.every((arg) => constantText(arg, lowering.checker, lowering.constants) !== undefined);
 
 // A read of one part of `s.split(',')` is a read of the string. Each part before it costs a search. Only another use of
 // the array needs all parts, of which less is known.
@@ -116,10 +119,13 @@ function patternOf(
       replaces === 'captures ignored' || (replaces && !original.includes('('))
         ? replacementPattern(original)
         : original;
-    // Less is known of the result than for a match that is exact.
-    if (replaces && hasAlternatives(regex)) return { text: regex, regex };
-    const match = parseMatch(regex);
-    const value = fixedText(match);
+    const groups = hasGroups(regex);
+    if (!replaces && groups) throw new Error(`Unsupported regular expression ${regex}: a group`);
+    // Refuse what no use of a pattern takes. Less is known of a replacement than for a match that is exact.
+    parseRegex(regex);
+    const match = replaces ? exactMatch(regex) : parseMatch(regex);
+    // A `$1` stands for a group only with a regular expression.
+    const value = match && !(groups && replaces === 'captures') ? fixedText(match) : undefined;
     return value === undefined ? { text: regex, regex, match } : { text: value };
   } catch (error) {
     return fail(node, (error as Error).message);
@@ -137,20 +143,12 @@ export function textAt(source: Expr, { from, to }: Place): Expr {
 
 /** The parts of a replacement text such as `<$1>`, or undefined for a `$` that stands for an unknown text. */
 function expanded(text: string, source: Expr, places: (Place | undefined)[]): Expr[] | undefined {
-  // With ten groups, `$10` would not be the first group and a 0.
-  if (places.length > 10) return;
   const parts: Expr[] = [];
-  let at = 0;
-  for (const { 0: part, 1: sign, 2: group, index } of text.matchAll(/\$(?:([$&])|0?([1-9]))|\$(?![`'<\d])|[^$]+/g)) {
-    if (index !== at) return;
-    at += part.length;
-    if (sign === '&' || group) {
-      const place = places[Number(group ?? 0)];
-      if (!place) return;
-      parts.push(textAt(source, place));
-    } else parts.push({ kind: 'literal', value: sign ?? part, loc: source.loc });
+  for (const part of templateParts(text, places.length - 1) ?? [undefined]) {
+    const place = typeof part === 'number' ? places[part] : undefined;
+    if (typeof part !== 'string' && !place) return;
+    parts.push(place ? textAt(source, place) : { kind: 'literal', value: part as string, loc: source.loc });
   }
-  if (at < text.length) return;
   return parts;
 }
 
@@ -571,7 +569,7 @@ const matchForm =
   'match is supported only with a regular expression literal, or a constant that holds one, where its result is compared with null or is a condition, as in s.match(/a/) !== null';
 
 /** A regular expression that test() can take, or the reason why not. */
-function parsed(regex: string, node: ts.Node): string {
+export function parsed(regex: string, node: ts.Node): string {
   try {
     parseRegex(regex);
     return regex;
@@ -874,8 +872,8 @@ export function text(
     call.arguments.length === 1
   ) {
     const args = made.arguments ?? [];
-    const pattern = written(lowering, args[0]);
-    const flags = args.length < 2 ? '' : written(lowering, args[1]);
+    const pattern = args[0] && constantText(args[0], checker, lowering.constants);
+    const flags = args[1] ? constantText(args[1], checker, lowering.constants) : '';
     if (pattern === undefined || flags === undefined || args.length > 2 || made.typeArguments)
       return fail(made, 'Use a constant string pattern and constant flags with new RegExp');
     // This fresh receiver has lastIndex zero. A sticky match must start there,
@@ -1060,20 +1058,26 @@ export function text(
         );
       }
     }
-    const pattern =
-      literal &&
-      patternOf(
-        lowering,
-        first,
-        global,
-        ts.isStringLiteralLike(replacement) && !replacement.text.includes('$') ? 'captures ignored' : 'captures',
-      );
+    const by = ts.isFunctionLike(replacement) ? undefined : written(lowering, replacement);
+    const plain = by !== undefined && !by.includes('$');
+    let pattern = literal && patternOf(lowering, first, global, plain ? 'captures ignored' : 'captures');
+    // For a match that is always the same text, `$&` and `$1` are constants too.
+    const match = pattern?.match && fixedText(pattern.match);
+    const only = pattern ? (pattern.regex === undefined ? pattern.text : match) : written(lowering, first);
+    const fixed =
+      by === undefined || plain || only === undefined ? undefined : fixedReplacement(only, by, pattern?.regex);
+    const known = fixed?.includes('$') ? undefined : fixed;
+    if (pattern && known !== undefined) pattern = { text: only! };
     const around = ts.isFunctionLike(replacement) && aroundMatch(lowering, replacement, scope, mode);
-    if (pattern || around) {
+    if (pattern || around || known !== undefined) {
       const operands: Expr[] = [
         lowering.expected(access.expression, scope, mode, 'string'),
         pattern ? { kind: 'literal', loc, value: pattern.text } : lowering.expected(first, scope, mode, 'string'),
-        ...(around || [lowering.expected(replacement, scope, mode, 'string')]),
+        ...(around || [
+          known === undefined
+            ? lowering.expected(replacement, scope, mode, 'string')
+            : ({ kind: 'literal', loc, value: known } as const),
+        ]),
       ];
       const regex = pattern?.regex;
       const method = global ? 'replaceAll' : (name as StringMethod);

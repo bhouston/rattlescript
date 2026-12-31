@@ -12,6 +12,7 @@ import {
   isGeneric,
   isNullable,
   nullable,
+  numericRefinement,
   sortParts,
   sourceNames,
   statements,
@@ -29,7 +30,7 @@ import {
 import { basename } from 'node:path';
 import ts from 'typescript';
 import { rowSort } from './lower-records.js';
-import { collectionFields, maybeOf } from './records.js';
+import { collectionFields, maybeOf, unreadFields } from './records.js';
 import { present } from './tagged-unions.js';
 import { defaultArrowName } from './jsdoc.js';
 import { hasIdentityMap, isDate, nilOf } from './declared-sorts.js';
@@ -214,13 +215,14 @@ function sortChecks(
   sort: Param['sort'] | Shape,
   fail: (path: string) => string,
   array = false,
+  unread?: Shape[number],
 ): string[] {
   if (array) {
     const at = '__verifyscript_i';
     const cell = `globalThis.Object.getOwnPropertyDescriptor(${path}, ${at})`;
     const maybe = typeof sort === 'string' ? undefined : maybeOf(sort as Shape);
     const item = `${path}[${at}]`;
-    const found = sortChecks(item, maybe?.sort ?? sort, (inner) => fail(inner.replace(at, 'i')));
+    const found = sortChecks(item, maybe?.sort ?? sort, (inner) => fail(inner.replace(at, 'i')), false, unread);
     const element = maybe ? unlessMissing(item, maybe.nil, found) : found;
     return [
       `if (!globalThis.Array.isArray(${path})) ${fail(path)}`,
@@ -233,12 +235,12 @@ function sortChecks(
   if (typeof sort !== 'string')
     return [
       `if (typeof ${path} !== "object" || ${path} === null) ${fail(path)}`,
-      ...sort.flatMap((field) => {
+      ...[...sort, ...unreadFields(sort)].flatMap((field, i) => {
         const cell = `globalThis.Object.getOwnPropertyDescriptor(${path}, ${JSON.stringify(field.name)})`;
         const value = path + '.' + field.name;
         // An optional field can be absent, but not inherited.
         const none = field.optional ? `${JSON.stringify(field.name)} in ${path}` : 'true';
-        const inner = sortChecks(value, field.sort, fail, field.array);
+        const inner = sortChecks(value, field.sort, fail, field.array, unread || i >= sort.length ? field : undefined);
         const checks = [
           `if (${cell} ? !globalThis.Object.hasOwn(${cell}, "value") : ${none}) ${fail(value)}`,
           ...(field.nil ? unlessMissing(value, field.nil, inner) : inner),
@@ -247,6 +249,12 @@ function sortChecks(
         return field.when ? [`if (${selected(path, field.when)}) {`, ...checks, '}'] : checks;
       }),
     ];
+  // Fields outside the proof have no refinement in fn.requires. Check it at the leaf, inside any
+  // presence test or array loop, after checking own properties and before running user code.
+  if (unread?.refinement && typeof unread.sort === 'string') {
+    const range = numericRefinement(unread.refinement, path, { file: '', line: 0, column: 0 }, false, unread.sort);
+    if (range) return [...sortChecks(path, sort, fail), `if (!(${predicate(range)})) ${fail(path)}`];
+  }
   const base = isArray(sort) || isCollection(sort) ? undefined : sortParts(sort).base;
   if (base === 'unknown' || (isGeneric(base) && !excluded(base).length)) return [];
   if (!isArray(sort)) return [`if (!(${scalar(path, sort)})) ${fail(path)}`];
@@ -310,7 +318,7 @@ const arraysIn = (path: string, sort: Param['sort'] | Shape): string[] =>
     ? isArray(sort)
       ? [path]
       : []
-    : sort.flatMap((field) => {
+    : [...sort, ...unreadFields(sort)].flatMap((field) => {
         const value = path + '.' + field.name;
         return field.array ? [value] : arraysIn(value, field.sort);
       });

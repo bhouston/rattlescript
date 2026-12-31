@@ -7,6 +7,17 @@ sidebar_label: pi
 
 [pi](https://github.com/earendil-works/pi) is an AI coding agent for the terminal. We verified contracts on **191 of 2,004 functions and methods** in five of its folders and found that the edit tool refuses text that is unique in a file, that panels of equal weight get very different sizes, and that inline formulas join a number and a fraction.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/pi.git
+cd pi
+npm ci --ignore-scripts
+npm run verify
+```
+
+The check reports 192 verified functions. One of them, `decodeForValidation`, has no contract of its own, so the total above is 191. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                         | Affected                                                      |
@@ -214,14 +225,3 @@ The branch rewrites some code without a change in behavior:
 We ran the tests of the three packages before and after these changes, with the same results. In `packages/tui`, 1,224 tests pass and one is skipped. In `packages/ai`, 1,205 tests pass and 9 fail, and in `packages/coding-agent`, 1,313 pass and 44 fail. In these two packages, 113 and 214 test files also fail without our changes, because we did not build the project and its model data is not in the repository. The type check of the files with contracts passes.
 
 [`verifyscript.test.mjs`](https://github.com/bhouston/pi/blob/verifyscript-contracts/verifyscript.test.mjs) calls 31 properties with generated inputs, mostly for functions that VerifyScript cannot verify. It finds no failure, which proves nothing.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/pi.git
-cd pi
-npm ci --ignore-scripts
-npm run verify
-```
-
-The check reports 192 verified functions. One of them, `decodeForValidation`, has no contract of its own, so the total above is 191. Last checked with VerifyScript 0.0.24.
