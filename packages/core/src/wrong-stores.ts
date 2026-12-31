@@ -401,6 +401,20 @@ export function wrongStores(
   const isRight = (value: ts.Expression, target: ts.Type) =>
     testedCast(value, checker) && checker.isTypeAssignableTo(checker.getTypeAtLocation(value), target);
   const inElement = (path: ReadPath) => (path[0] === element ? path.slice(1) : path);
+  /** The first parameter of the callback to `xs.forEach` takes its value from `xs`. */
+  const callbackArray = (parameter: ts.Node | false | undefined) => {
+    if (!parameter || !ts.isParameter(parameter)) return;
+    const fn = parameter.parent;
+    if (!(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || fn.parameters[0] !== parameter) return;
+    const call = fn.parent;
+    if (
+      ts.isCallExpression(call) &&
+      call.arguments[0] === fn &&
+      ts.isPropertyAccessExpression(call.expression) &&
+      call.expression.name.text === 'forEach'
+    )
+      return call.expression.expression;
+  };
   /**
    * Find casts that hide a wrong value anywhere in a stored literal. `path` is what a copy reads from the value.
    * One local can supply several members, each of which needs its own comparison with the type of the member.
@@ -547,10 +561,18 @@ export function wrongStores(
       if (checker.isArrayType(target)) {
         if (name === 'Array.from' && args.length === 1) return among(args[0]!);
         const method = ts.isPropertyAccessExpression(callee) && callee.name.text;
-        if (method === 'map' && ts.isPropertyAccessExpression(callee) && args[0] && ts.isArrowFunction(args[0])) {
+        if (
+          method === 'map' &&
+          ts.isPropertyAccessExpression(callee) &&
+          args[0] &&
+          (ts.isArrowFunction(args[0]) || ts.isFunctionExpression(args[0]))
+        ) {
           const [item] = args[0].parameters;
-          const result = args[0].body;
-          if (item && ts.isIdentifier(result) && bindingOf(result) === item.name) return among(callee.expression);
+          const body = args[0].body;
+          const returnsItem = (result: ts.Expression) =>
+            !!item && ts.isIdentifier(result) && bindingOf(result) === item.name;
+          if (ts.isBlock(body) ? !returnsOnly(body, (result) => !returnsItem(result)) : returnsItem(body))
+            return among(callee.expression);
         }
         if (
           method &&
@@ -600,7 +622,7 @@ export function wrongStores(
       }
     }
     // Check the element type of the array before the cast, even when a loop supplies the element.
-    const list = heldArray(value, checker);
+    const list = heldArray(value, checker) ?? callbackArray(variable);
     if (list && choosesPart(list) && !testedCast(list, checker)) {
       const type = checker.getTypeAtLocation(unwrap(list));
       for (const part of partsOf(type)) {
@@ -1075,6 +1097,9 @@ export function wrongStores(
       // Other code can use a value of the type `T` as any object. A read or a change of one of its members cannot.
       const { parent } = node;
       const member = isAccess(parent) && parent.expression === node;
+      // Calling a member gives the dictionary itself to the function as its receiver.
+      if (member && ts.isCallExpression(parent.parent) && parent.parent.expression === parent) return true;
+      if (ts.isReturnStatement(parent)) return true;
       const replaced =
         ts.isBinaryExpression(parent) &&
         parent.left === node &&
@@ -1299,7 +1324,12 @@ export function wrongStores(
       return !!property?.declarations?.some(({ parent }) => own?.some((d) => d === parent));
     };
     const mayBe = (object: FieldChange['object'], dynamic = false) => {
-      if (dynamic && !ts.isClassLike(object) && genericObject(object)) return true;
+      if (
+        dynamic &&
+        !ts.isClassLike(object) &&
+        (genericObject(object) || (freshDictionary(object) && readsAs(object, fits)))
+      )
+        return true;
       const from = ts.isClassLike(object) ? object : origin(object);
       // The object of a wider type, such as one with only optional members, is rarely the one of the parameter.
       if (asked) return [object, from].some((node) => mayFit(node, literal!, checker, !declares(node)));
