@@ -1416,3 +1416,26 @@ test.each([true, false])('same-named callbacks in different scopes, bad call bel
   const { verified, problems } = await check({ 'a.js': source }, { isolated: true });
   expect(verified, JSON.stringify(problems)).toEqual(bad ? [] : ['A.read']);
 });
+
+test.each(['fresh', 'return', 'external', 'export', 'reassign'])('private dictionary builder %s', async (kind) => {
+  const source = `interface Options { filename?: string }
+  type Table<T = number> = Record<string, [T]>;
+  declare const other: Table<any>;
+  function unrelated(table: number) { table = 1; }
+  ${kind === 'export' ? 'export' : ''} const fill = <T>(table: Table<T>, key: string) => {
+    ${kind === 'reassign' ? 'table = other;' : ''}
+    table[key] = [0] as unknown as [T];
+    if (!key) fill(table, 'filename');
+  };
+  export function build(input: Table) {
+    const t: Table = Object.create(null);
+    fill(${kind === 'external' ? 'input' : 't'}, 'filename');
+    for (const key of Object.keys(t)) { const [item] = t[key]; }
+    ${kind === 'return' ? 'return t;' : ''}
+  }
+  /** @ensures result >= 0 */
+  export function lengthOf(o: Options) { return o.filename ? o.filename.length : 0; }`;
+  const { verified, problems } = await check({ 'a.ts': source });
+  expect(verified.includes('lengthOf'), JSON.stringify(problems)).toBe(kind === 'fresh');
+  if (kind !== 'fresh') expect(problems.join()).toContain('Field filename');
+});

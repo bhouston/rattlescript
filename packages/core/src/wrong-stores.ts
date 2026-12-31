@@ -290,9 +290,15 @@ function textOf(given: ts.Expression): string | undefined {
 }
 
 /** The arguments for a parameter, or undefined if other code can call its function, too. */
-function argumentsFor(name: ts.Identifier): ts.Expression[] | undefined {
+function argumentsFor(name: ts.Identifier, checksUses = false): ts.Expression[] | undefined {
   const parameter = name.parent;
-  if (!ts.isParameter(parameter) || parameter.dotDotDotToken || parameter.initializer || reassigned(name)) return;
+  if (
+    !ts.isParameter(parameter) ||
+    parameter.dotDotDotToken ||
+    parameter.initializer ||
+    (!checksUses && reassigned(name))
+  )
+    return;
   const code = parameter.parent;
   // A function expression can call itself by a name of its own.
   if (ts.isFunctionExpression(code) && code.name) return;
@@ -381,6 +387,73 @@ function buildsDictionaries(call: ts.CallExpression, shape: ts.Type, checker: ts
     }
     return true;
   });
+}
+
+/** A private recursive builder may only receive dictionaries made by its callers.
+ * No caller passes one on as an object, and the builder only indexes it to write. */
+function privateTable(object: ts.Expression, checker: ts.TypeChecker) {
+  if (!ts.isIdentifier(object)) return false;
+  const param = bindingOf(object);
+  if (!param || !ts.isParameter(param.parent) || !ts.isArrowFunction(param.parent.parent)) return false;
+  // reassigned also flags writes to unrelated names. Check every use of this binding below instead.
+  const args = argumentsFor(param, true);
+  if (!args?.length) return false;
+  const names = namesOf(object.getSourceFile());
+  if (names.has('eval')) return false;
+  for (const use of names.get(param.text) ?? []) {
+    if (use === param || args.includes(use) || bindingOf(use) !== param) continue;
+    const access = use.parent;
+    if (
+      !ts.isElementAccessExpression(access) ||
+      access.expression !== use ||
+      !ts.isBinaryExpression(access.parent) ||
+      access.parent.left !== access ||
+      access.parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken
+    )
+      return false;
+  }
+  let fresh = false;
+  for (const arg of args) {
+    if (!ts.isIdentifier(arg)) return false;
+    if (bindingOf(arg) === param) continue;
+    const decl = constantBinding(arg, checker)?.declaration;
+    if (!decl || !ts.isIdentifier(decl.name) || !ts.findAncestor(decl, ts.isFunctionLike)) return false;
+    const init = decl.initializer;
+    if (
+      !init ||
+      !ts.isCallExpression(init) ||
+      init.arguments.length !== 1 ||
+      init.arguments[0]!.kind !== ts.SyntaxKind.NullKeyword ||
+      !ts.isPropertyAccessExpression(init.expression) ||
+      init.expression.getText() !== 'Object.create' ||
+      !builtIn(checker.getSymbolAtLocation(init.expression.expression)?.valueDeclaration)
+    )
+      return false;
+    for (const use of names.get(arg.text) ?? []) {
+      if (use === decl.name || args.includes(use) || bindingOf(use) !== decl.name) continue;
+      const at = use.parent;
+      if (ts.isForInStatement(at) && at.expression === use) continue;
+      if (
+        ts.isCallExpression(at) &&
+        at.arguments[0] === use &&
+        ts.isPropertyAccessExpression(at.expression) &&
+        at.expression.getText() === 'Object.keys' &&
+        builtIn(checker.getSymbolAtLocation(at.expression.expression)?.valueDeclaration)
+      )
+        continue;
+      if (
+        ts.isElementAccessExpression(at) &&
+        at.expression === use &&
+        ts.isVariableDeclaration(at.parent) &&
+        at.parent.initializer === at &&
+        ts.isArrayBindingPattern(at.parent.name)
+      )
+        continue;
+      return false;
+    }
+    fresh = true;
+  }
+  return fresh;
 }
 
 /** A fresh list passed only to this helper and populated only with push. */
@@ -1499,6 +1572,15 @@ export function wrongStores(
   const outside = outsideStores(files, checker, generated, undefined, elsewhere);
   // A generic assertion erases the origin of a dictionary in the type of (this.table as any)[key].
   // Readonly alone is insufficient: a constructor, a subclass or an unchecked cast can replace the field.
+  const privateTables = new Map<ts.Identifier, boolean>();
+  const isPrivateTable = (object: FieldChange['object']) => {
+    if (!ts.isIdentifier(object)) return false;
+    const cached = privateTables.get(object);
+    if (cached !== undefined) return cached;
+    const result = privateTable(object, checker);
+    privateTables.set(object, result);
+    return result;
+  };
   const dictionaries = new Map<ts.PropertyDeclaration, boolean>();
   const freshDictionary = (object: FieldChange['object']) => {
     if (ts.isClassLike(object)) return false;
@@ -2145,7 +2227,7 @@ export function wrongStores(
         (isCalculated(store.node.argumentExpression, store.node.expression, key) ||
           (!!indexType && canBe(store.node.argumentExpression, key)));
       if (!dynamic && !changes(store, key, checker)) continue;
-      if (dynamic && isUnread(store.object)) continue;
+      if (dynamic && (isUnread(store.object) || isPrivateTable(store.object))) continue;
       if (!mayBe(store.object, dynamic)) {
         // A caller can pass a wider interface on to another one that no longer fits the class.
         if (!target || !cls || !widerStore(store, key, target)) continue;
