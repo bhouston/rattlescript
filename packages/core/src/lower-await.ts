@@ -100,6 +100,19 @@ export function resultAnnotation(node: ts.SignatureDeclaration, checker: ts.Type
 
 const inPackage = (node: ts.Node) => node.getSourceFile().isDeclarationFile;
 
+function forwardingCall(node: ts.Node) {
+  if (!ts.isFunctionDeclaration(node) || !node.body || !node.type || !promised(node.type) || isAsync(node)) return;
+  const last = node.body.statements.at(-1);
+  if (
+    last &&
+    ts.isReturnStatement(last) &&
+    last.expression &&
+    ts.isCallExpression(last.expression) &&
+    ts.isIdentifier(last.expression.expression)
+  )
+    return last.expression;
+}
+
 /**
  * Whether a call of the function gives a promise, whose value the contract describes. No check reads the body of a
  * function with `@trusted` or of a package, so there the declared type says it.
@@ -107,7 +120,7 @@ const inPackage = (node: ts.Node) => node.getSourceFile().isDeclarationFile;
 export function givesPromise(node: ts.SignatureDeclaration): boolean {
   if (isAsync(node)) return !isGenerator(node);
   const written = node.type ?? commentReturnType(node);
-  return !!written && !!promised(written) && (inPackage(node) || !!trustedBody(node));
+  return !!written && !!promised(written) && (inPackage(node) || !!trustedBody(node) || !!forwardingCall(node));
 }
 
 /**
@@ -401,6 +414,31 @@ export function checkAsync(
   objects = false,
 ) {
   const atOnce = !!method && runsAtOnce(node, checker);
+  const forwarded = !trusted && forwardingCall(node);
+  if (forwarded && ts.isFunctionDeclaration(node)) {
+    const target = valueSymbol(forwarded.expression, checker)?.valueDeclaration;
+    const params = node.parameters.map((p) => p.name.getText());
+    const contractOnly = node
+      .body!.statements.slice(0, -1)
+      .every(
+        (s) =>
+          ts.isExpressionStatement(s) &&
+          ts.isCallExpression(s.expression) &&
+          ['requires', 'ensures'].includes(marker(checker, s.expression) ?? ''),
+      );
+    if (
+      !target ||
+      !ts.isFunctionDeclaration(target) ||
+      !isAsync(target) ||
+      !target.body ||
+      !contractOnly ||
+      !node.parameters.every(
+        (p) => ts.isIdentifier(p.name) && !p.initializer && immutable(checker.getTypeAtLocation(p)),
+      ) ||
+      !forwarded.arguments.every((a) => ts.isIdentifier(a) && params.includes(a.text))
+    )
+      fail(forwarded, 'Forward a call of a checked async function directly with primitive parameters');
+  }
   if (ts.getEffectiveTypeParameterDeclarations(node).length)
     fail(node, 'Type parameters are unsupported in an async function, because a value of such a type can be a promise');
   if (overloaded(node)) fail(node, 'Overloads are unsupported on an async function. Write one signature');
@@ -753,7 +791,11 @@ export function awaited(
  */
 function returnsPromise(declaration: ts.Node, node: ts.Expression): boolean {
   const parent = skipParentheses(node);
-  if (!(ts.isReturnStatement(parent) || parent === declaration) || !isAsync(declaration)) return false;
+  if (
+    !(ts.isReturnStatement(parent) || parent === declaration) ||
+    (!isAsync(declaration) && forwardingCall(declaration) !== node)
+  )
+    return false;
   if (ts.findAncestor(parent, (n) => (ts.isFunctionLike(n) ? 'quit' : ts.isTryStatement(n))))
     fail(
       node,
