@@ -610,8 +610,8 @@ export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | u
 
 /** The object types around a field, and how many fields may still be read. */
 export interface Reading {
-  /** Every return makes a new literal from scalar inputs. Its outer fields cannot have been changed. */
-  freshResult?: boolean;
+  /** Every return makes a new literal from scalar inputs or expressions. Only the latter still need cast checks. */
+  freshResult?: 'inputs' | 'expressions';
   open: ts.Node[];
   budget: { left: number };
   /** The keys that the function reads. Without them, a key of an index signature cannot be read. */
@@ -840,13 +840,13 @@ function recordField(
   if (!indexed && (!id || !ts.isIdentifier(id) || id.text === '__proto__'))
     return unsupported(prop, 'Expected a plain field name other than __proto__');
   const name = indexed?.name ?? (id as ts.Identifier).text;
-  if (!reading?.freshResult && (indexed || (isData(prop) && !isClassField(prop)))) {
+  if (reading?.freshResult !== 'inputs' && (indexed || (isData(prop) && !isClassField(prop)))) {
     const { parent } = prop;
     const own =
       given.keys ??
       given.whole ??
       (ts.isJSDocTypeLiteral(parent) ? checker.getTypeFromTypeNode(parent) : checker.getTypeAtLocation(parent));
-    const wrong = shapeStore(own, name, checker);
+    const wrong = shapeStore(own, name, checker, reading?.freshResult === 'expressions');
     if (wrong) unsupported(prop, wrong);
   }
   const missing = missingMember(prop, checker);

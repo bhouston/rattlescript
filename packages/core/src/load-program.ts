@@ -812,7 +812,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
   };
   if (!classes && !config.projected) {
     let found: WrongStore | undefined;
-    registerWrong(checker, (cls, key, isStatic) => {
+    registerWrong(checker, (cls, key, isStatic, explicitResult) => {
       const own = program.getSourceFiles().filter((file) => !file.isDeclarationFile && !platformFile(file));
       const original = (loc: Location) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc;
       found ??= wrongStores(
@@ -825,7 +825,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
         (...field) => unsetField?.(...field),
         withoutNullChecks,
       );
-      return found(cls, key, isStatic);
+      return found(cls, key, isStatic, undefined, explicitResult);
     });
   }
   if (!classes) diagnostics.push(...unlistedContracts(program, packs));
