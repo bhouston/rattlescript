@@ -161,7 +161,16 @@ export function dictionaryPresence(param: ts.ParameterDeclaration, checker: ts.T
   const type = checker.getTypeAtLocation(param);
   if (
     !type.isUnion() ||
-    !type.types.some((t) => t.getStringIndexType() ?? (!checker.isArrayType(t) && t.getNumberIndexType()))
+    // Strings and arrays have a numeric index too. Keep their scalar or array
+    // representation, including the runtime guards for checked exports.
+    !type.types.some(
+      (t) =>
+        t.flags & ts.TypeFlags.Object &&
+        !t.getProperties().length &&
+        !t.getCallSignatures().length &&
+        !t.getConstructSignatures().length &&
+        (t.getStringIndexType() ?? t.getNumberIndexType()),
+    )
   )
     return false;
   const symbol = valueSymbol(param.name, checker);
