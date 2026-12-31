@@ -1640,6 +1640,31 @@ test('an ordinary receiver passed to a method does not change a built-in', async
   expect(report.verified).toEqual(['Joiner.joinAll', 'joined']);
 });
 
+test('noUncheckedIndexedAccess keeps a mapped type when literal keys change order', async () => {
+  const source = `export function label(n: number): string {
+  return n > 1 ? 'time' : 'tokens';
+}
+const NAMES = ['steps', 'tokens', 'time'] as const;
+declare function keyed<const T extends readonly string[]>(names: T): { readonly [K in T[number]]: K };
+const caps = keyed(NAMES);
+export type Cap = keyof typeof caps;
+/** @ensures same: (result === 'steps') === (step >= limit) */
+export function reached(step: number, limit: number): Cap | undefined {
+  return step >= limit ? 'steps' : undefined;
+}
+`;
+  const run = (code: string) =>
+    check({
+      'a.ts': code,
+      'tsconfig.json': config({ strict: true, noUncheckedIndexedAccess: true, lib: ['es2022'], noEmit: true }),
+    });
+  expect(await run(source)).toEqual({ verified: ['label', 'reached'], messages: [] });
+  expect(await run(source.replace('=== (step >=', '!== (step >='))).toEqual({
+    verified: ['label'],
+    messages: ['Postcondition failed'],
+  });
+});
+
 const routerMatch = `interface Router { name: string; match(path: string): boolean }
 export function match(this: Router, path: string): boolean {
   this.match = (p) => p === '/';

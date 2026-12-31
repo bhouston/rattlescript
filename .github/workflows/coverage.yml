@@ -1,7 +1,7 @@
 name: coverage
 
 # Run by hand. Runs the whole test suite with coverage and fails below the thresholds in vitest.config.ts.
-# On the default branch it also publishes the badge.
+# On main it also publishes the badge.
 on:
   workflow_dispatch:
 
@@ -72,7 +72,7 @@ jobs:
   # Shows the measured value even when it is below the thresholds. A failed test leaves the previous badge in place.
   badge:
     needs: report
-    if: ${{ !cancelled() && needs.report.outputs.lines && github.ref_name == github.event.repository.default_branch }}
+    if: ${{ !cancelled() && needs.report.outputs.lines && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     # The self-verification workflow updates the same branch.
     concurrency:
@@ -87,6 +87,7 @@ jobs:
           sparse-checkout: badge
       - uses: ./badge
         with:
+          branch: main
           coverage: ${{ needs.report.outputs.lines }}
           label: Test line coverage
           file: coverage.svg

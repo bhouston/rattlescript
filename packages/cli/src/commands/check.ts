@@ -1,4 +1,5 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
 import { defineCommand } from 'yargs-file-commands';
 import {
   leftOut,
@@ -34,6 +35,11 @@ export const command = defineCommand({
       parser,
       'JavaScript, TypeScript or .vts files, or globs such as "src/**/*.ts". Without files, check the project of the nearest tsconfig.json',
     ).options({
+      'require-core': {
+        type: 'boolean',
+        conflicts: ['init-proof', 'watch'],
+        describe: 'Fail if a proof needs extra assumptions or a declaration is trusted',
+      },
       'init-proof': {
         type: 'string',
         requiresArg: true,
@@ -124,6 +130,29 @@ export const command = defineCommand({
         conflicts: 'gen-tests',
         describe: 'With the results of --review, also try small changes of each body whose contract is not exact',
       },
+      'require-strength': {
+        type: 'boolean',
+        conflicts: [
+          'proof',
+          'init-proof',
+          'watch',
+          'evidence',
+          'assumptions',
+          'study-metrics',
+          'clause-coverage',
+          'require-clause-coverage',
+          'gen-tests',
+        ],
+        describe: 'Review contracts and fail if one is loose or repeats its body',
+      },
+      'allow-weak': {
+        type: 'string',
+        array: true,
+        nargs: 1,
+        requiresArg: true,
+        implies: 'require-strength',
+        describe: 'Accept a loose or repeated contract in --require-strength by file#name. Repeat for each exception',
+      },
       'gen-tests': {
         type: 'string',
         requiresArg: true,
@@ -147,7 +176,15 @@ export const command = defineCommand({
       },
     } as const),
   async handler(args) {
+    const allowed = new Set(
+      (args.allowWeak ?? []).map((entry) => {
+        const split = entry.lastIndexOf('#');
+        if (split < 1 || split === entry.length - 1) throw new Error('Expected file#name after --allow-weak');
+        return resolve(entry.slice(0, split)) + entry.slice(split);
+      }),
+    );
     const { options, summaries } = verificationOptions(args);
+    options.proofLevels = true;
     options.isolated = args.isolated;
     options.strictStores = args.strictStores;
     options.closedRegexImports = args.closedRegexImports;
@@ -181,6 +218,7 @@ export const command = defineCommand({
       args.assumptions ||
       args.review ||
       args.reviewChanges ||
+      args.requireStrength ||
       genTests ||
       args.clauseCoverage ||
       args.requireClauseCoverage ||
@@ -192,7 +230,7 @@ export const command = defineCommand({
     const project = load();
     const { files, compilerOptions, skipped } = project;
     Object.assign(options, { compilerOptions, otherFiles: skipped });
-    const rest = { summaries, ...leftOut(project), ...nullChecks(compilerOptions) };
+    const rest = { requireCore: args.requireCore, summaries, ...leftOut(project), ...nullChecks(compilerOptions) };
     if (args.initProof !== undefined || args.proof !== undefined) {
       if (args.files.length !== 1 || files.length !== 1)
         throw new Error('Provide one TypeScript file for the loop proof');
@@ -238,7 +276,7 @@ export const command = defineCommand({
       ? verifyWithEvidence
       : args.assumptions
         ? verifyWithAssumptions
-        : args.review || args.reviewChanges
+        : args.review || args.reviewChanges || args.requireStrength
           ? (paths: string[], config: typeof options) => reviewContracts(paths, config, { changes: args.reviewChanges })
           : verify;
     if (args.studyMetrics) {
@@ -273,8 +311,17 @@ export const command = defineCommand({
       options.onProgress = display.update;
       delete options.onSummary;
     }
-    const report = await run(files, options);
+    const report: Report & Partial<ReviewReport> = await run(files, options);
     display?.clear();
+    if (args.requireStrength && report.strength) {
+      for (const { file, name, status, restated } of report.strength) {
+        if ((status !== 'loose' && !restated) || allowed.has(resolve(file) + '#' + name)) continue;
+        console.error(
+          `${relative(process.cwd(), file)}#${name} ${status === 'loose' ? 'has a loose contract' : 'repeats the body'}`,
+        );
+        process.exitCode = 1;
+      }
+    }
     printReport(
       { ...report, ...rest },
       args.evidence || args.assumptions || json,
@@ -294,21 +341,38 @@ function reportCoverage(report: Report & Partial<ReviewReport>, checked: number,
   const percent = total ? (100 * verified) / total : 0;
   const coverage = total ? Math.floor((10000 * verified) / total) / 100 : 0;
   const summary = `${verified} verified, ${trusted} trusted, ${checked} checked, ${skipped} skipped. Verified coverage ${coverage}% (minimum ${minimum}%).`;
-  console.log(summary);
+  const conditional = report.proofLevels?.filter((p) => p.level === 'conditional').length ?? 0;
+  const core = verified - conditional;
+  const share = (n: number) => (total ? Math.floor((10000 * n) / total) / 100 : 0);
+  const split =
+    core +
+    ' core (' +
+    share(core) +
+    '%), ' +
+    conditional +
+    ' verified under assumptions (' +
+    share(conditional) +
+    '%).';
+  console.log(summary, split);
   const strength = report.strength && strengthCounts(report.strength);
   const { GITHUB_OUTPUT, GITHUB_STEP_SUMMARY } = process.env;
   if (GITHUB_OUTPUT)
     appendFileSync(
       GITHUB_OUTPUT,
-      `verified=${verified}\ntrusted=${trusted}\nchecked=${checked}\ncoverage=${coverage}\n` +
+      `core=${core}\nconditional=${conditional}\ncore-coverage=${share(core)}\nconditional-coverage=${share(conditional)}\n` +
+        `verified=${verified}\ntrusted=${trusted}\nchecked=${checked}\ncoverage=${coverage}\n` +
         (strength
-          ? Object.entries(strength.counts)
+          ? `independent=${strength.independent}\nindependent-share=${strength.share}\n` +
+            Object.entries(strength.counts)
               .map(([status, n]) => `${status}=${n}\n`)
               .join('')
           : ''),
     );
   if (GITHUB_STEP_SUMMARY)
-    appendFileSync(GITHUB_STEP_SUMMARY, `## VerifyScript\n\n${summary}\n${strength ? `\n${strength.text}\n` : ''}`);
+    appendFileSync(
+      GITHUB_STEP_SUMMARY,
+      `## VerifyScript\n\n${summary} ${split}\n${strength ? `\n${strength.text}\n` : ''}`,
+    );
   if (percent < minimum) {
     console.error(`::error::Verified coverage ${coverage}% is below the required ${minimum}%`);
     process.exitCode = 1;
