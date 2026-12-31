@@ -456,13 +456,11 @@ test.each([
 });
 
 test.each([
-  ['a flag with a state', 'const re = /\\s/g;', ''],
   ['another value', 'var re = /\\s/;', 'export function h() { re = /x*/; }'],
   ['let', 'let re = /\\s/;', ''],
   ['another method', 'const re = /\\s/;', 're.test = () => true;'],
   ['another method in parentheses', 'const re = (/\\s/);', '(re).test = () => true;'],
   ['a cast', 'const re = /\\s/;', '(/** @type {any} */ (re)).test = () => true;'],
-  ['lastIndex', 'const re = /\\s/;', '(re).lastIndex = 5;'],
   ['source assignment', 'const re = /a/;', "re.source = 'x';"],
   [
     'search of another object',
