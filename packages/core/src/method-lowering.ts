@@ -724,6 +724,8 @@ function lowerWith(
   function declaredType(node: ts.TypeNode | undefined): Declared | undefined {
     if (!node) return;
     if (ts.isParenthesizedTypeNode(node)) return declaredType(node.type);
+    // A primitive already excludes null. Keep nullable and composite types on their own paths.
+    if (ts.isJSDocNonNullableType(node) && scalars.has(node.type.kind)) return declaredType(node.type);
     const refinement = jsdocNumericName(node);
     if (refinement) return numericType(refinement, node);
     if (node.kind === ts.SyntaxKind.NumberKeyword) return number;

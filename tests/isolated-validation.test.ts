@@ -309,3 +309,34 @@ test('refuses a logger declared outside an isolated function', async () => {
 export function f() { console.warn(); return 1; }`);
   expect(report).toHaveProperty('message');
 });
+
+test('non-null JSDoc primitives keep their types in method signatures', async () => {
+  const source = `export class Filter {
+    /** @param {string} tag */
+    constructor(tag) {
+      /** @type {string} */
+      this.tag = tag;
+    }
+
+    /** @return {!string}
+     * @ensures target: result === this.tag */
+    getTag() { return this.tag; }
+  }`;
+  expect(await check(source)).toEqual({ verified: ['Filter.getTag'] });
+  expect(await check(source.replace('result === this.tag', 'result !== this.tag'))).toMatchObject({
+    line: 9,
+    message: 'Postcondition failed',
+  });
+  const accepts = `export class Filter {
+    /** @param {!string} value
+     * @return {!boolean}
+     * @ensures target: result */
+    accepts(value) { return value !== null; }
+  }`;
+  expect(await check(accepts)).toEqual({ verified: ['Filter.accepts'] });
+  expect(await check(accepts.replace('!string', '?string'))).toMatchObject({
+    line: 4,
+    message: 'Postcondition failed',
+    counterexample: { value: 'null' },
+  });
+});
