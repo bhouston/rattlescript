@@ -245,11 +245,15 @@ const forwarded = gtag(`${queue} ${store} return window.gtag;`)
 function gtag() { window.dataLayer.push(arguments); }`,
   );
 test('a strict page forwarder appends the native arguments to the existing queue', async () => {
-  const report = await verifyWithAssumptions([fixture(forwarded)]);
+  const report = await verifyWithAssumptions([fixture(forwarded)], { proofLevels: true });
   expect(report.verified).toEqual(['gtag', 'getGtag']);
   expect(report.assumptions).toMatchObject([
     { name: 'gtag', nativeQueuePush: 'window.dataLayer' },
-    { name: 'getGtag' },
+    { name: 'getGtag', globalObjects: ['window'] },
+  ]);
+  expect(report.proofLevels).toMatchObject([
+    { name: 'gtag', level: 'conditional', reasons: expect.arrayContaining(['window.dataLayer uses native push']) },
+    { name: 'getGtag', level: 'conditional', reasons: [expect.stringContaining('properties of window')] },
   ]);
 });
 

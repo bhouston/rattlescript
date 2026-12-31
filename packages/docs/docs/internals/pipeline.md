@@ -112,6 +112,10 @@ When a call in a projection refers to a missing name, `typeError` uses `isolated
 
 **Private dictionary writes.** In `wrong-stores.ts`, `privateTable` follows a private arrow function's table parameter through direct calls, including recursive ones. A calculated write cannot overwrite a field on an existing object when every table starts at a local `Object.create(null)` and the caller only enumerates its keys or destructures its entries. Returning the table or accepting a caller-supplied dictionary keeps the field check.
 
+**Index signatures with array alternatives.** For a read-only use of a dictionary such as `Record<string, string | string[]>`, `recordField` tracks the kind of the value and includes a missing key. A test can distinguish an array without reading its elements.
+
+**A record or an array.** For a parameter such as `Patch | readonly Patch[]`, `parameterSort` leaves the value unrestricted. Even a structural record can be an array. A runtime check such as `Array.isArray` lets `unknownRead` read its length.
+
 **A generic table lookup.** When a field gets its value from a generic helper that indexes a table, throws for an absent entry and returns the entry, `guardedLookup` in `wrong-stores.ts` checks the actual entries against the field type. This needs a private constant array or numeric record of literals used only at that call. A cast in an entry or another use of the table leaves the ordinary check in place.
 
 **Deletes in a loop.** For a calculated `Reflect.deleteProperty`, `loopReceivers` in [wrong-stores.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/wrong-stores.ts) pairs each receiver with the key from the same record. It follows a list passed to a local arrow function that only iterates it, directly or in reverse with `toReversed()`. The caller can supply an array literal or build a local list with `push`. Clearing that list with `length = 0` cannot introduce another receiver, so the check still considers every entry that the caller added. If the helper can escape, the list has other uses, or a record cannot be traced, the check uses the declared receiver type.
@@ -197,6 +201,8 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 **Object spreads in a map callback.** `mappedSpread` in `lower-records.ts` recognizes an initial spread of the element or a named field of it. `recordArgument` reads the required scalar fields at the callback index, leaving explicitly replaced fields to their initializers. The same rule applies inside a nested literal. Checked exports reject these copies because they cannot guarantee enumerable data properties or exclude getters.
 
+**Length-only array inputs.** `lengthInput` in `array-reads.ts` checks every use of the parameter symbol, including its contract. For mixed scalar elements, records with unknown fields or a union containing an array of records, a function that only reads `.length` receives an array with no element fields. An indexed read, write or alias keeps the ordinary element checks.
+
 **Arrays of arrays.** `rowShape` in [records.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/records.ts) represents a parameter such as `ring: number[][]` as an array of objects with one field, the length of the row, and the identity of each row. An element `ring[i][j]` is an uninterpreted function of the identity of the row and of `j`, with a proof that both indices are in bounds. See `readCell` in `lower-records.ts`. This is sound because no checked function changes a row. A call passes the lengths and the identities, so the called function reads the same elements.
 
 **Pure predicate results.** `function-parameters.ts` accepts a predicate returning `boolean | undefined`. For a symbolic predicate, the engine uses two independent Boolean functions of the same arguments. One records whether the result is undefined and the other records its value when present. A checked function passed as the predicate still runs its own body.
@@ -205,9 +211,13 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 **A scalar or an array.** For a parameter `c: string | readonly string[]`, `arrayUnion` in [records.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/records.ts) gives the function two inputs: `c` with the sort `unknown`, and an array that exists only if `c` is one. `typeof`, `Array.isArray` and comparisons use the first. Where TypeScript has narrowed `c` to the array, reads use the second, and the engine must prove that `c` is an array there. The narrowing selects the input and proves nothing.
 
+For a string or number beside a single scalar array result, `scalarOrArray` keeps the array sort and the two allowed kinds. `returned` checks each return arm before converting it to `unknown`. A function that returns an array parameter by name records that the result can share its input.
+
 **A scalar or an object.** For a parameter `r: { min: number } | number`, `objectUnion` gives the entry in `Fn.records` the presence `unknown` instead of `boolean|undefined`. The first input `r` is then the whole value with the sort `unknown`, and `object` in its refinement stands for the object, which can also be a function with these fields. The inputs for the fields, such as `r.min`, follow, and `whenObject` says that a read of one needs `r` to be an object. A result has the same parts, with `Fn.object`.
 
 For an array local declared without an initializer, `undefinedLocal` uses `missingLocal` to store its elements and a separate presence flag. The flag starts as undefined even when the declared type omits it. Reading the array requires a proof of presence.
+
+**Inferred array results.** `inferredArray` checks the scalar type of an inferred row before selecting the row-length model. For an array of object literals, `inferredResult` in `record-results.ts` accepts plain scalar data properties and passes their names and sorts to the same return checks as an explicit declaration.
 
 For a string-or-array result, `returned` checks each return arm against its type. The engine evaluates every operation of the array expression before converting it to a tagged value of sort `unknown`. It retains the array tag and leaves identity unconstrained. A contract can distinguish the two cases and compare the string, but cannot inspect the array contents.
 
@@ -387,6 +397,8 @@ The solver does not connect a suffix with the slice of the same length. For a st
 
 **States that may be impossible.** `Problem.vague` lists where the engine knows too little about a value to trust a model, such as the rows of a slice loop with a float64 stride (`chunks` in `engine.ts`). If a model is in such a state, the query is tried again without these states. Without another model, the answer is inconclusive.
 
+**Return values in contract review.** After verification, `contractStrength` in `review.ts` creates two sets of inputs for the possible results. Both must satisfy the same postconditions on the same original input. For a record each scalar field has its own input per result, even when the lowerer stored it in a singleton array. Equality compares the presence of the records and the field values when present. A function that can throw still has a contract for its normal returns. The review skips replacement bodies for it because those would also need to preserve which inputs throw.
+
 **Limits.** Each attempt has a deterministic resource limit from [solver-limits.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/solver-limits.ts) and a backstop on processor time. The message says which one was reached. If Z3 runs out of memory, the function is inconclusive, and the engine discards the Z3 module and checks the remaining functions in a new one.
 
 **Retries.** Some queries are tried in several forms. A form with extra restrictions, such as sample inputs, short arrays or an array of the numbers 1, 2 and 1, can find a counterexample but cannot establish a proof. A form with fewer facts can establish a proof but cannot find a counterexample.
@@ -506,6 +518,8 @@ Locations of methods carry a marked file name (`methodFile` in `extensions.ts`),
 
 A method parameter of type `unknown` uses the same unknown value as a function parameter. A parameter of type `object` and an object key of a map have identity on the heap. `objectKey` in `method-lowering.ts` gives them an empty record, so the method cannot read or write any field.
 
+**Contract review.** For `--review`, `checkGroup` passes `solve` the static methods with a result and no heap. This lets the review distinguish them from instance methods whose projected returns can represent field writes. The review runs after verification, and no replacement can supply facts to callers.
+
 **Checked frames.** In ordinary verification and sessions, `frameLeaf` in `method-lowering.ts` can select a direct call statement in an instance method. The target must be a synchronous, non-overridden method with an `@ensures` clause. It can be in the same file or, in isolated JavaScript, in another explicit verification input. If the user supplies only the caller, the checker expands the imported body. A receiver or argument may be one direct data field of `this` or a parameter. The checker resolves that field before choosing a summary. It keeps the actual references so two fields can point to the same object. It can return void or end with `return this` if its contract proves `result === this` and the caller discards the result. Calls, branches, accessors in the body, trusted methods and default arguments stay on the existing paths.
 
 For straight-line assignments to direct scalar data fields, the checker can infer a missing `@reads` or `@writes` list. Each field belongs to the receiver or a parameter of a resolved class. The checker collects reads from right-hand sides and every assignment target, even if a later assignment restores its value. An explicit list remains the upper bound for that effect. The `onCheckedFrame` callback reports a selection during lowering, before proof.
@@ -549,6 +563,8 @@ These can be wrong without making a false proof: guessed loop invariants, which 
 For what this means to a user, see [what you still have to trust](../verification.md#what-you-still-have-to-trust).
 
 ### Retrying abstract method failures
+
+When the caller requests `proofLevels`, `describeProofs` collects the same transitive trusted declarations as `--assumptions`. The inventory also follows class fields retained by `rememberClass` on record inputs and global objects named by `pageSignature`. After mapping class positions to the original files, `analyze` applies `proofLevel` in verified order. The [classification](../verification.md#proof-levels) changes reporting only. It leaves proof obligations and solver budgets unchanged.
 
 Plain `verify` and incremental verification in `verify.ts` retry the entire input once with expansion if a summary was selected and at least one diagnostic is an abstract counterexample. The retry uses the same store audit and solver limits and a fresh proof cache. The final report, counts and summaries come from one pass. Summary and progress callbacks wait for the decision. Query callbacks include work from both attempts, and `onFrameRetry` signals the second pass. Specialized collectors such as evidence, certificates, tests and clause coverage expand directly in one pass. A session discards expansion proofs before its next summary pass.
 
