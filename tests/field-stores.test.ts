@@ -1863,3 +1863,30 @@ export default {
   if (!accepts) expect(result.diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining('Field width'));
   expect(result.verified.includes('Canvas.get.clientWidth'), JSON.stringify(result)).toBe(accepts);
 });
+
+test.each([
+  ['/=', true],
+  ['-=', true],
+  ['|=', true],
+  ['=', false],
+  ['&&=', false],
+] as const)('checks what an optional numeric operand stores through %s', async (op, ok) => {
+  const r = await run({
+    'main.ts': `interface Options {width?:number;resolution?:number}
+ class Box implements Options {
+ width=1;
+ /** @ensures result */
+ valid():boolean{return typeof this.width==='number';}
+ }
+ export function update(options:Options) {
+ if(!options.width){
+ options.width = 20;
+ options.width ${op} options.resolution;
+ }
+ }
+ export function run(box:Box){update(box);}`,
+  });
+
+  expect(r.verified.includes('Box.valid')).toBe(ok);
+  expect(r.messages.join()).toMatch(ok ? /^$/ : /^Field width/);
+});
