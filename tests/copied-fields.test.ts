@@ -507,9 +507,40 @@ export class P {
     'const [w] = [v as number[]]; this.xs = w!;',
     'this.xs.push((v as number[])[0]!);',
     'for (const x of v as number[]) this.xs.push(x);',
+    'this.xs = (v as number[]).slice();',
+    'this.xs = (v as number[]).map(x => x);',
+    '[this.xs] = [v as number[]];',
+    'this.xs = Array.from(v as number[]);',
+    'this.xs = this.xs.concat(v as number[]);',
+    'this.xs = (() => v as number[])();',
+    'this.xs = (() => { return v as number[]; })();',
   ])('follows a union cast through a local or an element in %s', async (body) => {
     expect(await claims('v: number[] | string[]', body)).toBe(false);
     expect(await claims('v: number[]', body)).toBe(true);
+  });
+
+  test('checks casts in arguments, values of array constructors and JSDoc', async () => {
+    const fields = 'xs: number[] = []; set(w: number[]) { this.xs = w; }';
+    for (const good of [true, false]) {
+      const type = good ? 'number' : 'number | string';
+      const list = good ? 'number[]' : 'number[] | string[]';
+      expect(await claims('v: ' + list, 'this.set(v as number[]);', fields)).toBe(good);
+      expect(await claims('v: ' + type, 'this.xs = Array.of(v as number);')).toBe(good);
+      expect(await claims('v: ' + type, 'this.xs = new Array(v as number, 0);')).toBe(good);
+      const result = await check(`export class P {
+        /** @param {${list}} v */
+        constructor(v) {
+          /** @type {number[]} */
+          this.xs = /** @type {number[]} */ (v);
+          /** @type {number} */
+          this.n = this.xs[0];
+        }
+        /** @returns {boolean}
+         * @ensures result === true */
+        claim() { return typeof this.n === 'number'; }
+      }`);
+      expect(result.verified.includes('P.claim')).toBe(good);
+    }
   });
 
   test('a cast is right after a test of the first element that replaces every other array', async () => {
