@@ -999,6 +999,33 @@ export function wrong(s: { z?: bigint }, n: bigint): bigint {
   ).toEqual({ verified: [], messages: ['Use a literal or a constant as the default of a scalar field'] });
 });
 
+test('a concrete member can supply the common fields of an untagged union', async () => {
+  const code = `interface Ies { version: string; lampCount: number }
+interface Ldt { format: 'ldt'; lampCount: number }
+interface Doc { sourceFormat: string; lampCount: number }
+/** @ensures Object.is(result, input.lampCount) */
+export function lamps(input: Ies | Ldt | Doc): number { return input.lampCount; }
+/** @ensures Object.is(result, doc.lampCount) */
+export function lampsOfDoc(doc: Doc): number { return lamps(doc); }`;
+  expect(await check(code)).toEqual({ verified: ['lamps', 'lampsOfDoc'], messages: [] });
+  expect(await check(code.replace('Object.is(result, doc', '!Object.is(result, doc'))).toEqual({
+    verified: ['lamps'],
+    messages: ['Postcondition failed'],
+  });
+});
+
+test('an actual read of an undeclared optional field can still call a getter', async () => {
+  const code = `type Choice = { x: number; native?: boolean } | { x: number; native?: string };
+/** @ensures result === (e.native === true) */
+export function native(e: Choice): boolean { return e.native === true; }
+/** @ensures !result */
+export function other(m: { x: number }): boolean { return native(m); }`;
+  expect(await check(code)).toEqual({
+    verified: ['native'],
+    messages: [expect.stringContaining('reading it could run a getter')],
+  });
+});
+
 test('a scalar and an object can share a field name in disjoint cases', async () => {
   const source = `type Mixed = {kind:'a'; z:bigint} | {kind:'b';z:{q:bigint}};
  /** @ensures result === (s.kind === 'a' ? s.z : s.z.q) */

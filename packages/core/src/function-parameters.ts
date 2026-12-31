@@ -104,7 +104,13 @@ export function functionType(
       }
     }
     const sort = parameterSort(p, checker, policy, true);
-    if (sort === 'unknown' || sort === 'object' || isCollection(sort) || isNullable(sort) || sort === 'float32')
+    if (
+      (sort === 'unknown' && !(checker.getTypeAtLocation(p).flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any))) ||
+      sort === 'object' ||
+      isCollection(sort) ||
+      isNullable(sort) ||
+      sort === 'float32'
+    )
       return refuse(p, sort);
     return sort;
   });
@@ -133,7 +139,11 @@ export function functionType(
   }
   plain(declaration.type, declaration);
   const sort = scalarSort(result, declaration, declaration.type, checker, policy);
-  if (sort === 'unknown' || (isNullable(sort) && sort !== 'boolean|undefined') || sort === 'float32')
+  if (
+    (sort === 'unknown' && !(result.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any))) ||
+    (isNullable(sort) && sort !== 'boolean|undefined') ||
+    sort === 'float32'
+  )
     return refuse(declaration, sort);
   return { ...input, sort };
 }

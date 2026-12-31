@@ -1173,6 +1173,31 @@ export function g(n: number): ${type} { return 1 as never; }`);
   expect(messages.length).toBeGreaterThan(0);
 });
 
+test('an optional boolean or a record of optional flags', async () => {
+  const code = `type InteractiveOptions = { noInteractive?: boolean; interactive?: boolean };
+/** @ensures typeof value !== 'boolean' || result === value
+ * @ensures typeof value === 'boolean' || result === (value?.noInteractive === true || value?.interactive === false)
+ */
+export function resolveNoInteractive(value?: boolean | InteractiveOptions): boolean {
+  if (typeof value === 'boolean') return value;
+  return value?.noInteractive === true || value?.interactive === false;
+}
+`;
+  expect(await check(code)).toEqual({ verified: ['resolveNoInteractive'], messages: [] });
+  for (const wrong of [
+    code.replace('return value;', 'return !value;'),
+    code.replace('return value?.noInteractive', 'return value?.interactive'),
+  ])
+    expect((await check(wrong)).messages).toContain('Postcondition failed');
+  expect(
+    (
+      await check(
+        code.replace(' * @ensures typeof value ===', ' * @ensures value !== undefined\n * @ensures typeof value ==='),
+      )
+    ).messages,
+  ).toContain('Postcondition failed');
+});
+
 test('an object beside a scalar can be a function', async () => {
   const { verified } = await check(`type L = { min: number };
 /** @ensures typeof result === 'object' */
@@ -1224,6 +1249,45 @@ export function isPair(name) {
   expect(await check(source, 'js')).toEqual({ verified: ['alphaOf', 'isPair'], messages: [] });
   expect(
     (await check(source.replace("!== 'string'", "=== 'string'").replace('|| !result', '|| result'), 'js')).verified,
+  ).toEqual([]);
+});
+
+test('a scalar or several records with a shared field can also be omitted', async () => {
+  const code = `type A = { a: string; visible: boolean };
+type B = { b: string; visible: boolean };
+/** @ensures value !== undefined || result === false
+ * @ensures value === undefined || typeof value === 'string' || result === value.visible
+ */
+export function visible(value?: string | A | B): boolean {
+  return value === undefined || typeof value === 'string' ? false : value.visible;
+}`;
+  expect(await check(code)).toEqual({ verified: ['visible'], messages: [] });
+  expect((await check(code.replace('result === false', 'result === true'))).messages).toContain('Postcondition failed');
+});
+
+test('typeof separates a callback from a record with optional fields', async () => {
+  const code = `interface Options { readonly context?: number }
+  /** @ensures none: typeof options !== 'function' || result === 4 */
+  export function contextOf(options: Options | (() => void)): number {
+    return typeof options === 'function' ? 4 : options.context ?? 4;
+  }`;
+  expect(await check(code)).toEqual({ verified: ['contextOf'], messages: [] });
+  expect(
+    await check(
+      code.replace(
+        "typeof options !== 'function' || result === 4",
+        "typeof options === 'function' || typeof options === 'object'",
+      ),
+    ),
+  ).toEqual({ verified: ['contextOf'], messages: [] });
+  expect(await check(code.replace('result === 4', 'result === 5'))).toEqual({
+    verified: [],
+    messages: ['Postcondition failed'],
+  });
+  expect(await check(code.replace('!==', '==='))).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  expect(
+    (await check(code.replace("typeof options === 'function' ? 4 : options.context", '(options as Options).context')))
+      .verified,
   ).toEqual([]);
 });
 
