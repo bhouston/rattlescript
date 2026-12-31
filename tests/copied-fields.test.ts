@@ -301,6 +301,7 @@ ${after}`,
 
   // What a function with `v: N` and `x: any` runs, other code of the file, and other members of the class.
   const calls: [name: string, call: string, code?: string, members?: string][] = [
+    ['a cast of the method', '(v.set as any)(X);'],
     ['a cast of the object', '(v as any).set(X);'],
     ['a constant', 'const a: any = v; a.set(X);'],
     ['a variable', 'let a: any; a = v; a.set(X);'],
@@ -348,6 +349,12 @@ ${after}`,
     ['a literal with undefined', '(v as any).size({ n: 1, k: undefined });', '', optional],
   ];
   const misfits: typeof calls = [
+    [
+      'a default leaves null alone',
+      'give(v, null);',
+      'function give(v: N, x: number | null | undefined) { (v as any).or(x); }',
+      'or(x: number = 2): void { this.n = x; }',
+    ],
     ['no argument', '(v as any).set();'],
     ['null', '(v as any).set(null);'],
     ['a literal without the member', '(v as any).size({});', '', optional],

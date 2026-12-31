@@ -243,8 +243,14 @@ export function copiedValues(
       const known = findOrigins(value).filter((origin) => origin !== value && !isAny(origin));
       return known.map((origin) => misfit(origin, target, path, isDefined)).find((found) => found);
     }
-    const type = isDefined && !path.length ? withoutUndefined(given) : given;
-    const found = type && mismatchAt(type, target, path);
+    // A default replaces only undefined. In particular, null still reaches the store.
+    const found =
+      isDefined && !path.length
+        ? partsOf(given)
+            .filter((part) => !(part.flags & ts.TypeFlags.Undefined))
+            .map((part) => mismatchAt(part, target, path))
+            .find(Boolean)
+        : mismatchAt(given, target, path);
     if (!found) return;
     // The type of a new object is wider than its value: `{ mode: string }` for `{ mode: 'on' }`.
     if (ts.isArrayLiteralExpression(value) && !value.elements.some(ts.isSpreadElement)) {
@@ -266,11 +272,6 @@ export function copiedValues(
       if (fits) return;
     }
     return found;
-  };
-  const withoutUndefined = (type: ts.Type) => {
-    const parts = partsOf(type).filter(({ flags }) => !(flags & ts.TypeFlags.Undefined));
-    // The other types fit or not one by one, and a type of only undefined leaves nothing to compare.
-    return parts.length === partsOf(type).length ? type : parts.length ? checker.getNonNullableType(type) : undefined;
   };
   const wrongResults = new Map<ts.Node, string>();
   /** Compares an argument that TypeScript did not compare with the type of its parameter. */
