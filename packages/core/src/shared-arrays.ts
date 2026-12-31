@@ -375,11 +375,15 @@ export function sharedArrays(
   const valueOfShorthand = (node: ts.ShorthandPropertyAssignment) =>
     declared(checker.getShorthandAssignmentValueSymbol(node));
 
-  const fresh = new Map<ts.Node, boolean>();
-  /** Whether each call of a function gives a new array that nothing else has. */
-  const givesNew = (code: ts.Node) => {
-    const known = fresh.get(code);
-    if (known !== undefined) return known;
+  interface Returns {
+    fresh: boolean;
+    tuples?: ts.ArrayLiteralExpression[];
+  }
+  const returns = new Map<ts.Node, Returns>();
+  /** Fresh arrays and literal tuple positions can be tracked separately across calls. */
+  const returnsOf = (code: ts.Node): Returns => {
+    const known = returns.get(code);
+    if (known) return known;
     const values: (ts.Expression | undefined)[] = [];
     const visit = (node: ts.Node): void => {
       if (ts.isReturnStatement(node)) values.push(node.expression);
@@ -388,9 +392,46 @@ export function sharedArrays(
     const body = 'body' in code ? (code.body as ts.Node | undefined) : undefined;
     if (body && ts.isBlock(body)) visit(body);
     else if (body) values.push(body as ts.Expression);
-    const result = values.length > 0 && values.every((v) => v && (isNew(v, checker) || isOnlyName(v, checker)));
-    fresh.set(code, result);
+    const result: Returns = {
+      fresh: values.length > 0 && values.every((v) => v && (isNew(v, checker) || isOnlyName(v, checker))),
+    };
+    if (
+      values.length &&
+      values.every(
+        (v): v is ts.ArrayLiteralExpression =>
+          !!v && ts.isArrayLiteralExpression(v) && !v.elements.some(ts.isSpreadElement),
+      )
+    )
+      result.tuples = values;
+    returns.set(code, result);
     return result;
+  };
+  // A direct binding has no intervening store to the returned tuple. Follow
+  // each slot through every return, including repeated references to an array.
+  const bindTuple = (pattern: ts.ArrayBindingPattern, call: ts.CallExpression) => {
+    const code = checker.getResolvedSignature(call)?.declaration;
+    if (
+      !code ||
+      !checker.isTupleType(typeAt(call)) ||
+      !('body' in code) ||
+      !code.body ||
+      ('asteriskToken' in code && code.asteriskToken) ||
+      ts.getCombinedModifierFlags(code as ts.Declaration) & ts.ModifierFlags.Async
+    )
+      return false;
+    const literals = returnsOf(code).tuples;
+    if (!literals || literals.some((v) => v.elements.length < pattern.elements.length)) return false;
+    if (
+      pattern.elements.some(
+        (item) => ts.isBindingElement(item) && (!ts.isIdentifier(item.name) || item.dotDotDotToken || item.initializer),
+      )
+    )
+      return false;
+    pattern.elements.forEach((item, i) => {
+      if (!ts.isBindingElement(item)) return;
+      for (const literal of literals) flow(valueOf(literal.elements[i]!), at(item));
+    });
+    return true;
   };
   const visitLibraryCall = (node: ts.CallExpression | ts.NewExpression) => {
     const callee = unwrap(node.expression);
@@ -468,7 +509,7 @@ export function sharedArrays(
     });
     if (ts.isNewExpression(node)) return;
     const result = at(code);
-    if (!givesNew(code)) join(result.own, at(node).own);
+    if (!returnsOf(code).fresh) join(result.own, at(node).own);
     join(result.inner, at(node).inner);
     join(result.direct, at(node).direct);
   };
@@ -594,6 +635,14 @@ export function sharedArrays(
       }
     if (ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isPropertyDeclaration(node)) {
       const loop = ts.isVariableDeclaration(node) ? node.parent.parent : undefined;
+      if (
+        ts.isVariableDeclaration(node) &&
+        ts.isArrayBindingPattern(node.name) &&
+        node.initializer &&
+        ts.isCallExpression(node.initializer) &&
+        bindTuple(node.name, node.initializer)
+      )
+        return;
       if (node.initializer) give(node.name, valueOf(node.initializer), typeAt(node.initializer));
       else if (loop && ts.isForOfStatement(loop))
         give(node.name, elementOf(valueOf(loop.expression)), typeAt(node.name));

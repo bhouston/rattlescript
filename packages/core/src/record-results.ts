@@ -137,6 +137,8 @@ export function recordResult(
 ): RecordResult | undefined {
   const type = resultType(node, checker);
   if (!type) return inferredResult(node, result, checker, policy);
+  const indexed = indexedLiteral(node, result, checker, policy);
+  if (indexed) return { sort: indexed };
   const ofSchema = schemaElement(type, checker, policy);
   if (ofSchema?.array) return ofSchema;
   const elements = elementsShape(type, checker, policy);
@@ -155,7 +157,76 @@ export function recordResult(
   const shape =
     taggedShape(element, checker, policy) ??
     objectShape(element, checker, policy, { ...withUnions(checker, policy), freshResult });
+  // Diagnose the assertion before an identity claim on the result is lowered
+  // through the internal array representation of a record.
+  if (shape && !freshResult) {
+    const check = (value: ts.Expression) => {
+      const cast = strip(value);
+      if (
+        !ts.isAsExpression(cast) ||
+        checker.getTypeAtLocation(cast.expression) === checker.getTypeFromTypeNode(cast.type)
+      )
+        return;
+      const symbol = ts.isIdentifier(cast.expression) && checker.getSymbolAtLocation(cast.expression);
+      const declared = symbol ? checker.getTypeOfSymbol(symbol) : checker.getTypeAtLocation(cast.expression);
+      if (declared.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any))
+        fail(
+          cast,
+          'An assertion cannot establish the fields of an unknown result. Test the value and its fields before returning a record',
+        );
+    };
+    const visit = (part: ts.Node): void => {
+      if (ts.isReturnStatement(part) && part.expression) check(part.expression);
+      else if (!ts.isFunctionLike(part)) ts.forEachChild(part, visit);
+    };
+    const { body } = node as ts.FunctionLikeDeclaration;
+    if (body) {
+      if (ts.isBlock(body)) visit(body);
+      else check(body);
+    }
+  }
   return shape && { sort: elementFields(shape, element), ...(optional && { optional }) };
+}
+
+// A dictionary type promises no particular keys. Keep the keys that every return actually creates.
+function indexedLiteral(
+  node: ts.SignatureDeclaration,
+  result: ts.Type,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): Shape | undefined {
+  if (!(result.flags & ts.TypeFlags.Object) || result.getProperties().length) return;
+  const index = checker.getIndexInfoOfType(result, ts.IndexKind.String);
+  if (!index?.isReadonly) return;
+  const flags = index.type.flags;
+  const sort =
+    flags & ts.TypeFlags.String
+      ? 'string'
+      : flags & ts.TypeFlags.Number
+        ? policy.defaultSort
+        : flags & ts.TypeFlags.Boolean
+          ? 'boolean'
+          : flags & ts.TypeFlags.BigInt
+            ? 'bigint'
+            : undefined;
+  if (!sort) return;
+  const keys: string[] = [];
+  const fixed = returnsLiterals(node, (literal) => {
+    const names = [];
+    for (const field of literal.properties) {
+      if (
+        !(ts.isPropertyAssignment(field) || ts.isShorthandPropertyAssignment(field)) ||
+        !ts.isIdentifier(field.name) ||
+        field.name.text === '__proto__' ||
+        field.name.text !== field.name.getText()
+      )
+        return false;
+      names.push(field.name.text);
+    }
+    if (!keys.length) keys.push(...names);
+    return names.length > 0 && names.length === keys.length && names.every((name, i) => name === keys[i]);
+  });
+  if (fixed && keys.length) return keys.map((name) => ({ name, sort }));
 }
 
 function freshScalars(
@@ -241,6 +312,11 @@ export function returnsNewObjects(node: ts.FunctionLikeDeclaration, type: ts.Typ
 export function givesNamedObject(node: ts.SignatureDeclaration, checker: ts.TypeChecker): boolean {
   let type = resultType(node, checker);
   while (type && ts.isParenthesizedTypeNode(type)) type = type.type;
+  if (type && ts.isUnionTypeNode(type) && nilOf(checker.getTypeFromTypeNode(type)).null) {
+    const object = presentType(type, checker);
+    if (object && ts.isTypeLiteralNode(object)) return true;
+    type = object;
+  }
   if (type && ts.isTypeLiteralNode(type)) return !returnsLiterals(node);
   if (!type || !ts.isTypeReferenceNode(type)) return false;
   const symbol = checker.getTypeFromTypeNode(type).getSymbol();
@@ -319,6 +395,14 @@ export function objectResult(
   if (!type) {
     const pair = inferredPair(node, checker, policy);
     return pair && { sort: pair };
+  }
+  if (type.kind === ts.SyntaxKind.AnyKeyword) {
+    let found = false;
+    const empty = returnsLiterals(node, (literal) => {
+      found = true;
+      return !literal.properties.length;
+    });
+    if (found && empty) return { sort: [] };
   }
   const whole = checker.getTypeFromTypeNode(type);
   if (whole.flags & ts.TypeFlags.TypeParameter && ts.isFunctionDeclaration(node) && node.body) {

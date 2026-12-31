@@ -58,6 +58,7 @@ import {
   reading,
   readableField,
   readsFieldArray,
+  inferredFields,
   jsdocFields,
   recordFields,
   presentType,
@@ -336,7 +337,8 @@ import { isLemma, isNative, proofOnly, refinement, commentReturnType, commentTyp
 import { builtIn, javascriptFile, relativePath } from './extensions.js';
 import { libraryTypes, packOf, platformFile, platformGlobal, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
-import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
+import { packageGuard, importProblem } from './library-imports.js';
+import type { LibraryImport, LibraryImports, LibraryUse } from './library-imports.js';
 import { predicateClaims } from './type-predicates.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import type { browserArguments, BuiltinWrite } from './wrong-stores.js';
@@ -371,7 +373,7 @@ import {
   resultAnnotation,
 } from './lower-await.js';
 import { basename, relative, resolve } from 'node:path';
-import { classChain } from './class-fields.js';
+import { classChain, shapeStore } from './class-fields.js';
 import ts from 'typescript';
 import {
   hasContractTag,
@@ -1219,6 +1221,17 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     read = read.expression;
     if (element && lowering.isName(read) && scope.get(lowering.irName(read)) === 'unknown[]')
       fail(node, untested('A property or method'));
+    const cast = strip(read);
+    if (
+      ts.isAssertionExpression(cast) &&
+      checker.getTypeAtLocation(cast).getStringIndexType() &&
+      checker.getTypeAtLocation(cast.expression).flags &
+        (ts.TypeFlags.Unknown | ts.TypeFlags.Any | ts.TypeFlags.NonPrimitive)
+    )
+      fail(
+        read,
+        'Reading a field of an unknown object cast to a dictionary is unsupported. The assertion does not prove what the field contains',
+      );
     if (isParse(strip(read), checker)) fail(read, unnamedParse);
     const chosen =
       ts.isConditionalExpression(strip(read)) && lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(read));
@@ -2073,6 +2086,28 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   if (!fn.trusted && !fn.spec) fn.ensures.push(...predicateClaims(lowering, resultName, written));
   const there = fn.missing && whenThere(presenceOf(resultName), fn.missing);
   if (guarantee) fn.ensures.push({ result: resultName, ...guarantee, expr: wherePresent(there, guarantee.expr) });
+  if (signature.trusted?.package && ts.isFunctionDeclaration(declaration)) {
+    const guard = packageGuard(declaration, checker);
+    if (guard)
+      for (const [field, kind] of guard.fields) {
+        const loc = location(declaration);
+        const yes: Expr = {
+          kind: 'test',
+          test: 'typeof',
+          of: kind,
+          operand: { kind: 'var', name: guard.name + '.' + field, loc },
+          loc,
+        };
+        const expr: Expr = {
+          kind: 'conditional',
+          test: { kind: 'var', name: resultName, loc },
+          yes,
+          else: { kind: 'literal', value: true, loc },
+          loc,
+        };
+        fn.ensures.push({ result: resultName, expr, refinement: declaration.type!.getText() });
+      }
+  }
   if (fn.object)
     lowering.refine(objectLeaves(resultName, fn.object), (expr, refinement) =>
       fn.ensures.push({ result: resultName, expr, refinement }),
@@ -2554,11 +2589,49 @@ function infersLoops(fn: ts.SignatureDeclaration, checker: ts.TypeChecker) {
 
 const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
 
+/** These inputs can be tested without assuming any library fields or methods.
+ * Keep the whole value opaque, including any scalar alternatives. */
+function opaquePlatformInput(type: ts.Type): boolean {
+  const parts = type.isUnion() ? type.types : [type];
+  let platform = false;
+  for (const part of parts) {
+    if (part.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.StringLike)) continue;
+    const symbol = part.getSymbol();
+    if (
+      !symbol?.declarations?.some((d) => {
+        if (!builtIn(d) || !ts.isInterfaceDeclaration(d)) return false;
+        if (symbol.name === 'Error') return true;
+        const parent = d.parent;
+        return (
+          ts.isModuleBlock(parent) && ts.isModuleDeclaration(parent.parent) && parent.parent.name.getText() === 'Intl'
+        );
+      })
+    )
+      return false;
+    platform = true;
+  }
+  return platform;
+}
+
 // Collect signatures first so that calls can refer to later declarations.
 // A declaration that is neither in a contract pack nor in the standard library or @types/node.
-function foreign(node: ts.Declaration, libs: Libraries) {
-  const source = node.getSourceFile();
-  return !platformFile(source) && ![...libs.values()].some((lib) => lib.file === source.fileName);
+function foreign(declarations: readonly ts.Declaration[] | undefined, libs: Libraries) {
+  // An empty declaration can accompany a platform interface (for example in React's global types).
+  // Require the platform declaration too, so a local namesake cannot stand in for it.
+  const platform = declarations?.some((d) => platformFile(d.getSourceFile()));
+  return declarations?.some((node) => {
+    const source = node.getSourceFile();
+    if (
+      platform &&
+      source.isDeclarationFile &&
+      ts.isInterfaceDeclaration(node) &&
+      !node.members.length &&
+      !node.heritageClauses &&
+      !node.typeParameters
+    )
+      return false;
+    return !platformFile(source) && ![...libs.values()].some((lib) => lib.file === source.fileName);
+  });
 }
 
 export function lower(
@@ -3111,14 +3184,17 @@ export function lower(
         const approves = library?.approves ?? (() => true);
         // A pack describes its own type and the standard library's, not one of
         // the same name that the project declares, even in a `.d.ts` file.
-        const libraryOf = (type: ts.TypeNode | undefined) =>
-          type &&
-          ts.isTypeReferenceNode(type) &&
-          ts.isIdentifier(type.typeName) &&
-          !type.typeArguments &&
-          !checker.getSymbolAtLocation(type.typeName)?.declarations?.some((d) => foreign(d, libs))
+        const libraryOf = (type: ts.TypeNode | undefined) => {
+          if (!type) return;
+          const view = viewOf(checker.getTypeFromTypeNode(type));
+          if (view) return libs.get(view);
+          return ts.isTypeReferenceNode(type) &&
+            ts.isIdentifier(type.typeName) &&
+            !type.typeArguments &&
+            !foreign(checker.getSymbolAtLocation(type.typeName)?.declarations, libs)
             ? libs.get(type.typeName.text)
             : undefined;
+        };
         const identity =
           !external && !trusted && !proofOnly(node) && !isAsync(node) && !uncallable
             ? identityMaps(node, checker)
@@ -3327,6 +3403,10 @@ export function lower(
             continue;
           }
           const given = checker.getTypeAtLocation(param);
+          if (!external && !trusted && !param.initializer && !param.dotDotDotToken && opaquePlatformInput(given)) {
+            params.push({ name: id, sort: 'unknown' });
+            continue;
+          }
           const union = scalarUnion(given, undefined, true);
           if ((external || trusted) && union?.split('|').includes('Function'))
             fail(param, 'it takes a function, and nothing shows what a call of that function changes');
@@ -3381,7 +3461,7 @@ export function lower(
                 : (ofSchema ??
                   arrayLikeShape(type, checker, numericPolicy) ??
                   pairShape(type, checker, numericPolicy) ??
-                  taggedShape(type, checker, numericPolicy) ??
+                  taggedShape(type, checker, numericPolicy, false, undefined, true) ??
                   recordShape(type, checker, numericPolicy, {
                     ...reading(keys),
                     arrays: true,
@@ -3466,6 +3546,32 @@ export function lower(
             records.push({ name: id, sort: maybe, nil: sort });
             params.push(...objectLeaves(id, { sort: maybe, nil: sort }));
           } else if (shape) {
+            const addGuard = (declaration: ts.FunctionDeclaration) => {
+              const guard = packageGuard(declaration, checker);
+              if (!guard || guard.given !== given) return;
+              for (const key of guard.fields.keys()) {
+                if (shape.some((f) => f.name === key)) continue;
+                const issue = shapeStore(given, key, checker);
+                if (issue) fail(param, issue);
+                shape.push({ name: key, sort: 'unknown', optional: true });
+              }
+            };
+            if (external) addGuard(external.declaration);
+            if (checked) {
+              const symbol = checker.getSymbolAtLocation(param.name);
+              for (const use of namesOf(node.getSourceFile()).get(id) ?? []) {
+                const call = use.parent;
+                if (
+                  !ts.isCallExpression(call) ||
+                  call.arguments.length !== 1 ||
+                  call.arguments[0] !== use ||
+                  checker.getSymbolAtLocation(use) !== symbol
+                )
+                  continue;
+                const decl = checker.getResolvedSignature(call)?.declaration;
+                if (decl && ts.isFunctionDeclaration(decl) && decl.getSourceFile().isDeclarationFile) addGuard(decl);
+              }
+            }
             records.push({ name: id, sort: shape });
             params.push(...inputsOf(id, shape));
           } else if (elements) {
@@ -3668,14 +3774,23 @@ export function lower(
               )
           );
         const freshFields =
-          node.flags & ts.NodeFlags.JavaScriptFile &&
+          !written &&
+          !external &&
           !trusted &&
           !callback &&
           !proofOnly(node) &&
-          (newFields || !plain) &&
-          (projected || readonlyResult(commentReturnType(node)))
-            ? jsdocFields(commentReturnType(node), numericPolicy.defaultSort)
-            : undefined;
+          !givesPromise(node) &&
+          !(node.flags & ts.NodeFlags.JavaScriptFile) &&
+          newFields
+            ? inferredFields(result, checker, numericPolicy.defaultSort)
+            : node.flags & ts.NodeFlags.JavaScriptFile &&
+                !trusted &&
+                !callback &&
+                !proofOnly(node) &&
+                (newFields || !plain) &&
+                (projected || readonlyResult(commentReturnType(node)))
+              ? jsdocFields(commentReturnType(node), numericPolicy.defaultSort)
+              : undefined;
         const fields =
           identityResult || factory || uncallable
             ? undefined

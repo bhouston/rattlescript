@@ -654,6 +654,8 @@ To give the users of your package contracts, put them in its type declarations. 
 
 ### What is supported
 
+A contracted package function can narrow a readonly record by adding required scalar fields. For example, `isName(node: Token): node is Name` can establish that `node.text` is a string on the true branch. Pass a parameter directly to the guard. Both types must be interfaces, and the added fields must be declared as readonly `string`, `number`, `boolean` or `bigint`. The proof trusts the predicate along with the package contract.
+
 | Declaration                                                                      | Status                                                                                                                                                            |
 | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Exported functions                                                               | Supported, with every [form of import and re-export](supported/files.md#imports-and-exports).                                                                     |

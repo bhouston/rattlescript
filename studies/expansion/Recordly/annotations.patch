@@ -1,0 +1,28 @@
+--- a/src/components/video-editor/videoPlayback/cursorLoopTelemetry.ts
++++ b/src/components/video-editor/videoPlayback/cursorLoopTelemetry.ts
+@@ -60 +60,3 @@
+-function findFirstStableCursorType(samples: CursorTelemetryPoint[]) {
++function findFirstStableCursorType(
++	samples: { cursorType?: CursorTelemetryPoint["cursorType"]; interactionType?: string }[],
++) {
+--- a/src/components/video-editor/videoPlayback/cursorPress.ts
++++ b/src/components/video-editor/videoPlayback/cursorPress.ts
+@@ -26 +26,4 @@
+-export function getCursorPressButton(sample: CursorTelemetryPoint) {
++export function getCursorPressButton(sample: {
++	mouseButton?: CursorTelemetryPoint["mouseButton"];
++	interactionType?: string;
++}) {
+--- a/src/components/video-editor/videoPlayback/cursorVisualState.ts
++++ b/src/components/video-editor/videoPlayback/cursorVisualState.ts
+@@ -49 +49,4 @@
+-export function hasStableCursorType(sample: CursorTelemetryPoint) {
++export function hasStableCursorType(sample: {
++	cursorType?: CursorTelemetryPoint["cursorType"];
++	interactionType?: string;
++}) {
+--- a/src/shared/previewDiagnostics.ts
++++ b/src/shared/previewDiagnostics.ts
+@@ -8 +8 @@
+-export function isPreviewLoadId(value: unknown): value is string {
++export function isPreviewLoadId(value: unknown): boolean {

@@ -18,6 +18,65 @@ import { contractErrors } from './untrusted.js';
 // declaration files. This module gives each declared function a body made of
 // contract calls, so that lowering reads it like a function of the project.
 
+/** Fields a package guard promises on success. Existing fields keep exactly
+ * the same declarations by type and all fields are readonly scalar data.
+ */
+export function packageGuard(node: ts.FunctionDeclaration, checker: ts.TypeChecker) {
+  if (node.parameters.length !== 1) return;
+  const param = node.parameters[0]!;
+  const guard = node.type;
+  if (
+    !guard ||
+    !ts.isTypePredicateNode(guard) ||
+    guard.assertsModifier ||
+    !guard.type ||
+    !ts.isIdentifier(param.name) ||
+    !ts.isIdentifier(guard.parameterName) ||
+    guard.parameterName.text !== param.name.text ||
+    param.questionToken ||
+    param.dotDotDotToken
+  )
+    return;
+  const given = checker.getTypeAtLocation(param);
+  const wanted = checker.getTypeFromTypeNode(guard.type);
+  if (
+    ![given, wanted].every(
+      (t) =>
+        t.isClassOrInterface() &&
+        !t.getStringIndexType() &&
+        !t.getNumberIndexType() &&
+        !t.getCallSignatures().length &&
+        !t.isClass(),
+    )
+  )
+    return;
+  const fields = new Map<string, string>();
+  for (const field of wanted.getProperties()) {
+    const declarations = field.declarations;
+    const one = declarations?.[0];
+    if (
+      !one ||
+      declarations!.length !== 1 ||
+      !ts.isPropertySignature(one) ||
+      !one.type ||
+      !ts.isIdentifier(one.name) ||
+      one.questionToken ||
+      !one.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword)
+    )
+      return;
+    const original = given.getProperty(field.name);
+    if (original) {
+      if (checker.getTypeOfSymbol(original) !== checker.getTypeOfSymbol(field)) return;
+      continue;
+    }
+    const kind = one.type.getText();
+    if (!['string', 'number', 'bigint', 'boolean'].includes(kind) || field.name in Object.prototype) return;
+    fields.set(field.name, kind);
+  }
+  if (!fields.size || !given.getProperties().length) return;
+  return { given, fields, name: param.name.text };
+}
+
 interface LibraryFunction {
   /** The declaration as the library wrote it. */
   original: ts.FunctionDeclaration;
@@ -417,7 +476,8 @@ export function libraryImports(
       reject(
         'generic functions are unsupported. Declare it with the types of your calls in place of its type parameters',
       );
-    if (node.type && ts.isTypePredicateNode(node.type)) reject('type predicates are unsupported');
+    if (node.type && ts.isTypePredicateNode(node.type) && !packageGuard(node, program.getTypeChecker()))
+      reject('type predicates are unsupported');
     const source = node.getSourceFile();
     const module = use.module.text;
     const { name, version } = owner(source.fileName);

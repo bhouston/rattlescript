@@ -551,6 +551,113 @@ function onlyValue(given: ts.Expression): ts.Node {
   return ts.isVariableDeclaration(name.parent) && name.parent.initializer ? unwrap(name.parent.initializer) : node;
 }
 
+/** A call of a global method, without an alias, optional chain or locally supplied global. */
+function globalCall(node: ts.Expression, owner: string, method: string): boolean {
+  return (
+    ts.isCallExpression(node) &&
+    !node.questionDotToken &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    !node.expression.questionDotToken &&
+    node.expression.name.text === method &&
+    isGlobalName(node.expression.expression, owner)
+  );
+}
+
+/** A registered symbol, including a local factory whose only statement returns Symbol.for(...). */
+function registeredKey(key: ts.Expression): boolean {
+  if (globalCall(key, 'Symbol', 'for')) return true;
+  if (!ts.isCallExpression(key) || key.questionDotToken) return false;
+  const name = closedName(key.expression);
+  if (!name || storesOf(name).length !== 1 || !ts.isFunctionDeclaration(name.parent)) return false;
+  const fn = name.parent;
+  const statement = fn.body?.statements.at(0);
+  return (
+    !fn.asteriskToken &&
+    !fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) &&
+    !!statement &&
+    fn.body?.statements.length === 1 &&
+    ts.isReturnStatement(statement) &&
+    !!statement.expression &&
+    globalCall(statement.expression, 'Symbol', 'for')
+  );
+}
+
+/** A symbol cannot name a text global. Keep checking the write itself and writes through the stored value. */
+function symbolSlot(node: ts.Expression): boolean {
+  if (!ts.isElementAccessExpression(node) || !ts.isIdentifier(node.expression)) return false;
+  const realm = constantValue(node.expression);
+  if (!isGlobalName(realm, 'globalThis')) return false;
+  const key = node.argumentExpression;
+  if (ts.isCallExpression(key)) return registeredKey(key);
+  const name = plainName(key);
+  if (!name || storesOf(name).length !== 1) return false;
+  const d = name.parent;
+  if (ts.isVariableDeclaration(d)) return isConstant(d) && !!d.initializer && registeredKey(d.initializer);
+  if (
+    !ts.isParameter(d) ||
+    d.initializer ||
+    d.dotDotDotToken ||
+    d.questionToken ||
+    d.type?.kind !== ts.SyntaxKind.SymbolKeyword
+  )
+    return false;
+  const fn = d.parent;
+  if (!ts.isFunctionDeclaration(fn) || !fn.name || !ts.isSourceFile(fn.parent) || !staysModule(fn.parent)) return false;
+  // External callers must satisfy the declared parameter type. Check calls we can see, including casts and spreads.
+  if (fn.parameters[0]!.name.getText() === 'this') return false;
+  const index = fn.parameters.indexOf(d);
+  return namesOf(fn.parent)
+    .get(fn.name.text)!
+    .every((use) => {
+      if (use === fn.name) return true;
+      const call = use.parent;
+      if (!ts.isCallExpression(call) || call.expression !== use || call.arguments.some(ts.isSpreadElement))
+        return false;
+      const arg = call.arguments.at(index);
+      return !!arg && registeredKey(arg);
+    });
+}
+
+/** A cleanup loop may delete a symbol with an application prefix. Well-known symbols have descriptions like Symbol.iterator. */
+function symbolCleanup(call: ts.CallExpression, object: ts.Expression, key: ts.Expression): boolean {
+  if (!globalCall(call, 'Reflect', 'deleteProperty') || !isGlobalName(constantValue(object), 'globalThis'))
+    return false;
+  const name = plainName(key);
+  if (!name || !ts.isVariableDeclaration(name.parent) || !isConstant(name.parent)) return false;
+  const loop = name.parent.parent.parent;
+  if (
+    !ts.isForOfStatement(loop) ||
+    loop.awaitModifier ||
+    !globalCall(loop.expression, 'Object', 'getOwnPropertySymbols')
+  )
+    return false;
+  const statement = call.parent;
+  if (!ts.isExpressionStatement(statement)) return false;
+  const body = ts.isBlock(statement.parent) ? statement.parent : statement;
+  const guard = body.parent;
+  if (!ts.isIfStatement(guard) || guard.thenStatement !== body) return false;
+  const test = guard.expression;
+  if (
+    !ts.isCallExpression(test) ||
+    !ts.isPropertyAccessExpression(test.expression) ||
+    test.expression.name.text !== 'startsWith'
+  )
+    return false;
+  const description = test.expression.expression;
+  if (
+    !ts.isPropertyAccessExpression(description) ||
+    description.name.text !== 'description' ||
+    !ts.isIdentifier(description.expression) ||
+    bindingOf(description.expression) !== name
+  )
+    return false;
+  const prefix = test.arguments.at(0);
+  if (!prefix || test.arguments.length !== 1) return false;
+  const value = onlyValue(prefix);
+  const text = ts.isStringLiteralLike(value) ? value.text : ts.isTemplateExpression(value) ? value.head.text : '';
+  return !'Symbol.'.startsWith(text) && !text.startsWith('Symbol.');
+}
+
 /** Whether a value is an empty function, a method of `console`, or a variable that only ever holds such a method. */
 function isQuiet(given: ts.Expression): boolean {
   if (isOutput(given)) return true;
@@ -882,6 +989,7 @@ function valueUse(node: ts.Node) {
   if (ts.isPropertyAccessExpression(parent)) return parent.name === node && ts.isIdentifier(node) && globalMember(node);
   return !(
     ts.isTypeNode(parent) ||
+    ((ts.isTypeAliasDeclaration(parent) || ts.isInterfaceDeclaration(parent)) && parent.name === node) ||
     ts.isQualifiedName(parent) ||
     ts.isTypeOfExpression(parent) ||
     ts.isLabeledStatement(parent) ||
@@ -1048,7 +1156,10 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
   function target(givenNode: ts.Expression, value?: Stored): void {
     const node = unwrap(givenNode);
     // A member of a local value still counts, as in `const Math = globalThis.Math; Math.max = f`.
-    if (!keepsStack(node, value) && (!ts.isIdentifier(node) || !isOwnVariable(node))) refuse(builtin(node));
+    if (!keepsStack(node, value) && (!ts.isIdentifier(node) || !isOwnVariable(node))) {
+      const changed = builtin(node);
+      if (changed?.text !== 'globalThis' || !symbolSlot(node)) refuse(changed);
+    }
     if (ts.isIdentifier(node)) {
       // A local variable can have the same spelling as a top-level function.
       // Keep ambiguous writes and writes to the module binding itself.
@@ -1137,7 +1248,8 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     } else if (name === 'set') change(literal, 'unseen');
     else if (name === 'deleteProperty') {
       remove(object, literal);
-      change(literal);
+      if (key && symbolCleanup(call, object, key)) unknownNames(object, false);
+      else change(literal);
     } else if (name === 'assign')
       for (const source of call.arguments.slice(1))
         each(source, (key, value) => change(key, value ?? 'unseen', false, source));
