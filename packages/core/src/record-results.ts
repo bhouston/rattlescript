@@ -154,9 +154,27 @@ export function recordResult(
   const given = schemaElement(element, checker, policy);
   if (given) return { ...given, made: true, ...(optional && { optional }) };
   const freshResult = freshScalars(node, result, checker);
-  const shape =
+  let shape =
     taggedShape(element, checker, policy) ??
     objectShape(element, checker, policy, { ...withUnions(checker, policy), freshResult });
+  // No value can be manufactured for an arbitrary T. Omit a generic payload only when
+  // the literals at every return prove that its variant is absent.
+  if (shape && node.typeParameters?.length) {
+    const tag = shape.find((field) => field.tag && field.sort === 'boolean');
+    if (tag) {
+      const fixed = fixedTag(node, tag.name);
+      if (fixed !== undefined)
+        shape = shape.filter(
+          (field) =>
+            !(
+              field.when?.tag === tag.name &&
+              field.when.values === String(!fixed) &&
+              typeof field.sort === 'string' &&
+              isGeneric(field.sort)
+            ),
+        );
+    }
+  }
   // Diagnose the assertion before an identity claim on the result is lowered
   // through the internal array representation of a record.
   if (shape && !freshResult) {
@@ -1887,6 +1905,27 @@ function returnedFields(
   return [...made, { kind: 'return', loc, expr: { kind: 'literal', value: 1, loc }, fields }];
 }
 
+function fixedTag(node: ts.SignatureDeclaration, name: string): boolean | undefined {
+  let fixed: boolean | undefined;
+  const always = returnsLiterals(node, (literal) => {
+    let found = false;
+    for (const field of literal.properties) {
+      if (!(ts.isPropertyAssignment(field) || ts.isShorthandPropertyAssignment(field)) || !ts.isIdentifier(field.name))
+        return false;
+      if (field.name.text !== name) continue;
+      if (found || !ts.isPropertyAssignment(field)) return false;
+      const kind = field.initializer.kind;
+      if (kind !== ts.SyntaxKind.FalseKeyword && kind !== ts.SyntaxKind.TrueKeyword) return false;
+      const value = kind === ts.SyntaxKind.TrueKeyword;
+      if (fixed !== undefined && fixed !== value) return false;
+      fixed = value;
+      found = true;
+    }
+    return found;
+  });
+  return always ? fixed : undefined;
+}
+
 // A generic helper may always return the same variant. Keep the call, including its checks and identity,
 // but do not ask it for fields that are absent in every object it constructs.
 function fixedVariant(lowering: Lowering, node: ts.Expression, path: RecordPath, sort: Shape): Expr[] | undefined {
@@ -1906,24 +1945,8 @@ function fixedVariant(lowering: Lowering, node: ts.Expression, path: RecordPath,
     !target.declaration.typeParameters?.length
   )
     return;
-  let fixed: boolean | undefined;
-  const always = returnsLiterals(target.declaration, (literal) => {
-    let found = false;
-    for (const field of literal.properties) {
-      if (!(ts.isPropertyAssignment(field) || ts.isShorthandPropertyAssignment(field)) || !ts.isIdentifier(field.name))
-        return false;
-      if (field.name.text !== tag.name) continue;
-      if (found || !ts.isPropertyAssignment(field)) return false;
-      const kind = field.initializer.kind;
-      if (kind !== ts.SyntaxKind.FalseKeyword && kind !== ts.SyntaxKind.TrueKeyword) return false;
-      const value = kind === ts.SyntaxKind.TrueKeyword;
-      if (fixed !== undefined && fixed !== value) return false;
-      fixed = value;
-      found = true;
-    }
-    return found;
-  });
-  if (!always || fixed === undefined) return;
+  const fixed = fixedTag(target.declaration, tag.name);
+  if (fixed === undefined) return;
   const live = sort.filter((f) => f.when?.tag !== tag.name || f.when.values !== String(!fixed));
   if (live.length === sort.length) return;
   const given = fieldsOf(lowering, node, path, live, 'The returned objects');
