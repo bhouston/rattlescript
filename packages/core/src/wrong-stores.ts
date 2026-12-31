@@ -1245,17 +1245,22 @@ export function wrongStores(
   // The copied element can come directly from a parameter, without a field that holds the collection.
   const copiedElement = (value: ts.Expression) => {
     let node = unwrap(value);
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.name.text === 'get'
-    ) {
-      node = unwrap(node.expression.expression);
-      if (!['Map', 'ReadonlyMap'].includes(checker.getTypeAtLocation(node).symbol?.name ?? '')) return;
-    } else if (ts.isElementAccessExpression(node)) {
-      do node = unwrap(node.expression);
-      while (ts.isElementAccessExpression(node));
-    } else return;
+    let read = false;
+    // Indexing can alternate with Map.get, as in rows.get(key)![i]!.
+    for (;;) {
+      if (ts.isElementAccessExpression(node)) node = unwrap(node.expression);
+      else if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.name.text === 'get'
+      ) {
+        const map = unwrap(node.expression.expression);
+        if (!['Map', 'ReadonlyMap'].includes(checker.getTypeAtLocation(map).symbol?.name ?? '')) break;
+        node = map;
+      } else break;
+      read = true;
+    }
+    if (!read) return;
     const symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node);
     return symbol && shared(symbol, checker.getTypeAtLocation(node));
   };
