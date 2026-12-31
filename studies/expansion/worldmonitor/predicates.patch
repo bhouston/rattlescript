@@ -1,0 +1,75 @@
+diff --git a/shared/alert-rule-shape.ts b/shared/alert-rule-shape.ts
+index a03b97c04..c9aa139ff 100644
+--- a/shared/alert-rule-shape.ts
++++ b/shared/alert-rule-shape.ts
+@@ -94 +94 @@ export function isAlertRuleVariant(value: unknown): value is AlertRuleVariant {
+-export function isAlertRuleEventType(value: unknown): value is string {
++export function isAlertRuleEventType(value: unknown): boolean {
+diff --git a/shared/analysis-adapter-guards.ts b/shared/analysis-adapter-guards.ts
+index 3feee2653..22e78d288 100644
+--- a/shared/analysis-adapter-guards.ts
++++ b/shared/analysis-adapter-guards.ts
+@@ -69 +69 @@ export function nonEmptyString(value: unknown): string {
+-export function usableCoord(lat: number | null, lon: number | null): lat is number {
++export function usableCoord(lat: number | null, lon: number | null): boolean {
+diff --git a/shared/analysis-mcp-adapters.ts b/shared/analysis-mcp-adapters.ts
+index 96d270276..6867902a5 100644
+--- a/shared/analysis-mcp-adapters.ts
++++ b/shared/analysis-mcp-adapters.ts
+@@ -123 +123 @@ function toGeoEvents(
+-    if (!usableCoord(lat, lon) || lon === null) continue;
++    if (!usableCoord(lat, lon) || lat === null || lon === null) continue;
+@@ -514 +514 @@ export function militaryFlightsToSurgeInputs(payload: unknown): MilitaryFlightIn
+-    if (!usableCoord(lat, lon) || lon === null) continue;
++    if (!usableCoord(lat, lon) || lat === null || lon === null) continue;
+diff --git a/shared/china-activity-nowcast.ts b/shared/china-activity-nowcast.ts
+index 2cc1bc89d..91e1f7879 100644
+--- a/shared/china-activity-nowcast.ts
++++ b/shared/china-activity-nowcast.ts
+@@ -612 +612 @@ function isFiniteOrNull(value: unknown): value is number | null {
+-function isInstantOrNull(value: unknown): value is string | null {
++function isInstantOrNull(value: unknown): boolean {
+diff --git a/shared/cyber-incidents.ts b/shared/cyber-incidents.ts
+index deb294c67..1a771eeeb 100644
+--- a/shared/cyber-incidents.ts
++++ b/shared/cyber-incidents.ts
+@@ -53 +53 @@ function isRecord(value: unknown): value is Record<string, unknown> {
+-function isTimestamp(value: unknown): value is number {
++function isTimestamp(value: unknown): boolean {
+@@ -84 +84,2 @@ function isIncident(value: unknown): value is CyberIncident {
+-    && isTimestamp(firstReportedAt) && isTimestamp(lastReportedAt) && firstReportedAt <= lastReportedAt
++    && isTimestamp(firstReportedAt) && isTimestamp(lastReportedAt)
++    && typeof firstReportedAt === 'number' && typeof lastReportedAt === 'number' && firstReportedAt <= lastReportedAt
+diff --git a/shared/mcp-attribution.ts b/shared/mcp-attribution.ts
+index deea4ecda..4b29e7d43 100644
+--- a/shared/mcp-attribution.ts
++++ b/shared/mcp-attribution.ts
+@@ -50 +50 @@ export function mcpEligibleUserKey(userId: string): string {
+-export function isMcpAttributionSource(value: unknown): value is string {
++export function isMcpAttributionSource(value: unknown): value is 'mcp-paid-funnel' | 'mcp-upgrade-web' {
+diff --git a/src/services/geo-convergence.ts b/src/services/geo-convergence.ts
+index 045a2e1d9..13b620ce1 100644
+--- a/src/services/geo-convergence.ts
++++ b/src/services/geo-convergence.ts
+@@ -54 +54 @@ export function ingestEarthquakes(quakes: Earthquake[]): void {
+-    if (!usableCoord(lat, lon) || lon === null) continue;
++    if (!usableCoord(lat, lon) || lat === null || lon === null) continue;
+diff --git a/src/utils/market-format.ts b/src/utils/market-format.ts
+index 6bf1bf66b..cb2deb94d 100644
+--- a/src/utils/market-format.ts
++++ b/src/utils/market-format.ts
+@@ -8 +8 @@ import { getLocale } from '@/utils/ui-locale';
+-function isFiniteNumber(value: unknown): value is number {
++function isFiniteNumber(value: unknown): boolean {
+@@ -48 +48 @@ export function formatPrice(price: number | null | undefined): string {
+-  if (!isFiniteNumber(price)) return '--';
++  if (!isFiniteNumber(price) || typeof price !== 'number') return '--';
+@@ -93 +93 @@ export function formatChange(change: number | null | undefined): string {
+-  if (!isFiniteNumber(change)) return '--';
++  if (!isFiniteNumber(change) || typeof change !== 'number') return '--';
+@@ -104 +104 @@ export function getChangeClass(change: number | null | undefined): string {
+-  if (!isFiniteNumber(change)) return '';
++  if (!isFiniteNumber(change) || typeof change !== 'number') return '';
+@@ -115 +115 @@ export function getHeatmapClass(change: number | null | undefined): string {
+-  if (!isFiniteNumber(change)) return '';
++  if (!isFiniteNumber(change) || typeof change !== 'number') return '';

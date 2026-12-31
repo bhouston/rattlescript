@@ -45,6 +45,10 @@ Each job uploads both JSON reports, and a third one from `vsc check --review` of
 
 The [Three.js study](https://github.com/bhouston/three.js/tree/proofscript-math/verification) maintains its contracts and checks the full inventory on the fork. VerifyScript checks its own helpers through `check:core` in regular CI.
 
+### Narrowing in study callers
+
+The pi, Recharts and worldmonitor study copies check runtime contracts for predicates that accept only some numbers or strings. Their callers use explicit type or null checks already implied by success. In pi, a union distinguishes the two possible cost types and lets TypeScript narrow the original object without an additional property read. Two predicates retain two-way narrowing with more precise claims. Recharts checks whether label content is a function, and worldmonitor checks exactly two campaign names.
+
 ## Measuring the effect of strict stores
 
 Select `strict_stores` in **Study coverage** or add `--strict-stores` after the target directory in the local command. For each project the runner checks the same contracted source twice, once with the default settings and once with `--strict-stores`. For projects with patches, it applies the patch before both checks. The comparison skips inventory assertions, supplementary writes and contract review. Run ordinary coverage separately to check the inventory.
