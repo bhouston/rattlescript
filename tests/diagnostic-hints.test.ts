@@ -235,9 +235,9 @@ export function config(): ${type} {
     '.ts',
   );
 
-test('an intersection return type suggests one readonly record', async () => {
+test('an intersection with overlapping fields suggests one readonly record', async () => {
   const record = '{ readonly x: number, readonly y: number }';
-  expect(await messages(config('{ readonly x: number } & { readonly y: number }'))).toEqual([
+  expect(await messages(config('{ readonly x: number } & { readonly x: number, readonly y: number }'))).toEqual([
     'An intersection return type is unsupported here. Combine the fields in a single readonly record, such as ' +
       record,
   ]);
