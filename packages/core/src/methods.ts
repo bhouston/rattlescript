@@ -30,8 +30,11 @@ import {
   memberKey,
   moduleWrites,
   constantValue,
+  isAccess,
+  literalKey,
   dataDescriptor,
   namedWrites,
+  unwrap,
   reflected,
   refuseTrustedCode,
   instanceClass,
@@ -2706,11 +2709,16 @@ export class Methods {
     return declared;
   }
 
+  /** The member with a contract that is lowered now. */
+  checking: ts.ClassElement | undefined;
+
   private disagreement(cls: ts.ClassDeclaration, key: string, declared: ts.TypeNode | undefined) {
-    const id = cls.getSourceFile().fileName + ' ' + cls.pos + ' ' + key;
+    const id = [cls.getSourceFile().fileName, cls.pos, key, this.checking?.pos].join(' ');
     if (this.problems.has(id)) return this.problems.get(id);
     const problem = this.consult(
-      () => this.findDisagreement(cls, key, declared) ?? (declared && this.misfit(cls, key)),
+      () =>
+        this.findDisagreement(cls, key, declared) ??
+        (declared && this.misfit(cls, key, undefined, isScalarType(declared))),
     );
     if (!this.resolving.size) this.problems.set(id, problem);
     return problem;
@@ -2830,7 +2838,9 @@ export class Methods {
   }
 
   // A type error of TypeScript in code that stores a value in the field, or in a variable that such code uses.
-  private misfit(cls: ts.ClassDeclaration, key: string, member?: string) {
+  private misfit(cls: ts.ClassDeclaration, key: string, member?: string, scalar = false) {
+    const { checking } = this;
+    const mayCall = (object: ts.Expression, owner: ts.ClassDeclaration) => this.mayHold(object, owner) !== false;
     for (const file of this.filesOf(cls)) {
       const misfits = this.checked?.read(file).misfits() ?? [];
       if (!misfits.length) continue;
@@ -2839,13 +2849,14 @@ export class Methods {
         // A store to this.p.x or to q.x after const q = this.p affects the member x of p.
         const field = member && !ts.isClassLike(object) ? heldField(object) : undefined;
         if (member && field?.key !== key) continue;
-        const first = misfitOf(node, misfits);
+        const first = misfitOf(node, misfits, { key: member ? undefined : key, scalar, checking, mayCall });
         if (!first || this.mayHold(field?.object ?? object, cls) !== true) continue;
         const path = member ? key + '.' + member : key;
-        return `Field ${path} is given a value of another type in ${this.place(node)}: ${first.message}`;
+        const call = first.passed ? ` from a call in line ${this.lineOf(file, first.start)}` : '';
+        return `Field ${path} is given a value of another type in ${this.place(node)}${call}: ${first.message}`;
       }
     }
-    return this.checked?.wrongStore?.(cls, key);
+    return this.checked?.wrongStore?.(cls, key, false, checking);
   }
 
   private filesOf(cls: ts.ClassDeclaration) {
@@ -2857,11 +2868,13 @@ export class Methods {
   }
 
   // The line of a node, for a message about the checked file.
+  private lineOf(file: ts.SourceFile, offset: number) {
+    return this.checked?.line(file, offset) ?? file.getLineAndCharacterOfPosition(offset).line + 1;
+  }
+
   private place(node: ts.Node) {
     const file = node.getSourceFile();
-    const line =
-      this.checked?.line(file, node.getStart()) ?? file.getLineAndCharacterOfPosition(node.getStart()).line + 1;
-    return `line ${line}` + (this.roots.includes(file) ? '' : ` of ${shortName(file)}`);
+    return `line ${this.lineOf(file, node.getStart())}` + (this.roots.includes(file) ? '' : ` of ${shortName(file)}`);
   }
 
   // How to settle that the class of a receiver is unknown.
@@ -3530,18 +3543,95 @@ function excludes(type: Member, value: ts.Expression) {
   return !!domain && !integerInRange(number, domain.min, domain.max);
 }
 
+const isScalarType = (type: ts.TypeNode) =>
+  [ts.SyntaxKind.NumberKeyword, ts.SyntaxKind.StringKeyword, ts.SyntaxKind.BooleanKeyword].includes(type.kind) ||
+  !!jsdocNumericName(type);
+
+/**
+ * Whether the member around a store gives the field a value of its own before it reads it, and runs no other code. Its
+ * check then needs only the declared type of the parameters, whatever other code stores there.
+ */
+export function storesFirst(node: ts.Node, key: string): boolean {
+  const member = ts.findAncestor(node, ts.isClassElement);
+  const store = node.parent;
+  if (!member || !ts.isBinaryExpression(store) || store.left !== node || !ts.isExpressionStatement(store.parent))
+    return false;
+  if (store.operatorToken.kind !== ts.SyntaxKind.EqualsToken || !ts.isPropertyAccessExpression(node)) return false;
+  const line = store.parent;
+  if (!ts.isBlock(line.parent) || line.parent.parent !== member) return false;
+  const readsThis = (code: ts.Node): boolean =>
+    code.kind === ts.SyntaxKind.ThisKeyword || !!ts.forEachChild(code, readsThis);
+  if ([...line.parent.statements.slice(0, line.parent.statements.indexOf(line)), store.right].some(readsThis))
+    return false;
+  const own = (code: ts.Node): boolean => {
+    if (
+      ts.isCallExpression(code) ||
+      ts.isNewExpression(code) ||
+      ts.isTaggedTemplateExpression(code) ||
+      ts.isAwaitExpression(code) ||
+      ts.isYieldExpression(code) ||
+      ts.isObjectBindingPattern(code) ||
+      ts.isObjectLiteralExpression(code) ||
+      (ts.isElementAccessExpression(code) && !ts.isNumericLiteral(code.argumentExpression)) ||
+      (ts.isPropertyAccessExpression(code) &&
+        code.name.text === key &&
+        code.expression.kind !== ts.SyntaxKind.ThisKeyword)
+    )
+      return false;
+    return !ts.forEachChild(code, (child) => !own(child));
+  };
+  const docs = ts.getJSDocCommentsAndTags(member).map((doc) => doc.getText());
+  // A contract can read the field of another object, or call `old`.
+  return (
+    own(line.parent) &&
+    docs.every(
+      (text) =>
+        !/[\w$]\s*\(/.test(text) &&
+        [...text.matchAll(/([\w$]+|[^\w$\s])\s*\.\s*(#?[\w$]+)/g)].every(
+          ([, object, name]) => name !== key || object === 'this',
+        ),
+    )
+  );
+}
+
 /**
  * An error in the code around a store, or where a variable that this code uses gets a wrong value. Set `value` to follow
- * only the variables in it.
+ * only the variables in it. With `passed`, a call gives the value to a parameter of the code.
  */
-export function misfitOf(node: ts.Node, misfits: readonly Misfit[], value?: ts.Expression) {
+export function misfitOf(
+  node: ts.Node,
+  misfits: readonly Misfit[],
+  {
+    value,
+    key,
+    scalar,
+    checking,
+    mayCall,
+  }: {
+    value?: ts.Expression;
+    /** The field of the store. */
+    key?: string;
+    /** Whether the field holds a number, a string or a boolean. */
+    scalar?: boolean;
+    /** The member whose check asks. It reports the arguments of its own calls. */
+    checking?: ts.Node;
+    /** Whether an object can be one of a class. */
+    mayCall?: (object: ts.Expression, owner: ts.ClassDeclaration) => boolean;
+  } = {},
+) {
   if (!misfits.length) return;
+  const trusted =
+    checking && key !== undefined && ts.findAncestor(node, ts.isClassElement) === checking && storesFirst(node, key);
   const whole = around(node);
   // The code that gives a variable its value, without the functions in it, which do not run there.
   const givers = new Set<ts.Node>();
+  // What the calls in the file give the parameters in this code, or a call without the argument.
+  const args = new Set<ts.Node>();
+  let inArgument = false;
   const add = (giver: ts.Node): void => {
     if (giver === whole || givers.has(giver)) return;
     givers.add(giver);
+    if (inArgument) args.add(giver);
     const { parent } = ts.isVariableDeclaration(giver) ? giver.parent : giver;
     if (ts.isForOfStatement(parent)) add(parent.expression);
     follow(giver);
@@ -3551,6 +3641,13 @@ export function misfitOf(node: ts.Node, misfits: readonly Misfit[], value?: ts.E
     if (binding)
       for (const use of namesOf(inner.getSourceFile()).get(inner.text)!)
         if (use === binding || (bindingOf(use) === binding && fills(use))) add(around(use));
+    if (binding && ts.isParameter(binding.parent) && !(trusted && binding.parent.parent === checking))
+      for (const arg of argumentsFor(binding.parent, inner, mayCall)) {
+        const outer = inArgument;
+        inArgument = true;
+        add(arg);
+        inArgument = outer;
+      }
     ts.forEachChild(inner, (child) =>
       ts.isFunctionLike(child) && !(whole.pos <= child.pos && child.end <= whole.end) ? undefined : follow(child),
     );
@@ -3567,12 +3664,95 @@ export function misfitOf(node: ts.Node, misfits: readonly Misfit[], value?: ts.E
   // `const te = this.elements; te[0] = n11` is how math code stores its parameters. If a parameter has several types or is
   // optional, it is trusted that the caller gives one that fits. A store in the field itself is not.
   const alias = ts.isIdentifier(node);
-  return misfits.find(
+  const reported = (giver: ts.Node, misfit: Misfit) =>
+    args.has(giver) && !misfit.argument && !!checking && !!ts.findAncestor(giver, (n) => n === checking);
+  // To read a member of a missing object throws. Only `o?.x` and `o && o.x` give a missing value then. A field of another
+  // object, as in `a.o?.x`, is no value of a call.
+  const skips = (code: ts.Node): boolean => {
+    const and = ts.isBinaryExpression(code) && code.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
+    const read = and ? unwrap(code.right) : isAccess(code) && code.questionDotToken ? code : undefined;
+    return (!!read && isAccess(read) && !isAccess(unwrap(read.expression))) || !!ts.forEachChild(code, skips);
+  };
+  const throws = scalar && ![whole, ...givers].some(skips);
+  const found = misfits.find(
     (misfit) =>
       !(proven && misfit.provable) &&
+      !(throws && misfit.argument && misfit.missing) &&
       !(alias && misfit.parameter) &&
-      (within(whole, misfit) || [...givers].some((giver) => given(giver, misfit))),
+      ((!misfit.argument && within(whole, misfit)) ||
+        [...(misfit.argument ? args : givers)].some((giver) => given(giver, misfit) && !reported(giver, misfit))),
   );
+  return found && { ...found, passed: !within(whole, found) && [...args].some((giver) => given(giver, found)) };
+}
+
+const callsIn = new WeakMap<ts.SourceFile, (ts.CallExpression | ts.NewExpression)[]>();
+/**
+ * What the calls of functions with the same name in the file give a parameter, or the stores that run a setter. A call
+ * without a value for the parameter counts itself.
+ */
+function argumentsFor(
+  param: ts.ParameterDeclaration,
+  use: ts.Node,
+  mayCall?: (object: ts.Expression, owner: ts.ClassDeclaration) => boolean,
+): ts.Node[] {
+  const fn = param.parent;
+  const source = param.getSourceFile();
+  // The callback of a call such as `xs.forEach((x) => { … })` gets what the object and the other arguments hold.
+  if (ts.isCallExpression(fn.parent) && fn.parent.arguments.includes(fn as ts.Expression))
+    return [fn.parent.expression, ...fn.parent.arguments.filter((arg) => arg !== fn)];
+  const owner = ts.isConstructorDeclaration(fn) || ts.isVariableDeclaration(fn.parent) ? fn.parent : fn;
+  const { name } = owner as ts.NamedDeclaration;
+  if (!name || !(ts.isIdentifier(name) || ts.isPrivateIdentifier(name))) return [];
+  if (ts.isSetAccessor(fn))
+    return fieldChanges(source).flatMap(({ key, node }) => (key === undefined || key === name.text ? node.parent : []));
+  let calls = callsIn.get(source);
+  if (!calls) {
+    const found: (ts.CallExpression | ts.NewExpression)[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node) || ts.isNewExpression(node)) found.push(node);
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    callsIn.set(source, (calls = found));
+  }
+  // `args[1]` with `...args`
+  const element = ts.isElementAccessExpression(use.parent) && literalKey(use.parent.argumentExpression);
+  const at = fn.parameters.indexOf(param) + (param.dotDotDotToken ? Number(element || 0) : 0);
+  // The code can give the parameter a value of its own, as in `if (x === undefined) x = 0`.
+  const tested = namesOf(source)
+    .get(use.getText())
+    ?.some(
+      (id) =>
+        bindingOf(id) === param.name &&
+        (ts.isTypeOfExpression(id.parent) ||
+          ts.isPrefixUnaryExpression(id.parent) ||
+          ts.isIfStatement(id.parent) ||
+          ts.isConditionalExpression(id.parent) ||
+          (ts.isBinaryExpression(id.parent) &&
+            /^(?:[!=]==?|\|\|=?|&&|\?\?=?)$/.test(id.parent.operatorToken.getText()))),
+    );
+  return calls.flatMap((call): ts.Node[] => {
+    const callee = unwrap(call.expression);
+    const called = ts.isPropertyAccessExpression(callee)
+      ? callee.name.text
+      : ts.isElementAccessExpression(callee)
+        ? literalKey(callee.argumentExpression)
+        : ts.isIdentifier(callee)
+          ? callee.text
+          : undefined;
+    const fits =
+      called === name.text ||
+      (ts.isElementAccessExpression(callee) && called === undefined) ||
+      (callee.kind === ts.SyntaxKind.SuperKeyword && ts.isConstructorDeclaration(fn));
+    if (!fits) return [];
+    const method = ts.isClassDeclaration(fn.parent) && !ts.isConstructorDeclaration(fn) ? fn.parent : undefined;
+    if (method && mayCall && isAccess(callee) && !mayCall(callee.expression, method)) return [];
+    const given = call.arguments ?? [];
+    const spread = given.findIndex(ts.isSpreadElement);
+    if (spread >= 0 && spread <= at) return given.slice(spread);
+    if (param.dotDotDotToken && !element) return given.slice(at);
+    return given[at] ? [given[at]] : tested ? [] : [call];
+  });
 }
 
 /** Whether code gives a variable or a part of the object in it another value, as in `o.a.b = 1`. */

@@ -93,7 +93,12 @@ test('strict store checking is opt-in through check and its config', () => {
       /** @ensures result === true */
       isNumber(): boolean { return typeof this.n === 'number'; }
     }
-    export function change(c: Counter): void { (c as any).set('x'); }
+    export function change(value: any) {
+      const tmp = { n: value };
+      const alias = tmp;
+      alias.n = value;
+      return tmp;
+    }
   `,
   );
   const check = (...args: string[]) => JSON.parse(run('check', 'counter.ts', '--json', ...args).stdout);
@@ -103,7 +108,9 @@ test('strict store checking is opt-in through check and its config', () => {
   );
   write('verify.config.js', 'export default { strictStores: true }');
   expect(check()).toEqual(strict);
-  expect(check('--no-strict-stores')).toEqual(check('--no-config'));
+  const ordinary = check('--no-config');
+  expect(ordinary.verified).toContain('Counter.isNumber');
+  expect(check('--no-strict-stores')).toEqual(ordinary);
 }, 60000);
 
 test('checked frames accept a proved call by default', () => {
