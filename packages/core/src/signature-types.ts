@@ -19,6 +19,38 @@ export interface Given {
 const stated = (node: ts.ParameterDeclaration | ts.SignatureDeclaration): ts.TypeNode | undefined =>
   node.type ?? (ts.isParameter(node) ? commentType(node) : commentReturnType(node));
 
+/** A fully typed arrow can stand on its own when every signature admits just its result.
+ * Check parameters in the direction of a call, including omitted arguments and rest elements.
+ */
+function explicitArrow(fn: ts.ArrowFunction, signatures: ts.Signature[], checker: ts.TypeChecker) {
+  if (!fn.type || fn.typeParameters || fn.parameters.some((p) => !p.type || p.initializer)) return false;
+  const result = checker.getTypeFromTypeNode(fn.type);
+  const element = (type: ts.Type) => checker.isArrayType(type) && checker.getIndexTypeOfType(type, ts.IndexKind.Number);
+  return signatures.every((signature) => {
+    if (
+      signature.typeParameters ||
+      checker.getTypePredicateOfSignature(signature) ||
+      signature.getReturnType() !== result
+    )
+      return false;
+    const last = signature.parameters.at(-1);
+    const rest =
+      last?.valueDeclaration && ts.isParameter(last.valueDeclaration) && last.valueDeclaration.dotDotDotToken;
+    return fn.parameters.every((param, i) => {
+      const taken = checker.getTypeAtLocation(param);
+      if (rest && i >= signature.parameters.length - 1) {
+        const given = element(checker.getTypeOfSymbol(last!));
+        const own = param.dotDotDotToken ? element(taken) : param.questionToken && taken;
+        return !!given && !!own && checker.isTypeAssignableTo(given, own);
+      }
+      const supplied = signature.parameters[i];
+      if (param.dotDotDotToken) return false;
+      if (!supplied) return !!param.questionToken;
+      return checker.isTypeAssignableTo(checker.getTypeOfSymbol(supplied), taken);
+    });
+  });
+}
+
 /** The type that `F<int>` gives the type parameter `T` of `F`. */
 function argument(node: ts.TypeNode, type: ts.TypeNode, checker: ts.TypeChecker) {
   if (!ts.isTypeReferenceNode(node) || !ts.isTypeReferenceNode(type)) return;
@@ -37,6 +69,14 @@ export function constantType(fn: ts.Node, checker: ts.TypeChecker): Given | unde
   const refuse = (problem: string): Given => ({ params: [], result: undefined, type, problem });
   const whole = checker.getTypeFromTypeNode(type);
   const [signature, ...others] = checker.getSignaturesOfType(whole, ts.SignatureKind.Call);
+  if (
+    signature &&
+    !whole.isUnion() &&
+    (others.length || fn.parameters.at(-1)?.dotDotDotToken) &&
+    checker.isTypeAssignableTo(checker.getTypeAtLocation(fn), whole) &&
+    explicitArrow(fn, [signature, ...others], checker)
+  )
+    return { params: [], result: undefined, type };
   if (!signature || others.length || whole.isUnion()) return refuse('it does not have exactly one call signature');
   if (signature.typeParameters?.length) return refuse('its signature has type parameters');
   if (checker.getTypePredicateOfSignature(signature)) return refuse('its result is a type predicate');
