@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { reviewContracts } from '@verifyscript/core';
-import { modules } from '../../scripts/self-options.js';
+import { modules } from './self-options.js';
 
 const target = 'study-results';
 mkdirSync(target, { recursive: true });
@@ -19,7 +19,7 @@ const baseline = readFileSync('target/verification/scripts/three-baseline.txt', 
   .slice(2)
   .filter((line) => !line.startsWith('rejected:'));
 writeFileSync(join(target, 'inventory.json'), JSON.stringify(baseline));
-const files = [...new Set(baseline.map((line) => join('target/src', line.split('#')[0])))];
+const files = [...new Set(baseline.map((line) => join('target/src', line.split('#')[0]!)))];
 for (let i = 0; i < files.length; i += 3) {
   const result = spawnSync(
     process.execPath,

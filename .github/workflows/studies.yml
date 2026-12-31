@@ -90,7 +90,7 @@ jobs:
             src
             verification/scripts
           persist-credentials: false
-      - run: pnpm exec tsx studies/expansion/extra-reviews.mts
+      - run: pnpm exec tsx scripts/extra-reviews.ts
       - uses: actions/upload-artifact@v7
         if: always()
         with:
