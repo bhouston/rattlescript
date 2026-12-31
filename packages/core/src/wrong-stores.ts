@@ -49,7 +49,7 @@ import { anyArguments, canName, changes, keyOf, outsideStores } from './outside-
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
 import { bindingOf, isGlobal, namesOf } from './scopes.js';
 import { sharedArrays } from './shared-arrays.js';
-import { beforeGuard, testedCast } from './tested-casts.js';
+import { beforeGuard, finiteCast, testedCast } from './tested-casts.js';
 import {
   element,
   heldArray,
@@ -66,6 +66,7 @@ import {
   wrongCopy,
 } from './undone-checks.js';
 import { visitAll } from './untrusted.js';
+import { Unsupported } from './unsupported.js';
 import type { Location } from '@verifyscript/ir';
 
 /**
@@ -915,6 +916,24 @@ export function wrongStores(
   };
   const isRight = (value: ts.Expression, target: ts.Type) =>
     testedCast(value, checker) && checker.isTypeAssignableTo(checker.getTypeAtLocation(value), target);
+  // A reader need not call Number itself, so its own checks of built-ins do not protect the guard.
+  let finiteIntact: boolean | undefined;
+  const keepsFinite = (file: ts.SourceFile) => {
+    try {
+      const writes = namedWrites(file);
+      return (
+        !writes.text &&
+        !writes.refused.size &&
+        !writes.globals.has('Number') &&
+        !writes.bindings.has('Number') &&
+        !writes.properties.has('isFinite') &&
+        !writes.shadowing.some(({ node }) => ts.isIdentifier(node) && node.text === 'Number')
+      );
+    } catch (error) {
+      if (error instanceof Unsupported) return false;
+      throw error;
+    }
+  };
   const inElement = (path: ReadPath) => (path[0] === element ? path.slice(1) : path);
   /** The first parameter of the callback to `xs.forEach` takes its value from `xs`. */
   const callbackArray = (parameter: ts.Node | false | undefined) => {
@@ -962,6 +981,8 @@ export function wrongStores(
     if (ts.isNonNullExpression(value) && hidesNil(value, target, checker))
       return { message: `${value.getText()} hides that the value is missing` };
     if (ts.isAssertionExpression(value) || castType(value)) {
+      if (!path.length && finiteCast(value, checker) && (finiteIntact ??= [...files, ...apart].every(keepsFinite)))
+        return mismatch(checker.getNumberType(), target);
       const from = unwrap(value);
       const [given, chosen] = [from, value].map((at) => checker.getNonNullableType(checker.getTypeAtLocation(at)));
       const parts = partsOf(given!);

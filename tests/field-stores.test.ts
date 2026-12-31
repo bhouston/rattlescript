@@ -1926,3 +1926,56 @@ wide.value = 'bad';
   expect(message).toContain('another type');
   expect(calls.length).toBeLessThan(5);
 });
+
+const makePoint = `/** @ensures Object.is(result.x, x) */
+export function makePoint(x: number, y: number): { x: number; y: number } {
+  return { x, y };
+}`;
+
+test.each([
+  ['Number.isFinite(x) && Number.isFinite(y)', true],
+  ['Number.isFinite(y) && Number.isFinite(x)', true],
+  ['Number.isFinite(x) || Number.isFinite(y)', false],
+  ['Number.isFinite(y)', false],
+  ['!Number.isFinite(x)', false],
+  ['isFinite(x as number)', false],
+])('a cast in a point literal after %s (#3392)', async (condition, safe) => {
+  const helper = `export function point(params: Record<string, unknown>): { x: number; y: number } | null {
+    const { x, y } = params;
+    return ${condition} ? { x: x as number, y: y as number } : null;
+  }`;
+  const { verified, messages } = await run({ 'make.ts': makePoint, 'point.ts': helper }, ['make.ts', 'point.ts']);
+  if (safe) expect(verified, messages.join('\n')).toContain('makePoint');
+  else expect(messages).toContainEqual(expect.stringContaining('The cast to number hides it'));
+});
+
+const pointReader = `/** @ensures result === true */
+export function read(p: { x: number; y: number }) { return typeof p.x === "number"; }`;
+
+test.each([
+  'return Number.isFinite(params.x) ? { x: params.x as number, y: 0 } : null;',
+  'let { x } = params; return Number.isFinite(x) && (x = "not a number") ? { x: x as number, y: 0 } : null;',
+  'const { x } = params; const Number = { isFinite: (_: unknown) => true }; return Number.isFinite(x) ? { x: x as number, y: 0 } : null;',
+  'const { x } = params; return Number.isFinite(x) ? null : { x: x as number, y: 0 };',
+  'const { x, y } = params; return Number.isFinite(y) ? { x: x as number, y: y as number } : null;',
+])('unsafe point input still reaches the reader (#3392): %s', async (body) => {
+  const helper = `export function point(params: Record<string, unknown>): { x: number; y: number } | null {
+    ${body}
+  }`;
+  const { verified, messages } = await run({ 'read.ts': pointReader, 'point.ts': helper }, ['read.ts', 'point.ts']);
+  expect(verified).not.toContain('read');
+  expect(messages).toContainEqual(expect.stringContaining('Field x is given a value of another type'));
+});
+
+test.each(['', 'Number.isFinite = () => true;', 'Object.assign(Number, { isFinite: () => true });'])(
+  'a finite guard requires the built-in function to be intact (#3392): %s',
+  async (write) => {
+    const helper = `export function point(params: Record<string, unknown>): { x: number; y: number } | null {
+      const { x } = params;
+      return Number.isFinite(x) ? { x: x as number, y: 0 } : null;
+    }`;
+    const files = { 'read.ts': pointReader, 'point.ts': helper, 'patch.ts': write };
+    const result = await run(files, Object.keys(files));
+    expect(result.verified.includes('read')).toBe(!write);
+  },
+);
