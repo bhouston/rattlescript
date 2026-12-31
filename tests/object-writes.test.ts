@@ -1268,3 +1268,24 @@ test('a call that changes an object supplies omitted and undefined scalar argume
     witness: { 'a.value': '0' },
   });
 });
+
+test('an argument that might be undefined cannot bypass the scalar default', async () => {
+  const source = `type Account = { value: bigint };
+  /** @ensures a.value === n */
+  function set(a: Account, n: bigint | undefined = 3n): void { a.value = n; }
+  /** @requires x === undefined
+   * @ensures a.value === 1n */
+  export function wrong(a: Account, x: bigint | undefined): void { set(a, x); }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).not.toContain('wrong');
+  expect(messages(report)).toEqual([expect.stringContaining('Expected bigint, got bigint|undefined')]);
+});
+
+test('an object default cannot stand for a scalar', async () => {
+  const source = `type Account = { value: bigint };
+  /** @ensures true */
+  export function reset(a: Account = { value: 0n }): void { a.value = 1n; }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual([]);
+  expect(messages(report).join()).toContain('Use a scalar literal as the default');
+});
