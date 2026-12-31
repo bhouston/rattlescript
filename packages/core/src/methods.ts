@@ -85,6 +85,7 @@ import { visitAll } from './untrusted.js';
 import { isEnumValue } from './refused-features.js';
 import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
+import { clauseSyntax } from './clause-syntax.js';
 import { commentReturnType, commentType } from './syntax.js';
 
 // Dispatch in isolated mode is static. A class is identified by its declaration,
@@ -2887,6 +2888,7 @@ export class Methods {
         if (member && field?.key !== key) continue;
         const first = misfitOf(node, misfits, { key: member ? undefined : key, scalar, checking, mayCall });
         if (!first || this.mayHold(field?.object ?? object, cls) !== true) continue;
+        if (!member && first.passed && fieldRead(cls, checking, key) === 'cleared') continue;
         const path = member ? key + '.' + member : key;
         const call = first.passed ? ` from a call in line ${this.lineOf(file, first.start)}` : '';
         return `Field ${path} is given a value of another type in ${this.place(node)}${call}: ${first.message}`;
@@ -3583,6 +3585,72 @@ const isScalarType = (type: ts.TypeNode) =>
   [ts.SyntaxKind.NumberKeyword, ts.SyntaxKind.StringKeyword, ts.SyntaxKind.BooleanKeyword].includes(type.kind) ||
   !!jsdocNumericName(type);
 
+/** A method that only clears fields observes their new values. A length getter
+ * observes the array itself, but none of its elements. Check the contracts too. */
+export function fieldRead(
+  cls: ts.ClassDeclaration,
+  member: ts.ClassElement | undefined,
+  key: string,
+): 'cleared' | 'length' | 'all' {
+  if (
+    !member ||
+    !(ts.isMethodDeclaration(member) || ts.isGetAccessorDeclaration(member)) ||
+    !member.body ||
+    member.parameters.length ||
+    cls.heritageClauses?.length ||
+    classInvariants(cls).length ||
+    isStaticMember(member) ||
+    !ts.isClassDeclaration(member.parent) ||
+    member.parent.name?.text !== cls.name?.text
+  )
+    return 'all';
+  const cleared = new Set<string>();
+  const length = (node: ts.Node): boolean =>
+    ts.isPropertyAccessExpression(node) &&
+    node.name.text === 'length' &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === key &&
+    node.expression.expression.kind === ts.SyntaxKind.ThisKeyword;
+  const getter = ts.isGetAccessorDeclaration(member);
+  if (getter) {
+    const [line, ...rest] = member.body.statements;
+    if (rest.length || !line || !ts.isReturnStatement(line) || !line.expression || !length(line.expression))
+      return 'all';
+  } else {
+    for (const line of member.body.statements) {
+      if (!ts.isExpressionStatement(line) || !ts.isBinaryExpression(line.expression)) return 'all';
+      const { left, operatorToken, right } = line.expression;
+      if (
+        operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+        right.kind !== ts.SyntaxKind.NullKeyword ||
+        !ts.isPropertyAccessExpression(left) ||
+        left.expression.kind !== ts.SyntaxKind.ThisKeyword
+      )
+        return 'all';
+      cleared.add(left.name.text);
+    }
+    if (!cleared.has(key)) return 'all';
+  }
+  const readsMore = (node: ts.Node): boolean => {
+    if (ts.isCallExpression(node) || ts.isElementAccessExpression(node) || node.kind === ts.SyntaxKind.ThisKeyword)
+      return true;
+    if (ts.isPropertyAccessExpression(node))
+      return getter
+        ? !length(node)
+        : node.expression.kind !== ts.SyntaxKind.ThisKeyword || !cleared.has(node.name.text);
+    return !!ts.forEachChild(node, readsMore);
+  };
+  const tags = ts.getJSDocTags(member);
+  if (!tags.some((tag) => tag.tagName.text === 'ensures')) return 'all';
+  for (const tag of tags) {
+    if (tag.tagName.text === 'returns') continue;
+    if (tag.tagName.text !== 'ensures' || typeof tag.comment !== 'string') return 'all';
+    const { source, diagnostics } = clauseSyntax(tag.comment, tag);
+    if (diagnostics.length || readsMore(source)) return 'all';
+  }
+  return getter ? 'length' : 'cleared';
+}
+
 /**
  * Whether the member around a store gives the field a value of its own before it reads it, and runs no other code. Its
  * check then needs only the declared type of the parameters, whatever other code stores there.
@@ -3739,6 +3807,13 @@ function argumentsFor(
   const owner = ts.isConstructorDeclaration(fn) || ts.isVariableDeclaration(fn.parent) ? fn.parent : fn;
   const { name } = owner as ts.NamedDeclaration;
   if (!name || !(ts.isIdentifier(name) || ts.isPrivateIdentifier(name))) return [];
+  // Unary + converts even a mistyped input to a number or throws. The setter's
+  // assignment is still checked against the field type.
+  if (
+    ts.isSetAccessor(fn) &&
+    (param.name === use || (ts.isPrefixUnaryExpression(use.parent) && use.parent.operator === ts.SyntaxKind.PlusToken))
+  )
+    return [];
   if (ts.isSetAccessor(fn))
     return fieldChanges(source).flatMap(({ key, node }) => (key === undefined || key === name.text ? node.parent : []));
   let calls = callsIn.get(source);
@@ -3781,6 +3856,9 @@ function argumentsFor(
       (ts.isElementAccessExpression(callee) && called === undefined) ||
       (callee.kind === ts.SyntaxKind.SuperKeyword && ts.isConstructorDeclaration(fn));
     if (!fits) return [];
+    // A computed call such as callbacks[key]() cannot invoke a class constructor.
+    if (ts.isConstructorDeclaration(fn) && ts.isCallExpression(call) && callee.kind !== ts.SyntaxKind.SuperKeyword)
+      return [];
     const method = ts.isClassDeclaration(fn.parent) && !ts.isConstructorDeclaration(fn) ? fn.parent : undefined;
     if (method && mayCall && isAccess(callee) && !mayCall(callee.expression, method)) return [];
     const given = call.arguments ?? [];

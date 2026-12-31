@@ -37,6 +37,8 @@ interface Run {
   call?: ts.CallExpression;
   /** For each parameter, whether it certainly gets another object than the new one. */
   others?: boolean[];
+  /** The base constructor is entered by an explicit super() with no arguments. */
+  emptySuper?: boolean;
 }
 /**
  * What a value can be: the new object, one that is possibly another object in some call, a function, or a value such as
@@ -1021,6 +1023,8 @@ function walk(
   };
   /** The body of the code that runs, if it certainly runs on the new object. */
   let body: ts.Node | undefined;
+  /** A synchronous method called as a statement, whose return value the caller discards. */
+  let discarded: Code | undefined;
   /** Whether a member that is checked runs. Its proof takes in the code of the members that it calls. */
   let checked = false;
   let emptyReturn: ts.Node | undefined;
@@ -1580,9 +1584,10 @@ function walk(
       ? [value.code.pos, value.self, value.weak, ...(value.also ?? []).map(textOf)].join('/')
       : value;
 
+  let omittedIn: Code | undefined;
   /** Run code with its arguments. */
   function run(
-    { code, self, guess, also, weak, bound, call, others }: Run,
+    { code, self, guess, also, weak, bound, call, others, emptySuper }: Run,
     given: (Known | undefined)[],
     sure = false,
     present?: ts.Symbol,
@@ -1606,7 +1611,14 @@ function walk(
       return;
     }
     if (args.some(isObject) || self) sources.add(code.getSourceFile());
+    const ignoresResult =
+      !!call &&
+      ts.isExpressionStatement(call.parent) &&
+      ts.isMethodDeclaration(code) &&
+      !isGenerator(code) &&
+      !(ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async);
     const id = [
+      ignoresResult,
       patched,
       leaked,
       capturing.size,
@@ -1619,6 +1631,7 @@ function walk(
       '',
       ...args.map(textOf),
       others,
+      emptySuper,
       revision,
       self,
       sure,
@@ -1658,12 +1671,14 @@ function walk(
     const previous = argumentsOf.get(code);
     argumentsOf.set(code, args);
     const start = copy(set);
-    const outer = [exits, breaks, body, checked, setterValue, emptyReturn, caught] as const;
+    const outer = [exits, breaks, body, checked, setterValue, emptyReturn, caught, omittedIn, discarded] as const;
     caught ||= !!(ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async);
     emptyReturn = checked || invariant ? undefined : emptyReturnGuard(code);
+    omittedIn = emptySuper ? code : undefined;
     setterValue = present;
     checked ||= isChecked(code);
     body = sure ? code.body : undefined;
+    discarded = ignoresResult ? code : undefined;
     exits = [];
     breaks = [];
     const known = new Set(strangers);
@@ -1687,7 +1702,7 @@ function walk(
     if (ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async || isGenerator(code)) set = both(start, set);
     // Another function, which does not throw, can run instead of this one.
     if (guess) set ??= start;
-    [exits, breaks, body, checked, setterValue, emptyReturn, caught] = outer;
+    [exits, breaks, body, checked, setterValue, emptyReturn, caught, omittedIn, discarded] = outer;
     strangers = known;
     if (previous) argumentsOf.set(code, previous);
     else argumentsOf.delete(code);
@@ -2082,6 +2097,7 @@ function walk(
 
   function call(node: ts.CallExpression | ts.NewExpression, self: boolean) {
     const sharedBeforeCall = escaped;
+    const leakedBeforeCall = leaked;
     const callee = unwrap(node.expression);
     // `f(...[a, b])` is `f(a, b)`.
     const args = [...(node.arguments ?? [])].flatMap((arg) =>
@@ -2102,7 +2118,13 @@ function walk(
         .slice(at + 1)
         .map(constructorOf)
         .find(Boolean);
-      construct(at + 1, passed(args, self, code ? [{ code, self: true }] : []), always, (to) => othersIn(to, args));
+      construct(
+        at + 1,
+        passed(args, self, code ? [{ code, self: true }] : []),
+        always,
+        (to) => othersIn(to, args),
+        node.arguments?.length === 0,
+      );
       initialize(chain[at]!, always);
       return;
     }
@@ -2114,6 +2136,8 @@ function walk(
     } else if (!target) visit(callee, self);
     for (const arg of args) if (!isFunctionValue(arg)) look(arg, self);
     if (!set) return;
+    // An argument can expose the object during evaluation, as in callback(this.start()).
+    if (wide && !leakedBeforeCall && leaked) outside(node, self);
     const values = passed(args, self, typeof target === 'object' ? [target, ...(target.also ?? [])] : []);
     if (wide && isAccess(callee)) {
       if (callbacks.size) {
@@ -2345,6 +2369,9 @@ function walk(
       return parent.initializer !== node || (!!symbol && isFixed(symbol, checker));
     }
     if (ts.isExpressionStatement(parent) || ts.isTypeOfExpression(parent)) return true;
+    // A fluent method can return this without giving any other code access to it.
+    if (discarded && ts.isReturnStatement(parent) && ts.findAncestor(parent, ts.isFunctionLike) === discarded)
+      return true;
     if (ts.isBinaryExpression(parent)) {
       const { kind } = parent.operatorToken;
       return equal.includes(kind) || unequal.includes(kind);
@@ -2524,6 +2551,29 @@ function walk(
     return ts.isVariableDeclaration(d) && !!d.initializer && isOther(d.initializer);
   }
 
+  /** An explicit super() leaves a plain parameter undefined until its first use. */
+  function skippedBySuper(node: ts.Node, test: ts.Expression) {
+    if (!omittedIn || node.parent !== omittedIn.body || !ts.isBinaryExpression(test)) return false;
+    const { left, right, operatorToken } = test;
+    if (operatorToken.kind !== ExclamationEqualsEqualsToken || !ts.isIdentifier(left) || !ts.isIdentifier(right))
+      return false;
+    const symbol = checker.getSymbolAtLocation(right);
+    const parameter = checker.getSymbolAtLocation(left);
+    if (!symbol || !checker.isUndefinedSymbol(symbol) || parameter?.declarations?.length !== 1) return false;
+    const [declaration] = parameter.declarations;
+    if (!declaration || !ts.isParameter(declaration) || declaration.parent !== omittedIn || declaration.dotDotDotToken)
+      return false;
+    if (omittedIn.parameters.some((p) => !!p.initializer || !ts.isIdentifier(p.name))) return false;
+    // A function below the test can run before it, including assignments through destructuring or direct eval.
+    // Require every reference to the parameter to be within this guarded statement.
+    const used = (at: ts.Node): boolean => {
+      if (at === node) return false;
+      if (ts.isIdentifier(at)) return at.text === 'eval' || at.text === left.text;
+      return !!ts.forEachChild(at, used);
+    };
+    return !used(omittedIn.body);
+  }
+
   function visit(node: ts.Node, self: boolean): void {
     if (found || !set) return;
     if (wide) {
@@ -2580,7 +2630,11 @@ function walk(
         const from = isSuper ? chain.indexOf(ts.findAncestor(node, ts.isClassLike)!) + 1 : 0;
         if (key !== undefined && isSuper) get(node, key, from);
         else if (key !== undefined) through(node.expression, self, () => get(node, key));
-        else if (wide) for (const one of reached!().step(node).reads) readAll(one.node);
+        else if (wide)
+          for (const { node: at, key: name } of reached!().step(node).reads) {
+            if (name === undefined) readAll(at);
+            else maybe(() => get(at, name, from));
+          }
       }
     } else if (ts.isBinaryExpression(node)) {
       const op = node.operatorToken.kind;
@@ -2654,6 +2708,7 @@ function walk(
         ? [node.expression, node.thenStatement, node.elseStatement]
         : [node.condition, node.whenTrue, node.whenFalse];
       next(test);
+      if (skippedBySuper(node, test)) return next(no);
       const before = copy(set);
       assume(test!, true, self);
       next(yes);
@@ -2799,7 +2854,13 @@ function walk(
   }
 
   /** Run `new` from the class at a place of the chain on. */
-  function construct(at: number, args: (Known | undefined)[], sure: boolean, others?: (code: Code) => boolean[]) {
+  function construct(
+    at: number,
+    args: (Known | undefined)[],
+    sure: boolean,
+    others?: (code: Code) => boolean[],
+    emptySuper = false,
+  ) {
     const own = chain[at];
     const heir = chain[at - 1];
     // A base class without a source can run the members that this class replaces, now and later.
@@ -2824,9 +2885,9 @@ function walk(
     }
     if (!own) return;
     const code = constructorOf(own);
-    if (!code) construct(at + 1, args, sure, others);
+    if (!code) construct(at + 1, args, sure, others, emptySuper);
     if (!code || !own.heritageClauses?.some((c) => c.token === ts.SyntaxKind.ExtendsKeyword)) initialize(own, sure);
-    if (code) run({ code, self: true, ...(others && { others: others(code) }) }, args, sure);
+    if (code) run({ code, self: true, emptySuper, ...(others && { others: others(code) }) }, args, sure);
   }
 
   // The arguments are older than the new object.

@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { ambient } from './class-fields.js';
-import { unwrap } from './constant-tables.js';
+import { tableOf, tableProblem, unwrap } from './constant-tables.js';
 import { platformFile } from './library.js';
 import { isAccess, memberKey } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
@@ -214,6 +214,33 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
     return type.isStringLiteral() || type.isNumberLiteral() ? String(type.value) : undefined;
   };
 
+  /** A const for-in key can name only the entries of an unchanged object table.
+   * As for other table reads, the program must leave Object.prototype alone. */
+  const loopKeys = (key: ts.Expression) => {
+    if (!ts.isIdentifier(key)) return;
+    const variable = resolveSymbol(key, checker)?.valueDeclaration;
+    if (!variable || !ts.isVariableDeclaration(variable) || !ts.isVariableDeclarationList(variable.parent)) return;
+    const loop = variable.parent.parent;
+    if (
+      !(variable.parent.flags & ts.NodeFlags.Const) ||
+      !ts.isForInStatement(loop) ||
+      !ts.isIdentifier(loop.expression)
+    )
+      return;
+    const d = resolveSymbol(loop.expression, checker)?.valueDeclaration;
+    if (
+      !d ||
+      !ts.isVariableDeclaration(d) ||
+      !ts.isIdentifier(d.name) ||
+      !ts.isExternalModule(d.getSourceFile()) ||
+      !ts.isSourceFile(d.parent.parent.parent)
+    )
+      return;
+    const table = tableOf(d);
+    if (typeof table === 'object' && table.kind === 'object' && !tableProblem(d, table, ts.isNumericLiteral))
+      return table.entries.map(({ name }) => name!);
+  };
+
   /** The functions that a member of an object can be. */
   function members(type: ts.Type, key: string, node?: ts.Node, seen = new Set<ts.Node>()): Body[] | undefined {
     const found: Body[] = [];
@@ -423,7 +450,11 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
         // An element of a list.
         if (!(typeOf((node as ts.ElementAccessExpression).argumentExpression).flags & NumberLike)) {
           add(anyAccessor(type, stored ? isSetter : isWritten(node) ? () => true : isGetter));
-          if (!stored) reads.push({ node, type });
+          if (!stored) {
+            const keys = loopKeys((node as ts.ElementAccessExpression).argumentExpression);
+            if (keys) for (const key of keys) reads.push({ node, type, key });
+            else reads.push({ node, type });
+          }
         }
       } else if (!isValue(type)) {
         add(accessors(type, key));

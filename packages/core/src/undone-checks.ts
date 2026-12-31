@@ -1028,6 +1028,7 @@ function wrongResult(
   context: Context,
   /** The functions on the way here, each with the overload of the call. */
   seen: (Omit<Result, 'value'> & { fn: ts.Node; declared: ts.Node | undefined })[] = [],
+  dereferenced = false,
 ): string | undefined {
   const { value, defined: replaced, awaited } = result;
   const { checker, passed } = context;
@@ -1086,7 +1087,8 @@ function wrongResult(
     const wrong = (result: ts.Expression | undefined): string | undefined => {
       if (!result && defined) return;
       const given = result ? typeOf(checker.getTypeAtLocation(result)) : checker.getUndefinedType();
-      const type = defined ? checker.getNonNullableType(given) : given;
+      // Reading the call result rules out a missing object, not missing members or a promise's fulfillment.
+      const type = defined || (dereferenced && !awaits) ? checker.getNonNullableType(given) : given;
       if (!fits(type) || standsForObject(type, target, checker)) return checker.typeToString(type);
       const plain = result && plainValue(result, target, checker);
       if (plain) return checker.typeToString(plain);
@@ -1198,6 +1200,43 @@ function targetType(node: ts.Expression, checker: ts.TypeChecker): ts.Type | und
   return property ? checker.getTypeOfSymbol(property) : checker.getIndexTypeOfType(object, ts.IndexKind.Number);
 }
 
+/** A prior unconditional member read would have thrown before a missing call result could reach this argument. */
+function dereferencedArgument(value: ts.Expression, call: ts.CallExpression, checker: ts.TypeChecker): boolean {
+  if (!ts.isIdentifier(value)) return false;
+  const symbol = checker.getSymbolAtLocation(value);
+  const d = symbol?.valueDeclaration;
+  if (
+    !d ||
+    !ts.isVariableDeclaration(d) ||
+    !ts.isIdentifier(d.name) ||
+    !ts.isVariableDeclarationList(d.parent) ||
+    !(d.parent.flags & ts.NodeFlags.Const) ||
+    d.initializer !== call
+  )
+    return false;
+  const reads = (test: ts.Expression): boolean => {
+    if (ts.isBinaryExpression(test) && test.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+      return reads(test.left);
+    return (
+      ts.isPropertyAccessExpression(test) &&
+      !test.questionDotToken &&
+      ts.isIdentifier(test.expression) &&
+      checker.getSymbolAtLocation(test.expression) === symbol
+    );
+  };
+  // Do not cross a function declaration. Its body can run before a preceding statement.
+  for (let at: ts.Node = value; !ts.isSourceFile(at) && !ts.isFunctionLike(at); at = at.parent) {
+    const parent = at.parent;
+    if (ts.isIfStatement(parent) && parent.expression !== at && reads(parent.expression)) return true;
+    if (
+      ts.isBlock(parent) &&
+      parent.statements.some((s) => s.end <= at.pos && ts.isIfStatement(s) && reads(s.expression))
+    )
+      return true;
+  }
+  return false;
+}
+
 /** The calls behind a value that can return another type than the declared one. */
 const wrongResults = (
   store: ts.Node,
@@ -1207,7 +1246,11 @@ const wrongResults = (
   target?: ts.Type,
 ): HiddenMisfit[] =>
   results(value, context.checker, { defined: added, awaited: false }).flatMap((result) => {
-    const type = wrongResult(result, context);
+    const read =
+      store === value &&
+      ts.isCallExpression(result.value) &&
+      dereferencedArgument(value, result.value, context.checker);
+    const type = wrongResult(result, context, [], read);
     if (!type) return [];
     if (type === anything)
       return target && !takesAnything(target) ? [{ store, message: voidMessage(result.value), nullable: false }] : [];

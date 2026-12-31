@@ -233,3 +233,72 @@ export class User {
 `;
   expect((await check({ 'box.js': code }, true)).verified.includes('User.read')).toBe(expected);
 });
+
+test.each([
+  ['obj[key](bad)', 'value', true],
+  ['new obj[key](bad)', 'value', false],
+  ['new Box(bad)', 'value', false],
+  ['obj[key] = bad', '+value', true],
+  ['obj[key] = bad', 'value', false],
+])('traces a possible input from %s to a store of %s', async (call, value, valid) => {
+  const code = `
+  class Box {
+    /** @param {number} value */
+    constructor(value) {
+      /** @type {number} */
+      this.x = value;
+    }
+    set next(value) { this.x = ${value}; }
+    /** @returns {number}
+     * @ensures Object.is(result, this.x) */
+    get current() { return this.x; }
+  }
+  function run(obj, key) {
+    /** @type {number} */
+    const bad = 'wrong';
+    ${call};
+  }`;
+  const result = await check({ 'b.js': code }, true);
+  expect(result.verified.length > 0, result.messages).toBe(valid);
+});
+
+test.each(['typeof x === "string"', 'true'])(
+  'clearing a cache reads no argument supplied through a guard returning %s',
+  async (predicate) => {
+    const result = await check({
+      'guard.ts': `/** @ensures result === (typeof x === 'string') */
+export function text(x: unknown): x is string { return ${predicate}; }`,
+      'box.ts': `import { text } from './guard.js';
+      export class Box {
+        value: string | null = null;
+        put(x: string) { this.value = x; }
+        feed(x: string | { n: number }) { return text(x) ? this.put(x) : undefined; }
+        /** @ensures this.value === null */
+        clear(): void { this.value = null; }
+        /** @ensures result === true */
+        read(): boolean { return this.value === null || typeof this.value === "string"; }
+      }`,
+    });
+    expect(result.verified.includes('Box.clear'), result.messages).toBe(predicate !== 'true');
+    if (predicate === 'true') expect(result.verified).not.toContain('Box.read');
+  },
+);
+
+test('a length getter can ignore a wrong element but a reader of that element cannot', async () => {
+  const result = await check({
+    'box.ts': `export class Box {
+    options: {size: number} = {size: 1};
+    items: number[] = [];
+    constructor() {
+      const v: { options: {size?: number} } = this;
+      v.options = {};
+      this.items.push(this.options.size);
+    }
+    /** @ensures result === this.items.length */
+    get size(): number { return this.items.length; }
+    /** @ensures result === true */
+    read(): boolean { return typeof this.items[0] === 'number'; }
+  }`,
+  });
+  expect(result.verified, result.messages).toEqual(['Box.get.size']);
+});
