@@ -1639,3 +1639,44 @@ test('an ordinary receiver passed to a method does not change a built-in', async
   });
   expect(report.verified).toEqual(['Joiner.joinAll', 'joined']);
 });
+
+const routerMatch = `interface Router { name: string; match(path: string): boolean }
+export function match(this: Router, path: string): boolean {
+  this.match = (p) => p === '/';
+  return path === '/';
+}`;
+const hasDrive = `/** @ensures none: implies(path === '', !result) */
+export const hasDrive = (path: string): boolean => path.match(/^([A-Za-z]):/) !== null`;
+const driveProject = (router: string, path = hasDrive) => {
+  const project = write({
+    'tsconfig.json': config({ strict: true, module: 'esnext', moduleResolution: 'bundler' }),
+    'router.ts': router,
+    'path.ts': path,
+  });
+  const { files, compilerOptions, skipped } = loadProject([], { project });
+  return verify(files, { compilerOptions, otherFiles: skipped });
+};
+
+test('a router with a declared this cannot replace the match method of strings', async () => {
+  expect((await driveProject(routerMatch)).verified).toContain('hasDrive');
+  const wrong = await driveProject(routerMatch, hasDrive.replace('!result', 'result'));
+  expect(wrong.diagnostics).toContainEqual(
+    expect.objectContaining({
+      line: 1,
+      clause: 'none',
+      message: 'Postcondition failed',
+      counterexample: expect.objectContaining({ path: '""' }),
+    }),
+  );
+});
+
+test.each([
+  routerMatch + '\nconst p = String.prototype; match.call(p as any, "");',
+  routerMatch + '\nmatch.call(Object.getPrototypeOf(""), "");',
+  'export function patch(this: any) { this.match = () => []; }',
+  'export function patch(this: String) { this.match = () => null; }',
+])('a possible String.prototype write still blocks match with %s', async (source) => {
+  const report = await driveProject(source);
+  expect(report.verified).not.toContain('hasDrive');
+  expect(report.diagnostics.map((d) => d.message).join()).toContain('The method match may be replaced');
+});

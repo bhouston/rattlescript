@@ -155,6 +155,21 @@ type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 export const isAccess = (node: ts.Node): node is Access =>
   ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
 
+// A prototype can reach a parameter through a cast, a call or a chain of aliases.
+// Count literal keys too, including those kept in local constants.
+const prototypeAccess = new WeakMap<ts.SourceFile, boolean>();
+export function mentionsPrototype(file: ts.SourceFile): boolean {
+  const cached = prototypeAccess.get(file);
+  if (cached !== undefined) return cached;
+  const visit = (node: ts.Node): boolean =>
+    ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
+      ['prototype', '__proto__', 'getPrototypeOf'].includes(node.text)) ||
+    !!ts.forEachChild(node, visit);
+  const found = visit(file);
+  prototypeAccess.set(file, found);
+  return found;
+}
+
 /** The name of the member that an access reads, or undefined for a key known only at run time. */
 export function accessKey(node: Access) {
   if (ts.isPropertyAccessExpression(node)) return node.name;

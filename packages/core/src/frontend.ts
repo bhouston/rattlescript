@@ -79,6 +79,7 @@ import {
   foreignWrites,
   freshTag,
   memberKey,
+  mentionsPrototype,
   namedWrites,
   replacesDeclarations,
   unwrap,
@@ -3930,6 +3931,7 @@ export function lower(
   // the prototype of a function or a class of the project, unless code gives that one another prototype, nor on a
   // constant with an object literal. For any other object, neither its type nor `new` is a proof: TypeScript accepts a
   // Set for a class with only some of its members, and a constructor can return one.
+  let exposedString: boolean | undefined;
   let exposedRegex: boolean | undefined;
   const mayBeBuiltin = (given: ts.Expression, key: string) => {
     const object = unwrap(given);
@@ -3937,6 +3939,24 @@ export function lower(
     if (code)
       return (ts.isClassLike(code) && !!code.heritageClauses) || prototypes.some((other) => !other || other === code);
     const declared = ts.isIdentifier(object) && resolveSymbol(object, checker)?.valueDeclaration;
+    // A typed receiver can be supplied by call or apply. Keep the write if the project
+    // can pass the prototype under a different type or the declared type admits strings.
+    if (key === 'match' && given.kind === ts.SyntaxKind.ThisKeyword) {
+      const fn = ts.findAncestor(given, ts.isFunctionLike);
+      const self = fn && ts.isFunctionDeclaration(fn) && fn.parameters[0];
+      if (self && self.name.getText() === 'this' && self.type) {
+        const receiver = checker.getTypeFromTypeNode(self.type);
+        const boxedString = checker.getApparentType(checker.getStringType());
+        if (
+          receiver.flags & ts.TypeFlags.Object &&
+          receiver.getProperty(key) &&
+          !checker.isTypeAssignableTo(boxedString, receiver)
+        ) {
+          exposedString ??= [...all].some(mentionsPrototype);
+          if (!exposedString) return false;
+        }
+      }
+    }
     // RegExp.prototype is not callable. An assignment to an unchanged callable parameter
     // cannot patch its test method unless code passes the prototype under a wrong type.
     if (
