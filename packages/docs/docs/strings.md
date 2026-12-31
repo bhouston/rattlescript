@@ -411,20 +411,20 @@ export function fileName(path: string): string {
 }
 ```
 
-A match starts as far to the left as it can, and each quantifier takes as much as it can. VerifyScript models this exactly for patterns where the choice is clear. `split` accepts only these:
+A match starts as far to the left as it can, and each quantifier takes as much as it can. VerifyScript knows the match exactly for patterns where the choice is clear:
 
-- Characters and classes, each with a greedy quantifier or none.
+- Characters and classes, each with a greedy quantifier or none. A group with one alternative counts as its parts, as in `/(a)(ab)/`, if it has no quantifier of its own.
 - Without `$`, one optional part such as `\s*`, then a part of fixed length, then optional parts, as in `/\s*,\s*/`, `/\s+/` and `/\r?\n/`. The first optional part must not match the character after it. After `^`, all parts can be optional.
 - With `^`, a single variable-length part followed by a required delimiter outside its character class. The rest must have fixed length. For example, `name.replace(/^@[^/]+\//, '')` strips an npm scope up to and including the first slash.
-- With `$`, a single part as in `/\/+$/`, a fixed length as in `/\.js$/`, or a first character that no later part matches, as in `/\.[^.]*$/`. With both `^` and `$`, any sequence of parts.
+- With `$`, a single part as in `/\/+$/`, a fixed length as in `/\.js$/`, or a first part that no later part can match and that is one character or can repeat without a limit, as in `/\.[^.]*$/` and `/a+b+$/`. With both `^` and `$`, any sequence of parts.
 
-The result of `replace` is also exact for these forms:
+`split` needs such a pattern, without capturing groups. For `replace`, the result is also exact for these forms:
 
 - Alternatives of which all but the last start with `^`, without the `g` flag, as in `/^0\.?0*|\./`. Each alternative is a pattern from the list above.
 - Single characters as alternatives, as in `/a|b/`, which is the same as `/[ab]/`.
 - With a string literal as the replacement, any pattern whose match and groups have a [known place](#search-and-match). The replacement can use `$1` to `$9`, `$&` and `$$`. So `s.replace(/^"(.+)"$/, '$1')` removes the quotes around a text.
 
-For any other pattern, such as `/ab|c/`, `/<.*?>/`, `/(^|&)a/` or `/^a/m`, the result of `replace` is an unknown string, of which [some facts](#computed-replacements) are known:
+`replace` takes every other pattern that [`test`](#regular-expressions) takes, such as `/ab|c/`, `/<.*?>/`, `/(^|&)a/`, `/^a/m` and `/a(?=b)/`. The result then has an unknown part of the string, which the pattern matches, replaced. [Some facts](#computed-replacements) are known of it:
 
 ```ts
 /** @ensures pem.includes('-') || result === pem */
@@ -433,14 +433,17 @@ export function withoutHeader(pem: string): string {
 }
 ```
 
-If the replacement is a string literal without `$`, the length is known too, up to the difference between the shortest and the longest match. For a pattern with a lookahead, a backreference or an anchor between other parts, the length of a match counts as unknown.
+For a pattern with a lookahead, a backreference or an anchor between other parts, the length of a match counts as unknown.
+
+A `$&` or `$1` in the literal gives the text of the match or the group. The text is exact if the match is, and if the group and the parts before it have a fixed length, as in `s.replace(/([ab])(c)/, '$2$1')`.
 
 The `i` and `s` flags work as in `test`. `split` ignores the `g` flag, and takes no `^` or `$`. Its last part needs a pattern that is one character class, as in `/[\\/]/` or `/\s+/`.
 
-With the `g` flag, `replace` and `replaceAll` change every match. The result is exact for a pattern that matches a single text, as in `s.replace(/_/g, '-')`. With a string literal without `$`, it is also exact for one alternative at the start and one at the end, as in `s.replace(/^\/+|\/+$/g, '')`, if neither can match an empty string. For other patterns it is an unknown string, of which [some facts](#computed-replacements) are known. If the replacement is a string literal without `$`, there are two more:
+With the `g` flag, `replace` and `replaceAll` change every match. The result is exact for a pattern that matches a single text, as in `s.replace(/_/g, '-')`. With a string literal without `$`, it is also exact for one alternative at the start and one at the end, as in `s.replace(/^\/+|\/+$/g, '')`, if neither can match an empty string. For other patterns it is an unknown string, of which [some facts](#computed-replacements) are known. If the replacement is a string literal, there are more:
 
-- how the length can change, from the lengths of the replacement and of the shortest and longest match.
-- which characters are left, for a pattern that matches each character of a class alone, as `/[<>]/` and `/a+|b|cd/` do. Those are the characters outside the class and those of the replacement. No alternative can match an empty string.
+- how the length can change, from the lengths of the replacement and of the shortest and longest match. `$&` and `$1` count with the length of the match or the group, so `s.replace(/[.*]/g, '\\$&')` is at least as long as `s`.
+- the whole result, if the string is a match of the shortest length. So `s.replace(/([A-Z]+)([A-Z][a-z])/g, '$1-$2')` is `'A-Bc'` for `'ABc'`.
+- which characters are left, if the literal has no `$` and the pattern matches each character of a class alone, as `/[<>]/` and `/a+|b|cd/` do. Those are the characters outside the class and those of the replacement. No alternative can match an empty string.
 
 ```ts
 /** @ensures /^[a-z0-9-]*$/.test(result) */
@@ -453,7 +456,7 @@ A contract that needs more, such as `!result.includes('--')` for this function, 
 
 ## Computed replacements
 
-The result of `replace` or `replaceAll` is an unknown string if the replacement contains `$` or is not a string literal, because `$&`, `$1` and other `$` patterns stand for a part of the string. The exception is a literal with `$1` or `$&` whose text has a [known place](#replace-and-split-with-a-regular-expression).
+The result of `replace` or `replaceAll` is an unknown string if the replacement contains `$` or is not a string literal, because `$&`, `$1` and other `$` patterns stand for a part of the string. The exception is a [literal with `$1` or `$&`](#replace-and-split-with-a-regular-expression) whose text is known.
 
 ```ts
 /** @ensures result.startsWith(open) && result.endsWith(close) */
@@ -466,7 +469,7 @@ export function wrapAnsi(open: string, close: string, text: string): string {
 The same holds for `replaceAll` with a pattern that is empty or not a string literal, and for a [regular expression with the `g` flag](#replace-and-split-with-a-regular-expression) that matches more than one text. VerifyScript then knows only that:
 
 - without a match, the result is the string itself. An empty pattern always has a match.
-- `replace` changes only the first match, and a replacement without `$` is put there as it is. For a [regular expression](#replace-and-split-with-a-regular-expression) whose match is not exact, only the length is known.
+- `replace` changes only the first match, and a replacement without `$` is put there as it is. The text before and after the match stays. For a pattern whose match is not known exactly, that match can be any part of the string that the pattern matches.
 - `replaceAll` does not make the string shorter if the pattern is a string and the replacement is at least as long and has no `$`, or if the replacement is a function that keeps the whole match. `replace` with such a function adds at least the length of its other texts, and exactly that if it uses the match once.
 - the same call gives the same result.
 
