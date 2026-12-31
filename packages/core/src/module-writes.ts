@@ -882,6 +882,7 @@ function valueUse(node: ts.Node) {
   if (ts.isPropertyAccessExpression(parent)) return parent.name === node && ts.isIdentifier(node) && globalMember(node);
   return !(
     ts.isTypeNode(parent) ||
+    ((ts.isTypeAliasDeclaration(parent) || ts.isInterfaceDeclaration(parent)) && parent.name === node) ||
     ts.isQualifiedName(parent) ||
     ts.isTypeOfExpression(parent) ||
     ts.isLabeledStatement(parent) ||

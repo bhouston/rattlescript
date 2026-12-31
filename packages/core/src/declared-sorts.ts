@@ -251,7 +251,8 @@ export function scalarUnion(
   const dated = dates && hasDate(type);
   const isArray = (t: ts.Type) => {
     const { name = '', declarations } = t.getSymbol() ?? {};
-    return /^(?:Readonly)?Array$/.test(name) && !!declarations?.every(builtIn);
+    // An ambient augmentation does not change the runtime Array.isArray tag.
+    return /^(?:Readonly)?Array$/.test(name) && !!declarations?.some(builtIn);
   };
   const array = arrays && type.isUnion() && type.types.some(isArray);
   const called = dates && (type.isUnion() ? type.types : [type]).some(isFunction);
@@ -841,6 +842,15 @@ export function scalarSort(
   const value = checker.getNonNullableType(type);
   if (value === type) return declared(primitive(type, node), annotation, checker, policy);
   const nil = nilOf(type);
+  // Void can conceal other return values. Only explicit missing values have no scalar part.
+  if (
+    dates &&
+    (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || (ts.isParameter(node) && !node.initializer)) &&
+    // An optional never parameter also looks like undefined inside the body.
+    !(annotation && checker.getTypeFromTypeNode(annotation).flags & ts.TypeFlags.Never) &&
+    (type.isUnion() ? type.types : [type]).every((part) => part.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined))
+  )
+    return nullable(undefined, nil);
   const names = [nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join(' and ');
   return nullable(declared(primitive(value, node, names), scalarAnnotation(annotation), checker, policy), nil);
 }
