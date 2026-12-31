@@ -579,6 +579,8 @@ export class P {
     ['a generic function', 'this.options = id({ ...this.options, ...x });', undefined, 'const id = <T>(t: T): T => t;'],
     ['a default of a parameter', 'this.options = o;'],
     ['a Record', store, 'Record<string, number | undefined>'],
+    ['a matching template key', store, '{ [k: `s${string}`]: number | undefined }'],
+    ['an object without a declared shape', store, 'object'],
     ['a member of type any', store, '{ size?: any }'],
   ])('a spread that gives undefined through %s is refused', async (_, body, type?: string, code?: string) => {
     const { verified, diagnostics } = await check(spreads(body, type, code), 'ts');
@@ -588,6 +590,7 @@ export class P {
 
   test.each([
     ['a value after it', 'this.options = { ...this.options, ...x, size: x.size ?? this.options.size };'],
+    ['a disjoint template key', store, '{ [k: `a${string}`]: number | undefined }'],
     ['a value after a Record', store.replace(' };', ', size: x.size ?? 1 };'), 'Record<string, number | undefined>'],
     ['a value after an interface', store.replace(' };', ', size: x.size ?? 1 };'), 'I'],
     ['a value in Object.assign', 'this.options = Object.assign({}, this.options, x, { size: x.size ?? 1 });'],
@@ -1035,11 +1038,15 @@ test.each([
   'for (const v of Object.values(V)) this.n = v;',
   'for (const [,v] of Object.entries(V)) this.n = v;',
   'this.options = merge({ size: 1 }, x);',
+  'this.options = combine({ size: 1 }, x);',
+  'this.options = extend({ size: 1 }, x);',
 ])('indirect spread (#2168): %s', async (body) => {
   const program = (good: boolean) => `type Opt = { size: number };
 interface H { options: { size?: number } }
 class K { options: { size?: number } = {}; }
 function merge<T extends object>(a: T, b: Partial<T>): T { return { ...a, ...b }; }
+function combine<T extends object>(a: T, b: Partial<T>): T { return Object.assign({}, a, b); }
+function extend<T, U>(a: T, b: U): T & U { return { ...a, ...b }; }
 export class P {
   options: Opt = { size: 1 };
   n: number = 0;
