@@ -970,7 +970,7 @@ export function wrongStores(
         return [];
       // The members of an array and of a function are not those of a new object.
       const item = part.getNumberIndexType();
-      if (item && checker.isArrayType(part)) return membersOf(item, depth - 1);
+      if (item && checker.isArrayType(part)) return pathsOf(item, depth - 1);
       if (item ?? part.getCallSignatures()[0]) return [];
       return checker
         .getPropertiesOfType(part)
