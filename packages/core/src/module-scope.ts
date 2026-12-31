@@ -6,6 +6,7 @@ import {
   arrowIn,
   filledTable,
   frozenValue,
+  moduleView,
   onlyTested,
   tableOf,
   tableProblem,
@@ -99,6 +100,8 @@ function moduleTable(
     const table = filledTable(d);
     if (table) return table;
   }
+  const view = moduleView(d);
+  if (view) return view;
   if (d.initializer && ts.isIdentifier(d.initializer)) {
     const source = namedConstant(d.initializer, checker, constants);
     if (!source || source.getSourceFile() !== d.getSourceFile() || source.end > d.pos) return;
