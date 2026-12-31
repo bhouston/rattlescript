@@ -356,13 +356,13 @@ export function classesAsJavaScript(
   const classArrays = new Set<ts.TypeAliasDeclaration>();
   // The names of the program have symbols. The numeric types mean the same in every file.
   function annotation(node: ts.TypeNode, same: ts.TypeNode | undefined) {
+    const array = arrayType(same, checker);
     // Inline a scalar record only for fresh method results. A parameter or
     // a method returning an input object must keep the named type.
-    if (same && ts.isMethodDeclaration(same.parent)) {
+    if (!array && same && ts.isMethodDeclaration(same.parent)) {
       const record = aliased(same, checker);
       if (record && jsdocFields(record, 'float64') && returnsLiterals(same.parent)) return type(record);
     }
-    const array = arrayType(same, checker);
     if (!array || array.type === same) return type(node);
     const { element, readonly } = array;
     // A class in another file or in a namespace can share the name of one here.
