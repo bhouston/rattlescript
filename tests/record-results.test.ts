@@ -241,3 +241,18 @@ test('infers the scalar fields of a fresh TypeScript object result', async () =>
   writeFileSync(file, source.replace('count: 1', 'get count(){ return 1; }'));
   expect((await verify([file])).diagnostics.length).toBeGreaterThan(0);
 });
+
+test('empty literal results declared as any still have a proof obligation', async () => {
+  const file = join(dir, 'empty.ts');
+  const source = `/** @ensures true */
+    export function empty(): any { return {}; }`;
+  writeFileSync(file, source);
+  expect(await verify([file])).toMatchObject({ verified: ['empty'], diagnostics: [] });
+  writeFileSync(file, source.replace('true', 'false'));
+  expect((await verify([file])).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: expect.any(Object),
+  });
+  writeFileSync(file, source.replace('true', 'result.count === 1'));
+  expect((await verify([file])).diagnostics.length).toBeGreaterThan(0);
+});
