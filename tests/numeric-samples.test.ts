@@ -56,8 +56,8 @@ test('seeded samples reach an open interval and skip unsupported expressions', (
   };
   expect(numericSample(fn)).toBeUndefined();
   const [sample] = boundedSamples(fn, loc);
-  expect(sample?.[0]).toBeGreaterThan(0.1);
-  expect(sample?.[0]).toBeLessThan(0.9);
+  expect(sample?.row[0]).toBeGreaterThan(0.1);
+  expect(sample?.row[0]).toBeLessThan(0.9);
   expect(boundedSamples(fn, loc)).toEqual([sample]);
   expect(boundedSamples(fn, { ...loc, line: 2 })).toEqual([]);
   expect(boundedSamples({ ...fn, requires: [bin('%', x, x)] }, loc)).toEqual([]);
@@ -147,7 +147,7 @@ test('narrows a sum and a scaled parameter, then checks the original rounded exp
     body: [{ kind: 'return', expr: b, loc }],
     ensures: [{ result: 'r', expr: bin('<', variable('r'), literal(9)) }],
   };
-  const [x, y] = boundedSamples(fn, loc)[0]!;
+  const [x, y] = boundedSamples(fn, loc)[0]!.row as number[];
   expect(x > 0.99 && Math.abs(x) < 1 && x + y <= 10 && y * 2 >= 18).toBe(true);
   expect(boundedSamples({ ...fn, requires: [...fn.requires, bin('>', b, literal(20))] }, loc)).toEqual([]);
 });
