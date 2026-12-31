@@ -1228,7 +1228,12 @@ class Execution {
   }
 
   /** The object of a field access, the entry of a map or the element of a view, which must be inside it. */
-  private place(access: { object: Expr; field: string; index?: Expr; entry?: boolean }, env: Env, path: Bool): Place {
+  private place(
+    access: { object: Expr; field: string; index?: Expr; entry?: boolean },
+    env: Env,
+    path: Bool,
+    count?: Arith,
+  ): Place {
     const { object, index } = access;
     const value = this.object(object, env, path);
     if (!index) return value;
@@ -1245,7 +1250,9 @@ class Execution {
     this.queries.push({
       loc: index.loc,
       message: 'Array index out of bounds',
-      formula: path.and(at.lt(0).or(at.ge(size))),
+      formula: count
+        ? path.and(count.gt(0)).and(at.lt(0).or(at.add(count).gt(size)))
+        : path.and(at.lt(0).or(at.ge(size))),
     });
     // An ordinary array has no backing buffer. Two accesses alias exactly when both keys and owners agree.
     if (cells) return { ...value, key: { sort: 'number', z: at } };
@@ -5738,8 +5745,10 @@ class Execution {
         const field = this.heap!.fields.find(({ name }) => name === stmt.field)!;
         // The entries of a map with another type, which nothing reads.
         if (!field && isHidden(stmt.field)) continue;
-        const object = this.place(stmt, env, path);
+        const count = stmt.count && (this.expr(stmt.count, env, path).z as Arith);
+        const object = this.place(stmt, env, path, count);
         const key = '.' + stmt.field;
+        const from = stmt.from && this.place({ ...stmt.from, field: stmt.field }, env, path, count);
         const value = stmt.value ? this.anyExpr(stmt.value, env, path) : this.heap!.arbitrary(field, []).read(object);
         path = this.step.returned ?? path;
         // Evaluating the value can call a method that writes this field.
@@ -5769,7 +5778,9 @@ class Execution {
           );
           continue;
         }
-        env.set(key, this.heap!.write(map, object, value));
+        const values = (offset: Arith) =>
+          from ? map.read(this.heap!.element(from, from.index!.add(offset))) : (value as FieldValue);
+        env.set(key, count ? this.heap!.fill(map, object, count, values) : this.heap!.write(map, object, value));
         // A typed array of another kind can share the buffer, except with a new one.
         for (const other of object.index && isViewCells(stmt.field) ? this.heap!.fields : [])
           if (other !== field && isViewCells(other.name)) {

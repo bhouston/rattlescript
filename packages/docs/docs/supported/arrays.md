@@ -370,7 +370,10 @@ Methods can [read and write the elements of a typed array in a field](../classes
 - The type can also be `Uint8Array | readonly number[]`, which allows the same reads. Tests such as `Array.isArray` and `instanceof` are unsupported there.
 - `at`, `includes`, `indexOf`, `byteLength` and `byteOffset` use the contracts of the [es pack](../contracts.md). A function with one of these cannot use `every` or `some`, or pass the array on.
 - A function can write to an element, make an array with `new Uint8Array(length)`, and return one, also of the other kinds of numbers. A write needs a proof that the index is in bounds, and converts the number as at run time.
-- `subarray`, `slice`, `set`, `fill` and a new typed array from an array or a buffer are unsupported in a function that writes.
+- `bytes.fill(value, start, end)` and `bytes.set(source, offset)` work as statements. `bytes.slice(start, end)` and `new Uint8Array(source)` need a `const` or a `return`. A source is an array literal or a typed array of the same kind.
+- VerifyScript rejects a Node.js `Buffer` argument for a `Uint8Array` parameter even though TypeScript allows it. `Buffer.slice` shares the original memory, while `Uint8Array.slice` copies it. `Buffer.fill` can throw for positions that `Uint8Array.fill` adjusts to fit.
+- Unchecked callers can still supply a `Buffer`. For a `Uint8Array` parameter, prove that each `fill` position is between zero and the length, inclusive. Use a local `slice` only for reads when nothing can change the shared bytes. To return a copy or keep it across a write, use `new Uint8Array(bytes.subarray(start, end))`. A plain typed array created locally can use `slice` and negative `fill` positions directly.
+- A `subarray` can be the immediate source of a copy or `set`. Keeping the shared view, or creating a typed array from an underlying buffer or an array of numbers, is unsupported.
 - Such a function can use `every`, `some` and `forall` on the array, for example in a loop invariant.
 - An async or recursive function cannot return a typed array.
 - Assignments to another array’s length do not replace the typed array’s length getter.

@@ -401,6 +401,18 @@ export class Heap {
     return { sort: 'field', read, unset };
   }
 
+  /** Write `count` elements of a view from this place on. Each value belongs to an offset from there. */
+  fill(map: FieldMap, to: Place, count: Arith, value: (offset: Arith) => FieldValue): FieldMap {
+    const read = this.memo((other) => {
+      const same = other.z.eqIdentity(to.z);
+      if (!same && this.apart(other, to)) return map.read(other);
+      const address = same ? other.index! : this.start(other).add(other.index!).sub(this.start(to));
+      const offset = address.sub(to.index!);
+      return this.host.select(offset.ge(0).and(offset.lt(count)), value(offset), map.read(other));
+    });
+    return { sort: 'field', read, unset: map.unset };
+  }
+
   /** Give each element of an array from an index on the one at another index. */
   move(map: FieldMap, array: ObjectTerm, from: Arith, source: (index: Arith) => Arith): FieldMap {
     const read = this.memo((other) => {

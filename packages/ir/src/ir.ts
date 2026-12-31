@@ -582,6 +582,8 @@ export type Stmt = {
   // Without a value, the field gets an unknown one.
   // For a direct scalar store through an object parameter, the owner temporary
   // always names that same parameter throughout a loop.
+  // With a count, it writes that many elements of a view from the index on: the value, or what the elements of the
+  // view `from` were before.
   // With `moved`, each element of an array from the index `from` on gets the one at `offset + index`, or at
   // `offset - index` if reversed. Without such an element it gets an unknown value.
   | {
@@ -591,6 +593,8 @@ export type Stmt = {
       index?: Expr;
       value?: Expr;
       objectParameter?: string;
+      count?: Expr;
+      from?: { object: Expr; index: Expr };
       moved?: { from: Expr; offset: Expr; reversed?: true };
     }
   | { kind: 'return' | 'assert'; expr: Expr; fields?: Expr[]; refinement?: string }
@@ -652,7 +656,16 @@ export function expressions(s: Stmt): Expr[] {
     case 'if':
       return [s.test];
     case 'write':
-      return [s.object, s.index, s.value, s.moved?.from, s.moved?.offset].filter((e) => e !== undefined);
+      return [
+        s.object,
+        s.index,
+        s.value,
+        s.count,
+        s.from?.object,
+        s.from?.index,
+        s.moved?.from,
+        s.moved?.offset,
+      ].filter((e) => e !== undefined);
     case 'throw':
     case 'start':
       return s.values;

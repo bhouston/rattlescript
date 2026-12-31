@@ -253,13 +253,48 @@ function isObject(type: ts.Type, checker: ts.TypeChecker): boolean {
   );
 }
 
-/** The kind of a typed array that `new` makes in this expression. */
+/** The name of a method that the expression calls on a typed array, and the kind of that array. */
+function viewCall(node: ts.Expression, checker: ts.TypeChecker) {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
+  const { expression: owner, name } = node.expression;
+  const view = viewOf(checker.getTypeAtLocation(owner));
+  return (
+    view && {
+      node,
+      owner,
+      view,
+      method: name.text,
+      optional: node.questionDotToken ?? node.expression.questionDotToken,
+    }
+  );
+}
+
+/** The kind of a typed array that `new` or `slice` makes in this expression. */
 function newViewOf(node: ts.Expression, checker: ts.TypeChecker): ViewName | undefined {
+  const call = viewCall(node, checker);
+  if (call) return call.method === 'slice' ? call.view : undefined;
   return ts.isNewExpression(node) &&
     ts.isIdentifier(node.expression) &&
     builtIn(checker.getSymbolAtLocation(node.expression)?.valueDeclaration)
     ? viewOf(checker.getTypeAtLocation(node))
     : undefined;
+}
+
+/** Only a built-in allocation and slices of it rule out Node's Buffer. Follow immutable aliases. */
+function freshView(node: ts.Expression, checker: ts.TypeChecker, depth = 0): boolean {
+  if (depth > 20) return false;
+  const value = unwrap(node);
+  if (ts.isNewExpression(value)) return !!newViewOf(value, checker);
+  const call = viewCall(value, checker);
+  if (call) return call.method === 'slice' && freshView(call.owner, checker, depth + 1);
+  const declaration = ts.isIdentifier(value) && checker.getSymbolAtLocation(value)?.valueDeclaration;
+  return (
+    !!declaration &&
+    ts.isVariableDeclaration(declaration) &&
+    !!(declaration.parent.flags & ts.NodeFlags.Const) &&
+    !!declaration.initializer &&
+    freshView(declaration.initializer, checker, depth + 1)
+  );
 }
 
 /** Leave arrays of records to the record checker, which diagnoses a field of one of their elements. */
@@ -372,6 +407,7 @@ export function objectChangers(
         const target = written(node);
         // A typed array can share its elements with every other one, and a new one has an identity.
         if (ts.isExpression(node) && newViewOf(node, checker)) return true;
+        if (ts.isExpression(node) && /^(?:fill|set)$/.test(viewCall(node, checker)?.method ?? '')) return true;
         if (target && ts.isElementAccessExpression(target) && viewOf(checker.getTypeAtLocation(target.expression)))
           return true;
         if (target && (ts.isArrayLiteralExpression(target) || ts.isObjectLiteralExpression(target)))
@@ -716,11 +752,13 @@ export class ObjectWrites {
     };
   }
 
+  private declareField(name: string, declared: Omit<HeapField, 'name'>) {
+    if (!this.heap.some((field) => field.name === name)) this.heap.push({ name, ...declared });
+  }
+
   /** The fields of a typed array of this kind. */
   private readonly declareView = (view: ViewName) =>
-    element((name, declared) => {
-      if (!this.heap.some((field) => field.name === name)) this.heap.push({ name, ...declared });
-    }, view);
+    element((name, declared) => this.declareField(name, declared), view);
 
   /** An array and a typed array have one field for the length, which can be greater for a typed array. */
   private shareLength() {
@@ -1179,6 +1217,17 @@ export class ObjectWrites {
       return value;
     };
 
+    /** Bind each value of a statement where JavaScript evaluates it. */
+    const steps = (loc: Expr['loc']) => {
+      const before: Stmt[] = [];
+      const save = (expr: Expr): Expr => {
+        const name = '#element' + this.temporaries++;
+        before.push({ kind: 'const', name, expr, loc });
+        return { kind: 'var', name, loc };
+      };
+      return { before, save };
+    };
+
     /** An assignment to an element of a typed array. The index, the old value and the new one are read in this order. */
     const storeElement = (
       lowering: Lowering,
@@ -1190,12 +1239,7 @@ export class ObjectWrites {
       view: ViewName,
     ): Stmt[] => {
       const loc = location(update);
-      const statements: Stmt[] = [];
-      const save = (expr: Expr): Expr => {
-        const name = '#element' + this.temporaries++;
-        statements.push({ kind: 'const', name, expr, loc });
-        return { kind: 'var', name, loc };
-      };
+      const { before, save } = steps(loc);
       const { key, declared } = this.declareView(view);
       const object = save(owner);
       const index = save(lowering.expected(target.argumentExpression, scope, {}, 'number'));
@@ -1207,20 +1251,186 @@ export class ObjectWrites {
         value = combined(lowering, update, scope, target, declared.sort, { sort: declared.sort, expr: old });
       }
       const given = { ...value, expr: save(value.expr) };
-      return [...statements, { kind: 'write', object, field: key, index, value: converted(view, given, update), loc }];
+      return [...before, { kind: 'write', object, field: key, index, value: converted(view, given, update), loc }];
     };
 
-    /** `new Uint8Array(length)` under a name. Any other argument can be an array or a buffer to share. */
-    const create = (lowering: Lowering, name: string, node: ts.NewExpression, view: ViewName, scope: Scope): Stmt[] => {
-      const [length, ...more] = node.arguments ?? [];
-      const { NumberLike } = ts.TypeFlags;
-      if (more.length || (length && !(checker.getTypeAtLocation(length).flags & NumberLike)))
-        fail(node, `Expected new ${view}(length) with a number`);
-      const loc = location(node);
-      const size: Expr = length ? lowering.expected(length, scope, {}, 'number') : { kind: 'literal', value: 0, loc };
-      return newView(name, view, size, loc, (field, declared) => {
-        if (!this.heap.some((other) => other.name === field)) this.heap.push({ name: field, ...declared });
+    /** The part of a typed array from `start` to `end`, which count from the end if they are negative. */
+    const span = (
+      lowering: Lowering,
+      scope: Scope,
+      [start, end]: readonly (ts.Expression | undefined)[],
+      length: Expr,
+      save: (expr: Expr) => Expr,
+      check?: (inside: Expr) => void,
+    ) => {
+      const { loc } = length;
+      const zero: Expr = { kind: 'literal', value: 0, loc };
+      const binary = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc });
+      const choose = (test: Expr, yes: Expr, other: Expr): Expr => ({
+        kind: 'conditional',
+        test,
+        yes,
+        else: other,
+        loc,
       });
+      const place = (node: ts.Expression) => {
+        const at = save(lowering.expected(node, scope, {}, 'number'));
+        check?.(binary('&&', binary('<=', zero, at), binary('<=', at, length)));
+        const back = binary('+', length, at);
+        const before = choose(binary('<', back, zero), zero, back);
+        return save(choose(binary('<', at, zero), before, choose(binary('<', at, length), at, length)));
+      };
+      const from = start ? place(start) : zero;
+      const to = end ? place(end) : length;
+      const count = start || end ? save(choose(binary('<', from, to), binary('-', to, from), zero)) : length;
+      return { from, count };
+    };
+    const lengthOf = (object: Expr): Expr => ({ kind: 'field', object, field: 'length', loc: object.loc });
+    const listed = (node: ts.Expression) => {
+      const list = unwrap(node);
+      if (!ts.isArrayLiteralExpression(list)) return;
+      return list.elements.some((x) => ts.isSpreadElement(x) || ts.isOmittedExpression(x)) ? undefined : list.elements;
+    };
+
+    /** Write the elements of an array literal or of a typed array of the same kind from a position on. */
+    const copy = (
+      lowering: Lowering,
+      scope: Scope,
+      source: ts.Expression,
+      view: ViewName,
+      save: (expr: Expr) => Expr,
+    ): { count: Expr; write: (object: Expr, at: Expr) => Stmt[] } | undefined => {
+      const loc = location(source);
+      const { key } = this.declareView(view);
+      const items = listed(source)?.map((item) => {
+        const value = lowering.expression(item, scope, {});
+        return { ...value, expr: save(value.expr) };
+      });
+      if (items) {
+        const place = (at: Expr, i: number): Expr => ({
+          kind: 'binary',
+          op: '+',
+          left: at,
+          right: { kind: 'literal', value: i, loc },
+          loc,
+        });
+        return {
+          count: { kind: 'literal', value: items.length, loc },
+          write: (object, at) =>
+            items.map((item, i) => ({
+              kind: 'write',
+              object,
+              field: key,
+              index: place(at, i),
+              value: converted(view, item, source),
+              loc,
+            })),
+        };
+      }
+      const part = viewCall(unwrap(source), checker);
+      const whole =
+        part?.method === 'subarray' && !part.optional && part.node.arguments.length <= 2 ? part.owner : source;
+      if (viewOf(checker.getTypeAtLocation(whole)) !== view || !refers(lowering, whole, scope)) return;
+      const from = save(object(lowering, whole, scope, {}).value.expr);
+      const positions = whole === source ? [] : part!.node.arguments;
+      const { from: index, count } = span(lowering, scope, positions, save(lengthOf(from)), save);
+      return {
+        count,
+        write: (object, at) => [
+          { kind: 'write', object, field: key, index: at, count, from: { object: from, index }, loc },
+        ],
+      };
+    };
+
+    /** Whether the function only reads the result of a slice, and writes to nothing that can share its memory. */
+    const onlyRead = (lowering: Lowering, slice: ts.CallExpression) => {
+      const { parent } = slice;
+      if (!ts.isVariableDeclaration(parent) || !ts.isIdentifier(parent.name)) return false;
+      const symbol = checker.getSymbolAtLocation(parent.name);
+      const shares = (node: ts.Expression) => !!viewOf(checker.getTypeAtLocation(node)) && !freshView(node, checker);
+      return !some(lowering.declaration.body!, (node) => {
+        if (ts.isIdentifier(node) && node !== parent.name && checker.getSymbolAtLocation(node) === symbol) {
+          const use = node.parent;
+          if (ts.isPropertyAccessExpression(use)) return !/^(?:length|every|some)$/.test(use.name.text);
+          return !ts.isElementAccessExpression(use) || use.expression !== node;
+        }
+        const target = written(node);
+        if (target && ts.isElementAccessExpression(target) && shares(target.expression)) return true;
+        const call = ts.isExpression(node) ? viewCall(node, checker) : undefined;
+        if (call && /^(?:fill|set)$/.test(call.method) && shares(call.owner)) return true;
+        const callee = calleeOf(node, checker);
+        return !!callee && this.changing.has(callee);
+      });
+    };
+
+    /** A new typed array under a name. A buffer to share is unsupported. */
+    const create = (lowering: Lowering, name: string, node: ts.Expression, view: ViewName, scope: Scope): Stmt[] => {
+      const loc = location(node);
+      const { before, save } = steps(loc);
+      const made: Expr = { kind: 'var', name, loc };
+      const zero: Expr = { kind: 'literal', value: 0, loc };
+      const make = (size: Expr) =>
+        newView(name, view, size, loc, (field, declared) => this.declareField(field, declared));
+      const call = viewCall(node, checker);
+      if (call) {
+        if (call.optional || call.node.arguments.length > 2) fail(node, 'Expected slice(start, end)');
+        if (view === 'Uint8Array' && !freshView(call.owner, checker) && !onlyRead(lowering, call.node))
+          fail(
+            node,
+            'This Uint8Array could be a Buffer. Buffer.slice shares memory instead of copying it. Copy with new Uint8Array(bytes.subarray(start, end))',
+          );
+        const { key } = this.declareView(view);
+        const object_ = save(object(lowering, call.owner, scope, {}).value.expr);
+        const { from: index, count } = span(lowering, scope, call.node.arguments, save(lengthOf(object_)), save);
+        const from = { object: object_, index };
+        return [...before, ...make(count), { kind: 'write', object: made, field: key, index: zero, count, from, loc }];
+      }
+      const [given, ...more] = (node as ts.NewExpression).arguments ?? [];
+      if (!given) return make(zero);
+      if (!more.length && checker.getTypeAtLocation(given).flags & ts.TypeFlags.NumberLike)
+        return make(lowering.expected(given, scope, {}, 'number'));
+      const source = more.length ? undefined : copy(lowering, scope, given, view, save);
+      if (!source) return fail(node, `Expected new ${view} with a length, an array literal or another ${view}`);
+      return [...before, ...make(source.count), ...source.write(made, zero)];
+    };
+
+    /** `bytes.fill(value)` or `bytes.set(source)` as a statement. */
+    const change = (lowering: Lowering, node: ts.Expression, scope: Scope): Stmt[] | undefined => {
+      const call = viewCall(node, checker);
+      if (!call || !/^(?:fill|set)$/.test(call.method)) return;
+      const { view, optional } = call;
+      const [first, ...others] = call.node.arguments;
+      const loc = location(node);
+      const { before, save } = steps(loc);
+      const { key } = this.declareView(view);
+      const target = save(object(lowering, call.owner, scope, {}).value.expr);
+      if (optional || !first || others.length > (call.method === 'fill' ? 2 : 1))
+        return fail(node, 'Expected fill(value, start, end) or set(source, offset)');
+      if (call.method === 'fill') {
+        const given = lowering.expression(first, scope, {});
+        const value = save(converted(view, { ...given, expr: save(given.expr) }, first));
+        const check = (expr: Expr) => {
+          before.push({
+            kind: 'assert',
+            expr,
+            refinement: 'fill positions must be between 0 and length because Buffer.fill can throw outside that range',
+            loc,
+          });
+        };
+        const buffer = view === 'Uint8Array' && !freshView(call.owner, checker);
+        const { from, count } = span(lowering, scope, others, save(lengthOf(target)), save, buffer ? check : undefined);
+        return [...before, { kind: 'write', object: target, field: key, index: from, count, value, loc }];
+      }
+      const source = copy(lowering, scope, first, view, save);
+      if (!source) return fail(first, `Expected an array literal or another ${view}`);
+      const at: Expr = others[0]
+        ? save(lowering.expected(others[0], scope, {}, 'number'))
+        : { kind: 'literal', value: 0, loc };
+      const binary = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc });
+      const room = binary('<=', at, binary('-', lengthOf(target), source.count));
+      const fits = binary('&&', binary('>=', at, { kind: 'literal', value: 0, loc }), room);
+      before.push({ kind: 'assert', expr: fits, refinement: 'offset where the source fits', loc });
+      return [...before, ...source.write(target, at)];
     };
 
     /** An assignment to a field, also `a.x += 1` and `a.x++` as statements. */
@@ -1400,7 +1610,7 @@ export class ObjectWrites {
         if (ts.isCallExpression(node))
           return viewTest(lowering, node, scope, mode) ?? call(lowering, node, scope, mode);
         const made = newViewOf(node, checker);
-        if (made) fail(node, `Give the new ${made} a name first, as in const bytes = new ${made}(length)`);
+        if (made) fail(node, `Give the new ${made} a name first, as in const bytes = ${node.getText()}`);
         const target = written(node);
         if (target && (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)))
           if (refers(lowering, target.expression, scope))
@@ -1423,13 +1633,15 @@ export class ObjectWrites {
       },
       statement: (lowering, node, scope) => {
         const [first, ...others] = ts.isVariableStatement(node) ? node.declarationList.declarations : [];
+        const changes = ts.isExpressionStatement(node) && change(lowering, unwrap(node.expression), scope);
+        if (changes) return changes;
         const made = first?.initializer && unwrap(first.initializer);
         const kind = made && newViewOf(made, checker);
         if (kind && ts.isIdentifier(first!.name)) {
           if (others.length || !((node as ts.VariableStatement).declarationList.flags & ts.NodeFlags.Const))
             fail(first!, `Declare the new ${kind} with a const of its own`);
           const created = '#new' + this.temporaries++;
-          const before = create(lowering, created, made as ts.NewExpression, kind, scope);
+          const before = create(lowering, created, made, kind, scope);
           const name = lowering.introduce(first!.name, scope, true);
           scope.set(name, 'object');
           known.set(name, { shape: [], path: name, view: kind } as Reference);
@@ -1448,7 +1660,7 @@ export class ObjectWrites {
             if (kind && kind === wanted) {
               const name = '#new' + this.temporaries++;
               const loc = location(node);
-              const made = create(lowering, name, assignment as ts.NewExpression, kind, scope);
+              const made = create(lowering, name, assignment, kind, scope);
               return [...made, { kind: 'return', expr: { kind: 'var', name, loc }, loc }];
             }
             const { value } = object(lowering, assignment, scope, {});
