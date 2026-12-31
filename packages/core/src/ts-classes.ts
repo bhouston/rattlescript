@@ -277,6 +277,7 @@ function context(
   // The ordinary pass checks the functions of the file, and calls link to them.
   for (const s of source.statements) {
     const name = ts.isFunctionDeclaration(s) ? s.name : boundArrow(s)?.name;
+    if (ts.isFunctionDeclaration(s) && classCaller(s)) continue;
     if (name && !trustedBody(s) && !ts.getJSDocTags(s).some(({ tagName }) => /^(?:lemma|spec)$/.test(tagName.text)))
       unresolved.add(name.text);
   }
@@ -332,6 +333,59 @@ function context(
   return text + writes.map((line) => line + ';\n').join('');
 }
 
+/** A function calling a method of its one local class parameter needs the same heap as the method. */
+export function classCaller(fn: ts.FunctionDeclaration) {
+  if (
+    !fn.name ||
+    !fn.body ||
+    fn.asteriskToken ||
+    fn.typeParameters ||
+    fn.parameters.length !== 1 ||
+    fn.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword) ||
+    !fn.type ||
+    !/^(number|string|boolean|bigint|void)$/.test(fn.type.getText()) ||
+    !ts.getJSDocTags(fn).some((tag) => tag.tagName.text === 'ensures') ||
+    trustedBody(fn) ||
+    !ts.isSourceFile(fn.parent)
+  )
+    return;
+  const p = fn.parameters[0]!;
+  if (
+    !ts.isIdentifier(p.name) ||
+    !p.type ||
+    !ts.isTypeReferenceNode(p.type) ||
+    !ts.isIdentifier(p.type.typeName) ||
+    !p.type.typeArguments?.length ||
+    p.initializer ||
+    p.dotDotDotToken ||
+    p.questionToken
+  )
+    return;
+  const name = p.type.typeName.text;
+  const cls = fn.parent.statements.find((c) => contractClass(c) && c.name?.text === name);
+  if (
+    !cls ||
+    !ts.isClassDeclaration(cls) ||
+    cls.typeParameters?.length !== 1 ||
+    cls.typeParameters[0]!.constraint?.kind !== ts.SyntaxKind.StringKeyword ||
+    !plainClass(cls) ||
+    unsupportedMember(cls)
+  )
+    return;
+  const receiver = p.name.text;
+  if (
+    !fn.body.statements.some(
+      (statement) =>
+        ts.isExpressionStatement(statement) &&
+        ts.isCallExpression(statement.expression) &&
+        ts.isPropertyAccessExpression(statement.expression.expression) &&
+        statement.expression.expression.expression.getText() === receiver,
+    )
+  )
+    return;
+  return { param: p, type: p.type, name, result: fn.type };
+}
+
 export function classesAsJavaScript(
   source: ts.SourceFile,
   // The same module as the type checker sees it.
@@ -341,6 +395,9 @@ export function classesAsJavaScript(
 ) {
   const problems = source.statements.filter(contractClass).flatMap((cls) => unsupportedMember(cls) ?? []);
   const classes = keptClasses(source);
+  const projected = new Set(
+    source.statements.filter(ts.isFunctionDeclaration).flatMap((fn) => classCaller(fn)?.name ?? []),
+  );
   // Sorted edits on the original text: replace [start, end) with text.
   const edits: { start: number; end: number; text: string }[] = [];
   const remove = (node: ts.Node, from = node.getStart()) => edits.push({ start: from, end: node.end, text: '' });
@@ -353,7 +410,27 @@ export function classesAsJavaScript(
   }
   const classArrays = new Set<ts.TypeAliasDeclaration>();
   // The names of the program have symbols. The numeric types mean the same in every file.
+  function stringBound(node: ts.TypeNode, same: ts.TypeNode | undefined): string | undefined {
+    if (!same) return;
+    if (ts.isUnionTypeNode(node) && ts.isUnionTypeNode(same)) {
+      const parts = node.types.map((part, i) => stringBound(part, same.types[i]));
+      if (parts.some(Boolean)) return parts.map((part, i) => part ?? type(node.types[i]!)).join('|');
+    }
+    if (!ts.isTypeReferenceNode(same) || !ts.isTypeReferenceNode(node)) return;
+    const parameter = checker.getSymbolAtLocation(same.typeName)?.declarations?.[0];
+    if (
+      parameter &&
+      ts.isTypeParameterDeclaration(parameter) &&
+      ts.isClassDeclaration(parameter.parent) &&
+      parameter.constraint?.kind === ts.SyntaxKind.StringKeyword &&
+      parameter.parent.name &&
+      projected.has(parameter.parent.name.text)
+    )
+      return 'string';
+  }
   function annotation(node: ts.TypeNode, same: ts.TypeNode | undefined) {
+    const bound = stringBound(node, same);
+    if (bound) return bound;
     const array = arrayType(same, checker);
     if (!array || array.type === same) return type(node);
     const { element, readonly } = array;
@@ -457,7 +534,8 @@ export function classesAsJavaScript(
         if (member.exclamationToken) remove(member.exclamationToken);
         if (member.questionToken) remove(member.questionToken);
         if (member.type) {
-          const code = type(member.type);
+          const field = twin.members[cls.members.indexOf(member)] as ts.PropertyDeclaration;
+          const code = stringBound(member.type, field.type) ?? type(member.type);
           const whole = ts.isFunctionOrConstructorTypeNode(member.type) || ts.isConditionalTypeNode(member.type);
           const declared = member.questionToken ? `${whole ? `(${code})` : code}|undefined` : code;
           document(member, [`@type {${declared}}`]);
@@ -508,12 +586,25 @@ export function classesAsJavaScript(
       document(method, tags);
     }
   }
+  const callers: ts.FunctionDeclaration[] = [];
+  for (const fn of source.statements.filter(ts.isFunctionDeclaration)) {
+    const caller = classCaller(fn);
+    if (!caller) continue;
+    callers.push(fn);
+    ignoreTypes(fn);
+    document(fn, [
+      '@param {' + caller.name + '} ' + caller.param.name.getText(),
+      '@returns {' + caller.result.getText() + '}',
+    ]);
+    remove(caller.type, caller.type.getFullStart() - 1);
+    remove(caller.result, caller.result.getFullStart() - 1);
+  }
   edits.sort((a, b) => a.start - b.start || a.end - b.end);
   // Copied text maps offset by offset; inserted text maps to where it was inserted.
   const segments: { from: number; origin: number; span: number }[] = [];
   let text = '';
   const kept = new Set<string>();
-  for (const cls of classes) {
+  for (const cls of [...classes, ...callers]) {
     let cursor = cls.getFullStart();
     const append = (chunk: string, origin: number, copied: boolean) => {
       segments.push({ from: text.length, origin, span: copied ? chunk.length : 0 });
@@ -526,7 +617,7 @@ export function classesAsJavaScript(
       cursor = edit.end;
     }
     append(source.text.slice(cursor, cls.end) + '\n', cursor, true);
-    if (cls.name) kept.add(cls.name.text);
+    if (ts.isClassDeclaration(cls) && cls.name) kept.add(cls.name.text);
   }
   segments.push({ from: text.length, origin: source.getStart(), span: 0 });
   // Another file imports each class by its own name.

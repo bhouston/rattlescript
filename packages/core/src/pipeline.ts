@@ -56,7 +56,7 @@ import { methodPlan, methodReplay } from './method-replay.js';
 import { regressionCase, replayPath, replayPlan } from './regression.js';
 import { classInvariants, contractClass } from './methods.js';
 import { schemaNames } from './schemas.js';
-import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
+import { classCaller, classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
 import { declaresType, importsHelper, leaveCallers, wordsOf } from './isolated.js';
 import {
   acceptedErrors,
@@ -1436,6 +1436,11 @@ function classInputs(
     const names = new Set<string>();
     const checked = program.getSourceFile(file)!;
     for (const node of checked.statements) {
+      if (ts.isFunctionDeclaration(node) && node.name && classCaller(node) && untrusted.has(node)) {
+        // The ordinary pass reports the problem. Never check the projected body a second time.
+        names.add(node.name.text);
+        continue;
+      }
       const distrust = ts.isClassDeclaration(node) && node.name && untrusted.get(node);
       if (!distrust) continue;
       names.add(node.name!.text);
