@@ -2604,3 +2604,19 @@ export async function run():Promise<string>{return await pick('a');}`;
     ).messages.join(),
   ).toContain('overload excludes');
 });
+test('a direct forwarder describes the value of the fulfilled promise', async () => {
+  const source = `/** @ensures result === name */
+async function read(name:string):Promise<string>{ return name; }
+/** @ensures target: result === name */
+export function load(name:string):Promise<string>{return read(name);}`;
+  const caller = `
+/** @ensures result === name */
+export async function caller(name:string):Promise<string>{return await load(name);}`;
+  expect(await check(source + caller)).toMatchObject({ verified: ['read', 'load', 'caller'], messages: [] });
+  expect((await check(source.replace('target: result ===', 'target: result !=='))).diagnostics).toMatchObject([
+    { line: 3, clause: 'target', message: 'Postcondition failed', counterexample: { name: expect.any(String) } },
+  ]);
+  expect((await check(source.replace('return read(name)', 'return read(name.trim())'))).messages.join()).toContain(
+    'Forward a call',
+  );
+});

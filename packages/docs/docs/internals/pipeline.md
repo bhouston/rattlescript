@@ -417,6 +417,8 @@ For a function parameter or result that admits only `null`, `undefined` or both,
 
 **Async overloads.** `checkAsync` accepts top-level overloads with primitive parameters and primitive fulfillment types. `overloadResult` checks a narrower fulfillment type at each call against the implementation contract.
 
+**Promise forwarding.** `forwardingCall` in `lower-await.ts` recognizes a return of an async call in a synchronous declaration with a `Promise<T>` result. `checkAsync` requires a checked async declaration, primitive parameters passed by name and no preceding executable statements. A caller must still await or return the promise.
+
 **Async generators.** The `ensures` clauses of a generator describe each value that it yields. A `yield` leaves the function on a path of its own, like a return, but no `finally` runs on it. The other path goes on, and `yields` in `frontend.ts` splits it into the next step, a throw and a return for a consumer that stops. A return ends the body and has nothing to check. `forAwait` in `lower-loops.ts` saves the arguments of the call before the loop and calls the generator once for each value. The engine takes such a call by its contract, never by its body.
 
 **Loops.** A loop is checked through its invariant and a decreasing measure. The state before an arbitrary iteration forgets each local that the loop assigns. In a method it also forgets each field that the loop, or a method called in it, can write.
