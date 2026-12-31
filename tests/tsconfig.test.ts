@@ -790,7 +790,9 @@ export class User {
     };
     const wrong = (key: string) => ({
       verified: [],
-      messages: [expect.stringMatching(new RegExp(`^Field ${key} is .* in line 3 of other\\.ts`))],
+      messages: [
+        expect.stringMatching(new RegExp(`^(?:Field box is .*? )?Field ${key} is .* in line 3 of other\\.ts`)),
+      ],
     });
     const right = { verified: ['User.read'], messages: [] };
     for (const inner of ['inner: In = new In();', 'inner = new In();']) {
