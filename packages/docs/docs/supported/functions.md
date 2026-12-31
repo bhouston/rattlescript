@@ -51,7 +51,7 @@ In a comment, write `@ensures n > 0`.
 
 ## Parameter defaults
 
-A default is a constant expression, which can read the parameters before it.
+A default is a constant expression, which can read the parameters before it. In a function that [changes an object](../vts/records.md#change-a-record), use a scalar literal such as `distance: number = 0`.
 
 ```ts
 /**
@@ -93,15 +93,15 @@ export const least: Choose<bigint> = (a, b) => (a < b ? a : b);
 ```
 
 - The type can be a function type, an alias, an interface, a type from another file or a package, or `typeof g`.
-- For a generic alias or interface, a type such as `T` stands for the argument, so `Choose<uint8>` checks the range of the parameters and the result.
+- For a generic alias or interface, a type such as `T` stands for the argument, so `Choose<uint8>` checks the range of the parameters and the result. The checker also substitutes a direct array element in `T[]`, `readonly T[]`, `Array<T>` and `ReadonlyArray<T>`.
 - Callers see the result type of the constant, even if the function returns less, and know the rest from the contract.
 - The function can have fewer parameters than its type. A checked call then passes only the ones that it has, and the types of the others have no effect.
 - In JavaScript, `/** @type {F} */` before the constant does the same.
 
 **Limits.**
 
-- The type needs one call signature, without type parameters of its own, a type predicate as the result, or a rest parameter that the function reads.
-- A type that only contains `T`, such as `readonly T[]`, cannot be read. Write the types on the function too, as in `const count: Count<bigint> = (xs: readonly bigint[]): number => xs.length`.
+- The type needs a call signature without type parameters of its own or a type predicate as the result. For multiple signatures, write the types on the arrow too. Each signature must have the same result type as the arrow. A rest parameter can supply optional parameters followed by a rest parameter on a fully typed arrow.
+- For deeper nesting such as `readonly T[][]`, write the types on the function too.
 - A type on the function itself comes first. It must take every value that the type of the constant lets callers pass, also where TypeScript accepts less for a method. A type such as `uint8` or `int` on the constant must then also be on the function.
 - If the result is `void`, the function cannot return a value.
 - In JavaScript, a type with `@template` and one from `@callback` are not supported.
@@ -253,14 +253,16 @@ export function some<T>(xs: readonly T[], test: (x: T, i: number) => boolean): b
 
 - With `@pure` alone, the proof must hold for every function with those properties. Contracts can call the parameter in `forall`, `exists` and array callbacks.
 - A requirement on the function is a `@requires` that calls it, as in `@requires g(x) > x` or `@requires forall(0, n, (i) => g(i) >= 0)`. A caller has to prove it for the function that it passes.
-- Arguments and results can be `number`, `int`, `bigint`, `boolean`, `string`, `unknown`, `any` or a type parameter. An argument can also be an array, if the call passes a parameter of the checked function by its name. A result can also be `void`, for a call as a statement.
+- Arguments and results can be `number`, `int`, `bigint`, `boolean`, `string`, `unknown`, `any` or a type parameter. An argument can also be an array, if the call passes a parameter of the checked function by its name. A predicate can return `boolean | undefined`. A result can also be `void`, for a call as a statement.
 - A function parameter that can be `undefined` needs no `@pure` if the function does not use it, or only passes it on to a [trusted function](../contracts.md#trust-a-function-of-your-own) or to another such parameter. The same holds for a field of a parameter, as in `toDate(date, options?.in)`.
+- A parameter with a generic call signature such as `<T>(x: T) => T` can be tested as a function value without `@pure`. Calling it is unsupported.
 - For a unary bigint callback you can also [put a contract on a TypeScript type alias](../vts/callbacks.md#define-your-own-callback-contract-in-typescript).
 
 **Limits.**
 
 - Literal types such as `0 | 1` are not assumed for a result. Test the value before you rely on it.
-- Unsupported: optional and rest parameters, a parameter that can be `undefined`, values that can be `null`, overloads, a type alias with type parameters, `test.call(...)`, passing a parameter with `@pure` on to an array method, methods of classes, and `.vts` files.
+- A callback may have trailing optional parameters if every call omits them. For example, call `translate(key, fallback)` when its third parameter is `options?: object`.
+- Unsupported: rest parameters, a parameter that can be `undefined`, values that can be `null`, overloads, a type alias with type parameters, `test.call(...)`, passing a parameter with `@pure` on to an array method, methods of classes, and `.vts` files.
 
 ## Functions as arguments
 
@@ -359,6 +361,6 @@ The same rules apply to `@overload` in JSDoc comments.
 - The checker does not rely on an overload that the implementation does not keep. If the implementation returns `number | null` and the overload says `number`, a call must prove that the result is not `null`, from the contract of the implementation.
 - A call is rejected if the overload says more about the result than that, such as `0 | 1`, `never` or the type of a field, and the implementation does not declare it. So is an argument that the implementation does not take.
 - The checker does not test an overload itself. Code outside the check that calls the function sees its types without a proof.
-- A type such as `uint8` or `int` in an overload must also be in the implementation. An implementation with a contract about `result` must declare its result type.
+- A type such as `uint8` or `int` in an overload must also be in the implementation. If the implementation omits its result annotation, the verifier infers the result from its body. TypeScript checks the contract with `result` of type `unknown`, so a test such as `typeof result === typeof value` works. Declare the result type for operations that require it, such as `result > 0`.
 - For a [type parameter](generics.md), a literal as the argument gives the result a literal type. Write `f<number>(5)`.
 - `.vts` files cannot declare overloads.

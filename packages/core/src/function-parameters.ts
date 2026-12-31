@@ -29,6 +29,17 @@ function functionDeclaration(param: ts.ParameterDeclaration, checker: ts.TypeChe
   const signatures = checker.getSignaturesOfType(type, ts.SignatureKind.Call);
   if (!signatures.length) return;
   const [signature] = signatures;
+  // A generic function can be inspected as a value. Only an application
+  // would need an instantiation of its signature and a purity guarantee.
+  if (
+    signatures.length === 1 &&
+    !type.isUnion() &&
+    signature?.typeParameters?.length &&
+    !type.getProperties().length &&
+    !type.getConstructSignatures().length &&
+    !pureParameters(param.parent).includes(param.name.getText())
+  )
+    return;
   if (
     signatures.length > 1 ||
     // TypeScript gives a union one signature, with the declaration of its first member.
@@ -71,7 +82,11 @@ export function functionType(
   };
   const refuse = (node: ts.Node, sort: string) =>
     fail(node, `A value of the type ${sort} is unsupported as an argument or a result of a function parameter`);
-  const params = declaration.parameters.map((p) => {
+  // Represent only the required prefix. Every checked call must omit the same
+  // trailing arguments, even if their types would otherwise be supported.
+  let count = declaration.parameters.length;
+  while (declaration.parameters[count - 1]?.questionToken) count--;
+  const params = declaration.parameters.slice(0, count).map((p) => {
     // `function(number): boolean` in a comment has no names.
     if ((p as { name?: ts.Node }).name) parameterName(p);
     else if (p.dotDotDotToken) fail(p, 'Only simple required parameters are supported');
@@ -95,7 +110,7 @@ export function functionType(
   const sort = scalarSort(result, declaration, declaration.type, checker, policy);
   if (
     (sort === 'unknown' && !(result.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any))) ||
-    isNullable(sort) ||
+    (isNullable(sort) && sort !== 'boolean|undefined') ||
     sort === 'float32'
   )
     return refuse(declaration, sort);
@@ -124,7 +139,7 @@ export function parameterCall(
   const type = fn.functions![name]!;
   if (type.void && !statement) fail(node, 'Void functions cannot be used as values');
   if (node.questionDotToken || node.arguments.length !== type.params.length || node.arguments.some(ts.isSpreadElement))
-    fail(node, `Pass exactly the ${type.params.length} arguments that the type of ${name} declares`);
+    fail(node, `Pass exactly the ${type.params.length} required arguments of ${name} and omit optional arguments`);
   const arrays: string[] = [];
   const args = node.arguments.flatMap((arg, i): Expr[] => {
     const sort = type.params[i]!;
