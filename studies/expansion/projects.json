@@ -12,7 +12,7 @@
     "added": ["toNumber", "gt", "gte", "lt", "lte"]
   },
   "hono": {
-    "ref": "5cd7b327c74c4e2642a03e71708fd68356bbf82e",
+    "ref": "588250874d1dd65e4dc2f8b0a35c7586647d8552",
     "manager": "pnpm@12.6.0",
     "args": ["-p", "tsconfig.build.json"],
     "added": ["parseQuality", "parseCidrPrefix"]
