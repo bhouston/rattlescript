@@ -604,7 +604,16 @@ const rejected: [name: string, body: string, message: string][] = [
     'export function f(a: Account, b: Account): void { a = b; a.value = 1n; }',
     'const',
   ],
-  ['an object as the result', 'export function f(a: Account): Account { a.value = 1n; return a; }', 'returns a number'],
+  [
+    'a returned object that can hide an optional field',
+    'export function f(a: Account): { value: bigint; note?: string } { a.value = 1n; return a; }',
+    'Declare the field note',
+  ],
+  [
+    'a fresh result',
+    'export function f(a: Account): Account { a.value = 1n; return {value: 2n}; }',
+    'Return an object parameter directly',
+  ],
   ['a type parameter', 'export function f<T extends Account>(a: T): void { a.value = 1n; }', 'Assignment only'],
   ['an optional narrowed number', 'export function f(a: { note?: uint8 }): void { a.note = 1; }', 'unsupported'],
   ['a nullable literal', 'export function f(a: { note: 1 | null }): void { a.note = 1; }', 'unsupported'],
