@@ -63,7 +63,7 @@ checkout.js:8:13  Postcondition failed
 0 verified, 1 diagnostics
 ```
 
-`@requires` limits the coupon and the credit to the price, so each is valid alone. Used together, they make the shop owe the customer. To confirm the result in Node before fixing it, run [`npx vsc replay checkout.js`](https://verifyscript.org/docs/cli-guide#replay-a-counterexample). This executes the module and its dependencies, so only replay code you trust.
+`@requires` limits the coupon and the credit to the price, so each is valid alone. Used together, they make the shop owe the customer.
 
 Keep the comment and stop at zero in the function body:
 
@@ -90,51 +90,25 @@ VerifyScript runs locally on Node.js 22.12 or later. It checks a [subset of Java
 - **It finds the bugs your tests miss.** Formal verification complements unit tests. We added contracts to widely used projects that have test suites of their own, such as lodash, date-fns and Three.js, and found [hundreds of bugs](https://verifyscript.org/docs/case-studies). Tests run the code you ship, so keep them.
 - **Types describe shapes. Contracts describe values.** The buggy `amountDue` passes strict type checking. A contract can state `result >= 0n` or `coupon <= price`.
 
-When [an AI agent writes code](https://verifyscript.org/docs/ai-agents), review the contract first. VerifyScript can then check the implementation against it. Read more about [why to use formal verification](https://verifyscript.org/docs/formal-verification).
+Read more about [why to use formal verification](https://verifyscript.org/docs/formal-verification) and how to [use it with AI agents](https://verifyscript.org/docs/ai-agents).
 
-## Write contracts
+## Use it in your project
 
-| Tag         | Meaning                                                     |
-| ----------- | ----------------------------------------------------------- |
-| `@requires` | What callers must provide. Checked at calls it can see.     |
-| `@ensures`  | What the function guarantees. `result` is the return value. |
+- **TypeScript:** the same tags work, with types taken from the signature. `vsc check` reads your [`tsconfig.json`](https://verifyscript.org/docs/tsconfig).
+- **Existing JavaScript:** `vsc check --isolated file.js` checks only the functions that carry contracts.
+- **Numbers:** plain `number` includes fractions, NaN and infinities. Declare the [narrowest type](https://verifyscript.org/docs/numbers#narrow-your-numbers) that is true, such as `int` or `uint8`.
+- **Libraries:** calls to [packages you import](https://verifyscript.org/docs/contracts#contracts-of-packages) are checked against the contracts in their type declarations.
+- **Editor and CI:** [see failures in your editor](https://verifyscript.org/docs/editor), annotate pull requests with `--format github` and [add a verified coverage badge](badge/README.md).
 
-The same tags work in TypeScript, with types taken from the signature:
-
-```ts
-/**
- * Apply a fixed discount to a price in cents.
- * @requires price >= 0n && coupon >= 0n
- * @ensures result >= 0n && result <= price
- * @ensures coupon >= price || result + coupon === price
- * @ensures coupon < price || result === 0n
- */
-export function discount(price: bigint, coupon: bigint): bigint {
-  return coupon >= price ? 0n : price - coupon;
-}
-```
-
-Plain `number` means a real JavaScript number, including fractions, NaN and infinities. Declare the [narrowest type](https://verifyscript.org/docs/numbers#narrow-your-numbers) that is true, such as `int` for safe integers or `uint8` for bytes. Built-in checks cover array bounds, safe integer overflow and `bigint` division by zero, even when a function has no `@ensures`.
-
-To share project settings, add [`verify.config.ts` or `verify.config.js`](https://verifyscript.org/docs/config) and run `npx vsc`. CLI flags override the defaults. Config files execute as code. Use `--no-config` to skip them.
-
-In an existing JavaScript file, `vsc check --isolated file.js` checks only the functions that carry contracts. In a TypeScript project, `vsc check` without files uses your [`tsconfig.json`](https://verifyscript.org/docs/tsconfig) and checks the functions with contracts and the code that their proofs use. Add `--watch` to check again whenever a file changes, or [see failures in your editor](https://verifyscript.org/docs/editor). Failed checks exit with code 1, and `--format github` adds annotations to pull requests in GitHub Actions. [Add a verified coverage badge](badge/README.md) to your README. The [JSDoc guide](https://verifyscript.org/docs/jsdoc) covers loops, arrays and helper functions.
-
-In a monorepo, point `--project` at the package that contains your code. For example, from the workspace root, run this to check the files selected by `packages/core/tsconfig.json`:
-
-```sh
-vsc check --project packages/core
-```
-
-VerifyScript also reads contracts from the type declarations of [packages you import](https://verifyscript.org/docs/contracts#contracts-of-packages), so calls to them are checked.
+The [`verifyscript` README](packages/cli/README.md) lists the main commands and shows a config file.
 
 ## What it can check
 
-- **Supported code** includes functions that use numbers, bigints, booleans, strings, records, arrays, `Map` and `Set`. [Async functions](https://verifyscript.org/docs/supported/async) can write fields and array elements, and [async methods](https://verifyscript.org/docs/classes/rules#async-methods) can update their receiver. Some loops need an invariant in a [comment before the loop](https://verifyscript.org/docs/jsdoc#loop-invariants-and-assertions).
-- **Limits** include calls to libraries without contracts and some combinations of shared writes and `await`. For example, an async function that changes a caller’s array cannot also use `Promise.all`. If unsupported code is reported as verified, please [report the soundness bug](SECURITY.md).
-- **Inconclusive checks** can occur when hard arithmetic, especially floating point, exhausts the solver’s budget. These checks fail.
+VerifyScript checks a subset of JavaScript and TypeScript: functions, classes and async code that use numbers, bigints, booleans, strings, records, arrays, `Map` and `Set`. Built-in checks cover array bounds, safe integer overflow and `bigint` division by zero, even without a contract.
 
-[Supported JavaScript](https://verifyscript.org/docs/supported) has the full list. The [Three.js case study](https://verifyscript.org/docs/case-studies/threejs) shows what happens on a large codebase. The [comparisons](https://verifyscript.org/docs/comparisons) set VerifyScript beside other verifiers and fast-check.
+Calls to libraries without contracts are not supported, and neither are some combinations of shared writes and `await`. A check that exhausts the solver’s budget fails as inconclusive.
+
+[Supported JavaScript](https://verifyscript.org/docs/supported) has the full list, and the [comparisons](https://verifyscript.org/docs/comparisons) set VerifyScript beside other verifiers and fast-check.
 
 ## What "verified" means
 
@@ -144,7 +118,7 @@ You are trusting VerifyScript's translation of your code, Z3, any library contra
 
 ## Relationship to Rattle
 
-VerifyScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle), a research preview of a Rust-like language whose verified backend carries proofs from its intermediate representation to x86-64 executables. VerifyScript is an independent project, not affiliated with or endorsed by Anthropic. It borrows the idea of contracts beside code and has no verified backend. See the [detailed comparison](https://verifyscript.org/docs/verification#how-it-compares-with-rattle).
+VerifyScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle). It is an independent project, not affiliated with or endorsed by Anthropic, and unlike Rattle it has no verified backend. See the [detailed comparison](https://verifyscript.org/docs/verification#how-it-compares-with-rattle).
 
 ## Packages and contributing
 

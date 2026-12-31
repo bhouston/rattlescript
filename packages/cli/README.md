@@ -17,7 +17,7 @@
 
 # verifyscript
 
-Use `vsc` to check JavaScript and TypeScript contracts from your terminal or CI. A counterexample shows which inputs break a contract.
+Use `vsc` to check JavaScript and TypeScript contracts from your terminal or CI. A counterexample shows which inputs break a contract. See [why to use formal verification](https://verifyscript.org/docs/formal-verification).
 
 [Playground](https://verifyscript.org/playground) · [Tutorial](https://verifyscript.org/docs/tutorial) · [Case studies](https://verifyscript.org/docs/case-studies) · [CLI reference](https://verifyscript.org/docs/cli) · [GitHub](https://github.com/bhouston/verifyscript)
 
@@ -81,14 +81,6 @@ $ npm run verify -- checkout.js
 
 VerifyScript runs locally on Node.js 22.12 or later. It checks a [subset of JavaScript and TypeScript](https://verifyscript.org/docs/supported). JSDoc contracts add no runtime cost.
 
-## Why formal verification?
-
-- **A test checks one input. A proof covers them all.** State a rule in a contract. VerifyScript proves that it holds for every input you allow, within its [model of JavaScript](https://verifyscript.org/docs/verification), or it gives you the input that breaks it.
-- **AI makes it practical.** Writing contracts by hand was slow and tedious, so few teams did it. Coding agents are excellent at thinking in proofs. Your agent writes the contracts, and VerifyScript checks its work.
-- **It finds the bugs your tests miss.** Formal verification complements unit tests. We added contracts to widely used projects that have test suites of their own, such as lodash, date-fns and Three.js, and found [hundreds of bugs](https://verifyscript.org/docs/case-studies).
-
-Read more about [why to use formal verification](https://verifyscript.org/docs/formal-verification).
-
 ## Commands
 
 Use these in `package.json` scripts. To run one directly in a terminal, put `npx` in front.
@@ -103,17 +95,9 @@ vsc check --format github file.js  # also annotate failures in GitHub Actions
 
 The [CLI reference](https://verifyscript.org/docs/cli) lists every command and option.
 
-With a `tsconfig.json`, `vsc` uses your `paths`, `lib`, `types` and other settings. See [TypeScript projects](https://verifyscript.org/docs/tsconfig).
-
 The exit code is 0 when everything passes, 1 for a failed, unsupported or inconclusive check, and 2 for a usage or configuration error.
 
-Use `@requires` for what callers must provide and `@ensures` for what the function guarantees. The [JSDoc guide](https://verifyscript.org/docs/jsdoc) covers loops, arrays and TypeScript.
-
-Calls to a package are checked against the JSDoc contracts in its type declarations. See [library contracts](https://verifyscript.org/docs/contracts).
-
 Calls to libraries without contracts and some combinations of shared writes and `await` are not supported. Read [what is supported](https://verifyscript.org/docs/supported) before starting on a large file.
-
-To call the verifier from Node.js, use [`@verifyscript/core`](https://www.npmjs.com/package/@verifyscript/core).
 
 ## Configuration
 
