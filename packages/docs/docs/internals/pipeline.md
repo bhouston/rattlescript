@@ -73,7 +73,6 @@ The real insertion is on one line, the original comment stays in place, and an i
 
 **Anonymous default functions.** In JavaScript, `boundExpressions` gives an anonymous default declaration a name in the copy for proof and exports it separately. It stays a declaration so earlier calls see the same binding. The compiler uses the name to find the guards for the original anonymous function.
 
-
 **Native proof dependencies.** For a leading named `@import` from a relative `.vts` file, `checkedImport` in `proof-imports.ts` substitutes a same-length import in the checked module only. It marks that declaration for module resolution and rejects names used in source code. The native dependency is checked as a proof module. Emission reads the original file.
 
 **Tags that a comment only shows**, in a code span or a fenced example, are no contract. `withoutExamples` in `jsdoc.ts` blanks the `@` of each one when a file is read, so every later step agrees on which tags exist and every offset stays the same. A tag that is hidden by mistake would leave a guarantee unchecked, so a tag in unclear Markdown stays a real one.
