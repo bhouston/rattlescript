@@ -70,12 +70,16 @@ The denominator counts top-level functions and arrow functions and class methods
 
 ## Run it yourself
 
-The following commands check the fork alone. The study count includes the additional contracts applied to the fork and checked with VerifyScript from this repository.
-
 ```sh
+git clone --branch rattlescript-contracts https://github.com/bhouston/recharts.git
+cd recharts
 npm ci
 npm run verify
 ```
+
+The check verifies 172 functions. Last checked with VerifyScript 0.0.21.
+
+Some of the contracts are [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/recharts). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks them together with the branch.
 
 ## Limits to further coverage
 

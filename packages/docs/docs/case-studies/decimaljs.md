@@ -87,10 +87,11 @@ All 30,066 tests of the project pass with and without our changes. So do its 1,4
 
 ## Run it yourself
 
-Use the [decimal.js study branch](https://github.com/bhouston/decimal.js/tree/verifyscript-contracts). [`VERIFYSCRIPT.md`](https://github.com/bhouston/decimal.js/blob/verifyscript-contracts/VERIFYSCRIPT.md) describes the contracts. To check them, run:
-
 ```sh
-npx verifyscript@0.0.22 check --isolated decimal.mjs
+git clone --branch verifyscript-contracts https://github.com/bhouston/decimal.js.git
+cd decimal.js
+npm install
+npm run verify
 ```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 40 functions and reports 1 diagnostic because of [#2300](https://github.com/bhouston/verifyscript/issues/2300) in VerifyScript 0.0.24. Release 0.0.22 verifies 41 functions without diagnostics.

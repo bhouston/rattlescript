@@ -78,8 +78,11 @@ The [map loop](https://github.com/bhouston/ramda/blob/verifyscript-contracts/sou
 
 ## Run it yourself
 
-From the [Ramda study branch](https://github.com/bhouston/ramda/tree/verifyscript-contracts), run the [complete file list](https://github.com/bhouston/ramda/blob/verifyscript-contracts/verify-study.sh) with the VerifyScript CLI on your path.
-
 ```sh
-sh verify-study.sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/ramda.git
+cd ramda
+npm ci
+npm run verify
 ```
+
+The check verifies 54 functions. Last checked with VerifyScript 0.0.24.

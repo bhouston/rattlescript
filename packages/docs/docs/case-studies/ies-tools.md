@@ -41,12 +41,14 @@ The [study contracts](https://github.com/bhouston/ies-tools/tree/main/packages/c
 
 ## Run it yourself
 
-Run the same contract checks as CI from the project root.
-
 ```sh
+git clone https://github.com/bhouston/ies-tools.git
+cd ies-tools
 pnpm install --frozen-lockfile
 pnpm verify
 ```
+
+The check verifies 21 functions. Last checked with VerifyScript 0.0.21.
 
 ## Limits to further coverage
 

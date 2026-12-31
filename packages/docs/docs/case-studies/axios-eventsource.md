@@ -124,12 +124,14 @@ We checked five [additional study contracts](https://github.com/bhouston/axios-e
 
 ## Run it yourself
 
-Run the same contract checks as CI from the project root.
-
 ```sh
+git clone https://github.com/bhouston/axios-eventsource.git
+cd axios-eventsource
 pnpm install --frozen-lockfile
 pnpm verify
 ```
+
+The check verifies 7 functions. Last checked with VerifyScript 0.0.21.
 
 ## Limits to further coverage
 

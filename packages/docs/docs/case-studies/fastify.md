@@ -67,8 +67,11 @@ The caller checks for a missing error before passing it to `chooseErrorStatus`. 
 
 ## Run it yourself
 
-From the root of the [Fastify study branch](https://github.com/bhouston/fastify/tree/verifyscript-contracts), run the VerifyScript CLI.
-
 ```sh
-vsc check --isolated --safe-integer lib/plugin-override.js lib/request.js lib/reply.js lib/server.js lib/route.js lib/schemas.js lib/error-handler.js lib/error-status.js lib/req-id-gen-factory.js
+git clone --branch verifyscript-contracts https://github.com/bhouston/fastify.git
+cd fastify
+npm ci
+npm run verify
 ```
+
+The check verifies 18 functions. Last checked with VerifyScript 0.0.24.

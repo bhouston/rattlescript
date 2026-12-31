@@ -238,10 +238,11 @@ All 2,286 Node tests and 3,183 browser tests of the project pass with and withou
 
 ## Run it yourself
 
-Use the [OpenLayers study branch](https://github.com/bhouston/openlayers/tree/verifyscript-contracts). [`VERIFYSCRIPT.md`](https://github.com/bhouston/openlayers/blob/verifyscript-contracts/VERIFYSCRIPT.md) contains the command for all files. To check one file, run:
-
 ```sh
-npx verifyscript@0.0.22 check --isolated src/ol/extent.js
+git clone --branch verifyscript-contracts https://github.com/bhouston/openlayers.git
+cd openlayers
+npm ci
+npm run verify
 ```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 201 functions and reports 84 diagnostics, nearly all because of [#2349](https://github.com/bhouston/verifyscript/issues/2349) in VerifyScript 0.0.24. Release 0.0.22 verifies 406 functions without diagnostics.

@@ -130,9 +130,18 @@ Other contracts cover invalid dates and formatting.
 
 The count of 142 is out of the [inventory](https://github.com/bhouston/verifyscript/blob/main/studies/projects/date-fns.json) of 360. A full project run verifies 154 functions with zero diagnostics, including 12 helpers outside the inventory. The verifier trusts `constructFrom` and `toDate`.
 
-## How to reproduce the check
+## Run it yourself
 
-Apply the [additional date-fns contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/date-fns) to the study fork following the [study instructions](https://github.com/bhouston/verifyscript/tree/main/studies/expansion). The project file is `pkgs/core/tsconfig.json`.
+```sh
+git clone --branch rattlescript-contracts https://github.com/bhouston/date-fns.git
+cd date-fns
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 151 functions. Last checked with VerifyScript 0.0.21.
+
+Some of the contracts are [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/date-fns). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks them together with the branch.
 
 ## Limits to further coverage
 

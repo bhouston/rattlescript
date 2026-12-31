@@ -60,9 +60,11 @@ The solver reached its limit on the range of `sinusoidalIn`. The proof of a [met
 
 ## Run it yourself
 
-From the [study branch](https://github.com/bhouston/tween.js/tree/verifyscript-contracts), run the verifier and the [reproduction](https://github.com/bhouston/tween.js/blob/verifyscript-contracts/verifyscript-repro.mjs). Use Node 24 or later for the TypeScript import.
-
 ```sh
-vsc check -p verifyscript.tsconfig.json
-node verifyscript-repro.mjs
+git clone --branch verifyscript-contracts https://github.com/bhouston/tween.js.git
+cd tween.js
+npm ci
+npm run verify
 ```
+
+The check verifies 42 functions. Last checked with VerifyScript 0.0.24.

@@ -71,9 +71,11 @@ The study branch replaces three uses of numeric exponentiation with `Math.pow`, 
 
 ## Run it yourself
 
-From the [study branch](https://github.com/bhouston/color.js/tree/verifyscript-contracts), check the contracts and run the [three reproductions](https://github.com/bhouston/color.js/blob/verifyscript-contracts/verifyscript-repro.mjs).
-
 ```sh
-vsc check --isolated --mixed -p verifyscript.tsconfig.json
-node verifyscript-repro.mjs
+git clone --branch verifyscript-contracts https://github.com/bhouston/color.js.git
+cd color.js
+npm install
+npm run verify
 ```
+
+The check verifies 20 functions. Last checked with VerifyScript 0.0.24.

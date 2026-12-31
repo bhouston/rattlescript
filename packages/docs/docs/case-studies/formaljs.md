@@ -151,6 +151,11 @@ Some contracts state only a part of the behavior, such as a range. We confirmed 
 
 ## Run it yourself
 
-From the [study branch](https://github.com/bhouston/formaljs/tree/verifyscript-contracts), run the command in [`VERIFYSCRIPT.md`](https://github.com/bhouston/formaljs/blob/verifyscript-contracts/VERIFYSCRIPT.md). The check verifies 22 functions.
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/formaljs.git
+cd formaljs
+pnpm install --frozen-lockfile
+pnpm verify
+```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 22 functions. Last checked with VerifyScript 0.0.24.

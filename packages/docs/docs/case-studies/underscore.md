@@ -62,9 +62,11 @@ We scanned all 193 function bodies in `modules`, including 108 named top-level c
 
 ## Run it yourself
 
-From the [Underscore study branch](https://github.com/bhouston/underscore/tree/verifyscript-contracts), run the following with the VerifyScript CLI on your path.
-
 ```sh
-vsc check --isolated modules/identity.js modules/isNull.js modules/isObject.js \
-  modules/isUndefined.js modules/random.js modules/tap.js
+git clone --branch verifyscript-contracts https://github.com/bhouston/underscore.git
+cd underscore
+npm ci
+npm run verify
 ```
+
+The check verifies 6 functions. Last checked with VerifyScript 0.0.24.

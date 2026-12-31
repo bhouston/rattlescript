@@ -119,6 +119,11 @@ Most contracts state part of the behavior. A `@requires` that is narrower than t
 
 ## Run it yourself
 
-From the [study branch](https://github.com/bhouston/fflate/tree/verifyscript-contracts), run the command in [`VERIFYSCRIPT.md`](https://github.com/bhouston/fflate/blob/verifyscript-contracts/VERIFYSCRIPT.md). It verifies 47 functions.
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/fflate.git
+cd fflate
+npm ci
+npm run verify
+```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 47 functions and reports 1 diagnostic because of [#2299](https://github.com/bhouston/verifyscript/issues/2299) in VerifyScript 0.0.24. Release 0.0.22 verifies 47 functions without diagnostics.

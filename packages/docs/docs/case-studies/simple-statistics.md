@@ -143,6 +143,11 @@ Most contracts state part of the behavior, such as a range, a sign or a fixed po
 
 ## Run it yourself
 
-From the [study branch](https://github.com/bhouston/simple-statistics/tree/verifyscript-contracts), run the command in [`VERIFYSCRIPT.md`](https://github.com/bhouston/simple-statistics/blob/verifyscript-contracts/VERIFYSCRIPT.md). It verifies 75 functions.
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/simple-statistics.git
+cd simple-statistics
+pnpm install --frozen-lockfile
+pnpm verify
+```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 75 functions. Last checked with VerifyScript 0.0.24.

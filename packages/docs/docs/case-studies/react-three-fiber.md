@@ -164,6 +164,11 @@ Many contracts state part of the behavior, such as a range or the result for a s
 
 ## Run it yourself
 
-From the [study branch](https://github.com/bhouston/react-three-fiber/tree/verifyscript-contracts), run the commands in [`VERIFYSCRIPT.md`](https://github.com/bhouston/react-three-fiber/blob/verifyscript-contracts/VERIFYSCRIPT.md). The check verifies 32 functions.
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/react-three-fiber.git
+cd react-three-fiber
+yarn install --frozen-lockfile
+yarn verify
+```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 9 functions and reports 23 diagnostics because of [#2218](https://github.com/bhouston/verifyscript/issues/2218) in VerifyScript 0.0.24. Release 0.0.22 verifies 32 functions without diagnostics.

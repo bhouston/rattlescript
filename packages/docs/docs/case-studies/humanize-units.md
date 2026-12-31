@@ -97,12 +97,14 @@ The [study contracts](https://github.com/bhouston/humanize-units/blob/main/src/h
 
 ## Run it yourself
 
-Run the same contract checks as CI from the project root.
-
 ```sh
+git clone https://github.com/bhouston/humanize-units.git
+cd humanize-units
 pnpm install --frozen-lockfile
 pnpm verify
 ```
+
+The check verifies 2 functions. Last checked with VerifyScript 0.0.21.
 
 ## Limits to further coverage
 

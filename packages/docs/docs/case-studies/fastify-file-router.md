@@ -44,12 +44,14 @@ The [study contracts](https://github.com/bhouston/fastify-file-router/tree/main/
 
 ## Run it yourself
 
-Run the same contract checks as CI from the project root.
-
 ```sh
+git clone https://github.com/bhouston/fastify-file-router.git
+cd fastify-file-router
 pnpm install --frozen-lockfile
 pnpm verify
 ```
+
+The check verifies 9 functions. Last checked with VerifyScript 0.0.21.
 
 ## Limits to further coverage
 

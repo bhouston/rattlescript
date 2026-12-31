@@ -37,12 +37,14 @@ They also prove that `canvasUsage` leaves the requested flags unchanged exactly 
 
 ## Run it yourself
 
-Run the same contract checks as CI from the project root.
-
 ```sh
+git clone https://github.com/bhouston/vitest-gpu.git
+cd vitest-gpu
 pnpm install --frozen-lockfile
 pnpm verify
 ```
+
+The check verifies 5 functions. Last checked with VerifyScript 0.0.21.
 
 ## Limits to further coverage
 

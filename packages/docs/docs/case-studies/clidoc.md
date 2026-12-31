@@ -34,12 +34,14 @@ The [study contracts](https://github.com/bhouston/clidoc/tree/main/packages/core
 
 ## Run it yourself
 
-Run the same contract checks as CI from the project root.
-
 ```sh
+git clone https://github.com/bhouston/clidoc.git
+cd clidoc
 pnpm install --frozen-lockfile
 pnpm verify
 ```
+
+The check verifies 11 functions. Last checked with VerifyScript 0.0.21.
 
 ## Limits to further coverage
 

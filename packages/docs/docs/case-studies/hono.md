@@ -32,9 +32,18 @@ The renderer preserves strings. A boolean, `null` or `undefined` contributes no 
 - When `parseCidrPrefix` returns, the prefix contains one to three decimal digits. If the parsed value and the maximum are both numbers other than `NaN`, the value is at most the maximum. The proof does not establish the exact number represented by the digits.
 - `getMediaType` returns an empty string for a missing or empty header. It preserves the two bare form types `multipart/form-data` and `application/x-www-form-urlencoded`.
 
-## How to reproduce the check
+## Run it yourself
 
-The [Hono study fork](https://github.com/bhouston/hono/tree/rattlescript-contracts) adds contracts and numeric types. The [additional Hono contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/hono) cover request parsing. Neither changes the implementation. Follow the [study instructions](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) to check the combined project with `tsconfig.build.json`. The run verifies 37 functions with zero diagnostics. It flags 13 calls where unchecked code must meet a precondition.
+```sh
+git clone --branch rattlescript-contracts https://github.com/bhouston/hono.git
+cd hono
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 35 functions. Last checked with VerifyScript 0.0.21.
+
+Some of the contracts are [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/hono). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks them together with the branch.
 
 ## Limits to further coverage
 

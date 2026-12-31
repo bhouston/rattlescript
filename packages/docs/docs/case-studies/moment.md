@@ -187,12 +187,11 @@ Time zones range from 12 hours behind UTC to 14 hours ahead. The contract accept
 
 ## Run it yourself
 
-The contracts are on the branch [`verifyscript-contracts`](https://github.com/bhouston/moment/tree/verifyscript-contracts):
-
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/moment.git
 cd moment
-npx verifyscript@0.0.22 check --isolated $(grep -rl '@ensures' src)
+pnpm install --frozen-lockfile
+pnpm verify
 ```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 393 functions. Last checked with VerifyScript 0.0.24.

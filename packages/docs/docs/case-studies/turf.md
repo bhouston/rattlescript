@@ -204,6 +204,11 @@ Many contracts state a formula or a part of the behavior. A `@requires` that is 
 
 ## Run it yourself
 
-From the [study branch](https://github.com/bhouston/turf/tree/verifyscript-contracts), run the command in [`VERIFYSCRIPT.md`](https://github.com/bhouston/turf/blob/verifyscript-contracts/VERIFYSCRIPT.md). It verifies 66 functions.
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/turf.git
+cd turf
+pnpm install --frozen-lockfile
+pnpm verify
+```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 66 functions. Last checked with VerifyScript 0.0.24.

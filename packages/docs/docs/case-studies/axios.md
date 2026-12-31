@@ -47,4 +47,11 @@ The [query encoder](https://github.com/bhouston/axios/blob/verifyscript-contract
 
 ## Run it yourself
 
-From the [Axios study branch](https://github.com/bhouston/axios/tree/verifyscript-contracts), run the [full verification command](https://github.com/bhouston/axios/blob/verifyscript-contracts/VERIFYSCRIPT.md) with the VerifyScript CLI on your path. To check the example alone, run `vsc check --isolated lib/utils.js`.
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/axios.git
+cd axios
+npm ci
+npm run verify
+```
+
+The check verifies 33 functions. Last checked with VerifyScript 0.0.24.

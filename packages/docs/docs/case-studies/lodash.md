@@ -100,9 +100,18 @@ The fork of the [ES module build of lodash](https://github.com/bhouston/lodash/t
 
 The denominator counts named top-level function declarations in the [original ES module build](https://github.com/bhouston/lodash/tree/main). The study branch has 479, because it wraps the `Array.isArray` alias in a function.
 
-## How to reproduce the check
+## Run it yourself
 
-Apply the [additional lodash contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/lodash) to the [lodash study fork](https://github.com/bhouston/lodash/tree/rattlescript-contracts) following the [study instructions](https://github.com/bhouston/verifyscript/tree/main/studies/expansion). The project file is `verifyscript.tsconfig.json`. The additional contracts cover `head` and `last` without changing executable code.
+```sh
+git clone --branch rattlescript-contracts https://github.com/bhouston/lodash.git
+cd lodash
+npm ci
+npm run verify
+```
+
+The check verifies 108 functions. Last checked with VerifyScript 0.0.21.
+
+Some of the contracts are [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/lodash). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks them together with the branch.
 
 ## Limits to further coverage
 

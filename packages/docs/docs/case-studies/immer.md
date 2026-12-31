@@ -65,9 +65,11 @@ The [draft predicates](https://github.com/bhouston/immer/blob/verifyscript-contr
 
 ## Run it yourself
 
-From the [Immer study branch](https://github.com/bhouston/immer/tree/verifyscript-contracts), run the following with the VerifyScript CLI on your path.
-
 ```sh
-node prepare-verifyscript.mjs
-vsc check --isolated verifyscript-common.js verifyscript-immer.js verifyscript-immerClass.js
+git clone --branch verifyscript-contracts https://github.com/bhouston/immer.git
+cd immer
+yarn install --frozen-lockfile
+yarn verify
 ```
+
+The check verifies 13 functions. Last checked with VerifyScript 0.0.24.

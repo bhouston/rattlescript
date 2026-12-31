@@ -197,12 +197,11 @@ The digits count once and three times in turn, and the check digit completes the
 
 ## Run it yourself
 
-The contracts are on the branch [`verifyscript-contracts`](https://github.com/bhouston/validator.js/tree/verifyscript-contracts):
-
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/validator.js.git
 cd validator.js
-npx verifyscript@0.0.22 check --project tsconfig.verifyscript.json
+npm install
+npm run verify
 ```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 281 functions and leaves one contract of `isEAN` undecided in VerifyScript 0.0.24. Release 0.0.22 verifies all contracts.

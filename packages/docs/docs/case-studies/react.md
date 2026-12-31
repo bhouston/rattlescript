@@ -225,10 +225,11 @@ Rewrites keep the behavior: some calculations are now small functions, constants
 
 ## Run it yourself
 
-Use the [React study branch](https://github.com/bhouston/react/tree/verifyscript-contracts). [`VERIFYSCRIPT.md`](https://github.com/bhouston/react/blob/verifyscript-contracts/VERIFYSCRIPT.md) contains the command for all files. To check one file, run:
-
 ```sh
-npx verifyscript@0.0.22 check --isolated packages/react-reconciler/src/ReactFiberLane.js
+git clone --branch verifyscript-contracts https://github.com/bhouston/react.git
+cd react
+yarn install --frozen-lockfile
+yarn verify
 ```
 
-Last checked with VerifyScript 0.0.22.
+The check verifies 293 functions. Last checked with VerifyScript 0.0.24.
