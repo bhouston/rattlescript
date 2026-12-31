@@ -1575,3 +1575,63 @@ test.each([
     ).verified,
   ).toEqual(['claim']);
 });
+
+test.each([
+  ['a wider member', '{ width: number }', 'function put(s: { width: unknown }) { s.width = VALUE; }', 'put(s);'],
+  ['a wider union', '{ width: number }', 'function put(s: { width: number | string }) { s.width = VALUE; }', 'put(s);'],
+  ['a cast inside a literal', '{ width: number }', '', ''],
+  ['a record key', 'Record<string, number>', 'function put(s: Size) { (s as any)["width"] = VALUE; }', 'put(s);'],
+  ['an alias of a wider member', '{ width: number }', '', 'const wide: {width: unknown} = s; wide.width = VALUE;'],
+  ['an aliased record', 'Record<string, number>', '', 'const wide: Record<string, unknown> = s; wide.width = VALUE;'],
+  [
+    'a fixed set of record keys',
+    "Record<'width', number>",
+    'function put(s: Size) { s.width = VALUE as any; }',
+    'put(s);',
+  ],
+  [
+    'a wider record',
+    'Record<string, number>',
+    'function put(s: Record<string, unknown>) { s["width"] = VALUE; }',
+    'put(s);',
+  ],
+  [
+    'an index signature',
+    '{ [k: string]: number }',
+    'function put(s: Size, k: string) { (s as any)[k] = VALUE; }',
+    "put(s, 'width');",
+  ],
+  ['a cast in a record literal', 'Record<string, number>', '', ''],
+])('checks parameter types after a write through %s', async (_, shape, put, call) => {
+  const program = (value: string) =>
+    run({
+      'main.ts': `type Size = ${shape};
+    /** @ensures result === true */
+    export function claim(s: Size): boolean { return s.width === undefined || typeof s.width === 'number'; }
+    ${put.replace('VALUE', value)}
+    const s: Size = { width: ${call ? 1 : value + ' as any'} };
+    ${call.replace('VALUE', value)}
+    export const result = claim(s);`,
+    });
+  const safe = await program('2');
+  expect(safe.verified, JSON.stringify(safe.messages)).toContain('claim');
+  const bad = await program("'wrong'");
+  expect(bad.verified).not.toContain('claim');
+  expect(bad.messages.join()).toContain('Field width');
+});
+
+test.each([
+  "const wide: {width: unknown} = { width: 1 }; wide.width = 'bad';",
+  "function put(s: {width: unknown}) { s.width = 'bad'; } put({width: false});",
+  "const other: {width: string} = { width: 'ok' as any };",
+  "const other: Record<string, number> = {}; (other as any)['height'] = 'bad';",
+])('keeps unrelated objects out of a parameter check in %s', async (other) => {
+  const result = await run({
+    'main.ts': `type Size = { width: number };
+    /** @ensures result === true */
+    export function claim(s: Size): boolean { return typeof s.width === 'number'; }
+    ${other}
+    export const result = claim({ width: 1 });`,
+  });
+  expect(result.verified, JSON.stringify(result.messages)).toContain('claim');
+});
