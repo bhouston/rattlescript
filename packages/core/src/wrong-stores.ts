@@ -41,16 +41,25 @@ import { anyArguments, canName, changes, keyOf, outsideStores } from './outside-
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
 import { testedCast } from './tested-casts.js';
-import { element, hiddenIn, lostMember, typeErrors, unsetField, unsetNames, wrongCopy } from './undone-checks.js';
+import {
+  element,
+  hiddenIn,
+  lostMember,
+  membersOf,
+  typeErrors,
+  unsetField,
+  unsetNames,
+  wrongCopy,
+} from './undone-checks.js';
 import { visitAll } from './untrusted.js';
 import type { Location } from '@verifyscript/ir';
 
 /**
- * The problem of a field that some code gives a value of another type, for a class of the second pass or the name of an
- * interface. Without a field, that of the invariants of the class.
+ * The problem of a field that some code gives a value of another type, for a class of the second pass, the name of an
+ * interface or an object type. Without a field, that of the invariants of the class.
  */
 export type WrongStore = (
-  type: ts.ClassDeclaration | ts.InterfaceDeclaration | ClassRef,
+  type: ts.ClassDeclaration | ts.Type | ClassRef | ts.ParameterDeclaration,
   key?: string,
   isStatic?: boolean,
 ) => string | undefined;
@@ -214,17 +223,34 @@ function lineOf(source: ts.SourceFile, offset: number, original: (loc: Location)
   return original({ file: source.fileName, line: line + 1, column: character + 1 });
 }
 
-/** Whether the object of a store may be one that the code uses as `shape`, which is no class. */
-function mayFit(object: FieldChange['object'], shape: ts.Type, checker: ts.TypeChecker): boolean {
+/**
+ * Whether the object of a store may be one that the code uses as `shape`, which is no class. With `declared`, its type
+ * has to have the members of the shape, except for one of a type parameter.
+ */
+function mayFit(object: FieldChange['object'], shape: ts.Type, checker: ts.TypeChecker, declared = false): boolean {
+  if (ts.isClassLike(object) && object.typeParameters) return true;
+  return mayFitType(checker.getTypeAtLocation(object), shape, checker, declared);
+}
+
+/** The same for the type of an object. */
+function mayFitType(given: ts.Type, shape: ts.Type, checker: ts.TypeChecker, declared: boolean): boolean {
+  const reference = 'objectFlags' in shape && (shape as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference;
+  const own = reference ? checker.getTypeArguments(shape as ts.TypeReference) : [];
+  const args = [...(shape.aliasTypeArguments ?? []), ...own];
+  const open = !!shape.symbol && args.some(({ flags }) => flags & ts.TypeFlags.TypeParameter);
   const fits = (type: ts.Type): boolean => {
     if (type.isUnion()) return type.types.some(fits);
-    if (type.flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive)) return true;
+    if (type.flags & ts.TypeFlags.IndexedAccess && !checker.getBaseConstraintOfType(type)) return true;
+    if (type.flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive)) return !exact;
     if (!(type.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection))) return false;
-    return checker.isTypeAssignableTo(type, shape) || checker.isTypeAssignableTo(shape, type);
+    // A parameter `b: Box<T>` of a function with the type parameter T can get a Box<number>.
+    if (open && type.symbol === shape.symbol) return true;
+    return checker.isTypeAssignableTo(type, shape) || (!exact && checker.isTypeAssignableTo(shape, type));
   };
   // The type of a literal itself allows no other members, but TypeScript accepts its object with them from a variable.
-  const type = checker.getWidenedType(checker.getTypeAtLocation(object));
-  return (ts.isClassLike(object) && !!object.typeParameters) || fits(checker.getBaseConstraintOfType(type) ?? type);
+  const type = checker.getWidenedType(given);
+  const exact = declared && !(type.flags & ts.TypeFlags.TypeParameter);
+  return fits(checker.getBaseConstraintOfType(type) ?? type);
 }
 
 /** The array or the element that a change such as `(l.xs as any)[0] = 1` is to, and its keys in the field. */
@@ -743,7 +769,10 @@ export function wrongStores(
       };
       const visit = (node: ts.Node): void => {
         if (ts.isPropertyAccessExpression(node)) add(node.name.text, node);
-        else if (ts.isElementAccessExpression(node)) add(literalKey(node.argumentExpression), node);
+        else if (ts.isCallExpression(node) && node.arguments[1] && reflected(node) === 'get') {
+          const key = literalKey(node.arguments[1]);
+          if (key !== undefined) add(key, node);
+        } else if (ts.isElementAccessExpression(node)) add(literalKey(node.argumentExpression), node);
         else if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent))
           add(node.propertyName ? memberKey(node.propertyName) : node.name.getText(), node.name as ts.Expression);
         // Also the pattern of an assignment, as in `({ parts: x } = p)`.
@@ -797,7 +826,10 @@ export function wrongStores(
         ts.isBinaryExpression(parent) &&
         parent.left === node &&
         parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
-      return !member && !replaced && casts.some((cast) => generic(cast) && (isOpen(cast) || fits(cast)));
+      // The dictionary may escape through a read of type any, including Reflect.get(p, 'parts').
+      return (
+        !member && !replaced && casts.some((cast) => isAny(cast) || (generic(cast) && (isOpen(cast) || fits(cast))))
+      );
     });
   const isApart = new Set(apart);
   const at = (node: ts.Node) => {
@@ -898,6 +930,23 @@ export function wrongStores(
     for (const source of [...files, ...apart]) visitAll(source, visit);
     return found.get(literal) ?? [];
   };
+  /** New objects that can lose a member even though no code writes directly to that member. */
+  const spreads = (source: ts.SourceFile) => {
+    const found: { node: ts.Expression; types: ts.Type[]; lost: ReturnType<typeof membersOf> }[] = [];
+    visitAll(source, (node) => {
+      if (
+        !(ts.isObjectLiteralExpression(node) && node.properties.some(ts.isSpreadAssignment)) &&
+        !(ts.isCallExpression(node) && reflected(node) === 'assign')
+      )
+        return;
+      const lost = membersOf(node, checker, [node]);
+      if (!lost.size) return;
+      const types = [checker.getTypeAtLocation(node), checker.getContextualType(node) ?? []].flat();
+      found.push({ node, types, lost });
+    });
+    return found;
+  };
+  let incomplete: ReturnType<typeof spreads> | undefined;
   /** An accessor of an object that can have a type which declares the member as data, from a literal or a definition. */
   const accessorIn = (key: string, fits: (object: FieldChange['object']) => boolean) => {
     // Callers of a generic function see its object with other types than the code there. A function can also get its type
@@ -932,28 +981,35 @@ export function wrongStores(
     return found?.name ?? sources.flatMap((file) => namedWrites(file).accessors.get(key) ?? []).find(mayStand);
   };
   const judge = (
-    given: Parameters<WrongStore>[0],
+    given: Exclude<Parameters<WrongStore>[0], ts.ParameterDeclaration>,
     key: string | undefined,
     isStatic: boolean,
     /** For a copy, the members and the elements that it reads from the field. Only the types of the stores count then. */
     from?: readonly string[],
     /** A type that is written out in a field of the class, as in `size: { width: number }`. The key is then one of its members. */
-    literal?: ts.Type,
+    inner?: ts.Type,
     /** The types that the walk through such members has seen. With a path, each step can need the same type again. */
     seen = new Set<ts.Type>(),
   ): string | undefined => {
     const path = from?.filter((step) => step !== element);
-    const [file, name] = 'file' in given ? [given.file, given.name] : [given.getSourceFile(), given.name?.text];
-    const source = program.getSourceFile(resolve(written(resolve(file.fileName))));
-    if (!source) return;
+    /** Whether a function asks for the type of an object. */
+    const asked = 'getProperties' in given;
+    const literal = inner ?? (asked ? given : undefined);
+    const [file, name] = asked
+      ? []
+      : 'file' in given
+        ? [given.file, given.name]
+        : [given.getSourceFile(), given.name?.text];
+    const source = file && program.getSourceFile(resolve(written(resolve(file.fileName))));
+    if (!source && !literal) return;
     const cls = literal
       ? undefined
-      : source.statements.find((s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === name);
+      : source!.statements.find((s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === name);
     const shape = literal
       ? { type: literal, fits: (object: FieldChange['object']) => mayFit(object, literal, checker) }
       : cls || !name
         ? undefined
-        : shapeOf(source, name);
+        : shapeOf(source!, name);
     if (!cls && !shape) return;
     if (key === undefined) {
       const broken = cls && (outside.breaks(cls) ?? elsewhere?.breaks(cls));
@@ -972,7 +1028,9 @@ export function wrongStores(
     const ctor = isStatic && cls?.name && checker.getSymbolAtLocation(cls.name);
     const owner = shape?.type ?? (ctor ? checker.getTypeOfSymbol(ctor) : checker.getTypeAtLocation(cls!));
     const property = checker.getPropertyOfType(owner, key);
-    const target = property && checker.getTypeOfSymbol(property);
+    const declared = property && checker.getTypeOfSymbol(property);
+    // A function knows nothing about a field of its own type `T`, except the constraint.
+    const target = declared && asked ? (checker.getBaseConstraintOfType(declared) ?? declared) : declared;
     all ??= [...files, ...apart].map((source) => ({ source, stores: fieldChanges(source) }));
     extending ??= [...files, ...apart].flatMap(derivedClasses);
     const subclasses = cls ? extending.filter((sub) => sub !== cls && mayDerive(sub, cls, checker)) : [];
@@ -982,15 +1040,15 @@ export function wrongStores(
       const from = ts.isClassLike(object) ? object : unwrap(object);
       return isParameter(from) && !checker.getTypeAtLocation(from).getConstraint();
     };
-    const mayBe = (object: FieldChange['object'], dynamic = false) => {
+    /** Whether the type of an object is the one that declares the property, also for a type that extends it. */
+    const declares = (object: FieldChange['object']) => {
+      const own = checker.getTypeAtLocation(object).symbol?.declarations;
+      return !!property?.declarations?.some(({ parent }) => own?.some((d) => d === parent));
+    };
+    const mayBe = (object: FieldChange['object']) => {
       const from = ts.isClassLike(object) ? object : origin(object);
-      // A function reading an interface relies on stores through that same declaration.
-      if (!literal && !('file' in given) && ts.isInterfaceDeclaration(given))
-        return (
-          checker.getTypeAtLocation(object).getSymbol() === checker.getSymbolAtLocation(given.name) ||
-          // The object of `(this.parts as any)[name] = 1` with `parts: T` can be of any type that fits T.
-          (dynamic && from !== object && isParameter(from) && shape!.fits(from))
-        );
+      // The object of a wider type, such as one with only optional members, is rarely the one of the parameter.
+      if (asked) return [object, from].some((node) => mayFit(node, literal!, checker, !declares(node)));
       if (!cls) return shape!.fits(object) || (!ts.isClassLike(from) && from !== object && shape!.fits(from));
       return mayHold(object, cls, subclasses, checker) || (from !== object && mayHold(from, cls, subclasses, checker));
     };
@@ -1011,7 +1069,7 @@ export function wrongStores(
         // Such a store can be to any field of any object, so it says too little about a copy.
         if (store.key === undefined && path) continue;
         if (dynamic && isUnread(store.object)) continue;
-        if (!mayBe(store.object, dynamic)) {
+        if (!mayBe(store.object)) {
           // A caller can pass a wider interface on to another one that no longer fits the class.
           if (!target || !cls || !widerStore(store, key, target)) continue;
           const through = checker.getTypeAtLocation(store.object);
@@ -1030,14 +1088,17 @@ export function wrongStores(
           subclasses.includes(member.parent)
             ? mismatch(checker.getTypeAtLocation(member.initializer), target)
             : undefined;
+        const value = placeValue(store);
+        // For a function, a value that only other code can make wrong counts under the declaration of the type that it reads.
+        const named = !asked || declares(store.object);
+        const plain = !named && value && target && !mismatch(checker.getTypeAtLocation(unwrap(value)), target);
         const wrong = isApart.has(source)
           ? misfitOf(
               store.node,
               misfits.filter((misfit) => !unread(misfit, store.node)),
               placeValue(store),
             )
-          : (misfitOf(store.node, misfits) ?? (target && widerStore(store, key, target)));
-        const value = placeValue(store);
+          : ((plain ? undefined : misfitOf(store.node, misfits)) ?? (target && widerStore(store, key, target)));
         // An object of a generic class says which types its parameters stand for.
         const instance = checker.getPropertyOfType(checker.getTypeAtLocation(store.object), key);
         const given =
@@ -1065,7 +1126,7 @@ export function wrongStores(
               (hiding(store)
                 ? { message: `${placeValue(store)!.getText()} hides that the value is missing` }
                 : undefined));
-        const copy = path?.length ? undefined : copies.get(store.node);
+        const copy = path?.length || !named ? undefined : copies.get(store.node);
         // The error of a value does not say which of its members is wrong.
         const read =
           (target && pickedStore(store, target, from)) ??
@@ -1086,10 +1147,22 @@ export function wrongStores(
     for (const { source } of target ? all : [])
       for (const { node, object, message, dynamic } of reflectedStores(source, key, target!, path)) {
         if (dynamic && (path || isUnread(object))) continue;
-        if (!mayBe(object, dynamic) || (isApart.has(source) && !elsewhere!.holds(object, cls))) continue;
+        if (!mayBe(object) || (isApart.has(source) && !elsewhere!.holds(object, cls))) continue;
         const place = placeOf(source, node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
+    // A function gets a new object also without a store. A method compares it with the field that holds it.
+    if (asked && target) {
+      incomplete ??= all.flatMap(({ source }) => spreads(source));
+      for (const { node, types, lost } of incomplete) {
+        const loss = lost.get(key);
+        if (loss?.unset && checker.isTypeAssignableTo(checker.getUndefinedType(), target)) continue;
+        const message = loss?.message;
+        if (!message || !types.some((type) => mayFitType(type, literal!, checker, true))) continue;
+        const place = placeOf(node.getSourceFile(), node.getStart());
+        return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
+      }
+    }
     for (const type of target ? literals(target, seen) : [])
       for (const { name: member } of checker.getPropertiesOfType(type)) {
         if (path && member !== path[0]) continue;
@@ -1152,6 +1225,28 @@ export function wrongStores(
   };
   return (given, key, isStatic = false) => {
     if (!followed) follow();
+    // A method's inline parameter belongs to a second parse. Get its type from the original program.
+    if ('kind' in given && ts.isParameter(given)) {
+      const path = resolve(given.getSourceFile().fileName);
+      const source = program.getSourceFile(written(path));
+      if (!source) return;
+      const method = given.parent;
+      if (!ts.isMethodDeclaration(method) || !ts.isClassDeclaration(method.parent)) return;
+      const name = method.parent.name?.text;
+      const cls = source.statements.find(
+        (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === name,
+      );
+      const isStaticMethod = (m: ts.MethodDeclaration) => !!(ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static);
+      const original = cls?.members.find(
+        (m): m is ts.MethodDeclaration =>
+          ts.isMethodDeclaration(m) &&
+          !!m.body &&
+          memberKey(m.name) === memberKey(method.name) &&
+          isStaticMethod(m) === isStaticMethod(method),
+      );
+      const parameter = original?.parameters.find((p) => p.name.getText() === given.name.getText());
+      return parameter && judge(checker.getTypeAtLocation(parameter), key, isStatic);
+    }
     return judge(given, key, isStatic);
   };
 }

@@ -188,7 +188,7 @@ type Members = ReturnType<typeof lostMembers>;
 const known = new WeakMap<ts.TypeChecker, Map<ts.Expression, { members: Members; within: ts.Expression[] }>>();
 /** The values at which a cycle ended {@link losses}. */
 let ends = new Set<ts.Expression>();
-function membersOf(object: ts.Expression, checker: ts.TypeChecker, open: readonly ts.Expression[]): Members {
+export function membersOf(object: ts.Expression, checker: ts.TypeChecker, open: readonly ts.Expression[]): Members {
   const all = known.get(checker) ?? new Map<ts.Expression, { members: Members; within: ts.Expression[] }>();
   known.set(checker, all);
   let found = all.get(object);
