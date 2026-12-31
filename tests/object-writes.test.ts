@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
-import { expectProofPair } from './proof-pair.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-object-writes-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -1367,4 +1366,33 @@ test('a chained write cannot use an arbitrary assignment expression', async () =
   const source = `/** @ensures true */
   export function unsupported(p: { x: bigint; y: bigint }): void { p.x = (p.y = 1n) + 2n; }`;
   expect(messages(await verify([save(source)]))).toEqual([expect.stringContaining('in a statement of its own')]);
+});
+
+test('different nested fields under the same name allow scalar writes', async () => {
+  await expectProofPair({
+    source: `interface Range { min: number; max: number }
+interface Change { translate: number; scale: number }
+/** @ensures target: Object.is(box.x.min, old(box.x.min) + delta.x.translate) */
+export function subject(box: { x: Range }, delta: { x: Change }): void {
+  box.x.min += delta.x.translate;
+}`,
+    property: 'Object.is(box.x.min, old(box.x.min) + delta.x.translate)',
+    replacement: 'Object.is(box.x.min, old(box.x.min))',
+    witness: { 'delta.x.translate': expect.any(String) },
+  });
+});
+
+test('a helper that replaces an ancestor can invalidate different nested fields', async () => {
+  const report = await verify([
+    save(`type A = { x: { a: number } };
+type B = { x: { b: number } };
+/** @ensures true */
+function replace(root: { child: A }, other: A): void { root.child = other; }
+/** @ensures true */
+export function subject(left: { child: A }, right: { child: B }, other: A): number {
+  replace(left, other);
+  return right.child.x.b;
+}`),
+  ]);
+  expect(messages(report).join()).toContain('Declare the same fields');
 });

@@ -152,6 +152,8 @@ When a function changes an object, `object-writes.ts` accepts scalar literal def
 
 For a statement such as `state.count ??= initial()`, `store` in `object-writes.ts` saves the owner and tests whether the field is null or undefined. The branch for a missing value contains the call, any range checks and the write. A zero or false value skips all three.
 
+`oneType` in `object-writes.ts` permits different sets of fields below the same name when the functions sharing the heap are synchronous and only assign scalars to named fields. It still compares the types of individual fields. Replacing an object anywhere along a path could invalidate a field read through an alias.
+
 A tuple parameter of such a function is an object in the heap with the fields `0`, `1` and so on. `declare` in `object-writes.ts` refuses a function that has both such a parameter and another array, because the elements of the two would be in different heap fields. A write at a calculated index writes every one of these fields, and all but the one at the index keep their value.
 
 For a parameter of type `Point | undefined` in a function that changes an object, `object-writes.ts` uses the same heap as for a required `Point`. The null reference represents `undefined`. Strict comparisons with `undefined` test that reference. Other uses must prove the object is present, including reads through a TypeScript non-null assertion. When present, the object may alias the target of a write.
