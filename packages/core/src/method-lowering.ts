@@ -837,16 +837,18 @@ function lowerWith(
       const { declaration, checker } = withContract(sources, method);
       return runsAtOnce(declaration, checker);
     };
+    const ref = param && ts.isFunctionDeclaration(method) && namedType(node);
+    const shape = (ref && methods.importedRecord(ref)) || node;
     const inline =
       param &&
       (ts.isMethodDeclaration(method) || ts.isFunctionDeclaration(method)) &&
       (!isAsync(method) || atOnce()) &&
-      ts.isTypeLiteralNode(node) &&
+      ts.isTypeLiteralNode(shape) &&
       !defaultOf(method, param) &&
       !canBeOmitted(param) &&
-      jsdocFields(node, 'float64');
+      jsdocFields(shape, 'float64');
     if (inline && inline.every((field) => field.sort === 'float64')) {
-      const type = classFieldType(node);
+      const type = classFieldType(shape);
       if (!type || typeof type === 'string' || !type.record) return;
       // Use the ordinary object heap so the argument can alias the receiver.
       for (const key of type.record.keys()) methods.checkRecordField(key, param);
