@@ -39,6 +39,35 @@ export class A {
 `;
 
 describe('a copy of a field with a value of another type', () => {
+  test.each([
+    ['receiver', 'r = r.next();'],
+    ['callback', 'r = wrap(r.next);', 'declare function wrap(f: any): any;'],
+  ])('a cycle through an unchecked %s still follows other receiver origins (#3107)', async (_, update, before = '') => {
+    const run = (value: string) =>
+      check(
+        `${before}
+export class Counter {
+  n: number = 0;
+  next(): Counter { return this; }
+  set(value: number): void { this.n = value; }
+  /** @ensures result === true */
+  claim(): boolean { return typeof this.n === 'number'; }
+}
+export function change(c: Counter, again: boolean) {
+  let r: any = c;
+  if (again) { ${update} }
+  r.set(${value});
+}`,
+        'ts',
+      );
+    expect((await run('3')).verified).toContain('Counter.claim');
+    const bad = await run("'s'");
+    expect(bad.verified).not.toContain('Counter.claim');
+    expect(bad.diagnostics.some((d) => d.message.includes('gives the parameter value a value of another type'))).toBe(
+      true,
+    );
+  });
+
   // Whether each new object has a number there, as `run` finds with Node.
   const cases: [name: string, holds: boolean, source: string][] = [
     ['no other store', true, source('')],
