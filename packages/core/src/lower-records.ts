@@ -1,3 +1,4 @@
+import { written as writtenUse } from './array-reads.js';
 import ts from 'typescript';
 import { allKinds, anything, canBeFalse, isAny, nilOf, onlyNil, scalarUnion, takesScalar } from './declared-sorts.js';
 import {
@@ -927,8 +928,74 @@ export function boundField(path: RecordPath, shape: Shape, element: ts.BindingEl
   return missing(element, symbol, checker);
 }
 
+/** Project a conditional array to its length only if every use reads that field.
+ * The singleton arm still evaluates its element under the original guard.
+ */
+function chosenLength(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  const { checker } = lowering;
+  const choice = d.initializer;
+  if (
+    !choice ||
+    !ts.isConditionalExpression(choice) ||
+    !ts.isIdentifier(d.name) ||
+    d.type ||
+    !(d.parent.flags & ts.NodeFlags.Const)
+  )
+    return;
+  const { whenTrue: single, whenFalse: field } = choice;
+  if (
+    !ts.isArrayLiteralExpression(single) ||
+    single.elements.length !== 1 ||
+    !ts.isPropertyAccessExpression(single.elements[0]!) ||
+    !ts.isPropertyAccessExpression(field) ||
+    !checker.isArrayType(checker.getTypeAtLocation(field))
+  )
+    return;
+  const symbol = checker.getSymbolAtLocation(d.name);
+  if (!symbol) return;
+  let seen = false;
+  const other = (node: ts.Node): boolean => {
+    if (ts.isIdentifier(node) && node !== d.name && valueSymbol(node, checker) === symbol) {
+      const access = node.parent;
+      seen = true;
+      return (
+        !ts.isPropertyAccessExpression(access) ||
+        access.expression !== node ||
+        access.name.text !== 'length' ||
+        writtenUse(access)
+      );
+    }
+    return !!ts.forEachChild(node, other);
+  };
+  if (other(d.parent.parent.parent) || !seen) return;
+  const value = recordValue(lowering, field, scope, executable);
+  if (value?.sort !== 'unknown') return;
+  const test = lowering.condition(choice.condition, scope, executable);
+  const item = lowering.expression(single.elements[0]!, scope, executable);
+  const loc = location(choice);
+  const yes: Expr = {
+    kind: 'binding',
+    name: lowering.freshCallbackBinding(),
+    value: item.expr,
+    body: { kind: 'literal', value: 1, floating: true, loc },
+    loc,
+  };
+  const no: Expr = {
+    kind: 'convert',
+    target: 'float64',
+    operand: { kind: 'lengthOf', operand: value.expr, array: true, loc },
+    loc,
+  };
+  const name = lowering.freshCallbackBinding();
+  bindPath(lowering, d.name, { name, sort: [{ name: 'length', sort: 'float64' }] }, scope);
+  scope.set(name + '.length', 'float64');
+  return [{ kind: 'const', name: name + '.length', expr: { kind: 'conditional', test, yes, else: no, loc }, loc }];
+}
+
 /** `const item = xs[i]`, `const { price } = xs[i]` or `const margin = view.margin`. Undefined if the value is no record. */
 export function recordLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  const length = chosenLength(lowering, d, scope);
+  if (length) return length;
   const path = optionalPath(lowering, d.initializer!, scope, executable, true);
   const pattern = !ts.isIdentifier(d.name);
   if (!path || (typeof path.sort === 'string' && !path.array)) return;
