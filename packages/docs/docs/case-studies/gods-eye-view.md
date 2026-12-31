@@ -5,7 +5,7 @@ sidebar_label: God's Eye View
 
 # Verifying God's Eye View with VerifyScript
 
-[God's Eye View](https://github.com/bilawalsidhu/gods-eye-view) is a web application that shows live public data feeds on a 3D globe. We studied only the parts with the most calculation and parsing. We verified contracts on **138 of 835 functions** in these parts, and found that two mismatched position messages can give a latitude of 145°, and that a train without a delay report can stay active after its arrival at the last stop.
+[God's Eye View](https://github.com/bilawalsidhu/gods-eye-view) is a web application that shows live public data feeds on a 3D globe. We studied only the parts with the most calculation and parsing. We verified contracts on **138 of 835 functions and methods** in these parts, and found that two mismatched position messages can give a latitude of 145°, and that a train without a delay report can stay active after its arrival at the last stop.
 
 The study covers these parts of `src`:
 
