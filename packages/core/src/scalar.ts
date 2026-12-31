@@ -413,6 +413,37 @@ function choice(operand: Expr, value: Expr & { kind: 'var' }, results: [is: Expr
 
 const kindOf = (base: Sort) => (numeric(base) ? 'number' : base);
 
+/** Compare two names whose values may be numbers or strings. A string
+ * comparison is lexicographic only if both operands are strings.
+ */
+function orderedNames(left: Expr, right: Expr, op: string, loc: Location): Typed {
+  const text = (operand: Expr): Expr => ({ kind: 'test', test: 'typeof', of: 'string', operand, loc });
+  const string = (operand: Expr): Expr => ({ kind: 'convert', target: 'string', operand, loc });
+  const number = (operand: Expr): Expr => ({
+    kind: 'conditional',
+    test: text(operand),
+    yes: { kind: 'coerce', to: 'float64', operand: string(operand), text: true, loc },
+    else: {
+      kind: 'convert',
+      target: 'float64',
+      operand,
+      message: 'Ordering requires a number or string. Test the type first',
+      loc,
+    },
+    loc,
+  });
+  return {
+    sort: 'boolean',
+    expr: {
+      kind: 'conditional',
+      test: { kind: 'binary', op: '&&', left: text(left), right: text(right), loc },
+      yes: { kind: 'binary', op, left: string(left), right: string(right), loc },
+      else: { kind: 'binary', op, left: number(left), right: number(right), loc },
+      loc,
+    },
+  };
+}
+
 /** Type and lower `a op b`; shared by binary expressions and desugared compound assignments. */
 export function binary(
   node: ts.Node,
@@ -428,6 +459,14 @@ export function binary(
   exactDivision = false,
   requires?: Expr[],
 ): Typed {
+  if (
+    /^[<>]=?$/.test(operator) &&
+    a.sort === 'unknown' &&
+    b.sort === 'unknown' &&
+    a.expr.kind === 'var' &&
+    b.expr.kind === 'var'
+  )
+    return orderedNames(a.expr, b.expr, operator, loc);
   // Only null and undefined compare with == without a conversion.
   const loose = /^[!]?==?$/.test(operator) && operator.length === 2 && [a, b].some(({ sort }) => !sortParts(sort).base);
   // With a string, + makes text of the other operand.
