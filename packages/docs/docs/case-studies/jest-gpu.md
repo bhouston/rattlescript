@@ -5,7 +5,7 @@ sidebar_label: jest-gpu
 
 # Verifying jest-gpu with VerifyScript
 
-[jest-gpu](https://github.com/bhouston/jest-gpu) provides Jest environments for testing WebGL and WebGPU in Node.js, so tests can read pixels from a canvas without a browser window. We verified contracts on **5 of 24 functions and accessors** and found that a failed unmapping leaked a staging buffer.
+[jest-gpu](https://github.com/bhouston/jest-gpu) provides Jest environments for testing WebGL and WebGPU in Node.js, so tests can read pixels from a canvas without a browser window. We verified contracts on **6 of 24 functions and accessors** and found that a failed unmapping leaked a staging buffer.
 
 ## Bugs found
 
@@ -34,7 +34,7 @@ In a copy with ordinary fields and matching declarations, three of these methods
 
 The Jest environment itself extends a class of Jest and changes the global object of the tests.
 
-The table lists all 19 functions that are not verified. Some have more than one blocker, and the table counts them once.
+The table lists all 18 functions that are not verified. Some have more than one blocker, and the table counts them once.
 
 | Limitation                                                                            | Functions | Example                                   | Issue                                                                                                                                                                                                                                                      |
 | ------------------------------------------------------------------------------------- | --------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -47,7 +47,6 @@ The table lists all 19 functions that are not verified. Some have more than one 
 | A cast of `this` to another type                                                      | 1         | `HeadlessCanvas.asElement`                | [#2944](https://github.com/bhouston/verifyscript/issues/2944)                                                                                                                                                                                              |
 | A new instance of a class in a function                                               | 1         | `createCanvas`                            | [#2594](https://github.com/bhouston/verifyscript/issues/2594)                                                                                                                                                                                              |
 | A parameter with an intersection type, and an object that holds local functions       | 1         | `domShims`                                | [#2285](https://github.com/bhouston/verifyscript/issues/2285), [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                 |
-| No limitation. VerifyScript can check this method, which has no contract yet          | 1         | `HeadlessCanvas.getBoundingClientRect`    | None                                                                                                                                                                                                                                                       |
 
 ## How it was integrated
 
@@ -65,7 +64,7 @@ They also prove that `canvasUsage` leaves the requested flags unchanged exactly 
 
 The total counts the functions, methods and accessors in `packages/jest-environment-webgpu-node/src`. It leaves out constructors, callbacks and functions inside other functions. The package for WebGL was not studied.
 
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 1 of the 5 contracts allows only one result for each permitted input. The review gives no answer for the other 4.
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 1 of the 6 contracts allows only one result for each permitted input. The review gives no answer for the other 5.
 
 ## Run it yourself
 
@@ -76,4 +75,4 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 5 functions. The project uses VerifyScript 0.0.21. We last checked it with 0.0.24, with the same result.
+The check verifies 6 functions. Last checked with VerifyScript 0.0.24.

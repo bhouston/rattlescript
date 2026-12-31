@@ -14,7 +14,17 @@ test('compares contracted declarations across files and checks and separates exi
     { summaries: [b], diagnostics: [] },
   ];
   const strict = [
-    { summaries: [], diagnostics: [existing, failure] },
+    {
+      summaries: [],
+      diagnostics: [existing, failure],
+      metrics: {
+        events: [a, b].map((item) => ({
+          ...item,
+          kind: 'stores',
+          reasons: ['nonliteral store', 'untracked expression'],
+        })),
+      },
+    },
     { summaries: [b, { ...b, name: 'g' }], diagnostics: [] },
   ];
   expect(compareStores('example', cwd, baseline, strict)).toEqual({
@@ -23,6 +33,7 @@ test('compares contracted declarations across files and checks and separates exi
     strict: 2,
     lost: ['a.ts#A.get'],
     gained: ['b.ts#g'],
+    blockers: { 'a.ts#A.get': ['nonliteral store', 'untracked expression'] },
     baselineDiagnostics: 1,
     diagnostics: [
       { file: 'a.ts', line: 1, column: 2, message: failure.message, reason: 'Unknown call', affected: ['a.ts#A.get'] },

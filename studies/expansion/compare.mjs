@@ -40,8 +40,8 @@ for (const { source: input, output } of strip ?? []) {
 }
 
 mkdirSync('study-results', { recursive: true });
-function verify(label, params = args) {
-  const result = spawnSync(process.execPath, [cli, 'check', '--json', ...params], {
+function verify(label, params = args, executable = cli) {
+  const result = spawnSync(process.execPath, [executable, 'check', '--json', ...params], {
     cwd,
     encoding: 'utf8',
     maxBuffer: 50 * 1024 * 1024,
@@ -63,11 +63,16 @@ if (mode === '--frames' || mode === '--identity') {
   if (added) expand();
   const checks = [args, ...moreArgs];
   const flags = mode === '--identity' ? ['--strict-stores'] : [];
-  const feature = mode === '--identity' ? '--store-identity' : '--checked-frames';
-  const check = (label, options) =>
-    checks.map((params, i) => verify(label + i, ['--study-metrics', ...flags, ...options, ...params]));
-  const comparison = compareEffects(name, cwd, check('before', []), check('after', [feature]));
-  writeFileSync('study-results/effects.json', JSON.stringify({ feature, ...comparison }, null, 2) + '\n');
+  // Compare with the last version that supported disabling these checks.
+  const baseline = resolve(here, '../../baseline/packages/cli/dist/cli.js');
+  const feature = mode === '--identity' ? 'store-identity' : 'checked-frames';
+  const check = (label, executable, options) =>
+    checks.map((params, i) => verify(label + i, ['--study-metrics', ...flags, ...options, ...params], executable));
+  const comparison = compareEffects(name, cwd, check('before', baseline, ['--no-' + feature]), check('after', cli, []));
+  writeFileSync(
+    'study-results/effects.json',
+    JSON.stringify({ feature: '--' + feature, ...comparison }, null, 2) + '\n',
+  );
   console.log(
     name,
     feature,
@@ -82,7 +87,7 @@ if (mode === '--frames' || mode === '--identity') {
   if (projects[name].added) expand();
   const checks = [args, ...moreArgs];
   const baseline = checks.map((params, i) => verify('default' + i, params));
-  const strict = checks.map((params, i) => verify('strict' + i, ['--strict-stores', ...params]));
+  const strict = checks.map((params, i) => verify('strict' + i, ['--strict-stores', '--study-metrics', ...params]));
   const comparison = compareStores(name, cwd, baseline, strict);
   writeFileSync('study-results/strict-stores.json', JSON.stringify(comparison, null, 2) + '\n');
   console.log(

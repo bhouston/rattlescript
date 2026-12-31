@@ -5,7 +5,7 @@ sidebar_label: vitest-gpu
 
 # Verifying vitest-gpu with VerifyScript
 
-[vitest-gpu](https://github.com/bhouston/vitest-gpu) runs WebGL and WebGPU tests in Node.js with Vitest and can compare rendered pixels with a reference image. We verified contracts on **5 of 24 functions and accessors** and found no bugs.
+[vitest-gpu](https://github.com/bhouston/vitest-gpu) runs WebGL and WebGPU tests in Node.js with Vitest and can compare rendered pixels with a reference image. We verified contracts on **6 of 24 functions and accessors** and found no bugs.
 
 ## Why coverage stops here
 
@@ -15,7 +15,7 @@ In a copy with ordinary fields and matching declarations, three of these methods
 
 The Vitest environment itself is an object with a method `setup`, which changes the global object of the tests.
 
-The table lists all 19 functions that are not verified. Some have more than one blocker, and the table counts them once.
+The table lists all 18 functions that are not verified. Some have more than one blocker, and the table counts them once.
 
 | Limitation                                                                                   | Functions | Example                                   | Issue                                                                                                                                                                                                                                                      |
 | -------------------------------------------------------------------------------------------- | --------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -29,7 +29,6 @@ The table lists all 19 functions that are not verified. Some have more than one 
 | An object without a written type as the result. It holds local functions                     | 1         | `domShims`                                | [#2434](https://github.com/bhouston/verifyscript/issues/2434), [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                 |
 | A list of objects with a key that is a text or a symbol, `Reflect`, and property descriptors | 1         | `restore`                                 | [By design](../unsupported.md#proxy-and-reflect) for `Reflect`, [#2922](https://github.com/bhouston/verifyscript/issues/2922), [#2976](https://github.com/bhouston/verifyscript/issues/2976)                                                               |
 | A method of an object that is the default export                                             | 1         | `setup`                                   | [#2826](https://github.com/bhouston/verifyscript/issues/2826)                                                                                                                                                                                              |
-| No limitation. VerifyScript can check this method, which has no contract yet                 | 1         | `HeadlessCanvas.getBoundingClientRect`    | None                                                                                                                                                                                                                                                       |
 
 ## Example contract
 
@@ -63,7 +62,7 @@ They also prove that `canvasUsage` leaves the requested flags unchanged exactly 
 
 The total counts the functions, methods and accessors in `packages/vitest-environment-webgpu-node/src`. It leaves out constructors, callbacks and functions inside other functions. The packages for WebGL and for comparing screenshots were not studied.
 
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 1 of the 5 contracts allows only one result for each permitted input. The review gives no answer for the other 4.
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 1 of the 6 contracts allows only one result for each permitted input. The review gives no answer for the other 5.
 
 ## Run it yourself
 
@@ -74,4 +73,4 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 5 functions. The project uses VerifyScript 0.0.21. We last checked it with 0.0.24, with the same result.
+The check verifies 6 functions. Last checked with VerifyScript 0.0.24.

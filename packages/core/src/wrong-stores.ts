@@ -903,7 +903,7 @@ export function wrongStores(
       (part) =>
         checker.getPropertyOfType(part, key) ??
         part.getStringIndexType() ??
-        (part.isStringLiteral() && part.value === key),
+        ((part.flags & ts.TypeFlags.String) !== 0 || (part.isStringLiteral() && part.value === key)),
     );
   const reflecting = memo((key: string) =>
     [...files, ...apart].filter(

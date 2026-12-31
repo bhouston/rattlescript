@@ -278,7 +278,13 @@ export function copiedValues(
   };
   const wrongResults = new Map<ts.Node, string>();
   /** Compares an argument that TypeScript did not compare with the type of its parameter. */
-  const unchecked = (call: ts.Node, p: ts.ParameterDeclaration, value: ts.Expression | undefined, isList = false) => {
+  const unchecked = (
+    call: ts.Node,
+    p: ts.ParameterDeclaration,
+    value: ts.Expression | undefined,
+    isList = false,
+    position?: number,
+  ) => {
     const declared = p.type ?? ts.getJSDocType(p);
     if (!declared || hasTypeParameter(declared)) return;
     const says = (message: string) =>
@@ -294,7 +300,12 @@ export function copiedValues(
         const found = misfit(value, target, path, replaced);
         return found && says(found.message);
       }
-      const item = checker.getTypeAtLocation(value).getNumberIndexType();
+      // A fixed tuple slot supplies only its own type. An ordinary array or a rest
+      // parameter can supply any element of the list.
+      const list = checker.getTypeAtLocation(value);
+      const slot =
+        position !== undefined && checker.isTupleType(list) && checker.getPropertyOfType(list, String(position));
+      const item = slot ? checker.getTypeOfSymbol(slot) : list.getNumberIndexType();
       const found = item && mismatchAt(item, target, path);
       return found && says(found.message);
     };
@@ -363,7 +374,9 @@ export function copiedValues(
         for (const [i, { value, isList }] of given.entries())
           // A list can give a value to each parameter from there on.
           if (j === i || (j < i && p.dotDotDotToken) || (j > i && !isKnown && i >= list)) {
-            const why = isUnchecked || isAny(value) ? unchecked(node, p, value, isList) : undefined;
+            // Only the first spread starts at a known parameter position.
+            const position = i === list && !p.dotDotDotToken ? j - i : undefined;
+            const why = isUnchecked || isAny(value) ? unchecked(node, p, value, isList, position) : undefined;
             add(p, { value, from: [] }, [], {
               index: p.dotDotDotToken && (list < 0 || i < list) ? i - j : undefined,
               why,

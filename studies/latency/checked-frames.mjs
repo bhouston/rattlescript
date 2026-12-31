@@ -21,7 +21,7 @@ const source = `export class Point {
   ).join('\n  ')}
 }`;
 
-async function measure(checkedFrames, strictStores) {
+async function measure(strictStores) {
   const dir = mkdtempSync(join(tmpdir(), 'checked-frames-'));
   try {
     const file = join(dir, 'point.js');
@@ -33,7 +33,6 @@ async function measure(checkedFrames, strictStores) {
       let attempts = 0;
       const start = performance.now();
       const report = await verify([file], {
-        checkedFrames,
         strictStores,
         isolated: true,
         onCheckedFrame: (site) => sites.add(site.line + ':' + site.column),
@@ -43,7 +42,7 @@ async function measure(checkedFrames, strictStores) {
         },
       });
       const elapsed = performance.now() - start;
-      assert.equal(sites.size, checkedFrames ? 16 : 0);
+      assert.equal(sites.size, 16);
       assert.equal(report.verified.length, strictStores ? 0 : 9);
       if (strictStores) assert(report.diagnostics.some((d) => d.message.startsWith('Strict stores:')));
       else assert.deepEqual(report.diagnostics, []);
@@ -52,7 +51,6 @@ async function measure(checkedFrames, strictStores) {
     const median = (key) => samples.map((s) => s[key]).toSorted((a, b) => a - b)[2];
     console.log(
       JSON.stringify({
-        checkedFrames,
         strictStores,
         medianMs: median('elapsed'),
         resources: median('resources'),
@@ -66,13 +64,9 @@ async function measure(checkedFrames, strictStores) {
 }
 
 if (process.argv[2] === 'trial') {
-  await measure(process.argv[3] === 'true', process.argv[4] === 'true');
+  await measure(process.argv[3] === 'true');
 } else {
   for (const strict of [false, true]) {
-    for (const summaries of [false, true]) {
-      execFileSync(process.execPath, [process.argv[1], 'trial', String(summaries), String(strict)], {
-        stdio: 'inherit',
-      });
-    }
+    execFileSync(process.execPath, [process.argv[1], 'trial', String(strict)], { stdio: 'inherit' });
   }
 }
