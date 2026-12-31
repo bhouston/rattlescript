@@ -43,6 +43,7 @@ module.exports = {
             'case-studies/fuse',
             'case-studies/gl-matrix',
             'case-studies/gltf-progressive',
+            'case-studies/gods-eye-view',
             'case-studies/hdrify',
             'case-studies/hono',
             'case-studies/humanize-units',
