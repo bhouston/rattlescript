@@ -172,6 +172,8 @@ For a generic rest parameter, `instantiation` in `lower-calls.ts` infers the ele
 
 `solve` in [engine.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/engine.ts) first calls `validate` in [validate.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/validate.ts). It checks that names are declared once and before use, that sorts agree, that every jump has a target and that calls match a signature. It also reads code that no execution can reach, which the engine skips. A function that fails has no proof, and neither have its callers. Its diagnostic asks for a report, because only a bug in the lowering can cause it.
 
+For the ordinary CLI check, `checkGroup` forwards progress from `solve` through `Options.onProgress`. The engine reports a result only after the whole recursive group finishes. It delays the result of a method with additional override contracts until it knows whether all of them hold. The CLI prints proof summaries as results arrive and uses the final report for diagnostics, warnings, totals and the exit code.
+
 `solve` then orders functions so that callees come first ([call-groups.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/call-groups.ts)), then creates an `Execution` for each one. `Execution.build` replaces the parameters with symbols, and `invoke` walks both sides of every branch, recording assumptions and queries. A query is a formula that describes a violation. For `clamp` there are three:
 
 | Query                       | Question for Z3                                                       | Answer  |
@@ -435,7 +437,7 @@ For what this means to a user, see [what you still have to trust](../verificatio
 
 ### Retrying abstract method failures
 
-With checked frames enabled, plain `verify` and incremental verification in `verify.ts` retry the entire input once with expansion if a summary was selected and every diagnostic is an abstract postcondition failure. The retry uses the same store audit and solver limits and a fresh proof cache. The final report, counts and summaries come from one pass. Summary callbacks wait for the decision. Query callbacks include work from both attempts, and `onFrameRetry` signals the second pass. Specialized collectors such as evidence, certificates, tests and clause coverage retain their single pass and can still report abstract failures.
+With checked frames enabled, plain `verify` and incremental verification in `verify.ts` retry the entire input once with expansion if a summary was selected and every diagnostic is an abstract postcondition failure. The retry uses the same store audit and solver limits and a fresh proof cache. The final report, counts and summaries come from one pass. Summary and progress callbacks wait for the decision. Query callbacks include work from both attempts, and `onFrameRetry` signals the second pass. Specialized collectors such as evidence, certificates, tests and clause coverage retain their single pass and can still report abstract failures.
 
 ### JavaScript bindings and isolated checks
 

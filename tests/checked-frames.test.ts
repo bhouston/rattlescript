@@ -83,16 +83,20 @@ test('expand once after a weak summary, publishing only the final counts and pro
   const baseline = await check(source, { isolated: true, onChecked: (n) => counts.push(n) });
   const actual: number[] = [];
   const names: string[] = [];
+  const progress: string[] = [];
   let retries = 0;
   const options = {
     isolated: true,
     checkedFrames: true,
     onFrameRetry: () => retries++,
+    onProgress: (event: { status: string }) => progress.push(event.status),
     onChecked: (n: number) => actual.push(n),
     onSummary: (s: { name: string }) => names.push(s.name),
   };
   const result = await check(source, options);
   expect(retries).toBe(1);
+  expect(progress.filter((s) => s === 'verified')).toHaveLength(2);
+  expect(progress).not.toContain('failed');
   expect(actual).toEqual(counts);
   expect(names.toSorted()).toEqual(baseline.verified.toSorted());
   expect(result.verified).toEqual(baseline.verified);

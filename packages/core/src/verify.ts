@@ -60,6 +60,12 @@ export interface Options {
   onQuery?: (timing: QueryTiming) => void;
   /** Receive the number of non-trusted source functions submitted for verification in each group. */
   onChecked?: (count: number) => void;
+  /** Follow source functions in proof order. Diagnostics and warnings are in the final report. */
+  onProgress?: (
+    event:
+      | { name: string; status: 'checking' | 'failed' }
+      | { name: string; status: 'verified'; summary: ContractSummary; mayThrow: boolean },
+  ) => void;
   /** Receive clause counts for each verified declaration, including reused proofs. */
   onSummary?: (summary: ContractSummary) => void;
   /** Require an explicit ensures clause other than literal true on every executable value-returning function. */
@@ -155,12 +161,14 @@ export async function verify(paths: string[], config: Options = {}): Promise<Rep
 // declarations together. Never mix proof cache entries from different lowering modes.
 async function checkWithFrames(paths: string[], config: Options, session?: { pass: ProofPass }) {
   if (!config.checkedFrames) return analyze(paths, false, config, session);
-  const { onSummary, onChecked, onCheckedFrame, onFrameRetry } = config;
+  const { onSummary, onChecked, onCheckedFrame, onFrameRetry, onProgress } = config;
   const summaries: ContractSummary[] = [];
+  const progress: Parameters<NonNullable<Options['onProgress']>>[0][] = [];
   const counts: number[] = [];
   let selections = 0;
   const options: Options = {
     ...config,
+    onProgress: onProgress && ((event) => progress.push(event)),
     onSummary: onSummary && ((summary) => summaries.push(summary)),
     onChecked: onChecked && ((count) => counts.push(count)),
     onCheckedFrame(site) {
@@ -179,10 +187,11 @@ async function checkWithFrames(paths: string[], config: Options, session?: { pas
     return analyze(
       paths,
       false,
-      { ...options, checkedFrames: false, onCheckedFrame: undefined, onSummary, onChecked },
+      { ...options, checkedFrames: false, onCheckedFrame: undefined, onSummary, onChecked, onProgress },
       session,
     );
   }
+  if (onProgress) for (const event of progress) onProgress(event);
   if (onChecked) for (const count of counts) onChecked(count);
   if (onSummary) for (const summary of summaries) onSummary(summary);
   return first;
@@ -357,6 +366,7 @@ export function createVerificationSession() {
           ...options,
           otherFiles,
           onQuery: config.onQuery,
+          onProgress: config.onProgress,
           onSummary: config.onSummary,
           onCheckedFrame: config.onCheckedFrame,
           onFrameRetry: config.onFrameRetry,

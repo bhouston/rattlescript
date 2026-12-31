@@ -4,13 +4,13 @@ title: Case studies
 
 # Case studies
 
-We used VerifyScript to find **396 bugs in 53 of 63 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
+We used VerifyScript to find **408 bugs in 54 of 64 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
 
 We count a mistake once, even if it affects several functions. We reproduce each bug through the original project’s public API. We list suspected bugs separately and exclude them from the totals.
 
 ## Open source case studies
 
-We checked forks of 50 open-source projects. We found **362 bugs affecting 602 functions and methods** in 42 of them. Some bugs require unusual inputs or extreme values.
+We checked forks of 51 open-source projects. We found **374 bugs affecting 616 functions and methods** in 43 of them. Some bugs require unusual inputs or extreme values.
 
 | Project                                   | Bugs | Functions affected | What we found                                                                                                                                           |
 | ----------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -26,6 +26,7 @@ We checked forks of 50 open-source projects. We found **362 bugs affecting 602 f
 | [Day.js](dayjs.md)                        |    3 |                  3 | Negative durations lost their sign and nine locales marked noon as morning.                                                                             |
 | [decimal.js](decimaljs.md)                |    0 |                  0 | No bugs found.                                                                                                                                          |
 | [es-toolkit](es-toolkit.md)               |    3 |                  6 | Averages of large numbers were infinite and a string index deleted the wrong property.                                                                  |
+| [Excalidraw](excalidraw.md)               |   12 |                 14 | The resize cursor disappears over some rotated elements, and a cell without digits puts `NaN` into a chart.                                             |
 | [Express](express.md)                     |    0 |                  0 | No bugs found.                                                                                                                                          |
 | [Fabric.js](fabricjs.md)                  |   41 |                 64 | An animation with a duration of 0 ended at `NaN`, a rotated canvas left out visible objects, and a filter for resizing showed only a part of the image. |
 | [Fastify](fastify.md)                     |    0 |                  0 | No bugs found.                                                                                                                                          |
