@@ -128,8 +128,10 @@ if (mode === '--frames' || mode === '--identity') {
   expand();
   const report = verify('expanded');
   // Names can repeat in different modules. Preserve their multiplicity.
-  const remaining = [...report.verified];
-  for (const proof of [...baseline.verified, ...added]) {
+  // Leave out the file: another function of the same name can make its path longer.
+  const plain = (proofs) => proofs.map((proof) => proof.replace(/ \(.*\)$/, ''));
+  const remaining = plain(report.verified);
+  for (const proof of plain([...baseline.verified, ...added])) {
     const index = remaining.indexOf(proof);
     if (index === -1) throw new Error('Missing proof for ' + proof);
     remaining.splice(index, 1);
