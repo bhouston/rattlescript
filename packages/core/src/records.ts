@@ -1013,9 +1013,9 @@ function recordField(
   // type in all functions, and a write could end what a test has found.
   if (anything(whole) && !policy.changes && !reading?.all && (!reading?.keys || reading.keys()))
     return { name, sort: 'unknown', ...mark };
-  // An indexed read can expose the kind of an array without giving its elements.
-  // Keep a missing key beside the declared value alternatives.
-  if (indexed && written && !policy.changes && !reading?.all) {
+  // Preserve array alternatives in a readonly field or an indexed read.
+  // For an index signature, keep a missing key beside the declared alternatives.
+  if (written && !policy.changes && !reading?.all && (indexed || reading?.arrays)) {
     const kinds = scalarUnion(whole, sortParts(admit('boolean')), false, true);
     if (kinds) {
       refuseRestricted(written, checker, policy);
@@ -1060,7 +1060,7 @@ function recordField(
   if (nested) return { name, sort: nested };
   if (array && reading?.arrays) {
     const elements = written
-      ? arrayField(list!, propType, checker, policy)
+      ? arrayField(list!, propType, checker, policy, reading)
       : filledArray(member, propType, checker, policy);
     return { name, ...elements, array: true, ...(names && { nil: admit('boolean') as Nullable }), ...mark };
   }
@@ -1192,8 +1192,12 @@ function arrayField(
   type: ts.TypeNode,
   checker: ts.TypeChecker,
   policy: Policy,
+  reading: Reading,
 ): Pick<Shape[number], 'sort' | 'refinement'> {
   if (policy.floating && !policy.mixed) unsupported(type, 'Array parameters are unsupported in float64 mode');
+  const item = arrayType(written, checker)?.element;
+  const tagged = item && reading.unions?.(item, { open: reading.open, budget: reading.budget }, false);
+  if (tagged) return { sort: elementFields(tagged, item!) };
   const shape = elementShape(written, checker, policy);
   if (shape) return { sort: shape };
   const array = arraySort(written, checker, policy, 'parameter');
@@ -1581,6 +1585,18 @@ export function elementShape(
  */
 export function rowShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
   const row = arrayType(type, checker)?.element;
+  if (row) {
+    const given = checker.getTypeFromTypeNode(row);
+    const nil = nilOf(given);
+    if ((nil.null || nil.undefined) && checker.isArrayType(checker.getNonNullableType(given))) {
+      // Expose only the length under a presence guard. A cell read would also
+      // have to guard the row identity before indexing it.
+      return maybeElement(
+        [{ name: 'length', sort: 'number', refinement: 'NonNegativeInteger' }],
+        nullable('boolean', nil) as Nullable,
+      );
+    }
+  }
   const element = arrayType(row, checker)?.element;
   if (!element) return;
   // Nothing would check the range where a call passes such an array.

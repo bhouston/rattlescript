@@ -915,6 +915,13 @@ export function missingLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
   // A declaration without an initializer still starts as undefined, even with a definite assignment assertion.
   const nil = d.initializer ? nilOf(type) : { ...nilOf(type), undefined: true };
   if (!(nil.null || nil.undefined) || !checker.isArrayType(checker.getNonNullableType(type))) return;
+  // A nullable row is an element with an optional length. Keep its index and
+  // presence tag in recordLocal instead of introducing a scalar array.
+  if (d.initializer && ts.isElementAccessExpression(d.initializer) && ts.isIdentifier(d.initializer.expression)) {
+    const symbol = checker.getSymbolAtLocation(d.initializer.expression);
+    const parent = symbol && lowering.recordParams.get(symbol);
+    if (parent?.array && typeof parent.sort !== 'string' && maybeOf(parent.sort)) return;
+  }
   const present = presentType(note, checker);
   const shape = elementsShape(present, checker, policy);
   const scalar = shape ? undefined : arraySort(present, checker, policy, 'parameter');
