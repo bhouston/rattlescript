@@ -112,4 +112,8 @@ test('checker-specific literal ordering does not hide undefined or change a stri
   expect(sameInferredType('(u: U) => "lx" | "fc"', '(u: U) => "fc" | "lx"')).toBe(true);
   expect(sameInferredType('(u: U) => "lx" | "fc"', '(u: U) => "fc" | "lx" | undefined')).toBe(false);
   expect(sameInferredType('"x | y"', '"y | x"')).toBe(false);
+  const map = '{ readonly a: "a"; readonly b: "b"; }';
+  expect(sameInferredType(map, '{ readonly b: "b"; readonly a: "a"; }')).toBe(true);
+  expect(sameInferredType(map, '{ readonly b: "a"; readonly a: "b"; }')).toBe(false);
+  expect(sameInferredType('{ f(): 1; f(): 2; }', '{ f(): 2; f(): 1; }')).toBe(false);
 });

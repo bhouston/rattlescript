@@ -7362,7 +7362,7 @@ async function solveAlone(
     policy?: (fn: Fn) => string | undefined;
     tape?: ProofTape;
     pass?: ProofPass;
-    review?: Review & { summarize: (fn: Fn) => ContractSummary };
+    review?: Review & { staticMethods?: ReadonlySet<Fn>; summarize: (fn: Fn) => ContractSummary };
     evidence?: Map<string, ProofGoal[]>;
     unsupported?: Set<string>;
     /** The same functions with fewer integers. */
@@ -7780,8 +7780,7 @@ async function solveAlone(
       const covered =
         !fn.relies &&
         !fn.overrides &&
-        !raises.has(fn.name) &&
-        !(options.methodNames && declaredName(fn.name).includes('$'));
+        (!options.methodNames || !declaredName(fn.name).includes('$') || !!review.staticMethods?.has(fn));
       limits = limited.has(fn.name) ? limited : undefined;
       const check = async (variant: Fn, uniqueness = false) => {
         try {
@@ -7795,9 +7794,17 @@ async function solveAlone(
           return { ...error.loc, message: error.message };
         }
       };
-      if (covered && !report.diagnostics.length) review.cases.push(...(await reviewFunction(fn, check)));
+      if (covered && !raises.has(fn.name) && !report.diagnostics.length)
+        review.cases.push(...(await reviewFunction(fn, check)));
       if (!reported.has(fn.name)) continue;
-      const { strength, cases } = await contractStrength(fn, review.summarize(fn), covered, check, review.changes);
+      const { strength, cases } = await contractStrength(
+        fn,
+        review.summarize(fn),
+        covered,
+        check,
+        review.changes,
+        raises.has(fn.name),
+      );
       review.strength.push(strength);
       review.cases.push(...cases);
     }

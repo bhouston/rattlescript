@@ -943,6 +943,15 @@ export interface Fn {
 }
 /** Common result of a verification run. An empty diagnostics array means the check passed. */
 export interface Report {
+  /** With proofLevels enabled, one entry per successful proof in verified order. */
+  proofLevels?: (Location & {
+    /** Display name of the function or method. */
+    name: string;
+    /** Whether the proof needs assumptions beyond the core model. */
+    level: 'core' | 'conditional';
+    /** Additional premises, including those of reachable callees. */
+    reasons: string[];
+  })[];
   /** Names of functions whose obligations were established. */
   verified: string[];
   /** Names of the functions with `@trusted`, whose contracts were assumed and not checked. Absent if there are none. */
