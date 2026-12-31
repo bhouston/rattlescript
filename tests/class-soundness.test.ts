@@ -4825,7 +4825,12 @@ export function direct(): boolean { return same(G); }
 const o: B = G;
 /** @ensures result === true */
 export function constant(): boolean { return same(o); }`;
-  expect((await check({ name: '', ext: 'ts', source: withGetter(source) })).verified).toEqual(['same']);
+  const { verified, diagnostics } = await check({ name: '', ext: 'ts', source: withGetter(source) });
+  expect(verified).toEqual([]);
+  expect(diagnostics.map((d) => d.message).join()).toContain('Field a can be a getter or a setter');
+  expect((await check({ name: '', ext: 'ts', source: source.replaceAll(/\bG\b/g, '{ a: 1 }') })).verified).toContain(
+    'same',
+  );
 });
 
 test.each([false, true])('a getter in a literal is no data field of a typedef (isolated %s)', async (isolated) => {
