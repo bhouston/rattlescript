@@ -3253,6 +3253,26 @@ export function lower(
             firstOrder(param, 'Function parameters');
             continue;
           }
+          if (!trusted && !external && !param.questionToken && !param.initializer) {
+            const value = checker.getTypeAtLocation(param);
+            const symbol = value.getSymbol();
+            if (
+              (symbol?.name === 'Function' && symbol.declarations?.every(builtIn)) ||
+              (value.flags & ts.TypeFlags.Object && value.getCallSignatures().length && !value.getProperties().length)
+            ) {
+              const keys = readKeys(param.name, checker);
+              const fields: Shape = [];
+              if (keys.has('name')) fields.push({ name: 'name', sort: 'string' });
+              if (keys.has('length')) fields.push({ name: 'length', sort: 'float64' });
+              if (fields.length) {
+                firstOrder(param, 'Function properties');
+                fixed(param, 'A function with inspected properties');
+                records.push({ name: id, sort: fields });
+                params.push(...inputsOf(id, fields));
+                continue;
+              }
+            }
+          }
           const called = trusted
             ? undefined
             : (promiseType(param, checker, general) ??

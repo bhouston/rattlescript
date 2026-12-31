@@ -726,6 +726,16 @@ function lowerWith(
     return { sort: 'object', array: true, known: true, ...(!same && { items: element }) };
   }
 
+  // Function is structural. In particular the name alone does not imply callability.
+  const stringOrFunction = (node: ts.TypeNode) =>
+    ts.isUnionTypeNode(node) &&
+    node.types.length === 2 &&
+    node.types.some((t) => t.kind === ts.SyntaxKind.StringKeyword) &&
+    node.types.some(
+      (t) =>
+        ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && t.typeName.text === 'Function' && !t.typeArguments,
+    );
+
   /** The type of a JSDoc annotation, or undefined if it is neither a scalar nor an object of a known class. */
   function declaredType(node: ts.TypeNode | undefined): Declared | undefined {
     if (!node) return;
@@ -740,6 +750,7 @@ function lowerWith(
     if (node.kind === ts.SyntaxKind.BigIntKeyword) return { sort: 'bigint' };
     const listed = listedValues(node);
     if (listed) return { sort: 'string', refinement: listed };
+    if (stringOrFunction(node)) return { sort: 'unknown' };
     const mixed = booleanOrLiterals(node);
     if (mixed) return { sort: 'unknown', refinement: mixed };
     const element = numberElement(node);
@@ -1203,7 +1214,7 @@ function lowerWith(
     if (newDefaults.some((type) => methods.sameType(type, cls)) && !methods.givesField(cls, key))
       fail(node, `The default new ${cls.name}() has no field ${key}`);
     const annotation = methods.fieldTypeNode(cls, key);
-    if (annotation) checkStringField(key, annotation);
+    if (annotation && !stringOrFunction(annotation)) checkStringField(key, annotation);
     if (annotation && ts.isTypeLiteralNode(annotation)) {
       const record = methods.field(cls, key);
       if (typeof record === 'object') return { sort: 'object', type: record };
