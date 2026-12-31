@@ -2361,6 +2361,8 @@ function walk(
   /** Whether a use of the object gives it to no other code, so that the walk still knows each name for it. */
   function keeps(node: ts.Node): boolean {
     const { parent } = node;
+    // Binding the argument does not pass it on. The walk visits the defaults and body separately.
+    if (ts.isParameter(parent) && parent.name === node) return true;
     if (wrapper(parent)) return keeps(parent);
     if (isAccess(parent)) return parent.expression === node;
     if (ts.isVariableDeclaration(parent)) {
