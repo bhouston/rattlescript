@@ -55,6 +55,10 @@ export const command = defineCommand({
         conflicts: ['watch', 'review', 'review-changes', 'gen-tests', 'evidence', 'assumptions', 'isolated'],
         describe: 'Check loop annotations from a separate JSON file together with one TypeScript file',
       },
+      'strict-stores': {
+        type: 'boolean',
+        describe: 'Experimentally reject field proofs when the checker cannot account for writes to the field',
+      },
       'closed-regex-imports': {
         type: 'boolean',
         conflicts: 'isolated',
@@ -122,6 +126,7 @@ export const command = defineCommand({
   async handler(args) {
     const { options, summaries } = verificationOptions(args);
     options.isolated = args.isolated;
+    options.strictStores = args.strictStores;
     options.closedRegexImports = args.closedRegexImports;
     // A strict policy about contracts is a policy about the functions without one.
     options.contractsOnly = !args.files.length && !args.all && !args.isolated && !args.requirePostconditions;

@@ -67,6 +67,7 @@ import {
   type Distrust,
   type Untrusted,
 } from './untrusted.js';
+import { strictStores } from './strict-stores.js';
 import { checkSettings, type Settings } from './settings.js';
 import { indirectStores, outsideStores } from './outside-stores.js';
 import { namedWrites } from './module-writes.js';
@@ -840,6 +841,17 @@ async function checkGroup(
   };
   // As in solve's verified list, omit expanded calls and additional contracts of an override.
   config.onChecked?.(functions.filter((fn) => !fn.trusted && !fn.expanded && !fn.overrides && !fn.linked).length);
+  // Unlike a postcondition requirement this applies to expanded callees and overrides too. Solve checks a
+  // refusal before consulting the proof cache and propagates it through the ordinary dependency graph.
+  const refusals = new Map<string, Fn>();
+  if (config.storePolicy)
+    for (const fn of functions) {
+      if (fn.trusted || fn.refused) continue;
+      const message = config.storePolicy(fn);
+      if (!message) continue;
+      fn.refused = message;
+      refusals.set(diagnosticKey({ ...fn.loc, message }), fn);
+    }
   const { verified, diagnostics: failures } = await solve(functions, config, {
     pass,
     review: review && { ...review, summarize },
@@ -849,6 +861,11 @@ async function checkGroup(
     unsupported,
     wider: lowered.wider,
   });
+  if (refusals.size)
+    for (const issue of failures) {
+      const fn = refusals.get(diagnosticKey(issue));
+      if (fn && !fn.expanded) issue.affected = [{ ...fn.loc, name: displayName(fn.name, config) }];
+    }
   for (const name of verified) config.onSummary?.(summarize(signatures.get(name)!.fn));
   diagnostics.push(...failures);
   return {
@@ -1071,6 +1088,13 @@ async function checkProgram(
   if (connection && !classes) result.typeErrors = stoppingErrors(loaded, connection.groups.flat());
   if (loaded.rejected) return { ...result, diagnostics: loaded.rejected };
   const { program, parsedSource } = loaded;
+  if (config.strictStores && !classes) {
+    config.storePolicy = strictStores(() => {
+      const inputs = [...loaded.files, ...loaded.others];
+      const original = sourceProgram([...new Set(inputs)], loaded.options, loaded.sourceHost);
+      return original.getSourceFiles().filter(isImplementation(original));
+    });
+  }
   if (pass && !classes) pass.declarations = loaded.declarationFiles;
   const trusted = describe && declarationIndex(loaded.contracts);
   const verbatim = !!config.compilerOptions?.verbatimModuleSyntax;
@@ -1767,6 +1791,7 @@ export async function analyze(
   { source: proposal, kinds, ...collectors }: Collectors & { source?: string; kinds?: boolean } = {},
 ): Promise<CompileReport> {
   validate(paths, build, config);
+  const settings = checkSettings(config);
   const {
     verified,
     trusted,
@@ -1779,7 +1804,7 @@ export async function analyze(
     unmodeled,
     checked,
     ...found
-  } = await checkProgram(paths, checkSettings(config), collectors, {
+  } = await checkProgram(paths, settings, collectors, {
     countSkipped: !build && !config.isolated,
     proposal,
     kinds,
@@ -1815,7 +1840,7 @@ export async function analyze(
   if (selected.classes.roots.length) {
     const methods = await checkClasses(
       selected.classes,
-      checkSettings(config, true),
+      { ...checkSettings(config, true), storePolicy: settings.storePolicy },
       collectors,
       found.cases.length,
       checked,

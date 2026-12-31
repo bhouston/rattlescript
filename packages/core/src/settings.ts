@@ -1,10 +1,12 @@
-import { resourceLimits, type EngineSettings } from '@verifyscript/ir';
+import { resourceLimits, type EngineSettings, type Fn } from '@verifyscript/ir';
 import type { Options } from './verify.js';
 
 /** What one run of the checker does. {@link checkSettings} derives it from the public options. */
 export interface Settings extends Omit<Options, 'isolated' | 'numericMode'>, EngineSettings {
   /** Read a projection of each file, which holds only its declarations with contracts, in place of the whole file. */
   projected: boolean;
+  /** The same audit of the original program applies to generated methods. */
+  storePolicy?: (fn: Fn) => string | undefined;
   /** Leave top-level functions out of the projection, because the ordinary run checks them. */
   classesOnly: boolean;
   /** Plain `number` is binary64 and not a safe integer. */

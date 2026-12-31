@@ -90,6 +90,8 @@ export interface Options {
   inlineCalls?: boolean;
   /** Assume all consumers of exported regular expressions are supplied and use static ES module imports. */
   closedRegexImports?: boolean;
+  /** Experimentally require evidence of understood stores for proofs that depend on fields. */
+  strictStores?: boolean;
   /** Verify only JSDoc annotated JavaScript functions and instance methods. */
   isolated?: boolean;
   /**
@@ -281,6 +283,7 @@ export function createVerificationSession() {
         warnNumberTypes: config.warnNumberTypes,
         inlineCalls: config.inlineCalls,
         closedRegexImports: config.closedRegexImports,
+        strictStores: config.strictStores,
         requireCertificates: config.requireCertificates,
         failFast: config.failFast,
         requirePostconditions: config.requirePostconditions,
