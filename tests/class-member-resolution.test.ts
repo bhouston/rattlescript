@@ -147,3 +147,21 @@ test.each([
     expect(result.verified).toHaveLength(1);
   }
 });
+
+test('a static TypeScript method sees numeric constants of its module', async () => {
+  const source = `const SECOND = 1000;
+    export class Span {
+      /** @ensures result === (time >= 1000) */
+      static isLong(time: number): boolean { return time >= SECOND; }
+    }`;
+  const run = (s: string) => check(s, false, 'ts');
+  expect(await run(source)).toMatchObject({ verified: ['Span.isLong'], diagnostics: [] });
+  expect(await run(source.replace('SECOND = 1000', 'SECOND: number = (5 * 200)'))).toMatchObject({ diagnostics: [] });
+  const bad = await run(source.replace('time >= 1000', 'time > 1000'));
+  expect(bad.diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    line: 3,
+    counterexample: expect.anything(),
+  });
+  expect((await run(source.replace('const', 'let') + '\nSECOND = 0;')).verified).toEqual([]);
+});
