@@ -253,7 +253,7 @@ export function some<T>(xs: readonly T[], test: (x: T, i: number) => boolean): b
 
 - With `@pure` alone, the proof must hold for every function with those properties. Contracts can call the parameter in `forall`, `exists` and array callbacks.
 - A requirement on the function is a `@requires` that calls it, as in `@requires g(x) > x` or `@requires forall(0, n, (i) => g(i) >= 0)`. A caller has to prove it for the function that it passes.
-- Arguments and results can be `number`, `int`, `bigint`, `boolean`, `string` or a type parameter. An argument can also be an array, if the call passes a parameter of the checked function by its name. A result can also be `void`, for a call as a statement.
+- Arguments and results can be `number`, `int`, `bigint`, `boolean`, `string`, `unknown`, `any` or a type parameter. An argument can also be an array, if the call passes a parameter of the checked function by its name. A result can also be `void`, for a call as a statement.
 - A function parameter that can be `undefined` needs no `@pure` if the function does not use it, or only passes it on to a [trusted function](../contracts.md#trust-a-function-of-your-own) or to another such parameter. The same holds for a field of a parameter, as in `toDate(date, options?.in)`.
 - For a unary bigint callback you can also [put a contract on a TypeScript type alias](../vts/callbacks.md#define-your-own-callback-contract-in-typescript).
 

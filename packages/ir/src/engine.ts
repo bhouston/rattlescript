@@ -32,6 +32,7 @@ import {
 } from './int32.js';
 import {
   anyValue,
+  unknownOf,
   bool,
   hasTag,
   lifted,
@@ -1333,10 +1334,26 @@ class Execution {
   }
 
   /** The result of a parameter that is a function. It has no assumptions, so that a quantifier can have one. */
-  private apply({ name, sort, loc, args: given, fresh }: Extract<Expr, { kind: 'apply' }>, args: Term[]): Term {
+  private apply(
+    { name, sort, loc, args: given, fresh }: Extract<Expr, { kind: 'apply' }>,
+    args: (Term | UnknownTerm)[],
+  ): Term | UnknownTerm {
     // Nothing links two reads of a promise: an object with a `then` of its own can give another value each time.
     const read = fresh ? ` await ${this.fresh++}` : '';
     const inputs = args.flatMap((arg, i) => {
+      if (arg.sort === 'unknown') {
+        // Keep every possible payload, including object and symbol identity.
+        // Unused views may differ, which can only distinguish more applications.
+        const { Int, Bool } = this.ctx;
+        return [
+          arg.tag,
+          arg.identity ?? Int.val(0),
+          arg.views.boolean?.z ?? Bool.val(false),
+          arg.views.number?.z ?? this.ctx.Float.val(0, this.ctx.Float.sort64()),
+          arg.views.bigint?.z ?? Int.val(0),
+          arg.views.string?.z ?? stringLiteral(this.ctx, ''),
+        ];
+      }
       // A position such as `i` in `test(xs[i], i)` stays an integer, because the solver cannot search for a binary64 one.
       const { value } = given[i] as { value?: number };
       const literal = Number.isSafeInteger(value) && ({ sort: 'number', z: this.ctx.Int.val(value!) } as const);
@@ -1358,6 +1375,7 @@ class Execution {
         ...inputs,
       );
     const { Int, Bool, Float, String } = this.ctx;
+    if (sort === 'unknown') return unknownOf(this.ctx, (part, result) => call(part + ' ', result));
     if (isGeneric(sort)) return { sort: 'generic', type: sort, z: call('', Int.sort()) as Arith };
     if (sort === 'bigint') return { sort, z: call('', Int.sort()) as Arith };
     if (sort === 'boolean') return bool(call('', Bool.sort()) as Bool);
@@ -5197,7 +5215,11 @@ class Execution {
         return { sort: 'bigint', z: apply.call(...args) as Arith };
       }
       case 'apply': {
-        const args = e.args.map((x) => evaluate(x));
+        const args = e.args.map((x) => {
+          const value = this.anyExpr(x, env, path);
+          if (value.sort === 'nullable') throw new Unsupported(x.loc, 'Expected a value, not null or undefined');
+          return value;
+        });
         // Each optional field has two stable functions of the same receiver. Evaluate the receiver only once.
         if (e.name.startsWith('.') && isNullable(e.sort)) {
           const missing = this.apply({ ...e, name: '.?' + e.name, sort: 'boolean' }, args);
@@ -5205,8 +5227,8 @@ class Execution {
             sort: 'nullable',
             type: e.sort,
             null: this.ctx.Bool.val(false),
-            undefined: missing.z as Bool,
-            value: this.apply({ ...e, sort: sortParts(e.sort).base! }, args),
+            undefined: (missing as Term).z as Bool,
+            value: this.apply({ ...e, sort: sortParts(e.sort).base! }, args) as Term,
           };
         }
         const given = this.passed(e);
