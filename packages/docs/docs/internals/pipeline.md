@@ -282,6 +282,8 @@ A call returned directly from a function can give a different specialization of 
 
 For an empty array default, `functionCall` supplies an empty array of the parameter's element sort when the argument is missing or explicitly undefined. The function body still checks every possible array. For an unread function parameter, `isUnread` allows a default that only names a function declaration of the same module.
 
+A default can call a checked scalar helper on earlier parameters. `lowerBody` checks the call on a separate path at entry so that a throwing default cannot remove executions with an explicit argument. At a call, `defaultOf` lowers the helper on the supplied values only for a missing or undefined argument.
+
 A constructor call packs its trailing scalar arguments into a sequence. When the constructor stores a `readonly number[]` rest parameter in a field of the same type, `method-lowering.ts` allocates a fresh array and records the length of that sequence. The stored elements remain unknown. Storing the array more than once is unsupported.
 
 For a rest parameter of records, `lower-calls.ts` forms the same columns as an array parameter, including an identity column. Only literal data fields can be regrouped this way. A single named spread copies all columns and carries the argument-count exception on the first one.

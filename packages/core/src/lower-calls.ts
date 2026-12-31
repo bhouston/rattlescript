@@ -913,7 +913,10 @@ export function functionCall(
       );
     return wide || { loc: location(arg), kind: 'var', name: lowering.irName(arg) };
   };
-  const names = (e: Expr): string[] => [...('name' in e ? [e.name] : []), ...children(e).flatMap(names)];
+  const names = (e: Expr): string[] => [
+    ...('name' in e && e.kind !== 'call' ? [e.name] : []),
+    ...children(e).flatMap(names),
+  ];
   // A supplied argument can still be undefined. A later default reads the same
   // substituted value as the callee, and a null argument never takes the default.
   const supplied = (i: number, arg: ts.Expression, given: Typed, sort: Sort): Expr => {
