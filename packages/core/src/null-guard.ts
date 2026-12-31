@@ -12,10 +12,16 @@ export const unreadableResult =
 
 // A field may hold null or undefined only if its declaration says so, as in
 // `@type {number|null}`, `@type {?Array<number>}` or `@type {number|undefined}`.
-// `numeric` names the only other member when that member is a number. `text` tracks strings and string literal unions. Any
+// `numeric` names the only other member when that member is a number. `text` tracks strings and string literal unions. A boolean field carries its own payload. Any
 // other present value is opaque: it is known only to be neither null nor
 // undefined.
-export type NullableDomain = { null: boolean; undefined: boolean; numeric?: string; text?: true | string };
+export type NullableDomain = {
+  null: boolean;
+  undefined: boolean;
+  numeric?: string;
+  text?: true | string;
+  boolean?: true;
+};
 
 const isNull = (t: ts.TypeNode) => ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword;
 const isUndefined = (t: ts.TypeNode) => t.kind === ts.SyntaxKind.UndefinedKeyword;
@@ -34,6 +40,7 @@ export function nullableDomain(type: ts.TypeNode | undefined): NullableDomain | 
   const numeric =
     only && (jsdocNumericName(only) ?? (only.kind === ts.SyntaxKind.NumberKeyword ? 'number' : undefined));
   if (numeric) domain.numeric = numeric;
+  if (only?.kind === ts.SyntaxKind.BooleanKeyword) domain.boolean = true;
   if (only?.kind === ts.SyntaxKind.StringKeyword) domain.text = true;
   else if (only) {
     const listed = listedValues(only);

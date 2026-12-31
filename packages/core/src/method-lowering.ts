@@ -2845,7 +2845,8 @@ function lowerWith(
       const object = lowering.expression(node.expression, scope, mode);
       const type = object.object?.type;
       const getter = type && methods.accessor(type, node.name.text, true);
-      if (type && !getter && nullableDomain(methods.fieldTypeNode(type, node.name.text))?.numeric) {
+      const domain = type && !getter ? nullableDomain(methods.fieldTypeNode(type, node.name.text)) : undefined;
+      if (domain?.numeric || domain?.boolean) {
         const read = nullableField(object, node.name.text, node, mode);
         if (read?.declared) {
           const sort = nullableSort(read.declared.sort, read.domain);
@@ -3035,7 +3036,7 @@ function lowerWith(
       if (stated) absent.set(key, node);
       const state: Declared = { sort: 'bigint' };
       field(key + '.kind', state, node);
-      const declared = scalarField(domain, node);
+      const declared: Declared | undefined = domain.boolean ? { sort: 'boolean' } : scalarField(domain, node);
       if (declared) field(key, declared, node);
       access(object, key, kind, node, mode);
       const read = (name: string, as: Declared) => load(object, name, as, location(node), mode.entry);
@@ -3137,7 +3138,12 @@ function lowerWith(
         domain?.null === domain?.undefined
           ? test('&&', not(is(side, 0n)), not(is(side, 1n)))
           : not(is(side, domain!.null ? 0n : 1n));
-      const comparedSort = a?.domain?.text || b?.domain?.text ? 'string' : plainSort;
+      const comparedSort =
+        a?.domain?.boolean || b?.domain?.boolean
+          ? 'boolean'
+          : a?.domain?.text || b?.domain?.text
+            ? 'string'
+            : plainSort;
       const payload = (value: Typed | undefined, side: ts.Expression) =>
         value
           ? convert(value, comparedSort, side)
