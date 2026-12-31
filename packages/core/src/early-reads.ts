@@ -936,6 +936,20 @@ function walk(
   let escaped = false;
   /** Variables that got the value of a field before it was set. */
   const held = new Map<ts.Symbol, string>();
+  /** Those that got it only if there was no other value, as in `a ?? this.x`. A value in one says nothing of the field. */
+  const fallbacks = new Set<ts.Symbol>();
+  /**
+   * The places for a field that code stores through a variable which can hold the object, as in `o.x = 1`. If it does, the
+   * code after that can read `o.x`.
+   */
+  const reached = new Map<string, { of: ts.Declaration; key: string }>();
+  /** Fields that `Object.hasOwn(this, 'x')` shows to be there, with the test. The object can have no such field without a value. */
+  const owned = new Map<string, ts.Node>();
+  /** Whether a call can give the object any field without a value, as `Object.assign(this, options)`. */
+  let blank =
+    chain.some(givesOther) ||
+    // A built-in class can give the object fields.
+    !!chain.at(-1)?.heritageClauses?.some(({ token }) => token === ts.SyntaxKind.ExtendsKeyword);
   const running = new Set<ts.Node>();
   const argumentsOf = new Map<ts.Node, (Known | undefined)[]>();
   const recursive = new Map<Code, Set<string>>();
@@ -975,6 +989,22 @@ function walk(
   const surely = (node: ts.Node) => !!body && always(node, body);
   /** Fields that get a value such as `undefined!`, with its text. */
   const hidden = new Map<string, string>();
+  /** The place for a field of the object that a variable holds, if it holds the same one in this whole call of its code. */
+  const reachedBy = (given: ts.Expression, key: string | undefined) => {
+    const symbol = ts.isIdentifier(given) && symbolOf(given);
+    const of = symbol && symbol.valueDeclaration;
+    if (!of || key === undefined || codeOf(given) !== codeOf(of) || !isFixed(symbol, checker)) return;
+    return placeIn(of, key);
+  };
+  const placeIn = (of: ts.Declaration, key: string) => {
+    const place = [of.getSourceFile().fileName, of.pos, key].join(':');
+    reached.set(place, { of, key });
+    return place;
+  };
+  /** Forget what code has stored through variables. */
+  const forget = (which: (place: { of: ts.Declaration; key: string }) => boolean) => {
+    for (const [place, one] of reached) if (which(one)) set?.delete(place);
+  };
   /** Whether a field gets a value that its type does not have. It counts as not set then. */
   const hides = (key: string, value: ts.Expression) => {
     const property = fields.has(key) && instance && checker.getPropertyOfType(instance, key);
@@ -998,6 +1028,7 @@ function walk(
     };
     if (!missing(value)) return false;
     hidden.set(key, value.getText());
+    forget((place) => place.key === key);
     set?.delete(key);
     set?.delete(certainly(key));
     return true;
@@ -1536,6 +1567,15 @@ function walk(
     // Other code does not have the object.
     if (!self && !escaped && !args.some(Boolean) && !within(code)) return;
     if (args.some(isObject) || self) sources.add(code.getSourceFile());
+    // What the caller has stored through an argument also holds for the parameter.
+    const handed = code.parameters.flatMap(({ name }, i) => {
+      const arg = call && !bound && !call.arguments.some(ts.isSpreadElement) && call.arguments[i];
+      const symbol = arg && ts.isIdentifier(name) && checker.getSymbolAtLocation(name);
+      if (!symbol || !isFixed(symbol, checker)) return [];
+      return [...fields].filter((key) => set!.has(reachedBy(arg, key) ?? '')).map((key) => placeIn(name.parent, key));
+    });
+    forget(({ of }) => !!ts.findAncestor(of, (at) => at === code));
+    for (const place of handed) set.add(place);
     const id = [
       patched,
       running.has(code),
@@ -1632,11 +1672,25 @@ function walk(
     if (ts.isPrefixUnaryExpression(node) && node.operator === ExclamationToken) assume(node.operand, !holds, self);
     else if (ts.isIdentifier(node) && holds) {
       const symbol = symbolOf(node);
-      if (symbol && missing(symbol)) set?.add(held.get(symbol)!);
+      if (symbol && missing(symbol) && !fallbacks.has(symbol)) set?.add(held.get(symbol)!);
       if (symbol) set?.add(symbol);
     } else if (isAccess(node) && holds && known(node.expression, self) === 'object' && sure(node.expression, self))
       set?.add(missingField(node, self) ?? '');
-    else if (ts.isBinaryExpression(node)) {
+    else if (ts.isCallExpression(node) && holds && isOwnTest(node)) {
+      const [object, name] = node.arguments as unknown as [ts.Expression, ts.StringLiteralLike];
+      // A field without an initializer is there, and has no value.
+      const given = chain.every((c) =>
+        c.members.every((m) => {
+          const key = m.name && !isStaticMember(m) ? memberKey(m.name) : '';
+          return (key !== undefined && key !== name.text) || (ts.isPropertyDeclaration(m) && !!m.initializer);
+        }),
+      );
+      if (!given || !missing(name.text) || known(object, self) !== 'object' || !sure(object, self)) return;
+      // A proof takes the field as set, so that the code for the other case seems to be unreachable.
+      if (checked || invariant) return;
+      set?.add(name.text);
+      owned.set(name.text, node);
+    } else if (ts.isBinaryExpression(node)) {
       const { kind } = node.operatorToken;
       if (kind === (holds ? AmpersandAmpersandToken : BarBarToken))
         for (const side of [node.left, node.right]) assume(side, holds, self);
@@ -1763,11 +1817,21 @@ function walk(
 
   /** Give a variable a value. A missing one is an error only where the code uses the variable. */
   function store(symbol: ts.Symbol, value: ts.Expression, self: boolean, first = false) {
-    const field = missingField(value, self);
     const what = valueOf(value, self);
+    const node = unwrap(value);
+    const or =
+      ts.isBinaryExpression(node) &&
+      [BarBarToken, QuestionQuestionToken].includes(node.operatorToken.kind) &&
+      !what &&
+      missingField(node.right, self) !== undefined;
+    if (or) look(node.left, self);
+    const field = missingField(or ? node.right : value, self);
     if (field === undefined) {
       look(value, self);
     } else {
+      const from = ts.isIdentifier(node) && symbolOf(node);
+      if (or || (from && fallbacks.has(from))) fallbacks.add(symbol);
+      else fallbacks.delete(symbol);
       held.set(symbol, field);
       set?.delete(symbol);
       return;
@@ -1922,6 +1986,17 @@ function walk(
         names.set(symbol, 'near');
       }
       if (wide && leads) keep(node.expression);
+      const { parent } = target;
+      const key = keyOf(node);
+      if (ts.isBinaryExpression(parent) && parent.left === target && fields.has(key ?? '')) {
+        const place = reachedBy(node.expression, key);
+        const gives =
+          parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          hasValue(checker.getTypeAtLocation(parent.right)) &&
+          !hidesNil(parent.right, checker.getTypeAtLocation(node), checker);
+        if (!gives) forget((one) => one.key === key);
+        else if (place) set?.add(place);
+      }
       visit(node.expression, self);
       if (ts.isElementAccessExpression(node)) visit(node.argumentExpression, self);
     } else if (ts.isIdentifier(node)) {
@@ -2069,6 +2144,11 @@ function walk(
         return;
       }
     }
+    if (namesSetter(callee) && (escaped || values.some((value) => isObject(value) || value === 'near')))
+      if (!givesValues(callee, args)) {
+        blank = true;
+        forget(() => true);
+      }
     if (ts.isCallExpression(node) && args[0] && known(args[0], self) === 'object' && isAccess(callee)) {
       let found = false;
       through(args[0], self, () => (found = defines(node, keyOf(callee), args)));
@@ -2156,6 +2236,35 @@ function walk(
           else maybe(invoke);
         }
   }
+
+  /** Whether a property in an object literal has a name and a value. */
+  const givesValue = (p: ts.ObjectLiteralElementLike) =>
+    (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) &&
+    memberKey(p.name) !== undefined &&
+    !hidesNil(ts.isPropertyAssignment(p) ? p.initializer : p.name, checker.getTypeAtLocation(p.name), checker) &&
+    hasValue(checker.getTypeAtLocation(ts.isPropertyAssignment(p) ? p.initializer : p.name));
+  /** Whether `Object.assign` or `Object.defineProperty` gives an object only fields that are written there, with values. */
+  const givesValues = (callee: ts.Expression, [, first, second, ...more]: ts.Expression[]) => {
+    const all = (given?: ts.Expression) =>
+      !!given && ts.isObjectLiteralExpression(given) && given.properties.every(givesValue);
+    const { text } = ts.isPropertyAccessExpression(callee) ? callee.name : { text: '' };
+    if (text === 'assign') return [first, ...(second ? [second] : []), ...more].every(all);
+    const has =
+      second &&
+      ts.isObjectLiteralExpression(second) &&
+      second.properties.some((p) => p.name && memberKey(p.name) === 'value');
+    return text === 'defineProperty' && !!first && ts.isStringLiteralLike(first) && !!has && all(second);
+  };
+  /** `Object.hasOwn(o, 'x')` */
+  const isOwnTest = ({ expression: callee, arguments: [object, name, more] }: ts.CallExpression) =>
+    ts.isPropertyAccessExpression(callee) &&
+    ts.isIdentifier(callee.expression) &&
+    callee.getText() === 'Object.hasOwn' &&
+    isGlobal(callee.expression) &&
+    !!object &&
+    !!name &&
+    ts.isStringLiteralLike(name) &&
+    !more;
 
   /** `Object.assign(this, { x })` and `Object.defineProperty(this, 'x', { value })`. */
   function defines(node: ts.CallExpression, name: string | undefined, args: ts.Expression[]): boolean {
@@ -2273,7 +2382,7 @@ function walk(
     } else if (isAccess(node)) {
       const isSuper = node.expression.kind === ts.SyntaxKind.SuperKeyword;
       if (!isSuper && known(node.expression, self) !== 'object') {
-        if (known(node.expression, self) === 'near')
+        if (known(node.expression, self) === 'near' && !set.has(reachedBy(node.expression, keyOf(node)) ?? ''))
           readNear(node, checker.getTypeAtLocation(node.expression), keyOf(node));
         // `o?.[this.m()]`
         if (ts.isOptionalChain(node)) maybe(() => ts.forEachChild(node, next));
@@ -2456,7 +2565,9 @@ function walk(
     else if (ts.isDeleteExpression(node)) {
       const target = unwrap(node.expression);
       const of = isAccess(target) && known(target.expression, self);
-      if (of === 'object') remove(keyOf(target as ts.PropertyAccessExpression));
+      const key = isAccess(target) ? keyOf(target) : undefined;
+      if (of) forget((place) => key === undefined || place.key === key);
+      if (of === 'object') remove(key);
     } else ts.forEachChild(node, next);
   }
 
@@ -2510,6 +2621,17 @@ function walk(
   }
 
   construct(0, [], true);
+  // The walk follows a callback only once, so this looks at all of it, whatever comes first.
+  if (owned.size)
+    blank ||=
+      patched ||
+      [...files].some((at) =>
+        writesOf(at, checker)
+          .get('()')
+          ?.some(({ target }) => !target),
+      );
+  for (const [key, node] of owned)
+    if (blank || hidden.has(key) || optional.has(key) || deleted.has(key)) found ??= { node, key };
   // After `throw` there is no object.
   const lacks = (key: string) =>
     deleted.has(key) || optional.has(key) || (!set!.has(certainly(key)) && !promised.has(key));
