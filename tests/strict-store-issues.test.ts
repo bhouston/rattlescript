@@ -21,6 +21,7 @@ interface Example {
 const examples: Example[] = [
   ...['this.y = k.z;', 'const t = k.z; this.y = t;'].map((write) => ({
     issue: 2397,
+    existingReason: /comes from a member of a value of type any/,
     reader: 'P.ok',
     source: `export class P {
   y: number = 0;
