@@ -4,13 +4,13 @@ title: Case studies
 
 # Case studies
 
-We used VerifyScript to find **518 bugs in 64 of 73 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
+We used VerifyScript to find **543 bugs in 65 of 74 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
 
 We count a mistake once, even if it affects several functions. We reproduce each bug through the original project’s public API. We list suspected bugs separately and exclude them from the totals.
 
 ## Open source case studies
 
-We checked forks of 60 open-source projects. We found **484 bugs affecting 745 functions and methods** in 53 of them. Some bugs require unusual inputs or extreme values.
+We checked forks of 61 open-source projects. We found **509 bugs affecting 775 functions and methods** in 54 of them. Some bugs require unusual inputs or extreme values.
 
 | Project                                       | Bugs | Functions affected | What we found                                                                                                                                           |
 | --------------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -56,6 +56,7 @@ We checked forks of 60 open-source projects. We found **484 bugs affecting 745 f
 | [OpenLayers](openlayers.md)                   |   11 |                 18 | The interior point of a polygon could lie outside it, simplifying a polygon with heights could give only NaN, and padding moved a rotated map.          |
 | [OpenSpec](openspec.md)                       |    6 |                 11 | A change can remove a requirement, and `openspec archive` reports success but keeps it.                                                                 |
 | [Orca](orca.md)                               |    4 |                  5 | An untracked folder that is a Git repository of its own gets no status in the File Explorer.                                                            |
+| [pi](pi.md)                                   |   25 |                 30 | The edit tool refuses text that is unique in a file, and two panels of equal weight get 53 and 27 of 80 columns.                                        |
 | [PixiJS](pixijs.md)                           |    5 |                  7 | A matrix multiplied by itself was wrong and query strings changed asset formats.                                                                        |
 | [PlayCanvas](playcanvas.md)                   |   24 |                 40 | An animation could miss its exit time and loop forever, a 1D blend tree froze outside its points, and an exported texture could have no rows.           |
 | [Pretext](pretext.md)                         |    1 |                  3 | Text with emoji measured too wide if the font size was written as `calc(24px / 2)` or `12PX`.                                                           |
