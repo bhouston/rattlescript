@@ -251,30 +251,60 @@ test.each([
   ["let type = typeof x; return (type = 'number') === 'number';", 'Unsupported binary operator ='],
   ["let type = typeof x; [1].map((v) => { type = 'number'; return v; }); return type === 'number';", 'Unsupported'],
   ["var type = typeof x; var type = typeof x; return type === 'number';", 'The var type is declared again'],
-  ['var type = typeof x; { let type = 1; type = 2; } return type === y;', 'typeof is supported only'],
   ["const r = type === 'number'; var type = typeof x; return r;", 'used before being assigned'],
   ["const r = type === 'number'; const type = typeof x; return r;", 'used before its declaration'],
   ["if (y === 1) { var type = typeof x; } return type === 'number';", 'used before being assigned'],
-  ["let type; type = typeof x; return type === 'number';", 'typeof is supported only'],
-  ["const type: string = typeof x; return type === 'number';", 'typeof is supported only'],
   ["const type = typeof x; return type === 'nothing';", 'no overlap'],
   ["const type = typeof x; return type === 'number' && x > 0;", untested('>')],
   ["const type = typeof Blob; return type === 'undefined';", "Unknown or unsupported variable 'Blob'"],
-  ...[
-    'type == null',
-    'type === y',
-    "typeof type === 'string'",
-    'Array.isArray(type)',
-    'Object.is(type, y)',
-    '!type',
-    'type.length > 6',
-    "`${type}` === 'number'",
-    "(type || 'a') === 'number'",
-  ].map((use) => [`const type = typeof x; const other = typeof y; return ${use};`, 'typeof is supported only']),
 ])('refuses a typeof that a local keeps: %s', async (body, message) => {
   const { verified, messages } = await check(`export function f(x: any, y: any): boolean { ${body} }`);
   expect(verified).toEqual([]);
   expect(messages.join()).toContain(message);
+});
+
+const several = [undefined, null, true, 0, NaN, 1n, 'x', Symbol('s'), () => 1, {}, [], new Date(0)];
+// Each function has its claim for all values, and the other claim fails for the value.
+test.each<[string, string, string, unknown]>([
+  ['return typeof x;', "result.length > 5 && result !== 'null'", "result !== 'object'", null],
+  ['const type = typeof x; return type;', 'result === typeof x', "result !== 'function'", () => 1],
+  ['const type: string = typeof x; return type.slice(0, 1);', 'result.length === 1', "result !== 'n'", 1],
+  [
+    'let type; type = typeof x; return type;',
+    "typeof x !== 'number' || result === 'number'",
+    "result !== 'bigint'",
+    1n,
+  ],
+  ['const type = typeof x; x = 1; return type;', 'result.length > 5', "result === 'number'", 'a'],
+  ["return typeof x === 'object' ? 'null' : typeof x;", "result !== 'object'", "result !== 'null'", {}],
+  ['return last(typeof x);', 'result === typeof x', "result !== 'undefined'", undefined],
+  ['const type = typeof x; return `${type.length}`;', "result !== '5'", "result !== '7'", true],
+  ["return typeof x === y ? 'a' : 'b';", "typeof x === y || result === 'b'", "result !== 'b'", 1],
+  [
+    "const type = typeof x; return type !== y ? 'a' : 'b';",
+    "result === (typeof x === y ? 'b' : 'a')",
+    "result !== 'a'",
+    1,
+  ],
+])('uses the text of typeof in %s', async (body, claim, wrong, value) => {
+  const code = (claims: string) => `/** @ensures result === s */
+function last(s: string): string { return s; }
+/** @ensures ${claims} */
+export function f(x: unknown, y: string): string { ${body} }`;
+  const good = await check(code(claim));
+  expect(good.messages).toEqual([]);
+  expect(good.verified).toEqual(['last', 'f']);
+  const bad = await check(code(wrong));
+  expect(bad.verified).toEqual(['last']);
+  expect(bad.messages).toEqual(['Postcondition failed']);
+  const { outputText } = ts.transpileModule(`return ((x, y) => { ${body} });`, {
+    compilerOptions: { target: ts.ScriptTarget.ESNext },
+  });
+  const run = new Function('last', outputText)((s: string) => s) as (x: unknown, y: string) => string;
+  const holds = (text: string) =>
+    new Function('x', 'y', 'result', `return ${text};`) as (...args: unknown[]) => boolean;
+  expect(holds(wrong)(value, 'a', run(value, 'a'))).toBe(false);
+  expect(several.every((x) => holds(claim)(x, 'number', run(x, 'number')))).toBe(true);
 });
 
 test.each([
@@ -300,7 +330,6 @@ test.each([
   else expect(shown).toMatch(value);
 });
 
-const several = [undefined, null, true, 0, NaN, 1n, 'x', Symbol('s'), () => 1, {}, [], new Date(0)];
 test.each([
   ['typeof a === typeof b', "a !== 1 || b !== 'x' || !result", true],
   ['typeof a === typeof b', "typeof a !== 'object' || result === (typeof b === 'object')", true],
@@ -328,7 +357,7 @@ test.each([
 
 const expected = (sort: string) =>
   `Expected ${sort}, got a value that can have another type. Test its type first, as in typeof x === 'number'`;
-const typeofOnly = 'typeof is supported only in a comparison with one of its results';
+const compareTypeof = 'Compare typeof with one of its results';
 test.each([
   ['number', 'return x + 1;', untested('+')],
   ['number', 'return 1 - x;', untested('-')],
@@ -351,7 +380,7 @@ test.each([
   ['number', 'const xs: number[] = [1]; xs[0] = x; return 1;', expected('float64')],
   ['{ readonly a: number }', 'return { a: x };', expected('float64')],
   ['readonly number[]', 'return [x];', expected('float64')],
-  ['string', 'return typeof x;', typeofOnly],
+  ['string', 'return typeof Date;', compareTypeof],
   ['0 | 1', 'return x as 0 | 1;', 'x can be something other than number'],
   ['boolean', 'return x instanceof Own;', 'Own must be a supplied function declaration or constant'],
 ])('rejects %s: %s', async (result, body, message) => {
