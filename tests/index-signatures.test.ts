@@ -681,3 +681,15 @@ export function f(y: int, us: readonly U[]): int { return read({${fields}}); }`;
   });
   expect(await check(source('u: us[z(y)], k: g(y)'))).toEqual({ verified: ['g', 'z', 'read', 'f'], messages: [] });
 });
+
+test('a readonly dictionary result exposes the keys of a fresh literal', async () => {
+  const source = `/** @ensures result.name === text */
+ export function fields(text: string): Readonly<Record<string, string>> {
+  return {name:text};
+ }`;
+  expect(await check(source)).toEqual({ verified: ['fields'], messages: [] });
+  expect((await check(source.replace('===', '!=='))).messages).toEqual(['Postcondition failed']);
+  expect((await check(source.replace('name:text', '[text]:text'))).messages[0]).toContain(
+    'Index signatures are unsupported',
+  );
+});
