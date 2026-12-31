@@ -87,7 +87,8 @@ export function functionType(
   if (result.flags & ts.TypeFlags.Void) return { params, sort: 'boolean', void: true };
   plain(declaration.type, declaration);
   const sort = scalarSort(result, declaration, declaration.type, checker, policy);
-  if (sort === 'unknown' || isNullable(sort) || sort === 'float32') return refuse(declaration, sort);
+  if (sort === 'unknown' || (isNullable(sort) && sort !== 'boolean|undefined') || sort === 'float32')
+    return refuse(declaration, sort);
   return { params, sort };
 }
 
