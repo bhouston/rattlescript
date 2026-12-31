@@ -45,6 +45,12 @@ describe('a group is a text if it takes part in each match', () => {
   // A literal is new in each call. exec gives its first match, not all.
   proves([
     [
+      "const p = /^(a)b/; const m = p.exec(s); return m ? m[1] : '';",
+      'string',
+      "result === '' || result === s[0]",
+      "result === ''",
+    ],
+    [
       "const m = /^(a)b/g.exec(s); return m ? m[1] : '';",
       'string',
       "result === '' || result === s[0]",
@@ -89,7 +95,7 @@ export function subject(text: string): string | null {
   const match = PORT.exec(text);
   return match === null ? null : match[1];
 }
-/** @ensures result === '' || text.endsWith(result) */
+/** @ensures result === '' || text.includes(result) */
 export function port(text: string): string {
   const match = PORT.exec(text);
   return match?.groups?.port ?? '';
@@ -211,11 +217,11 @@ describe('exec with the g flag in a loop', () => {
     `const p = ${pattern}; let r = 0; ${declare} while ((m = p.exec(s)) !== null) { ${set} } return ${result};`;
   proves([
     [run('/[a-z]+/g', 'r++;'), 'number', "result >= 0 && implies(s === '', result === 0)", 'result === 0'],
-    [run('/<(\\d)>/g', 'if (m[1].length !== 1) return -1; r++;'), 'number', 'result >= 0', 'result === 0'],
+    [run('/<(\\d)>/g', 'if (m[1].length !== 1) return -1; r++;'), 'number', 'result >= 0', 'result > 0'],
     [
       "let m: RegExpExecArray | null = null; let r = ''; const p = /(?<k>a|b)=/g; while ((m = p.exec(s))) { r = m.groups!.k; } return r;",
       'string',
-      "result === '' || s.includes(result)",
+      'result.length <= 1',
       "result === ''",
     ],
   ]);

@@ -93,7 +93,10 @@ export function patternCall(lowering: Lowering, node: ts.Expression) {
     return;
   // This test is exact. So is that of a local with one of some constant patterns, which code only tests.
   const local = checker.getSymbolAtLocation(value);
-  if (name.text === 'test' && ((local && patterns.has(local)) || constantRegExp(lowering, value))) return;
+  const choices = local && patterns.get(local)?.literals.length;
+  if (name.text === 'test' && (choices || constantRegExp(lowering, value))) return;
+  // `matchCall` takes this one.
+  if (name.text === 'exec' && choices === 1) return;
   const plain = !ts.isOptionalChain(node) && !node.typeArguments;
   return { method: name.text, text, pattern, others, plain };
 }
@@ -668,7 +671,9 @@ function matchCall(lowering: Lowering, node: ts.Expression) {
   if (name.text === 'exec') {
     const call = statefulCall(lowering, node);
     // A literal is new in each call, so its search starts at 0 and gives the first match, also with the g flag.
-    const literal = regexOf(receiver, checker, constants);
+    const symbol = checker.getSymbolAtLocation(receiver);
+    const [local, ...others] = (symbol && lowering.patterns.get(symbol)?.literals) ?? [];
+    const literal = regexOf(receiver, checker, constants) ?? (others.length ? undefined : local);
     const regex = call?.regex ?? (literal && withoutGlobal(literal));
     return regex === undefined ? undefined : { regex, text: argument, stateful: call?.exact === false };
   }
