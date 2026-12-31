@@ -168,6 +168,34 @@ export function recordResult(
   const shape =
     taggedShape(element, checker, policy) ??
     objectShape(element, checker, policy, { ...withUnions(checker, policy), freshResult });
+  // Diagnose the assertion before an identity claim on the result is lowered
+  // through the internal array representation of a record.
+  if (shape && !scalarResult) {
+    const check = (value: ts.Expression) => {
+      const cast = strip(value);
+      if (
+        !ts.isAsExpression(cast) ||
+        checker.getTypeAtLocation(cast.expression) === checker.getTypeFromTypeNode(cast.type)
+      )
+        return;
+      const symbol = ts.isIdentifier(cast.expression) && checker.getSymbolAtLocation(cast.expression);
+      const declared = symbol ? checker.getTypeOfSymbol(symbol) : checker.getTypeAtLocation(cast.expression);
+      if (declared.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any))
+        fail(
+          cast,
+          'An assertion cannot establish the fields of an unknown result. Test the value and its fields before returning a record',
+        );
+    };
+    const visit = (part: ts.Node): void => {
+      if (ts.isReturnStatement(part) && part.expression) check(part.expression);
+      else if (!ts.isFunctionLike(part)) ts.forEachChild(part, visit);
+    };
+    const { body } = node as ts.FunctionLikeDeclaration;
+    if (body) {
+      if (ts.isBlock(body)) visit(body);
+      else check(body);
+    }
+  }
   return shape && { sort: elementFields(shape, element), ...(optional && { optional }) };
 }
 

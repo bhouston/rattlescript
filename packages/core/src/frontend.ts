@@ -1204,6 +1204,17 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     read = read.expression;
     if (element && lowering.isName(read) && scope.get(lowering.irName(read)) === 'unknown[]')
       fail(node, untested('A property or method'));
+    const cast = strip(read);
+    if (
+      ts.isAssertionExpression(cast) &&
+      checker.getTypeAtLocation(cast).getStringIndexType() &&
+      checker.getTypeAtLocation(cast.expression).flags &
+        (ts.TypeFlags.Unknown | ts.TypeFlags.Any | ts.TypeFlags.NonPrimitive)
+    )
+      fail(
+        read,
+        'Reading a field of an unknown object cast to a dictionary is unsupported. The assertion does not prove what the field contains',
+      );
     if (isParse(strip(read), checker)) fail(read, unnamedParse);
     const chosen =
       ts.isConditionalExpression(strip(read)) && lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(read));
