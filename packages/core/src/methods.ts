@@ -1,3 +1,4 @@
+import { tableOf } from './constant-tables.js';
 import { integerInRange } from './verified-es.js';
 import { integerDomain } from '@verifyscript/ir';
 import type { MethodSources, Misfit } from './method-source.js';
@@ -1010,6 +1011,48 @@ export class Methods {
       found ??= other;
     }
     return found;
+  }
+
+  /** An isolated function can copy the initializer of a frozen record with literal fields. */
+  importedObject(name: string, file: ts.SourceFile) {
+    const binding = importedName(file, name);
+    if (!binding) return;
+    const source = this.load(binding.path);
+    for (const statement of source.statements) {
+      if (
+        !ts.isVariableStatement(statement) ||
+        !statement.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ||
+        !(statement.declarationList.flags & ts.NodeFlags.Const)
+      )
+        continue;
+      for (const d of statement.declarationList.declarations) {
+        if (!ts.isIdentifier(d.name) || d.name.text !== binding.name || !d.initializer) continue;
+        if (ts.isRegularExpressionLiteral(d.initializer))
+          throw new Error(
+            'Other code can change the imported regular expression ' +
+              name +
+              '. Check all modules together with --closed-regex-imports when every consumer is known',
+          );
+        const table = tableOf(d);
+        if (
+          typeof table !== 'object' ||
+          table.kind !== 'object' ||
+          !table.frozen ||
+          !table.entries.every(
+            ({ value }) => ts.isNumericLiteral(value) || ts.isStringLiteralLike(value) || isBoolean(value),
+          )
+        )
+          return;
+        if (
+          [file, source].some((f) => moduleWrites(f).properties.has('freeze') || moduleWrites(f).globals.has('Object'))
+        )
+          return;
+        const text = d.initializer.getText();
+        const claim = constantClaim(d, text);
+        if (claim) throw new Error(claim);
+        return text;
+      }
+    }
   }
 
   /** A direct import of an empty, stable subclass with the standard Error constructor. */
