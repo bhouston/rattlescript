@@ -381,11 +381,14 @@ test.each([
 test('a result of find needs a check', async () => {
   const report = await check(`
 export function bang(xs: readonly int[]): int { return xs.find((x) => x > 1)!; }
-export function lies(xs: readonly int[]): int { const r = xs.find((x) => x > 1); return isInt(r) ? r : 0; }
-function isInt(x: int | undefined): x is int { return true; }
+export function lies(xs: readonly int[]): int {
+  const isInt = (x: number | undefined): x is number => true;
+  const r = xs.find((x) => x > 1);
+  return isInt(r) ? r : 0;
+}
 export function divides(xs: readonly bigint[]): bigint | undefined { return xs.find((x) => 6n / x === 2n); }`);
   expect(report).toEqual({
-    verified: ['isInt'],
+    verified: [],
     messages: ['The value can be undefined', 'r can be undefined', 'Division by zero'],
   });
 });
