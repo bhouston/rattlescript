@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { numericConstructor, numericGetters } from './untrusted.js';
 import { commentText as type } from './contract-docs.js';
+import { intersectionFields } from './records.js';
 import { arrayType } from './declared-sorts.js';
 import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { hasContractTag, trustedBody } from './contract-expression.js';
@@ -78,13 +79,17 @@ const numberLike = (t: ts.Type): boolean =>
 
 // The members of an interface or object type as a class of data fields. The
 // `structural` tag records that any object of that shape may be passed.
-function structural(name: string, node: ts.Declaration, local: boolean): string | undefined {
+function structural(name: string, node: ts.Declaration, local: boolean, checker: ts.TypeChecker): string | undefined {
   const members = ts.isInterfaceDeclaration(node)
     ? !node.heritageClauses && !node.typeParameters && node.members
-    : ts.isTypeAliasDeclaration(node) && !node.typeParameters && ts.isTypeLiteralNode(node.type) && node.type.members;
+    : ts.isTypeAliasDeclaration(node) &&
+      !node.typeParameters &&
+      (ts.isTypeLiteralNode(node.type)
+        ? node.type.members
+        : ts.isIntersectionTypeNode(node.type) && intersectionFields(node.type, checker));
   if (!members) return;
   const simple = (t: ts.TypeNode): boolean =>
-    local ||
+    (local && t.getSourceFile() === node.getSourceFile()) ||
     ts.isToken(t) ||
     ts.isLiteralTypeNode(t) ||
     (ts.isUnionTypeNode(t) && t.types.every(simple)) ||
@@ -226,7 +231,8 @@ function context(
     const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
     const [declaration, ...rest] = target?.declarations ?? [];
     named(id.text, target?.valueDeclaration);
-    const shape = declaration && !rest.length && structural(id.text, declaration, declaration.parent === program);
+    const shape =
+      declaration && !rest.length && structural(id.text, declaration, declaration.parent === program, checker);
     if (declaration && ts.isTypeAliasDeclaration(declaration) && classArrays.has(declaration))
       text += `/** @typedef {${type(declaration.type)}} ${id.text} */\n`;
     else if (shape) text += shape;

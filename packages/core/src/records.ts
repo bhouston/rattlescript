@@ -191,6 +191,30 @@ function namedResult(type: ts.TypeNode, checker: ts.TypeChecker) {
     return declaration.type;
 }
 
+/** Flatten disjoint readonly fields, preserving the declaration of each field. */
+export function intersectionFields(type: ts.IntersectionTypeNode, checker: ts.TypeChecker) {
+  const fields: ts.PropertySignature[] = [];
+  const names = new Set<string>();
+  for (const part of type.types) {
+    const record = ts.isTypeLiteralNode(part) ? part : namedResult(part, checker);
+    if (!record?.members.length) return;
+    for (const field of record.members) {
+      if (
+        !ts.isPropertySignature(field) ||
+        !ts.isIdentifier(field.name) ||
+        !field.type ||
+        !field.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword) ||
+        names.has(field.name.text) ||
+        field.name.text === '__proto__'
+      )
+        return;
+      names.add(field.name.text);
+      fields.push(field);
+    }
+  }
+  return fields;
+}
+
 /** Required scalar data properties of an inline JSDoc type.
  * A fresh literal cannot share mutable storage with its inputs. */
 export function jsdocFields(type: ts.TypeNode | undefined, numeric: Sort): Field[] | undefined {
@@ -545,6 +569,10 @@ function resultMembers(type: ts.TypeReferenceNode, checker: ts.TypeChecker): Mem
 // assumes own data properties, as checked exports enforce.
 export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | undefined {
   if (ts.isTypeLiteralNode(type)) return ownMembers(type);
+  if (ts.isIntersectionTypeNode(type)) {
+    const fields = intersectionFields(type, checker);
+    return fields && { owner: type, list: fields.map(declaredMember) };
+  }
   if (ts.isJSDocTypeLiteral(type)) {
     const tags = type.jsDocPropertyTags ?? [];
     if (type.isArrayType || !tags.every(ts.isJSDocPropertyTag))
