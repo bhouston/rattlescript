@@ -280,6 +280,8 @@ A call returned directly from a function can give a different specialization of 
 
 **Function defaults.** `closed` admits the non-coercing `Number` predicates when checking a parameter initializer. It also admits a named field of a constant object whose value is known. `defaultOf` substitutes the earlier arguments in the caller. `repeatableArgument` permits only deterministic numeric calls with repeatable operands and no spread or quotient rewrite. A user call still needs a local binding.
 
+A string parameter can default to a module `let` initialized and reassigned only with string literals. `var-scope.ts` checks every write. The body sees the bound parameter and an omitted argument gets an independent arbitrary string at the call.
+
 A constructor call packs its trailing scalar arguments into a sequence. When the constructor stores a `readonly number[]` rest parameter in a field of the same type, `method-lowering.ts` allocates a fresh array and records the length of that sequence. The stored elements remain unknown. Storing the array more than once is unsupported.
 
 For a rest parameter of records, `lower-calls.ts` forms the same columns as an array parameter, including an identity column. Only literal data fields can be regrouped this way. A single named spread copies all columns and carries the argument-count exception on the first one.
