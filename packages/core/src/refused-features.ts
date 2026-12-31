@@ -2,9 +2,15 @@ import ts from 'typescript';
 import { builtIn } from './extensions.js';
 import { valueSymbol } from './module-scope.js';
 import { runsText } from './module-writes.js';
-import { enumUnsupported, fail, holesUnsupported, namespaceUnsupported, replacesNames } from './unsupported.js';
+import {
+  argumentsUnsupported,
+  enumUnsupported,
+  fail,
+  holesUnsupported,
+  namespaceUnsupported,
+  replacesNames,
+} from './unsupported.js';
 
-const argumentsUnsupported = 'arguments is unsupported in checked code. Give each value a named parameter';
 const arrayUnsupported =
   'The Array constructor is unsupported, because Array(3) makes an array with holes. List the elements, as in [1, 2], or push them to an empty array';
 

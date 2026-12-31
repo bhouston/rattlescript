@@ -401,3 +401,43 @@ test('JSDoc Number supports numeric comparisons on an isolated arrow', async () 
   export const positive = (a) => (a < 0 ? 0 : a);`;
   expect(await check(code, { isolated: true })).toEqual({ verified: ['positive'], diagnostics: [] });
 });
+
+test.each([
+  ['cast', ': Handler = ((path: string) => path) as Handler'],
+  ['expression', ' = function (path: string): string { return path; }'],
+])('checks a TypeScript constant with a function %s', async (_, value) => {
+  const source = `type Handler = (path: string) => string;
+  /** @ensures kept: result === path */
+  export const handler${value};`;
+  expect(await check(source, {}, 'ts')).toEqual({ verified: ['handler'], diagnostics: [] });
+  const wrong = await check(source.replace('===', '!=='), {}, 'ts');
+  expect(wrong.diagnostics).toMatchObject([
+    { line: 2, clause: 'kept', message: 'Postcondition failed', counterexample: { path: expect.any(String) } },
+  ]);
+});
+
+test('checks a TypeScript function expression with an inferred null result', async () => {
+  const source = '/** @ensures result === null */\nexport const stubNull = function () { return null; };';
+  expect(await check(source, {}, 'ts')).toEqual({ verified: ['stubNull'], diagnostics: [] });
+});
+
+test('an assertion cannot hide that the arrow does not fit the binding', async () => {
+  const source = `type Handler = (path: string) => string;
+  /** @ensures true */
+  export const handler: Handler = ((path: string) => 1) as Handler;`;
+  const report = await check(source, {}, 'ts');
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toContain('TS2322');
+});
+
+test('reports arguments in a function expression', async () => {
+  const source = `/**
+   * @param {number} date
+   * @returns {number}
+   * @ensures result >= 0
+   */
+  export const count = function (date) { return date === 0 ? 0 : arguments.length; };`;
+  const report = await check(source);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toContain('arguments is unsupported');
+});
