@@ -7,7 +7,7 @@ import { builtIn, typescriptFile } from './extensions.js';
 import { changed, changers } from './field-types.js';
 import { platformFile } from './library.js';
 import { memberKey, reflected, storing, unwrap, wrapper } from './module-writes.js';
-import { derivedClasses, mayDerive } from './patches.js';
+import { constructorOf, derivedClasses, mayDerive } from './patches.js';
 import { commentReturnType, commentType } from './syntax.js';
 import { anything, givesVoid, readSymbol, runsItself, takesAnything, tested, usesVoid } from './void-results.js';
 
@@ -648,6 +648,18 @@ function assertedMissing(
 ): string | undefined {
   let source = read.expression;
   while (ts.isParenthesizedExpression(source) || ts.isNonNullExpression(source)) source = source.expression;
+  // Early-read checks already cover the initial placeholder before a constructor replaces it.
+  const field = value.parent;
+  if (
+    ts.isIdentifier(source) &&
+    source.text === 'undefined' &&
+    ts.isPropertyDeclaration(field) &&
+    field.initializer === value &&
+    !(ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Static) &&
+    ts.isIdentifier(field.name) &&
+    setsField(constructorOf(field.parent)?.body, field.name.text)
+  )
+    return;
   // Trust indexed elements and the standard Map.get. Other methods named get still need a check.
   if (ts.isElementAccessExpression(source) && !ts.isStringLiteralLike(source.argumentExpression)) return;
   if (ts.isCallExpression(source)) {

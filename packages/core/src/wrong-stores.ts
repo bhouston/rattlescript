@@ -898,6 +898,9 @@ export function wrongStores(
       (part.isIntersection() ? part.types : [part]).some(({ flags }) => flags & ts.TypeFlags.String),
     );
     if (!isAnyText || otherLoopKeys(index, key, checker)) return false;
+    // An explicit string annotation can widen a constant whose initializer names a single key.
+    const initial = constantBinding(index, checker)?.declaration.initializer;
+    if (initial && ts.isStringLiteralLike(initial)) return initial.text === key;
     const text = textOf(index);
     if (text !== undefined) return text === key;
     const name = ts.isIdentifier(index) ? bindingOf(index) : undefined;
