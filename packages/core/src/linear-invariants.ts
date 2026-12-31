@@ -401,9 +401,35 @@ export function linear(
       if (low === high) relations.push(bin('===', scale, times(low, distance)));
       else relations.push(bin('&&', bin('<=', times(low, distance), scale), bin('<=', scale, times(high, distance))));
     }
+    // Even an unbounded array sum has its entry value when the array is empty.
+    // Try this as an invariant, so the body still has to preserve it.
+    if (loop.limit.kind === 'length') {
+      for (const s of body) {
+        if (relations.length >= maxRelations) break;
+        if (s.kind !== 'assign') continue;
+        const type = scope.get(s.name);
+        if (type !== 'float64' && type !== 'number' && type !== 'bigint') continue;
+        const e = s.expr.kind === 'convert' ? s.expr.operand : s.expr;
+        if (
+          e.kind !== 'binary' ||
+          (e.op !== '+' && e.op !== '-') ||
+          e.right.kind !== 'index' ||
+          e.right.name !== loop.limit.name
+        )
+          continue;
+        const left = e.left.kind === 'convert' ? e.left.operand : e.left;
+        if (left.kind !== 'var' || left.name !== s.name) continue;
+        const of = `${start}:${s.name}`;
+        if (entry.some((item) => item.name === of)) continue;
+        entry.push({ name: of, of: s.name });
+        relations.push(
+          bin('||', bin('>', loop.limit, { kind: 'literal', value: 0, loc }), bin('===', ref(s.name), ref(of))),
+        );
+      }
+    }
     // A rounded addition can leave a value unchanged. Try only the weak
     // ordering against the value on entry, checked on every path as usual.
-    const ordered = new Set<string>();
+    const ordered = new Set(entry.map(({ of }) => of));
     for (const s of statements(body)) {
       if (relations.length >= maxRelations) break;
       if (s.kind !== 'assign' || scope.get(s.name) !== 'float64' || ordered.has(s.name)) continue;

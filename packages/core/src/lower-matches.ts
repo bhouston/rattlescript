@@ -15,7 +15,7 @@ import {
 import { isRegExp } from './declared-sorts.js';
 import type { Scope } from './loop-inference.js';
 import { constantRegExp, isMatchAll, matchAllPattern, stringType, textAt } from './lower-strings.js';
-import { convert, executable, nothing, once, type Lowering, type Mode } from './lowering.js';
+import { convert, executable, narrowTo, nothing, once, type Lowering, type Mode } from './lowering.js';
 import { regexOf, valueSymbol } from './module-scope.js';
 import { isAccess } from './module-writes.js';
 import type { Typed } from './scalar.js';
@@ -127,6 +127,7 @@ function foundMatch(
   found: Expr,
   places: (Place | undefined)[],
   scope: Scope,
+  nonempty?: Set<number>,
 ): Stmt[] {
   const { checker, firstMatches } = lowering;
   const loc = location(d);
@@ -150,8 +151,22 @@ function foundMatch(
   return [
     { kind: 'const', name: name + '#found', expr: found, loc },
     ...[...read].flatMap((index): Stmt[] => [
-      { kind: 'const', name: name + '#there' + index, expr: someValue('String.match', 'boolean', loc, {}), loc },
       { kind: 'const', name: name + '#part' + index, expr: part, loc },
+      {
+        kind: 'const',
+        name: name + '#there' + index,
+        loc,
+        // A participating group that consumes a unit can only be a nonempty substring.
+        expr: nonempty?.has(Number(index))
+          ? {
+              kind: 'binary',
+              op: '!==',
+              left: { kind: 'var', name: name + '#part' + index, loc },
+              right: { kind: 'literal', value: '', loc },
+              loc,
+            }
+          : someValue('String.match', 'boolean', loc, {}),
+      },
     ]),
   ];
 }
@@ -326,10 +341,16 @@ function firstRead(
     const none = convert(nothing(undefined, loc), sort, node);
     const expr: Expr = { kind: 'conditional', test: there, yes, else: none, loc };
     const message = 'There may be no match here, so there is no group to read';
-    return {
+    const value = {
       sort,
       expr: node.questionDotToken ? expr : checked(lowering.freshCallbackBinding(), expr, found(match), message, loc),
     };
+    // TypeScript gives capture groups the type string even for nonparticipating groups.
+    // Check the receiver on this path, keeping the optional value in tests of the group.
+    const { parent } = node;
+    return ts.isElementAccessExpression(parent) && parent.expression === node && !parent.questionDotToken
+      ? narrowTo(value, 'string', 'This group may be undefined')
+      : value;
   }
   const text = place ? textAt({ kind: 'var', name, loc }, place) : variable('#part');
   if (!node.questionDotToken || !lowering.nullable) {
@@ -366,9 +387,10 @@ export function matchLocal(lowering: Lowering, d: ts.VariableDeclaration, scope:
   const known = isConst && ts.isIdentifier(d.name) && matchCall(lowering, value);
   if (known) {
     const { regex, text } = known;
+    const nonempty = new Set<number>();
     let places;
     try {
-      places = groupPlaces(regex) ?? [];
+      places = groupPlaces(regex, nonempty) ?? [];
     } catch (error) {
       return fail(value, (error as Error).message);
     }
@@ -376,7 +398,7 @@ export function matchLocal(lowering: Lowering, d: ts.VariableDeclaration, scope:
     const name = '#exec' + d.pos;
     const expr = lowering.expected(text, scope, executable, 'string');
     const found: Expr = { kind: 'string', method: 'test', regex, args: [{ kind: 'var', name, loc }], loc };
-    return [{ kind: 'const', name, expr, loc }, ...foundMatch(lowering, d, name, found, places, scope)];
+    return [{ kind: 'const', name, expr, loc }, ...foundMatch(lowering, d, name, found, places, scope, nonempty)];
   }
   const found = matches.get(value);
   if (found !== undefined) {

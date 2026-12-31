@@ -751,7 +751,8 @@ export function recordValue(
   );
 }
 
-const fromIndex = ({ indexed, optional }: RecordPath): boolean => !!indexed || (!!optional && fromIndex(optional));
+const fromIndex = (path: RecordPath): boolean =>
+  !!path.indexed || (!!path.index && isElement(path)) || (!!path.optional && fromIndex(path.optional));
 
 /** Whether a path is an element itself, not an object that the element holds. */
 export const isElement = ({ name }: RecordPath) => name.endsWith('[]');

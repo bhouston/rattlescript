@@ -1,0 +1,90 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-array-reads-'));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+let nextFile = 0;
+function save(source: string) {
+  const file = join(root, `m${nextFile++}.ts`);
+  writeFileSync(file, source);
+  return file;
+}
+
+const check = (source: string) => verify([save(source)]);
+
+test('an optional field read uses the fallback for a missing record', async () => {
+  const count = (fallback: number) => `/** @ensures implies(items.length === 0, result === 0) */
+export function count(items: readonly { value: number }[]) { return items[0]?.value ?? ${fallback} }`;
+  expect(await check(count(0))).toEqual({ verified: ['count'], diagnostics: [] });
+  expect((await check(count(1))).diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});
+
+test('a present capture with positive minimum width has a first character', async () => {
+  const read = (
+    pattern: string,
+    guard = 'match[1] !== undefined &&',
+  ) => `/** @ensures result === false || text.length > 0 */
+export function firstIsA(text: string): boolean {
+  const match = text.match(/${pattern}/);
+  return match !== null && ${guard} match[1][0] === 'a';
+}`;
+  expect(await check(read('^(a+)'))).toEqual({ verified: ['firstIsA'], diagnostics: [] });
+  expect((await check(read('^(a*)'))).diagnostics.map((d) => d.message)).toContain('String index out of bounds');
+  expect((await check(read('^(a)?', ''))).diagnostics.map((d) => d.message)).toContain('This group may be undefined');
+});
+
+test('a match at its minimum width can consume the whole input', async () => {
+  const normalize = (input: string) => String.raw`/** @ensures text !== '${input}' || result === '\n' */
+export function normalize(text: string): string {
+  return text.replace(/\r\n?/g, '\n');
+}`;
+  expect(await check(normalize('\\r'))).toEqual({ verified: ['normalize'], diagnostics: [] });
+  expect((await check(normalize('\\rX'))).diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});
+
+const attach = `interface Effect {
+  (value: string): void;
+  test?: (value: string) => boolean;
+}
+export function attach(effect: Effect): void {
+  effect.test = (value) => value !== '';
+}`;
+const hasLetter = `/** @ensures empty: implies(text === '', !result) */
+export const hasLetter = (text: string): boolean => /[a-z]/.test(text);`;
+test('a callable parameter with its own test property does not patch RegExp.prototype', async () => {
+  expect((await check(attach + '\n' + hasLetter)).verified).toEqual(['hasLetter']);
+  expect((await verify([save(attach), save(hasLetter)])).verified).toEqual(['hasLetter']);
+});
+
+test.each([
+  'RegExp.prototype.test = () => true;',
+  attach + '\nattach(RegExp.prototype as any);',
+  'export function attach(effect: any) { effect.test = () => true; }',
+])('still refuses a possible prototype write in %s', async (source) => {
+  expect((await check(source + '\n' + hasLetter)).verified).not.toContain('hasLetter');
+});
+
+test('a skipped sum retains its entry value only when the array is empty', async () => {
+  const sum = (
+    name: string,
+    condition: string,
+    result: string,
+  ) => `/** @ensures implies(xs.length === ${condition}, !result) */
+export function ${name}(xs: readonly number[]): boolean {
+  let sum = 0
+  for (let i = 0; i < xs.length; i++) sum += xs[i]!
+  return ${result}
+}`;
+  const report = await check(
+    [
+      sum('nearOne', '0', 'Math.abs(sum - 1) <= 0.5'),
+      sum('isOne', '0', 'sum === 1'),
+      sum('wrong', '1', 'sum === 1'),
+    ].join('\n'),
+  );
+  expect(report.verified).toEqual(['nearOne', 'isOne']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});
