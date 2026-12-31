@@ -151,7 +151,7 @@ test('says whether a contract determines the result', async () => {
     ['charge', 'none', false],
     ['literal', 'none', false],
     ['pair', 'unsupported', false],
-    ['checked', 'unsupported', false],
+    ['checked', 'exact', true],
   ]);
   const { input, results } = strength[0]!.witness!;
   expect(Object.keys(input)).toEqual(['price', 'coupon']);
@@ -310,4 +310,56 @@ test('reviews static methods with their public names and leaves instance methods
     { file, name: 'Convert.instance', status: 'unsupported' },
   ]);
   expect(review).toContainEqual(expect.objectContaining({ file, name: 'Convert.any', status: 'allowed' }));
+});
+
+test('compares all record fields together and distinguishes missing objects', async () => {
+  const file = fixture(
+    'records.ts',
+    `
+    /** @ensures result.x === x */
+    export function pair(x: bigint): { x: bigint; y: string } { return {x, y: 'a'}; }
+    /** @ensures result.a.b === x */
+    export function nested(x: bigint): {a:{b:bigint}} {return {a:{b:x}};}
+    /** @ensures result !== null && result.x === x */
+    export function maybe(x: bigint): { x: bigint } | null { return {x}; }
+    /** @ensures result === null */
+    export function missing(x: bigint): { x: bigint } | null { return null; }
+    /** @ensures result === null || result.x === x */
+    export function either(x: bigint): { x: bigint } | null { return {x}; }
+    /** @ensures result.x === result.y */
+    export function same(x: bigint): { x: bigint; y: bigint } {return {x,y:x};}
+  `,
+  );
+  const { strength, diagnostics, review } = await reviewContracts([file], {}, { changes: true });
+  expect(diagnostics).toEqual([]);
+  expect(review).toEqual([]);
+  expect(strength.map(({ name, status, restated }) => [name, status, restated])).toEqual([
+    ['pair', 'loose', false],
+    ['nested', 'exact', true],
+    ['maybe', 'exact', false],
+    ['missing', 'exact', false],
+    ['either', 'loose', false],
+    ['same', 'loose', false],
+  ]);
+  const { input, results } = strength[0]!.witness!;
+  expect(Object.keys(input)).toEqual(['x']);
+  expect(new Set(results).size).toBe(2);
+  for (const value of results) expect(value).toContain('x: ' + input.x + ', y: ');
+  expect(strength[4]!.witness!.results).toContain('null');
+});
+
+test('reviews only normal returns for a throwing function and skips all replacements', async () => {
+  const file = fixture(
+    'throws.ts',
+    `
+    /** @ensures result >= 0n */
+    export function nonnegative(x: bigint): bigint { if (x < 0n) throw new Error(); return x + 1n; }
+  `,
+  );
+  expect(await reviewContracts([file], {}, { changes: true })).toMatchObject({
+    diagnostics: [],
+    mayThrow: ['nonnegative'],
+    strength: [{ status: 'loose' }],
+    review: [],
+  });
 });
