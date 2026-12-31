@@ -98,7 +98,7 @@
     "added": []
   },
   "behave-graph": {
-    "ref": "af5ded23d0a2404cf38cd694db452e1a5cc30285",
+    "ref": "c2da84f1d74e241fc67fed7de531413a6f1601bb",
     "manager": "pnpm@12.31.0",
     "args": [],
     "upstreamProofs": ["clamp", "degreesToRadians", "equalsAutoTolerance", "equalsTolerance", "radiansToDegrees"]
