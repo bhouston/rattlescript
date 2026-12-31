@@ -1165,7 +1165,11 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
       // Keep ambiguous writes and writes to the module binding itself.
       writes.bindings.add(node.text);
       const binding = bindingOf(node);
-      if (!binding || !ts.isVariableDeclaration(binding.parent) || !ts.findAncestor(binding, ts.isFunctionLike))
+      if (
+        !binding ||
+        (!ts.isParameter(binding.parent) && !ts.isVariableDeclaration(binding.parent)) ||
+        !ts.findAncestor(binding, ts.isFunctionLike)
+      )
         writes.moduleBindings.add(node.text);
     } else if (isAccess(node)) {
       const record = (key: string) => {
