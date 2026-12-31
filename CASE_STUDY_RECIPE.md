@@ -318,7 +318,7 @@ End with a short message: the counts, the limitations that block the most functi
 1. **Check every bug yourself.** For a bug with a report in the original project, check in the transcript that the worker found it before reading the report. See the counterexample or the broken promise, and call each listed function of the base commit with the reported input. Look for the behavior in the project's tests and documentation. Move what is unclear to the suspected bugs, and remove only what is wrong.
 2. Check the commit messages on each branch for backlinks.
 3. Add the entry to [projects.json](studies/expansion/projects.json) and run `node studies/expansion/compare.mjs <repo> <fresh checkout of ref>`.
-4. Add the page to [sidebars.js](packages/docs/sidebars.js) and a row to the index, sorted by number of bugs. Update the totals on the index and the homepage. `studies/expansion/inventory.test.mjs` fails until the entries, pages, index and homepage agree.
+4. Add the page to [sidebars.js](packages/docs/sidebars.js) and a row to “Open source case studies” in the index, in alphabetical order. Update the totals on the index and the homepage. `studies/expansion/inventory.test.mjs` fails until the entries, pages, index and homepage agree.
 5. **File every wrong proof and limitation as an issue in `bhouston/verifyscript`.** Wrong proofs come first.
    - Run the reproduction against the release and the current `main`. If `main` already fixes it, do not open an issue. The report still describes the release.
    - Search open and closed issues for the message, the syntax and the cause. If one matches, add the new case there only if it shows something new. Do not open a duplicate.
