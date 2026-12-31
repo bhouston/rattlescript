@@ -1,0 +1,52 @@
+name: Verify the workspace helpers
+
+on:
+  workflow_call:
+    outputs:
+      coverage:
+        description: Verified share of the IR, core and CLI declarations
+        value: ${{ jobs.verify.outputs.coverage }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      coverage: ${{ steps.inventory.outputs.coverage }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A pull request is tested as its own branch, not merged into next, which may be red.
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Check the certificate-backed helpers with the local action
+        uses: ./
+        with:
+          version: workspace
+          minimum-coverage: 100
+          args: --safe-integer --approved-contracts none --require-certificates
+          files: |
+            packages/core/src/verified-arithmetic.js
+            packages/core/src/verified-ranges.js
+      # One check reads the files of one project.
+      - name: Check the certificate checker with the local action
+        uses: ./
+        with:
+          version: workspace
+          minimum-coverage: 100
+          args: --safe-integer --approved-contracts none --require-certificates
+          files: packages/ir/src/verified-certificates.js
+      # The badge includes the entire inventory of the IR, core and CLI, beyond the selected helpers.
+      - name: Verify all self-check contracts and measure declaration coverage
+        id: inventory
+        run: pnpm exec tsx scripts/check-core.ts
+      - uses: actions/upload-artifact@v7
+        if: github.ref != 'refs/heads/main'
+        with:
+          name: self-coverage
+          path: coverage/self/
+          if-no-files-found: error

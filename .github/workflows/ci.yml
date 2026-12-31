@@ -35,18 +35,16 @@ jobs:
       - run: pnpm lint
       - name: Check formatting
         run: pnpm exec oxfmt --check .
-      - run: pnpm check:core
-      - uses: actions/upload-artifact@v7
-        with:
-          name: self-coverage
-          path: coverage/self/
-          if-no-files-found: error
       - run: node packages/cli/dist/cli.js check examples/*.ts examples/*.js
       - run: node packages/cli/dist/cli.js build --lib es2022,dom --types node examples/native/*.vts examples/platform/*.vts
       - run: node packages/cli/dist/cli.js build --float64 examples/float64/*.vts
       - run: pnpm test:release
       - run: pnpm package:check
       - run: pnpm docs:build
+
+  self-verification:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    uses: ./.github/workflows/self-check.yml
 
   # Every test file runs in exactly one shard.
   test:
@@ -103,7 +101,7 @@ jobs:
 
   ci:
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
-    needs: [static, test, sound, windows]
+    needs: [static, self-verification, test, sound, windows]
     runs-on: ubuntu-latest
     steps:
       - name: Require every job to succeed
