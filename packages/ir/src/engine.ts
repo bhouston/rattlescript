@@ -1043,6 +1043,7 @@ class Execution {
   private early?: Map<Stmt, Bool>;
   /** The objects whose constructor runs now. Their invariants need not hold yet. */
   private readonly unfinished: ObjectTerm[] = [];
+  private readonly checkedFrames: boolean;
 
   /** The state at the call whose contract is read. Without one, `old(...)` is the state at the start of the method. */
   private before?: Env;
@@ -1070,6 +1071,7 @@ class Execution {
     private houdini = false,
   ) {
     this.loopLimits = new LoopLimits(ctx);
+    this.checkedFrames = functions.some((fn) => fn.callFrame);
   }
 
   private createHeap(fields: HeapField[], params: number) {
@@ -1372,8 +1374,16 @@ class Execution {
   private notNull(value: ObjectTerm, message: string, loc: Location, path: Bool) {
     // Only a field, a result or a parameter that can be null leads to null.
     const places = [...this.heap!.fields, ...this.functions, ...this.functions.flatMap((fn) => fn.params)];
-    if (places.some(({ nullable }) => nullable))
-      this.queries.push({ loc, message, formula: path.and(this.heap!.isNull(value)) });
+    if (!places.some(({ nullable }) => nullable)) return;
+    const missing = this.heap!.isNull(value);
+    // A checked call can connect files with unrelated nullable parameters. The heap
+    // emits unconditional facts for concrete references. Reuse one only if that exact
+    // fact is already in this query stream, without a path guard or a source contract.
+    if (this.checkedFrames && !this.evidence && !this.quantifierDepth) {
+      const present = missing.not();
+      if (this.queries.some((q) => 'assume' in q && !q.source && q.assume.eqIdentity(present))) return;
+    }
+    this.queries.push({ loc, message, formula: path.and(missing) });
   }
 
   /** The statements that a body can run, also in the functions that it calls. */

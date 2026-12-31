@@ -2252,16 +2252,49 @@ function lowerWith(
         const [root, ...keys] = path.split('.');
         accesses.push({ root: [root, ...keys.slice(0, -1)].join('.'), key: keys.at(-1)!, kind: 'read' });
       }
+      // A proved SameValue equality to an input or an entry field determines the exact
+      // float64 value, including NaN and signed zero. Only use these equalities when every
+      // write is on the receiver, so an alias cannot overwrite a different declared path.
+      function exact(key: string): Expr | undefined {
+        if (!fn.callFrame || fn.requires.length || !fn.callFrame.writes.every((path) => path.startsWith('this.')))
+          return;
+        for (const { expr } of fn.ensures) {
+          if (expr.kind !== 'binary' || expr.op !== 'is') continue;
+          const { left, right } = expr;
+          if (
+            left.kind !== 'field' ||
+            left.field !== key ||
+            left.entry ||
+            left.index ||
+            left.object.kind !== 'var' ||
+            left.object.name !== 'this'
+          )
+            continue;
+          if (right.kind === 'var' && fn.params.some((p) => p.name === right.name && p.sort === 'float64'))
+            return right;
+          if (
+            right.kind === 'field' &&
+            right.entry &&
+            !right.index &&
+            right.object.kind === 'var' &&
+            right.field === key
+          ) {
+            const owner = right.object.name;
+            if (fn.params.some((param) => param.sort === 'object' && param.name === owner)) return right;
+          }
+        }
+      }
       const changes = (lists.writes ?? []).flatMap((path, i): Stmt[] => {
         if (trusted && !/^this\.\w+$/.test(path)) fail(method, 'Expected a direct receiver field in @writes');
         const { object, key, declared } = named(path, 'writes');
         if (declared.sort === 'object') unsupported(`${path} is no number, string or boolean, so it is unsupported`);
         const { loc } = object.expr;
         accesses.push({ root: object.object?.path, key, kind: 'write', type: object.object?.type });
+        const value = declared.sort === 'float64' && exact(key);
         return [
           // An override can leave the field alone, so it needs a value before the call.
           { kind: 'const', name: '#before' + i, expr: load(object, key, declared, loc).expr, loc },
-          { kind: 'write', object: object.expr, field: key, loc },
+          { kind: 'write', object: object.expr, field: key, loc, ...(value && { value }) },
         ];
       });
       if (fn.sort !== 'object') return changes;
