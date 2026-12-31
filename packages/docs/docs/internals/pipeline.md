@@ -222,6 +222,8 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 **Array aliases.** `arrayType` in `declared-sorts.ts` substitutes a scalar or unknown type argument or its default for the whole element parameter of a generic array alias. It keeps the written type node so numeric ranges survive.
 
+**Object rest.** For `const { domain, ...rest } = props`, `bindPath` in `lower-records.ts` copies the required scalar fields of a plain record parameter, excluding each key named in the pattern. Like a spread, the copy assumes enumerable data properties. Checked exports refuse it because they cannot enforce that assumption or exclude additional getters.
+
 **Object spreads in a map callback.** `mappedSpread` in `lower-records.ts` recognizes an initial spread of the element or a named field of it. `recordArgument` reads the required scalar fields at the callback index, leaving explicitly replaced fields to their initializers. The same rule applies inside a nested literal. Checked exports reject these copies because they cannot guarantee enumerable data properties or exclude getters.
 
 **Length-only array inputs.** `lengthInput` in `array-reads.ts` checks every use of the parameter symbol, including its contract. For mixed scalar elements, records with unknown fields or a union containing an array of records, a function that only reads `.length` receives an array with no element fields. An indexed read, write or alias keeps the ordinary element checks.

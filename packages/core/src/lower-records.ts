@@ -923,6 +923,50 @@ export function bindPath(
   if (ts.isArrayBindingPattern(name) || typeof path.sort === 'string' || path.array)
     return fail(name, 'Expected an object pattern for an object with fields');
   for (const element of name.elements) {
+    if (element.dotDotDotToken && defaults && ts.isIdentifier(element.name)) {
+      const source = ts.isVariableDeclaration(name.parent) && name.parent.initializer;
+      const binding = source && ts.isIdentifier(source) && checker.getSymbolAtLocation(source)?.valueDeclaration;
+      if (
+        !binding ||
+        !ts.isParameter(binding) ||
+        binding.parent !== lowering.declaration ||
+        lowering.methods ||
+        path.index ||
+        path.when ||
+        path.nil ||
+        path.optional ||
+        checker.getTypeAtLocation(source).isTypeParameter() ||
+        checker.getTypeAtLocation(source).isClass()
+      )
+        return fail(element, 'Use rest on a plain object parameter with required scalar fields');
+      const loc = location(element);
+      lowering.fn.spread = loc;
+      const omitted = new Set(name.elements.filter((part) => !part.dotDotDotToken).map(propertyKey));
+      const sort = path.sort.filter((field) => !omitted.has(field.name));
+      const copy = lowering.freshCallbackBinding();
+      for (const field of sort) {
+        if (
+          typeof field.sort !== 'string' ||
+          field.array ||
+          field.optional ||
+          field.when ||
+          field.indexed ||
+          field.collection
+        )
+          return fail(element, 'Use rest on a plain object parameter with required scalar fields');
+        const key = copy + '.' + field.name;
+        scope.set(key, field.sort);
+        defaults.push({
+          kind: 'const',
+          name: key,
+          expr: readField(lowering, fieldOf(path, field), loc),
+          loc,
+          calls: true,
+        });
+      }
+      bindPath(lowering, element.name, { name: copy, sort }, scope);
+      continue;
+    }
     if (
       element.dotDotDotToken ||
       (element.initializer && !defaults) ||
