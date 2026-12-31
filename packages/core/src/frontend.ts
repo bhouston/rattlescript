@@ -3188,10 +3188,11 @@ export function lower(
         let callback: string | undefined;
         const callbackContract = callbacks.get(node.parameters[0]);
         const callbackContext = ts.isFunctionDeclaration(node) ? genericStep(node, checker) : undefined;
+        const throwing = !external && !trusted && !proofOnly(node) && throwingHelper(node, checker);
         const uncallable =
           !external &&
           !proofOnly(node) &&
-          ((throwingHelper(node) && !contracted(node, checker)) || node.parameters.some((p) => takesNever(p, checker)));
+          ((throwing && !contracted(node, checker)) || node.parameters.some((p) => takesNever(p, checker)));
         if (uncallable && contracted(node, checker))
           fail(
             node,
@@ -3728,7 +3729,7 @@ export function lower(
           for (const part of readParts(node)) checkNames(part);
           return;
         }
-        const returnsVoid = uncallable || (result.flags & ts.TypeFlags.Void) !== 0;
+        const returnsVoid = uncallable || throwing || (result.flags & ts.TypeFlags.Void) !== 0;
         const lemma = isLemma(node);
         if (trusted && proofOnly(node) && !lemma) fail(node, 'A specification cannot have @trusted');
         if (lemma && trusted) fail(node, 'A lemma cannot have @trusted. Only its proof makes it true');
@@ -3965,6 +3966,7 @@ export function lower(
             ...(ranged.length && { inline: true }),
             lemma,
             ...(returnsVoid && !lemma && { void: true }),
+            ...(throwing && !uncallable && { noReturn: true }),
             ...(trusted && { trusted: true }),
             ...((isAsync(node) || givesPromise(node)) && { promise: true as const }),
             ...(isGenerator(node) && { generator: true as const }),
