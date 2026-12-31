@@ -1117,15 +1117,16 @@ export function wrongStores(
       for (const source of [...files, ...apart])
         visitAll(source, (node) => {
           if (!ts.isReturnStatement(node) || !node.expression || !isAny(node.expression)) return;
-          const expression = literalOf(node.expression);
-          const type = expression && checker.getContextualType(node.expression);
-          if (!expression || !type || type.flags & ts.TypeFlags.Any) return;
-          const actual = checker.getTypeAtLocation(expression);
-          if (checker.isTypeAssignableTo(actual, type)) return;
-          for (const member of checker.getPropertiesOfType(type)) {
-            const values = returned!.get(member.name) ?? [];
-            values.push({ expression, type, actual });
-            returned!.set(member.name, values);
+          const type = checker.getContextualType(node.expression);
+          if (!type || type.flags & ts.TypeFlags.Any) return;
+          for (const expression of literalsOf(node.expression)) {
+            const actual = checker.getTypeAtLocation(expression);
+            if (checker.isTypeAssignableTo(actual, type)) continue;
+            for (const member of checker.getPropertiesOfType(type)) {
+              const values = returned!.get(member.name) ?? [];
+              values.push({ expression, type, actual });
+              returned!.set(member.name, values);
+            }
           }
         });
     }
