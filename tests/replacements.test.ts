@@ -56,6 +56,18 @@ const yes = [
   ['/ab|c/.test(s) || result === s', 'return s.replace(/ab|c/g, v) + s.replace(/ab|c/, v).slice(s.length);'],
   ['result.length <= s.length', "return s.replace(/x*|y/g, '');"],
   ['result === s.replace(/ab|c/, (x) => t + x)', 'return s.replace(/ab|c/, (m) => t + m);'],
+  // Patterns of which only the matching strings are known: a lazy quantifier, the m flag, assertions and groups.
+  ["s.includes('-') || result === s", "return s.replace(/-+(BEGIN|END).*?-+/g, '');"],
+  ['result.length <= s.length', "return s.replace(/<.*?>/g, '');"],
+  ["!result.includes('a')", "return s.replace(/a+?/g, '');"],
+  ['result.length === (/^Input:/m.test(s) ? s.length + 1 : s.length)', "return s.replace(/^Input:/m, (m) => m + '!');"],
+  ['result.length === (/a/.test(s) ? s.length + t.length : s.length)', 'return s.replace(/a+/, (m) => m + t);'],
+  ['s.includes(v) ? result.length > s.length : result === s', "return s.replace(v, (m) => '<' + m + '>');"],
+  ['result.length >= s.length + t.length || result === s', 'return s.replace(/^a[^b]*$/m, (m) => m + t + m);'],
+  ["s !== '' || result === ''", "return s.replace(/(^|&)[^&]+/g, '$1x');"],
+  ['/-[a-z]/.test(s) || result === s', "return s.replace(/-(?=[a-z])/g, '');"],
+  ['result.length <= s.length', "return s.replace(/-(?=[a-z])/g, '');"],
+  [`/^["']/.test(s) || result === s`, String.raw`return s.replace(/^(["'])(.+)\1$/, '$2');`],
   // The same call gives the same text.
   ['result === s.replaceAll(t, v)', 'return s.replaceAll(t, v);'],
   ['result === s.replaceAll(/a/g, (x) => t + x + v)', 'return s.replaceAll(/a/g, (m) => t + (m + v));'],
@@ -93,6 +105,15 @@ const wrong = [
   ['result.length <= s.length', "return s.replace(/x*|y/g, '-');"],
   ['result.length < s.length', "return s.replace(/ab|c/g, '');"],
   ["result === s.replace(/ab|c/g, '')", "return s.replace(/ab|c/, '');"],
+  // `a---b` stays, and only the first line changes.
+  ["!result.includes('-')", "return s.replace(/-+(BEGIN|END).*?-+/g, '');"],
+  ["!result.includes('-')", "return s.replace(/-(?=[a-z])/g, '');"],
+  ['!/^a/m.test(result)', "return s.replace(/^a/m, '');"],
+  ['result.length === s.length + 1', "return s.replace(/^a/m, (m) => m + '!');"],
+  ['result.length === s.length + 1 || result === s', "return s.replace(/^a/m, (m) => m + '!' + m);"],
+  ['result === s', "return s.replace(/(^|&)[^&]+/g, '$1x');"],
+  ['result === s', String.raw`return s.replace(/^(["'])(.+)\1$/, '$2');`],
+  ["!result.includes('a')", "return s.replace(/b*?|a/g, '');"],
 ] as const;
 test('rejects contracts that some replacement breaks, and marks the counterexample', async () => {
   const report = await check(wrong.map(print).join(''));
@@ -157,6 +178,12 @@ test('states only facts that hold for what Node.js gives', async () => {
     '^|a',
     'b?a|b{2}',
     'a+?|bb',
+    'a+?',
+    'b*?a',
+    'a.*?b',
+    '(^|b)a',
+    'a(?=b)',
+    '([ab])\\1',
   ];
   let count = 0;
   for (const pattern of [...patterns, ...pinned, ...several])
@@ -211,6 +238,8 @@ test('agrees with Node.js on random inputs', async () => {
     if (known) right.push(`right${k}`);
   }
   const report = await check(`import { ensures, requires } from '@verifyscript/core';\n${lines.join('\n')}`);
-  expect(report.verified).toEqual(right);
+  // The known length of a result can decide its text too.
+  expect(report.verified).toEqual(expect.arrayContaining(right));
+  expect(report.verified.filter((name) => name.startsWith('wrong'))).toEqual([]);
   expect(right.length).toBeGreaterThan(10);
 }, 300_000);

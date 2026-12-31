@@ -346,9 +346,6 @@ function widthOf(regex: Regex): number | undefined {
   return min === max ? min : undefined;
 }
 
-/** Whether a pattern has alternatives at its top level, of which the first match can be any. */
-export const hasAlternatives = (literal: string): boolean => parsed(literal).branches.length > 1;
-
 /**
  * What holds for each match of a pattern, also of one with alternatives: the fewest and the most units, and the units
  * that are never left between the matches of a global search.

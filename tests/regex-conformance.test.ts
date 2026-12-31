@@ -40,7 +40,7 @@ const rows: [RegExp, string[], Operation[], string?][] = [
   [/^(\d)(\d)$/, ['12', 'x'], [...membership, 'match[1]', 'replace capture']],
   [/\r?\n/, ['a\r\nb', '\n', 'a\nb\nc'], ['split[0]', 'split[1]']],
   [/a+b+$/, ['aabb'], membership],
-  [/a+b+$/, ['aabb'], ['replace'], 'a match at the end that can start in several places'],
+  [/a+b+$/, ['aabb'], ['split[0]'], 'a match at the end that can start in several places'],
   [/a*/, ['a'], ['split[0]'], 'a pattern that can match an empty string'],
   [/]/, ['a]b', '['], [...membership, 'replace', 'split[0]', 'split[1]']],
   [/,|;/, ['a;b'], ['split[0]'], 'alternatives'],
