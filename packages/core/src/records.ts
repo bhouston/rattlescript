@@ -1523,7 +1523,7 @@ export function objectLiteralDefault({ name, initializer }: ts.ParameterDeclarat
 /** Empty binding patterns can repeat. Keep their record shapes and unnamed field inputs separate. */
 export function parameterKey(param: ts.ParameterDeclaration): string {
   const text = param.name.getText();
-  if (!ts.isObjectBindingPattern(param.name)) return text;
+  if (ts.isIdentifier(param.name)) return text;
   const list = param.parent.parameters;
   const index = list.indexOf(param);
   return list.slice(0, index).some((p) => p.name.getText() === text) ? text + '#' + index : text;
@@ -1534,12 +1534,15 @@ export function parameterKey(param: ts.ParameterDeclaration): string {
  * a package function has, takes its path.
  */
 export function patternInputs(
-  pattern: ts.ObjectBindingPattern,
+  pattern: ts.BindingPattern,
   shape: Shape,
   path = pattern.getText(),
 ): ReturnType<typeof leaves> {
   return shape.flatMap((field) => {
-    const name = pattern.elements.find((element) => propertyKey(element) === field.name)?.name;
+    const element = ts.isArrayBindingPattern(pattern)
+      ? pattern.elements.at(Number(field.name))
+      : pattern.elements.find((item) => propertyKey(item) === field.name);
+    const name = element && ts.isBindingElement(element) ? element.name : undefined;
     const inner = path + '.' + field.name;
     if (name && ts.isObjectBindingPattern(name)) return patternInputs(name, field.sort as Shape, inner);
     const id = name ? name.getText() : inner;

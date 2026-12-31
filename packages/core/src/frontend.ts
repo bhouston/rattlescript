@@ -3299,18 +3299,38 @@ export function lower(
         // Its parameters have no meaning, and its body never runs.
         for (const param of uncallable ? [] : node.parameters) {
           if (isDestructured(param)) {
-            firstOrder(param, 'Object patterns');
+            firstOrder(param, ts.isArrayBindingPattern(param.name) ? 'Tuple patterns' : 'Object patterns');
             const { name, initializer } = param;
             const type = parameterType(param, checker);
             refuseSchemaPattern(type, name, checker);
-            const bound = patternShape(name, type, checker, numericPolicy);
-            const shape = (trusted ? packageRecord(param, type, checker, numericPolicy) : undefined) ?? bound;
-            const elements = (pattern: ts.ObjectBindingPattern): ts.Expression[] =>
-              pattern.elements.flatMap((e) =>
-                ts.isObjectBindingPattern(e.name) ? elements(e.name) : (e.initializer ?? []),
-              );
-            for (const value of [...elements(name), ...(initializer ? [initializer] : [])])
-              if (!constantDefault(value)) fail(value, 'Defaults of a destructured parameter must be constant');
+            let shape: Shape;
+            if (ts.isArrayBindingPattern(name)) {
+              const tuple = pairShape(type, checker, numericPolicy);
+              if (
+                !tuple ||
+                initializer ||
+                param.dotDotDotToken ||
+                param.questionToken ||
+                name.elements.length > tuple.length
+              )
+                fail(param, 'An array pattern needs a required fixed-length tuple parameter without a default');
+              for (const part of name.elements)
+                if (
+                  !ts.isOmittedExpression(part) &&
+                  (part.initializer || part.dotDotDotToken || !ts.isIdentifier(part.name))
+                )
+                  fail(part, 'Use plain names without defaults or rest for a tuple parameter');
+              shape = tuple;
+            } else {
+              const bound = patternShape(name, type, checker, numericPolicy);
+              shape = (trusted ? packageRecord(param, type, checker, numericPolicy) : undefined) ?? bound;
+              const elements = (pattern: ts.ObjectBindingPattern): ts.Expression[] =>
+                pattern.elements.flatMap((e) =>
+                  ts.isObjectBindingPattern(e.name) ? elements(e.name) : (e.initializer ?? []),
+                );
+              for (const value of [...elements(name), ...(initializer ? [initializer] : [])])
+                if (!constantDefault(value)) fail(value, 'Defaults of a destructured parameter must be constant');
+            }
             const key = parameterKey(param);
             records.push({ name: key, sort: shape });
             for (const text of [key, ...boundNames(name).map((id) => id.text)]) {
