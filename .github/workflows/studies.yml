@@ -5,6 +5,10 @@ on:
       studies:
         description: Names from projects.json, separated by spaces. Leave empty to run all of them.
         default: ''
+      strict_stores:
+        description: Compare contracted proofs with and without --strict-stores instead of checking coverage.
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -44,7 +48,7 @@ jobs:
           ref: ${{ matrix.ref }}
           path: target
           persist-credentials: false
-      - run: node studies/expansion/compare.mjs "${{ matrix.name }}" target
+      - run: node studies/expansion/compare.mjs "${{ matrix.name }}" target ${{ inputs.strict_stores && '--strict-stores' || '' }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:

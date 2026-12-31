@@ -5,8 +5,10 @@ import { stripTypeScriptTypes } from 'node:module';
 import { join, resolve } from 'node:path';
 
 import { checkInventory } from './inventory.mjs';
+import { compareStores } from './strict-stores.mjs';
 
-const [name, directory] = process.argv.slice(2);
+const [name, directory, mode] = process.argv.slice(2);
+if (mode !== undefined && mode !== '--strict-stores') throw new Error('Unknown study mode ' + mode);
 const here = import.meta.dirname;
 const projects = JSON.parse(readFileSync(join(here, 'projects.json'), 'utf8'));
 if (!Object.hasOwn(projects, name) || !directory) throw new Error('Expected a study name and a disposable checkout');
@@ -52,7 +54,27 @@ function verify(label, params = args) {
   return report;
 }
 
-if (projects[name].upstreamProofs) {
+function expand() {
+  run('patch', ['--batch', '--forward', '--fuzz=0', '-p1', '-i', join(here, name, 'expanded.patch')]);
+}
+
+if (mode === '--strict-stores') {
+  if (projects[name].added) expand();
+  const checks = [args, ...moreArgs];
+  const baseline = checks.map((params, i) => verify('default' + i, params));
+  const strict = checks.map((params, i) => verify('strict' + i, ['--strict-stores', ...params]));
+  const comparison = compareStores(name, cwd, baseline, strict);
+  writeFileSync('study-results/strict-stores.json', JSON.stringify(comparison, null, 2) + '\n');
+  console.log(
+    name,
+    comparison.baseline,
+    'contracted proofs,',
+    comparison.lost.length,
+    'lost,',
+    comparison.gained.length,
+    'gained',
+  );
+} else if (projects[name].upstreamProofs) {
   const report = verify('upstream');
   deepStrictEqual(report.diagnostics, []);
   deepStrictEqual(report.verified.toSorted(), projects[name].upstreamProofs.toSorted());
@@ -83,7 +105,7 @@ if (projects[name].upstreamProofs) {
   }
 } else {
   const baseline = verify('baseline');
-  run('patch', ['--batch', '--forward', '--fuzz=0', '-p1', '-i', join(here, name, 'expanded.patch')]);
+  expand();
   const report = verify('expanded');
   // Names can repeat in different modules. Preserve their multiplicity.
   const remaining = [...report.verified];
@@ -104,14 +126,16 @@ if (projects[name].upstreamProofs) {
   }
 }
 
-const strength = [args, ...moreArgs].flatMap(
-  (params, i) => verify('strength' + (i || ''), ['--review', ...params]).strength,
-);
-const counts = Object.groupBy(strength, ({ status }) => status);
-const restated = strength.filter((item) => item.status === 'exact' && item.restated).length;
-console.log(
-  'contract strength:',
-  Object.entries(counts)
-    .map(([status, items]) => items.length + ' ' + status)
-    .join(', ') + `, ${restated} exact ones repeat the body`,
-);
+if (!mode) {
+  const strength = [args, ...moreArgs].flatMap(
+    (params, i) => verify('strength' + (i || ''), ['--review', ...params]).strength,
+  );
+  const counts = Object.groupBy(strength, ({ status }) => status);
+  const restated = strength.filter((item) => item.status === 'exact' && item.restated).length;
+  console.log(
+    'contract strength:',
+    Object.entries(counts)
+      .map(([status, items]) => items.length + ' ' + status)
+      .join(', ') + `, ${restated} exact ones repeat the body`,
+  );
+}
