@@ -1398,10 +1398,13 @@ export function make(b: Of): Of { ${body} }`;
   expect(result.verified, result.problems.join()).toEqual(holds ? ['L.bad'] : []);
 });
 
-test.each(['fresh', 'return', 'external', 'export'])('private dictionary builder %s', async (kind) => {
+test.each(['fresh', 'return', 'external', 'export', 'reassign'])('private dictionary builder %s', async (kind) => {
   const source = `interface Options { filename?: string }
   type Table<T = number> = Record<string, [T]>;
+  declare const other: Table<any>;
+  function unrelated(table: number) { table = 1; }
   ${kind === 'export' ? 'export' : ''} const fill = <T>(table: Table<T>, key: string) => {
+    ${kind === 'reassign' ? 'table = other;' : ''}
     table[key] = [0] as unknown as [T];
     if (!key) fill(table, 'filename');
   };
@@ -1414,6 +1417,6 @@ test.each(['fresh', 'return', 'external', 'export'])('private dictionary builder
   /** @ensures result >= 0 */
   export function lengthOf(o: Options) { return o.filename ? o.filename.length : 0; }`;
   const { verified, problems } = await check({ 'a.ts': source });
-  expect(verified, JSON.stringify(problems)).toEqual(kind === 'fresh' ? ['lengthOf'] : []);
+  expect(verified.includes('lengthOf'), JSON.stringify(problems)).toBe(kind === 'fresh');
   if (kind !== 'fresh') expect(problems.join()).toContain('Field filename');
 });

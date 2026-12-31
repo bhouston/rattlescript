@@ -290,9 +290,15 @@ function textOf(given: ts.Expression): string | undefined {
 }
 
 /** The arguments for a parameter, or undefined if other code can call its function, too. */
-function argumentsFor(name: ts.Identifier): ts.Expression[] | undefined {
+function argumentsFor(name: ts.Identifier, checksUses = false): ts.Expression[] | undefined {
   const parameter = name.parent;
-  if (!ts.isParameter(parameter) || parameter.dotDotDotToken || parameter.initializer || reassigned(name)) return;
+  if (
+    !ts.isParameter(parameter) ||
+    parameter.dotDotDotToken ||
+    parameter.initializer ||
+    (!checksUses && reassigned(name))
+  )
+    return;
   const code = parameter.parent;
   // A function expression can call itself by a name of its own.
   if (ts.isFunctionExpression(code) && code.name) return;
@@ -323,7 +329,8 @@ function privateTable(object: ts.Expression, checker: ts.TypeChecker) {
   if (!ts.isIdentifier(object)) return false;
   const param = bindingOf(object);
   if (!param || !ts.isParameter(param.parent) || !ts.isArrowFunction(param.parent.parent)) return false;
-  const args = argumentsFor(param);
+  // reassigned also flags writes to unrelated names. Check every use of this binding below instead.
+  const args = argumentsFor(param, true);
   if (!args?.length) return false;
   const names = namesOf(object.getSourceFile());
   if (names.has('eval')) return false;
