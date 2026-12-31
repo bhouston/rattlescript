@@ -93,7 +93,19 @@ export function unknownRead(lowering: Lowering, node: ts.Expression, scope: Scop
   if (!(length || element) || node.questionDotToken) return;
   let object = inner(node.expression);
   while (ts.isAssertionExpression(object)) object = inner(object.expression);
-  if (!ts.isIdentifier(object) || scope.get(lowering.nameOf(object)) !== 'unknown') return;
+  if (!ts.isIdentifier(object)) return;
+  const stored = scope.get(lowering.nameOf(object));
+  if (length && isGeneric(stored)) {
+    const type = lowering.checker.getTypeAtLocation(node.expression);
+    if (type.isIntersection() && type.types.some((t) => lowering.checker.isArrayType(t))) {
+      const operand = tested(lowering, 'isArray', node.expression, scope, mode);
+      return known(lowering, node, {
+        sort: 'unknown',
+        expr: { kind: 'lengthOf', operand, array: true, loc: location(node) },
+      });
+    }
+  }
+  if (stored !== 'unknown') return;
   if (lowering.unionArray(object)) return;
   const { expr: operand, sort } = lowering.expression(node.expression, scope, mode);
   if (sort !== 'unknown') return;
@@ -177,7 +189,8 @@ export const asksTypeof = (node: ts.Expression) =>
 /** The value that a test asks about. */
 function tested(lowering: Lowering, op: string, value: ts.Expression, scope: Scope, mode: Mode): Expr {
   const given = lowering.expression(value, scope, mode);
-  if (isGeneric(sortParts(given.sort).base)) fail(value.parent, opaque(op, given.sort));
+  if (isGeneric(sortParts(given.sort).base) && op !== 'typeof' && op !== 'isArray')
+    fail(value.parent, opaque(op, given.sort));
   return convert(given, 'unknown', value);
 }
 
