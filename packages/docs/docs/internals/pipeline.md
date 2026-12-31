@@ -542,15 +542,21 @@ At a call to a synchronous method with a rest parameter, `call` lowers the fixed
 
 The program of the run does not exist yet at that point, so [method-source.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/method-source.ts) makes one for each file, with the contracts as calls in the bodies and without the imports of the file. Nobody reports its type errors, so a type from its checker may select a form but never prove anything. An error that says that a stored value does not fit its field rejects the methods that read the field.
 
+For a readonly array of a type parameter in a generic class, `annotated` in `method-lowering.ts` accepts length reads. It checks uses in the copy of the method that includes the contracts, so a clause cannot rely on an element that the method itself never reads.
+
 For a TypeScript field or method result written as `Array<D>`, `numericArray` in `ts-classes.ts` uses `Array<number>` if TypeScript resolves `D` to a union of numeric literals. This keeps the identity and length of the array. A read may give any number, so a proof cannot rely on membership in the union.
 
 For a class field with a numeric inline record type, `checkRecordRange` in `methods.ts` checks the literal initializers and possible stores to each narrow numeric property before the method can rely on its range. The check uses property names across files because a plain record may have aliases.
+
+A TypeScript method that returns fresh object literals can name an imported alias as the result type. `freshResult` in `ts-classes.ts` asks TypeScript for the required scalar fields and gives them to the inline record checker. This includes a shape inferred from a schema. It gives no facts about schema validation or parsing.
 
 When a class has numeric constructor properties, `untrusted.ts` can isolate checked getters and methods from conflicting declarations behind unrelated fields. It checks every contracted member's body and postconditions. A rectangle method can return a fresh record of numeric literals and direct property reads. The engine evaluates fields in declaration order, so `recordValues` permits numeric literals to move past reads while preserving the relative order of other initializers.
 
 The class lookup in `methods.ts` stops at the global `Error` and `EventTarget` constructors. It assumes they preserve the receiver, excludes collisions with their instance members and supplies no facts about inherited fields.
 
 Locations of methods carry a marked file name (`methodFile` in `extensions.ts`), because the text at those positions is the original and not the projection. [Objects in the intermediate representation](https://github.com/bhouston/verifyscript/blob/main/docs/design/object-ir.md) explains how objects are modeled.
+
+A method parameter of type `unknown` uses the same unknown value as a function parameter. A parameter of type `object` and an object key of a map have identity on the heap. `objectKey` in `method-lowering.ts` gives them an empty record, so the method cannot read or write any field.
 
 **Contract review.** For `--review`, `checkGroup` passes `solve` the static methods with a result and no heap. This lets the review distinguish them from instance methods whose projected returns can represent field writes. The review runs after verification, and no replacement can supply facts to callers.
 
@@ -605,6 +611,8 @@ When the caller requests `proofLevels`, `describeProofs` collects the same trans
 Plain `verify` and incremental verification in `verify.ts` retry the entire input once with expansion if a summary was selected and at least one diagnostic is an abstract counterexample. The retry uses the same store audit and solver limits and a fresh proof cache. The final report, counts and summaries come from one pass. Summary and progress callbacks wait for the decision. Query callbacks include work from both attempts, and `onFrameRetry` signals the second pass. Specialized collectors such as evidence, certificates, tests and clause coverage expand directly in one pass. A session discards expansion proofs before its next summary pass.
 
 ### JavaScript bindings and isolated checks
+
+For an inline record parameter, `parameterRecord` in `method-lowering.ts` gives the heap the numeric fields. It can omit nested object fields, including nullable ones, because `data` refuses any read or write of a key outside that map.
 
 In isolated checks, `MethodSources.auditInputs` includes the original roots and the skipped files in `otherFiles`. The method checker scans both for subclasses that may override a call target before choosing expansion or a checked summary. Only the roots belong to `MethodSources.inputs`, so the audit does not request proofs for skipped files. In an isolated check, `Methods.program` follows imports in both directions to see whether a syntax error can affect the method. A file outside that group still contributes its recovered syntax to the audit. Reading that file as a dependency always fails.
 
