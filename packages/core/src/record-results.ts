@@ -165,9 +165,26 @@ export function recordResult(
     }),
   );
   const freshResult = scalarResult ? (parametersOnly ? 'inputs' : 'expressions') : undefined;
-  const shape =
+  let shape =
     taggedShape(element, checker, policy) ??
     objectShape(element, checker, policy, { ...withUnions(checker, policy), freshResult });
+  // A final spread can overwrite earlier properties through extra keys hidden
+  // by the parameter type. Expose only the fields declared by that source.
+  if (shape && shape.some((f) => f.optional)) {
+    const body = (node as ts.FunctionLikeDeclaration).body;
+    const last = body && ts.isBlock(body) && body.statements.at(-1);
+    const value = last && ts.isReturnStatement(last) && last.expression;
+    const spread =
+      value &&
+      ts.isObjectLiteralExpression(value) &&
+      value.properties.filter(ts.isSpreadAssignment).length === 1 &&
+      value.properties.at(-1);
+    if (spread && ts.isSpreadAssignment(spread) && ts.isIdentifier(spread.expression)) {
+      const type = checker.getTypeAtLocation(spread.expression);
+      const kept = shape.filter((field) => type.getProperty(field.name));
+      if (kept.length) shape = kept;
+    }
+  }
   return shape && { sort: elementFields(shape, element), ...(optional && { optional }) };
 }
 
