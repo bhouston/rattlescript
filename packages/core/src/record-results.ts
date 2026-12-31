@@ -2,6 +2,7 @@ import { checkArrayBinding } from './var-scope.js';
 import ts from 'typescript';
 import { aliased, allKinds, arraySort, arrayType, nilOf, scalarSort, type Policy } from './declared-sorts.js';
 import { canRunFirst } from './evaluation-order.js';
+import { returnsOnly } from './module-writes.js';
 import { changedParameter } from './field-types.js';
 import { marker } from './contract-expression.js';
 import type { ArraySort, Expr, Fn, Nullable, Shape, Stmt } from '@verifyscript/ir';
@@ -89,6 +90,7 @@ import {
   presentType,
   reading,
   recordShape,
+  jsdocFields,
 } from './records.js';
 import {
   anyNumbers,
@@ -257,6 +259,23 @@ export function objectResult(
     return pair && { sort: pair };
   }
   const whole = checker.getTypeFromTypeNode(type);
+  if (whole.flags & ts.TypeFlags.TypeParameter && ts.isFunctionDeclaration(node) && node.body) {
+    const constraint = node.typeParameters?.find((t) => checker.getTypeAtLocation(t.name) === whole)?.constraint;
+    let made = false;
+    const fresh = returnsOnly(node.body, (value) => {
+      made = true;
+      return (
+        ts.isAsExpression(value) &&
+        checker.getTypeFromTypeNode(value.type) === whole &&
+        ts.isObjectLiteralExpression(value.expression)
+      );
+    });
+    // A cast cannot establish extra fields or stronger types of a particular instantiation.
+    if (constraint && fresh && made) {
+      const fields = jsdocFields(aliased(constraint, checker) ?? constraint, policy.defaultSort);
+      if (fields) return { sort: fields };
+    }
+  }
   const nil = nilOf(whole);
   const missing = nil.null || nil.undefined;
   const own = missing ? presentType(type, checker) : type;
@@ -441,6 +460,12 @@ export function returnedObject(lowering: Lowering, value: ts.Expression, scope: 
   if (arms) return [...before, ...arms];
   const loc = location(given);
   const type = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(lowering.declaration)!);
+  if (
+    type.flags & ts.TypeFlags.TypeParameter &&
+    ts.isAsExpression(given) &&
+    ts.isObjectLiteralExpression(given.expression)
+  )
+    given = given.expression;
   const arrays: Early[] = [];
   const named = namedArrays(lowering, given, object, scope, type, arrays);
   const { made, values } = objectValues(lowering, given, object, scope);

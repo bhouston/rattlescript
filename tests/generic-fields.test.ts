@@ -529,3 +529,21 @@ test.each([
   expect(run(code(write))(same, same)).toBe(false);
   expect(await check(code('const other = a.id;', ''))).toMatchObject({ verified: ['f'], messages: '' });
 });
+
+test('a cast of a fresh record to T only exposes fields of its constraint', async () => {
+  const source = `type Point = { x:number; y:number };
+ /** @ensures Object.is(result.x,p.x) */
+ export function clonePoint<T extends Point>(p:T):T {return {x:p.x, y:p.y} as T;}`;
+  expect(await check(source)).toMatchObject({ verified: ['clonePoint'], messages: '' });
+  expect((await check(source.replace('result.x', 'result.y'))).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: expect.any(Object),
+  });
+  expect((await check(source.replace(', y:p.y', ''))).verified).toEqual([]);
+  const more =
+    source +
+    `
+ /** @ensures Object.is(result, p.z) */
+ export function extra(p:{x:number;y:number;z:number}):number { return clonePoint(p).z; }`;
+  expect((await check(more)).verified).not.toContain('extra');
+});
