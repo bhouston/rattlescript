@@ -1339,11 +1339,6 @@ test.each([
     'An async function can only return a number, a bigint, a boolean, a string, null, undefined, nothing, or a new array of such values, as in Promise<number[]>',
   ],
   [
-    'overloads of an async function',
-    'export async function f(x: number): Promise<number>;\nexport async function f(x: string): Promise<string>;\n/** @ensures true */\nexport async function f(x: number | string): Promise<number | string> { return x; }',
-    'Overloads are unsupported on an async function. Write one signature',
-  ],
-  [
     'an @overload tag of an async arrow function',
     '/**\n * @overload\n * @param {number} x\n * @returns {Promise<number>}\n */\n/** @param {number} x\n * @returns {Promise<number>}\n * @ensures true */\nexport const f = async (x) => x; // class C',
     'Overloads are unsupported on an async function. Write one signature',
@@ -2575,4 +2570,26 @@ test.each([
   const report = await check(source);
   expect(report.verified).not.toContain('f');
   expect(report.messages.join('\n')).toContain(message);
+});
+
+test('a scalar async overload checks the implementation and the settled result at calls', async () => {
+  const source = `export async function pick(value: string): Promise<string>;
+export async function pick(value: number): Promise<number>;
+/** @ensures target: Object.is(result, value) */
+export async function pick(value: string | number): Promise<string | number> {
+  return value;
+}`;
+  expect(await check(source)).toMatchObject({ verified: ['pick'], messages: [] });
+  expect((await check(source.replace('Object.is', '!Object.is'))).diagnostics).toMatchObject([
+    { message: 'Postcondition failed', line: 3, clause: 'target', counterexample: { value: expect.any(String) } },
+  ]);
+  const caller = `
+/** @ensures typeof result === 'string' */
+export async function run():Promise<string>{return await pick('a');}`;
+  expect(await check(source + caller)).toMatchObject({ verified: ['pick', 'run'], messages: [] });
+  expect(
+    (
+      await check(source.replace('Object.is(result, value)', 'true').replace('return value;', 'return 1;') + caller)
+    ).messages.join(),
+  ).toContain('overload excludes');
 });

@@ -24,7 +24,7 @@ import {
 import { boundNames, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode, Signature, Use } from './lowering.js';
-import { overloaded, valueSymbol } from './module-scope.js';
+import { implementation, overloaded, valueSymbol } from './module-scope.js';
 import { unreadInstance } from './read-keys.js';
 import type { Typed } from './scalar.js';
 import { parameterType, resultType, returnType } from './signature-types.js';
@@ -403,7 +403,27 @@ export function checkAsync(
   const atOnce = !!method && runsAtOnce(node, checker);
   if (ts.getEffectiveTypeParameterDeclarations(node).length)
     fail(node, 'Type parameters are unsupported in an async function, because a value of such a type can be a promise');
-  if (overloaded(node)) fail(node, 'Overloads are unsupported on an async function. Write one signature');
+  if (overloaded(node)) {
+    // The implementation contract describes fulfillment. Each call checks the overload's narrower result.
+    const scalar = (fn: ts.FunctionDeclaration) => {
+      const result = fulfilled(returnType(fn, checker), checker);
+      return (
+        !fn.typeParameters &&
+        !!result &&
+        immutable(result) &&
+        fn.parameters.every((p) => immutable(checker.getTypeAtLocation(p)))
+      );
+    };
+    if (
+      !ts.isFunctionDeclaration(node) ||
+      !ts.isSourceFile(node.parent) ||
+      trusted ||
+      !scalar(node) ||
+      !node.parent.statements.some((s) => implementation(s) === node) ||
+      node.parent.statements.some((s) => ts.isFunctionDeclaration(s) && implementation(s) === node && !scalar(s))
+    )
+      fail(node, 'Overloads are unsupported on an async function. Write one signature');
+  }
   if (isGenerator(node)) checkGenerator(node, checker, trusted);
   else checkResult(node, checker, trusted, objects);
   if (trusted) return;
