@@ -821,7 +821,7 @@ test.each([
   ['Number.isNaN(Number(x))', "implies(typeof x === 'string', result)", 'Postcondition failed'],
   // Number(1n) is 1, and +1n throws.
   ['Number(x) === 1', "implies(typeof x === 'bigint', !result)", 'Postcondition failed'],
-  ["String(x) === ''", "implies(typeof x === 'number', !result)", 'Postcondition failed'],
+  ["String(x) === '1'", "implies(typeof x === 'number', !result)", 'Postcondition failed'],
   // Its code can change what the function reads.
   ['Number(x) === xs.length', 'true', ownCode],
   ['toNumber(x) === xs.length', 'true', ownCode],

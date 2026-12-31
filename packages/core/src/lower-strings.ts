@@ -4,6 +4,7 @@ import { builtIn } from './extensions.js';
 import ts from 'typescript';
 import {
   isArray,
+  isNullable,
   nullable,
   normalForms,
   numberFormats,
@@ -38,7 +39,7 @@ import { tableRead } from './lower-tables.js';
 import { constantTable, namedConstant, regexOf, valueSymbol } from './module-scope.js';
 import { isAccess } from './module-writes.js';
 import { namesOf } from './scopes.js';
-import { numeric, toText, untested, type Typed } from './scalar.js';
+import { compareFirst, numeric, toText, untested, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 // Supported String.prototype methods and the sorts of their arguments. The
@@ -978,6 +979,7 @@ export function text(
     const { expression: receiver } = access;
     const value = lowering.expression(receiver, scope, mode);
     if (value.sort === 'unknown') fail(node, untested('toString()'));
+    if (isNullable(value.sort)) fail(node, `toString() throws for null and undefined. ${compareFirst}`);
     if (call.arguments.length) {
       const radix = call.arguments.length === 1 && literalIndex(unwrap(call.arguments[0]!), 36);
       if (!numeric(value.sort) || !radix || radix < 2)

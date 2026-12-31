@@ -362,13 +362,14 @@ export function fraction(): string { return String(0.5); }`);
     'any',
     'named',
     ...cases.map((_, i) => `graph${i}`),
+    'plain',
     'fraction',
   ]);
   expect(result.diagnostics.map((d) => d.message)).toEqual([
     'Postcondition failed',
+    // JavaScript gives neither text, but the solver does not find that out.
+    expect.stringMatching(/^Inconclusive/),
     'Postcondition failed',
-    'Postcondition failed',
-    'Number to string conversion requires a safe integer',
   ]);
 });
 

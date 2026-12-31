@@ -161,6 +161,7 @@ import { casedTest, literalPattern, replacedLengths, type Cased } from './string
 import {
   constant as constantText,
   decimal,
+  decimalLength,
   exactReplacement,
   joinedText,
   matchLengths,
@@ -437,6 +438,10 @@ function integerLiteral(e: Expr): number | undefined {
 const lengthBound = (term: StringTerm) => term.z.length().le(maxText);
 /** The length of the text of a safe integer, with its sign. */
 const maxDigits = 17;
+/** The most code units in the text of a number, as in `-0.0000012345678901234567`. */
+const maxNumberText = 25;
+/** The text of a finite number that is not negative. */
+const decimalText = '(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:e[+-][0-9]+)?';
 // Every engine throws a RangeError from 2^31 on. The limit is the one of arrays, so that the code units of a string fit
 // in one. Z3 can take a hundred times as long if it sees a limit of 32 bits, so only a proof that reads the length gets
 // it, as a limit of the quotient. A smaller divisor would make counterexamples of its size.
@@ -959,6 +964,10 @@ class Execution {
   private readonly relaxFacts: Bool[] = [];
   private readonly vague: Bool[] = [];
   private readonly relaxed: Problem['relaxed'] = [];
+  /** The numbers that have these texts, by the number of the term. */
+  private readonly numbers = new Map<number, { text: Seq; x: FP }>();
+  /** The results of `Number(text)`. */
+  private readonly conversions = new Map<number, { text: Seq; number: fp.FloatTerm }>();
   /** The code units that the function reads. */
   private readonly units: { code: Arith; text: Seq; index: Arith }[] = [];
   /** The smallest and the largest code unit of a text that passes a test. */
@@ -2193,6 +2202,97 @@ class Execution {
     return z;
   }
 
+  /**
+   * A float64 value as an integer, which it is unless `unsafe` holds. It is `needed` where the declared type of the value
+   * can help the proof.
+   */
+  private integerFrom(source: fp.FloatTerm, path: Bool): { integer: IntegerTerm; unsafe?: Bool; needed?: boolean } {
+    if (source.integer) return { integer: source.integer };
+    if (source.quotient) {
+      const { dividend, divisor } = source.quotient;
+      // By integerQuotient, a non-integral ratio of safe integers cannot round to an integer.
+      const unsafe = divisor.z.eq(0).or(dividend.z.mod(divisor.z).neq(0));
+      return { integer: integerQuotient(this.ctx, 'trunc', dividend, divisor), unsafe, needed: true };
+    }
+    const { z: value } = source;
+    const whole = this.whole(source);
+    if (whole) {
+      const { valid, z, minusZero: negativeZero } = whole;
+      return { integer: { sort: 'number', z, original: value, negativeZero }, unsafe: valid.and(safe(z)).not() };
+    }
+    const negativeZero = value.isZero().and(value.isNegative());
+    if (source.sum) {
+      // The rounded sum is a safe integer exactly where the sum is one, and then they are equal.
+      const { z } = source.sum;
+      // Keep the exact sum for the sign test of a later remainder.
+      // Reconstructing it from binary64 can exhaust the solver budget.
+      return { integer: { sort: 'number', z, negativeZero }, unsafe: safe(z).not(), needed: true };
+    }
+    const product = this.quantifierDepth ? undefined : source.floorProduct;
+    const guard =
+      product &&
+      product.factor.z.ge(0).and(product.factor.z.le(1)).and(safe(product.bound.z)).and(product.bound.z.ge(0));
+    let projected = this.projected(source);
+    if (product && guard) {
+      // RNE multiplication is monotone: 0 <= t <= 1 and a safe
+      // nonnegative integer n imply 0 <= floor(t*n) <= n. The fresh
+      // integer over-approximates that result; all other inputs retain
+      // the exact floating-point projection and conversion check.
+      // For t < 1 and n >= 1, the result is below n: t is at most 1 - 2^-53, so t*n is at most n - n/2^53. For
+      // n = 2^k, that is the next binary64 value below n. For 2^k < n < 2^(k+1), n/2^53 is more than half of the
+      // step 2^(k-52) below n, so t*n rounds to at most n - 2^(k-52).
+      const abstract = this.ctx.Int.const('#floorProduct' + this.fresh++);
+      this.queries.push({
+        assume: path.and(guard).implies(
+          abstract
+            .ge(0)
+            .and(abstract.le(product.bound.z))
+            .and(product.factor.z.isZero().or(product.bound.z.eq(0)).implies(abstract.eq(0)))
+            .and(product.factor.z.lt(1).and(product.bound.z.ge(1)).implies(abstract.lt(product.bound.z))),
+        ),
+      });
+      // At a literal scale, evaluate the same rounded product as JavaScript.
+      if (this.ctx.isIntVal(product.bound.z)) {
+        const n = Number(product.bound.z.value());
+        if (Number.isSafeInteger(n) && n >= 0)
+          for (const sample of this.unitSamples)
+            this.queries.push({
+              assume: path
+                .and(product.factor.z.eq(this.ctx.Float.val(sample, product.factor.z.sort)))
+                .implies(abstract.eq(Math.floor(sample * n))),
+            });
+      }
+      projected = this.ctx.If(guard, abstract, projected);
+    }
+    const valid = this.isSafe(source);
+    if (source.floorOf && !product && !this.quantifierDepth) {
+      const input = source.floorOf;
+      const upper = fp.upperInteger(path, input);
+      if (upper) {
+        // This implication holds independently of the path. Ignore the expensive
+        // conversions only in the proof attempt that keeps these integer bounds.
+        const { bound, n, limit } = upper;
+        this.relaxFacts.push(
+          bound
+            .and(input.ge(0))
+            .and(safe(n))
+            .implies(valid.and(projected.ge(0)).and(projected.le(limit))),
+          input.isZero().implies(projected.eq(0)),
+        );
+        this.relaxed.push(
+          [valid, this.ctx.Bool.const('#floorSafe' + valid.id())],
+          [projected, this.ctx.Int.const('#floorIndex' + projected.id())],
+          [bound, this.ctx.Bool.const('#floorBound' + bound.id())],
+        );
+      }
+    }
+    return {
+      integer: { sort: 'number', original: value, z: projected, negativeZero },
+      unsafe: guard ? guard.not().and(valid.not()) : valid.not(),
+      needed: true,
+    };
+  }
+
   private projected(x: fp.FloatTerm): Arith {
     const sum = x.guardedSum;
     return sum
@@ -2470,15 +2570,74 @@ class Execution {
     return ctx.If(x.isNaN(), ctx.String.val('NaN'), ctx.If(x.isInf(), infinite, text)) as Seq;
   }
 
-  /** The text of `Number(s)`. A constant has the text that the host gives it, and any other finite number some text. */
-  private parsedText(x: FP): StringTerm {
+  /**
+   * `String(x)`, ECMA-262 §6.1.6.1.20. A constant has the text that the host gives it, and a safe integer its digits. Any
+   * other finite number has some text, which is the same for the same number.
+   */
+  private numberText(x: fp.FloatTerm, path: Bool): StringTerm {
     const { ctx } = this;
-    const value = fp.constant(x);
+    const { z } = x;
+    const value = fp.constant(z);
     if (value !== undefined) return { sort: 'string', z: stringLiteral(ctx, String(value)) };
     this.fresh++;
-    const any = ctx.Function.declare('#text', x.sort, ctx.String.sort()).call(x) as Seq;
+    const any = ctx.Function.declare('#text', z.sort, ctx.String.sort()).call(z) as Seq;
     const zero = ctx.String.val('0');
-    return { sort: 'string', z: this.special(x, ctx.If(x.isZero().or(any.length().le(0)), zero, any) as Seq) };
+    let text = this.special(z, ctx.If(z.isZero().or(any.length().le(0)), zero, any) as Seq);
+    // Most proofs about the number of a text do not need its digits.
+    if (!x.parsed || this.digits.allowed) {
+      const { integer, unsafe } = this.integerFrom(x, path);
+      text = ctx.If(unsafe!, text, decimal(ctx, integer.z)) as Seq;
+    }
+    this.longest.set(text.id(), { z: text, most: maxNumberText });
+    if (this.quantifierDepth) return { sort: 'string', z: text };
+    this.queries.push({ assume: text.length().gt(0).and(text.length().le(maxNumberText)) });
+    this.hosted.push({ input: z, result: text, value: String });
+    const assumption = { assume: ctx.Bool.val(true) };
+    this.queries.push(assumption);
+    this.formatted.push({ print: (known) => String(known), args: [x], text, assumption });
+    // Many proofs need only the facts about the text.
+    this.relaxed.push([text, ctx.String.const('#text' + text.id())]);
+    this.digits.used = true;
+    if (this.digits.allowed) {
+      const digits = (sign: string) =>
+        ctx.InRe(any, regexTerm(ctx, parseRegex(`/^${sign}${decimalText}$/`))).and(any.neq(ctx.String.val(sign + '0')));
+      const finite = fp.classify('isFinite', x);
+      this.queries.push({ assume: finite.and(z.gt(0)).implies(digits('')) });
+      this.queries.push({ assume: finite.and(z.lt(0)).implies(digits('-')) });
+    }
+    this.numbers.set(text.id(), { text, x: z });
+    return { sort: 'string', z: text };
+  }
+
+  /** What is known of the first two parts of `String(x).split('.')` for a finite number. */
+  private numberParts([of, separator, index]: [StringTerm, StringTerm, Whole], part: Seq, missing: Bool[]) {
+    const { ctx } = this;
+    const number = this.numbers.get(of.z.id());
+    if (!number || !this.digits.allowed || this.quantifierDepth || constantText(separator.z) !== '.') return;
+    const { x } = number;
+    const matches = (regex: string) => ctx.InRe(part, regexTerm(ctx, parseRegex(`/^${regex}(?:e[+-][0-9]+)?$/`)));
+    const whole = '(?:0|[1-9][0-9]*)';
+    const at = ctx.isIntVal(index.z) && index.z.value();
+    if (at !== 0n && at !== 1n) return;
+    const form = at === 0n ? ctx.If(x.lt(0), matches('-' + whole), matches(whole)) : matches('[0-9]+');
+    this.queries.push({ assume: ctx.Or(x.isNaN(), x.isInf(), ...missing, form) });
+  }
+
+  /** What is known of `x.toExponential()`, with or without digits, for a finite number (ECMA-262 §21.1.3.2). */
+  private exponentialFacts(x: Numeric, text: Seq) {
+    const { ctx } = this;
+    const [before, after] = [ctx.String.const('#mantissa' + text.id()), ctx.String.const('#exponent' + text.id())];
+    const matches = (z: Seq, regex: string) => ctx.InRe(z, regexTerm(ctx, parseRegex(regex)));
+    const facts = ctx.And(
+      text.eq(before.concat(ctx.String.val('e')).concat(after)),
+      ctx.If(
+        x.z.lt(0) as Bool,
+        matches(before, '/^-[0-9](?:\\.[0-9]+)?$/'),
+        matches(before, '/^[0-9](?:\\.[0-9]+)?$/'),
+      ),
+      matches(after, '/^[+-][0-9]+$/'),
+    );
+    this.queries.push({ assume: fp.classify('isFinite', floatOf(x)).implies(facts) });
   }
 
   /** Whether two strings are equal. The text of a safe integer in a radix is a literal only for the number that it writes. */
@@ -2600,7 +2759,14 @@ class Execution {
       }
     const digits = matches(text, '/^-[0-9]+$/');
     const negative = ctx.If(digits, text.extract(1, text.length().sub(1)).toInt().neg(), other);
-    return { sort: 'bigint', z: ctx.If(matches(text, '/^[0-9]+$/'), text.toInt(), negative) };
+    const z = ctx.If(matches(text, '/^[0-9]+$/'), text.toInt(), negative);
+    // The text of the bigint has no zeros in front.
+    this.digits.used = true;
+    if (this.digits.allowed && !this.quantifierDepth) {
+      const shorter = decimal(ctx, z).length().le(text.length()) as Bool;
+      this.queries.push({ assume: matches(text, '/^-?[0-9]+$/').implies(shorter) });
+    }
+    return { sort: 'bigint', z };
   }
 
   /** `Number(x)` or `String(x)` where the kind of the value does not say the result. */
@@ -2617,12 +2783,20 @@ class Execution {
     // A contract needs one result, and each round of a callback has its own.
     if (!this.executing || this.quantifierDepth) {
       refuse(e.to === 'string' ? textOnly : numberOnly, 'object', 'function', 'symbol');
-      if (e.to === 'string') refuse('Number to string conversion requires a safe integer', 'number');
-      else refuse(numberOnly, 'string', 'bigint');
+      if (e.to !== 'string') refuse(numberOnly, 'string', 'bigint');
       return this.unread(e.to, e.loc, env, path);
     }
     if (e.primitive) refuse(numberOnly, 'object', 'function', 'symbol');
     else if (!this.runs(e.operand)) refuse(code, 'object', 'function');
+    const earlier = e.text && operand.sort === 'string' ? [...this.conversions.values()] : [];
+    const same = earlier.find(({ text }) => text.eqIdentity((operand as StringTerm).z));
+    if (same) return same.number;
+    // The text of a number has that number again, and -0 has the text of 0.
+    const own = e.text && operand.sort === 'string' && this.numbers.get(operand.z.id());
+    if (own) {
+      const zero = this.ctx.Float.zero(this.ctx.Float.sort64());
+      return { ...fp.floating(this.ctx.If(own.x.isZero(), zero, own.x) as FP), parsed: true };
+    }
     const result = this.symbol(e.to, 'converted' + this.fresh++);
     if (result.sort === 'string') this.queries.push({ assume: lengthBound(result) });
     if (result.sort !== 'float64' || operand.sort !== 'string' || !e.text) return result;
@@ -2637,6 +2811,8 @@ class Execution {
       // Only a text with a minus sign, after white space, gives a value that is negative or -0.
       const minus = ctx.InRe(z, regexTerm(ctx, parseRegex('/^\\s*-/')));
       this.queries.push({ assume: result.z.isNegative().implies(minus) });
+      const written = ctx.InRe(z, regexTerm(ctx, parseRegex(`/^-?${decimalText}$/`)));
+      this.queries.push({ assume: written.implies(result.z.isNaN().not()) });
     }
     // Text without anything but white space is 0.
     const blank = ctx.InRe(z, regexTerm(ctx, parseRegex('/^\\s*$/')));
@@ -2647,7 +2823,11 @@ class Execution {
       value: (input) => numberOf(String(input)),
       inverse: (x) => (Object.is(x, -0) ? '-0' : String(x)),
     });
-    return { ...fp.floating(number), parsed: true, ...(this.digits.allowed && { digits: digitsOf(z) }) };
+    const converted = { ...fp.floating(number), parsed: true, ...(this.digits.allowed && { digits: digitsOf(z) }) };
+    for (const { text, number: other } of earlier)
+      this.queries.push({ assume: z.eq(text).implies(number.eq(other.z) as Bool) });
+    this.conversions.set(z.id(), { text: z, number: converted });
+    return converted;
   }
 
   private unexecuted<R>(run: () => R): R {
@@ -3927,116 +4107,17 @@ class Execution {
               (source.word?.native ? toFloat(source.word) : undefined) ??
               fp.promote(source.z, source.negativeZero));
         if (e.target === 'number') {
-          if (source.sort === 'float64' && source.integer) return source.integer;
-          if (source.sort === 'float64' && source.quotient) {
-            const { dividend, divisor } = source.quotient;
-            // By integerQuotient, a non-integral ratio of safe integers cannot round to an integer.
+          const from = source.sort === 'float64' ? source : fp.floating(value);
+          const { integer, unsafe, needed } = this.integerFrom(from, path);
+          if (unsafe)
             this.queries.push({
               loc,
-              kind: e.message ? 'needed-integer' : undefined,
+              kind: needed && e.message ? 'needed-integer' : undefined,
               message: e.message ?? 'Conversion to int requires a safe integer',
               hint: e.hint,
-              formula: path.and(divisor.z.eq(0).or(dividend.z.mod(divisor.z).neq(0))),
+              formula: path.and(unsafe),
             });
-            return integerQuotient(this.ctx, 'trunc', dividend, divisor);
-          }
-          const whole = source.sort === 'float64' && this.whole(source);
-          if (whole) {
-            const { valid, z, minusZero: negativeZero } = whole;
-            this.queries.push({
-              loc,
-              message: e.message ?? 'Conversion to int requires a safe integer',
-              hint: e.hint,
-              formula: path.and(valid.and(safe(z)).not()),
-            });
-            return { sort: 'number', z, original: source.z, negativeZero };
-          }
-          const negativeZero = value.isZero().and(value.isNegative());
-          if (source.sort === 'float64' && source.sum) {
-            // The rounded sum is a safe integer exactly where the sum is one, and then they are equal.
-            const { z } = source.sum;
-            this.queries.push({
-              loc,
-              kind: e.message ? 'needed-integer' : undefined,
-              message: e.message ?? 'Conversion to int requires a safe integer',
-              hint: e.hint,
-              formula: path.and(safe(z).not()),
-            });
-            // Keep the exact sum for the sign test of a later remainder.
-            // Reconstructing it from binary64 can exhaust the solver budget.
-            return { sort: 'number', z, negativeZero };
-          }
-          const product = source.sort === 'float64' && !this.quantifierDepth ? source.floorProduct : undefined;
-          const guard =
-            product &&
-            product.factor.z.ge(0).and(product.factor.z.le(1)).and(safe(product.bound.z)).and(product.bound.z.ge(0));
-          let projected = source.sort === 'float64' ? this.projected(source) : this.project(value);
-          if (product && guard) {
-            // RNE multiplication is monotone: 0 <= t <= 1 and a safe
-            // nonnegative integer n imply 0 <= floor(t*n) <= n. The fresh
-            // integer over-approximates that result; all other inputs retain
-            // the exact floating-point projection and conversion check.
-            // For t < 1 and n >= 1, the result is below n: t is at most 1 - 2^-53, so t*n is at most n - n/2^53. For
-            // n = 2^k, that is the next binary64 value below n. For 2^k < n < 2^(k+1), n/2^53 is more than half of the
-            // step 2^(k-52) below n, so t*n rounds to at most n - 2^(k-52).
-            const abstract = this.ctx.Int.const('#floorProduct' + this.fresh++);
-            this.queries.push({
-              assume: path.and(guard).implies(
-                abstract
-                  .ge(0)
-                  .and(abstract.le(product.bound.z))
-                  .and(product.factor.z.isZero().or(product.bound.z.eq(0)).implies(abstract.eq(0)))
-                  .and(product.factor.z.lt(1).and(product.bound.z.ge(1)).implies(abstract.lt(product.bound.z))),
-              ),
-            });
-            // At a literal scale, evaluate the same rounded product as JavaScript.
-            if (this.ctx.isIntVal(product.bound.z)) {
-              const n = Number(product.bound.z.value());
-              if (Number.isSafeInteger(n) && n >= 0)
-                for (const sample of this.unitSamples)
-                  this.queries.push({
-                    assume: path
-                      .and(product.factor.z.eq(this.ctx.Float.val(sample, product.factor.z.sort)))
-                      .implies(abstract.eq(Math.floor(sample * n))),
-                  });
-            }
-            projected = this.ctx.If(guard, abstract, projected);
-          }
-          const valid = this.isSafe(source.sort === 'float64' ? source : fp.floating(value));
-          if (source.sort === 'float64' && source.floorOf && !product && !this.quantifierDepth) {
-            const input = source.floorOf;
-            const upper = fp.upperInteger(path, input);
-            if (upper) {
-              // This implication holds independently of the path. Ignore the expensive
-              // conversions only in the proof attempt that keeps these integer bounds.
-              const { bound, n, limit } = upper;
-              this.relaxFacts.push(
-                bound
-                  .and(input.ge(0))
-                  .and(safe(n))
-                  .implies(valid.and(projected.ge(0)).and(projected.le(limit))),
-                input.isZero().implies(projected.eq(0)),
-              );
-              this.relaxed.push(
-                [valid, this.ctx.Bool.const('#floorSafe' + valid.id())],
-                [projected, this.ctx.Int.const('#floorIndex' + projected.id())],
-                [bound, this.ctx.Bool.const('#floorBound' + bound.id())],
-              );
-            }
-          }
-          this.queries.push({
-            loc,
-            kind: e.message ? 'needed-integer' : undefined,
-            message: e.message ?? 'Conversion to int requires a safe integer',
-            hint: e.hint,
-            formula: path.and(guard ? guard.not() : this.ctx.Bool.val(true)).and(valid.not()),
-          });
-          return {
-            sort: 'number',
-            original: value,
-            z: projected,
-            negativeZero,
-          };
+          return integer;
         }
         if (e.target === 'float32') {
           const whole = source.sort === 'float64' ? source.integer : source;
@@ -5032,20 +5113,11 @@ class Execution {
               text: z,
               assumption,
             });
+            if (format === 'toExponential') this.digits.used = true;
+            if (format === 'toExponential' && this.digits.allowed) this.exponentialFacts(x, z);
           }
           const text = ctx.If(z.length().gt(0), z, ctx.String.val('0'));
           return { sort: 'string', z: format === 'toFixed' || x.sort !== 'float64' ? text : this.special(x.z, text) };
-        }
-        const [number] = e.args;
-        if (e.method === 'String' && number?.kind === 'convert' && number.target === 'number') {
-          const { operand } = number;
-          const source =
-            operand.kind === 'var'
-              ? env.get(operand.name)
-              : operand.kind === 'coerce' && operand.text
-                ? this.coerce(operand, env, path)
-                : undefined;
-          if (source?.sort === 'float64' && source.parsed) return this.parsedText(source.z);
         }
         if (e.method === 'toUpperCase') {
           const upper = upperDigits(e.args[0]!);
@@ -5055,12 +5127,8 @@ class Execution {
         if (e.method === 'String') {
           const x = operands[0]!;
           if (x.sort === 'float64') {
-            const fallback = this.parsedText(x.z);
-            if (fp.constant(x.z) !== undefined) return fallback;
-            const exact = decimal(this.ctx, x.integer?.z ?? this.projected(x));
-            const z = this.ctx.If(this.isSafe(x), exact, fallback.z);
-            if (!this.quantifierDepth) this.queries.push({ assume: z.length().gt(0) });
-            return { sort: 'string', z };
+            if (!x.integer) return this.numberText(x, path);
+            operands[0] = x.integer;
           }
         }
         if (e.method === 'radixText') {
@@ -5090,6 +5158,12 @@ class Execution {
         const lemma = (fact: Bool) => {
           if (!this.quantifierDepth) this.queries.push({ assume: fact });
         };
+        // This makes other proofs harder, so at first it is only for the texts that are padded.
+        const counted = (n: Arith, digits: Seq) =>
+          lemma(safe(n).implies(digits.length().eq(decimalLength(this.ctx, n))));
+        const [padded] = args;
+        if (e.method.startsWith('pad') && padded?.sort === 'string' && padded.decimalInteger)
+          counted(padded.decimalInteger, padded.z);
         const define = (fact: Bool) => {
           if (this.quantifierDepth)
             throw new Unsupported(loc, `String method ${e.method} is unsupported in a quantifier or an array callback`);
@@ -5114,6 +5188,8 @@ class Execution {
           const [text, index] = args.map(({ z }) => z) as [Seq, Arith];
           this.units.push({ code: result.z as Arith, text, index });
         }
+        if (e.method === 'split' && !e.regex)
+          this.numberParts(args as [StringTerm, StringTerm, Whole], result.z as Seq, missing);
         // Only the first matches are counted, so a counterexample with more of them can be impossible.
         if (e.regex && e.method === 'split().length') this.fresh++;
         // The same holds for the index of a match that is only known to be there.
@@ -5181,6 +5257,8 @@ class Execution {
           const digits = only!.sort === 'number' && this.longest.get(text.id())?.most !== Infinity;
           this.longest.set(text.id(), { z: text, most: digits ? maxDigits : Infinity });
           if (digits) lemma(path.implies(text.length().le(maxDigits)));
+          if (digits) this.digits.used = true;
+          if (digits && this.digits.allowed) counted(only!.z as Arith, text);
         }
         if (['encodeURIComponent', 'decodeURIComponent', 'quote', 'replaceCapture'].includes(e.method)) this.fresh++;
         const grows = /^(?:replace|pad|repeat|quote|encodeURIComponent)/.test(e.method);
@@ -7244,7 +7322,7 @@ function narrowsNumbers(fn: Fn) {
   if (known !== undefined) return known;
   const narrows = (e: Expr): boolean =>
     (e.kind === 'convert' && e.target === 'number') ||
-    (e.kind === 'string' && e.method === 'radixText') ||
+    (e.kind === 'string' && (e.method === 'radixText' || e.method === 'String')) ||
     children(e).some(narrows);
   const found = [...statements(fn.body)].some((s) => expressions(s).some(narrows));
   narrowing.set(fn, found);

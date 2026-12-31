@@ -60,7 +60,7 @@ export function negativeOrZero(xs: readonly int[]): int {
 
 **Limits.**
 
-- Arithmetic and templates need a value: `x + 1` with `x: number | null` reports `Compare it with null or undefined first`. A [condition](statements.md#values-as-conditions) takes a missing value as false.
+- Arithmetic needs a value: `x + 1` with `x: number | null` reports `Compare it with null or undefined first`. A [condition](statements.md#values-as-conditions) takes a missing value as false.
 - `x!` is an obligation. If `x` can be missing, the check reports `x can be null` or `x can be undefined`. A contract in a comment of a `.js` file can use `!` too. A [type predicate](#type-predicates) such as `x is number` is proved.
 - A predicate such as `x is 0 | 1` is an error. So is a cast such as `/** @type {0 | 1} */ (x)`. Test the value with `x === 0 || x === 1` instead.
 - `f?.()`, `s.trim?.()` and `as` for these values are unsupported.
@@ -514,14 +514,14 @@ export function toNumber(value: unknown): number {
 }
 ```
 
-| Value                   | `Number(x)`, `+x` | `String(x)`, `` `${x}` ``, `x + ''` |
-| ----------------------- | ----------------- | ----------------------------------- |
-| A number                | The same number   | Its digits, if it is a safe integer |
-| A string                | Any number        | The same string                     |
-| A `bigint`              | Any number        | Its digits                          |
-| `true`, `false`, `null` | 1, 0 and 0        | `'true'`, `'false'` and `'null'`    |
-| `undefined`             | `NaN`             | `'undefined'`                       |
-| An object or a function | Any number        | Any string                          |
+| Value                   | `Number(x)`, `+x` | `String(x)`, `` `${x}` ``, `x + ''`                  |
+| ----------------------- | ----------------- | ---------------------------------------------------- |
+| A number                | The same number   | Its [text](../strings.md#convert-numbers-to-strings) |
+| A string                | Any number        | The same string                                      |
+| A `bigint`              | Any number        | Its digits                                           |
+| `true`, `false`, `null` | 1, 0 and 0        | `'true'`, `'false'` and `'null'`                     |
+| `undefined`             | `NaN`             | `'undefined'`                                        |
+| An object or a function | Any number        | Any string                                           |
 
 **Limits.**
 
