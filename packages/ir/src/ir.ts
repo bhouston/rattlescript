@@ -256,6 +256,8 @@ export interface ExternalMethod {
   throws?: true;
   /** What the report of assumptions says of a method that no pack declares, such as the `parse` of a schema. */
   declaration?: TrustedDeclaration;
+  /** The value is calculated from other values, so nothing is assumed of its length. Such a fact can hide a counterexample. */
+  calculated?: true;
 }
 export interface ExternalCall {
   kind: 'external';

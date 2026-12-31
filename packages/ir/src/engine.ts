@@ -707,7 +707,7 @@ const quiet = new Set<Expr['kind']>([
   'store',
 ]);
 
-/** Whether a term compares the text with a literal, as a lookup in a table does. */
+/** Whether a literal value would decide an equality or a regular expression test on the text. */
 function testsText(term: Z3Expr, key: Z3Expr, seen = new Set<number>()): boolean {
   const { ctx } = term;
   if (!ctx.isApp(term)) return ctx.isQuantifier(term);
@@ -715,6 +715,7 @@ function testsText(term: Z3Expr, key: Z3Expr, seen = new Set<number>()): boolean
   seen.add(term.id());
   const parts = term.children() as Z3Expr[];
   const literal = (part: Z3Expr) => ctx.isString(part) && constantText(part) !== undefined;
+  if (term.decl().kind() === Op.Z3_OP_SEQ_IN_RE && parts[0]!.eqIdentity(key)) return true;
   if (ctx.isEq(term) && parts.some((part) => part.eqIdentity(key)) && parts.some(literal)) return true;
   return parts.some((part) => testsText(part, key, seen));
 }
@@ -1479,7 +1480,15 @@ class Execution {
       return { term: { sort: 'generic', type, z }, domain: admitted(type, z) };
     }
     const flag = (key: 'null' | 'undefined') => (nil[key] ? this.ctx.Bool.const(name + key) : this.ctx.Bool.val(false));
-    const value = this.symbol(this.termSort(base!), name);
+    if (!base) {
+      const missing = flag('undefined');
+      const absent = flag('null');
+      return {
+        term: { sort: 'nullable', type: type as Nullable, null: absent, undefined: missing },
+        domain: absent.neq(missing),
+      };
+    }
+    const value = this.symbol(this.termSort(base), name);
     const term: NullableTerm = {
       sort: 'nullable',
       type: type as Nullable,
@@ -6197,7 +6206,7 @@ class Execution {
     if (result.sort === 'string')
       this.queries.push({
         source: { kind: 'external', name: spec.name },
-        assume: path.implies(spec.declaration ? this.give(result) : this.sized(result)),
+        assume: path.implies(spec.declaration && !spec.calculated ? this.give(result) : this.sized(result)),
       });
     if (spec.sort === 'float32' && result.sort === 'float64')
       this.queries.push({

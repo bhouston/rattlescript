@@ -1,6 +1,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import ts from 'typescript';
+import { evaluate } from './adversarial-helpers.js';
 import { afterAll, describe, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
@@ -328,4 +330,41 @@ test('null and undefined can show that an input satisfies the preconditions', as
     verified: [],
     messages: ['Unsatisfiable preconditions'],
   });
+});
+
+test('a frozen fallback does not guarantee purity of a supplied formatter', async () => {
+  const code = `interface Locale {
+  readonly formatDistance: (count: number) => string;
+}
+
+const english: Locale = Object.freeze({
+  formatDistance: (count: number): string => (count === 1 ? 'day' : 'days'),
+});
+
+/** @ensures implies(count === 0, result === '') */
+export function describe(count: number, locale?: Locale): string {
+  const used = locale ?? english;
+  return count === 0 ? '' : used.formatDistance(count);
+}
+`;
+  const { describe: run } = evaluate(
+    ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText,
+    'describe',
+  );
+  const supplied = {
+    formatDistance() {
+      throw new Error('formatter failed');
+    },
+  };
+  expect(run(0, supplied)).toBe('');
+  expect(() => run(1, supplied)).toThrow('formatter failed');
+  const report = await check(code);
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join(' ')).toContain('@pure formatDistance');
+  const direct = await check(`/** @pure formatDistance
+ * @ensures count !== 0 || result === '' */
+export function describe(count:number,formatDistance:(count:number)=>string):string {
+  return count===0?'':formatDistance(count);
+}`);
+  expect(direct).toEqual({ verified: ['describe'], messages: [] });
 });

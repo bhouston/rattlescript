@@ -69,8 +69,14 @@ test.each([
   ],
   ['true', "function f(): Error { return { name: 'a', message: 'a' }; }", /^Unsupported expression/],
   ['true', "function f(): Error { return new Error('a', { cause: 1 }); }", /^Create an error with at most a message/],
-  ['true', 'function f(error: Error): number { return 1; }', /./],
-  ['true', 'function f(error: Error | null): number { return 1; }', /^A parameter cannot have the type Error/],
+  // TypeScript also accepts a plain object with a name and a message as an Error.
+  ['error instanceof Error', 'function f(error: Error): number { return 1; }', post],
+  ['error === null || error instanceof Error', 'function f(error: Error | null): number { return 1; }', post],
+  [
+    'result',
+    'function f(value: unknown): boolean { const is = (error: Error): boolean => error instanceof Error; return is(value as Error); }',
+    /./,
+  ],
   [
     "result.message === 'a'",
     "function f(): Error { return new Error('a'); }\nexport function g(error: any) { error.message = 'b'; }",

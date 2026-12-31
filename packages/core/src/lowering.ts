@@ -46,6 +46,7 @@ import {
   literalValues,
   nilOf,
   hasDate,
+  hasError,
   scalarUnion,
   primitive,
   refuseCastResult,
@@ -1155,6 +1156,8 @@ export class Lowering {
     const parameter = this.declaration.parameters.find((p) => parameterType(p, this.checker) === type);
     const omitted = !!parameter && !parameter.initializer && nilOf(this.checker.getTypeAtLocation(parameter)).undefined;
     const nil = nilOf(known);
+    // TypeScript also accepts a plain object as an Error, so a parameter says nothing about the kind.
+    if (parameter && hasError(known)) return;
     const kinds = scalarUnion(known, { ...nil, undefined: nil.undefined || omitted }, true);
     return kinds ?? literalValues(this.checker.getNonNullableType(known));
   }

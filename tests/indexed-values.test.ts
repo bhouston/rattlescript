@@ -121,7 +121,7 @@ export function ${name}(xs: readonly number[]): boolean {
 
 // In a loop over headings, tying the second capture's presence to its text exhausts the
 // solver budget on an invariant about line numbers. Check the lowering directly (#3152).
-test('only the indexed capture of a heading needs a nonempty substring', async () => {
+test('the groups of a heading always take part', async () => {
   const file = save(String.raw`/** @ensures result === '' || line.length > 0 */
 export function heading(line: string): string {
   const match = line.match(/^(#{1,6})\s+(.+)/);
@@ -132,8 +132,5 @@ export function heading(line: string): string {
   const report = await analyze([file], false, {}, { verifiedFunctions });
   expect(report.diagnostics).toEqual([]);
   const flags = verifiedFunctions[0]!.body.filter((stmt) => stmt.kind === 'const' && stmt.name.includes('#there'));
-  expect(flags).toMatchObject([
-    { expr: { kind: 'binary', op: '!==' } },
-    { expr: { kind: 'external', spec: { sort: 'boolean' } } },
-  ]);
+  expect(flags).toEqual([]);
 });

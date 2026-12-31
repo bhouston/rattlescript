@@ -225,3 +225,34 @@ export function f(x: uint8): { readonly v: ${type} } { return { v: x } as never;
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message)).toEqual([message]);
 });
+
+test('infers the scalar fields of a fresh TypeScript object result', async () => {
+  const file = join(dir, 'inferred.ts');
+  const source = `/** @ensures value: result.count === 1 */
+    export function count() { return {count: 1}; }`;
+  writeFileSync(file, source);
+  expect(await verify([file])).toMatchObject({ verified: ['count'], diagnostics: [] });
+  writeFileSync(file, source.replace('===', '!=='));
+  expect((await verify([file])).diagnostics[0]).toMatchObject({
+    message: expect.stringMatching(/^Postcondition failed/),
+    clause: 'value',
+    counterexample: expect.any(Object),
+  });
+  writeFileSync(file, source.replace('count: 1', 'get count(){ return 1; }'));
+  expect((await verify([file])).diagnostics.length).toBeGreaterThan(0);
+});
+
+test('empty literal results declared as any still have a proof obligation', async () => {
+  const file = join(dir, 'empty.ts');
+  const source = `/** @ensures true */
+    export function empty(): any { return {}; }`;
+  writeFileSync(file, source);
+  expect(await verify([file])).toMatchObject({ verified: ['empty'], diagnostics: [] });
+  writeFileSync(file, source.replace('true', 'false'));
+  expect((await verify([file])).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: expect.any(Object),
+  });
+  writeFileSync(file, source.replace('true', 'result.count === 1'));
+  expect((await verify([file])).diagnostics.length).toBeGreaterThan(0);
+});

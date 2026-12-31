@@ -359,3 +359,16 @@ const wide: Tree<number | string> = narrow;
   // One root and six different overload pairs. Their return types at depth four contribute no new edges.
   expect(pairs).toHaveLength(7);
 });
+
+test.each([
+  ['separate slots', 'return [xs, []];', true],
+  ['repeated array', 'return [xs, xs];', false],
+  ['another return aliases', 'if (!xs.length) return [xs, []]; return [xs, xs];', false],
+  ['spread', 'const pair: [number[], Wide] = [xs, xs]; return [...pair];', false],
+] as const)('arrays destructured from a returned tuple: %s', async (_, body, safe) => {
+  const code = source(`function pair(): [number[], Wide] { const xs = [1]; ${body} }`, wrong).replace(
+    'const a = [1, 2];',
+    'const [a, w] = pair();',
+  );
+  expect(await check(code)).toMatchObject({ holds: safe, verified: safe });
+});

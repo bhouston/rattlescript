@@ -1111,9 +1111,19 @@ export function text(
   if (call && ts.isPropertyAccessExpression(access) && access.name.text === 'toString') {
     if (ts.isOptionalChain(call))
       fail(node, 'Optional chaining on toString() is unsupported. Compare the value with null or undefined first');
-    if (!builtInText(call, checker)) fail(node, 'Only toString() of a number, bigint, boolean or string is supported');
     const { expression: receiver } = access;
+    const builtin = builtInText(call, checker);
+    const fromAny = !call.arguments.length && !!(checker.getTypeAtLocation(receiver).flags & ts.TypeFlags.Any);
+    const unsupported = 'Only toString() of a number, bigint, boolean or string is supported';
+    if (!builtin && !fromAny) fail(node, unsupported);
     const value = lowering.expression(receiver, scope, mode);
+    if (!builtin) {
+      // A receiver typed as any may have been widened again at the call.
+      // Keep the checked string conversion, which proves the receiver's tag.
+      const expr = value.expr.kind === 'convert' && value.expr.target === 'unknown' ? value.expr.operand : value.expr;
+      if (expr.kind === 'convert' && expr.target === 'string') return { sort: 'string', expr };
+      fail(node, unsupported);
+    }
     if (value.sort === 'unknown') fail(node, untested('toString()'));
     if (isNullable(value.sort)) fail(node, `toString() throws for null and undefined. ${compareFirst}`);
     if (call.arguments.length) {
