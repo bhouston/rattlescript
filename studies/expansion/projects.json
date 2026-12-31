@@ -3331,7 +3331,7 @@
   "fflate": {
     "upstream": "101arrowz/fflate",
     "base": "cdd3dcc97a2441145b8195fdf11119e9275e95c4",
-    "ref": "fbcf72545d85d12995bfdd9080ac091d408ffa9f",
+    "ref": "4b358f5365f60cfe36b01d377c54b04f6c69bf03",
     "manager": "npm",
     "args": ["-p", "verifyscript.tsconfig.json"],
     "roots": ["src"],
