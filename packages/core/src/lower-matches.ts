@@ -4,7 +4,7 @@ import { always } from './evaluation-order.js';
 import { builtIn } from './extensions.js';
 import {
   groupPlaces,
-  groupsOf,
+  groupFacts,
   matchFacts,
   nullable,
   parseRegex,
@@ -773,7 +773,7 @@ export function visitedMatch(
   const nonempty = new Set<number>();
   // The text of the match is its element 0.
   const places = [{ from: 0 }, ...(groupPlaces(regex, nonempty, true)?.slice(1) ?? [])];
-  const groups = groupsOf(regex);
+  const groups = groupFacts(regex);
   const found: Expr = { kind: 'literal', value: true, loc };
   return [
     { kind: 'const', name, expr: { kind: 'index', name: texts, index, loc }, loc },
@@ -862,7 +862,7 @@ export function matchLocal(lowering: Lowering, d: ts.VariableDeclaration, scope:
     const found: Expr = { kind: 'string', method: 'test', regex, args: [{ kind: 'var', name, loc }], loc };
     return [
       { kind: 'const', name, expr, loc },
-      ...foundMatch(lowering, d, name, found, places, scope, nonempty, groupsOf(regex)),
+      ...foundMatch(lowering, d, name, found, places, scope, nonempty, groupFacts(regex)),
     ];
   }
   const found = matches.get(value);

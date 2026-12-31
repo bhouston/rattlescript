@@ -16,7 +16,7 @@ import {
   capturePattern,
   type Groups,
   groupPlaces,
-  groupsOf,
+  groupFacts,
   hasAlternatives,
   replacementPattern,
   startAlternative,
@@ -201,7 +201,7 @@ function replaceFirst(
   }
   const places = text !== undefined && !(plain && exact) ? groupPlaces(regex) : undefined;
   const whole = places?.[0];
-  const parts = whole && expanded(text!, source, places!, groupsOf(regex));
+  const parts = whole && expanded(text!, source, places!, groupFacts(regex));
   if (parts) {
     if (whole.from) parts.unshift(textAt(source, { from: 0, to: whole.from }));
     if (whole.to !== undefined) parts.push(textAt(source, { from: whole.to }));

@@ -432,7 +432,7 @@ export interface Groups {
   /** Those with a name. Groups in several alternatives can share one. */
   names: Map<string, number[]>;
 }
-export function groupsOf(literal: string): Groups {
+export function groupFacts(literal: string): Groups {
   const certain = new Set<number>();
   const names = new Map<string, number[]>();
   let count = 0;

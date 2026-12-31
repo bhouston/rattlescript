@@ -10,7 +10,7 @@ import {
   endAlternatives,
   exactMatch,
   groupPlaces,
-  groupsOf,
+  groupFacts,
   parseMatch,
   startAlternative,
 } from '../packages/ir/src/regex.js';
@@ -219,7 +219,7 @@ test.each([
   ['(a){2}(b)?', 0],
 ] as [string, number][])('the groups of /%s/ in the text of each match are those in Node.js', (pattern, count) => {
   const places = groupPlaces(`/${pattern}/`, undefined, true)?.slice(1) ?? [];
-  const { certain, names } = groupsOf(`/${pattern}/`);
+  const { certain, names } = groupFacts(`/${pattern}/`);
   expect(places.filter(Boolean)).toHaveLength(count);
   const absent = new Set<number>();
   for (const s of words('abc', 6))

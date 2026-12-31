@@ -36,7 +36,7 @@ export {
   replacementPattern,
   groupPlaces,
   type Groups,
-  groupsOf,
+  groupFacts,
   matchFacts,
   startAlternative,
   endAlternatives,
