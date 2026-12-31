@@ -1499,3 +1499,29 @@ export function wrong(w: Widget, b: boolean): boolean { ${body} }`,
     expect(report).toMatchObject({ verified: [], messages: [expect.stringContaining('acme are not approved')] });
   });
 });
+
+test('a package interface can declare its fields in separate parts', async () => {
+  const files = {
+    'acme/index.d.ts':
+      'export interface Node { readonly text: string }\nexport interface Node { readonly width: number }',
+    'main.ts': `import type { Node } from 'acme';
+/** @ensures size: Object.is(result, node.width) */
+export function width(node: Node): number { return node.width; }`,
+  };
+  expect(await check(files)).toMatchObject({ verified: ['width'], messages: [] });
+  const failure = await check({ ...files, 'main.ts': files['main.ts'].replace('size: Object', 'size: !Object') });
+  expect(failure.diagnostics).toMatchObject([
+    {
+      clause: 'size',
+      line: 2,
+      message: expect.stringMatching(/^Postcondition failed/),
+      counterexample: expect.any(Object),
+    },
+  ]);
+  const augmented = await check({
+    ...files,
+    'more.d.ts': "import 'acme'; declare module 'acme' { interface Node { readonly extra: number } }",
+    'main.ts': '/// <reference path="./more.d.ts" />\n' + files['main.ts'],
+  });
+  expect(augmented.messages.join()).toContain('several declarations');
+});
