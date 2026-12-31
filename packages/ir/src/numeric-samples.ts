@@ -1,5 +1,5 @@
 import type { Expr, Fn, Location, Stmt } from './ir.js';
-import { limitOf, numbersWithin } from './generated-inputs.js';
+import { type Side, combine, limitOf, numbersWithin } from './generated-inputs.js';
 
 /** Methods whose exact result ECMAScript defines. */
 const exact: Record<string, (...args: number[]) => number | boolean> = {
@@ -164,7 +164,13 @@ function run(
 /** The limits in the preconditions, and the parameters that they say are integers. */
 function limitsOf(fn: Fn) {
   const integers = new Set(fn.params.flatMap(({ name, sort }) => (sort === 'number' ? [name] : [])));
-  const side = (e: Expr): string | number | undefined => {
+  const side = (e: Expr): Side | undefined => {
+    if (e.kind === 'binary') return combine(e.op, side(e.left), side(e.right));
+    if (e.kind === 'math' && e.method === 'abs' && e.args.length === 1) return combine('abs', side(e.args[0]!));
+    if (e.kind === 'unary' && e.op === '-') {
+      const value = side(e.operand);
+      return typeof value === 'number' ? -value : combine('*', -1, value);
+    }
     if (e.kind === 'convert') return side(e.operand);
     if (e.kind === 'var') return e.name;
     const value = evaluate(e, new Map());

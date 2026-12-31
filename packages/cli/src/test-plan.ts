@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { type Limit, limitOf } from '@verifyscript/core/generated-inputs';
+import { type Limit, type Side, combine, limitOf } from '@verifyscript/core/generated-inputs';
 
 export type Shape =
   | 'number'
@@ -87,13 +87,20 @@ function shape(node: Declaration, aliases: Map<string, Declaration>, depth = 0):
 /** The comparisons between parameters and numbers that every accepted input satisfies. */
 function limitsOf(requires: string[], parameters: string[]) {
   const integers: string[] = [];
-  const side = (n: ts.Expression): string | number | undefined => {
+  const side = (n: ts.Expression): Side | undefined => {
+    if (ts.isBinaryExpression(n)) return combine(n.operatorToken.getText(), side(n.left), side(n.right));
+    if (ts.isCallExpression(n) && n.expression.getText() === 'Math.abs' && n.arguments.length === 1)
+      return combine('abs', side(n.arguments[0]!));
+    if (ts.isPropertyAccessExpression(n)) {
+      const base = side(n.expression);
+      return typeof base === 'string' ? base + '.' + n.name.text : undefined;
+    }
     if (ts.isParenthesizedExpression(n)) return side(n.expression);
     if (ts.isNumericLiteral(n)) return Number(n.text);
     if (ts.isIdentifier(n)) return parameters.includes(n.text) ? n.text : undefined;
     const value =
       ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.MinusToken ? side(n.operand) : undefined;
-    return typeof value === 'number' ? -value : undefined;
+    return typeof value === 'number' ? -value : combine('*', -1, value);
   };
   const visit = (n: ts.Node): Limit[] => {
     if (ts.isParenthesizedExpression(n)) return visit(n.expression);

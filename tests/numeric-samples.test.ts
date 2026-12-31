@@ -120,3 +120,34 @@ export function clamped(a, b, t) { return Math.min(b, Math.max(a, a + (b - a) * 
   expect(a + (b - a) * t).toBe($result);
   expect($result).toBeGreaterThan(b);
 }, 120_000);
+
+test('narrows a sum and a scaled parameter, then checks the original rounded expressions', () => {
+  const loc = { file: 'bounds', line: 1, column: 1 };
+  const literal = (value: number): Expr => ({ kind: 'literal', value, loc });
+  const variable = (name: string): Expr => ({ kind: 'var', name, loc });
+  const bin = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc });
+  const a = variable('a'),
+    b = variable('b');
+  const fn: Fn = {
+    name: 'bounds',
+    loc,
+    lemma: false,
+    spec: false,
+    params: [
+      { name: 'a', sort: 'float64' },
+      { name: 'b', sort: 'float64' },
+    ],
+    sort: 'float64',
+    requires: [
+      bin('<', { kind: 'math', method: 'abs', args: [a], loc }, literal(1)),
+      bin('>', a, literal(0.99)),
+      bin('<=', bin('+', a, b), literal(10)),
+      bin('>=', bin('*', b, literal(2)), literal(18)),
+    ],
+    body: [{ kind: 'return', expr: b, loc }],
+    ensures: [{ result: 'r', expr: bin('<', variable('r'), literal(9)) }],
+  };
+  const [x, y] = boundedSamples(fn, loc)[0]!;
+  expect(x > 0.99 && Math.abs(x) < 1 && x + y <= 10 && y * 2 >= 18).toBe(true);
+  expect(boundedSamples({ ...fn, requires: [...fn.requires, bin('>', b, literal(20))] }, loc)).toEqual([]);
+});
