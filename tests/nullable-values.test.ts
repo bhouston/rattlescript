@@ -320,15 +320,17 @@ export function stale(i: int): int {
 export function bang(xs: readonly (int | null)[]): int { return xs.length > 0 ? xs[0]! : 0; }
 export function getBang(m: ReadonlyMap<string, int | null>, k: string): int { return m.get(k)!; }
 export function missing(m: ReadonlyMap<string, int>, k: string): int { return m.get(k)!; }
-function isInt(x: int | null | undefined): x is int { return true; }
-export function claims(p: { readonly a?: int | null }): int { return isInt(p.a) ? p.a : 0; }
+export function claims(p: { readonly a?: int | null }): int {
+  const isInt = (x: number | null | undefined): x is number => true;
+  return isInt(p.a) ? p.a : 0;
+}
 export function found(xs: readonly (int | null)[]): int { return xs.find((x) => x !== null)!; }
 export function callback(xs: readonly (int | null)[]): readonly int[] { return xs.map((x) => x!); }
 export function bytes(xs: readonly (int | null)[]): readonly (uint8 | null)[] { return xs.map((x) => x); }
 export function bound(xs: readonly (int | null)[]): int | null { return xs[0]; }
 /** @ensures x === undefined || result === (x === null) */
 export function operand(x: bigint | null | undefined, y: bigint): boolean { return x === 1n / y; }`);
-  expect(verified).toEqual(['isInt']);
+  expect(verified).toEqual([]);
   expect(messages).toEqual([
     'The value can be null',
     'The value can be null',

@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { ambient, arms, canBeUnset, hidesNil, isClassField } from './class-fields.js';
 import { nameOf, returnsGiven } from './patches.js';
@@ -6,10 +6,12 @@ import { unwrap } from './constant-tables.js';
 import { hasContractTag } from './contract-expression.js';
 import { nilOf } from './declared-sorts.js';
 import type { Diagnostic } from '@verifyscript/ir';
+import { lostStatementType } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { classInvariants, isStaticMember } from './methods.js';
-import { isPattern, memberKey, wrapper } from './module-writes.js';
+import { instanceClass, isPattern, literalKey, memberKey, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
+import { reachedCode, type FieldRead } from './reached-code.js';
 import { isGlobal, isVoidZero } from './scopes.js';
 import { location } from './unsupported.js';
 import { commentReturnType, commentType } from './syntax.js';
@@ -33,6 +35,8 @@ interface Run {
   bound?: (Known | undefined)[];
   /** The expression that gets the result. */
   call?: ts.CallExpression;
+  /** For each parameter, whether it certainly gets another object than the new one. */
+  others?: boolean[];
 }
 /**
  * What a value can be: the new object, one that is possibly another object in some call, a function, or a value such as
@@ -693,7 +697,16 @@ const undeclaredField = (cls: string, key: string) =>
   `${key} can be undefined in a new ${cls}, because only an interface declares it. Declare the field ${key} in the class with an initializer, or assign it ${setInConstructor(key)}`;
 
 /** Why a field of a class at the top level of a file can have no value in a new object. */
-export type UnsetField = (file: string, cls: string, key: string) => string | undefined;
+export type UnsetField = (
+  file: string,
+  cls: string,
+  key: string,
+  /**
+   * What reads the field: a proof, or code that copies the value. Code in the constructor of the class itself is
+   * followed, so there only the reads at an unknown time count.
+   */
+  by?: 'copy' | 'making',
+) => string | undefined;
 
 /**
  * The classes whose objects can have a field without a value because of a read in the constructor, each with that read,
@@ -706,34 +719,54 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
   const idOf = (file: string, cls: string | undefined, key: string) => [resolve(file), cls, key].join('\n');
   /** The members of the classes to which an interface adds an index signature, so that code can read any name. */
   const indexed = new Map<string, Set<string>>();
+  /** The fields that code which the walk does not follow can read too early. */
+  const exposed = new Map<string, string>();
   const left = new Map<ts.ClassLikeDeclaration, Map<string, string>>();
+  /** Why a proof can use no field of a class. */
+  const stopped = new Map<string, string>();
+  let index: ReturnType<typeof reachedCode> | undefined;
+  const reached = () => (index ??= reachedCode(files, checker, (file) => writesOf(file, checker)));
   const visit = (node: ts.Node): void => {
     ts.forEachChild(node, visit);
     if (!ts.isClassLike(node)) return;
     const chain = lineage(node, checker);
     const first = walk(node, chain, checker, files);
     const { unset: keys, members } = first;
-    const early =
-      first.early ??
-      (first.waited ? walk(node, chain, checker, files, false, keys).early : undefined) ??
-      walk(node, chain, checker, files, true, keys).early;
+    const certainRead =
+      first.early ?? (first.waited ? walk(node, chain, checker, files, undefined, keys).early : undefined);
+    const wide = certainRead ? undefined : walk(node, chain, checker, files, reached, keys);
+    const early = certainRead ?? wide!.early;
     if (members && ts.isSourceFile(node.parent)) indexed.set(idOf(node.parent.fileName, node.name?.text, ''), members);
-    for (const [key, message] of keys)
+    for (const [key, message] of [...(wide?.abandoned ?? []), ...keys, ...(wide?.exposed ?? [])])
       for (const at of chain) {
         left.set(at, (left.get(at) ?? new Map<string, string>()).set(key, message));
-        if (ts.isSourceFile(at.parent)) fields.set(idOf(at.parent.fileName, at.name?.text, key), message);
+        if (ts.isSourceFile(at.parent))
+          for (const map of wide?.exposed.has(key) || wide?.abandoned.has(key) ? [exposed, fields] : [fields])
+            map.set(idOf(at.parent.fileName, at.name?.text, key), message);
       }
+    // Any field can get a value that this code calculates from the missing one.
+    const [unknown] = wide?.exposed.values() ?? [];
+    if (unknown && ts.isSourceFile(node.parent)) stopped.set(idOf(node.parent.fileName, node.name?.text, ''), unknown);
     if (!early) return;
     const message = `\`${early.key}\` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set \`${early.key}\` first`;
     for (const at of chain)
-      if (!found.has(at) && !at.getSourceFile().isDeclarationFile) found.set(at, { ...location(early.node), message });
+      if (!found.has(at) && !at.getSourceFile().isDeclarationFile) {
+        found.set(at, { ...location(early.node), message });
+        // An isolated check of a function has only the names of its classes.
+        if (ts.isSourceFile(at.parent)) stopped.set(idOf(at.parent.fileName, at.name?.text, ''), message);
+      }
   };
   for (const file of files) if (!file.isDeclarationFile) visit(file);
   const member = missingMembers(files, checker, left);
-  const unset: UnsetField = (file, cls, key) => {
+  const unset: UnsetField = (file, cls, key, by) => {
+    if (by === 'making') return exposed.get(idOf(file, cls, key));
     const known = indexed.get(idOf(file, cls, ''));
     if (known && !known.has(key)) return onlyInterface(cls, key);
-    return fields.get(idOf(file, cls, key)) ?? member.named(file, cls, key);
+    return (
+      (by ? undefined : stopped.get(idOf(file, cls, ''))) ??
+      fields.get(idOf(file, cls, key)) ??
+      member.named(file, cls, key)
+    );
   };
   return { early: found, unset, member: member.of };
 }
@@ -839,9 +872,17 @@ function walk(
   chain: ts.ClassLikeDeclaration[],
   checker: ts.TypeChecker,
   files: Iterable<ts.SourceFile>,
-  wide = false,
+  reached?: () => ReturnType<typeof reachedCode>,
   late?: ReadonlyMap<string, string>,
-): { early?: EarlyRead; unset: Map<string, string>; members?: Set<string>; waited: boolean } {
+): {
+  waited: boolean;
+  early?: EarlyRead;
+  unset: Map<string, string>;
+  exposed: Map<string, string>;
+  abandoned: Map<string, string>;
+  members?: Set<string>;
+} {
+  const wide = !!reached;
   let waited = false;
   const fields = new Set<string>();
   const promised = new Set<string>();
@@ -855,6 +896,19 @@ function walk(
   // TypeScript does not count a store as a declaration if the class declares the field, or with `??=`.
   const stores: { name: ts.MemberName | ts.StringLiteralLike; store: ts.BinaryExpression }[] = [];
   const collect = (node: ts.Node): void => {
+    // TypeScript drops a @type after the opening brace. A bare this.x statement still gives x no value,
+    // even when the field is missing from the instance type altogether.
+    if (ts.isExpressionStatement(node) && isAccess(node.expression) && node.flags & ts.NodeFlags.JavaScriptFile) {
+      const access = node.expression;
+      const key = ts.isPropertyAccessExpression(access) ? access.name.text : literalKey(access.argumentExpression);
+      if (key !== undefined && !instance?.getProperty(key) && lostStatementType(node)) {
+        const owner = instanceClass(access.expression);
+        if (owner && chain.includes(owner)) {
+          const member = ts.findAncestor(node, ts.isClassElement)!;
+          if (!ts.isClassStaticBlockDeclaration(member) && !isStaticMember(member)) fields.add(key);
+        }
+      }
+    }
     if (ts.isBinaryExpression(node) && storing.includes(node.operatorToken.kind)) {
       const left = unwrap(node.left);
       const name = ts.isElementAccessExpression(left)
@@ -926,14 +980,26 @@ function walk(
   }
   const adds = merged && instance && checker.getIndexInfosOfType(instance).length;
   const members = adds ? new Set(checker.getPropertiesOfType(instance).map(fieldName)) : undefined;
-  if (!fields.size) return { unset: new Map(), waited, ...(members && { members }) };
+  if (!fields.size)
+    return { waited, abandoned: new Map(), exposed: new Map(), unset: new Map(), ...(members && { members }) };
 
   let found: EarlyRead | undefined;
+  /** The fields that code which the walk does not follow can read before they are set, each with a message. */
+  const exposed = new Map<string, string>();
+  // A throw can leave the object in the hands of another function even though new returns no value.
+  const abandoned = new Map<string, string>();
+  let caught = false;
   let set: Fields = new Set();
   const names = new Map<ts.Symbol, Known>();
   const contents = new Map<string, Known>();
   /** Whether a variable of the module or a static field holds the object, so that any code can reach it. */
   let escaped = false;
+  /** Whether other code can have the object. The walk understands only the uses of `this` that `keeps` lists. */
+  let leaked = false;
+  /** The functions made so far that use the object. Other code can run them. */
+  const capturing = new Set<ts.Node>();
+  /** The parameters of the code that runs which certainly have another object. */
+  let strangers = new Set<ts.Symbol>();
   /** Variables that got the value of a field before it was set. */
   const held = new Map<ts.Symbol, string>();
   const running = new Set<ts.Node>();
@@ -942,6 +1008,7 @@ function walk(
   // A function stored in a field can run later even after that field also got another value.
   const callbacks = new Map<ts.Symbol | string, Map<Code, Run>>();
   const getters = new Map<string, Run>();
+  const setters = new Map<string, Run>();
   const callbackKey = (access: ts.PropertyAccessExpression | ts.ElementAccessExpression) => {
     const key = keyOf(access);
     if (key === undefined) return;
@@ -1515,7 +1582,7 @@ function walk(
 
   /** Run code with its arguments. */
   function run(
-    { code, self, guess, also, weak, bound, call }: Run,
+    { code, self, guess, also, weak, bound, call, others }: Run,
     given: (Known | undefined)[],
     sure = false,
     present?: ts.Symbol,
@@ -1534,10 +1601,16 @@ function walk(
       return;
     }
     // Other code does not have the object.
-    if (!self && !escaped && !args.some(Boolean) && !within(code)) return;
+    if (!self && !escaped && !args.some(Boolean) && !within(code)) {
+      if (leaked) possible(code, [code]);
+      return;
+    }
     if (args.some(isObject) || self) sources.add(code.getSourceFile());
     const id = [
       patched,
+      leaked,
+      capturing.size,
+      caught,
       running.has(code),
       sources.size,
       ...[...set].filter((key) => typeof key === 'string'),
@@ -1545,6 +1618,7 @@ function walk(
       ...[...held.keys()].filter(missing).map((symbol) => symbol.valueDeclaration?.pos),
       '',
       ...args.map(textOf),
+      others,
       revision,
       self,
       sure,
@@ -1584,15 +1658,19 @@ function walk(
     const previous = argumentsOf.get(code);
     argumentsOf.set(code, args);
     const start = copy(set);
-    const outer = [exits, breaks, body, checked, setterValue, emptyReturn] as const;
+    const outer = [exits, breaks, body, checked, setterValue, emptyReturn, caught] as const;
+    caught ||= !!(ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async);
     emptyReturn = checked || invariant ? undefined : emptyReturnGuard(code);
     setterValue = present;
     checked ||= isChecked(code);
     body = sure ? code.body : undefined;
     exits = [];
     breaks = [];
+    const known = new Set(strangers);
     code.parameters.forEach((p, i) => {
       const symbol = ts.isIdentifier(p.name) && checker.getSymbolAtLocation(p.name);
+      if (symbol && others?.[i] && !p.dotDotDotToken) strangers.add(symbol);
+      else if (symbol) strangers.delete(symbol);
       const rest = wide && p.dotDotDotToken && args.slice(i).some(Boolean) ? 'near' : undefined;
       const value =
         rest ?? args[i] ?? (wide && i >= args.length && p.initializer ? valueOf(p.initializer, self) : undefined);
@@ -1600,14 +1678,17 @@ function walk(
       if (!symbol) pattern(p.name as ts.BindingPattern, value);
       if (p.initializer && !value) maybe(() => visit(p.initializer!, self));
       if (wide && !symbol) visit(p.name, self);
+      if (wide) noteUses(p, self);
     });
+    if (wide && !ts.isBlock(code.body)) noteUses(code.body, self);
     visit(code.body, self);
     set = exits.reduce(both, set);
     // The rest of an async function or a generator runs later.
     if (ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async || isGenerator(code)) set = both(start, set);
     // Another function, which does not throw, can run instead of this one.
     if (guess) set ??= start;
-    [exits, breaks, body, checked, setterValue, emptyReturn] = outer;
+    [exits, breaks, body, checked, setterValue, emptyReturn, caught] = outer;
+    strangers = known;
     if (previous) argumentsOf.set(code, previous);
     else argumentsOf.delete(code);
     if (key === undefined) running.delete(code);
@@ -1869,6 +1950,8 @@ function walk(
         if (typeof value === 'object' || !from || !isPlain(from)) patched = true;
         return;
       }
+      const hidden = setters.get(key);
+      if (hidden) maybe(() => run(hidden, [value]));
       const m = member(key, above, ts.SyntaxKind.GetAccessor);
       const { parent } = target;
       const exact =
@@ -1922,6 +2005,7 @@ function walk(
         names.set(symbol, 'near');
       }
       if (wide && leads) keep(node.expression);
+      outside(node, self);
       visit(node.expression, self);
       if (ts.isElementAccessExpression(node)) visit(node.argumentExpression, self);
     } else if (ts.isIdentifier(node)) {
@@ -2018,7 +2102,7 @@ function walk(
         .slice(at + 1)
         .map(constructorOf)
         .find(Boolean);
-      construct(at + 1, passed(args, self, code ? [{ code, self: true }] : []), always);
+      construct(at + 1, passed(args, self, code ? [{ code, self: true }] : []), always, (to) => othersIn(to, args));
       initialize(chain[at]!, always);
       return;
     }
@@ -2082,7 +2166,12 @@ function walk(
         method &&
         (method.expression.kind === ts.SyntaxKind.SuperKeyword ||
           (isThis(method.expression) && !replaced.has(method.name.text)));
-      const direct = ts.isCallExpression(node) ? { ...target, call: node } : target;
+      const others = wide && !target.bound ? othersIn(target.code, args) : undefined;
+      const direct = {
+        ...target,
+        ...(ts.isCallExpression(node) && { call: node }),
+        ...(others && { others }),
+      };
       const code = () => run(direct, values, exact && !ts.isOptionalChain(node) && surely(node));
       if (isAccess(callee) && known(callee.expression, self) === 'object') through(callee.expression, self, code);
       else code();
@@ -2180,13 +2269,14 @@ function walk(
         );
       if (wide && as && ts.isObjectLiteralExpression(as)) {
         for (const p of as.properties)
-          if (p.name && memberKey(p.name) === 'get') {
-            const getter = ts.isPropertyAssignment(p)
+          if (p.name && ['get', 'set'].includes(memberKey(p.name) ?? '')) {
+            const accessor = ts.isPropertyAssignment(p)
               ? known(p.initializer, true)
               : hasBody(p)
                 ? { code: p, self: true }
                 : undefined;
-            if (typeof getter === 'object') getters.set(key, { ...getter, self: true });
+            if (typeof accessor === 'object')
+              (memberKey(p.name) === 'get' ? getters : setters).set(key, { ...accessor, self: true });
           }
       }
       define(key, value);
@@ -2234,8 +2324,213 @@ function walk(
     set = states.reduce(both, once ? set : (both(before, set) ?? before));
   }
 
+  /** The code that runs the parameters of the constructors, whose values nobody knows. */
+  const isGiven = (node: ts.Expression) => {
+    const value = known(node, false);
+    return typeof value !== 'object' || value.weak;
+  };
+  /** Whether an expression names the new object, in the code that runs. */
+  const isObjectName = (node: ts.Node, self: boolean) =>
+    node.kind === ts.SyntaxKind.ThisKeyword
+      ? self
+      : ts.isIdentifier(node) && names.size > 0 && isObject(names.get(symbolOf(node)!));
+  /** Whether a use of the object gives it to no other code, so that the walk still knows each name for it. */
+  function keeps(node: ts.Node): boolean {
+    const { parent } = node;
+    if (wrapper(parent)) return keeps(parent);
+    if (isAccess(parent)) return parent.expression === node;
+    if (ts.isVariableDeclaration(parent)) {
+      const symbol = ts.isIdentifier(parent.name) && checker.getSymbolAtLocation(parent.name);
+      if (ts.isObjectBindingPattern(parent.name)) return true;
+      return parent.initializer !== node || (!!symbol && isFixed(symbol, checker));
+    }
+    if (ts.isExpressionStatement(parent) || ts.isTypeOfExpression(parent)) return true;
+    if (ts.isBinaryExpression(parent)) {
+      const { kind } = parent.operatorToken;
+      return equal.includes(kind) || unequal.includes(kind);
+    }
+    // A function that the walk follows with its arguments.
+    if (!ts.isCallExpression(parent)) return false;
+    // `f.bind(this)` runs nothing, and gives the object only to that function.
+    if (isAccess(parent.expression) && keyOf(parent.expression) === 'bind' && parent.arguments[0] === node) {
+      const code = reached!().functions(parent.expression.expression);
+      for (const one of code ?? []) capturing.add(one);
+      return !!code && parent.arguments.length === 1;
+    }
+    // These give their first argument back.
+    if (
+      /^Object\.(assign|definePropert(y|ies)|freeze|seal)$/.test(parent.expression.getText()) &&
+      parent.arguments[0] === node
+    )
+      return ts.isExpressionStatement(parent.parent);
+    const i = parent.arguments.indexOf(node as ts.Expression);
+    const target = certain(known(parent.expression, false), parent.expression, false);
+    if (i < 0 || typeof target !== 'object' || target.weak || target.also || target.bound) return false;
+    if (parent.arguments.some(ts.isSpreadElement)) return false;
+    const p = target.code.parameters[i];
+    const symbol = p && ts.isIdentifier(p.name) && !p.dotDotDotToken && checker.getSymbolAtLocation(p.name);
+    return !!symbol && isFixed(symbol, checker) && !/\barguments\b/.test(target.code.body.getText());
+  }
+  const noted = new Set<ts.Node>();
+  /** Note the uses of the object in a statement or an initial value, and the functions there that use it. */
+  function noteUses(node: ts.Node, self: boolean, code?: ts.Node) {
+    if (leaked && code) return;
+    if (ts.isTypeNode(node)) return;
+    if (
+      ts.isStatement(node) &&
+      !code &&
+      ![
+        ts.SyntaxKind.ExpressionStatement,
+        ts.SyntaxKind.VariableStatement,
+        ts.SyntaxKind.ClassDeclaration,
+        ts.SyntaxKind.FunctionDeclaration,
+      ].includes(node.kind)
+    ) {
+      // Each statement in it is visited later.
+      const note = (child: ts.Node): void => {
+        if (ts.isCaseBlock(child) || ts.isCaseClause(child) || ts.isCatchClause(child)) ts.forEachChild(child, note);
+        else if (!ts.isStatement(child)) noteUses(child, self);
+      };
+      ts.forEachChild(node, note);
+      return;
+    }
+    if (isObjectName(node, self)) {
+      if (code) capturing.add(code);
+      if (!keeps(node)) leaked = true;
+      return;
+    }
+    if (ts.isPropertyAccessExpression(node)) return noteUses(node.expression, self, code);
+    // A function that is declared further below.
+    const d = ts.isIdentifier(node) && symbolOf(node)?.valueDeclaration;
+    if (d && ts.isFunctionDeclaration(d) && !isShared(d) && !noted.has(d)) {
+      noted.add(d);
+      noteUses(d, self);
+      noted.delete(d);
+    }
+    const own = ts.isFunctionLike(node) && !ts.isArrowFunction(node);
+    const inner = ts.isFunctionLike(node) || ts.isClassStaticBlockDeclaration(node) || ts.isPropertyDeclaration(node);
+    ts.forEachChild(node, (child) =>
+      noteUses(child, self && !own && !ts.isClassElement(node), inner ? (code ?? node) : code),
+    );
+  }
+  /** The fields that are not set yet and that no other code can read as far as the walk has come. */
+  const unseen = () => [...fields].filter((key) => missing(key) && !exposed.has(key));
+  /** The missing fields that a read can give, if its object can be the new one. */
+  function readsMissing({ node, key, type }: FieldRead, unset: string[]): string[] {
+    const names = key === undefined ? unset : unset.filter((name) => name === key);
+    if (!names.length || (key !== undefined && throws(node)) || !canBeInstance(type)) return [];
+    // A key that is not known can also run an accessor.
+    const runs = key === undefined && chain.some(({ members }) => members.some(ts.isAccessor));
+    if (!runs && isAccess(node) && tested(node)) {
+      const code = ts.findAncestor(node, ts.isClassElement) ?? ts.findAncestor(node, ts.isFunctionDeclaration);
+      if (!code || !isChecked(code)) return [];
+    }
+    return names;
+  }
+  const instances = new Map<ts.Type, boolean>();
+  function canBeInstance(given: ts.Type): boolean {
+    const cached = instances.get(given);
+    if (cached !== undefined) return cached;
+    const type = checker.getBaseConstraintOfType(given) ?? given;
+    const can =
+      !!(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) ||
+      (type.isUnion()
+        ? type.types.some(canBeInstance)
+        : !isPlain(type) && !!instance && checker.isTypeAssignableTo(instance, type));
+    instances.set(given, can);
+    return can;
+  }
+  /** Look at the code that a node can run and that the walk does not follow, once other code can have the object. */
+  function outside(node: ts.Node, self: boolean) {
+    if (!reached || !set) return;
+    // The walk runs the base class.
+    if (
+      !(leaked || capturing.size) ||
+      (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword)
+    )
+      return;
+    const unset = unseen();
+    if (!unset.length) return;
+    const of = isAccess(node) ? node.expression : undefined;
+    const { code, reads, unknown, given } = reached().step(node);
+    if (!caught && (ts.isThrowStatement(node) || reached().canThrow(code))) {
+      const { file, line } = location(node);
+      for (const key of unset) {
+        if (abandoned.has(key)) continue;
+        abandoned.set(
+          key,
+          `The constructor can throw before setting \`${key}\` in line ${line} of ${basename(file)} after other code got the object. Set \`${key}\` first`,
+        );
+      }
+    }
+    const own = !!of && known(of, self) === 'object';
+    if (leaked && !(of && isOther(of)))
+      for (const one of reads) {
+        // The walk follows a read of a known field.
+        if (own && one.key !== undefined) continue;
+        expose(node, readsMissing(one, unset));
+      }
+    const callee = ts.isCallExpression(node) ? certain(calleeOf(node, self), node.expression, self) : undefined;
+    const exact = typeof callee === 'object' && !callee.weak;
+    const followed = new Set<ts.Node>(
+      typeof callee === 'object' ? [callee.code, ...(callee.also ?? []).map((one) => one.code)] : [],
+    );
+    const args = ts.isNewExpression(node) ? passed([...(node.arguments ?? [])], self) : [];
+    // The walk runs the others.
+    const rest = code.filter(
+      (one) =>
+        !followed.has(one) &&
+        !(own && chain.includes(one.parent as ts.ClassLikeDeclaration)) &&
+        !(ts.isConstructorDeclaration(one) && args.some(Boolean)),
+    );
+    possible(node, rest, (unknown && !exact) || given?.some(isGiven));
+  }
+  function expose(node: ts.Node, keys: string[]) {
+    const { file, line } = location(node);
+    for (const key of keys)
+      exposed.set(
+        key,
+        `\`${key}\` can be read before the constructor sets it, because line ${line} of ${basename(file)} runs code that gets the new object and that the check cannot follow. Set \`${key}\` first`,
+      );
+  }
+  /** Look at code that possibly runs, and if it can be any function, also at each one that uses the object. */
+  function possible(node: ts.Node, others: ts.Node[], any = false) {
+    const unset = unseen();
+    if (!reached || !unset.length || !(any || others.length)) return;
+    const all = reached().reach(others);
+    if (leaked && (any || all.unknown)) return expose(node, unset);
+    if (!leaked && !any && !all.unknown && !all.code.some((one) => capturing.has(one))) return;
+    for (const one of leaked ? all.reads : reached().reach([...capturing]).reads) {
+      expose(node, readsMissing(one, unset));
+    }
+  }
+  /** For each parameter of a function, whether a call certainly gives it another object than the new one. */
+  const othersIn = (code: Code, args: ts.Expression[]) =>
+    code.parameters.map(({ initializer }, i) => {
+      const given = args[i] ?? initializer;
+      if (args.slice(0, i + 1).some(ts.isSpreadElement) || !given) return false;
+      return isOther(given) && (!initializer || isOther(initializer));
+    });
+  /** Whether an expression is certainly not the new object: a parameter of its constructor, or a new object. */
+  function isOther(given: ts.Expression): boolean {
+    const node = unwrap(given);
+    if (makesObject(node) || ts.isNewExpression(node)) return true;
+    const symbol = ts.isIdentifier(node) && symbolOf(node);
+    const d = symbol && symbol.valueDeclaration;
+    if (!d || !isFixed(symbol, checker)) return false;
+    if (ts.isParameter(d)) return strangers.has(symbol);
+    // The rest of a pattern is a new object.
+    if (ts.isBindingElement(d)) return !!d.dotDotDotToken;
+    return ts.isVariableDeclaration(d) && !!d.initializer && isOther(d.initializer);
+  }
+
   function visit(node: ts.Node, self: boolean): void {
     if (found || !set) return;
+    if (wide) {
+      if (ts.isStatement(node)) noteUses(node, self);
+      outside(node, self);
+      if (found) return;
+    }
     if (waits(node)) {
       ts.forEachChild(node, (child) => visit(child, self));
       waited = true;
@@ -2283,9 +2578,9 @@ function walk(
         if (ts.isElementAccessExpression(node)) next(node.argumentExpression);
         const key = keyOf(node);
         const from = isSuper ? chain.indexOf(ts.findAncestor(node, ts.isClassLike)!) + 1 : 0;
-        // A calculated key is trusted, as in a store.
         if (key !== undefined && isSuper) get(node, key, from);
         else if (key !== undefined) through(node.expression, self, () => get(node, key));
+        else if (wide) for (const one of reached!().step(node).reads) readAll(one.node);
       }
     } else if (ts.isBinaryExpression(node)) {
       const op = node.operatorToken.kind;
@@ -2412,7 +2707,10 @@ function walk(
       else set = both(before, states.reduce(both, end));
     } else if (ts.isTryStatement(node)) {
       const before = copy(set);
+      const outer = caught;
+      caught ||= !!node.catchClause;
       next(node.tryBlock);
+      caught = outer;
       if (node.catchClause) {
         const after = set;
         set = copy(before);
@@ -2476,6 +2774,7 @@ function walk(
         continue;
       const key = memberKey(m.name);
       const value = m.initializer && valueOf(m.initializer, true);
+      if (wide && m.initializer) noteUses(m.initializer, true);
       if (m.initializer) visit(m.initializer, true);
       if (key === undefined) continue;
       // Without an initializer, the field keeps the value of the base class in some versions of JavaScript.
@@ -2500,17 +2799,39 @@ function walk(
   }
 
   /** Run `new` from the class at a place of the chain on. */
-  function construct(at: number, args: (Known | undefined)[], sure: boolean) {
+  function construct(at: number, args: (Known | undefined)[], sure: boolean, others?: (code: Code) => boolean[]) {
     const own = chain[at];
+    const heir = chain[at - 1];
+    // A base class without a source can run the members that this class replaces, now and later.
+    if (
+      reached &&
+      heir?.heritageClauses?.some((c) => c.token === ts.SyntaxKind.ExtendsKeyword) &&
+      (!own || ambient(own))
+    ) {
+      const code = reached()
+        .overrides(heir)
+        ?.filter((one) => chain.includes(one.parent as ts.ClassLikeDeclaration));
+      for (const one of code ?? []) capturing.add(one);
+      if (code) possible(heir, code);
+      else {
+        leaked = true;
+        for (const key of unseen())
+          exposed.set(
+            key,
+            `The base class of ${nameOf(heir)} cannot be told, so it can read \`${key}\` before it is set`,
+          );
+      }
+    }
     if (!own) return;
     const code = constructorOf(own);
-    if (!code) construct(at + 1, args, sure);
+    if (!code) construct(at + 1, args, sure, others);
     if (!code || !own.heritageClauses?.some((c) => c.token === ts.SyntaxKind.ExtendsKeyword)) initialize(own, sure);
-    if (code) run({ code, self: true }, args, sure);
+    if (code) run({ code, self: true, ...(others && { others: others(code) }) }, args, sure);
   }
 
-  construct(0, [], true);
-  // After `throw` there is no object.
+  // The arguments are older than the new object.
+  construct(0, [], true, ({ parameters }) => parameters.map(() => true));
+  // The fields left on throwing paths are recorded separately in abandoned.
   const lacks = (key: string) =>
     deleted.has(key) || optional.has(key) || (!set!.has(certainly(key)) && !promised.has(key));
   const left = new Set(set ? [...fields].filter(lacks) : []);
@@ -2523,6 +2844,8 @@ function walk(
         : canBeUnset(key, cls, setInConstructor(key));
   return {
     ...(found && { early: found }),
+    exposed,
+    abandoned,
     ...(members && { members }),
     waited,
     unset: new Map([...[...left].map((key): [string, string] => [key, message(key)]), ...unclear]),

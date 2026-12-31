@@ -164,12 +164,15 @@ test('a type with void admits undefined', async () => {
 
 test('proves what a type assertion or a type predicate claims', async () => {
   const { verified, diagnostics } = await check(`
-    function isNumber(x: number | null): x is number { return true; }
-    export function lies(x: number | null): number { if (isNumber(x)) return x; return 0; }
+    export function lies(x: number | null): number {
+      const isNumber = (x: number | null): x is number => true;
+      if (isNumber(x)) return x;
+      return 0;
+    }
     export function asserted(x: number | null): number { return x!; }
     export function captured(xs: readonly int[], m: int | undefined): boolean { return xs.every((x) => x < m!); }
     export function late(x: int | null): int { let y: int | null = x; for (let i = 0; i < 3; i++) y = null; return y!; }`);
-  expect(verified).toEqual(['isNumber']);
+  expect(verified).toEqual([]);
   expect(diagnostics.map((d) => d.message)).toEqual([
     'x can be null',
     'x can be null',

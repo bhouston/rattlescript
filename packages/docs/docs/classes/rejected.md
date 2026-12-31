@@ -42,13 +42,13 @@ export class Node {
 
 If `clear` may store `null`, declare the field as `{Point | null}`. Fix each type error. With `--isolated`, run `tsc` with `checkJs` too, since that mode does not report errors in code without a contract.
 
-VerifyScript looks at all code of the files that it checks, also where a comment such as `@ts-ignore` or a cast such as `(p as any).x = null` hides the error. It follows a value through variables, patterns, object literals, `Object.assign`, the arguments and results of calls, and stores through an interface that an object of the class fits. A field that gets a copy of such a value, as in `this.total = this.options.size`, counts as one with a wrong value too, if the stored object has no `size` of the right type. So does one with a copy in an array, as in `this.sizes = [this.options.size]`, and a field whose object loses its size through a wider type, as in `const o: { size?: number } = this.options; o.size = undefined`. Any object that fits such a type counts there, also if the field never holds it. A cast that picks a part of a union can hide a wrong value too, so a copy of an element is rejected after `this.xs = v as number[]` with `v: number[] | string[]`. It is accepted in `if (typeof v[0] === 'number') this.xs = v as number[]` with a parameter `v`, and if the code directly before tests `typeof v[0] !== 'number'` and replaces every array of another type with a new one of numbers. Without a cast, copy the values: `for (const x of v) p.push(typeof x === 'number' ? x : x.x)`. It also rejects a method if code that is not checked can break an invariant that the method uses, by the rules of a [project check](../tsconfig.md#which-files-are-checked).
+VerifyScript looks at all code of the files that it checks, also where a comment such as `@ts-ignore` or a cast such as `(p as any).x = null` hides the error. It follows a value through variables, patterns, object literals, `Object.assign`, the arguments and results of calls, and stores through an interface that an object of the class fits. A field that gets a copy of such a value, as in `this.total = this.options.size`, counts as one with a wrong value too, if the stored object has no `size` of the right type. An optional read such as `this.options?.size` can also give `undefined` if a hidden store gave `this.options` the value `null` or `undefined`. Use a default such as `this.options?.size ?? 0` if the destination needs a number. The check also covers a copy in an array, as in `this.sizes = [this.options.size]`, and a field whose object loses its size through a wider type, as in `const o: { size?: number } = this.options; o.size = undefined`. Any object that fits such a type counts there, also if the field never holds it. A cast that picks a part of a union can hide a wrong value too, so a copy of an element is rejected after `this.xs = v as number[]` with `v: number[] | string[]`. It is accepted in `if (typeof v[0] === 'number') this.xs = v as number[]` with a parameter `v`, and if the code directly before tests `typeof v[0] !== 'number'` and replaces every array of another type with a new one of numbers. Without a cast, copy the values: `for (const x of v) p.push(typeof x === 'number' ? x : x.x)`. It also rejects a method if code that is not checked can break an invariant that the method uses, by the rules of a [project check](../tsconfig.md#which-files-are-checked).
 
 **Limits.**
 
 - The code has to show that the object is of that class. A store through a `@typedef` of the class, a type parameter or an element of an array is not found.
 - A wrong value passed through a parameter, as in `set(p, 'a')` with `function set(p, v) { p.x = v; }`, can escape the check. So can a store through a setter that keeps the value in another field, an index computed at run time, and a store in a file outside the run, such as one that only `await import('./store.js')` loads.
-- A copy from the result of an array method, as in `for (const n of this.sizes.slice())`, or from a `Map` or a `Set` is not found. The same holds for a member that is copied after the object itself went to a parameter or another field, as in `take(this.options)` with `o.size`, for one that `this.options?.size` reads, for a value whose wrong type only a function hides, for one that the code stores under a calculated key, and for a copy from a static field or from an object of a class in an expression or a function. With `--isolated`, neither a field with a wrong value nor a copy of it is found if TypeScript reports no error.
+- A copy from the result of an array method, as in `for (const n of this.sizes.slice())`, or from a `Map` or a `Set` is not found. The same holds for a member that is copied after the object itself went to a parameter or another field, as in `take(this.options)` with `o.size`, for a value whose wrong type only a function hides, for one that the code stores under a calculated key, and for a copy from a static field or from an object of a class in an expression or a function. With `--isolated`, neither a field with a wrong value nor a copy of it is found if TypeScript reports no error.
 - The result of a function with the type `() => void` can be any value, since TypeScript accepts `() => 5` for that type. So a store such as `this.name = f() ?? 'a'` counts as one with a wrong value. A result that the code ignores does no harm. Test the result with `typeof`, as in `if (typeof x === 'string') this.name = x`, or declare what the function returns. Such a value in a `Map` or a `Set` is not found.
 - The checks trust untyped parameters, values from packages without type declarations, reads past the end of an array and some assertions.
 - A primitive in a field of type `Object`, or of a class without members of its own such as `class Box {}`, is found directly, through a variable and as the result of a function. It is not found as an element of an array, as a default or through `Object.assign(this, …)`.
@@ -134,7 +134,21 @@ export class Span {
 }
 ```
 
-VerifyScript follows the code that `new` runs, in its order: base classes, class fields, the constructor, and the methods, functions and callbacks that get `this` from them. If a field can be read before it is set, everything that relies on the class, a base class of it or one of its objects is rejected with `` `start` is read before the constructor sets it ``. Move `this.start = start` to the top, or give the field an initial value. If a value can be missing, add `undefined` to the type of the field.
+VerifyScript follows the code that `new` runs, in its order: base classes, class fields, the constructor, and the methods, functions and callbacks that get `this` from them. If the check finds a read of a field before it is set, everything that relies on the class, a base class of it or one of its objects is rejected with `` `start` is read before the constructor sets it ``. Move `this.start = start` to the top, or give the field an initial value. If a value can be missing, add `undefined` to the type of the field.
+
+Other code can get the new object while some of its fields are not set: a call such as `list.push(this)`, a store in another object, or a callback that uses `this`. From then on, VerifyScript looks for every function that a call, a getter, a setter or a conversion can run, by its name and the type of its object. If such a function can read an unset field, or if the function cannot be found, VerifyScript refuses proofs that rely on fields of the class. It also follows the unset field into other objects that copy it. The message says `` `start` can be read before the constructor sets it ``.
+
+```js
+export class Task {
+  /** @param {(task: Task) => number} rank */
+  constructor(rank) {
+    this.order = rank(this); // rank can read this.start
+    this.start = 0;
+  }
+}
+```
+
+Set all fields first, and give the object to other code at the end of the constructor.
 
 A helper function can spread the field into a new object early if the type of its parameter says that the field can be missing:
 
@@ -192,14 +206,11 @@ VerifyScript rejects a method if its code or its contract reads a field that som
 - `undefined!`, `null as any` and the like count as no value where a class field or a constructor stores them. In a method they count as a [value of another type](#stores-that-do-not-fit-the-type-of-a-field).
 - With `interface Clock { start: number }`, a call such as `show(new Timer())` gives a `clock: Clock` that has no `start`. VerifyScript rejects a function or a method that reads the field through that type. It does not see an object inside a larger one, as where a `{ timer: Timer }` becomes a `{ timer: Clock }`.
 - With `--isolated`, VerifyScript looks at the classes with contracts and at those whose members they use, in the checked file and the files that it imports. There, a field that the class neither declares nor sets with `this.x = value` is an input, which you can [check in a test](isolated.md#check-field-assumptions-in-library-tests).
+- A function that comes from a parameter of the constructor, from an element of a list or a map, or from a package without a source cannot be found. So a call such as `emitter.on('change', this.update, this)` of a package has to come after the last field.
+- A timer, `then` of a promise and `addEventListener` run their function after the constructor. `this.update.bind(this)` runs nothing.
 
-**Not found.** A proof can rely on a field that is `undefined` if the early read takes one of these forms, so set each field at the top of the constructor, before `this` goes to other code:
+**Not found.** A proof can rely on a field that is `undefined` in these cases:
 
-- a function that gets `this` through an argument list built at run time, or through `call` if the function comes from a list
-- a function or an object of type `any` that code accesses through several aliases
-- a callback that another object keeps under a dynamic key and calls before the constructor ends
-- a key that is only known at run time
-- a constructor of a subclass whose base class cannot be told, such as `class Slow extends mixin(Timer)`, that calls a method that other code replaces
-- a setter that `Object.defineProperty` hides on the object
+- code that replaces a method of a class under a key known only at run time, in an object of type `any`
 - `undefined` copied from an optional member with `Object.assign(this, options)`, from an element that an array does not have, as in `this.start = times[3]`, or from a field that another object has not set
 - code without a source, such as a package with only a `.d.ts` file, whose classes are trusted to set their fields
