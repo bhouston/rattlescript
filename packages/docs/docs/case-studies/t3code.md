@@ -7,6 +7,17 @@ sidebar_label: T3 Code
 
 [T3 Code](https://github.com/pingdotgg/t3code) is a graphical interface for AI coding agents, such as Codex and Claude Code. We verified contracts on **254 of 4,185 functions and methods** in its shared package and found that a duration of almost one second shows `1000ms`.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/t3code.git
+cd t3code
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies the contracts of 254 functions. Its count of 260 includes 6 functions without a claim. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                                          | Affected         |
@@ -116,14 +127,3 @@ The branch rewrites some code without a change in behavior:
 We ran the tests of `packages/shared` before and after these changes, with the same results: 1,919 tests pass and 4 are skipped. The type check of the package passes too. We did not run the other tests of the project.
 
 [`verifyscript.test.mjs`](https://github.com/bhouston/t3code/blob/verifyscript-contracts/verifyscript.test.mjs) calls 53 properties with generated inputs, mostly for functions that VerifyScript cannot verify. It finds no failure, which proves nothing. Its property for `formatDuration` starts at one second, so it leaves out the bug above.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/t3code.git
-cd t3code
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies the contracts of 254 functions. Its count of 260 includes 6 functions without a claim. Last checked with VerifyScript 0.0.24.

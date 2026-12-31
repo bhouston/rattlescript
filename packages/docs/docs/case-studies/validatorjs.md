@@ -7,6 +7,17 @@ sidebar_label: validator.js
 
 [validator.js](https://github.com/validatorjs/validator.js) checks and cleans up text, such as email addresses, card numbers, tax numbers and dates. We verified contracts on **280 of 379 functions and methods** and found that `isCreditCard` accepts `5108`, and that the rules for many countries reject valid numbers or accept invalid ones.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/validator.js.git
+cd validator.js
+npm install
+npm run verify
+```
+
+The check verifies 281 functions and leaves one contract of `isEAN` undecided in VerifyScript 0.0.24. Release 0.0.22 verifies all contracts.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                                                                                                                                          | Affected                            |
@@ -194,14 +205,3 @@ The digits count once and three times in turn, and the check digit completes the
 - `assertString` and `isDate` are trusted and not checked.
 - Checksums work on arrays of digits, and tables of patterns are `switch` statements. Many country rules are functions of their own. The project's 323 tests pass before and after these changes. One behavior differs: `isPostalCode`, `isMobilePhone` and `isCreditCard` throw their own error for a name such as `constructor`, where the original code throws a `TypeError`.
 - The study covers the folder `src`.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/validator.js.git
-cd validator.js
-npm install
-npm run verify
-```
-
-The check verifies 281 functions and leaves one contract of `isEAN` undecided in VerifyScript 0.0.24. Release 0.0.22 verifies all contracts.

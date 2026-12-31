@@ -7,6 +7,17 @@ sidebar_label: Motion
 
 [Motion](https://github.com/motiondivision/motion), formerly Framer Motion, animates web pages, with springs, gestures, scroll effects and layout animations for React and plain JavaScript. We verified contracts on **115 of 2,447 functions and methods** and found that the easings `circIn` and `circOut` are swapped for `opacity` and other values that the browser animates, that a drop shadow with an `rgba()` color does not fade out, and that a repeated sequence with two elements plays the second one wrong.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/motion.git
+cd motion
+yarn install --immutable
+yarn verify
+```
+
+The check verifies 115 functions. Last checked with VerifyScript 0.0.22.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                                                                            | Affected                                               |
@@ -172,14 +183,3 @@ The contracts cover clamping, progress and mixing of numbers, Bezier curves, spr
 Some verified functions are calculations that the branch moves out of a larger function, and the original functions call them. The unit tests of the project give the same results before and after these changes, with 3,132 passed and 10 skipped. We did not run its Cypress and Playwright tests.
 
 The contract for a bug often looks at the calculation alone, in a small model. We confirmed each bug by calling the original library, in Node or in Chrome with a hardware GPU.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/motion.git
-cd motion
-yarn install --immutable
-yarn verify
-```
-
-The check verifies 115 functions. Last checked with VerifyScript 0.0.22.

@@ -369,7 +369,8 @@ export type Expr = { loc: Location } & (
       upper?: Expr;
     }
   // A call of a parameter that is a function. Equal arguments give equal results, and nothing else is known.
-  // A `fresh` one is `await p` of a promise parameter: each evaluation gives a value of its own.
+  // A `fresh` one is `await p` of a promise parameter: each evaluation gives a value of its own. `#RegExp.source` is a
+  // property of an object of the sort 'unknown' that nothing changes.
   | { kind: 'apply'; name: string; sort: Sort; args: Expr[]; fresh?: true }
   // An object as a value of a type parameter: a value that has these fields, in the order of `recordFields`. Nothing
   // says that it is another object than any other. With `elements`, it is the array of the objects in an array of
@@ -797,6 +798,8 @@ export interface FunctionType {
   /** The sort of a collection stands for a Map parameter. */
   params: (Sort | ArraySort | CollectionSort)[];
   sort: Sort;
+  /** The generic alternatives for a callback argument such as T | U. */
+  alternatives?: Record<number, Sort[]>;
   void?: true;
   /** The parameter is a `Promise<T>` of an async function, and each read of it is a `fresh` call without arguments. */
   promise?: true;
@@ -841,8 +844,8 @@ export interface Fn {
   // The result type is `T[]`, so code that is not checked can change the array. Every return gives a new one.
   newArray?: true;
   /**
-   * The same type, but a return gives a parameter itself, so the caller can have this array already. Callers never take
-   * it for a new one. See `returnsInput`.
+   * A return gives an array parameter itself, possibly as one arm of a union result. The caller can have this array
+   * already. Callers never take it for a new one. See `returnsInput`.
    */
   sharesInput?: true;
   /** A call gives a promise, and the contract describes its value. */

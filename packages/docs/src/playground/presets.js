@@ -106,17 +106,18 @@ export function lowerBound(values, target) {
     name: 'Regular expression (unsupported)',
     language: 'js',
     expect: {
-      message: 'Unsupported regular expression /\\bcat\\b/: word boundaries',
+      message: 'Unsupported regular expression /^(?:(?!--).)*$/: an assertion in a repeated group',
     },
     source: `/**
- * Whether a text has the word cat. A pattern with word boundaries is outside
- * the supported subset, so the checker says so instead of guessing.
+ * Whether a text has no comment. A pattern with a lookahead in a repeated
+ * group is outside the supported subset, so the checker says so instead of
+ * guessing.
  * @param {string} text
  * @returns {boolean}
- * @ensures !result || text.length >= 3
+ * @ensures !result || text !== '--'
  */
-export function hasCat(text) {
-  return /\\bcat\\b/.test(text);
+export function isPlain(text) {
+  return /^(?:(?!--).)*$/.test(text);
 }
 `,
   },

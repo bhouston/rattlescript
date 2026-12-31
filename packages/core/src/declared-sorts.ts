@@ -738,7 +738,16 @@ function parameterizedSort(
   if (!parameter) return;
   const beside = members.filter((t) => t !== parameter);
   const absent = ts.TypeFlags.Undefined | ts.TypeFlags.Void;
-  if (beside.some((t) => !(t.flags & (ts.TypeFlags.Null | absent))))
+  const present = beside.filter((t) => !(t.flags & (ts.TypeFlags.Null | absent)));
+  if (
+    present.length &&
+    ts.isFunctionLike(node) &&
+    present.every((t) => t.flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.StringLike))
+  ) {
+    refuseRestricted(annotation, checker, policy);
+    return 'unknown';
+  }
+  if (present.length)
     fail(
       written(node),
       `A type parameter can only be joined with null or undefined, found ${checker.typeToString(type)}. Give each type a parameter of its own`,
@@ -1179,6 +1188,16 @@ export function arraySort(
     const { element } = array;
     if (!policy.method && (element === array.type || anything(checker.getTypeFromTypeNode(element))))
       return 'unknown[]';
+    const item = checker.getTypeFromTypeNode(element);
+    if (
+      !policy.method &&
+      plain !== 'local' &&
+      item.isUnion() &&
+      item.types.every((member) => member.flags & ts.TypeFlags.TypeParameter)
+    ) {
+      refuseRestricted(element, checker, policy);
+      return 'unknown[]';
+    }
     if (policy.method) refuseNil(element, checker, 'Array elements in a method');
     const nil = nilIn(element, checker);
     const sort = parameterizedSort(checker.getTypeFromTypeNode(element), element, element, checker, policy);
@@ -1452,7 +1471,15 @@ export function parameterSort(
     return collection.sort;
   }
   const array = arraySort(annotation, checker, policy, 'parameter');
-  if (nil && !array && !param.initializer && opaqueUnion(checker.getTypeAtLocation(param))) {
+  // A structural record may itself be an array. Leave both alternatives
+  // unrestricted and require a runtime guard before reading a length.
+  const given = checker.getTypeAtLocation(param);
+  const recordOrArray =
+    given.isUnion() &&
+    given.types.every((t) => t.flags & ts.TypeFlags.Object) &&
+    given.types.some((t) => checker.isArrayType(t)) &&
+    given.types.some((t) => !checker.isArrayLikeType(t));
+  if (nil && !array && !param.initializer && (opaqueUnion(given) || recordOrArray)) {
     refuseRestricted(annotation, checker, policy);
     return 'unknown';
   }

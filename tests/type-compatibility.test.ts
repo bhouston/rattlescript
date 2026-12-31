@@ -42,7 +42,7 @@ const rows: Row[] = [
     sample: '[1]',
     predicate: single,
     expected: [
-      /^Expected bigint, number, boolean or string, found an array\. Array parameters/,
+      proof,
       /^Expected bigint, number, boolean or string, found an array\. Declare array results/,
       mixed,
       mixed,

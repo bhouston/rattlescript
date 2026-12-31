@@ -7,6 +7,17 @@ sidebar_label: D3 Ease
 
 [D3 Ease](https://github.com/d3/d3-ease) maps elapsed time to animation progress. We verified **26 of 50 functions and methods**.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/d3-ease.git
+cd d3-ease
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 26 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 We found no bugs. A separate runtime check evaluated all the default easing exports at zero and one. Each returned the expected endpoint.
@@ -57,14 +68,3 @@ The original source has 44 functions, including 24 nested functions and callback
 A separate attempt to bound `quadOut` over the whole interval reached the solver's resource limit. So did the range proof for `sinInOut` and finiteness checks for the elastic family's sine arguments. The checked contracts assume normalized numeric inputs and leave monotonicity open. The [comparison script](https://github.com/bhouston/d3-ease/blob/verifyscript-contracts/verifyscript-equivalence.mjs) matched 207,858 results against the original source, including customized curves, boundary values and randomized times.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 1 of the 26 contracts allows only one result for each permitted input, by repeating the body of the function. Another 25 allow more than one result for some input.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/d3-ease.git
-cd d3-ease
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 26 functions. Last checked with VerifyScript 0.0.24.

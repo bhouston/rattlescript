@@ -7,6 +7,17 @@ sidebar_label: D3 Array
 
 [D3 Array](https://github.com/d3/d3-array) provides the comparison and statistics functions exported by D3. We verified **27 of 151 functions and methods**.
 
+## Run it yourself
+
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/d3-array.git
+cd d3-array
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+The check verifies 27 functions. Last checked with VerifyScript 0.0.24.
+
 ## Bugs found
 
 | Bug                                                                                                            | Affected                       |
@@ -83,14 +94,3 @@ The original source has 139 functions, including 42 nested functions and callbac
 The [comparison script](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/verifyscript-equivalence.mjs) checked 32,425 results against the unmodified source, using arrays, typed arrays, sets, accessor callbacks, missing values and numeric edge cases.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 12 of the 27 contracts allow only one result for each permitted input, and 3 of these repeat the body of the function. Another 8 allow more than one result for some input. The review gives no answer for the other 7.
-
-## Run it yourself
-
-```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/d3-array.git
-cd d3-array
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-The check verifies 27 functions. Last checked with VerifyScript 0.0.24.
