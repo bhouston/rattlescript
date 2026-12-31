@@ -1421,8 +1421,45 @@ function standardError(node: ts.Expression, checker: ts.TypeChecker) {
   );
 }
 
-// Only an empty, undecorated subclass has the inherited constructor and
-// no field initializers or other application code to run on the throw path.
+// Only a direct super(message) call and simple string parameters. Defaults, decorators
+// and additional statements can run application code on the throw path.
+function forwardsMessage(cls: ts.ClassDeclaration, call: ts.NewExpression, checker: ts.TypeChecker) {
+  const [ctor, ...others] = cls.members;
+  if (
+    !ctor ||
+    others.length ||
+    !ts.isConstructorDeclaration(ctor) ||
+    !ctor.body ||
+    ctor.parameters.length !== call.arguments?.length ||
+    call.arguments.some(ts.isSpreadElement)
+  )
+    return false;
+  const [line, ...more] = ctor.body.statements;
+  if (
+    !line ||
+    more.length ||
+    !ts.isExpressionStatement(line) ||
+    !ts.isCallExpression(line.expression) ||
+    line.expression.expression.kind !== ts.SyntaxKind.SuperKeyword ||
+    line.expression.arguments.length !== 1
+  )
+    return false;
+  const message = line.expression.arguments[0]!;
+  return (
+    ts.isIdentifier(message) &&
+    ctor.parameters.some((p) => checker.getSymbolAtLocation(message)?.valueDeclaration === p) &&
+    ctor.parameters.every(
+      (p) =>
+        ts.isIdentifier(p.name) &&
+        p.name.text !== '__proto__' &&
+        !p.initializer &&
+        !p.dotDotDotToken &&
+        !p.questionToken &&
+        p.type?.kind === ts.SyntaxKind.StringKeyword &&
+        !ts.getDecorators(p)?.length,
+    )
+  );
+}
 function inheritedError(node: ts.Identifier, checker: ts.TypeChecker) {
   const call = node.parent;
   if (!ts.isNewExpression(call) || call.expression !== node || !ts.isThrowStatement(call.parent)) return;
@@ -1433,7 +1470,7 @@ function inheritedError(node: ts.Identifier, checker: ts.TypeChecker) {
     !cls.name ||
     !ts.isSourceFile(cls.parent) ||
     cls.parent.isDeclarationFile ||
-    cls.members.length ||
+    (cls.members.length && !forwardsMessage(cls, call, checker)) ||
     ts.getDecorators(cls)?.length ||
     cls.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)
   )
@@ -1454,6 +1491,12 @@ function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt
   // A standard error without `new` gives the same object. `inheritedError` accepts only a class with `new`.
   const created = ts.isNewExpression(error) || ts.isCallExpression(error) ? error : undefined;
   const [message, ...others] = created?.arguments ?? [];
+  if (created && ts.isIdentifier(created.expression) && inheritedError(created.expression, checker)?.members.length)
+    return {
+      loc: location(node),
+      kind: 'throw',
+      values: (created.arguments ?? []).map((arg) => lowering.expected(arg, scope, executable, 'string')),
+    };
   if (
     !created ||
     !ts.isIdentifier(created.expression) ||
