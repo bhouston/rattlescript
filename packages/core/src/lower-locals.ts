@@ -42,7 +42,7 @@ import {
   unwrap,
 } from './lower-await.js';
 import { newCollection } from './lower-collections.js';
-import { newDate } from './lower-dates.js';
+import { newDate, replaceDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, measurement, objectPath, presence, setField } from './lower-objects.js';
 import { genericPattern, heldRecord } from './generic-fields.js';
 import { lastIndexStore, matchLocal } from './lower-matches.js';
@@ -858,6 +858,16 @@ export function assign(
         !!(owner.parent.flags & ts.NodeFlags.Const)))
   )
     fail(left, unsupportedStyle(left, lowering.checker) ?? 'Assignment only supported for let locals and parameters');
+  if (lowering.dates.has(name)) {
+    if (
+      !assignment ||
+      saved ||
+      assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !ts.isExpressionStatement(node)
+    )
+      return fail(left, 'Assign a new Date to a Date local in a statement of its own');
+    return [replaceDate(lowering, name, assignment.right, scope)];
+  }
   let expr: Expr;
   let value: Typed;
   if (assignment && (logical || assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken)) {

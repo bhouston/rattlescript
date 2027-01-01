@@ -4344,9 +4344,23 @@ export function lower(
         // the same name that the project declares, even in a `.d.ts` file.
         const libraryOf = (type: ts.TypeNode | undefined) => {
           if (!type) return;
-          const resolved = checker.getTypeFromTypeNode(type);
-          if (resolved.isUnion() && platformBuffer(resolved)) return libs.get('ArrayBuffer');
-          const view = viewOf(resolved);
+          const actual = checker.getTypeFromTypeNode(type);
+          if (actual.isUnion() && platformBuffer(actual)) return libs.get('ArrayBuffer');
+          const symbol = actual.getSymbol();
+          if (
+            symbol?.name === 'ZonedDateTime' &&
+            symbol.declarations?.some(
+              (d) =>
+                builtIn(d) &&
+                ts.isInterfaceDeclaration(d) &&
+                ts.isModuleBlock(d.parent) &&
+                ts.isModuleDeclaration(d.parent.parent) &&
+                d.parent.parent.name.getText() === 'Temporal',
+            ) &&
+            !foreign(symbol.declarations, libs, checker)
+          )
+            return libs.get('TemporalZonedDateTime');
+          const view = viewOf(actual);
           if (view) return libs.get(view);
           return ts.isTypeReferenceNode(type) &&
             ts.isIdentifier(type.typeName) &&
