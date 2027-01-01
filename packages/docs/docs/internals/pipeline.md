@@ -239,7 +239,13 @@ body:     if (x < low) return low
 
 `recordValue` in `lower-records.ts` keeps the possibility of a missing element in `items[i]?.value` so that a fallback can handle it even when TypeScript gives the field a definite type.
 
+For a statement like `parts.pop()`, `lower-arrays.ts` lowers the new length to a `truncate` assignment on a mutable local. The empty array stays empty. In `engine.ts`, `mutate` proves the new length lies between zero and the old length and keeps the original cells. Later reads check the shorter bound, and a push overwrites the removed cell before it becomes visible again.
+
 For an unannotated empty local array in JavaScript or TypeScript, `pushedSort` in `lower-arrays.ts` looks for a common scalar kind across direct pushes when the result type gives no array type. Each push and indexed assignment still checks its value.
+
+For a dense array parameter, `moveElements` in `object-array-writes.ts` lowers a standalone `pop()` to a write of the shared length. It subtracts one only when the length is positive. Other references see the shorter bounds, and an append writes a new value before extending the length.
+
+For `xs.push(x, y)` on a dense array parameter, `writeArray` in `object-array-writes.ts` evaluates the receiver and arguments once, in order. It reads the length after the arguments, checks capacity for the whole append, writes each element and finally updates the shared length.
 
 A function can change one field while leaving a nullable scalar array in another field untouched. `arrayFields` in `object-array-writes.ts` still checks the element type because the array, when present, can alias another array. `ObjectWrites.field` refuses a read or write of the nullable field itself.
 
@@ -299,6 +305,10 @@ For a `const` pattern on a literal, `literalPattern` in `lower-locals.ts` saves 
 
 For a destructuring assignment from a call that returns a fixed-length tuple, `assign` in `lower-locals.ts` evaluates the call once. It writes each scalar result field in order, using the same checks as for an individual assignment. A leading semicolon can form an empty statement, which `plainStatement` lowers to no instructions.
 
+For a compound assignment to a mutable local array, `assign` in `lower-locals.ts` saves the index in a temporary before reading the old element and evaluating the right side. The read checks the original bounds even if the final store would allow an append. Both `out[i]` and `out[i]!` use the same check.
+
+For a direct tuple return, `recordArgument` in `lower-records.ts` checks the current length of a mutable local array before reading its elements as tuple fields. It refuses to take this snapshot for a call or across a `finally` block, where later writes could still change the array.
+
 For destructuring assignment into scalar locals declared without an initializer or into initialized `let` locals in an array pattern, `literalStores` matches the pattern against a literal for both type inference and lowering. `assign` saves every value in an IR constant before checking each target and preserves possible interruptions at array iterator steps. For a `const` pattern on a named array or an array result, `variables` saves the source once and checks an indexed read for each ordinary binding. A rest binding takes a fresh slice from its position, which may be empty.
 
 For a swap such as `[out[0], out[1]] = [out[1], out[0]]`, `Lowering.scan` marks the array as mutated. `literalStores` accepts numeric literal indices on named local arrays. The right side is saved before either store, and each store uses the usual checks for bounds and the element sort. A copy of an array of a type parameter keeps that parameter as its element sort.
@@ -306,6 +316,12 @@ For a swap such as `[out[0], out[1]] = [out[1], out[0]]`, `Lowering.scan` marks 
 **Stable bindings.** `fillLoop` and `matchLocal` use `checkArrayBinding` to reject reassignment of a preallocated array or a regular expression match. A `var` must also pass the scope and initialization checks in `checkVars`. The loop must still initialize every element before the array escapes.
 
 For a local array copy, `checkArrayBinding` checks assignments to the binding before lowering a `let` or `var` to an IR constant. A separate check handles element writes. `objectKeys` diagnoses the additional enumerability and key restrictions needed to count array indexes.
+
+For a destructured field that defaults to an array in the same constant table, `defaultsPattern` can project just the length. It uses an arbitrary uint32 since another name may have changed the array. Scalar fields still select their individual defaults.
+
+A local constant object can be a table of literal rows when every use reads a cell directly. `localRows` also recognizes a literal string split into a row. A dynamic column lookup checks that its row key is present before selecting a value.
+
+For a local that selects a record from a table during `for...of`, the loop proposes a bound on the selected position and checks it at entry and on every back edge. For arithmetic of the form `offset + scale * count`, `rangeFacts` follows matching branches of the offset and scale. Under each guard it checks a rounded upper endpoint for a nonnegative safe integer count. The rounded operations are monotone on the guarded range.
 
 For dense arrays with the standard iterator, `arrayValue` in [lower-arrays.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-arrays.ts) translates `Array.from(xs)` to a full slice. With a mapper, it uses the same iteration as `xs.map`. Each index yields one element, and both operations allocate a fresh result. A `reverse()` on the fresh unmapped copy becomes a map from each position to the element at the opposite position.
 
