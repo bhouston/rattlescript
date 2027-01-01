@@ -2549,7 +2549,7 @@ export class Methods {
     // objects that the enclosing class stores may.
     if (type?.field && (type.record || !this.classDeclaration(type)))
       for (const value of this.stored(type.field.owner, type.field.key))
-        if (value !== 'unseen') this.plainValue(value, key, false, type.record?.get(key));
+        if (value !== 'unseen') this.plainValue(value, key, false, type.record?.get(key), type.field.key);
     if (type?.record) {
       this.accessorOfObject(type, key);
       const field = type.field;
@@ -2619,7 +2619,7 @@ export class Methods {
   // Whether reading `key` from a stored value yields plain data. Null and
   // undefined have no fields, so no read of one completes. Unless `strict`, a
   // value of unknown origin is taken to match the declared type of its field.
-  private plainValue(value: ts.Expression, key: string, strict: boolean, expected?: ts.TypeNode): void {
+  private plainValue(value: ts.Expression, key: string, strict: boolean, expected?: ts.TypeNode, field?: string): void {
     for (const node of results(value)) {
       const text = node.getText();
       if (isAbsent(node) || holdsSize(containerOf(node) ?? '', key)) continue;
@@ -2630,7 +2630,7 @@ export class Methods {
         const record = variants.length === 1 && fieldType(variants[0], true);
         const member = record && typeof record === 'object' && record.record?.get(key);
         if (member && sameSpelling(member, expected)) {
-          this.checkRecordField(key);
+          this.checkRecordField(key, undefined, field);
           continue;
         }
       }
@@ -2871,13 +2871,45 @@ export class Methods {
     }
   }
 
+  /** A getter that only forwards this.target.x to its own x cannot change the value
+   * between reads. Other accessors with the same name still need checking. */
+  private forwardingGetter(key: string, field: string | undefined) {
+    const getter = this.checking;
+    if (
+      !field ||
+      field === key ||
+      inherited.has(key) ||
+      !getter ||
+      !ts.isGetAccessorDeclaration(getter) ||
+      memberKey(getter.name) !== key ||
+      getter.body?.statements.length !== 1 ||
+      ts.getJSDocTags(getter).some((t) => t.tagName.text === 'requires')
+    )
+      return;
+    const line = getter.body.statements[0]!;
+    const value = ts.isReturnStatement(line) && line.expression;
+    if (
+      value &&
+      ts.isPropertyAccessExpression(value) &&
+      value.name.text === key &&
+      !value.questionDotToken &&
+      ts.isPropertyAccessExpression(value.expression) &&
+      !value.expression.questionDotToken &&
+      value.expression.name.text === field &&
+      value.expression.expression.kind === ts.SyntaxKind.ThisKeyword
+    )
+      return getter;
+  }
+
   /** A structural argument can be any object, including an object literal. */
-  checkRecordField(key: string, parameter?: ts.ParameterDeclaration) {
+  checkRecordField(key: string, parameter?: ts.ParameterDeclaration, field?: string) {
     const problem = parameter && this.checked?.wrongStore?.(parameter, key);
     if (problem) throw new Error(problem);
-    this.accessor(undefined, key);
+    const forwarding = this.forwardingGetter(key, field);
+    if (!forwarding) this.accessor(undefined, key);
     function visit(node: ts.Node) {
-      if (ts.isAccessor(node) && couldBe(node.name, key)) throw new Error(key + ' may be an accessor');
+      if (node !== forwarding && ts.isAccessor(node) && couldBe(node.name, key))
+        throw new Error(key + ' may be an accessor');
       ts.forEachChild(node, visit);
     }
     for (const file of new Set([...this.roots, ...this.files.values()])) {
@@ -3069,8 +3101,8 @@ export class Methods {
     return mixed;
   }
 
-  /** Refuse a field for a built-in map if it can hold an object of a class that extends it, or another object. */
-  checkMap(type: ClassRef, key: string, name: string) {
+  /** Refuse a field for a built-in type if it can hold an object of a class that extends it, or another object. */
+  checkBuiltinField(type: ClassRef, key: string, name: string) {
     const cls = this.classDeclaration(type)!;
     const values = [...this.chain(cls)].flatMap((c) => storedValues(c, key)).flatMap(results);
     const other = values.map(containerOf).find((found) => found && found !== name);

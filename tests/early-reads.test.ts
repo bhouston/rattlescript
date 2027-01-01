@@ -1556,6 +1556,59 @@ test.each([
   expect(report.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
 });
 
+test('an early read leaves a receiver-independent base and sibling checkable', async () => {
+  const folder = join(directory, String(++count));
+  mkdirSync(folder);
+  const base = join(folder, 'base.js');
+  const counter = join(folder, 'counter.js');
+  const earlyFile = join(folder, 'early.js');
+  writeFileSync(
+    base,
+    `export class Base {
+  /** @returns {number}
+   * @ensures result === 1 */
+  one() { return 1; }
+}
+`,
+  );
+  const sibling = `import { Base } from './base.js';
+export class Counter extends Base {
+  /** @returns {number}
+   * @ensures result === 2 */
+  two() { return this.one() + 1; }
+}
+`;
+  writeFileSync(counter, sibling);
+  const source = `import { Base } from './base.js';
+export class Google extends Base {
+  constructor() {
+    super();
+    /** @type {string} */
+    this.previous_;
+    this.start_();
+  }
+  start_() {
+    /** @type {string} */
+    this.text_ = this.fetch_();
+  }
+  /** @returns {string} */
+  fetch_() { return this.previous_; }
+}
+`;
+  writeFileSync(earlyFile, source);
+  const run = () => verify([base, counter, earlyFile]);
+  const right = await run();
+  expect(right.verified).toEqual(['Base.one', 'Counter.two']);
+  writeFileSync(counter, sibling.replace('result === 2', 'result === 3'));
+  const wrong = await run();
+  expect(wrong.diagnostics.map((d) => d.message)).toContain('Postcondition failed');
+  writeFileSync(counter, sibling);
+  writeFileSync(earlyFile, source.replace('constructor() {', 'one() { return 0; } constructor() {'));
+  const bad = await run();
+  expect(bad.verified).not.toContain('Counter.two');
+  expect(bad.diagnostics.map((d) => d.message).join()).toMatch(early);
+});
+
 test('takes no longer for a chain of calls', async () => {
   const report = await check(js(`const t = 'a'${'.trim()'.repeat(40)}; this.x = a; this.y = this.x;`));
   expect(report.verified).toEqual(['C.read']);
@@ -1578,8 +1631,10 @@ test.each([
 });
 
 test('an unused inherited call does not connect an isolated setter to an early read on a sibling', async () => {
+  // Use receiver state so a checked call depends on the base. A literal-only
+  // base is independent even if the caller uses the return value.
   const source = `class Events {
-    dispatch() { return 1; }
+    dispatch() { return this.copy; }
   }
   class Early extends Events {
     constructor() { super(); this.copy = this.late; this.late = 1; }
@@ -1610,6 +1665,10 @@ test('an unused inherited call does not connect an isolated setter to an early r
     ),
   );
   expect(read.verified.toSorted()).toEqual(['Group.read', 'Group.setName']);
+  const literal = await run(
+    source.replace('return this.copy;', 'return 1;').replace('this.name = name;', 'this.dispatch(); this.name = name;'),
+  );
+  expect(literal.verified).toEqual(['Group.setName']);
   const wrong = await run(source.replace('this.name === name', 'this.name !== name'));
   expect(wrong.diagnostics.map((d) => d.message)).toContain('Postcondition failed');
   for (const bad of [

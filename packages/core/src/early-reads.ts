@@ -804,6 +804,52 @@ export type UnsetField = (
   by?: 'copy' | 'making',
 ) => string | undefined;
 
+/** No value from the derived object can reach a root consisting only of receiver-independent
+ * methods. Keep the refusal for every override, computed member or possible field collision. */
+function independentRoot(base: ts.ClassLikeDeclaration, derived: ts.ClassLikeDeclaration) {
+  if (
+    !ts.isClassDeclaration(base) ||
+    !base.members.length ||
+    base.heritageClauses ||
+    ts.getDecorators(base)?.length ||
+    classInvariants(base).length
+  )
+    return false;
+  const keys = new Set<string>();
+  for (const member of base.members) {
+    if (
+      !ts.isMethodDeclaration(member) ||
+      !ts.isIdentifier(member.name) ||
+      !member.body ||
+      member.parameters.length ||
+      ts.getDecorators(member)?.length ||
+      /\b(?:this|super)\b/.test(member.getFullText())
+    )
+      return false;
+    const [line] = member.body.statements;
+    if (
+      member.body.statements.length !== 1 ||
+      !line ||
+      !ts.isReturnStatement(line) ||
+      !line.expression ||
+      !(
+        ts.isLiteralExpression(line.expression) ||
+        line.expression.kind === ts.SyntaxKind.TrueKeyword ||
+        line.expression.kind === ts.SyntaxKind.FalseKeyword
+      )
+    )
+      return false;
+    keys.add(member.name.text);
+  }
+  function collision(node: ts.Node): boolean {
+    if (ts.isElementAccessExpression(node) || ts.isComputedPropertyName(node)) return true;
+    if (ts.isPropertyAccessExpression(node) && keys.has(node.name.text)) return true;
+    if (ts.isClassElement(node) && node.name && keys.has(memberKey(node.name) ?? '')) return true;
+    return !!ts.forEachChild(node, collision);
+  }
+  return !collision(derived);
+}
+
 /**
  * The classes whose objects can have a field without a value because of a read in the constructor, each with that read,
  * and the fields that the constructor does not certainly set. An object of a derived class can stand for one of its base
@@ -846,7 +892,11 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
     if (!early) return;
     const message = `\`${early.key}\` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set \`${early.key}\` first`;
     for (const at of chain)
-      if (!found.has(at) && !at.getSourceFile().isDeclarationFile) {
+      if (
+        !found.has(at) &&
+        !at.getSourceFile().isDeclarationFile &&
+        !(chain.length === 2 && at !== node && independentRoot(at, node))
+      ) {
         found.set(at, { ...location(early.node), message });
         // An isolated check of a function has only the names of its classes.
         if (ts.isSourceFile(at.parent)) stopped.set(idOf(at.parent.fileName, at.name?.text, ''), message);
