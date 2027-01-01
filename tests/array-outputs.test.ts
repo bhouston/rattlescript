@@ -285,3 +285,23 @@ export function split(l, u, a) {
   expect(await check(source, 'js')).toEqual({ verified: ['split'], messages: [] });
   expect((await check(source.replace('[l, u]', '[u, l]'), 'js')).messages).toContain('Postcondition failed');
 });
+
+test.each([
+  ['words.push({start})', 4294967294],
+  ['words.push({start}, {start})', 4294967293],
+])('give the capacity bound for %s', async (statement, bound) => {
+  const source = `type Word = {start:number}
+ /** @ensures words.length > 0 */
+ export function add(words:Word[], start:number): void {${statement};}`;
+  const result = await check(source);
+  expect(result.verified).toEqual([]);
+  expect(result.messages.join()).toContain(`Before push, prove that the array length is at most ${bound}`);
+  const guarded = source.replace('@ensures', `@requires words.length <= ${bound}\n * @ensures`);
+  expect(await check(guarded)).toEqual({ verified: ['add'], messages: [] });
+});
+
+test('pushing a record at the maximum array length throws', () => {
+  const full: { start: number }[] = [];
+  full.length = 4294967295;
+  expect(() => full.push({ start: 0 })).toThrow(RangeError);
+});
