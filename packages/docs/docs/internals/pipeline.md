@@ -976,6 +976,8 @@ For `vsc build`, `analyze` continues only if there are no diagnostics:
 
 **Isolated graphics methods.** When no library list is supplied, `selectPacks` in `load-program.ts` includes only the graphics part of the DOM pack for an isolated JavaScript input naming a WebGL or WebGPU parameter. It still filters by the approved contracts. In `method-lowering.ts`, an unshadowed graphics parameter of a standalone method contributes scalar field inputs instead of a class reference. The library call checks its argument obligations without changing class fields. `pipeline.ts` carries the library inputs into the report of trusted declarations.
 
+**Default output objects.** In `methods.ts`, `storesOnly` checks the instance field initializers even when the class has an implicit constructor. A standalone method can use such a default if initialization has no effects and `givesField` finds an initial value for each field it uses. A caller can still supply another object or an alias.
+
 **Arrays that a constructor keeps.** `keptIn` in `method-lowering.ts` finds an array parameter that a constructor only stores in a field. It becomes a boolean input that nothing reads, and the store changes no heap field. `keptArgument` refuses an array that another name could change. At the end, `lowerWith` refuses the check if any other code uses such a field.
 
 **Static registry values.** For a method returning a spread of a new Set of `Object.values` of its own static dictionary, `registryValues` checks the class binding, static declaration, element type and global names. The return creates a fresh array with an arbitrary unsigned length. The field initializer does not imply an empty registry on later calls.
