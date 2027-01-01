@@ -293,6 +293,14 @@ export function optionalPath(
     const at = lowering.expected(node.argumentExpression, scope, mode, 'number');
     return elementPath(parent, at);
   }
+  if (ts.isElementAccessExpression(node) && ts.isPropertyAccessExpression(node.expression) && !node.questionDotToken) {
+    const of = nestedCellSort(lowering, parent, node.expression);
+    if (of)
+      return {
+        ...cellOf(parent, of, lowering.expected(node.argumentExpression, scope, mode, 'number')),
+        cellField: node.expression.name.text,
+      };
+  }
   const row = rowSort(parent.sort);
   if (row && ts.isElementAccessExpression(node)) {
     const cell = cellOf(parent, row, lowering.expected(node.argumentExpression, scope, mode, 'number'));
@@ -435,6 +443,35 @@ const rowUses =
 /** The sort of the elements of an element that is an array itself. */
 export const rowSort = (sort: RecordPath['sort']) => (typeof sort === 'string' ? undefined : sort[0]?.row);
 
+/** A required scalar list of a record in a read-only traversal. The
+ * existing length column bounds the read. Missing elements, tags and
+ * optional fields need presence checks that an ordinary row does not have. */
+function nestedCellSort(lowering: Lowering, path: RecordPath, field: ts.PropertyAccessExpression): Sort | undefined {
+  const { checker, fn, policy } = lowering;
+  if (
+    !path.index ||
+    path.nil ||
+    path.optional ||
+    path.when ||
+    path.array ||
+    lowering.methods ||
+    fn.promise ||
+    policy.changes ||
+    typeof path.sort === 'string' ||
+    !lengthOnly(path.sort) ||
+    path.sort[0]?.refinement !== 'uint32' ||
+    !fn.records?.some((r) => r.array && !r.map && !r.nil && path.name === r.name + '[].' + field.name.text)
+  )
+    return;
+  const type = checker.getTypeAtLocation(field);
+  if (!checker.isArrayType(type)) return;
+  const flags = checker.getIndexTypeOfType(type, ts.IndexKind.Number)?.flags ?? 0;
+  if (flags & ts.TypeFlags.String) return 'string';
+  if (flags & ts.TypeFlags.Boolean) return 'boolean';
+  if (flags & ts.TypeFlags.BigInt) return 'bigint';
+  if (flags & ts.TypeFlags.Number && policy.defaultSort !== 'float32') return policy.defaultSort;
+}
+
 /** The way to an element of a row. See `readField`. */
 const cellOf = ({ name, ...row }: RecordPath, of: Sort, cell: Expr): RecordPath => ({
   ...row,
@@ -449,16 +486,19 @@ const cellOf = ({ name, ...row }: RecordPath, of: Sort, cell: Expr): RecordPath 
  */
 const readCell = (lowering: Lowering, path: RecordPath, cell: Expr, loc: Location): Expr => {
   const name = arrayName(path.name);
+  // A nested list is determined by the enclosing record and the field.
+  // Distinct records can share a list, but they need not.
+  const field = path.cellField ? '.' + path.cellField : '';
   return withIndex(lowering, path, (index) =>
     once(lowering, { sort: 'number', expr: cell }, ({ expr: at }) => {
       const zero: Expr = { kind: 'literal', value: 0, loc };
       const args = [read(identities(name), index, loc), at];
-      const value: Expr = { kind: 'apply', name: '#cell', sort: path.sort as Sort, args, loc };
+      const value: Expr = { kind: 'apply', name: '#cell' + field, sort: path.sort as Sort, args, loc };
       const test: Expr = {
         kind: 'binary',
         op: '&&',
         left: { kind: 'binary', op: '<=', left: zero, right: at, loc },
-        right: { kind: 'binary', op: '<', left: at, right: read(name + '[].length', index, loc), loc },
+        right: { kind: 'binary', op: '<', left: at, right: read(name + '[]' + field + '.length', index, loc), loc },
         loc,
       };
       return {
