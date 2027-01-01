@@ -84,6 +84,7 @@ Start at `lower` near the end of `frontend.ts`. It calls `lowerBody` for each fu
 | `comparators`                    | The order that a comparator such as `(a, b) => a - b` gives to `sort` and `toSorted` |
 | `lower-collections`              | `Map` and `Set`                                                                      |
 | `lower-strings`, `lower-math`    | String operations and direct or destructured `Math` calls with their contracts       |
+| `lower-process`                  | Node process bindings, platform reads, working directories and empty callbacks       |
 | `lower-node-classes`             | Node class imports, opaque storage instances and agent comparisons                   |
 | `lower-records`, `lower-objects` | Records, and objects of a library                                                    |
 | `page-state`                     | What a function forgets after it changes a library object                            |
