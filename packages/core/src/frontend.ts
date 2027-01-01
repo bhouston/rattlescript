@@ -555,26 +555,27 @@ function narrowed(lowering: Lowering, node: ts.Expression, value: Typed, mode: M
 
 // Keep the ordinary bounds obligation unless this use (or a use of the inferred const)
 // explicitly handles absence. TypeScript normally types xs[i] as the element type.
-function testsMissingIndex(lowering: Lowering, node: ts.Expression, scope: Scope): boolean {
+function testsMissingIndex(lowering: Lowering, node: ts.Expression, scope: Scope, optionalReturn = true): boolean {
   const { parent } = node;
-  if (ts.isParenthesizedExpression(parent)) return testsMissingIndex(lowering, parent, scope);
+  if (ts.isParenthesizedExpression(parent)) return testsMissingIndex(lowering, parent, scope, optionalReturn);
   if (ts.isBinaryExpression(parent)) {
     const op = parent.operatorToken.getText();
     // Between booleans, || is a test and no fallback.
     if (op === '||' && lowering.checker.getTypeAtLocation(node).flags & ts.TypeFlags.BooleanLike) return false;
     // The right operand is itself the value, as xs[j] in `xs[i] || xs[j] || 0`.
-    if (op === '??' || op === '||') return parent.left === node || testsMissingIndex(lowering, parent, scope);
+    if (op === '??' || op === '||')
+      return parent.left === node || testsMissingIndex(lowering, parent, scope, optionalReturn);
     return /^[!=]==?$/.test(op) && isUndefined(lowering, parent.left === node ? parent.right : parent.left, scope);
   }
   if (ts.isPrefixUnaryExpression(parent)) return parent.operator === ts.SyntaxKind.ExclamationToken;
   if (ts.isConditionalExpression(parent))
-    return parent.condition !== node && testsMissingIndex(lowering, parent, scope);
+    return parent.condition !== node && testsMissingIndex(lowering, parent, scope, optionalReturn);
   if (ts.isTypeOfExpression(parent)) return true;
   if (
     parent === lowering.declaration ||
     (ts.isReturnStatement(parent) && ts.findAncestor(parent, ts.isFunctionLike) === lowering.declaration)
   )
-    return !lowering.methods && !lowering.fn.arrayResult && !!sortParts(lowering.fn.sort).undefined;
+    return optionalReturn && !lowering.methods && !lowering.fn.arrayResult && !!sortParts(lowering.fn.sort).undefined;
   if (
     !ts.isVariableDeclaration(parent) ||
     !ts.isIdentifier(parent.name) ||
@@ -585,15 +586,14 @@ function testsMissingIndex(lowering: Lowering, node: ts.Expression, scope: Scope
   const type = parent.type ?? commentType(parent);
   if (type && !nilOf(lowering.checker.getTypeFromTypeNode(type)).undefined) return false;
   const symbol = lowering.checker.getSymbolAtLocation(parent.name);
-  return (
-    !!symbol &&
-    (namesOf(node.getSourceFile()).get(parent.name.text) ?? []).some(
-      (use) =>
-        use.pos > parent.end &&
-        lowering.checker.getSymbolAtLocation(use) === symbol &&
-        testsMissingIndex(lowering, use, scope),
-    )
+  if (!symbol) return false;
+  const uses = (namesOf(node.getSourceFile()).get(parent.name.text) ?? []).filter(
+    (use) => use.pos > parent.end && lowering.checker.getSymbolAtLocation(use) === symbol,
   );
+  // Returning a local as optional does not make it optional at a callback
+  // or assignment that also uses it. Keep the usual bounds check in that case.
+  const allowReturn = optionalReturn && (uses.length === 1 || uses.every((use) => takesUndefined(lowering, use)));
+  return uses.some((use) => testsMissingIndex(lowering, use, scope, allowReturn));
 }
 
 function optionalIndex(
