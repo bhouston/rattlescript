@@ -918,11 +918,19 @@ function lowerWith(
 
   // ponytail: an array that only a callee changes counts as read, so the call is refused. Write in the method itself, or
   // follow the calls here.
-  /** Whether a method can write to the elements of an array parameter. */
-  const changesArray = (method: Callable, { name }: ts.ParameterDeclaration) =>
+  /** Whether a method can write to an array parameter or store the array in a field. */
+  const needsArrayIdentity = (method: Callable, param: ts.ParameterDeclaration) =>
     some(
       method.body!,
-      (node) => ts.isElementAccessExpression(node) && node.expression.getText() === name.getText() && isWritten(node),
+      (node) =>
+        (ts.isElementAccessExpression(node) && node.expression.getText() === param.name.getText() && isWritten(node)) ||
+        (ts.isBinaryExpression(node) &&
+          node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          ts.isPropertyAccessExpression(node.left) &&
+          node.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          ts.isIdentifier(node.right) &&
+          node.right.text === param.name.getText() &&
+          numberElement(commentType(param)) === 'float64'),
     );
 
   /** What the type of a parameter says, or that of the result. A readonly array is a sequence, which is no object. */
@@ -1011,8 +1019,9 @@ function lowerWith(
     const { type, element, readonly } = array;
     // The copy imports the numeric types, and a name of the file itself is no such type.
     const numeric = numericAnnotationName(element, checker) ?? jsdocNumericName(element);
-    // An array of a numeric type that the method only reads is a sequence too.
-    const reads = readonly || (!!numeric && (ts.isArrayTypeNode(type) || (!!param && !changesArray(method, param))));
+    // A numeric array that the method only reads needs no heap identity.
+    const reads =
+      readonly || (!!numeric && (ts.isArrayTypeNode(type) || (!!param && !needsArrayIdentity(method, param))));
     const declared = reads ? undefined : numeric ? numberArray(numeric, node) : declaredType(type);
     // The names in the copy are those of the file.
     if (declared?.elements) declared.elements.file = node.getSourceFile();
@@ -3628,11 +3637,19 @@ function lowerWith(
       if (!declared) {
         const value = lowering.expression(right, scope, {});
         if (value.sort !== 'object') fail(right, 'Expected null or an object for the nullable field ' + name);
+        // A required object parameter has a non-null heap reference. Unresolved names can include null.
+        const input = value.expr.kind === 'var' && value.expr.name;
+        const presentInput =
+          value.object?.known &&
+          !value.object.unsure &&
+          input &&
+          params.some((p) => p.name === input && p.sort === 'object' && !p.nullable);
         return [
           { kind: 'const', name: owner.name, expr: object, loc },
           { kind: 'const', name: '#given' + id, expr: value.expr, loc },
-          // A type that is not known here can have null in it.
-          { kind: 'write', object: owner, field, loc },
+          presentInput
+            ? mark(owner, { kind: 'literal', value: 2n, loc })
+            : { kind: 'write', object: owner, field, loc },
         ];
       }
       const place = { object: owner, key: field.replace('.kind', ''), declared, id };
@@ -4601,6 +4618,31 @@ function lowerWith(
           }
         }
         const stored = ts.isIdentifier(right) && checker.getSymbolAtLocation(right)?.valueDeclaration;
+        if (
+          first &&
+          places.length === 1 &&
+          stored &&
+          ts.isParameter(stored) &&
+          !integers &&
+          ts.isBinaryExpression(right.parent) &&
+          ts.isPropertyAccessExpression(right.parent.left) &&
+          right.parent.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          declaration.parameters.includes(stored) &&
+          !stored.dotDotDotToken &&
+          first.declared.field?.owner &&
+          !first.declared.sequence &&
+          numberElement(commentType(method.parameters[declaration.parameters.indexOf(stored)]!)) === 'float64' &&
+          numberElement(methods.fieldTypeNode(first.declared.field.owner, first.key)) === 'float64'
+        )
+          return [
+            {
+              kind: 'write',
+              object: first.object,
+              field: first.key,
+              value: assigned(value(), first.declared, right),
+              loc,
+            },
+          ];
         if (constructs && stored && ts.isParameter(stored))
           fail(
             right,

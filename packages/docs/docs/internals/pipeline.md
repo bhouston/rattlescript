@@ -611,6 +611,8 @@ For a function with result type `any` that always returns an empty object litera
 
 **Filled arrays.** For `new Array(n).fill(x)`, `denseFill` recognizes the two standard operations together. The `filled` expression checks the length against the unsigned 32-bit range. It evaluates the fill value once, even when the length is zero, and every in-bounds read gives that value. A partial fill could leave holes and does not qualify.
 
+**Object presence in optional fields.** When a method stores a required parameter of a known object type, `storeNullish` in `method-lowering.ts` writes the presence tag for a value. Other object expressions with uncertain nullability still leave the tag unknown.
+
 **Optional array results of methods.** For a synchronous method without checked callers or overrides, `method-lowering.ts` uses the presence field and array result of a free function. The same return lowering and contract checks apply to both. If a method returns a field directly, the heap retains the reference so the contract can compare the presence of the result with the presence of the field.
 
 **Record arrays in class calls.** A standalone rest parameter uses the same columns as a single array argument. For a constructor that only stores its array, `method-lowering.ts` accepts an array literal of named parameters and passes its length. The constructor allocates a fresh heap array with that length and unknown elements.
@@ -1000,6 +1002,8 @@ For `vsc build`, `analyze` continues only if there are no diagnostics:
 ## Methods and classes
 
 **Isolated graphics methods.** When no library list is supplied, `selectPacks` in `load-program.ts` includes only the graphics part of the DOM pack for an isolated JavaScript input naming a WebGL or WebGPU parameter. It still filters by the approved contracts. In `method-lowering.ts`, an unshadowed graphics parameter of a standalone method contributes scalar field inputs instead of a class reference. The library call checks its argument obligations without changing class fields. `pipeline.ts` carries the library inputs into the report of trusted declarations.
+
+**Stores of numeric array parameters.** For a direct assignment of an `Array<float64>` parameter to a field of that type, `needsArrayIdentity` in `method-lowering.ts` keeps the parameter on the object heap. The field then holds the same reference, so reads of its length and cells see changes through either name.
 
 **Arrays that a constructor keeps.** `keptIn` in `method-lowering.ts` finds an array parameter that a constructor only stores in a field. It becomes a boolean input that nothing reads, and the store changes no heap field. `keptArgument` refuses an array that another name could change. At the end, `lowerWith` refuses the check if any other code uses such a field.
 
