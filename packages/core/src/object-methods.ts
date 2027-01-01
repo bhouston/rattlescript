@@ -88,75 +88,158 @@ function replacement(d: ts.VariableDeclaration, object: ts.ObjectLiteralExpressi
   return undefined;
 }
 
+type Embedded = ts.ArrowFunction | ts.FunctionExpression;
+type Site = {
+  member: ts.ObjectLiteralElementLike | Embedded;
+  copied: string;
+  context?: string;
+  exported?: ts.ExportAssignment;
+  replaced?: () => string | undefined;
+};
+
+/** Only expressions evaluated at module scope. Do not lift a function out of a closure. */
+function* sites(source: ts.SourceFile): Generator<Site> {
+  for (const statement of source.statements) {
+    if (ts.isExportAssignment(statement) && !statement.isExportEquals) {
+      const value = unwrap(statement.expression);
+      if (ts.isObjectLiteralExpression(value)) {
+        for (const member of value.properties) {
+          const key = member.name;
+          yield {
+            member,
+            exported: statement,
+            copied: 'default' + dot + (key && ts.isIdentifier(key) ? key.text : ''),
+            replaced: () =>
+              key &&
+              ts.isIdentifier(key) &&
+              value.properties.some(
+                (other) => other !== member && (!other.name || (memberKey(other.name) ?? key.text) === key.text),
+              )
+                ? `Another member may replace default.${key.text}`
+                : undefined,
+          };
+        }
+      } else if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+        const member = value.right;
+        if (ts.isArrowFunction(member) || ts.isFunctionExpression(member))
+          yield { member, exported: statement, copied: 'default' + dot + (member.name?.text ?? 'function') };
+      }
+      continue;
+    }
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const d of statement.declarationList.declarations) {
+      const value = d.initializer && unwrap(d.initializer);
+      if (!value || !ts.isIdentifier(d.name)) continue;
+      const owner = d.name.text;
+      const object = frozenValue(value)?.node;
+      if (object && ts.isObjectLiteralExpression(object)) {
+        for (const member of object.properties) {
+          const method = methodOf(member);
+          yield {
+            member,
+            copied: owner + dot + method?.name.text,
+            ...(method && d.type && { context: `typeof ${owner}.${method.name.text}` }),
+            ...(method && { replaced: () => replacement(d, object, method.name) }),
+          };
+        }
+      } else if (statement.declarationList.flags & ts.NodeFlags.Const) {
+        const list = ts.isArrayLiteralExpression(value)
+          ? value.elements
+          : ts.isCallExpression(value)
+            ? value.arguments
+            : [];
+        for (const [index, member] of list.entries())
+          if (ts.isArrowFunction(member) || ts.isFunctionExpression(member))
+            yield {
+              member,
+              copied: owner + dot + (ts.isArrayLiteralExpression(value) ? 'element' : 'argument') + index,
+            };
+      }
+    }
+  }
+}
+
 /** Copy the methods with contracts, and hide the contracts of the originals. Undefined if there are none. */
 export function copyObjectMethods(source: ts.SourceFile): CopiedMethods | undefined {
   const { text } = source;
   const problems: CopiedMethods['problems'] = [];
   const pieces: { from: number; text: string; copy?: boolean }[] = [];
   const chars = text.split('');
-  for (const statement of source.statements.filter(ts.isVariableStatement))
-    for (const d of statement.declarationList.declarations) {
-      const object = d.initializer && frozenValue(d.initializer)?.node;
-      if (!object || !ts.isObjectLiteralExpression(object) || !ts.isIdentifier(d.name)) continue;
-      for (const member of object.properties) {
-        const tags = ts.getJSDocTags(member).map(({ tagName }) => tagName.text);
-        if (!tags.some((tag) => ['requires', 'ensures', 'decreases'].includes(tag))) continue;
-        const method = methodOf(member);
-        const at = (member.name ?? member).getStart();
-        const refuse = (message: string) => problems.push({ offset: at, message });
-        const start = (member as ts.Node & { jsDoc?: ts.JSDoc[] }).jsDoc?.[0]?.getStart();
-        if (!method || start === undefined) {
-          refuse(
-            'In an object, a contract works only in the comment before a method or a function field with a plain name. Write a top-level function',
-          );
-          continue;
-        }
-        const { name, fn } = method;
-        const comment = text.slice(start, member.getStart());
-        const contracts = member.getFullText().match(contractText)?.join(' ') ?? '';
-        const receiver = usesReceiver(fn) || /\bthis\b/.test(contracts);
-        const ownName = ts.isFunctionExpression(fn) ? fn.name : undefined;
-        const reason = receiver
-          ? `${d.name.text}.${name.text} uses this, which depends on how it is called. Move the values that it needs to constants of the module, or declare a class`
-          : ownName && (usesName(fn, ownName) || contracts.match(/[\w$\u0080-\uffff]+/g)?.includes(ownName.text))
-            ? `${d.name.text}.${name.text} uses its own name ${ownName.text}, which only that function expression declares. Write a top-level function, and use it in the object`
-            : tags.includes('trusted')
-              ? '@trusted works only on a top-level function or a method of a class'
-              : text.includes(dot)
-                ? `The file contains the letter ${dot}, which the check of object methods reserves`
-                : replacement(d, object, name);
-        if (reason) {
-          refuse(reason);
-          continue;
-        }
-        // Only the copy keeps its contracts. The types in the comment of the original still count.
-        const { pos, end } = member;
-        for (const block of text.slice(pos, end).matchAll(/\/\*\*[\s\S]*?\*\//g))
-          for (const tag of block[0].matchAll(
-            /@(?!param\b|returns?\b|type\b|template\b|typedef\b|property\b|this\b)(?=\w)/g,
-          ))
-            chars[pos + block.index + tag.index] = ' ';
-        const copied = d.name.text + dot + name.text;
-        const put = (from: number, inserted: string) => pieces.push({ from, text: inserted });
-        const copy = (from: number, to: number) => pieces.push({ from, text: text.slice(from, to), copy: true });
-        put(start, '\n');
-        pieces.push({ from: start, text: comment, copy: true });
-        if (ts.isArrowFunction(fn)) {
-          // Keep contextual typing when the copy leaves the annotated object literal.
-          const context = d.type && fn.parameters.some((p) => !p.type) ? `: typeof ${d.name.text}.${name.text}` : '';
-          put(name.getStart(), `const ${copied}${context} = `);
-          copy(fn.getStart(), fn.end);
-          put(fn.end, ';\n');
-        } else {
-          put(name.getStart(), `${fn.modifiers?.length ? 'async ' : ''}function ${copied}`);
-          const open = fn
-            .getChildren()
-            .find((n) => [ts.SyntaxKind.OpenParenToken, ts.SyntaxKind.LessThanToken].includes(n.kind))!;
-          copy(open.getStart(), fn.end);
-          put(fn.end, '\n');
-        }
-      }
+  const defaults = new Set<ts.ExportAssignment>();
+  for (const { member, copied, context, replaced, exported } of sites(source)) {
+    const tags = ts.getJSDocTags(member).map(({ tagName }) => tagName.text);
+    if (!tags.some((tag) => ['requires', 'ensures', 'decreases'].includes(tag))) continue;
+    const method =
+      ts.isArrowFunction(member) || ts.isFunctionExpression(member)
+        ? !member.asteriskToken && { name: member, fn: member }
+        : methodOf(member);
+    const at = (member.name ?? member).getStart();
+    const refuse = (message: string) => problems.push({ offset: at, message });
+    const start = (member as ts.Node & { jsDoc?: ts.JSDoc[] }).jsDoc?.[0]?.getStart();
+    if (!method || start === undefined) {
+      refuse(
+        'In an object, a contract works only in the comment before a method or a function field with a plain name. Write a top-level function',
+      );
+      continue;
     }
+    const { name, fn } = method;
+    const comment = text.slice(start, member.getStart());
+    const contracts = member.getFullText().match(contractText)?.join(' ') ?? '';
+    const receiver = usesReceiver(fn) || /\bthis\b/.test(contracts);
+    const ownName = ts.isFunctionExpression(fn) ? fn.name : undefined;
+    const reason = receiver
+      ? `${shownName(copied)} uses this, which depends on how it is called. Move the values that it needs to constants of the module, or declare a class`
+      : ownName && (usesName(fn, ownName) || contracts.match(/[\w$\u0080-\uffff]+/g)?.includes(ownName.text))
+        ? `${shownName(copied)} uses its own name ${ownName.text}, which only that function expression declares. Write a top-level function, and use it in the object`
+        : tags.includes('trusted')
+          ? '@trusted works only on a top-level function or a method of a class'
+          : text.includes(dot)
+            ? `The file contains the letter ${dot}, which the check of object methods reserves`
+            : replaced?.();
+    if (reason) {
+      refuse(reason);
+      continue;
+    }
+    if (exported && !defaults.has(exported)) {
+      // Give the exported expression the same checks as a module constant. The
+      // inserted name must be fresh and the header must contain no comments.
+      const start = exported.getStart();
+      const header = text.slice(start, exported.expression.getStart());
+      const binding = 'vsData';
+      if (text.includes(binding) || /\\u/.test(text) || !/^export[ \t]+default[ \t]+$/.test(header)) {
+        refuse('Give the default export a name and export it separately');
+        continue;
+      }
+      chars.splice(start, header.length, ...`const ${binding} =`.padEnd(header.length).split(''));
+      pieces.push({ from: start, text: `\n;export default ${binding};\n` });
+      defaults.add(exported);
+    }
+    // Only the copy keeps its contracts. The types in the comment of the original still count.
+    const { pos, end } = member;
+    for (const block of text.slice(pos, end).matchAll(/\/\*\*[\s\S]*?\*\//g))
+      for (const tag of block[0].matchAll(
+        /@(?!param\b|returns?\b|type\b|template\b|typedef\b|property\b|this\b)(?=\w)/g,
+      ))
+        chars[pos + block.index + tag.index] = ' ';
+    const put = (from: number, inserted: string) => pieces.push({ from, text: inserted });
+    const copy = (from: number, to: number) => pieces.push({ from, text: text.slice(from, to), copy: true });
+    put(start, '\n');
+    pieces.push({ from: start, text: comment, copy: true });
+    if (ts.isArrowFunction(fn)) {
+      // Keep contextual typing when the copy leaves the annotated object literal.
+      const signature = context && fn.parameters.some((p) => !p.type) ? `: ${context}` : '';
+      put(name.getStart(), `const ${copied}${signature} = `);
+      copy(fn.getStart(), fn.end);
+      put(fn.end, ';\n');
+    } else {
+      put(name.getStart(), `${fn.modifiers?.length ? 'async ' : ''}function ${copied}`);
+      const open = fn
+        .getChildren()
+        .find((n) => [ts.SyntaxKind.OpenParenToken, ts.SyntaxKind.LessThanToken].includes(n.kind))!;
+      copy(open.getStart(), fn.end);
+      put(fn.end, '\n');
+    }
+  }
   if (!pieces.length && !problems.length) return;
   const starts: number[] = [];
   let result = chars.join('');

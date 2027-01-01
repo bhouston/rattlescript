@@ -1648,6 +1648,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   const loc = location(node);
   const end = unreachable.get(node.parent);
   if (end && end.pos < node.pos) return [];
+  if (ts.isEmptyStatement(node)) return [];
   if (claimsNever(node, checker)) {
     if (ts.isBlock(node.parent) || ts.isCaseOrDefaultClause(node.parent)) unreachable.set(node.parent, node);
     return [{ kind: 'assert', expr: { kind: 'literal', value: false, loc }, refinement: 'never', loc }];
