@@ -217,11 +217,14 @@ export function scalar(
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken)
     return { sort: 'boolean', expr: { loc, kind: 'unary', op: '!', operand: condition(node.operand) } };
   if (ts.isPrefixUnaryExpression(node)) {
-    const { sort, expr: operand } = expression(node.operand);
+    const value = expression(node.operand);
+    const { sort, expr: operand } = value;
     const op = ts.tokenToString(node.operator);
     if (sort === 'object') fail(node, references);
     if (sort === 'unknown' && op === '+') return { sort: 'float64', expr: convertAny(operand, 'float64') };
     if (sort === 'unknown') fail(node, untested(op!));
+    const number = op === '+' && optionalNumber(value);
+    if (number) return number;
     if (isNullable(sort)) fail(node, `Expected a value for ${op}, got ${sort}. ${compareFirst}`);
     if (isGeneric(sort)) fail(node, opaque(op!, sort));
     if (op === '~') {
@@ -290,9 +293,7 @@ export const opaque = (operation: string, sort: Sort) =>
 const references = 'Objects support only === and !==';
 export const wordOperators = ['&', '|', '^', '<<', '>>', '>>>'];
 const wordOperands =
-  'Bitwise operators require number operands. A bigint supports & with a low-bit mask, and << and >> with a literal count';
-// The result has a numeral of this many bits. A variable count would need 2 ** n, which the solver cannot relate to n.
-const maxShift = 1024n;
+  'Bitwise operators require number operands. A bigint supports & with a low-bit mask, and << and >> with a count from 0n to 1024n';
 /** The result of a 32-bit operator, which is an integer. Without mixed arithmetic every number is binary64. */
 export function word(expr: Expr, floating: boolean): Typed {
   if (!floating) return { sort: 'number', expr };
@@ -424,6 +425,40 @@ export function convertAny(operand: Expr, to: 'float64' | 'string', primitive = 
         ];
   return choice(operand, value, results, last);
 }
+
+/** What JavaScript makes of a text that can be null or undefined, which count as `none(value)`. Undefined for other sorts. */
+function ofOptionalText({ sort, expr }: Typed, of: (text: Expr) => Expr, none: (nil: null | undefined) => Expr) {
+  const { base, ...nil } = sortParts(sort);
+  if (base !== 'string' || !isNullable(sort)) return;
+  const { loc } = expr;
+  const value = { kind: 'var', name: '__verifyscript_optional', loc } as const;
+  const results = ([null, undefined] as const)
+    .filter((none) => nil[`${none}`])
+    .map((nil): [is: Expr, result: Expr] => [
+      { kind: 'binary', op: '===', left: value, right: { kind: 'literal', value: nil, loc }, loc },
+      none(nil),
+    ]);
+  return choice(expr, value, results, of({ kind: 'convert', target: 'string', operand: value, loc }));
+}
+
+/** `Number(x)` or `+x` of a text that can be null, which gives 0, or undefined, which gives NaN. */
+export function optionalNumber(value: Typed): Typed | undefined {
+  const { loc } = value.expr;
+  const expr = ofOptionalText(
+    value,
+    (operand) => ({ kind: 'coerce', to: 'float64', operand, text: true, loc }),
+    (nil) => ({ kind: 'literal', value: Number(nil), floating: true, loc }),
+  );
+  return expr && { sort: 'float64', expr };
+}
+
+/** The text that `parseFloat(x)` and `parseInt(x)` read. */
+export const parsedText = (value: Typed): Expr | undefined =>
+  ofOptionalText(
+    value,
+    (text) => text,
+    (nil) => ({ kind: 'literal', value: String(nil), loc: value.expr.loc }),
+  );
 
 /** The first of these results whose test holds for a value, which is evaluated once. */
 function choice(operand: Expr, value: Expr & { kind: 'var' }, results: [is: Expr, result: Expr][], last: Expr): Expr {
@@ -563,16 +598,11 @@ export function binary(
         if (mask >= 0n && (mask & (mask + 1n)) === 0n)
           return { sort: 'bigint', expr: { loc, kind: 'binary', op, left: a.expr, right: b.expr } };
       }
-      if (op === '>>>') fail(node, '>>> throws a TypeError for a bigint. Use >>');
-      if (op === '<<' || op === '>>') {
-        const count = b.expr.kind === 'literal' ? b.expr.value : undefined;
-        if (typeof count !== 'bigint' || count > maxShift)
-          fail(
-            rightNode,
-            `A bigint can be shifted only by a literal count from 0n to ${maxShift}n. For another left shift, pass the power of two as a parameter and multiply by it`,
-          );
+      if (op === '|' || op === '^')
         return { sort: 'bigint', expr: { loc, kind: 'binary', op, left: a.expr, right: b.expr } };
-      }
+      if (op === '>>>') fail(node, '>>> throws a TypeError for a bigint. Use >>');
+      if (op === '<<' || op === '>>')
+        return { sort: 'bigint', expr: { loc, kind: 'binary', op, left: a.expr, right: b.expr } };
     }
     // Each operand converts from its own sort, so neither is widened first.
     if (!numeric(a.sort)) fail(leftNode, wordOperands);

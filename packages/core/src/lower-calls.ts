@@ -49,7 +49,7 @@ import { parameterCall } from './function-parameters.js';
 import { builtIn } from './extensions.js';
 import { harmless } from './harmless.js';
 import { isFunctionValue, strip } from './inner-functions.js';
-import { changesArgument, functionArgument, isScalar } from './local-functions.js';
+import { changesArgument, functionArgument, isScalar, returnsClosure } from './local-functions.js';
 import { collectionFields, objectLiteralDefault, parameterKey } from './records.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { entryOnly, entryScalars, isEntryCall } from './entry-value.js';
@@ -760,10 +760,14 @@ export function functionCall(
       fail(node, `Cannot check ${declaredName(fn.name)} because ${declaredName(callee)} has no checked signature`);
     return fail(node, 'Only direct calls to verified functions are supported');
   }
+  if (returnsClosure(target.declaration, lowering.checker))
+    fail(node, 'A returned closure has no checked call contract or stable identity');
   if (givesPromise(target.declaration)) {
     refuseUnawaited(lowering, node);
     refuseKept(lowering, node, target);
   }
+  if (target.fn.params.some((p) => p.name.includes('.#symbol:')))
+    fail(node, 'A checked call cannot supply symbol-keyed fields');
   if (target.uncallable)
     fail(
       node,
@@ -786,11 +790,6 @@ export function functionCall(
   else if ((mode.inContract && !mode.loopTest) || mode.quantified || fn.spec || fn.lemma)
     fail(node, 'Calls inside contracts are unsupported');
   if (hasIdentityMap(target.fn)) fail(node, 'Calls to functions with object map parameters are unsupported');
-  if (target.fn.records && collectionFields(target.fn.records))
-    fail(
-      node,
-      'Pass the Map or Set as a separate parameter instead of calling a function that reads a collection field',
-    );
   // A collection result may be the argument itself. Do not allow a caller to treat it as a fresh mutable array.
   if (target.fn.collectionResult)
     fail(node, 'Calls returning a Map or Set are unsupported because the result can share storage with an argument');
@@ -804,6 +803,47 @@ export function functionCall(
   // Record parameters are flattened into one input per field.
   const parameters = target.declaration.parameters.slice(offset, generic ? -1 : undefined);
   const inputs = parameters.map(parameterKey);
+  // Ordinary record projection can forward the ordered values of a Set
+  // only when the caller already knows the same Set invariants.
+  for (const record of target.fn.records ?? []) {
+    if (!collectionFields([record])) continue;
+    const position = inputs.indexOf(record.name);
+    const arg = position < 0 ? undefined : node.arguments[position + offset];
+    const symbol = arg && ts.isIdentifier(arg) && checker.getSymbolAtLocation(arg);
+    const source = symbol && lowering.recordParams.get(symbol);
+    const fields =
+      source &&
+      !source.array &&
+      !source.nil &&
+      !source.index &&
+      typeof source.sort !== 'string' &&
+      symbol.valueDeclaration &&
+      ts.isParameter(symbol.valueDeclaration) &&
+      source.sort;
+    if (
+      !fields ||
+      record.array ||
+      record.nil ||
+      typeof record.sort === 'string' ||
+      !record.sort.every((field) => {
+        if (!collectionFields([field])) return true;
+        const own = fields.find((f) => f.name === field.name);
+        return (
+          field.collection === 'Set' &&
+          !field.nil &&
+          !field.when &&
+          own?.collection === 'Set' &&
+          !own.nil &&
+          !own.when &&
+          own.sort === field.sort
+        );
+      })
+    )
+      fail(
+        node,
+        'Pass the Map or Set as a separate parameter or forward a record parameter with matching required Set fields',
+      );
+  }
   // Omitted trailing arguments take their constant defaults or are undefined.
   const defaults = parameters.map((p) => objectLiteralDefault(p, checker, lowering.constants) ?? p.initializer);
   const unreadInputs = parameters.map((p) => unreadParameter(p, checker));

@@ -186,6 +186,7 @@ The invariant runs with the loop, so it cannot use `old`. Keep an entry value in
 - In a method with a loop, a write to such a field must go through `this`, a parameter, or a field path that the method does not replace.
 - A loop without an invariant that runs a fixed number of times, at most 64, is checked iteration by iteration. For any other loop without one, VerifyScript guesses the bounds of the counter, as in a function, and a field that the loop writes keeps only its declared type.
 - Readonly arrays, local arrays, `Map` and `Set` work as in a function, but a method with a readonly array parameter cannot write an element or the length of an array.
+- A `switch` on a receiver field, as in `switch (this.mode)`, accepts constant labels and a returning default.
 - A numeric `switch` can return one receiver field per case, or assign a parameter to one field and break, followed by `return this`. Each case needs a distinct safe integer label. With a default that throws, VerifyScript has to prove that the selector matches a case.
 - Early returns must yield scalars of matching type or the same object.
 - Required numeric fields are defined, so a check such as `v.w !== undefined` covers only the numeric-field variant of an API.

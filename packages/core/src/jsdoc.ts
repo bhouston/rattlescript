@@ -28,7 +28,7 @@ import {
   hasContractTag,
 } from './contract-expression.js';
 import ts from 'typescript';
-import { lemmaTag, commentReturnType } from './syntax.js';
+import { flowSyntax, lemmaTag, commentReturnType } from './syntax.js';
 import { typescriptFile, methodFile } from './extensions.js';
 import { declaredNames, entryDeclaration, nativeCall, snapshotCall } from './entry-value.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
@@ -357,7 +357,12 @@ const trustedElsewhere =
 
 const predicate = ts.SyntaxKind.TypePredicate;
 /** Insert the clauses of each contract as calls at the start of the body, and map positions back. */
-function insertClauses(file: string, input: string, functions: readonly Contracted[], projected = false) {
+function insertClauses(
+  file: string,
+  input: string,
+  functions: readonly Contracted[],
+  projected: boolean | 'flow' = false,
+) {
   const spans: {
     start: number;
     end: number;
@@ -495,9 +500,10 @@ function insertClauses(file: string, input: string, functions: readonly Contract
         if (fn && isGenerator(fn)) resultType = (written && yielded(written)?.getText()) ?? 'any';
         else if (method ? isAsync(node) : fn && (isAsync(fn) || (written && promised(written))))
           resultType = 'Awaited<' + resultType + '>';
-        text += typescriptFile.test(file)
-          ? '(result: ' + resultType + ') => '
-          : '/** @param {' + resultType + '} result */ (result) => ';
+        text +=
+          projected === 'flow' || typescriptFile.test(file)
+            ? '(result: ' + resultType + ') => '
+            : '/** @param {' + resultType + '} result */ (result) => ';
       }
       // `assert` narrows the types after it. Without that, the comment cannot hide a type error.
       if (kind === 'assert') text += '(';
@@ -1052,7 +1058,7 @@ function annotateText(
   packTypes: ReadonlySet<string> = new Set(),
   // A projection drops a module's own forall, which must not become the quantifier. `ownFunction` has rejected
   // a contract that calls the module's own version of the others, and code cannot call the contract function.
-  projected = false,
+  projected: boolean | 'flow' = false,
   // Declarations that an isolated projection leaves out, because a comment hides a type error.
   untrusted: ReadonlySet<string> = new Set(),
   // A projection needs this to check classes.
@@ -1168,11 +1174,12 @@ function annotateText(
   if (project) {
     const problem = rejected();
     if (problem) return problem;
+    const typed = !classesOnly && flowSyntax(source);
     const parsed = isolate(
       source,
       unbound,
       diagnostic,
-      (text) => annotate(file, text, false, false, undefined, undefined, true),
+      (text) => annotate(file, text, false, false, undefined, undefined, typed ? 'flow' : true),
       float64,
       usage,
       classesOnly,
@@ -1184,6 +1191,7 @@ function annotateText(
     const { problems } = parsed;
     return {
       ...parsed,
+      ...(typed && { flow: true }),
       ...(problems && { problems: problems.map(asWritten) }),
       labeled,
       original: (d) => labeled(asWritten(parsed.original(d))),
