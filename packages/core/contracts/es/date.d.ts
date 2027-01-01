@@ -60,8 +60,9 @@ interface Date {
 
 interface DateConstructor {
   /**
-   * The clock of the host can be set to any time, also between two calls.
-   * @ensures -8640000000000000 <= result && result <= 8640000000000000
+   * https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.now
+   * Assume the host clock stays at least four days inside both time limits.
+   * @ensures -8639999654400000 <= result && result <= 8639999654400000
    */
   now(): float64;
 

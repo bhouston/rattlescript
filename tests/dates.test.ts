@@ -212,6 +212,47 @@ export function g(x: number): number {
   expect((await check(source('now'))).messages).toEqual(['Postcondition failed']);
 });
 
+test('a fresh clock sample gives a valid year', async () => {
+  await expectProofPair({
+    source: `/** @ensures target: !Number.isNaN(result) */
+export function subject(): number { const now = new Date(); return now.getFullYear(); }`,
+    property: '!Number.isNaN(result)',
+    replacement: 'Number.isNaN(result)',
+    witness: {},
+  });
+  expect((await check(f('', 'return +new Date() === +new Date() ? 1 : 0;', 'result === 1'))).messages).toEqual([
+    'Postcondition failed',
+  ]);
+  expect((await check(f('', 'return 1;', '+new Date() === 1'))).messages[0]).toContain('only in executable code');
+});
+
+test('the clock leaves room for local midnight', async () => {
+  await expectProofPair({
+    source: `/** @ensures target: !Number.isNaN(+result) */
+export function subject(): Date {
+  const today = new Date(Date.now());
+  today.setHours(0, 0, 0, 0);
+  return today;
+}`,
+    property: '!Number.isNaN(+result)',
+    replacement: 'Number.isNaN(+result)',
+    witness: {},
+  });
+});
+
+test('a JS function returns the current date when the time is missing', async () => {
+  const source = `/**
+ * @param {number | undefined} time
+ * @returns {Date}
+ * @ensures implies(time === 0, result.getTime() === 0)
+ */
+export const parse = (time) => {
+  if (time === undefined) return new Date();
+  return new Date(time);
+};`;
+  expect(await check(source, 'a.js')).toEqual({ verified: ['parse'], messages: [] });
+});
+
 const only =
   'new Date(x) is supported only as the value of a const, as a result, or where its time value is used at once';
 const change = 'is supported only for a Date that the function makes itself, as in const d = new Date(x)';
@@ -241,8 +282,7 @@ test.each([
   ['x: number', 'const e = new Date(x); e.setHours(0, undefined); return 1;', 'undefined'],
   ['x: number', 'const e = new Date(x); e.setDate(...([1] as [number])); return 1;', 'Expected one argument'],
   ['x: number', 'return maybe(new Date(x));', only],
-  ['', 'return +new Date();', 'new Date needs one argument'],
-  ['x: [number, number]', 'return +new Date(...x);', 'new Date needs one argument'],
+  ['x: [number, number]', 'return +new Date(...x);', 'new Date takes no arguments'],
   ['', "return Date.parse('2020');", 'Unsupported library method DateConstructor.parse'],
   ['x: string', 'return Date.parse(x);', 'Unsupported library method DateConstructor.parse'],
   ['d: Date = new Date(0)', 'return +d;', 'Parameter defaults must be closed constant expressions'],

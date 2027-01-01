@@ -20,8 +20,16 @@ function timeValue(lowering: Lowering, node: ts.Expression, scope: Scope, mode: 
   const loc = location(node);
   if (isDateCall(node, checker)) {
     const [value, ...others] = node.arguments ?? [];
-    if (!value || others.length >= parts.length || node.arguments!.some(ts.isSpreadElement))
-      return fail(node, 'new Date needs one argument, which is a number, a string or a Date, or two to seven numbers');
+    if (!value) {
+      const spec = lowering.libs.get('DateConstructor')?.external.get('now');
+      if (!spec || (!lowering.mixed && !lowering.float64))
+        return fail(node, 'new Date() requires the ES pack and float64 mode');
+      if (lowering.proofContext(mode) || mode.quantified)
+        return fail(node, 'new Date() is supported only in executable code because the clock can change');
+      return { kind: 'external', receiver: 'Date', spec, args: [], loc };
+    }
+    if (others.length >= parts.length || node.arguments!.some(ts.isSpreadElement))
+      return fail(node, 'new Date takes no arguments, one number, string or Date, or two to seven numbers');
     if (others.length) {
       if (mode.quantified || lowering.fn.spec)
         fail(node, 'new Date(year, month) is unsupported here, because each call can have another offset from UTC');

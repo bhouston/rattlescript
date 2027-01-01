@@ -138,7 +138,7 @@ Pass a [Date](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-prope
 
 [`Date.UTC`](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.utc) returns a whole time value or NaN. A year from 1970 to 275759 gives a nonnegative result when the other arguments are omitted or in range. The ranges are 0–11 for the month, 1–31 for the day of the month, 0–23 for the hour, 0–59 for minutes and seconds, and 0–999 for milliseconds. A day such as February 31 rolls over into the next month and stays in bounds.
 
-`Date.now()` gives a whole number between −8.64e15 and 8.64e15, never NaN, in executable code. That is the range of a time value in the language, so the result can be negative. Each call gives an unrelated value, because the clock of the host can be set back.
+[`Date.now()`](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.now) and `new Date()` read the host clock in executable code. The time is a whole number, never NaN. The pack assumes that it stays at least four days inside the language limits of ±8.64e15 milliseconds, so setting local midnight keeps the time valid. This extra assumption excludes clocks set near either limit. Each call gives an unrelated value, because the clock of the host can be set back.
 
 After a NaN check, a value marked as a whole number can be assigned to an `int`. `getTime()` and `valueOf()` give the same time value each time. For a `Date` that the function makes with `new Date(x)`, other getters give equal results for equal times. For any other `Date`, each call gives an unrelated result, so store it in a local. A NaN check on one getter also holds for the others of the same `Date`. See [Dates](../../../docs/docs/supported/dates.md) for `new Date(x)` and for what is unsupported.
 
