@@ -3729,7 +3729,7 @@ export function lower(
                     );
                   }) ||
                     array(resultType(node, checker)) ||
-                    !!pairShape(presentType(resultType(node, checker), checker), checker, float64Policy) ||
+                    !!pairShape(presentType(resultType(node, checker), checker), checker, float64Policy, true) ||
                     (forceMixed === 'results' &&
                       (givesArrays(node, checker) || givesNamedObject(node, checker) || infersLoops(node, checker)))))
               : forceMixed,

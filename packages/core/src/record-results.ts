@@ -476,7 +476,7 @@ export function objectResult(
       : undefined;
   const single =
     tagged ??
-    pairShape(own, checker, policy) ??
+    pairShape(own, checker, policy, true) ??
     (nil.null ? presentRecordShape(own, checker, policy, reads) : undefined);
   if (single) return { sort: single, ...(missing && { nil: nullable('boolean', nil) as Nullable }) };
   if (missing || !claimed || !arrayKeys(whole, checker).size || schemaElement(type, checker, policy)) return;
