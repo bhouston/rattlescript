@@ -237,7 +237,8 @@ function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker:
         (value) =>
           closed(value, checker, constants) ||
           (table.kind === 'object' &&
-            (ts.isRegularExpressionLiteral(value) ||
+            (value.kind === ts.SyntaxKind.NullKeyword ||
+              ts.isRegularExpressionLiteral(value) ||
               importedArray(value, checker) ||
               !!arrowIn(value) ||
               (!isNative(d.getSourceFile()) &&
@@ -1100,6 +1101,24 @@ export function symbolConstant(d: ts.VariableDeclaration, checker: ts.TypeChecke
   );
 }
 
+/** A standard function is truthy, so a fallback function is never evaluated. */
+export function builtinAlias(value: ts.Expression, checker: ts.TypeChecker) {
+  if (ts.isIdentifier(value) && ['Object', 'isNaN', 'isFinite'].includes(value.text) && globalObject(value, checker))
+    return value;
+  const member =
+    ts.isBinaryExpression(value) &&
+    value.operatorToken.kind === ts.SyntaxKind.BarBarToken &&
+    (ts.isFunctionExpression(value.right) || ts.isArrowFunction(value.right))
+      ? value.left
+      : value;
+  if (
+    ts.isPropertyAccessExpression(member) &&
+    ['Date.now', 'Object.keys'].includes(member.getText()) &&
+    globalObject(member.expression, checker)
+  )
+    return member;
+}
+
 // A private instance cannot acquire an own segment method or escape to unchecked code.
 function privateSegmenter(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
   const made = d.initializer;
@@ -1156,9 +1175,10 @@ export function constant(
       (closed(d.initializer, checker, constants, files) ||
         constantText(d.initializer, checker, constants, d.pos) !== undefined ||
         (kind === ts.NodeFlags.Const &&
-          ts.isPropertyAccessExpression(d.initializer) &&
-          d.initializer.getText() === 'Array.isArray' &&
-          globalObject(d.initializer.expression, checker)));
+          (!!builtinAlias(d.initializer, checker) ||
+            (ts.isPropertyAccessExpression(d.initializer) &&
+              d.initializer.getText() === 'Array.isArray' &&
+              globalObject(d.initializer.expression, checker)))));
     const type = d.type ?? commentType(d);
     const table = !known && moduleTable(d, checker, constants, files);
     const regex = regexConstant(d, checker, constants);
@@ -1285,7 +1305,15 @@ export function loadsNothing(node: ts.Node, verbatim: boolean) {
 }
 
 /** Whether declarations give the type of a file that is not code: `declare module '*.frag'`, or `a.d.frag.ts` for `a.frag`. */
-function describesAsset(source: ts.SourceFile, path: string, declared: ts.Declaration[] = []) {
+export function describesAsset(source: ts.SourceFile, path: string, declared: ts.Declaration[] = []) {
+  if (path.endsWith('.json') && declared.length === 1) {
+    const target = declared[0]!;
+    return (
+      ts.isSourceFile(target) &&
+      !!(target.flags & ts.NodeFlags.JsonFile) &&
+      assetFile(source.fileName, path, /\.json$/) === resolve(target.fileName)
+    );
+  }
   const asset = declared.length && assetFile(source.fileName, path);
   const own = asset && asset.replace(/(\.[^.]+)$/, '.d$1.ts');
   return !!asset && declared.every((d) => !ts.isSourceFile(d) || (d.isDeclarationFile && resolve(d.fileName) === own));

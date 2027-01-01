@@ -108,13 +108,26 @@ export function tableOf(
   if (kind !== 'Set' && kind !== 'Map') return;
   const [list, ...others] = node.arguments ?? [];
   const items = list && unwrap(list);
-  const values = !items ? [] : ts.isArrayLiteralExpression(items) ? elements(items) : undefined;
-  if (others.length || !values) return found(kind, undefined);
-  if (kind === 'Set')
-    return found(
-      kind,
-      values.map((value) => ({ value })),
-    );
+  if (others.length || (items && !ts.isArrayLiteralExpression(items))) return found(kind, undefined);
+  if (!items) return found(kind, []);
+  if (kind === 'Set') {
+    const entries: Table['entries'] = [];
+    for (const item of items.elements) {
+      if (ts.isOmittedExpression(item)) return found(kind, undefined);
+      if (ts.isSpreadElement(item)) {
+        const text = unwrap(item.expression);
+        if (!ts.isStringLiteralLike(text)) return found(kind, undefined);
+        // String iteration yields code points, unlike split(''), which yields UTF-16 units.
+        for (const part of text.text) {
+          entries.push({ value: text, part });
+          if (entries.length > limit) return found(kind, entries);
+        }
+      } else entries.push({ value: item });
+    }
+    return found(kind, entries);
+  }
+  const values = elements(items);
+  if (!values) return found(kind, undefined);
   const pairs = values.map((pair) => {
     const inner = unwrap(pair);
     return ts.isArrayLiteralExpression(inner) && inner.elements.length === 2 ? elements(inner) : undefined;
