@@ -259,7 +259,7 @@ export function dateValue(lowering: Lowering, node: ts.Expression, scope: Scope,
     );
   const exact = method === 'getTime' || method === 'valueOf';
   const spec = libs.get('Date')?.external.get(method);
-  if (!exact && !spec)
+  if (!exact && !spec && method !== 'toISOString')
     fail(node, `Date.${method} is unsupported. Use getTime, or a getter such as getMonth or getUTCHours`);
   if (node.arguments.length) fail(node, `Expected no arguments for Date.${method}`);
   if (exact) return { sort: 'float64', expr: date };
@@ -269,6 +269,50 @@ export function dateValue(lowering: Lowering, node: ts.Expression, scope: Scope,
   const made = isDateCall(source, checker);
   // A function with @fresh can return a Date of a subclass, which has a time zone of its own.
   const host = made || (ts.isIdentifier(source) && lowering.dates.get(lowering.nameOf(source)) === true);
+  if (method === 'toISOString') {
+    if (!host)
+      return fail(
+        node,
+        'Date.toISOString is supported only on a new Date made here, because a subclass can override it',
+      );
+    if (mode.quantified || lowering.proofContext(mode))
+      return fail(node, 'Date.toISOString is supported only in executable code');
+    if (!mixed && !float64) return fail(node, 'Date.toISOString requires float64 mode');
+    const stamp: Expr = { kind: 'var', name: 'time', loc };
+    const methodName = 'Date.toISOString';
+    return {
+      sort: 'string',
+      expr: {
+        kind: 'external',
+        receiver: 'Date',
+        args: [date],
+        loc,
+        spec: {
+          name: methodName,
+          params: [{ name: 'time', sort: 'float64' }],
+          fields: new Set(),
+          float64: true,
+          sort: 'string',
+          requires: [{ kind: 'binary', op: '===', left: stamp, right: stamp, loc }],
+          asks: ['Date.toISOString requires a valid Date'],
+          ensures: [
+            {
+              kind: 'binary',
+              op: '!==',
+              left: { kind: 'var', name: 'result', loc },
+              right: { kind: 'literal', value: '', loc },
+              loc,
+            },
+          ],
+          declaration: {
+            name: methodName,
+            ...loc,
+            declaration: 'Date.prototype.toISOString returns a nonempty string for a valid Date.',
+          },
+        },
+      },
+    };
+  }
   const utc = (own || made) && /^getUTC(.*)$/.exec(method)?.[1];
   if (utc && !mode.quantified)
     return { sort: 'float64', expr: { kind: 'date', of: 'get', name: utc, operand: date, args: [], loc } };

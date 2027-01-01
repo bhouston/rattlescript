@@ -317,6 +317,8 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 **Numeric reductions of rows.** `checkRows` in `lower-arrays.ts` finds a function that returns a map of pure numeric reductions of a readonly matrix, with an explicit seed, and otherwise reads only the outer length. Only the length of the input reaches the proof. An external array expression gives the same length and arbitrary binary64 values. The assumption report records the nested type and standard map and reduce behavior. Calls and generated guards reject this representation because they cannot validate individual rows.
 
+**ISO text.** `dateValue` in `lower-dates.ts` passes the time of a locally constructed date to an external contract for [`toISOString`](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.toisostring). It checks that the time is not NaN before assuming a nonempty result. A parameter or a call result could be a subclass with a different method.
+
 **UTC timestamps.** For `Date.parse` in a module constant, `constantEpoch` checks that the global built-in receives a string literal that round-trips through `toISOString()`. The frontend lowers each read to the timestamp in milliseconds.
 
 **Literal tables.** `tableOf` in `constant-tables.ts` expands a string literal spread in a Set initializer by Unicode code point. Each entry keeps the source literal for diagnostics. A constant object can store a literal `null` field. The usual checks for writes and aliases apply before `lower-tables.ts` reads the field.

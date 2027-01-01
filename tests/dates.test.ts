@@ -225,7 +225,7 @@ test.each([
   ['x: unknown', 'return +new Date(x as number);', 'x can be something other than'],
   ['d: Date', 'd.setHours(0); return 1;', 'Date.setHours ' + change],
   ['d: Date', 'return d.setTime(0);', 'Date.setTime ' + change],
-  ['d: Date', 'return d.toISOString().length;', 'Date.toISOString is unsupported. Use getTime'],
+  ['d: Date', 'return d.toISOString().length;', 'Date.toISOString is supported only on a new Date'],
   ['d: Date', 'const t = `${d}`; return +d;', 'd can be an object, whose own code runs in this conversion'],
   // A Date that the function makes stays in the function.
   ['x: number', 'let d = new Date(x); return +d;', 'A local for new Date(x) must be a const'],
@@ -853,3 +853,23 @@ export function subject(): number { return epoch; }`);
     expect(result.messages.join(' ')).toContain('whose value is unknown');
   },
 );
+
+test('the ISO text of a valid Date is nonempty', async () => {
+  await expectProofPair({
+    source: `/** @requires Number.isInteger(time) && Math.abs(time) <= 8.64e15
+ * @ensures target: result !== '' */
+export function subject(time: number): string { return new Date(time).toISOString(); }`,
+    property: "result !== ''",
+    replacement: "result === ''",
+    witness: {},
+  });
+  const local = `/** @ensures result !== '' */
+export function text(): string {
+  const date = new Date(8640000000000000);
+  return date.toISOString();
+}`;
+  expect((await check(local)).verified).toEqual(['text']);
+  expect((await check(local.replace('8640000000000000', '8640000000000001'))).messages).toEqual([
+    'Date.toISOString requires a valid Date',
+  ]);
+});
