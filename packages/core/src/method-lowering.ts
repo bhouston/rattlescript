@@ -1118,7 +1118,6 @@ function lowerWith(
     if (!shape) return;
     const narrow = leaves(name, shape).find(({ refinement }) => refinement && refinement !== 'float64');
     if (narrow) fail(field, `Nothing checks that other code stores only ${narrow.refinement} in ${narrow.name}`);
-    stableKeys.add(key);
     return { name, sort: shape, array: true };
   }
 
@@ -1793,13 +1792,29 @@ function lowerWith(
     // A reset changes the field binding, not the array at entry. Keep the latter for preconditions and old(...).
     const rebound = new Map<string, string>();
     const uses = isMethod && !constructs && !expanded && !trusted && !part && !code ? ownFields(declaration) : [];
-    const declaredSequences = sequencePaths(declaration.body!, checker, storedIn(type)).arrays;
+    const sequences = sequencePaths(declaration.body!, checker, storedIn(type));
     for (const key of new Set(uses.map(({ name }) => name.text))) {
       const nodes = uses.filter(({ name }) => name.text === key);
-      if (declaredSequences.has('this.' + key) || nodes.every(({ parent }) => isLength(parent) || isResized(parent)))
+      if (sequences.arrays.has('this.' + key) || nodes.every(({ parent }) => isLength(parent) || isResized(parent)))
         continue;
       const array = storedArray(declaration.parent as ts.ClassDeclaration, key, checker, policy, file);
       if (array) {
+        // Replacing a field with [] needs a fresh reference. When no element is observed,
+        // keep the field in the heap so that aliases retain the old array and length.
+        if (
+          nodes.every(
+            (node) =>
+              isLength(node.parent) ||
+              (ts.isBinaryExpression(node.parent) &&
+                node.parent.left === node &&
+                node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+                isEmptyArray(node.parent.right)),
+          )
+        ) {
+          sequences.arrays.add('this.' + key);
+          continue;
+        }
+        stableKeys.add(key);
         records.push(array);
         for (const node of nodes) storedArrays.set(node, { name: array.name, record: array });
         continue;
@@ -2221,7 +2236,6 @@ function lowerWith(
     const counters = new Map<ts.Symbol, number>();
     const counterValue = (node: ts.Node) =>
       ts.isIdentifier(node) ? counters.get(checker.getSymbolAtLocation(node)!) : undefined;
-    const sequences = sequencePaths(declaration.body!, checker, storedIn(type));
     let temporaries = 0;
 
     /** A direct, unconditional call can establish a field before a postcondition reads it.

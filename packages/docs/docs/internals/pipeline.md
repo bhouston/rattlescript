@@ -1179,3 +1179,5 @@ A Map parameter or field is an array of entries with the fields `key` and `value
 For study metrics, `onStudy` reports elapsed time inside each `checkGroup`, including lowering and solving, and the distinct strict-store refusal reasons for each directly blocked declaration. The index keeps one witness per reason for each field and for operations that can affect any field. The ordinary diagnostic still shows the first witness. These events include both passes on retry.
 
 The `onCheckedFrame` callback receives copies of the effective read and write lists in the callee's vocabulary, with a separate origin for each list. The CLI collects these events and `onFrameRetry` counts only for `check --json --study-metrics`. A selection occurs before proof, so always inspect the final verification report.
+
+When a method only reads the length of an array field or assigns `[]` to it, `method-lowering.ts` keeps that field in the heap. Assignment allocates a fresh empty sequence, so `old` still sees the entry length even for an array of records.
