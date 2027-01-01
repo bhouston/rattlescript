@@ -249,6 +249,8 @@ export interface Signature {
   returnsVoid: boolean;
   /** Set for a function with a parameter of type `never`. No value has the type, so nothing can call it, and it is not checked. */
   uncallable?: true;
+  /** A lookup that can run a getter with unknown effects. Its result can be checked only in isolation. */
+  indexedRead?: ts.ElementAccessExpression;
   // Set for a function of a package, whose declaration has a contract and no code, and for one with `@trusted`.
   trusted?: TrustedDeclaration;
   preconditions: number;
@@ -415,6 +417,7 @@ export function plainName(node: ts.Expression): ts.Expression {
 export class Lowering {
   readonly jsxFactory?: string;
   readonly scalarOrArray?: Signature['scalarOrArray'];
+  readonly indexedRead?: ts.ElementAccessExpression;
   readonly signatures: Environment['signatures'];
   readonly checker: ts.TypeChecker;
   readonly libs: Libraries;
@@ -571,6 +574,7 @@ export class Lowering {
     ({
       jsxFactory: this.jsxFactory,
       scalarOrArray: this.scalarOrArray,
+      indexedRead: this.indexedRead,
       declaration: this.declaration,
       methods: this.methods,
       fn: this.fn,
@@ -1114,9 +1118,11 @@ export class Lowering {
     const name = this.functionName(node);
     const signature = name ? this.signatures.get(name) : undefined;
     if (signature && node) refuseCastResult(node, signature.declaration, this.checker);
-    // A JSX presence flag cannot be exposed as a scalar to another function.
+    if (signature?.indexedRead && node)
+      fail(node, 'A generic key can select a getter with unknown effects. Pass the lookup result as a parameter');
     if (signature?.fn.rowInputs && node) fail(node, 'Calls taking nested arrays are unsupported');
     if (signature?.fn.rows && node) fail(node, 'Calls returning nested arrays are unsupported');
+    // A JSX presence flag cannot be exposed as a scalar to another function.
     if (signature?.jsxFactory && node) fail(node, 'Calls to JSX components are unsupported');
     if (signature?.fn.generator && node && !(ts.isCallExpression(node.parent) && this.started.has(node.parent)))
       fail(

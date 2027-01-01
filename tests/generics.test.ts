@@ -440,6 +440,12 @@ test.each([
   ['<U, T extends U>(x: T, y: U): boolean', 'return x === y;', 'Expected <T>, got <U>'],
   ['<T extends { m(): number }>(x: T): number', 'return x.m();', 'Declare the parameter with an object type'],
   ['<T>(x: T | string): boolean', 'return x === null;', 'can only be joined with null or undefined'],
+  [
+    '<T extends object>(x: T, k: keyof T): T[keyof T]',
+    'return 1 as T[keyof T];',
+    'Expected bigint, number, boolean or string',
+  ],
+  ['<T>(x: T, k: keyof T): T[keyof T]', 'return x[k];', 'Expected bigint, number, boolean or string'],
   ['<T, K extends keyof T>(x: T, k: K): T[K]', 'return x[k];', 'Expected bigint, number, boolean or string'],
   ['<T>(x: T | null = null): boolean', 'return x === null;', 'type parameter cannot have a default'],
   ['<T extends uint8>(x: T): T', 'return x;', 'Use a numeric annotation directly'],
@@ -879,4 +885,21 @@ export function sameKey<T, U>(a: T, b: U, mapper: (value: T | U) => number): boo
       )
     ).verified,
   ).toEqual([]);
+});
+
+test('a checked caller cannot treat a generic key read as pure', async () => {
+  const { verified, messages } = await check(`
+    /** @ensures true */
+    export function read<T extends object>(o: T, key: keyof T): T[keyof T] { return o[key]; }
+    /** @ensures result */
+    export function same<T extends { x: number, y: number }>(o: T): boolean {
+      const before = o.x;
+      const value = read(o, 'y');
+      return Object.is(before, o.x);
+    }
+  `);
+  expect(verified).toEqual(['read']);
+  expect(messages).toEqual([
+    'A generic key can select a getter with unknown effects. Pass the lookup result as a parameter',
+  ]);
 });

@@ -226,14 +226,14 @@ export function mapped(path: string, checker?: ts.TypeChecker): string | undefin
  * The file that is not code and that a relative import in the file `from` loads through a bundler, such as `./a.frag` or
  * `./a.css?raw`. A path that can also lead to code, or to a file that does not exist, has none.
  */
-export function assetFile(from: string, name: string): string | undefined {
+export function assetFile(from: string, name: string, extension = assetExtension): string | undefined {
   const [given] = name.split('?') as [string];
-  if (!relativePath(name) || /[%#!\\]/.test(name) || !assetExtension.test(given)) return;
+  if (!relativePath(name) || /[%#!\\]/.test(name) || !extension.test(given)) return;
   const path = resolve(dirname(from), given);
   const exists = (file: string) => ts.sys.fileExists(file);
   const scripts = [...sourceCandidates(path), path + '.es6', path + '.es'];
   const real = ts.sys.realpath?.(path) ?? path;
-  if (!exists(path) || !assetExtension.test(real) || scripts.some(exists) || [path, real].some((file) => mapped(file)))
+  if (!exists(path) || !extension.test(real) || scripts.some(exists) || [path, real].some((file) => mapped(file)))
     return;
   return path;
 }

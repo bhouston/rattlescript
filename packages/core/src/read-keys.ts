@@ -442,6 +442,22 @@ export function lengthsRead(fn: ts.Node, checker: ts.TypeChecker): Set<string> {
   return found;
 }
 
+/** Comparisons suggest fields to include in the shape. They need not hold at the read.
+ * chosenField separately proves that the key selects one of the fields there. */
+function comparedKeys(key: ts.Identifier, checker: ts.TypeChecker): Set<string> {
+  const found = new Set<string>();
+  const symbol = valueSymbol(key, checker);
+  if (!symbol) return found;
+  for (const use of namesOf(key.getSourceFile()).get(key.text) ?? []) {
+    const test = use.parent;
+    if (!ts.isBinaryExpression(test) || test.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken) continue;
+    const other = test.left === use ? test.right : test.left;
+    if (ts.isStringLiteralLike(other) && !(other.text in Object.prototype) && valueSymbol(use, checker) === symbol)
+      found.add(other.text);
+  }
+  return found;
+}
+
 /**
  * The keys that a function reads from a parameter, also in its contracts, by other names and in the functions that it
  * passes the object to. A read that this leaves out is an error, because it has no input. `returned` says whether a
@@ -510,6 +526,18 @@ export function readKeys(parameter: ts.BindingName, checker: ts.TypeChecker, ret
         if (options.every((t) => t.isStringLiteral())) {
           const nested = ofValue(parent);
           return new Map(options.map((t) => [t.value, nested]));
+        }
+        const at = parent.argumentExpression;
+        if (
+          given.flags & ts.TypeFlags.String &&
+          ts.isIdentifier(at) &&
+          checker.getTypeAtLocation(node).getStringIndexType()
+        ) {
+          const names = comparedKeys(at, checker);
+          if (names.size) {
+            const nested = ofValue(parent);
+            return new Map([...names].map((name) => [name, nested]));
+          }
         }
       }
       return new Map();
