@@ -26,13 +26,16 @@ export function search(
 ): Typed {
   const { float64, mixed } = lowering;
   const loc = location(node);
-  const [argument] = node.arguments;
-  if (node.typeArguments || node.arguments.length !== 1 || ts.isSpreadElement(argument!))
+  const [argument, from] = node.arguments;
+  const withStart = method === 'indexOf' && !keys && node.arguments.length === 2;
+  if (node.typeArguments || (!withStart && node.arguments.length !== 1) || node.arguments.some(ts.isSpreadElement))
     return fail(
       node,
-      method === 'position'
-        ? 'Expected get(key) with one argument'
-        : `Expected ${method}(value) on an array with one argument. A start position is unsupported`,
+      method === 'indexOf' && !keys
+        ? 'Expected indexOf(value) or indexOf(value, start)'
+        : method === 'position'
+          ? 'Expected get(key) with one argument'
+          : `Expected ${method}(value) on an array with one argument. A start position is unsupported`,
     );
   return once(lowering, lowering.expression(argument!, scope, mode), (wanted) => {
     const element = lowering.freshCallbackBinding();
@@ -41,6 +44,35 @@ export function search(
       method === 'includes' || method === 'position'
         ? sameValueZero(lowering, node, [node, found], [argument!, wanted])
         : binary(node, loc, '===', node, found, argument!, wanted, float64, mixed, fail).expr;
+    if (from) {
+      const start = lowering.expected(from, scope, mode, 'number');
+      return once(lowering, { sort: 'number', expr: start }, ({ expr }) => {
+        const position = lowering.freshCallbackBinding();
+        const index: Expr = { kind: 'var', name: position, loc };
+        // Compare relative positions so even a very negative start cannot overflow.
+        const relative: Expr = { kind: 'binary', op: '-', left: index, right: { kind: 'length', name, loc }, loc };
+        const offset: Expr = {
+          kind: 'conditional',
+          test: { kind: 'binary', op: '<', left: expr, right: { kind: 'literal', value: 0, loc }, loc },
+          yes: relative,
+          else: index,
+          loc,
+        };
+        const eligible: Expr = { kind: 'binary', op: '>=', left: offset, right: expr, loc };
+        return {
+          sort: 'number',
+          expr: {
+            kind: 'iterate',
+            loc,
+            method: 'findIndex',
+            name,
+            element,
+            position,
+            body: { kind: 'binary', op: '&&', left: eligible, right: body, loc },
+          },
+        };
+      });
+    }
     const known = wanted.sort === found.sort || (found.sort === 'float64' && wanted.sort === 'number');
     const key = keys && known && { key: convert(wanted, found.sort, argument!) };
     return {

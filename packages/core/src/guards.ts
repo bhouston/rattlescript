@@ -165,7 +165,7 @@ function predicate(e: Expr): string | undefined {
       if (!receiver || args.includes(undefined)) return;
       if (e.method === 'test') return `${e.regex}.test(${receiver})`;
       // A replacement with a callback, whose text is not here.
-      if (args.length > 2 || e.method === 'replaceCapture') return;
+      if (args.length > 2 || /^replace(?:Capture|By|AllBy)$/.test(e.method)) return;
       if (e.regex) args[0] = e.regex + (e.method === 'replaceAll' ? 'g' : '');
       if (['encodeURIComponent', 'decodeURIComponent', 'match', 'afterMatch'].includes(e.method)) return;
       if (e.method === 'radixText') return `(${receiver}).toString(${args[0]})`;
@@ -177,6 +177,11 @@ function predicate(e: Expr): string | undefined {
       if (e.method === 'split') return `${receiver}.split(${args[0]})${args[1] === '-1' ? '.pop()' : `[${args[1]}]`}`;
       if (e.method === 'split().length') return `${receiver}.split(${args[0]}).length`;
       return `${receiver}.${e.method}(${args.join(', ')})`;
+    }
+    case 'parts': {
+      const [text, separator, limit] = [e.operand, e.separator, e.limit].map((x) => x && predicate(x));
+      if (!text || !separator || (e.limit && !limit)) return;
+      return `${text}.split(${e.regex ?? separator}${limit ? ', ' + limit : ''})`;
     }
     case 'iterate': {
       // Call the intrinsic, never a method an argument could override.
@@ -220,6 +225,7 @@ function sortChecks(
   fail: (path: string) => string,
   array = false,
   unread?: Shape[number],
+  callable = false,
 ): string[] {
   if (array) {
     const at = '__verifyscript_i';
@@ -238,7 +244,9 @@ function sortChecks(
   }
   if (typeof sort !== 'string')
     return [
-      `if (typeof ${path} !== "object" || ${path} === null) ${fail(path)}`,
+      callable
+        ? `if (typeof ${path} !== "function") ${fail(path)}`
+        : `if (typeof ${path} !== "object" || ${path} === null) ${fail(path)}`,
       ...[...sort, ...unreadFields(sort)].flatMap((field, i) => {
         const cell = `globalThis.Object.getOwnPropertyDescriptor(${path}, ${JSON.stringify(field.name)})`;
         const value = path + '.' + field.name;
@@ -485,7 +493,9 @@ export function guardExports(
         }),
       );
   for (const fn of functions)
-    if (fn.rowInputs || fn.records?.some((r) => rowSort(r.sort)))
+    if (fn.params.some((p) => p.name.includes('.#symbol:')))
+      diagnostics.push(parsed.original({ ...fn.loc, message: 'Checked exports do not support symbol-keyed fields' }));
+    else if (fn.rowInputs || fn.records?.some((r) => rowSort(r.sort)))
       diagnostics.push(parsed.original({ ...fn.loc, message: 'Checked exports do not support matrix parameters' }));
     else if (fn.rows)
       diagnostics.push(parsed.original({ ...fn.loc, message: 'Checked exports do not support nested array results' }));
@@ -648,6 +658,12 @@ export function guardExports(
     const argument = (path: string) => failure(fn.loc, 'invalid argument ' + path);
     const record = (input: string) => fn.records?.find((r) => r.name === input);
     const values = [...(fn.records ?? []), ...fn.params.filter((p) => !/[.[#]/.test(p.name) && !record(p.name))];
+    const callable = new Set<string>();
+    if (original && fn.records?.length) {
+      const declaration = exportedFunctions(original.source).find((f) => f.name === name);
+      for (const param of declaration?.fn?.parameters ?? [])
+        if (original.checker.getTypeAtLocation(param).getCallSignatures().length) callable.add(param.name.getText());
+    }
     const self = declarations.get(name);
     const fields = self && original && functionStrings(self, original.checker);
     const checks = [
@@ -661,7 +677,7 @@ export function guardExports(
       ),
       ...values.flatMap((p) => {
         const set = sets.includes(p.name);
-        const checked = sortChecks(p.name, p.sort, argument, 'array' in p);
+        const checked = sortChecks(p.name, p.sort, argument, 'array' in p, undefined, callable.has(p.name));
         const found = set
           ? [
               `if (!(${p.name} instanceof globalThis.${maps.includes(p.name) ? 'Map' : 'Set'})) ${argument(p.name)}`,

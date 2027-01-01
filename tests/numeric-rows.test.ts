@@ -91,7 +91,7 @@ test.each([
   ['ring.length > 0', 'return ring[0][0];', 'Array index out of bounds'],
   ['ring.length > 0', 'const [x] = ring[0]; return x;', 'Array index out of bounds'],
   ['ring.length > 0 && ring[0].length > 0', 'return ring[0][-1];', 'Array index out of bounds'],
-  ['ring.length > 0 && ring[0].length > 0', 'ring[0][0] = 1; return 0;', 'is changed here'],
+  ['ring.length > 0', 'ring[0][0] = 1; return 0;', 'array index in bounds'],
   ['ring.length > 0 && ring[0].length > 0', 'const p = ring[0]; p[0] = 1; return 0;', 'is changed here'],
   ['', 'for (const p of ring) p.push(1); return 0;', 'push is supported only on a local array'],
   ['ring.length > 0', 'ring[0] = [1]; return 0;', 'is changed here'],
@@ -187,4 +187,21 @@ export function decode(movement) {
     ).diagnostics.map((d) => d.message),
   ).toContain('Postcondition failed');
   expect((await check(code.replace('bands[0]', 'bands[3]'), true)).verified).not.toContain('decode');
+});
+
+test('a JavaScript matrix shares its rows with an output vector', async () => {
+  const text = `/** @param {number[][]} a
+ * @returns {number[][]}
+ * @requires a.length === 2 && a[0].length === 2 && a[1].length === 2
+ * @ensures result.length === 2 */
+export function clear(a) { a[0][0] = 0; return a; }
+/** @param {number[][]} a
+ * @param {number[]} b
+ * @returns {number[]}
+ * @requires a.length === 1 && a[0].length === 1 && b.length === 1
+ * @ensures result.length === 1 */
+export function divide(a, b) { b[0] = b[0] / a[0][0]; return b; }`;
+  expect(await check(text, false)).toMatchObject({ verified: ['clear', 'divide'], diagnostics: [] });
+  const growing = await check(text.replace('b[0] = b[0]', 'b[b.length] = b[0]'), false);
+  expect(growing.diagnostics.map((d) => d.message).join()).toContain('write only within the current array length');
 });

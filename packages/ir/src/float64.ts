@@ -65,6 +65,8 @@ export interface FloatTerm {
   z: FP;
   /** The original argument of Math.round. */
   roundedFrom?: FP;
+  /** Rounding a scaled input and dividing by the same scale preserves whole inputs within this magnitude. */
+  roundTrip?: { input: FP; limit: number };
   /** The original argument of Math.floor. */
   floorOf?: FP;
   nonnegativeOrNaN?: boolean;
@@ -93,7 +95,7 @@ export interface FloatTerm {
   sum?: Sum;
   /** The value of sums and differences of safe integers, with each step rounded. Its size is at most `limit`. */
   rounded?: Rounded | undefined;
-  /** Exact integer sum or difference when both the operand and result are safe integers, or a power of two. */
+  /** An integer calculation that agrees with the float64 when the guard holds and the integer is safe. */
   guardedSum?: { guard: Bool; z: Arith };
   /** The value is a known integer on some paths, as a call returns it. See `sameInteger` in the engine. */
   partly?: boolean;
@@ -111,6 +113,8 @@ export interface FloatTerm {
   product?: { factor: FloatTerm; bound: IntegerTerm };
   /** Math.floor applied to such a product. */
   floorProduct?: { factor: FloatTerm; bound: IntegerTerm };
+  /** The integer range of an offset plus a floored product, when the guard holds. */
+  floorRange?: { guard: Bool; low: Arith; high: Arith };
   /** The value is that of the first test that holds, and NaN if none does. */
   choices?: { test: Bool; value: number }[];
   /** The value as an integer, for a time value and what is calculated from one. */
@@ -118,7 +122,7 @@ export interface FloatTerm {
   /** The floor of a whole number divided by a positive safe integer. */
   floor?: Whole;
   /** The value is a remainder of a division by `±divisor`. `rest` is its size where the dividend is not smaller. */
-  remainder?: { divisor: FP; applies: Bool; rest: FP };
+  remainder?: { dividend: FP; divisor: FP; applies: Bool; rest: FP };
   /** The value is this safe integer, and not -0, if the text that it comes from has only digits. */
   digits?: { when: Bool; z: Arith };
   /** The value is `Number(s)` of a string, so its text can be any number. */
@@ -127,6 +131,8 @@ export interface FloatTerm {
   fractionOf?: FP;
   /** The value is a time value. The engine finds its integer when it needs it. */
   time?: boolean;
+  /** A clipped time plus an offset that vanishes under a sufficient condition. */
+  unchangedTime?: { when: Bool; time: FP };
   /** An enclosure of the value that holds whenever 0 <= unit && unit < 1, and also for unit === 1 if it is `closed`. */
   scaledUnit?: { unit: FP; range: Binary64Range; closed?: boolean };
 }
@@ -551,10 +557,29 @@ export function roundUnit(method: 'floor' | 'ceil' | 'trunc' | 'round' | 'sign',
   return scaledUnit && { ...scaledUnit, range: hull(corners(scaledUnit.range).map((x) => Math[method](x))) };
 }
 
+// A safe integer product is exact. Rounding leaves it unchanged, and dividing by its nonzero scale
+// gives the original input exactly. Compute the bound by integer division to avoid rounding it up.
+function roundTrip(product: FP | undefined, scale: number | undefined) {
+  if (!product || !roundedProduct(product) || !scale || !Number.isSafeInteger(scale)) return;
+  for (const i of [1, 2])
+    if (constant(product.arg(i) as FP) === scale)
+      return {
+        input: product.arg(3 - i) as FP,
+        limit: Number(BigInt(Number.MAX_SAFE_INTEGER) / BigInt(Math.abs(scale))),
+      };
+}
+
 // Adding either signed zero preserves strict equality with an integer. A
 // nonzero offset can round away too, so this only suffices for equality.
 export function unchangedInteger(op: string, a: FloatTerm, b: FloatTerm): Bool | undefined {
   if (op !== '===') return;
+  for (const [term, input] of [
+    [a, b],
+    [b, a],
+  ] as const) {
+    const round = term.roundTrip;
+    if (round?.input.eqIdentity(input.z)) return classify('isInteger', input).and(input.z.abs().le(round.limit));
+  }
   const [sum, other] = a.shiftedInteger ? [a.shiftedInteger, b.integer] : [b.shiftedInteger, a.integer];
   if (!sum || !other) return;
   return sum.dividend.eq(0).and(sum.base.eq(other.z));
@@ -655,6 +680,24 @@ export function literals(x: Arith, depth = 4): FloatTerm['choices'] {
   return yes && no && [...yes.map((choice) => ({ ...choice, test: test.and(choice.test) })), ...no];
 }
 
+// A sufficient condition for a sum of optional offsets to be zero. In particular,
+// multiplying a zero by an infinite scale would give NaN, so require finite scales.
+function zeroOffset(x: FP, depth = 0): Bool | undefined {
+  if (depth >= 12 || !x.ctx.isApp(x)) return;
+  const kind = x.decl().kind();
+  const at = (i: number) => x.arg(i) as FP;
+  if (kind === Op.Z3_OP_ITE && constant(at(1)) === 0) return x.arg(0) as Bool;
+  if (kind === Op.Z3_OP_FPA_MUL) {
+    if (Number.isFinite(constant(at(1)))) return zeroOffset(at(2), depth + 1);
+    if (Number.isFinite(constant(at(2)))) return zeroOffset(at(1), depth + 1);
+  }
+  if (kind === Op.Z3_OP_FPA_ADD || kind === Op.Z3_OP_FPA_SUB) {
+    const a = zeroOffset(at(1), depth + 1);
+    const b = a && zeroOffset(at(2), depth + 1);
+    if (a && b) return a.and(b);
+  }
+}
+
 export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: FloatTerm): FloatTerm | undefined {
   const a = left.z;
   const b = right.z;
@@ -699,6 +742,10 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
   }
   switch (op) {
     case '+':
+      if (left.time) {
+        const when = zeroOffset(b);
+        if (when) return { ...floating(a.add(rounding, b)), unchangedTime: { when, time: a } };
+      }
       if (left.binary32 && a.eqIdentity(b)) return doubled(a.add(rounding, b), a);
       // Two nonnegative values cannot produce opposite infinities. This
       // preserves an exact NaN test even if a sum of squares overflows.
@@ -753,6 +800,7 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
       // Keep the actual rounded quotient for every value-dependent query.
       return {
         ...floating(a.div(rounding, b)),
+        roundTrip: roundTrip(left.roundedFrom, divisor),
         nonnegativeOrNaN: positive && left.nonnegativeOrNaN,
         atMostOneOrNaN: positive && left.upperBoundOrNaN !== undefined && left.upperBoundOrNaN <= divisor,
         nanCondition: classify('isNaN', left)
@@ -788,14 +836,14 @@ export const divisorSize = (divisor: FP) => {
   return value === undefined ? undefined : Math.abs(value);
 };
 
-/** Whether `x % divisor` has an exact model for every x: a power of two from 1 to 2^64. */
+/** Whether `x % divisor` has an exact model for every x: a power of two from 2^-64 to 2^64. */
 export const isExactDivisor = (divisor: number | undefined): divisor is number =>
-  divisor !== undefined && divisor >= 1 && divisor <= 2 ** 64 && 2 ** Math.round(Math.log2(divisor)) === divisor;
+  divisor !== undefined && divisor >= 2 ** -64 && divisor <= 2 ** 64 && 2 ** Math.round(Math.log2(divisor)) === divisor;
 
 /**
  * The remainder of a division by anything but 1. JavaScript truncates the quotient, where fp.rem rounds it to nearest.
  * The exact remainder is always a binary64 value, and the sign of the divisor does not matter. This is exact for a power
- * of two from 2 to 2^64, and otherwise for a dividend below twice the divisor. Elsewhere the same operands give the same
+ * of two from 2^-64 to 2^64, and otherwise for a dividend below twice the divisor. Elsewhere the same operands give the same
  * unknown number in the right range, so a model proves nothing.
  */
 function remainder(left: FloatTerm, right: FloatTerm): FloatTerm {
@@ -814,10 +862,15 @@ function remainder(left: FloatTerm, right: FloatTerm): FloatTerm {
   let rest: FP;
   let zeroCondition: Bool | undefined;
   if (isExactDivisor(literal)) {
-    zeroCondition = integer(x, Math.log2(literal));
+    zeroCondition =
+      left.integer && Number.isSafeInteger(literal)
+        ? left.integer.z.mod(literal).eq(0)
+        : integer(x, Math.log2(literal));
     // Scaling by a power of two is exact here. The quotient is at least 1, so it does not underflow.
     const quotient = math(ctx, 'trunc', [size.mul(rounding, val(1 / literal))])!;
-    rest = size.sub(rounding, quotient.mul(rounding, divisor));
+    const difference = size.sub(rounding, quotient.mul(rounding, divisor));
+    // Scaling up can overflow. From 2^52 times the divisor, all binary64 values are already multiples.
+    rest = literal < 1 ? (ctx.If(size.ge(2 ** 52 * literal), val(0), difference) as FP) : difference;
   } else {
     const any = ctx.Function.declare('#remainder', sort, sort, sort).call(size, divisor) as FP;
     const known = ctx.If(any.ge(0).and(any.lt(divisor)), any, val(0)) as FP;
@@ -834,7 +887,7 @@ function remainder(left: FloatTerm, right: FloatTerm): FloatTerm {
     nanCondition: defined.not(),
     finiteCondition: defined,
     ...(zeroCondition && { zeroCondition }),
-    remainder: { divisor, applies: positive ? reached : reached.and(right.z.isZero().not()), rest },
+    remainder: { dividend: x, divisor, applies: positive ? reached : reached.and(right.z.isZero().not()), rest },
   };
 }
 
@@ -845,6 +898,13 @@ export function remainderFacts({ divisor, applies, rest }: NonNullable<FloatTerm
 
 /** Bounds of a remainder plus or minus a finite number, from its rounded endpoints. Rounding is monotone. */
 export function shiftedRemainder(op: string, a: FloatTerm, b: FloatTerm, z: FP): Bool[] | undefined {
+  if (op === '-' && b.remainder?.dividend.eqIdentity(a.z)) {
+    // A defined remainder has the dividend's sign and at most its magnitude. Subtracting it
+    // moves the dividend toward zero. Both endpoints are representable, so rounding cannot pass them.
+    const x = a.z;
+    const defined = classify('isFinite', b);
+    return [defined.and(x.ge(0)).implies(z.ge(0).and(z.le(x))), defined.and(x.le(0)).implies(z.le(0).and(z.ge(x)))];
+  }
   const apply = op === '+' || op === '-' ? operations.get(op)! : undefined;
   const [term, other] = a.remainder ? [a, b] : [b, a];
   const step = constant(other.z);
@@ -1008,6 +1068,14 @@ function integer(x: FP, power = 0): Bool {
       exponent.uge(1075 + power).or(fraction.shl(exponent.sub(1023 + power).zeroExt(41)).eq(x.ctx.BitVec.val(0, 52))),
     );
   return x.isZero().or(x.isNormal().and(whole));
+}
+
+/** The x of `Number.isInteger(x)`, as `integer` writes this test. */
+export function integerInput(test: Bool): FP | undefined {
+  const isA = (t: Bool | FP, kind: Op) => t.ctx.isApp(t) && t.decl().kind() === kind;
+  if (!isA(test, Op.Z3_OP_OR) || !isA(test.arg(0) as Bool, Op.Z3_OP_FPA_IS_ZERO)) return;
+  const x = test.arg(0).arg(0) as FP;
+  return x.sort.ebits() === 11 && x.sort.sbits() === 53 && integer(x).eqIdentity(test) ? x : undefined;
 }
 
 export function classify(method: string, term: FloatTerm): Bool {
@@ -1272,6 +1340,17 @@ function* conjuncts(path: Bool) {
     yield fact;
     if (fact.decl().kind() === Op.Z3_OP_AND) pending.push(...(fact.children() as Bool[]));
   }
+}
+
+/** A safe integer divided by a power of two on a path that tests divisibility. */
+export function dividedInteger(path: Bool, x: FloatTerm): FloatTerm | undefined {
+  if (!x.scaled || x.scaled.exponent >= 0) return;
+  const { base, exponent } = x.scaled;
+  const d = 2n ** BigInt(-exponent);
+  const divisible = base.z.mod(d).eq(0);
+  for (const fact of conjuncts(path))
+    if (fact.eqIdentity(divisible))
+      return { ...x, integer: { sort: 'number', z: base.z.div(d), negativeZero: base.negativeZero } };
 }
 
 // A zero conjunct on the path fixes the input up to its sign.
