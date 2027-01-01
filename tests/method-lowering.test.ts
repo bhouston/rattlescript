@@ -968,7 +968,7 @@ test.each([
     'a local without a value in a loop',
     same,
     'for (let i; ; ) return this;',
-    'Unsupported for loop without a condition',
+    'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
   ],
   [
     'a read of a local without a value',
@@ -1817,12 +1817,18 @@ test.each([
       'while (true) this.x = 1;',
       'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
     ],
-    ['for (;;) this.x = 1;', 'Unsupported for loop without a condition'],
+    [
+      'for (;;) this.x = 1;',
+      'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
+    ],
     [
       'for (let i = this.x; i < 3; i++) this.x = 1;',
       'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
     ],
-    ['for (let i = 0; ; i++) this.x = 1;', 'Unsupported for loop without a condition'],
+    [
+      'for (let i = 0; ; i++) this.x = 1;',
+      'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
+    ],
     [
       'for (let i = 0; i < a.x; i++) this.x = 1;',
       'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',

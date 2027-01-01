@@ -107,6 +107,61 @@ function checkLocalRange(type: ts.TypeNode, checker: ts.TypeChecker, record?: St
   visit(type, false);
 }
 
+/** Save the chosen literal in source order, including values skipped by the pattern. */
+function literalPattern(
+  lowering: Lowering,
+  pattern: ts.ArrayBindingPattern,
+  value: ts.Expression,
+  scope: Scope,
+): Stmt[] | undefined {
+  const choice = ts.isConditionalExpression(value) ? value : undefined;
+  const first = choice ? unwrap(choice.whenTrue) : value;
+  const second = choice && unwrap(choice.whenFalse);
+  if (!ts.isArrayLiteralExpression(first) || (second && !ts.isArrayLiteralExpression(second))) return;
+  if (first.elements.length < pattern.elements.length || (second && second.elements.length !== first.elements.length))
+    return fail(value, 'Use literals of the same length with a value for each name');
+  const made: Stmt[] = [];
+  const save = (expr: Expr): Expr => {
+    const name = lowering.freshCallbackBinding();
+    made.push({ kind: 'const', name, expr, loc: expr.loc });
+    return { kind: 'var', name, loc: expr.loc };
+  };
+  const test = choice && save(lowering.condition(choice.condition, scope, executable));
+  const scalar = (node: ts.Expression) => {
+    if (ts.isSpreadElement(node) || ts.isOmittedExpression(node))
+      return fail(node, 'Use a literal without spreads or holes');
+    const item = lowering.expression(node, scope, executable);
+    if (item.sort === 'object') return fail(node, 'Use scalar values in an array pattern');
+    return item;
+  };
+  const values = first.elements.map((node, i) => {
+    const a = scalar(node);
+    if (!second || !test) return { sort: a.sort, expr: save(a.expr) };
+    const b = scalar(second.elements[i]!);
+    const sort = common(a.sort, b.sort, value, fail);
+    return {
+      sort,
+      expr: save({
+        kind: 'conditional',
+        test,
+        yes: convert(a, sort, node),
+        else: convert(b, sort, second.elements[i]!),
+        loc: location(value),
+      }),
+    };
+  });
+  for (const [i, item] of pattern.elements.entries()) {
+    if (ts.isOmittedExpression(item)) continue;
+    if (item.initializer || item.dotDotDotToken || !ts.isIdentifier(item.name))
+      return fail(item, 'A pattern for a literal needs plain names without defaults or rest');
+    const name = lowering.introduce(item.name, scope, true);
+    const { sort, expr } = values[i]!;
+    scope.set(name, sort);
+    made.push({ kind: 'const', name, expr, calls: true, loc: location(item) });
+  }
+  return made;
+}
+
 // A copy keeps its own presence flag. A later read of the module slot can yield another record.
 function moduleSnapshot(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
   if (
@@ -219,34 +274,32 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (parts) return parts;
     if (!ghost && !note && flags === ts.NodeFlags.Const && ts.isArrayBindingPattern(d.name) && d.initializer) {
       const call = unwrap(d.initializer);
+      const literal = literalPattern(lowering, d.name, call, scope);
+      if (literal) return literal;
       const tuple = ts.isCallExpression(call) && inlineTuple(lowering, call, scope);
       if (tuple) {
         bindPath(lowering, d.name, tuple.path, scope);
         return tuple.made;
       }
       const result = ts.isCallExpression(call) && lowering.signatureOf(call.expression)?.fn;
-      if (result && result.arrayResult && !result.missing && !result.rows) {
+      const named = ts.isIdentifier(call) && checker.isArrayType(checker.getTypeAtLocation(call));
+      if (named || (result && result.arrayResult && !result.missing && !result.rows)) {
         const before: Stmt[] = [];
-        const array = arrayValue(
-          lowering,
-          call,
-          scope,
-          executable,
-          undefined,
-          false,
-          chained(lowering, scope, before),
-        )!;
+        const array = arrayValue(lowering, call, scope, executable, undefined, false, chained(lowering, scope, before));
+        if (!array) return fail(call, 'Expected a dense array of scalar values');
         const name = lowering.freshCallbackBinding();
         before.push({ kind: 'const', name, expr: array.expr, loc: location(call) });
         for (const [i, item] of d.name.elements.entries()) {
           if (ts.isOmittedExpression(item)) continue;
-          if (item.initializer || item.dotDotDotToken || !ts.isIdentifier(item.name))
-            return fail(item, 'A pattern for an array result needs plain names without defaults or rest');
+          if (item.initializer || !ts.isIdentifier(item.name))
+            return fail(item, 'A pattern for an array needs plain names without defaults');
           const local = lowering.introduce(item.name, scope, true);
-          scope.set(local, elementSort(array.sort));
           const loc = location(item);
           const index: Expr = { kind: 'literal', value: i, loc };
-          before.push({ kind: 'const', name: local, loc, calls: true, expr: { kind: 'index', name, index, loc } });
+          const rest = !!item.dotDotDotToken;
+          scope.set(local, rest ? array.sort : elementSort(array.sort));
+          const expr: Expr = rest ? { kind: 'slice', name, from: index, loc } : { kind: 'index', name, index, loc };
+          before.push({ kind: 'const', name: local, loc, calls: true, expr });
         }
         return before;
       }
@@ -691,7 +744,7 @@ export function assign(
   if (lowering.nullable && storedTypeof(left, checker))
     fail(left, 'A local that keeps typeof cannot be assigned again');
   const binding = localDeclaration(left, checker);
-  const parameter = binding && ts.isBindingElement(binding) ? ts.walkUpBindingElementsAndPatterns(binding) : binding;
+  const owner = binding && ts.isBindingElement(binding) ? ts.walkUpBindingElementsAndPatterns(binding) : binding;
   const name = lowering.irName(left);
   let sort = scope.get(name);
   if (mutable.has(name)) fail(left, 'A mutable local array cannot be reassigned. Use push or r[i] = e');
@@ -719,10 +772,10 @@ export function assign(
     isArray(sort) ||
     !binding ||
     // Postconditions read parameters at entry, so reassigning one is a plain local update.
-    (!(ts.isParameter(parameter!) && parameter.parent === declaration) &&
-      (!ts.isVariableDeclaration(binding) ||
-        !ts.isVariableDeclarationList(binding.parent) ||
-        !!(binding.parent.flags & ts.NodeFlags.Const)))
+    (!(ts.isParameter(owner!) && owner.parent === declaration) &&
+      (!ts.isVariableDeclaration(owner!) ||
+        !ts.isVariableDeclarationList(owner.parent) ||
+        !!(owner.parent.flags & ts.NodeFlags.Const)))
   )
     fail(left, unsupportedStyle(left, lowering.checker) ?? 'Assignment only supported for let locals and parameters');
   let expr: Expr;

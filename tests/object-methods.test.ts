@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/index.js';
+import { expectProofPair } from './proof-pair.js';
 
 // Contracts on the methods of a constant object literal (#1841).
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-object-methods-'));
@@ -12,6 +13,7 @@ async function check(code: string, isolated = false, extension = 'js') {
   const file = join(dir, `f${++count}.${extension}`);
   writeFileSync(file, code);
   const { verified, diagnostics } = await verify([file], { isolated });
+  for (const d of diagnostics) if (d.message === 'Postcondition failed') expect(d.counterexample).toBeDefined();
   return { verified: verified.toSorted(), found: diagnostics.map((d) => `${d.line}:${d.column} ${d.message}`) };
 }
 const modes = [false, true];
@@ -182,5 +184,57 @@ export const all = [urls.main];`;
   expect(await check(code.replace('result.endsWith', '!result.endsWith'), false, 'ts')).toEqual({
     verified: [],
     found: ['2:16 Postcondition failed'],
+  });
+});
+
+test.each(modes)('a contract on a nested field (isolated %s)', async (isolated) => {
+  const code = `export const locale = {
+    relativeTime: {
+      /** @param {int} n
+       * @returns {string}
+       * @ensures kept: result === String(n) + ' perc' */
+      mm: n => \`\${n} perc\`,
+    },
+  };`;
+  expect(await check(code, isolated)).toEqual({ verified: ['locale.relativeTime.mm'], found: [] });
+  expect(await check(code.replace('===', '!=='), isolated)).toEqual({
+    verified: [],
+    found: ['5:25 Postcondition failed'],
+  });
+  for (const path of ['locale.relativeTime', 'locale.relativeTime.mm']) {
+    const replaced = await check(code + '\n' + path + ' = other;', isolated);
+    expect(replaced.found[0]).toContain(path + ' may be replaced');
+  }
+});
+
+test('a quoted key stays separate from a nested path and carries its type', async () => {
+  const code = `export const texts: {
+    'row.closed': (place: string) => string;
+    row: { closed: (place: string) => string };
+  } = {
+    /** @ensures kept: result.startsWith(place) */
+    'row.closed': place => place + ' is closed',
+    row: {
+      /** @ensures kept: result.endsWith(place) */
+      closed: place => 'closed in ' + place,
+    }
+  };`;
+  expect(await check(code, false, 'ts')).toEqual({ verified: ['texts.row.closed', 'texts["row.closed"]'], found: [] });
+  expect(await check(code.replace('result.startsWith', '!result.startsWith'), false, 'ts')).toEqual({
+    verified: ['texts.row.closed'],
+    found: ['5:24 Postcondition failed'],
+  });
+});
+
+test('a quoted key with a dot has its own proof and counterexample', async () => {
+  await expectProofPair({
+    source: `export const texts = {
+      /** @ensures target: result.startsWith(place) */
+      'row.closed': (place: string): string => place + ' is closed',
+    };`,
+    name: 'texts["row.closed"]',
+    property: 'result.startsWith(place)',
+    replacement: '!result.startsWith(place)',
+    witness: { place: expect.any(String) },
   });
 });

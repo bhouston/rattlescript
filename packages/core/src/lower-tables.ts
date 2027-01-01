@@ -52,10 +52,14 @@ function tableIn(lowering: Lowering, given: ts.Expression, mode: Mode, pattern?:
   const { checker, constants } = lowering;
   const at = unwrap(given);
   let table = constantTable(at, checker, constants);
-  if (!table && ts.isPropertyAccessExpression(at)) {
+  if (!table && (ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at))) {
     const outer = constantTable(at.expression, checker, constants);
-    const entry = outer?.kind === 'object' && outer.entries.findLast((e) => e.name === at.name.text);
-    const inner = entry && tableOf({ initializer: entry.value });
+    const entry = ts.isPropertyAccessExpression(at)
+      ? outer?.kind === 'object' && outer.entries.findLast((e) => e.name === at.name.text)
+      : outer?.kind === 'array' &&
+        ts.isNumericLiteral(at.argumentExpression) &&
+        outer.entries[Number(at.argumentExpression.text)];
+    const inner = entry && (entry.row ?? tableOf({ initializer: entry.value }));
     if (typeof inner === 'object' && inner.kind === 'object' && inner.frozen) table = inner;
   }
   const d = table ? undefined : resolveSymbol(at, checker)?.valueDeclaration;

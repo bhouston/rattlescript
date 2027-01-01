@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, reviewContracts, verify, verifyWithTests } from '../packages/core/src/verify.js';
+import { expectProofPair } from './proof-pair.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-dates-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -823,3 +824,32 @@ export function f(d: Date, b: boolean): number {
   const other = await verify(save({ 'argument.ts': argument }));
   expect(other.diagnostics[0]?.counterexample?.$throw).toContain('while evaluating an argument');
 });
+
+test('a UTC module timestamp has the same value in a clause and in the body', async () => {
+  const setup = "const minEpoch = Date.parse('0001-01-01T00:00:00.000Z');";
+  expect(
+    await check(`${setup}
+/** @ensures !result || value >= minEpoch */
+export function inside(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= minEpoch;
+}`),
+  ).toEqual({ verified: ['inside'], messages: [] });
+  await expectProofPair({
+    source: `${setup}
+/** @ensures target: result === -62135596800000 */
+export function subject(): number { return minEpoch; }`,
+    property: 'result === -62135596800000',
+    replacement: 'result === 0',
+    witness: { $result: '-62135596800000' },
+  });
+});
+
+test.each(['2000-01-01T00:00:00.000', '2020-02-31T00:00:00.000Z', 'unknown'])(
+  'refuse noncanonical epoch %s',
+  async (text) => {
+    const result = await check(`const epoch = Date.parse('${text}');
+/** @ensures result === 0 */
+export function subject(): number { return epoch; }`);
+    expect(result.messages.join(' ')).toContain('whose value is unknown');
+  },
+);
