@@ -46,7 +46,7 @@ clamp.js:7:22  Postcondition failed [inRange]
 
 ## 1. Rewrite contracts as calls
 
-Before the type and proof passes, `contractSpelling` joins adjacent comments containing a single `@requires` or `@ensures` each to the final JSDoc of a top-level function or bound arrow. Only that final JSDoc can supply type tags. A standalone line or block comment with one such clause also works. The rewrite preserves line and column positions and leaves ambiguous markers for diagnostics.
+Before the type and proof passes, `contractSpelling` joins adjacent comments containing only `@requires` and `@ensures` clauses to the final JSDoc of a top-level function or bound arrow. Only that final JSDoc can supply type tags. A standalone line or block comment also works. Each additional clause in a block must begin on a separate line. The rewrite preserves line and column positions and leaves ambiguous markers for diagnostics.
 
 `annotate` in [jsdoc.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/jsdoc.ts) finds the contract tags and inserts equivalent marker calls at the start of the function body. Reformatted for reading, TypeScript gets this text:
 
@@ -73,7 +73,7 @@ For top-level preconditions and postconditions, `bodyClause` in `contract-expres
 
 **Comments inside a body** become calls in the same way. `@invariant` and `@decreases` before a loop go to the start of its body. `@assert` and the use of a lemma, `@lemma name(a)`, go before their statement. `bodyComments` in [contract-expression.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/contract-expression.ts) finds them. A tag that nothing reads is an error. A loop's `@snapshot start = i` becomes a marker declaration before its invariant calls. In `lower-loops.ts`, `loop` saves the scalar to a constant before the checked loop, so the snapshot survives every iteration and is taken again each time an outer loop reaches this one. Executable code cannot read it.
 
-**A signature followed by clauses.** Before the type and proof passes, `typedClauses` in `jsdoc.ts` extends a JSDoc consisting of parameter and return tags over adjacent preconditions and postconditions. The following comments must each contain a single clause and no type tags. This keeps the declared types visible when an ordinary comment becomes JSDoc.
+**A signature followed by clauses.** Before the type and proof passes, `typedClauses` in `jsdoc.ts` extends a JSDoc consisting of parameter and return tags over adjacent preconditions and postconditions. The following comments must contain only preconditions and postconditions, each starting its own line. This keeps the declared types visible when an ordinary comment becomes JSDoc.
 
 **Overloads.** When an implementation has no result annotation, `insertClauses` uses `unknown` for the result parameter of the postcondition marker. `ReturnType` would select the last overload. Lowering uses the result sort inferred from the body of the implementation.
 
