@@ -142,6 +142,8 @@ Pass a [Date](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-prope
 
 After a NaN check, a value marked as a whole number can be assigned to an `int`. `getTime()` and `valueOf()` give the same time value each time. For a `Date` that the function makes with `new Date(x)`, other getters give equal results for equal times. For any other `Date`, each call gives an unrelated result, so store it in a local. A NaN check on one getter also holds for the others of the same `Date`. See [Dates](../../../docs/docs/supported/dates.md) for `new Date(x)` and for what is unsupported.
 
+The pack treats [`Temporal.ZonedDateTime.prototype.dayOfWeek`](https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.dayofweek) as a stable nonnegative integer. It assumes a genuine Temporal object with an unchanged getter.
+
 ## Buffers and views
 
 - `ArrayBuffer`, `SharedArrayBuffer` and `ArrayBufferView` expose `byteLength`. `ArrayBufferView` also exposes `byteOffset`. Every view and typed array has its `buffer`, which can be shared memory.

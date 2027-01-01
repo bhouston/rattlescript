@@ -81,3 +81,8 @@ interface DateConstructor {
     ms?: float64,
   ): float64;
 }
+
+// https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.dayofweek
+interface TemporalZonedDateTime {
+  readonly dayOfWeek: NonNegativeInteger;
+}
