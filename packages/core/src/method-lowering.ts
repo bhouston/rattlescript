@@ -4812,7 +4812,13 @@ function lowerWith(
           },
         ];
       const map = (!optional || !lowering.skips(callee)) && mapOf(lowering, callee.expression, scope, {});
-      if (map && !optional && callee.name.text === 'forEach' && map.object?.map?.name === 'Map')
+      if (
+        map &&
+        !optional &&
+        callee.name.text === 'forEach' &&
+        map.object?.map?.name === 'Map' &&
+        map.object.map.value?.type
+      )
         return resetValues(lowering, effect, map, scope);
       if (map) return changeMap(lowering, effect, map, scope);
       const { expr } = call(lowering, effect, scope, {}, true);
