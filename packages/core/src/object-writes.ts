@@ -536,6 +536,8 @@ export class ObjectWrites {
   private readonly changing: Set<ts.Node>;
   /** The functions that a function of `changing` or of this set passes an object to, or that are in `changing`. */
   private readonly called = new Set<ts.Node>();
+  /** Read-only callees whose array arguments are references into the caller's heap. */
+  private readonly arrayReaders = new Set<ts.Node>();
   /** Those of `called` that change an object and can lead back to themselves. */
   private readonly recursive = new Set<ts.Node>();
   /** The fields in use. */
@@ -568,7 +570,25 @@ export class ObjectWrites {
           const type = checker.getTypeAtLocation(p);
           return isObject(type, checker) || !!viewOf(type);
         });
-        if (!this.changing.has(callee) && !takesObject) return false;
+        if (!this.changing.has(callee) && !takesObject) {
+          // Calls on ordinary local arrays already have a checked non-heap
+          // signature. Do not impose its element sort on an unrelated heap.
+          if (
+            !ts.isCallExpression(node) ||
+            !node.arguments.some((arg) => {
+              const declaration = ts.isIdentifier(arg) && checker.getSymbolAtLocation(arg)?.valueDeclaration;
+              return (
+                declaration &&
+                ts.isParameter(declaration) &&
+                declaration.parent === fn &&
+                checker.isArrayType(checker.getTypeAtLocation(declaration))
+              );
+            })
+          )
+            return false;
+          if (!callee.parameters.some((p) => checker.isArrayType(checker.getTypeAtLocation(p)))) return false;
+          this.arrayReaders.add(callee);
+        }
         this.called.add(callee);
         open.push(callee);
         return false;
@@ -622,6 +642,7 @@ export class ObjectWrites {
     const params: Param[] = [];
     const arrayParams = new Map<string, ts.ParameterDeclaration>();
     let sharedArrays =
+      this.arrayReaders.has(node) ||
       async ||
       some(
         node.body,
