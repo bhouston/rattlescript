@@ -1057,6 +1057,57 @@ export function isArrayFrom(
   );
 }
 
+/** Both spread and Array.from visit a fresh Set in insertion order.
+ * For these scalar types SameValueZero is strict equality, and storing
+ * an element does not change its representation. */
+function uniqueArray(
+  lowering: Lowering,
+  node: ts.Expression,
+  scope: Scope,
+): { sort: ArraySort; expr: Expr } | undefined {
+  const { checker } = lowering;
+  const spread = ts.isArrayLiteralExpression(node) && node.elements.length === 1 && node.elements[0]!;
+  const set =
+    spread && ts.isSpreadElement(spread)
+      ? spread.expression
+      : isArrayFrom(node, checker) && !node.typeArguments && node.arguments.length === 1 && node.arguments[0];
+  if (
+    !set ||
+    !ts.isNewExpression(set) ||
+    !ts.isIdentifier(set.expression) ||
+    set.expression.text !== 'Set' ||
+    !builtIn(checker.getSymbolAtLocation(set.expression)?.valueDeclaration) ||
+    set.typeArguments ||
+    set.arguments?.length !== 1
+  )
+    return;
+  const input = set.arguments[0]!;
+  if (!ts.isIdentifier(input) || lowering.isSet(input)) return;
+  const name = lowering.irName(input);
+  const sort = scope.get(name);
+  if (sort !== 'string[]' && sort !== 'bigint[]' && sort !== 'boolean[]') return;
+  const loc = location(node);
+  const element = lowering.freshCallbackBinding();
+  const position = lowering.freshCallbackBinding();
+  const prior = lowering.freshCallbackBinding();
+  const body: Expr = {
+    kind: 'quantifier',
+    op: 'forall',
+    name: prior,
+    loc,
+    lower: { kind: 'literal', value: 0, loc },
+    upper: { kind: 'var', name: position, loc },
+    body: {
+      kind: 'binary',
+      op: '!==',
+      loc,
+      left: { kind: 'index', name, index: { kind: 'var', name: prior, loc }, loc },
+      right: { kind: 'var', name: element, loc },
+    },
+  };
+  return { sort, expr: { kind: 'iterate', method: 'filter', name, sort, element, position, body, loc } };
+}
+
 // Array-valued expressions: a binding, a dense literal, a literal with spreads, map, filter, slice or a call to a
 // function with an array result. Returns undefined for anything else.
 export function arrayValue(
@@ -1085,7 +1136,9 @@ export function arrayValue(
   }
   const call = ts.isAwaitExpression(node) ? node.expression : node;
   const callee = ts.isCallExpression(call) ? lowering.signatureOf(call.expression) : undefined;
-  if (callee) {
+  const unique = uniqueArray(lowering, node, scope);
+  if (unique) result = unique;
+  else if (callee) {
     const sort = callee.fn.arrayResult;
     if (!sort) return;
     const { expr } = lowering.expression(node, scope, mode, { array: true });

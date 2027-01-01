@@ -38,6 +38,8 @@ The checker models each method exactly as JavaScript defines it, so `every` is t
 
 ## Copy or map with Array.from
 
+For a named array of strings, booleans or bigints, `Array.from(new Set(xs))` and `[...new Set(xs)]` keep the first occurrence of each value. The result is at most as long as the input. Proofs about exact positions among duplicates can exceed the solver budget.
+
 For a dense array of scalars, `Array.from(xs)` creates a shallow copy in order. A mapper can read the element and its index, just as in `map`. For example, `Array.from(['a', 'bbb'], s => s.length)` gives `[1, 3]`. Both forms assume the standard array iterator. Custom iterators, strings and a `thisArg` are unsupported.
 
 ## Build an array with push
