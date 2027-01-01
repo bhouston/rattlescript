@@ -1046,6 +1046,44 @@ export function wrongCopy(value: ts.Expression, context: Context): string | unde
   return from && `${from.value.getText()} can return the value of a field that holds one`;
 }
 
+/** Copies in a new array element, by member. A copied field can have the wrong type while its siblings still fit. */
+export function appendedCopies(type: ts.Type, value: ts.Expression, context: Context) {
+  const { checker, passed } = context;
+  const item = checker.isArrayType(type) && type.getNumberIndexType();
+  if (!item || !item.isClassOrInterface() || !(item.symbol.flags & ts.SymbolFlags.Interface)) return;
+  const symbol = ts.isIdentifier(value) && checker.getSymbolAtLocation(value);
+  const d = symbol && symbol.valueDeclaration;
+  const values =
+    d &&
+    ts.isParameter(d) &&
+    ts.isMethodDeclaration(d.parent) &&
+    ts.isIdentifier(d.name) &&
+    !d.initializer &&
+    !d.dotDotDotToken &&
+    !reassigned(d.name) &&
+    checker.getTypeOfSymbol(symbol) === item
+      ? passed.argumentsWithProblems.get(symbol)
+      : [value];
+  if (!values) return;
+  const fields = new Map<string, string>();
+  for (const literal of values) {
+    if (!ts.isObjectLiteralExpression(literal) || checker.getContextualType(literal) !== item) return;
+    let found = false;
+    for (const field of literal.properties) {
+      if (!ts.isPropertyAssignment(field) && !ts.isShorthandPropertyAssignment(field)) return;
+      const key = memberKey(field.name);
+      if (!key || !item.getProperty(key)) return;
+      const problem = wrongCopy(ts.isPropertyAssignment(field) ? field.initializer : field.name, context);
+      if (problem) {
+        fields.set(key, problem);
+        found = true;
+      }
+    }
+    if (!found) return;
+  }
+  return fields.size ? fields : undefined;
+}
+
 const isRest = ({ valueDeclaration: d }: ts.Symbol) => !!d && ts.isParameter(d) && !!d.dotDotDotToken;
 
 /** The variables and the parameters that the code of the files gives a field without a value, as in `this.set(q.n)`. */
@@ -1056,6 +1094,8 @@ export function unsetNames(
   wrong?: WrongField,
 ) {
   const passed = new Map<ts.Symbol, string>();
+  // Keep every offending argument. A second call can pass a bad object as a whole.
+  const argumentsWithProblems = new Map<ts.Symbol, Set<ts.Expression>>();
   const members = new Map<ts.Symbol | ts.Node, Map<string, string>>();
   const callbacks = new Map<ts.Symbol, Set<ts.FunctionLikeDeclaration>>();
   const overrides = new Map<string, ts.MethodDeclaration[]>();
@@ -1068,7 +1108,7 @@ export function unsetNames(
     }
   /** The declarations of what the code gives a value of the type `void`, which can be anything. */
   const voids = new Set<ts.Node>();
-  const known = { values: passed, members, callbacks, overrides, voids, derived };
+  const known = { values: passed, members, callbacks, overrides, voids, derived, argumentsWithProblems };
   const context: Context = { checker, unset, passed: known, wrong };
   let memberCount = 0;
   const remember = (object: ts.Symbol | ts.Node, key: string, message: string) => {
@@ -1175,6 +1215,7 @@ export function unsetNames(
       if (!d.dotDotDotToken) {
         if (!params?.[i]) continue;
         add(parameter, message);
+        if (wrong) argumentsWithProblems.set(parameter, (argumentsWithProblems.get(parameter) ?? new Set()).add(arg));
         // Only this instance gets the argument, as in new Y(q.n).y.
         if (ts.isNewExpression(node) && ts.isConstructorDeclaration(d.parent))
           for (const statement of d.parent.body?.statements ?? []) {

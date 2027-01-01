@@ -50,6 +50,40 @@ export /** @ensures result === x */ function f(x: string): string {return x;}`;
   expect(checked.diagnostics[0]).toMatchObject({ line: 2, column: 14, message: 'Postcondition failed' });
 });
 
+test.each(['ts', 'js', 'isolated'])('accepts ordinary clauses between export and function in %s', async (mode) => {
+  const types = mode === 'ts' ? '' : '/** @param {string} x @returns {string} */\n';
+  const fn = mode === 'ts' ? 'function f(x:string):string{return x;}' : 'function f(x){return x;}';
+  for (const comment of [
+    '/*@ensures result === x */',
+    '// @ensures result === x\r\n',
+    '/* @ensures result.length >= 0 &&\n * result === x */',
+  ]) {
+    const code = types + 'export ' + comment + fn;
+    const good = await check(code, mode);
+    expect(good.diagnostics).toEqual([]);
+    expect(good.verified).toEqual(['f']);
+    const bad = await check(code.replace('===', '!=='), mode);
+    expect(bad.verified).toEqual([]);
+    expect(bad.diagnostics[0]).toMatchObject({
+      line: mode === 'ts' ? 1 : 2,
+      column: 8 + comment.indexOf('result'),
+      message: 'Postcondition failed',
+      counterexample: expect.any(Object),
+    });
+  }
+});
+
+test('maps errors past a multiline comment and rejects ambiguous line comments', async () => {
+  const before = 'export /* @ensures result === x\n */function f(x:string):string {return missing;}';
+  const report = await check(before, 'ts');
+  expect(report.diagnostics[0]).toMatchObject({ line: 2, column: before.split('\n')[1]!.indexOf('missing') + 1 });
+  for (const tag of ['@trusted', '*/throw 1;/*']) {
+    const report = await check('export // @ensures false ' + tag + '\nfunction f():boolean{return true;}', 'ts');
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics[0]?.message).toContain('ordinary comment');
+  }
+});
+
 test.each(['ts', 'js', 'isolated'])('reads every clause in an ordinary block in %s', async (mode) => {
   const code = `/** @param {string} x
  * @returns {string} */

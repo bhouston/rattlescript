@@ -5,6 +5,7 @@ import ts from 'typescript';
 import { afterAll, describe, expect, test, vi } from 'vitest';
 import { copiedValues } from '../packages/core/src/copied-values.js';
 import { verify } from '../packages/core/src/verify.js';
+import { expectProofPair } from './proof-pair.js';
 
 // TypeScript accepts `this` as an object with an optional `size`, so `this.options` can lose its size without an error.
 const directory = mkdtempSync(join(tmpdir(), 'verifyscript-copied-fields-'));
@@ -1772,4 +1773,64 @@ export class Cache {
   expect((await verify([file], { isolated: true })).diagnostics[0]?.message).toContain(
     'can return a value of type undefined',
   );
+});
+
+// #3119. A wrong summary does not change the type of a node or the array that holds it.
+async function checkGraph(body: string) {
+  const file = join(directory, `graph${++count}.ts`);
+  writeFileSync(file, body);
+  return verify([file], { contractsOnly: true });
+}
+
+const graphSource = (append: string) => `interface Meta { summary: string; row: Row }
+interface Row { type: string; summary: string }
+interface Graph { nodes: Row[] }
+function corrupt(meta: Meta, bad: number) {
+  meta.summary = bad as unknown as string;
+  meta.row = bad as unknown as Row;
+}
+export class Builder {
+  private readonly nodes: Row[] = [];
+  private insert(node: Row) { this.nodes.push(node); }
+  add(meta: Meta) { ${append} }
+  build(): Graph { return { nodes: [...this.nodes] }; }
+}`;
+
+test.each(['this.nodes.push', 'this.insert'])('a copied field in an object passed to %s', async (insert) => {
+  const graph = graphSource(`${insert}({ type: 'file', summary: meta.summary });`);
+  const property = "result.startsWith('start')";
+  await expectProofPair(
+    {
+      source: `${graph}
+/** @ensures target: ${property} */
+export function subject(graph: Graph): string {
+  return 'start' + graph.nodes.map(n => n.type).join(',');
+}`,
+      property,
+      replacement: "result.startsWith('end')",
+      witness: {},
+    },
+    (files) => verify(files, { contractsOnly: true }),
+  );
+  const result = await checkGraph(
+    `${graph}
+/** @requires graph.nodes.length > 0
+ * @ensures typeof result === 'string' */
+export function unsafe(graph: Graph): string { return graph.nodes[0].summary; }`,
+  );
+  expect(result.verified).not.toContain('unsafe');
+  expect(result.diagnostics.some((d) => d.message.includes('Field summary'))).toBe(true);
+});
+
+test('a second call can give the array a wrong element as a whole', async () => {
+  const graph = graphSource(`this.insert({ type: 'file', summary: meta.summary });
+    this.insert(meta.row);`);
+  const result = await checkGraph(
+    `${graph}
+/** @requires graph.nodes.length > 0
+ * @ensures typeof result === 'string' */
+export function unsafe(graph: Graph): string { return graph.nodes[0].type; }`,
+  );
+  expect(result.verified).not.toContain('unsafe');
+  expect(result.diagnostics[0]?.message).toContain('Field nodes');
 });
