@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { checker } from './adversarial-helpers.js';
+import { expectProofPair } from './proof-pair.js';
 
 const check = checker('verifyscript-isolated-record-writes-');
 const run = async (source: string) => {
@@ -279,4 +280,34 @@ test('an optional interface member still permits a write that breaks a class fie
     'ts',
   );
   expect(report.diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining('can break the type number'));
+});
+
+test('a method writes an optional field of its record without changing the receiver count (#2800)', async () => {
+  await expectProofPair({
+    source: `type Branch = { head?: string }
+    export class Parser {
+      private count = 0;
+      readonly branch: Branch = {};
+      /** @ensures target: Object.is(this.count, old(this.count)) */
+      setHead(head: string): void { this.branch.head = head; }
+    }`,
+    name: 'Parser.setHead',
+    property: 'Object.is(this.count, old(this.count))',
+    replacement: '!Object.is(this.count, old(this.count))',
+    witness: {},
+  });
+});
+
+test('a method stores every number, including NaN, into an optional field of a parameter (#2877)', async () => {
+  await expectProofPair({
+    source: `interface Flags { era?: number }
+    export class EraParser {
+      /** @ensures target: Object.is(flags.era, value) */
+      set(flags: Flags, value: number): void { flags.era = value; }
+    }`,
+    name: 'EraParser.set',
+    property: 'Object.is(flags.era, value)',
+    replacement: 'flags.era === value',
+    witness: { value: 'NaN' },
+  });
 });
