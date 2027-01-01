@@ -3459,9 +3459,9 @@ function lowerWith(
     ): Omit<Place, 'id' | 'object'> & { object: Typed } {
       if (lowering.skips(node)) fail(node, 'Optional access is unsupported here');
       if (mode.quantified || mode.inCallback) fail(node, 'Fields are unsupported in a quantifier or a callback');
-      const dict = !lookup && dictionary(node);
-      if (dict) {
-        const { key, kind: entry, argument } = dict;
+      const privateEntry = !lookup && dictionary(node);
+      if (privateEntry) {
+        const { key, kind: entry, argument } = privateEntry;
         if (
           kind === 'read' &&
           (mode.inContract ||
