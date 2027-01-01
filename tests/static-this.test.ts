@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify, type Options } from '../packages/core/src/verify.js';
 
+import { expectProofPair } from './proof-pair.js';
+
 const root = mkdtempSync(join(tmpdir(), 'verifyscript-static-this-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let id = 0;
@@ -358,4 +360,23 @@ test('a TypeScript caller reads a field of an imported static factory result', a
   const changed = await run(entry + '\nIndex.empty = () => new Index(1);');
   expect(changed.verified).not.toContain('start');
   expect((await run(entry, helper.replace('new Index(0)', 'new Index(1)'))).verified).not.toContain('start');
+});
+
+test('a static factory runs the implicit constructor before writing a field', async () => {
+  const source = `export class View {
+    private text: string = '';
+    /** @ensures target: result.text === text */
+    static of(text: string): View {
+      const view = new View();
+      view.text = text;
+      return view;
+    }
+  }`;
+  await expectProofPair({
+    source,
+    name: 'View.of',
+    property: 'result.text === text',
+    replacement: 'result.text !== text',
+    witness: {},
+  });
 });
