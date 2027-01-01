@@ -10,8 +10,27 @@ import { Unsupported } from './unsupported.js';
 /** Stands for the dot in the name of a copy. It is a letter, so the result is a name that no other code writes. */
 const dot = '\u1427';
 
-/** The name of a function in a report, as in `Projection.clamp`. */
-export const shownName = (name: string) => name.replace(dot, '.');
+type Key = ts.Identifier | ts.StringLiteral;
+const literalKey = (name: ts.PropertyName | undefined): name is Key =>
+  !!name && (ts.isIdentifier(name) || ts.isStringLiteral(name)) && name.text !== '__proto__';
+
+// A digit cannot start an identifier. Use one to mark a quoted key, encoded so no
+// punctuation, line break or escape from a key can become code in the copy.
+const part = (key: Key) =>
+  dot + (ts.isIdentifier(key) ? key.text : '0' + Buffer.from(key.text, 'utf16le').toString('hex'));
+
+/** The name of a function in a report, as in `Projection.clamp` or `texts["row.closed"]`. */
+export const shownName = (name: string) =>
+  name
+    .split(dot)
+    .map((key, i) =>
+      !i
+        ? key
+        : key.startsWith('0')
+          ? `[${JSON.stringify(Buffer.from(key.slice(1), 'hex').toString('utf16le'))}]`
+          : '.' + key,
+    )
+    .join('');
 
 export interface CopiedMethods {
   text: string;
@@ -47,7 +66,7 @@ const usesName = (node: ts.Node, own: ts.Identifier): boolean =>
 
 /** The function of a member whose name is written out. */
 function methodOf(member: ts.ObjectLiteralElementLike) {
-  if (!member.name || !ts.isIdentifier(member.name) || member.name.text === '__proto__') return;
+  if (!literalKey(member.name)) return;
   const fn = ts.isPropertyAssignment(member) ? unwrap(member.initializer) : member;
   if (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn) || ts.isMethodDeclaration(fn))
     return fn.body && !fn.asteriskToken ? { name: member.name, fn } : undefined;
@@ -64,8 +83,9 @@ function readWrites(file: ts.SourceFile) {
 }
 
 /** Why the object may have another function under the name of a method. */
-function replacement(d: ts.VariableDeclaration, object: ts.ObjectLiteralExpression, name: ts.Identifier) {
-  const own = `${d.name.getText()}.${name.text}`;
+function replacement(d: ts.VariableDeclaration, object: ts.ObjectLiteralExpression, name: Key, path: Key[]) {
+  const parent = shownName(d.name.getText() + path.map(part).join(''));
+  const own = shownName(d.name.getText() + [...path, name].map(part).join(''));
   if (!(ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const)) return `Declare ${d.name.getText()} with const`;
   const others = object.properties.filter((other) => other.name !== name);
   const later = (other: ts.Node) => other.pos > name.pos;
@@ -74,18 +94,39 @@ function replacement(d: ts.VariableDeclaration, object: ts.ObjectLiteralExpressi
       other.name ? (memberKey(other.name) ?? (later(other) && name.text)) === name.text : later(other),
     )
   )
-    return `Another member of ${d.name.getText()} may replace ${own}. Remove that member, or put it before ${name.text}`;
+    return `Another member of ${parent} may replace ${own}. Remove that member, or put it before ${name.text}`;
   const writes = readWrites(d.getSourceFile());
   if (writes instanceof Unsupported) return writes.message;
   const same = (node: ts.Node) => node.getText() === d.name.getText();
   if (
     writes.properties.has(name.text) ||
     writes.added.has(name.text) ||
-    writes.computed.some((written) => same(unwrap(written))) ||
+    writes.computed.some((written) => path.length > 0 || same(unwrap(written))) ||
     writes.classes.some((change) => same(change.name) && (change.key ?? name.text) === name.text)
   )
-    return `${own} may be replaced, because the file writes a property ${name.text} or a calculated property of ${d.name.getText()}. Remove that write`;
+    return `${own} may be replaced, because the file writes a property ${name.text} or a calculated property of ${parent}. Remove that write`;
   return undefined;
+}
+
+/** Each object on the way to a method must still hold the member in its literal. */
+function* fields(
+  d: ts.VariableDeclaration,
+  object: ts.ObjectLiteralExpression,
+  path: Key[] = [],
+  problem?: string,
+): Generator<{
+  member: ts.ObjectLiteralElementLike;
+  object: ts.ObjectLiteralExpression;
+  path: Key[];
+  problem: string | undefined;
+}> {
+  for (const member of object.properties) {
+    yield { member, object, path, problem };
+    if (!ts.isPropertyAssignment(member) || !literalKey(member.name)) continue;
+    const nested = frozenValue(member.initializer)?.node;
+    if (nested && ts.isObjectLiteralExpression(nested))
+      yield* fields(d, nested, [...path, member.name], problem ?? replacement(d, object, member.name, path));
+  }
 }
 
 type Embedded = ts.ArrowFunction | ts.FunctionExpression;
@@ -108,10 +149,9 @@ function* sites(source: ts.SourceFile): Generator<Site> {
           yield {
             member,
             exported: statement,
-            copied: 'default' + dot + (key && ts.isIdentifier(key) ? key.text : ''),
+            copied: 'default' + (literalKey(key) ? part(key) : ''),
             replaced: () =>
-              key &&
-              ts.isIdentifier(key) &&
+              literalKey(key) &&
               value.properties.some(
                 (other) => other !== member && (!other.name || (memberKey(other.name) ?? key.text) === key.text),
               )
@@ -133,13 +173,16 @@ function* sites(source: ts.SourceFile): Generator<Site> {
       const owner = d.name.text;
       const object = frozenValue(value)?.node;
       if (object && ts.isObjectLiteralExpression(object)) {
-        for (const member of object.properties) {
+        for (const { member, object: parent, path, problem } of fields(d, object)) {
           const method = methodOf(member);
+          const keys = method ? [...path, method.name] : path;
           yield {
             member,
-            copied: owner + dot + method?.name.text,
-            ...(method && d.type && { context: `typeof ${owner}.${method.name.text}` }),
-            ...(method && { replaced: () => replacement(d, object, method.name) }),
+            copied: owner + keys.map(part).join(''),
+            ...(d.type && {
+              context: `(typeof ${owner})${keys.map((key) => `[${JSON.stringify(key.text)}]`).join('')}`,
+            }),
+            ...(method && { replaced: () => problem ?? replacement(d, parent, method.name, path) }),
           };
         }
       } else if (statement.declarationList.flags & ts.NodeFlags.Const) {
@@ -178,7 +221,7 @@ export function copyObjectMethods(source: ts.SourceFile): CopiedMethods | undefi
     const start = (member as ts.Node & { jsDoc?: ts.JSDoc[] }).jsDoc?.[0]?.getStart();
     if (!method || start === undefined) {
       refuse(
-        'In an object, a contract works only in the comment before a method or a function field with a plain name. Write a top-level function',
+        'In an object, a contract works only in the comment before a method or a function field with an identifier or a quoted name. Write a top-level function',
       );
       continue;
     }
