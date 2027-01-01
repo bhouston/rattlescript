@@ -45,6 +45,11 @@ export function nullableDomain(type: ts.TypeNode | undefined): NullableDomain | 
   else if (only) {
     const listed = listedValues(only);
     if (listed) domain.text = listed;
+  } else if (rest.length && rest.every((t) => ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal))) {
+    domain.text = rest
+      .map((t) => listedValues(t)!)
+      .toSorted()
+      .join('|');
   }
   return domain;
 }

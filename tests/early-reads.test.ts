@@ -934,6 +934,28 @@ export function other(n: number): number { return n; }`;
   expect(hidden.diagnostics.map((d) => d.message).join('\n')).toMatch(/suppressions are unsupported/);
 });
 
+test.each([
+  ['__proto__:null, y:1', 'this[k]=options[k]', 'verified'],
+  ['__proto__:null, x:2, y:1', '{this[k]=options[k]}', 'verified'],
+  ['__proto__:null, y:1', 'this[k]=options[k]', 'Postcondition failed', 'result === 2'],
+  ['__proto__:null, x:1', 'this[k]=options[k]', 'can be undefined'],
+  ['__proto__:null, y:1', 'if(a) this[k]=options[k]', 'can be undefined'],
+  ['__proto__:null, y:1', 'this[k]=options[a]', 'can be undefined'],
+  ['__proto__:null, y:undefined', 'this[k]=options[k]', 'can be undefined'],
+  ['__proto__:null, get y(){return 1}', 'this[k]=options[k]', 'can be undefined'],
+  ['y:1', 'this[k]=options[k]', 'can be undefined'],
+] as const)('computed options {%s} copied with %s (%s)', async (fields, store, outcome, post?: string) => {
+  const source = js(
+    `const options={${fields}}; for(const k in options) ${store};`,
+    '/** @type {number} */\n  y;\n  /** @type {number} */\n  x;',
+  );
+  const report = await check(post ? source.replace('result !== result || result <= 0 || result > 0', post) : source, {
+    isolated: true,
+  });
+  if (outcome === 'verified') expect(report).toEqual({ verified: ['C.read'], diagnostics: [] });
+  else expect(report.diagnostics.map((d) => d.message).join()).toContain(outcome);
+});
+
 const unset = /^y can be undefined in a new /;
 const number = '@ensures result !== result || result <= 0 || result > 0';
 const jsReads = (constructor: string, members = '', after = '') => `export class C {
@@ -1556,6 +1578,59 @@ test.each([
   expect(report.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
 });
 
+test('an early read leaves a receiver-independent base and sibling checkable', async () => {
+  const folder = join(directory, String(++count));
+  mkdirSync(folder);
+  const base = join(folder, 'base.js');
+  const counter = join(folder, 'counter.js');
+  const earlyFile = join(folder, 'early.js');
+  writeFileSync(
+    base,
+    `export class Base {
+  /** @returns {number}
+   * @ensures result === 1 */
+  one() { return 1; }
+}
+`,
+  );
+  const sibling = `import { Base } from './base.js';
+export class Counter extends Base {
+  /** @returns {number}
+   * @ensures result === 2 */
+  two() { return this.one() + 1; }
+}
+`;
+  writeFileSync(counter, sibling);
+  const source = `import { Base } from './base.js';
+export class Google extends Base {
+  constructor() {
+    super();
+    /** @type {string} */
+    this.previous_;
+    this.start_();
+  }
+  start_() {
+    /** @type {string} */
+    this.text_ = this.fetch_();
+  }
+  /** @returns {string} */
+  fetch_() { return this.previous_; }
+}
+`;
+  writeFileSync(earlyFile, source);
+  const run = () => verify([base, counter, earlyFile]);
+  const right = await run();
+  expect(right.verified).toEqual(['Base.one', 'Counter.two']);
+  writeFileSync(counter, sibling.replace('result === 2', 'result === 3'));
+  const wrong = await run();
+  expect(wrong.diagnostics.map((d) => d.message)).toContain('Postcondition failed');
+  writeFileSync(counter, sibling);
+  writeFileSync(earlyFile, source.replace('constructor() {', 'one() { return 0; } constructor() {'));
+  const bad = await run();
+  expect(bad.verified).not.toContain('Counter.two');
+  expect(bad.diagnostics.map((d) => d.message).join()).toMatch(early);
+});
+
 test('takes no longer for a chain of calls', async () => {
   const report = await check(js(`const t = 'a'${'.trim()'.repeat(40)}; this.x = a; this.y = this.x;`));
   expect(report.verified).toEqual(['C.read']);
@@ -1578,8 +1653,10 @@ test.each([
 });
 
 test('an unused inherited call does not connect an isolated setter to an early read on a sibling', async () => {
+  // Use receiver state so a checked call depends on the base. A literal-only
+  // base is independent even if the caller uses the return value.
   const source = `class Events {
-    dispatch() { return 1; }
+    dispatch() { return this.copy; }
   }
   class Early extends Events {
     constructor() { super(); this.copy = this.late; this.late = 1; }
@@ -1610,6 +1687,10 @@ test('an unused inherited call does not connect an isolated setter to an early r
     ),
   );
   expect(read.verified.toSorted()).toEqual(['Group.read', 'Group.setName']);
+  const literal = await run(
+    source.replace('return this.copy;', 'return 1;').replace('this.name = name;', 'this.dispatch(); this.name = name;'),
+  );
+  expect(literal.verified).toEqual(['Group.setName']);
   const wrong = await run(source.replace('this.name === name', 'this.name !== name'));
   expect(wrong.diagnostics.map((d) => d.message)).toContain('Postcondition failed');
   for (const bad of [
@@ -2417,6 +2498,167 @@ test.each([false, true])(
     expect(bad.verified).not.toContain('C.read');
   },
 );
+
+test('a numeric calculation requires its field to be present', async () => {
+  const source = `export class A {
+  y!: number;
+  /** @requires this.y !== undefined
+   * @ensures Object.is(result, this.y + 1) */
+  add(): number { return this.y + 1; }
+  }`;
+  const run = (text: string) => check(text, { ext: 'ts' });
+  expect(await run(source)).toMatchObject({ verified: ['A.add'], diagnostics: [] });
+  expect(
+    await run(source.replace('y!: number;', 'y: number | undefined;').replace('return this.y +', 'return this.y! +')),
+  ).toMatchObject({ verified: ['A.add'], diagnostics: [] });
+  expect((await run(source.replace('return this.y + 1', 'return this.y + 2'))).diagnostics[0]?.message).toContain(
+    'ostcondition',
+  );
+  for (const other of [
+    source.replace('@requires this.y !== undefined', ''),
+    source.replace('!==', '==='),
+    source.replace('!== undefined', '!== undefined || true'),
+    source.replace('return this.y', 'return ++this.y'),
+  ])
+    expect((await run(other)).verified).toEqual([]);
+});
+test('a derived field copy cannot pollute initialized data of the base', async () => {
+  const source = `export class Base {
+    count=1;
+    /** @ensures Object.is(result,this.count) */
+    read():number { return this.count; }
+ }
+ export class Child extends Base {
+    pending!: number;
+    copy!: number;
+    constructor() { super(); this.copy=this.pending; this.pending=1; }
+ }`;
+  const run = (text: string) => check(text, { ext: 'ts' });
+  const result = await run(source);
+  expect(result.verified, JSON.stringify(result.diagnostics)).toContain('Base.read');
+  expect((await run(source.replace('return this.count', 'return 3'))).diagnostics.map((d) => d.message)).toContain(
+    'Postcondition failed',
+  );
+  for (const bad of [
+    source.replace('this.copy=', 'this.count='),
+    source.replace('pending!: number;', 'pending!: number; override read(){return this.pending;}'),
+    source.replace('this.pending=1;', 'this.count=this.copy;'),
+  ]) {
+    const report = await run(bad);
+    expect(report.verified).not.toContain('Base.read');
+    expect(report.diagnostics.map((d) => d.message).join()).toMatch(early);
+  }
+});
+test('a base constructor calls the first options helper through a module namespace', async () => {
+  const run = async (before: string, extra = '', patch = '') => {
+    const folder = join(directory, String(++count));
+    mkdirSync(folder);
+    const file = join(folder, 'counter.js');
+    writeFileSync(
+      join(folder, 'options.js'),
+      `
+   /** @param {{x?: number}} obj */
+   export function init(obj) {
+     if(!Object.hasOwn(obj, 'x')) obj.x=1;
+     return /** @type {number} */ (obj.x);
+   }
+   ${patch}
+  `,
+    );
+    writeFileSync(
+      file,
+      `import * as Options from './options.js';
+ export class Base {
+   constructor() {
+     ${before}
+     /** @type {number} */
+     this.y=Options.init(this);
+     this.x=1;
+   }
+   /** @returns {boolean} @ensures result */
+   good(){return typeof this.y==='number'}
+ }
+ export class Child extends Base {
+   constructor() { super(); this.z=0; }
+   ${extra}
+ }
+ `,
+    );
+    return verify([file], { isolated: true });
+  };
+  const guard = 'if (/** @type {any} */(this).legacy) {throw new Error()}';
+  const report = await run(guard);
+  expect(report.verified, JSON.stringify(report.diagnostics)).toContain('Base.good');
+  for (const result of [
+    await run(guard, 'get legacy(){this.x=undefined;return false}'),
+    await run(guard + ' /** @type {any} */ (this).x=undefined;'),
+    await run('Object.defineProperty(this,"x",{writable:true});'),
+    await run(guard, '', 'init = function (obj){return obj.x}'),
+  ])
+    expect(result.verified, JSON.stringify(result)).not.toContain('Base.good');
+});
+
+test('the first helper can initialize an absent own property', async () => {
+  const source = `/** @param {{x?: number}} o @returns {number} */
+ function pick(o) { if (!Object.hasOwn(o, 'x')) o.x = 1; return /** @type {number} */ (o.x); }
+ export class Base {
+   constructor() {
+     /** @type {number} */
+     this.y = pick(this);
+     /** @type {number} */
+     this.x = 1;
+   }
+   /** @returns {boolean} @ensures result === true */
+   good() { return typeof this.y === 'number'; }
+ }`;
+  const run = (text: string) => check(text, { isolated: true });
+  const result = await run(source);
+  expect(result.verified, JSON.stringify(result.diagnostics)).toContain('Base.good');
+  const full = await check(source);
+  expect(full.diagnostics.map((d) => d.message).join()).toContain('cast to number');
+  for (const before of [
+    'Object.assign(this,{x:undefined});',
+    "Object.defineProperty(this,'x',{writable:true});",
+    "Reflect.defineProperty(this,'x',{value:undefined});",
+    'Object.defineProperties(this,{x:{writable:true}});',
+    '/** @type {any} */ (this).x = undefined;',
+  ])
+    expect((await run(source.replace('constructor() {', 'constructor() {' + before))).verified, before).not.toContain(
+      'Base.good',
+    );
+  expect((await run(source.replace('constructor() {', 'x; constructor() {'))).verified).not.toContain('Base.good');
+});
+
+test('a default can fall back to a missing option without establishing the option', async () => {
+  const source = `function getDefaultOptions(cls) { return cls.defaultOptions; }
+ /** @param {{options?: object}} obj */
+ function setOptions(obj) {
+  if (!Object.hasOwn(obj, 'options')) {
+    const defaults = getDefaultOptions(obj.constructor) ?? obj.options;
+    obj.options = defaults ? Object.create(defaults) : {};
+  }
+  return obj.options;
+ }
+ export class Base {
+   constructor() {
+     setOptions(this);
+     /** @type {object} */
+     this.options = {};
+   }
+   /** @returns {number} @ensures result === 1 */
+   good() { return 1; }
+ }`;
+  const run = (text: string) => check(text, { isolated: true });
+  const result = await run(source);
+  expect(result.verified, JSON.stringify(result.diagnostics)).toContain('Base.good');
+  const child = source
+    .replace('export class Base {', 'class Root {} export class Base extends Root {')
+    .replace('constructor() {', 'constructor() { super();');
+  expect((await run(child)).verified).toContain('Base.good');
+  const bad = await run(source.replace('Object.create(defaults)', 'obj.options'));
+  expect(bad.verified).not.toContain('Base.good');
+  expect(bad.diagnostics.map((d) => d.message).join()).toMatch(early);
+});
 
 test('a TypeScript setter can return on equality with a required value', async () => {
   const source = `
@@ -3511,6 +3753,111 @@ export class C extends B {
   ])('stays with the constructor if %s', async (_, body, members, before, set) => {
     expect(await verified(body, members, before, set)).toBe(true);
   });
+});
+
+test('a shared helper stays tractable after a constructor stores this in a list', async () => {
+  const each = (line: (i: number) => string) => Array.from({ length: 120 }, (_, i) => line(i)).join('\n');
+  const helpers = `const open: C[] = [];
+    function begin() { ${each((i) => `step${i}();`)} }
+    function total() { let n=0; ${each((i) => `n += part${i}();`)} return n; }
+    ${each(
+      (i) => `function part${i}(){return ${i};}
+      function step${i}(){const add=()=>${i}; return add()+total();}`,
+    )}`;
+  const body = 'open.push(this); begin(); this.y = a; this.x = a;';
+  const folder = join(directory, String(++count));
+  mkdirSync(folder);
+  const main = join(folder, 'main.ts');
+  writeFileSync(
+    join(folder, 'session.ts'),
+    helpers +
+      `export class C {
+    x: number;
+    y: number;
+    constructor(a:number) { ${body} }
+  }`,
+  );
+  writeFileSync(
+    main,
+    `import type { C } from './session.js';
+    export type Owner = {session: C};
+    /** @ensures result === (n > 0) */
+    export function positive(n:number):boolean {return n > 0;}`,
+  );
+  const ok = await verify([main]);
+  expect(ok.diagnostics).toEqual([]);
+  expect(ok.verified).toContain('positive');
+});
+
+test('a direct call to a local arrow still detects a read from the list', async () => {
+  const before = `const open: C[] = [];
+    function step() { const add = () => open[0]!.y; return add(); }`;
+  const wrong = await check(typed('open.push(this); step(); this.y = a; this.x = a;', '', before), { ext: 'ts' });
+  expect(wrong.verified).not.toContain('C.read');
+  expect(wrong.diagnostics[0]?.message).toMatch(/read before/);
+});
+
+test('exhaustive switches on a readonly constructor discriminant assign a field', async () => {
+  const source = `type Strategy = { readonly kind: 'head'; readonly max: number } | { readonly kind: 'tail'; readonly max: number };
+
+export class Keeper {
+  private readonly head: number;
+
+  constructor(strategy: Strategy) {
+    switch (strategy.kind) {
+      case 'head':
+        this.head = strategy.max;
+        break;
+      case 'tail':
+        this.head = 0;
+        break;
+    }
+  }
+
+  /** @ensures implies(total <= 0 && this.head >= 0, result === 0) */
+  shown(total: number): number {
+    return Math.max(0, Math.min(total, this.head));
+  }
+}
+`;
+  const run = (s: string) => check(s, { ext: 'ts' });
+  const right = await run(source);
+  expect(right.diagnostics).toEqual([]);
+  expect(right.verified).toContain('Keeper.shown');
+  const bad = await run(source.replace('result === 0', 'result === 1'));
+  expect(bad.diagnostics[0]?.message).toMatch(/Postcondition failed/);
+  const missed = await run(source.replace("case 'tail':", "case 'tail': break;"));
+  expect(missed.verified).not.toContain('Keeper.shown');
+  const extra = await run(source.replace('type Strategy = ', "type Strategy = {readonly kind: 'other'} | "));
+  expect(extra.verified).not.toContain('Keeper.shown');
+  const cast = await run(source + "\nfunction make() {return new Keeper({kind:'other'} as any);}");
+  expect(cast.verified).not.toContain('Keeper.shown');
+});
+
+test('Object.assign copies required fields from private numeric defaults', async () => {
+  const source = `const defaults = { minScale: 0.5 };
+    export class Shape {
+      declare minScale: number;
+      constructor() { Object.assign(this, defaults); }
+      /** @ensures same: Object.is(result, this.minScale) */
+      getMinScale(): number { return this.minScale; }
+    }`;
+  const run = (s: string) => check(s, { ext: 'ts' });
+  const right = await run(source);
+  expect(right.diagnostics).toEqual([]);
+  expect(right.verified).toContain('Shape.getMinScale');
+  const wrong = await run(source.replace('Object.is', '!Object.is'));
+  expect(wrong.diagnostics[0]?.message).toMatch(/Postcondition failed/);
+  for (const text of [
+    source.replace('const defaults', 'export const defaults'),
+    source.replace('export class', 'function clear() { Reflect.deleteProperty(defaults,"minScale"); } export class'),
+  ]) {
+    const bad = await run(text);
+    expect(bad.verified).not.toContain('Shape.getMinScale');
+    expect(bad.diagnostics[0]?.message).toMatch(
+      text.includes('deleteProperty') ? /can change it or pass it on/ : /can be undefined/,
+    );
+  }
 });
 
 describe.each([false, true])('outside receivers, isolated: %s', (isolated) => {

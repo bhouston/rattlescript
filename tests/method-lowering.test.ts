@@ -1364,6 +1364,13 @@ class Target {
     [same, 'flat.x = 1;', 'Postcondition failed'],
     [same, 'this.x = 1;', undefined, 'Flat|Deep'],
     [same, 'this.x = 1;', 'Postcondition failed', 'Flat|Target'],
+    ['@ensures Array.isArray(v) || this.x === 1', 'if (!Array.isArray(v)) this.x = 1;', undefined, 'Flat|Array<Flat>'],
+    [
+      '@ensures Object.is(this.x, old(this.x))',
+      'if (!Array.isArray(v)) this.x = 1;',
+      'Postcondition failed',
+      'Flat|Array<Flat>',
+    ],
     ['@ensures Object.is(this.w, old(v.w))', 'this.w = v.w !== undefined ? v.w : 1;', undefined],
     ['@ensures this.w === 1', 'if (v.w === undefined) this.w = 1; else this.w = 2;', 'Postcondition failed'],
     ['@ensures Object.is(this.x, old(flat.x))', 'this.take(flat);', undefined],
@@ -1380,7 +1387,7 @@ class Target {
     ['this.x = v.flat.x;', 'Flat|Deep', 'Field flat holds new Flat(), which is not a number'],
     ['if (v.x) return this;', 'Flat|Named', 'Expected a number in each class of a union'],
     ['', 'Flat|Positive', 'Expected a parameter with a supported JSDoc type'],
-    ['', 'Flat|Array<Flat>', 'Expected a parameter with a supported JSDoc type'],
+    ['this.x = v.x;', 'Flat|Array<Flat>', 'A property or method is unsupported on a value of type unknown'],
   ])('rejects %s with %s', async (body, type, message) => {
     await expect(check(vectors('@ensures true', body, type), 'Target.copy')).rejects.toThrow(message);
   });

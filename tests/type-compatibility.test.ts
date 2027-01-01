@@ -70,7 +70,7 @@ const rows: Row[] = [
       proof,
       { ts: proof, js: /^Declare the new object with required readonly scalar fields in the return type/ },
       param,
-      result,
+      proof,
       data,
     ],
   },

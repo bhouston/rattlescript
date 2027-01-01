@@ -1412,6 +1412,37 @@ test('chained assignments store the same value in both fields', async () => {
   });
 });
 
+test('a result depending only on a number survives an interface setter (#2858)', async () => {
+  const source = `interface Reply {
+    get length(): number;
+    set length(value: number);
+  }
+  /** @ensures target: result === (size > 0) */
+  export function measure(reply: Reply, size: number): boolean {
+    reply.length = size;
+    return size > 0;
+  }`;
+  await expectProofPair({
+    source,
+    name: 'measure',
+    property: 'result === (size > 0)',
+    replacement: 'result !== (size > 0)',
+    witness: {},
+  });
+  const observed = await verify([save(source.replace('return size > 0', 'return reply.length > 0'))]);
+  expect(messages(observed)).toContainEqual(expect.stringContaining('Expected a data field'));
+  const caller = await verify([
+    save(
+      source +
+        `
+    /** @ensures true */
+    export function call(size: number): boolean { return measure({length: 0}, size); }
+  `,
+    ),
+  ]);
+  expect(messages(caller)).toContainEqual(expect.stringContaining('An interface setter can change shared state'));
+});
+
 test('a chained write evaluates the right hand side once', async () => {
   const source = `type Pair = { x: bigint; y: bigint };
   /** @ensures p.x === old(p.y) + 1n && p.x === p.y && result === p.x */
