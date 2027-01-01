@@ -16,7 +16,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The three checks verify contracts on 259 functions. Their combined count of 265 includes 6 functions without a claim. The release helpers and version parser form one group, the mobile theme helpers another, and the remaining files a third. When checked together, VerifyScript treats writes to unrelated dictionaries as possible changes to a release helper’s environment variables or a theme identifier. Each function counts once.
+We checked all three groups with VerifyScript 0.0.25. The checks verify contracts on 259 functions. Their combined count of 265 includes 6 functions without a claim. The release helpers and version parser form one group, the mobile theme helpers another, and the remaining files a third. When checked together, VerifyScript treats writes to unrelated dictionaries as possible changes to a release helper’s environment variables or a theme identifier. Each function counts once.
 
 ## Example contract
 
