@@ -832,10 +832,15 @@ export class ObjectWrites {
     files: readonly ts.SourceFile[],
     private readonly checker: ts.TypeChecker,
     private readonly names: Map<ts.Declaration, string>,
-    projected = false,
+    projected: boolean,
+    isLeftOut: (name: string) => boolean,
   ) {
     this.changing = objectChangers(files, checker, projected);
-    const open = [...this.changing];
+    // An unchecked writer must not require a heap copy of an otherwise independent reader.
+    const open = [...this.changing].filter((fn) => {
+      const name = names.get(functionBinding(fn as Callable));
+      return name === undefined || !isLeftOut(name);
+    });
     for (let fn = open.pop(); fn; fn = open.pop())
       some((fn as Callable).body, (node) => {
         const callee = calleeOf(node, checker);

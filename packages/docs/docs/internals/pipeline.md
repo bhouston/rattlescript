@@ -280,7 +280,7 @@ In a contract on a function that changes a dense array, `arrayTest` in `object-w
 
 For a numeric array parameter sorted with a checked comparator, `moveElements` emits a `reordered` write on the shared elements. The length and identity stay fixed. The engine chooses an unknown original index in range for each result index. This overapproximation retains membership through aliases without assuming a particular order when a comparison can give NaN.
 
-A function that changes a dense array can pass it to a reader checked separately with ordinary array parameters. `ObjectWrites` builds an expanded copy of the reader with array references into the caller's heap. The copy checks the preconditions at each call and reads the current elements, even through aliases of a written parameter.
+A function that changes a dense array can pass it to a reader checked separately with ordinary array parameters. `ObjectWrites` builds an expanded copy of the reader with array references into the caller's heap. The copy checks the preconditions at each call and reads the current elements, even through aliases of a written parameter. In a contracts-only check, only writers reachable from a contract start this expansion. An unchecked writer can call a reader without requiring the reader to support heap references.
 
 When a function changes an array parameter but returns only array literals or local constants initialized with literals, `ObjectWrites.declare` selects a separate array result and the ordinary freshness checks apply. A function that can also return a parameter keeps the result on the shared heap. In that case a returned empty literal gets its own identity and length zero.
 
