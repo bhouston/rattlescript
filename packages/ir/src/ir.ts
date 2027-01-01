@@ -608,6 +608,8 @@ export type Stmt = {
       count?: Expr;
       from?: { object: Expr; index: Expr };
       moved?: { from: Expr; offset: Expr; reversed?: true };
+      /** Reorder the first n elements. Each new value comes from an unknown index in the original range. */
+      reordered?: Expr;
     }
   | { kind: 'return' | 'assert'; expr: Expr; fields?: Expr[]; refinement?: string }
   | {
@@ -675,6 +677,7 @@ export function expressions(s: Stmt): Expr[] {
         s.count,
         s.from?.object,
         s.from?.index,
+        s.reordered,
         s.moved?.from,
         s.moved?.offset,
       ].filter((e) => e !== undefined);
