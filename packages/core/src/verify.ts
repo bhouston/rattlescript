@@ -45,6 +45,8 @@ export type { Assumptions } from './assumptions.js';
 
 /** Settings shared by verification and compilation. All options are optional. */
 export interface Options {
+  /** Maximum solver processes for independent module groups in a batch check. Defaults to one. */
+  workers?: number;
   /** Include proof levels and the extra assumptions behind each successful proof. */
   proofLevels?: boolean;
   /**
