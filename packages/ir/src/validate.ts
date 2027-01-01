@@ -58,6 +58,8 @@ const texts = new Set<string>([
   'replace',
   'replaceAll',
   'replaceCapture',
+  'replaceBy',
+  'replaceAllBy',
   'repeat',
   'padStart',
   'padEnd',
@@ -66,6 +68,8 @@ const texts = new Set<string>([
   'trimEnd',
   'toLowerCase',
   'toUpperCase',
+  'toLocaleLowerCase',
+  'toLocaleUpperCase',
   'normalize',
   'match',
   'afterMatch',
@@ -236,7 +240,7 @@ class Validator {
         this.returned(s, scope);
         return;
       case 'yield':
-        this.expect(s.expr, fn.sort, scope, 'the result');
+        this.returned(s, scope);
         return;
       case 'while': {
         const head = () => {
@@ -291,12 +295,15 @@ class Validator {
     }
   }
 
-  private returned({ expr, fields = [], loc }: Extract<Stmt, { kind: 'return' | 'assert' }>, scope: Scope) {
+  private returned(
+    { kind, expr, fields = [], loc }: Extract<Stmt, { kind: 'return' | 'assert' | 'yield' }>,
+    scope: Scope,
+  ) {
     const { fn } = this;
     const sort = this.expr(expr, scope);
     const sorts = fields.map((e) => this.expr(e, scope));
     // A return of a generator only ends its body.
-    if (fn.generator) return;
+    if (fn.generator && kind === 'return') return;
     const wanted = sort && isArray(sort) ? fn.arrayResult : fn.sort;
     if (!agree(sort, wanted ?? fn.sort)) refuse(expr.loc, `Expected ${wanted ?? fn.sort} for the result, got ${sort}`);
     // The sorts of what a refused function gives are not known.
@@ -539,11 +546,16 @@ class Validator {
       case 'matchLengths':
         this.expect(e.operand, 'string', scope, 'a text');
         return e.floating ? 'float64[]' : 'number[]';
+      case 'matches':
+        this.expect(e.operand, 'string', scope, 'a text');
+        return 'string[]';
       case 'segments':
         this.expect(e.operand, 'string', scope, 'a text');
         return 'unknown[]';
       case 'parts':
         this.expect(e.operand, 'string', scope, 'a text');
+        this.expect(e.separator, 'string', scope, 'a separator');
+        if (e.limit) this.expect(e.limit, 'number', scope, 'a limit');
         return 'string[]';
       case 'keys':
         all(e.checks);

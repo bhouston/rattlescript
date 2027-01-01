@@ -253,11 +253,13 @@ function ruledOut(node: ts.Expression, checker: ts.TypeChecker): boolean {
 /** A call to a plain throwing helper must be proved unreachable, like an explicit throw. */
 export function throwingHelper(node: ts.Node, checker: ts.TypeChecker): boolean {
   return (
-    ts.isFunctionDeclaration(node) &&
+    (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)) &&
     !node.asteriskToken &&
     !node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) &&
     node.type?.kind === ts.SyntaxKind.NeverKeyword &&
-    !!node.body?.statements.length &&
+    !!node.body &&
+    ts.isBlock(node.body) &&
+    !!node.body.statements.length &&
     ts.isThrowStatement(node.body.statements.at(-1)!) &&
     node.body.statements
       .slice(0, -1)

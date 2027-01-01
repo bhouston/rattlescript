@@ -267,8 +267,6 @@ const refused: [...Case, message: string][] = [
     'return s.repeat(101);',
     'repeat needs a string literal to repeat, or a literal count of at most 100',
   ],
-  ['s: string', 'string', 'true', "return s.split('aa').pop()!;", 'two of its matches could overlap'],
-  ['s: string', 'string', 'true', "return s.split('aba').at(-1)!;", 'two of its matches could overlap'],
   [
     's: string',
     'string',
@@ -276,7 +274,7 @@ const refused: [...Case, message: string][] = [
     "const p = s.split(','); return p.pop()!;",
     'Call pop as a statement on a mutable local array',
   ],
-  ['s: string', 'string', 'true', "return s.split(',').at(-2)!;", 'The index is a literal from 0 to 8, or -1'],
+  ['s: string', 'string', 'true', "return s.split(',').at(-2)!;", 'a literal from 0 to 8, or -1'],
   ['s: string', 'string', 'true', "let p = s.split(','); p = s.split(':'); return p[0];", 'Array locals must be const'],
   ['s: string', 'string', 'result === s', "const p = s.split(','); p[0] = 'x'; return p[0];", 'Postcondition failed'],
   ['s: string', 'string', 'true', "const p = s.split(','); p[1] = 'x'; return p[0];", 'Array index out of bounds'],

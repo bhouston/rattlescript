@@ -1435,3 +1435,21 @@ export function subject(left: { child: A }, right: { child: B }, other: A): numb
   ]);
   expect(messages(report).join()).toContain('Declare the same fields');
 });
+
+test('a computed field read follows the current heap and checks its key', async () => {
+  const source = `type Rank = { a: number; b: number };
+/** @ensures target: implies(keys.length === 0, result === 0) */
+export function subject(rank: Rank, keys: readonly (keyof Rank)[]): number {
+ let total = 0;
+ for (const key of keys) { total = rank[key]; rank.a = 0; }
+ return total;
+}`;
+  await expectProofPair({
+    source,
+    property: 'implies(keys.length === 0, result === 0)',
+    replacement: 'implies(keys.length === 0, result !== 0)',
+    witness: { 'keys.length': '0' },
+  });
+  const unconstrained = source.replace('(keyof Rank)[]', 'string[]').replace('rank[key]', 'rank[key as keyof Rank]');
+  expect(messages(await verify([save(unconstrained)])).join()).toContain('The value can be something other than');
+});

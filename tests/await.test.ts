@@ -2531,13 +2531,12 @@ const generator = (body: string, type = 'AsyncGenerator<bigint>', params = '') =
   `export async function* f(${params}): ${type} { ${body} }`;
 
 test.each([
-  ['a sync generator', 'export function* f(): Generator<bigint> { yield 1n; }', 'a generator function'],
   ['a returned value', generator('yield 1n; return 2n;', 'AsyncGenerator<bigint, bigint>'), 'Write return;'],
   ['a delegated yield', `${produced}\n${generator('yield* steps(1n);')}`, 'Yield one value, as in yield x;'],
   ['the value of yield', generator('const x: unknown = yield 1n; yield 2n;'), 'Unsupported expression'],
   ['no yield', generator(''), 'This async generator never yields'],
   ['no result type', 'export async function* f() { yield 1n; }', 'Write the result type as AsyncGenerator<T>'],
-  ['a yielded object', generator('yield { x: 1n };', 'AsyncGenerator<{ x: bigint }>'), 'must yield number, bigint'],
+  ['a yielded object', generator('yield { x: [1n] };', 'AsyncGenerator<{ x: bigint[] }>'), 'must yield number, bigint'],
   ['an object parameter', generator('yield o.x;', undefined, 'o: { x: bigint }'), 'A parameter of an async generator'],
   ['any parameter', generator('yield n;', undefined, 'n: any'), 'A parameter of an async generator'],
   [
@@ -2570,6 +2569,50 @@ test.each([
   const report = await check(source);
   expect(report.verified).not.toContain('f');
   expect(report.messages.join('\n')).toContain(message);
+});
+
+test('sync generator with a number loop', async () => {
+  const source = `/** @ensures true */
+export function* upTo(n: number): Generator<number> {
+  for (let i = 0; i < n; i++) {
+    yield i;
+  }
+}`;
+  expect((await check(source)).messages).toEqual(['Unsafe integer arithmetic']);
+  const bounded = source.replace('@ensures true', '@requires n <= 1000\n * @ensures result >= 0 && result < n');
+  expect(await check(bounded)).toMatchObject({ verified: ['upTo'], messages: [] });
+  expect((await check(bounded.replace('result >= 0', 'result > 0'))).diagnostics).toMatchObject([
+    { line: 2, message: expect.stringMatching(/^Postcondition failed/), counterexample: expect.any(Object) },
+  ]);
+});
+test('async generator of records', async () => {
+  const source = `type Item = { text: string };
+/** @ensures result.text === text */
+export async function* items(text: string): AsyncGenerator<Item> {
+  yield { text };
+  yield { text };
+}`;
+  expect(await check(source)).toMatchObject({ verified: ['items'], messages: [] });
+  expect((await check(source.replace('yield { text };\n}', "yield { text: 'wrong' };\n}"))).messages).toEqual([
+    'Postcondition failed',
+  ]);
+});
+
+test('a generator cannot share a yielded record', async () => {
+  const source = `/** @ensures result.x === 1n */
+export async function* items(): AsyncGenerator<{x: bigint}> {
+  const item = {x:1n};
+  yield item;
+  yield item;
+}`;
+  expect((await check(source)).verified).toEqual([]);
+});
+test('sync generators check a yield when the consumer stops', async () => {
+  const source = `/** @ensures result === 1n */
+export function* items(): Generator<bigint> {
+  try { yield 1n; } finally { yield 2n; }
+}`;
+  expect((await check(source)).messages).toEqual(['Postcondition failed']);
 });
 
 test('awaiting Promise.resolve of a number preserves the value', async () => {
