@@ -1,0 +1,24 @@
+diff --git a/packages/charts/src/markColor.ts b/packages/charts/src/markColor.ts
+index 75a4275e..1b07a10d 100644
+--- a/packages/charts/src/markColor.ts
++++ b/packages/charts/src/markColor.ts
+@@ -29,3 +29,3 @@ import {
+  */
+-function isPaint(value: unknown): value is string {
++function isPaint(value: unknown): boolean {
+   // A whitespace-only string is an invalid paint (it renders as the initial
+@@ -40,3 +40,3 @@ function isPaint(value: unknown): value is string {
+ function fallbackFill(def: SeriesDef): string {
+-  return isPaint(def._resolvedColor)
++  return isPaint(def._resolvedColor) && typeof def._resolvedColor === 'string'
+     ? def._resolvedColor
+@@ -53,3 +53,3 @@ export function seriesFill(
+ ): string {
+-  if (isPaint(color)) {
++  if (isPaint(color) && typeof color === 'string') {
+     return color;
+@@ -76,3 +76,3 @@ export function pointFill(
+     }
+-  } else if (isPaint(color)) {
++  } else if (isPaint(color) && typeof color === 'string') {
+     return color;

@@ -1,0 +1,14 @@
+diff --git a/packages/shared/src/observability.ts b/packages/shared/src/observability.ts
+index af3be258..c43beec3 100644
+--- a/packages/shared/src/observability.ts
++++ b/packages/shared/src/observability.ts
+@@ -137,3 +137,3 @@ export type TraceRecord = EffectTraceRecord | OtlpTraceRecord;
+  */
+-function isStructuralTag(value: unknown): value is string {
++function isStructuralTag(value: unknown): boolean {
+   return (
+@@ -149,3 +149,3 @@ export function errorTag(error: unknown): string {
+     if (typeof error === "object" && error !== null && "_tag" in error) {
+-      return isStructuralTag(error._tag) ? error._tag : "TaggedError";
++      return isStructuralTag(error._tag) && typeof error._tag === "string" ? error._tag : "TaggedError";
+     }
