@@ -221,7 +221,9 @@ export function parameterCall(
       return [];
     }
     if (!isArray(sort)) return [lowering.expected(arg, scope, mode, sort)];
-    const array = ts.isIdentifier(arg) ? lowering.irName(arg) : '';
+    // A type assertion preserves the binding. Check its original sort against the callback.
+    const source = ts.isAssertionExpression(arg) ? arg.expression : arg;
+    const array = ts.isIdentifier(source) ? lowering.irName(source) : '';
     if (!fn.params.some((p) => p.name === array && p.sort === sort) || scope.get(array) !== sort || mutable.has(array))
       fail(arg, `Expected the name of a parameter of type ${sort}`);
     arrays.push(`${i} ${array}`);
