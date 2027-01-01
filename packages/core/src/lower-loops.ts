@@ -13,13 +13,12 @@ import {
   statements as allStatements,
 } from '@verifyscript/ir';
 import { isScalar } from './local-functions.js';
-import { valueSymbol } from './module-scope.js';
 import { literalValues } from './declared-sorts.js';
 import { assignments } from './patches.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { afterWait } from './lower-await.js';
 import { frozenValue } from './constant-tables.js';
-import { namedConstant, constantTable } from './module-scope.js';
+import { namedConstant, constantTable, valueSymbol } from './module-scope.js';
 import { arrayValue, setUses } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import {
