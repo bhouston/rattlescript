@@ -1983,7 +1983,16 @@ export class ObjectWrites {
           checker.getSymbolAtLocation(target.expression) === checker.getSymbolAtLocation(index.expression);
         if (append && [...known.values()].some((value) => (value as Reference).matrix))
           fail(target, 'With a numeric matrix, write only within the current array length');
-        return writeArray(lowering, scope, owner.expr, dense, from, index, append, (owner.object as Reference).records);
+        return writeArray(
+          lowering,
+          scope,
+          owner.expr,
+          dense,
+          [from],
+          index,
+          append,
+          (owner.object as Reference).records,
+        );
       }
       const place = isPair(shape) && isCalculated(target) ? target.argumentExpression : undefined;
       const key = place ? '0' : keyOf(target);
@@ -2302,14 +2311,13 @@ export class ObjectWrites {
           const optional = effect.questionDotToken ?? effect.expression.questionDotToken;
           if (dense && !optional && arrayChange(effect) !== 'push')
             return moveElements(lowering, scope, value.expr, dense, effect, (value.object as Reference).records);
-          if (!dense || optional || effect.arguments.length !== 1)
-            fail(effect, 'Append one element at a time, as in xs.push(value)');
+          if (!dense || optional) fail(effect, 'Use a direct method call on a dense array parameter');
           return writeArray(
             lowering,
             scope,
             value.expr,
             dense,
-            effect.arguments[0]!,
+            effect.arguments,
             undefined,
             false,
             (value.object as Reference).records,

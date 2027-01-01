@@ -92,7 +92,7 @@ const separatorForm =
 const splitForm = `The array of a split without a name supports [index], .length, .at(index), .pop(), .shift(), join and the searches of an array. The index of .at(index) is a literal from 0 to ${maxPart}, or -1. For another use, give it a name, as in const parts = s.split(',')`;
 const splitInCallback =
   'Inside a callback or a quantifier, only a part at a literal index can be read from a split, with a string as the separator and without a limit';
-const namedForm = `Only shift() can change the named array of a split, so .pop() needs a split without a name. The index of .at(index) is a literal from 0 to ${maxPart}, or -1. For another one, test the length and use parts[index]`;
+const namedForm = `The index of .at(index) is a literal from 0 to ${maxPart}, or -1. For another one, test the length and use parts[index]`;
 
 /** Whether a call is `s.split(...)` on a string. */
 const isSplit = (node: ts.Expression, checker: ts.TypeChecker): node is ts.CallExpression =>
@@ -100,6 +100,75 @@ const isSplit = (node: ts.Expression, checker: ts.TypeChecker): node is ts.CallE
   ts.isPropertyAccessExpression(node.expression) &&
   node.expression.name.text === 'split' &&
   stringType(checker.getTypeAtLocation(node.expression.expression));
+
+/** Searching the parts of a string for a member of a fixed Set is a
+ * regular language. Preserve both boundaries, including at either end. */
+export function foundPart(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (
+    !ts.isCallExpression(node) ||
+    ts.isOptionalChain(node) ||
+    !ts.isPropertyAccessExpression(node.expression) ||
+    node.expression.name.text !== 'find' ||
+    node.arguments.length !== 1
+  )
+    return;
+  const split = node.expression.expression;
+  const { checker } = lowering;
+  if (!isSplit(split, checker) || !ts.isPropertyAccessExpression(split.expression) || split.arguments.length !== 1)
+    return;
+  const delimiter = split.arguments[0]!;
+  if (!ts.isStringLiteralLike(delimiter) || !/^[.,:; -]$/.test(delimiter.text)) return;
+  const fn = node.arguments[0]!;
+  if (!ts.isArrowFunction(fn) || fn.modifiers?.length || fn.parameters.length !== 1) return;
+  const parameter = fn.parameters[0]!;
+  const call = fn.body;
+  if (
+    !ts.isIdentifier(parameter.name) ||
+    parameter.dotDotDotToken ||
+    parameter.initializer ||
+    !ts.isCallExpression(call) ||
+    ts.isOptionalChain(call) ||
+    !ts.isPropertyAccessExpression(call.expression) ||
+    call.expression.name.text !== 'has' ||
+    call.arguments.length !== 1 ||
+    !ts.isIdentifier(call.arguments[0]!) ||
+    checker.getSymbolAtLocation(call.arguments[0]) !== checker.getSymbolAtLocation(parameter.name)
+  )
+    return;
+  const id = call.expression.expression;
+  if (!ts.isIdentifier(id) || scope.get(lowering.nameOf(id)) !== 'Set<string>') return;
+  const symbol = checker.getSymbolAtLocation(id);
+  const d = symbol?.valueDeclaration;
+  if (
+    !d ||
+    !ts.isVariableDeclaration(d) ||
+    !(d.parent.flags & ts.NodeFlags.Const) ||
+    !d.initializer ||
+    !ts.isNewExpression(d.initializer) ||
+    d.initializer.arguments?.length !== 1 ||
+    !lowering.collections.has(lowering.nameOf(id))
+  )
+    return;
+  // Refuse any other use that could change the contents or expose the Set.
+  if (
+    namesOf(id.getSourceFile())
+      .get(id.text)!
+      .some((use) => use !== id && use !== d.name && valueSymbol(use, checker) === symbol)
+  )
+    return;
+  const list = d.initializer.arguments[0]!;
+  if (!ts.isArrayLiteralExpression(list) || !list.elements.length) return;
+  const words: string[] = [];
+  for (const item of list.elements) {
+    if (!ts.isStringLiteralLike(item) || !/^[a-zA-Z0-9_-]+$/.test(item.text) || item.text.includes(delimiter.text))
+      return;
+    words.push(item.text);
+  }
+  const sep = delimiter.text === '.' ? '\\.' : delimiter.text;
+  const regex = parsed(`/(^|${sep})(${words.join('|')})(${sep}|$)/`, node);
+  const args = [lowering.expected(split.expression.expression, scope, mode, 'string')];
+  return { sort: 'boolean', expr: { kind: 'string', loc: location(node), method: 'test', regex, args } };
+}
 
 /** A string literal, or a regular expression whose first match can be told exactly. */
 type Pattern = { text: string; regex?: string; match?: Match };
@@ -827,9 +896,73 @@ export function matchTest(
   return { sort: 'boolean', expr: sign === '=' ? { kind: 'unary', op: '!', operand: found, loc } : found };
 }
 
-/** `JSON.stringify(x)` of a value for which it runs no other code, such as `toJSON`, and always gives a string. */
+/** Parsing and user-defined toJSON can throw. On a normal return, keep the result opaque. */
+function jsonResult(name: string, sort: Sort, node: ts.CallExpression, args: Expr[]): Expr {
+  const loc = location(node);
+  return {
+    kind: 'external',
+    loc,
+    receiver: '',
+    args,
+    spec: {
+      name,
+      sort,
+      params: name === 'JSON.parse' ? [{ name: 'text', sort: 'string' }] : [{ name: 'value', sort: 'unknown' }],
+      fields: new Set(),
+      float64: true,
+      requires: [],
+      ensures: [],
+      throws: true,
+      declaration: {
+        ...loc,
+        name,
+        declaration:
+          name === 'JSON.parse'
+            ? 'Parsing text may throw or produce an unknown value.'
+            : 'Serialization may throw or return text or undefined.',
+      },
+    },
+  };
+}
+
 function jsonText(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed {
   const [arg, ...others] = node.arguments;
+  if (arg && !node.questionDotToken && !node.typeArguments && !ts.isSpreadElement(arg)) {
+    const loc = location(node);
+    const type = lowering.checker.getTypeAtLocation(arg);
+    // Indentation only affects containers. Evaluate the spacing argument even for a scalar.
+    if (others.length === 2 && others[0]!.kind === ts.SyntaxKind.NullKeyword && stringType(type)) {
+      const value = lowering.expected(arg, scope, mode, 'string');
+      const spaces = lowering.expression(others[1]!, scope, mode);
+      if (numeric(spaces.sort) || spaces.sort === 'string')
+        return once(lowering, { sort: 'string', expr: value }, (text) =>
+          once(lowering, spaces, () => ({
+            sort: 'string',
+            expr: { kind: 'string', method: 'quote', args: [text.expr], loc },
+          })),
+        );
+    }
+    if (
+      !others.length &&
+      type.flags & ts.TypeFlags.Unknown &&
+      ts.isIdentifier(arg) &&
+      ts.isReturnStatement(node.parent) &&
+      lowering.fn.sort === optional &&
+      !lowering.proofContext(mode)
+    ) {
+      const value = lowering.expected(arg, scope, mode, 'unknown');
+      return {
+        sort: optional,
+        expr: {
+          kind: 'conditional',
+          test: { kind: 'binary', op: '===', left: value, right: { kind: 'literal', value: null, loc }, loc },
+          yes: convert({ sort: 'string', expr: { kind: 'literal', value: 'null', loc } }, optional, arg),
+          else: jsonResult('JSON.stringify', optional, node, [value]),
+          loc,
+        },
+      };
+    }
+  }
   if (!arg || others.length || ts.isSpreadElement(arg) || node.typeArguments || node.questionDotToken)
     return fail(node, 'Expected JSON.stringify(value) with one argument');
   return { sort: 'string', expr: jsonValue(lowering, arg, scope, mode) };
@@ -841,6 +974,16 @@ function jsonValue(lowering: Lowering, given: ts.Expression, scope: Scope, mode:
   const loc = location(arg);
   const literal = (value: string): Expr => ({ kind: 'literal', value, loc });
   if (arg.kind === ts.SyntaxKind.NullKeyword) return literal('null');
+  if (ts.isArrayLiteralExpression(arg)) {
+    let expr = literal('[');
+    for (const [i, item] of arg.elements.entries()) {
+      if (ts.isOmittedExpression(item) || ts.isSpreadElement(item))
+        return fail(item, 'JSON.stringify needs explicit array elements');
+      if (i) expr = { kind: 'binary', op: '+', left: expr, right: literal(','), loc };
+      expr = { kind: 'binary', op: '+', left: expr, right: jsonValue(lowering, item, scope, mode), loc };
+    }
+    return { kind: 'binary', op: '+', left: expr, right: literal(']'), loc };
+  }
   if (ts.isObjectLiteralExpression(arg)) {
     const names = new Set<string>();
     let expr = literal('{');
@@ -981,6 +1124,18 @@ export function text(
     if (value.sort === 'float64' || value.sort === 'float32')
       return { sort: 'string', expr: { kind: 'string', loc, method: 'String', args: [value.expr] } };
     return { sort: 'string', expr: toText(value, arg!, fail) };
+  }
+  if (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.getText() === 'JSON.parse' &&
+    builtIn(checker.getSymbolAtLocation(node.expression.expression)?.valueDeclaration) &&
+    node.arguments.length === 1 &&
+    !node.questionDotToken &&
+    !lowering.proofContext(mode)
+  ) {
+    const input = lowering.expected(node.arguments[0]!, scope, mode, 'string');
+    return { sort: 'unknown', expr: jsonResult('JSON.parse', 'unknown', node, [input]) };
   }
   if (ts.isCallExpression(node) && node.expression.getText() === 'JSON.stringify') {
     const json = (node.expression as ts.PropertyAccessExpression).expression;
