@@ -759,6 +759,7 @@ function lowerWith(
   // A write through an alias, even one in a callee, cannot update the parameter.
   const scalarKeys = new Set<string>();
   const resets = new Set<Access>();
+  const recordUpdates = new Set<Access>();
 
   /** What the name of a numeric type says. */
   function numericType(refinement: string, node: ts.Node): Declared {
@@ -4883,8 +4884,104 @@ function lowerWith(
       return statements;
     }
 
+    // A single guarded addition can affect only the named data field. Even when
+    // two positions alias, float64 comparison and addition are total. Never
+    // expose the original column as a post-state value or inline this summary.
+    function recordUpdate(lowering: Lowering, node: ts.ExpressionStatement, scope: Scope): Stmt[] | undefined {
+      const update = node.expression;
+      if (
+        !ts.isBinaryExpression(update) ||
+        update.operatorToken.kind !== ts.SyntaxKind.PlusEqualsToken ||
+        !ts.isPropertyAccessExpression(update.left) ||
+        !ts.isIdentifier(update.left.expression)
+      )
+        return;
+      const row = update.left.expression;
+      const path = lowering.recordParams.get(checker.getSymbolAtLocation(row)!);
+      if (
+        !path?.index ||
+        path.nil ||
+        typeof path.sort === 'string' ||
+        records.length !== 1 ||
+        expanded ||
+        part ||
+        !returnsVoid ||
+        waits ||
+        receiverClass
+      )
+        return;
+      const key = update.left.name.text;
+      const memberField = path.sort.find((f) => f.name === key);
+      if (
+        memberField?.sort !== 'float64' ||
+        memberField.optional ||
+        memberField.when ||
+        memberField.refinement ||
+        key === 'length'
+      )
+        return;
+      const parentOf = (s: ts.Statement) =>
+        ts.isBlock(s.parent) && s.parent.statements.length === 1 ? s.parent.parent : s.parent;
+      const guard = parentOf(node);
+      if (!ts.isIfStatement(guard) || guard.elseStatement || !ts.isBinaryExpression(guard.expression)) return;
+      const loop = parentOf(guard);
+      if (
+        !ts.isForOfStatement(loop) ||
+        !declaration.body ||
+        loop.parent !== declaration.body ||
+        !ts.isPropertyAccessExpression(loop.expression) ||
+        storedArrays.get(loop.expression)?.record?.name !== path.name.slice(0, -2)
+      )
+        return;
+      const test = guard.expression;
+      const input = (e: ts.Expression) => ts.isIdentifier(e) && scope.get(lowering.nameOf(e)) === 'float64';
+      if (
+        !input(update.right) ||
+        !input(test.right) ||
+        test.left.getText() !== update.left.getText() ||
+        !['<', '<=', '>', '>='].includes(test.operatorToken.getText())
+      )
+        return;
+      const list = loop.expression.name.text;
+      // No postcondition, other statement or callee can observe the updated rows.
+      const independent = (s: ts.Statement) => {
+        if (s === loop) return true;
+        if (!ts.isExpressionStatement(s) || !ts.isCallExpression(s.expression) || !generated(s.expression))
+          return false;
+        const clause = marker(checker, s.expression);
+        return (
+          (clause === 'ensures' || clause === 'requires') &&
+          !some(
+            s,
+            (at) =>
+              ts.isElementAccessExpression(at) ||
+              (ts.isPropertyAccessExpression(at) && (at.name.text === key || at.name.text === list)),
+          )
+        );
+      };
+      if (!declaration.body.statements.every(independent)) return;
+      const loc = location(update);
+      const left = lowering.expected(update.left, scope, {}, 'float64');
+      const right = lowering.expected(update.right, scope, {}, 'float64');
+      const write: Access = { key, kind: 'write' };
+      accesses.push(write);
+      recordUpdates.add(write);
+      return [
+        {
+          kind: 'const',
+          name: lowering.freshCallbackBinding(),
+          expr: { kind: 'binary', op: '+', left, right, loc },
+          loc,
+        },
+      ];
+    }
+
     function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined {
       const loc = location(node);
+      if (ts.isExpressionStatement(node)) {
+        const updated = recordUpdate(lowering, node, scope);
+        if (updated) return updated;
+      }
       const keeping = kept.size && keptStore(node);
       if (keeping && kept.has(keeping.value.text)) {
         const { name } = keeping.target;
@@ -5785,6 +5882,7 @@ function lowerWith(
     const { root: path, key, kind, element } = access;
     if (kind !== 'write' || made.includes(path ?? '')) return false;
     const field = element ? 'size' : key;
+    if (recordUpdates.has(access)) return heap.some((f) => f.name === key) || !!others.length;
     return stableKeys.has(field) || (scalarKeys.has(field) && !resets.has(access));
   });
   if (shared)
