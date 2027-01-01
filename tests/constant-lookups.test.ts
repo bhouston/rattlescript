@@ -279,7 +279,7 @@ test.each<[string, string, RegExp]>([
     /unknown here/,
   ],
   ['a spread', `const B = [1];\nconst T = new Set([...B, 2]);\n${inSet}`, /List the elements/],
-  ['another array', `const B = [1, 2];\nconst T = new Set(B);\n${inSet}`, /List the elements/],
+  ['a modified source array', `const B = [1, 2];\nB.push(3);\nconst T = new Set(B);\n${inSet}`, /List the elements/],
   ['a computed name', `const K = 'c';\n${O.replace('b:', '[K]:')}${field}`, /without a computed name/],
   ['a getter', O.replace('a: 1', 'get a() { return 7; }') + field, /a method or __proto__/],
   ['__proto__', `const T: any = { __proto__: { a: 1 } };\n${field}`, /unknown here/],
@@ -305,6 +305,12 @@ test.each<[string, string, RegExp]>([
   const report = await check(text);
   expect(report.verified).not.toContain('f');
   expect(report.messages.join('\n')).toMatch(message);
+});
+
+test('a set copied from a private constant array', async () => {
+  const source = `const B = [1, 2];\nconst T = new Set(B);\n${inSet}`;
+  expect(await check(source)).toEqual({ verified: ['f'], messages: [] });
+  expect((await check(source.replace('x === 2', 'x === 3'))).messages).toEqual(['Postcondition failed']);
 });
 
 test('a set with 250 entries, such as a list of official codes', async () => {
@@ -872,4 +878,43 @@ test.each([
 /** @ensures result */
 export function subject(s: string): boolean { return T.has(s); }`);
   expect(result.messages.join(' ')).toMatch(expected);
+});
+test('a length-only array default leaves the scalar choice intact', async () => {
+  await expectProofPair({
+    source: `type Options = { sizes?: number[]; separator?: string };
+const DEFAULTS: Required<Options> = { sizes: [1, 2], separator: '-' };
+/** @ensures target: options === undefined || options.separator === undefined || result === options.separator */
+export const subject = (options?: Options): string => {
+  const { sizes = DEFAULTS.sizes, separator = DEFAULTS.separator } = options ?? DEFAULTS;
+  return sizes.length >= 0 ? separator : '';
+};`,
+    property: 'options === undefined || options.separator === undefined || result === options.separator',
+    replacement: "result === '-'",
+    witness: {},
+  });
+});
+test.each([
+  `/**
+ * @param {'m' | 'h'} key
+ * @param {boolean} isFuture
+ * @returns {string}
+ * @ensures result !== ''
+ */
+export function subject(key, isFuture) {
+  const format = { m: ['ühe minuti', 'üks minut'], h: ['ühe tunni', 'tund aega'] };
+  return isFuture ? format[key][0] : format[key][1];
+}`,
+  `/**
+ * @param {int} n
+ * @returns {string}
+ * @requires 0 <= n && n <= 2
+ * @ensures result !== ''
+ */
+export function subject(n) {
+  const words = { m: 'minuutti', numbers: 'nolla_yksi_kaksi'.split('_') };
+  return words.numbers[n];
+}`,
+])('literal rows in a local table %#', async (code) => {
+  expect(await check(code, { extension: 'js' })).toEqual({ verified: ['subject'], messages: [] });
+  expect((await check(code.replace('!==', '==='), { extension: 'js' })).messages).toContain('Postcondition failed');
 });

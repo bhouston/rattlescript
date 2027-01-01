@@ -393,6 +393,7 @@ export type Expr = { loc: Location } & (
   // Array-valued forms: an existing binding, a literal, a join or a slice.
   // With `of`, the keys, values or entry identities of a local Map or Set, in an unknown order.
   | { kind: 'array'; name: string; of?: 'key' | 'value' | 'identity' }
+  | { kind: 'rowCopy'; length: Expr; identity: Expr; sort: ArraySort }
   | { kind: 'elements'; values: Expr[]; sort: ArraySort }
   // The elements of several arrays of one sort in order, as in `[...xs, x]`.
   | { kind: 'join'; arrays: Expr[]; sort: ArraySort; spreadArgs?: true }
@@ -428,6 +429,8 @@ export type Expr = { loc: Location } & (
   // that lower `name.push(...values)` and `name[index] = value`.
   | { kind: 'fresh'; values: Expr[]; sort: ArraySort }
   | { kind: 'push'; name: string; values: Expr[] }
+  /** Keep the prefix of a mutable array, proving the length cannot grow. */
+  | { kind: 'truncate'; name: string; length: Expr }
   /** `append` lets the index be the length, where the store adds an element. */
   | { kind: 'store'; name: string; index: Expr; value: Expr; append?: boolean }
   // A function of the contents of an array of records, such as the contents after a `shift`. The contents are the
@@ -442,8 +445,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'collection'; sort: CollectionSort }
   | { kind: 'update'; name: string; method: 'set' | 'add' | 'delete' | 'clear'; key?: Expr; value?: Expr }
   | { kind: 'null' }
-  // A new object without any field. Only the first argument of a call of a constructor is one.
-  | { kind: 'new' }
+  // A fresh object. A shared view has its own identity but addresses cells of its source.
+  | { kind: 'new'; shared?: { object: Expr; index: Expr } }
   // The value of a data field now, or at entry for a read inside old(...). With an index, an element of a view
   // or, for a field with `keys`, the value for a key.
   | { kind: 'field'; object: Expr; field: string; index?: Expr; entry?: boolean }
@@ -465,8 +468,9 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'size':
     case 'collection':
     case 'null':
-    case 'new':
       return e;
+    case 'new':
+      return e.shared ? { ...e, shared: { object: f(e.shared.object), index: f(e.shared.index) } } : e;
     case 'external':
       return { ...e, args: e.args.map((x) => f(x)), ...(e.date && { date: f(e.date) }) };
     case 'math':
@@ -486,6 +490,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
       ]);
       return { ...call, functions: Object.fromEntries(functions) };
     }
+    case 'rowCopy':
+      return { ...e, length: f(e.length), identity: f(e.identity) };
     case 'elements':
     case 'fresh':
     case 'push':
@@ -501,6 +507,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
       return { ...e, array: f(e.array) };
     case 'joined':
       return { ...e, array: f(e.array), separator: f(e.separator) };
+    case 'truncate':
+      return { ...e, length: f(e.length) };
     case 'slice':
       return { ...e, ...(e.from && { from: f(e.from) }), ...(e.to && { to: f(e.to) }) };
     case 'date':
