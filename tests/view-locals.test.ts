@@ -29,3 +29,24 @@ test('a reassigned local writes through its new view', async () => {
     witness: {},
   });
 });
+
+test('renamed typed array fields retain their element types in a const pattern', async () => {
+  const source = `export class Random {
+      private readonly low = new Uint32Array(4);
+      private readonly high = new Uint32Array(4);
+
+      /** @requires this.low.length > 0 && this.high.length > 0
+       * @ensures target: result >= 0 */
+      first(): number {
+        const { low: a, high: b } = this;
+        return a[0]! + b[0]!;
+      }
+    }`;
+  await expectProofPair({
+    source,
+    name: 'Random.first',
+    property: 'result >= 0',
+    replacement: 'result < 0',
+    witness: {},
+  });
+});

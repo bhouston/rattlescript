@@ -83,3 +83,28 @@ test('maps errors past a multiline comment and rejects ambiguous line comments',
     expect(report.diagnostics[0]?.message).toContain('ordinary comment');
   }
 });
+
+test.each(['ts', 'js', 'isolated'])('reads every clause in an ordinary block in %s', async (mode) => {
+  const code = `/** @param {string} x
+ * @returns {string} */
+/* @requires x.length > 0
+ * @ensures result.length > 0
+ * @Ensures: result === x */
+export function f(x${mode === 'ts' ? ':string' : ''}) {return x;}`;
+  const good = await check(code, mode);
+  expect(good.diagnostics).toEqual([]);
+  expect(good.verified).toEqual(['f']);
+  for (const [clause, line, column] of [
+    ['result.length > 0', 4, 13],
+    ['result === x', 5, 14],
+  ] as const) {
+    const bad = await check(code.replace(clause, '!(' + clause + ')'), mode);
+    expect(bad.verified).toEqual([]);
+    expect(bad.diagnostics[0]).toMatchObject({
+      line,
+      column,
+      message: 'Postcondition failed',
+      counterexample: expect.any(Object),
+    });
+  }
+});

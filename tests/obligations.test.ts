@@ -248,3 +248,29 @@ test('compact comments map both host and compiler file names on Windows', () => 
     expect(moved.back(diagnostic)).toEqual({ ...diagnostic, column: file.endsWith('other.ts') ? 13 : 12 });
   }
 });
+
+test('a path at the start of a JSDoc line is prose', async () => {
+  const code = `/**
+ * The page uses the same limit, see
+ * @/config/limits for the server.
+ */
+export const LIMIT = 10;
+
+/**
+ * @param {number} value
+ * @ensures result <= 10 || Number.isNaN(result)
+ */
+export function limited(value) {
+  return Math.min(value, LIMIT);
+}`;
+  const good = await verify([fixture(code)]);
+  expect(good.diagnostics).toEqual([]);
+  expect(good.verified).toEqual(['limited']);
+  const bad = await verify([fixture(code.replace('<= 10', '< 10').replace('@/config', '@/ensures'))]);
+  expect(bad.diagnostics[0]).toMatchObject({
+    line: 9,
+    column: 13,
+    message: 'Postcondition failed',
+    counterexample: expect.any(Object),
+  });
+});

@@ -166,3 +166,24 @@ export function caller(){return last();}`;
     ]),
   );
 });
+
+test.each(['ts', 'js', 'isolated'])('ordinary typos fail their function and its callers in %s', async (mode) => {
+  const code = `/** @returns {boolean}
+ * @ensures result */
+export function valid(){return true;}
+// @ensure false
+/* @requiers false */
+/** @returns {boolean}
+ * @ensures result */
+export function bad(){return true;}
+/** @returns {boolean}
+ * @ensures result */
+export function caller(){return bad();}`;
+  const report = await check(code, mode);
+  expect(report.verified).toEqual(['valid']);
+  expect(report.diagnostics).toEqual([
+    expect.objectContaining({ line: 4, column: 4, message: expect.stringContaining('Unknown contract tag @ensure') }),
+    expect.objectContaining({ line: 5, column: 4, message: expect.stringContaining('Unknown contract tag @requiers') }),
+    expect.objectContaining({ message: 'Unverified callee bad' }),
+  ]);
+});
