@@ -175,11 +175,11 @@ export function writeArray(
   scope: Scope,
   object: Expr,
   sort: Sort,
-  right: ts.Expression,
+  right: readonly ts.Expression[],
   at?: ts.Expression,
   append = false,
 ): Stmt[] {
-  const loc = location(right);
+  const loc = object.loc;
   const before: Stmt[] = [];
   const save = (expr: Expr): Expr => {
     const name = lowering.freshCallbackBinding();
@@ -188,16 +188,23 @@ export function writeArray(
   };
   const array = save(object);
   const key = at && save(lowering.expected(at, scope, {}, 'number'));
-  const value = save(lowering.expected(right, scope, {}, sort));
+  const values = right.map((arg) => {
+    if (ts.isSpreadElement(arg)) fail(arg, 'Give push each element as an argument of its own');
+    return save(lowering.expected(arg, scope, {}, sort));
+  });
+  if (!values.length) return before;
   const length = save(size(array));
-  const next = op('+', length, number(1, length));
+  const next = op('+', length, number(values.length, length));
   // In xs[xs.length] = rhs the key is computed before rhs, unlike push.
   if (append && key)
     before.push({ kind: 'assert', expr: op('===', key, length), refinement: 'unchanged array length', loc });
   const overwrite = !append && key;
   const test = overwrite ? inside(overwrite, length) : op('<=', next, number(0xffffffff, length));
   before.push({ kind: 'assert', expr: test, refinement: overwrite ? 'array index in bounds' : 'uint32', loc });
-  before.push({ kind: 'write', object: array, field: item, index: key ?? length, value, loc });
+  values.forEach((value, i) => {
+    const index = key ?? (i ? op('+', length, number(i, length)) : length);
+    before.push({ kind: 'write', object: array, field: item, index, value, loc });
+  });
   if (!overwrite) before.push({ kind: 'write', object: array, field: 'length', value: next, loc });
   return before;
 }
