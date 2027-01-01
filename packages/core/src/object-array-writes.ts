@@ -3,6 +3,7 @@
 // keyed by array identity and integer index. Only in-bounds keys can be read.
 import ts from 'typescript';
 import type { Expr, HeapField, Shape, Sort, Stmt } from '@verifyscript/ir';
+import { sortedNumbers } from './comparators.js';
 import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode } from './lowering.js';
 import type { Typed } from './scalar.js';
@@ -97,9 +98,10 @@ export function readArray(
 }
 
 /** The method of an array that a call names, if a function can call it on an array parameter to change the array. */
-export function arrayChange(node: ts.Node): 'push' | 'reverse' | 'splice' | undefined {
+export function arrayChange(node: ts.Node): 'push' | 'reverse' | 'splice' | 'sort' | undefined {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
   const name = node.expression.name.text;
+  if (name === 'sort' && node.arguments.length && ts.isExpressionStatement(node.parent)) return name;
   return name === 'push' || name === 'reverse' || name === 'splice' ? name : undefined;
 }
 
@@ -125,6 +127,25 @@ export function moveElements(
   const move = (from: Expr, offset: Expr, reversed?: true) =>
     statements.push({ kind: 'write', object: array, field: item, moved: { from, offset, reversed }, loc });
   const choose = (test: Expr, yes: Expr, no: Expr): Expr => ({ kind: 'conditional', test, yes, else: no, loc });
+  if (arrayChange(call) === 'sort') {
+    const comparator = call.arguments[0];
+    if (
+      sort !== 'float64' ||
+      !comparator ||
+      !ts.isArrowFunction(comparator) ||
+      comparator.parameters.some((p) => !ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken)
+    )
+      fail(call, 'Sort a numeric parameter with a pure comparison, as in xs.sort((a, b) => a - b)');
+    // Validate the comparator with the same checks as a sort on a copy.
+    sortedNumbers(
+      lowering,
+      call as Parameters<typeof sortedNumbers>[1],
+      '#sorted',
+      new Map(scope).set('#sorted', 'float64[]'),
+    );
+    statements.push({ kind: 'write', object: array, field: item, reordered: size(array), loc });
+    return statements;
+  }
   if (arrayChange(call) === 'reverse') {
     move(zero, op('-', size(array), number(1, array)), true);
     return statements;
