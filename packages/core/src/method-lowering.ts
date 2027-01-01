@@ -147,7 +147,7 @@ import { memberKey, moduleWrites, wrapper } from './module-writes.js';
 import { builtinUse, staticChange, staticValue } from './patches.js';
 import { arrayArgument, instantiation } from './lower-calls.js';
 import { recordResult, objectResult, resultFields } from './record-results.js';
-import { jsdocFields, maybeOf, members, presentType } from './records.js';
+import { reading, recordShape, jsdocFields, maybeOf, members, presentType } from './records.js';
 import { isGlobal, isVoidZero } from './scopes.js';
 import { notNumber, nullableDomain, unreadable, unreadableResult, type NullableDomain } from './null-guard.js';
 import { isNotification, notification, notificationTag } from './notifications.js';
@@ -1894,16 +1894,26 @@ function lowerWith(
         'An async method that gives an array of objects cannot use other arrays of objects, because other code can change the objects in them before the caller goes on',
       );
     const standalone = !constructs && !isAsync(method) && !expanded && !part && !elements && !ts.isAccessor(method);
-    const structured =
-      standalone &&
-      ts.isMethodDeclaration(method) &&
-      returned &&
-      (ts.isTupleTypeNode(returned) ||
+    let structured: Fn['object'];
+    if (standalone && ts.isMethodDeclaration(method) && returned) {
+      if (ts.isTypeLiteralNode(returned)) {
+        // An array in the result needs integer lengths even in a method over floats.
+        const parts = returned.members.flatMap((p) => (ts.isPropertySignature(p) && p.type ? [p.type] : []));
+        if (parts.some((t) => arrayType(t, checker))) {
+          structured = objectResult(declaration, checker, { ...policy, mixed: true }, true);
+          if (structured?.made) found.numeric = true;
+        } else if (parts.some(ts.isTypeLiteralNode)) {
+          const sort = recordShape(returned, checker, policy, reading());
+          if (sort) structured = { sort };
+        }
+      } else if (
+        ts.isTupleTypeNode(returned) ||
         (ts.isUnionTypeNode(returned) &&
           returned.types.some(ts.isTypeLiteralNode) &&
-          returned.types.some((t) => ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword)))
-        ? objectResult(declaration, checker, policy, false)
-        : undefined;
+          returned.types.some((t) => ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword))
+      )
+        structured = objectResult(declaration, checker, policy, false);
+    }
     const fields = structured
       ? resultFields(structured)
       : standalone
