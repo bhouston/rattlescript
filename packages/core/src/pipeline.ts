@@ -64,7 +64,7 @@ import { regressionCase, replayPath, replayPlan } from './regression.js';
 import { classInvariants, contractClass, isStaticMember } from './methods.js';
 import { schemaNames } from './schemas.js';
 import { taggedShape } from './tagged-unions.js';
-import { classCaller, classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
+import { classCaller, staticCaller, classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
 import { declaresType, importsHelper, leaveCallers, wordsOf } from './isolated.js';
 import {
   acceptedErrors,
@@ -150,7 +150,7 @@ function connectedFiles(
       const target = specifier && checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
       if (!target || (!relativePath(specifier.text) && !aliased(target))) continue;
       // It describes a file that is not code, which `checkModule` tests.
-      if (assetDeclaration(target.fileName)) continue;
+      if (assetDeclaration(target.fileName) || target.flags & ts.NodeFlags.JsonFile) continue;
       yield {
         dependency: resolve(target.fileName),
         typesOnly: loadsNothing(node, verbatim),
@@ -347,11 +347,41 @@ function ownersOf(source: ts.SourceFile, position: number): ts.Statement[] | und
 const stopsLoading = ({ code }: ts.Diagnostic) =>
   code < 2000 || [2300, 2335, 2337, 2357, 2364, 2451, 2660, 18016].includes(code);
 
+// A module can test for a host global before loading its adapter. A missing name
+// under typeof gives 'undefined'. Reading the global itself still needs its types.
+function hostTest(source: ts.SourceFile, error: ts.Diagnostic) {
+  if (!javascriptFile.test(source.fileName) || !libraryName(error)) return false;
+  const id = namesOf(source)
+    .get(errorText(error))
+    ?.find((id) => id.getStart() === error.start);
+  if (!id || !ts.isTypeOfExpression(id.parent)) return false;
+  const test = id.parent.parent;
+  if (
+    !ts.isBinaryExpression(test) ||
+    test.left !== id.parent ||
+    ![ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(
+      test.operatorToken.kind,
+    ) ||
+    !ts.isStringLiteral(test.right) ||
+    test.right.text !== 'undefined'
+  )
+    return false;
+  const declaration = test.parent;
+  return (
+    ts.isVariableDeclaration(declaration) &&
+    declaration.initializer === test &&
+    ts.isVariableDeclarationList(declaration.parent) &&
+    !!(declaration.parent.flags & ts.NodeFlags.Const) &&
+    ts.isSourceFile(declaration.parent.parent.parent)
+  );
+}
+
 function typeErrors(program: ts.Program, source: ts.SourceFile) {
   return [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)].filter(
     (error) =>
       !(error.code === 8013 && inClause(source, error.start!)) &&
       !bareArray(source, error) &&
+      !hostTest(source, error) &&
       !(typeName(error) && inReplacedParam(source, error.start!)),
   );
 }
@@ -442,16 +472,29 @@ function checkTypes(
     }
     const before = diagnostics.length;
     if (uncheckedFile(source) >= 0) diagnostics.push(fileSuppression(source));
-    const ambiguous = source.statements.flatMap((node) => {
+    const importProblems = source.statements.flatMap((node) => {
       const specifier = moduleSpecifier(node);
       if (!specifier || loadsNothing(node, verbatim)) return [];
       const target = checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
-      if (relativePath(specifier.text) || !target || !implementation(target)) return [];
-      const message = aliasProblem(specifier, source, target.fileName, options, host);
+      if (!target) return [];
+      let message: string | undefined;
+      if (target.flags & ts.NodeFlags.JsonFile) {
+        // TypeScript also accepts JSON with comments or trailing commas and recovers from syntax errors.
+        // A data import must load before any function in the module can run.
+        try {
+          JSON.parse(target.text);
+        } catch {
+          message = `Cannot import '${specifier.text}' because it is not valid JSON`;
+        }
+      }
+      if (!message && !relativePath(specifier.text) && implementation(target)) {
+        message = aliasProblem(specifier, source, target.fileName, options, host);
+      }
+      if (!message) return [];
       const { line, character } = source.getLineAndCharacterOfPosition(specifier.getStart());
-      return message ? [{ file, line: line + 1, column: character + 1, message }] : [];
+      return [{ file, line: line + 1, column: character + 1, message }];
     });
-    diagnostics.push(...ambiguous);
+    diagnostics.push(...importProblems);
     if (native.has(file)) {
       const vts = file.slice(0, -3);
       const text = ts.sys.readFile(vts) ?? '';
@@ -480,7 +523,7 @@ function checkTypes(
       diagnostics.push(...(others ? [first, ...others] : [rejection]));
     }
     for (const use of strayEntryValues(source, checker)) diagnostics.push({ ...location(use), message: entryOnly });
-    if (acceptedErrors.has(source) && diagnostics.length === before) {
+    if (!parsedSource(file)?.invalidContract && acceptedErrors.has(source) && diagnostics.length === before) {
       sources.push(source);
       continue;
     }
@@ -502,6 +545,13 @@ function checkTypes(
       if (contained) for (const owner of owners[i]!) if (!untrusted.has(owner)) untrusted.set(owner, () => problem);
       // A pack can declare a type that the libraries of this program lack.
       if (undefinedName(error) || libraryName(error)) unmodeled.add(errorText(error));
+    }
+    const invalid = parsedSource(file)?.invalidContract;
+    if (invalid) {
+      diagnostics.push(invalid.problem);
+      for (const statement of source.statements)
+        if (ts.isFunctionDeclaration(statement) && statement.name?.text === invalid.name)
+          untrusted.set(statement, () => invalid.problem);
     }
     if (!contained) continue;
     sources.push(source);
@@ -1360,6 +1410,7 @@ function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked
       flat === false ||
       signature.nativeQueuePush ||
       signature.uncallable ||
+      signature.indexedRead ||
       [...needed.values()].some(({ objects }) => objects.size) ||
       !isScalar(fn.sort) ||
       fn.params.some(
@@ -1525,7 +1576,12 @@ function classInputs(
     const names = new Set<string>();
     const checked = program.getSourceFile(file)!;
     for (const node of checked.statements) {
-      if (ts.isFunctionDeclaration(node) && node.name && classCaller(node) && untrusted.has(node)) {
+      if (
+        ts.isFunctionDeclaration(node) &&
+        node.name &&
+        (classCaller(node) || staticCaller(node, checker)) &&
+        untrusted.has(node)
+      ) {
         // The ordinary pass reports the problem. Never check the projected body a second time.
         names.add(node.name.text);
         continue;
@@ -1540,7 +1596,13 @@ function classInputs(
       distrusted.set(typescriptFile.test(file) ? file + '.js' : file, names);
       continue;
     }
-    if (source.statements.filter(contractClass).every((cls) => names.has(cls.name?.text ?? ''))) continue;
+    if (
+      source.statements.filter(contractClass).every((cls) => names.has(cls.name?.text ?? '')) &&
+      !checked.statements.some(
+        (s) => ts.isFunctionDeclaration(s) && staticCaller(s, checker) && !names.has(s.name!.text),
+      )
+    )
+      continue;
     distrusted.set(typescriptFile.test(file) ? file + '.js' : file, names);
     if (!typescriptFile.test(file)) {
       roots.push(file);

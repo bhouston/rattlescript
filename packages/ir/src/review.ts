@@ -456,6 +456,8 @@ function sourceOf(e: Expr, inside = false): string {
   switch (e.kind) {
     case 'convert':
       return sourceOf(e.operand, inside);
+    case 'symbol':
+      return e.binding;
     case 'literal':
       if (typeof e.value === 'string') return JSON.stringify(e.value);
       return (Object.is(e.value, -0) ? '-0' : String(e.value)) + (typeof e.value === 'bigint' ? 'n' : '');

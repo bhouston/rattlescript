@@ -56,6 +56,36 @@ test.each([
   expect(diagnostics[0]?.message).toBe('Postcondition failed');
 });
 
+test('isolated functions read an imported frozen object of literals', async () => {
+  const source = `import { limits as bounds, isServer } from './constants.js';
+    /** @param {number} a
+     * @returns {boolean}
+     * @ensures implies(a < 0, !result) */
+    export function isAllowed(a) { return isServer || (a >= bounds.low && a <= bounds.high); }`;
+  const run = (text: string, value = 'Object.freeze({ low: 0, high: 10 })') =>
+    check({ 'main.js': text, 'constants.js': 'export const isServer = false; export const limits = ' + value + ';' });
+  expect(await run(source)).toMatchObject({ verified: ['isAllowed'], diagnostics: [] });
+  expect((await run(source.replace('a < 0', 'a <= 0'))).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    line: 4,
+    counterexample: expect.anything(),
+  });
+  expect((await run(source, '{ low: 0, high: 10 }')).verified).toEqual([]);
+  expect((await run(source, 'Object.freeze({ get low() { return 0; }, high: 10 })')).verified).toEqual([]);
+});
+
+test('an imported pattern can be changed outside the isolated check', async () => {
+  const result = await check({
+    'constants.js': 'export const digits = /^[0-9]+$/;',
+    'main.js': `import { digits } from './constants.js';
+     /** @param {string} text
+      * @returns {boolean}
+      * @ensures implies(text.length === 0, !result) */
+     export function isDigits(text) { return digits.test(text); }`,
+  });
+  expect(result.diagnostics[0]?.message).toContain('Other code can change the imported regular expression');
+});
+
 test('getters return imported numeric constants', async () => {
   expect(await check({ 'constants.js': constants, 'main.js': backends })).toEqual({
     verified: ['WebGLBackend.get.coordinateSystem', 'WebGPUBackend.get.coordinateSystem'],
@@ -715,4 +745,54 @@ ${'// A comment\n'.repeat(60)}export class Layer {
   const alone = await verify(paths.slice(0, 1), { isolated: true });
   expect(diagnostics).toEqual(alone.diagnostics);
   expect(diagnostics.filter((d) => d.file.endsWith('layer.js')).map((d) => d.line)).toEqual([70]);
+});
+
+test('an isolated function reads numeric fields of a JSDoc import', async () => {
+  const source = `/** @import { Item } from './types.js' */
+ /** @param {Item} a
+  * @param {Item} b
+  * @return {boolean}
+  * @ensures implies(a.priority === b.priority, !result)
+  */
+ export function isHigher(a,b){return a.priority > b.priority;}`;
+  const run = (code: string, type = 'number') =>
+    check({ 'main.js': code, 'types.js': `/** @typedef {{priority:${type}}} Item */\nexport {};` });
+  expect(await run(source)).toMatchObject({ verified: ['isHigher'], diagnostics: [] });
+  const mixed = 'number, details: {text: string} | null';
+  expect(await run(source, mixed)).toMatchObject({ verified: ['isHigher'], diagnostics: [] });
+  const omitted = source.replace('return a.priority > b.priority;', 'return a.details === null;');
+  expect((await run(omitted, mixed)).diagnostics[0]?.message).toContain('Undeclared numeric record field details');
+  expect((await run(source.replace('!result', 'result'))).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: expect.any(Object),
+  });
+  expect((await run(source, 'string')).diagnostics.length).toBeGreaterThan(0);
+});
+
+test('an isolated build flag takes both branches', async () => {
+  const run = (body: string, extra = '', fallback = 'count', claim = 'Object.is(result, count)') =>
+    check({
+      'main.js': `${extra}
+/** @param {number} count
+ * @returns {number}
+ * @ensures ${claim}
+ */
+export function warnAndReturn(count) {
+ if (__DEV__) { ${body} }
+ return ${fallback};
+}`,
+    });
+  expect(await run("console.error('development only');")).toMatchObject({
+    verified: ['warnAndReturn'],
+    diagnostics: [],
+  });
+  expect((await run('return 1;')).diagnostics.map((d) => d.message).join()).toContain('Postcondition failed');
+  expect((await run('return count;', '', '1')).diagnostics.map((d) => d.message).join()).toContain(
+    'Postcondition failed',
+  );
+  expect((await run('', '', 'count', 'result === count')).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: { count: 'NaN' },
+  });
+  expect((await run('return 1;', "import { __DEV__ } from './config.js';")).verified).toEqual([]);
 });

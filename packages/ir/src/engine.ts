@@ -32,6 +32,7 @@ import {
 } from './int32.js';
 import {
   anyValue,
+  unknownOf,
   bool,
   hasTag,
   lifted,
@@ -1358,12 +1359,25 @@ class Execution {
   /** The result of a parameter that is a function. It has no assumptions, so that a quantifier can have one. */
   private apply(
     { name, sort, loc, args: given, fresh }: Extract<Expr, { kind: 'apply' }>,
-    args: Term[],
+    args: (Term | UnknownTerm)[],
     component = '',
-  ): Term {
+  ): Term | UnknownTerm {
     // Nothing links two reads of a promise: an object with a `then` of its own can give another value each time.
     const read = fresh ? ` await ${this.fresh++}` : '';
     const inputs = args.flatMap((arg, i) => {
+      if (arg.sort === 'unknown') {
+        // Keep every possible payload, including object and symbol identity.
+        // Unused views may differ, which can only distinguish more applications.
+        const { Int, Bool } = this.ctx;
+        return [
+          arg.tag,
+          arg.identity ?? Int.val(0),
+          arg.views.boolean?.z ?? Bool.val(false),
+          arg.views.number?.z ?? this.ctx.Float.val(0, this.ctx.Float.sort64()),
+          arg.views.bigint?.z ?? Int.val(0),
+          arg.views.string?.z ?? stringLiteral(this.ctx, ''),
+        ];
+      }
       // A position such as `i` in `test(xs[i], i)` stays an integer, because the solver cannot search for a binary64 one.
       const { value } = given[i] as { value?: number };
       const literal = Number.isSafeInteger(value) && ({ sort: 'number', z: this.ctx.Int.val(value!) } as const);
@@ -1387,6 +1401,7 @@ class Execution {
         result,
       ).call(...inputs);
     const { Int, Bool, Float, String } = this.ctx;
+    if (sort === 'unknown') return unknownOf(this.ctx, (part, result) => call(part + ' ', result));
     if (isGeneric(sort)) return { sort: 'generic', type: sort, z: call('', Int.sort()) as Arith };
     if (sort === 'bigint') return { sort, z: call('', Int.sort()) as Arith };
     if (sort === 'boolean') return bool(call('', Bool.sort()) as Bool);
@@ -3422,6 +3437,7 @@ class Execution {
       e.kind === 'matches' ||
       e.kind === 'parts' ||
       (e.kind === 'external' && isArray(e.spec.sort as Sort)) ||
+      e.kind === 'segments' ||
       e.kind === 'keys' ||
       (e.kind === 'iterate' && (e.method === 'map' || e.method === 'flatMap' || e.method === 'filter')) ||
       (e.kind === 'call' && !!this.functions.find((f) => f.name === e.name)?.arrayResult)
@@ -3527,6 +3543,13 @@ class Execution {
         this.queries.push({ assume: facts });
         if (e.values) return { length: array.length, sort: array.sort, read: (index) => array.read(at(index)) };
         return { length: array.length, sort: 'number', read: (index) => ({ sort: 'number', z: at(index) }) };
+      }
+      case 'segments': {
+        this.expr(e.operand, env, path);
+        const name = 'segments' + this.fresh++;
+        const length = this.ctx.Int.const('length ' + name);
+        this.queries.push({ assume: length.ge(0).and(length.le(maxLength)) });
+        return freshArray(this.ctx, 'unknown[]', name, length);
       }
       case 'keys': {
         if (e.valuesOf)
@@ -4243,6 +4266,13 @@ class Execution {
     if (--this.remaining < 0) throw new Unsupported(loc, 'Inlining budget exceeded');
     const evaluate = (x: Expr, guard = path) => this.expr(x, env, guard);
     switch (e.kind) {
+      case 'symbol':
+        return {
+          sort: 'unknown',
+          tag: this.ctx.Int.val(tags.indexOf('symbol')),
+          views: {},
+          identity: this.ctx.Int.const('#symbol:' + e.id),
+        };
       case 'literal':
         if (e.value === null || e.value === undefined)
           return {
@@ -5495,10 +5525,11 @@ class Execution {
         return { sort: 'bigint', z: apply.call(...args) as Arith };
       }
       case 'apply': {
-        const args = e.args.map((x): Term => {
-          const value = /^#(?:RegExp|Error)\./.test(e.name) ? this.anyExpr(x, env, path) : evaluate(x);
-          if (value.sort !== 'unknown') return value as Term;
-          // A property such as the source belongs to the object.
+        const args = e.args.map((x): Term | UnknownTerm => {
+          const value = this.anyExpr(x, env, path);
+          if (value.sort === 'nullable') throw new Unsupported(x.loc, 'Expected a value, not null or undefined');
+          // RegExp and Error properties depend only on object identity. Callback arguments retain all primitive views.
+          if (value.sort !== 'unknown' || !/^#(?:RegExp|Error)\./.test(e.name)) return value;
           return { sort: 'bigint', z: value.identity ?? this.ctx.Int.const('#identity' + this.fresh++) };
         });
         // Each optional field has two stable functions of the same receiver. Evaluate the receiver only once.
@@ -5508,8 +5539,8 @@ class Execution {
             sort: 'nullable',
             type: e.sort,
             null: this.ctx.Bool.val(false),
-            undefined: missing.z as Bool,
-            value: this.apply({ ...e, sort: sortParts(e.sort).base! }, args),
+            undefined: (missing as Term).z as Bool,
+            value: this.apply({ ...e, sort: sortParts(e.sort).base! }, args) as Term,
           };
         }
         const given = this.passed(e);
@@ -5523,8 +5554,8 @@ class Execution {
             sort: 'nullable',
             type: call.sort,
             null: this.ctx.Bool.val(false),
-            undefined: this.apply(predicate, args, 'missing ').z as Bool,
-            value: this.apply(predicate, args),
+            undefined: (this.apply(predicate, args, 'missing ') as Term).z as Bool,
+            value: this.apply(predicate, args) as Term,
           };
         }
         return this.apply(call, args);
@@ -5659,6 +5690,7 @@ class Execution {
       case 'matchLengths':
       case 'matches':
       case 'parts':
+      case 'segments':
       case 'keys':
         throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
       case 'size':
@@ -6577,6 +6609,7 @@ class Execution {
     const previous = this.measures.get(group);
     if (args.length !== fn.params.length) throw new Unsupported(loc, 'Incorrect argument count');
     const env: Env = new Map();
+    for (const name of fn.presenceChoices ?? []) env.set(name, this.symbol('boolean', '#has' + this.fresh++));
     fn.params.forEach(({ name, sort }, i) => {
       const arg = args[i]!;
       if (isArray(sort)) return;
@@ -6830,6 +6863,19 @@ class Execution {
           leak.loc,
           leak.path,
         );
+    // An explicit false guarantee asks us to prove that there is no normal return.
+    // Keep every check in the throw expression and check the fallthrough path as usual.
+    const guarantee = fn.ensures.length === 1 && fn.ensures[0]!.expr;
+    const noReturn =
+      fn.noReturn &&
+      fn.void &&
+      !exits.length &&
+      throws &&
+      guarantee &&
+      guarantee.kind === 'literal' &&
+      guarantee.value === false;
+    if (noReturn)
+      exits.push({ loc, env: inner, path: fallthrough, result: { sort: 'boolean', z: this.ctx.Bool.val(true) } });
     if (!exits.length)
       throw new Unsupported(loc, throws ? 'Every path throws, so there is no result to check' : 'Missing return');
     this.queries.push({ loc, message: 'Missing return', formula: fallthrough });
@@ -6870,7 +6916,7 @@ class Execution {
     for (const exit of exits) for (const term of [exit.result, ...(exit.fields ?? [])]) this.stored(term, exit.path);
     path = this.ctx.Or(...exits.map((exit) => exit.path));
     // A conversion can always return as well, and the solver can be slow with the text of a value of any type.
-    if (!call && this.throwing.has(fn.name) && !this.limited && fn.ensures.length)
+    if (!call && !noReturn && this.throwing.has(fn.name) && !this.limited && fn.ensures.length)
       this.queries.push({
         loc,
         message: fn.generator
@@ -8073,6 +8119,23 @@ async function solveAlone(
         return answer;
       };
       simplify = undefined;
+      // An unsupported guard has no proof to cache or replay. Check its own
+      // clauses in isolation, without ever admitting it as a dependency.
+      const guard = members.find((fn) => fn.unprovedPredicate);
+      if (guard?.unprovedPredicate) {
+        const { loc, message } = guard.unprovedPredicate;
+        if (
+          members.length !== 1 ||
+          guard.expanded ||
+          tape ||
+          !guard.ensures.some((post) => !post.refinement && !post.message)
+        )
+          throw new Unsupported(loc, message);
+        const problem = await check();
+        if (problem) report.diagnostics.push(await simplest(problem));
+        else report.diagnostics.push({ ...loc, message: 'The written postconditions hold. ' + message });
+        continue;
+      }
       const { diagnostic, proof } = pass
         ? await pass.prove(members, inputs, check, versions)
         : { diagnostic: await check(), proof: undefined };

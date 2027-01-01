@@ -1501,3 +1501,62 @@ export function pick(value: number, other?: number): number {
     'as is supported only',
   );
 });
+
+const orderOf = (type: string, post: string) => `/**
+ * @param {${type}} a
+ * @param {${type}} b
+ * @returns {${type}}
+ * @ensures ${post}
+ */
+export function max(a, b) {
+  return b > a ? b : a;
+}`;
+test('order of two numbers or strings chooses an operand', async () => {
+  await verifies(orderOf('number | string', 'Object.is(result, a) || Object.is(result, b)'), '.js');
+  const { diagnostics } = await check(orderOf('number | string', 'Object.is(result, a)'), '.js');
+  expect(diagnostics).toMatchObject([{ message: 'Postcondition failed', counterexample: {} }]);
+});
+test('order of arbitrary values needs a type guard', async () => {
+  const { diagnostics } = await check(orderOf('any', 'Object.is(result, a) || Object.is(result, b)'), '.js');
+  expect(diagnostics[0]).toMatchObject({ message: expect.stringContaining('Ordering requires'), counterexample: {} });
+});
+test('ordering two texts is lexical, even for digits', async () => {
+  await verifies(orderOf('number | string', "a !== '2' || b !== '10' || result === '2'"), '.js');
+});
+test('a postcondition guard cannot prevent a symbol comparison in the body', async () => {
+  const { diagnostics } = await check(
+    `/**
+ * @param {any} value
+ * @param {any} other
+ * @returns {boolean}
+ * @requires typeof value === 'symbol' && typeof other === 'number'
+ * @ensures implies(typeof value === 'number' && typeof other === 'number', result === value <= other)
+ */
+ export function atMost(value, other) {
+   return value <= other;
+ }`,
+    '.js',
+  );
+  expect(diagnostics[0]).toMatchObject({
+    message: expect.stringContaining('Ordering requires'),
+    counterexample: { value: expect.stringMatching(/symbol/i) },
+  });
+});
+test('an input guard makes ordering arbitrary names safe', async () => {
+  await verifies(
+    `/**
+ * @param {any} value
+ * @param {any} other
+ * @returns {boolean}
+ * @requires typeof value === 'number' && typeof other === 'number'
+ * @ensures implies(typeof value === 'number' && typeof other === 'number', result === value <= other)
+ */
+export function atMost(value, other) {
+   return value <= other;
+ }`,
+    '.js',
+  );
+});
+test('ordering a number and a text compares numbers', async () => {
+  await verifies(orderOf('number | string', "a !== 2 || b !== '10' || result === '10'"), '.js');
+});

@@ -104,6 +104,10 @@ class Validator {
       if (scope.has(name)) refuse(fn.loc, `Parameter ${name} is declared twice`);
       scope.set(name, sort);
     }
+    for (const name of fn.presenceChoices ?? []) {
+      if (!name.startsWith('#has:') || scope.has(name)) refuse(fn.loc, 'Invalid field presence choice');
+      scope.set(name, 'boolean');
+    }
     for (const { name, fields } of fn.globals ?? []) {
       for (const [, value] of fields) this.expr(value, new Map());
       scope.set(name, 'object');
@@ -375,6 +379,8 @@ class Validator {
     switch (e.kind) {
       case 'external':
         return this.external(e, scope);
+      case 'symbol':
+        return 'unknown';
       case 'literal':
         if (e.value === null) return 'null';
         if (typeof e.value === 'number') return e.floating ? 'float64' : 'number';
@@ -542,6 +548,9 @@ class Validator {
       case 'matches':
         this.expect(e.operand, 'string', scope, 'a text');
         return 'string[]';
+      case 'segments':
+        this.expect(e.operand, 'string', scope, 'a text');
+        return 'unknown[]';
       case 'parts':
         this.expect(e.operand, 'string', scope, 'a text');
         this.expect(e.separator, 'string', scope, 'a separator');

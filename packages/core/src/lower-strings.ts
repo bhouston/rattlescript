@@ -931,13 +931,35 @@ export function text(
   const loc = location(node);
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
     return { sort: 'string', expr: { kind: 'literal', loc, value: node.text } };
-  if (ts.isTemplateExpression(node)) {
-    let expr: Expr = { kind: 'literal', loc, value: node.head.text };
-    for (const span of node.templateSpans) {
+  const raw =
+    ts.isTaggedTemplateExpression(node) &&
+    ts.isPropertyAccessExpression(node.tag) &&
+    node.tag.name.text === 'raw' &&
+    ts.isIdentifier(node.tag.expression) &&
+    node.tag.expression.text === 'String' &&
+    builtIn(checker.getSymbolAtLocation(node.tag.expression)?.valueDeclaration) &&
+    checker.getSymbolAtLocation(node.tag.name)?.declarations?.every(builtIn);
+  const template = raw ? node.template : node;
+  // Even a raw template normalizes physical line breaks, but not escape sequences.
+  const partText = (part: ts.TemplateLiteralLikeNode) =>
+    raw
+      ? (part.rawText ?? fail(part, 'Expected the original text of a raw template')).replace(/\r\n?/g, '\n')
+      : part.text;
+  if (raw && ts.isNoSubstitutionTemplateLiteral(template))
+    return { sort: 'string', expr: { kind: 'literal', loc, value: partText(template) } };
+  if (ts.isTemplateExpression(template)) {
+    let expr: Expr = { kind: 'literal', loc, value: partText(template.head) };
+    for (const span of template.templateSpans) {
       const part =
         list(span.expression) ?? toText(lowering.expression(span.expression, scope, mode), span.expression, fail);
       expr = { kind: 'binary', op: '+', loc, left: expr, right: part };
-      expr = { kind: 'binary', op: '+', loc, left: expr, right: { kind: 'literal', loc, value: span.literal.text } };
+      expr = {
+        kind: 'binary',
+        op: '+',
+        loc,
+        left: expr,
+        right: { kind: 'literal', loc, value: partText(span.literal) },
+      };
     }
     return { sort: 'string', expr };
   }

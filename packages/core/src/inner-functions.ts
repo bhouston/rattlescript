@@ -3,6 +3,7 @@ import { unreached } from './contract-expression.js';
 import type { Scope } from './loop-inference.js';
 import type { Lowering } from './lowering.js';
 import { fail } from './unsupported.js';
+import { commentType } from './syntax.js';
 
 /** A function inside a checked one, or one that a call passes. */
 export type Inner = ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration;
@@ -52,6 +53,38 @@ export function declares(d: ts.Node): Inner | undefined {
   return isFunctionValue(value) ? value : undefined;
 }
 
+/** A second local const can name an earlier arrow in the same function body.
+ * Looking only one declaration back rules out cycles and aliases of mutable functions. */
+export function localAlias(lowering: Lowering, d: ts.Node) {
+  if (
+    lowering.projected ||
+    !ts.isVariableDeclaration(d) ||
+    !ts.isIdentifier(d.name) ||
+    !d.initializer ||
+    !ts.isIdentifier(d.initializer) ||
+    d.type ||
+    commentType(d) ||
+    !ts.isVariableDeclarationList(d.parent) ||
+    (d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const ||
+    !ts.isVariableStatement(d.parent.parent) ||
+    d.parent.parent.parent !== lowering.declaration.body
+  )
+    return;
+  const [target, ...others] = lowering.checker.getSymbolAtLocation(d.initializer)?.declarations ?? [];
+  if (
+    !target ||
+    others.length ||
+    target.end >= d.pos ||
+    !ts.isVariableDeclaration(target) ||
+    !ts.isVariableDeclarationList(target.parent) ||
+    !ts.isVariableStatement(target.parent.parent) ||
+    target.parent.parent.parent !== lowering.declaration.body
+  )
+    return;
+  const fn = declares(target);
+  return fn && ts.isArrowFunction(fn) ? fn : undefined;
+}
+
 /**
  * The function inside the checked one that a name means. A name without one declaration that can be followed has none,
  * and then no caller treats it as a function that is known.
@@ -63,7 +96,7 @@ export function named(lowering: Lowering, id: ts.Identifier): Inner | undefined 
   const symbol = ts.isShorthandPropertyAssignment(id.parent) ? undefined : checker.getSymbolAtLocation(id);
   const [d, ...others] = symbol?.declarations ?? [];
   if (!d || others.length) return;
-  const fn = declares(d);
+  const fn = declares(d) ?? localAlias(lowering, d);
   if (!fn || fn === declaration || !ts.findAncestor(d.parent, (n) => n === declaration)) return;
   // In a script, a function declaration in a block gives its value to a function of the same name around the block.
   const twin = (node: ts.Node): boolean =>

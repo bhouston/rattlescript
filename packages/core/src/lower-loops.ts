@@ -12,11 +12,14 @@ import {
   sourceNames,
   statements as allStatements,
 } from '@verifyscript/ir';
+import { isScalar } from './local-functions.js';
 import { literalValues } from './declared-sorts.js';
 import { assignments } from './patches.js';
-import { guess, inferLoop, type Scope } from './loop-inference.js';
+import { guess, inferLoop, unsignedStores, type Scope } from './loop-inference.js';
 import { afterWait } from './lower-await.js';
-import { setUses } from './lower-arrays.js';
+import { frozenValue } from './constant-tables.js';
+import { namedConstant, constantTable, valueSymbol } from './module-scope.js';
+import { arrayValue, setUses } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import {
   bindPath,
@@ -63,8 +66,8 @@ function leadingUpdate(test: ts.Expression) {
 }
 
 /** The update that a test starts with, and the test after it. */
-function steppedTest(lowering: Lowering, node: ts.WhileStatement | ts.DoStatement, scope: Scope) {
-  const update = leadingUpdate(node.expression);
+function steppedTest(lowering: Lowering, expression: ts.Expression, scope: Scope) {
+  const update = leadingUpdate(expression);
   const step = update ? assign(lowering, update, update, scope)! : [];
   // The calls of the test run after the update.
   for (const stmt of step) stmt.calls = false;
@@ -84,7 +87,23 @@ function steppedTest(lowering: Lowering, node: ts.WhileStatement | ts.DoStatemen
       lowering.updates.set(update, { sort, expr: { kind: 'binary', op, left: value, right: one, loc } });
     }
   }
-  return { step, test: lowering.condition(node.expression, scope, loopTest) };
+  return { step, test: lowering.condition(expression, scope, loopTest) };
+}
+
+// The direction is a boolean local, so it has the same value before and after either numeric update.
+function chosenStep(lowering: Lowering, choice: ts.Expression, scope: Scope) {
+  if (!ts.isConditionalExpression(choice) || !ts.isIdentifier(choice.condition)) return;
+  const a = leadingUpdate(choice.whenTrue);
+  const b = leadingUpdate(choice.whenFalse);
+  if (!a || !b || !ts.isIdentifier(a.operand) || !ts.isIdentifier(b.operand)) return;
+  const direction = lowering.condition(choice.condition, scope, loopTest);
+  if (direction.kind !== 'var' || scope.get(direction.name) !== 'boolean') return;
+  const yes = steppedTest(lowering, choice.whenTrue, scope);
+  const no = steppedTest(lowering, choice.whenFalse, scope);
+  const loc = location(choice);
+  const step: Stmt[] = [{ kind: 'if', test: direction, yes: yes.step, else: no.step, loc, calls: false }];
+  const test: Expr = { kind: 'conditional', test: direction, yes: yes.test, else: no.test, loc };
+  return { step, test };
 }
 
 // `while (++i < n) body` is `i = i + 1; while (i < n) { body; i = i + 1 }`, and a `continue` goes to the update.
@@ -92,14 +111,14 @@ function steppedTest(lowering: Lowering, node: ts.WhileStatement | ts.DoStatemen
 export function whileLoop(lowering: Lowering, node: ts.WhileStatement, scope: Scope): Stmt[] {
   const matches = executedMatches(lowering, node, scope);
   if (matches) return overMatches(lowering, node, scope, matches, matches.match);
-  const { step, test } = steppedTest(lowering, node, scope);
+  const { step, test } = chosenStep(lowering, node.expression, scope) ?? steppedTest(lowering, node.expression, scope);
   return [...step, ...loop(lowering, node, scope, test, undefined, step)];
 }
 
 // `do body while (test)` is `while (true) { body; if (!test) break; }`, and a `continue` goes to the test. So the body
 // exists once, and only a path that starts another pass owes the invariants and progress.
 export function doLoop(lowering: Lowering, node: ts.DoStatement, scope: Scope): Stmt[] {
-  const { step, test } = steppedTest(lowering, node, scope);
+  const { step, test } = steppedTest(lowering, node.expression, scope);
   const loc = location(node.expression);
   const leave: Stmt = { kind: 'if', test, yes: [], else: [{ kind: 'break', loc }], loops: true, loc };
   return loop(
@@ -184,9 +203,29 @@ function loop(
 ): Stmt[] {
   const { checker, fn } = lowering;
   const statements = ts.isBlock(node.statement) ? node.statement.statements : [node.statement];
+  const inner = new Map(scope);
+  const before: Stmt[] = [];
+  const snapshots = new Set<ts.Declaration>();
   const invariants: Expr[] = [];
   let decreases: Expr | undefined;
   for (const annotation of statements) {
+    // A loop snapshot is a proof-only name for the value before the first test.
+    if (ts.isVariableStatement(annotation)) {
+      const d = annotation.declarationList.declarations[0];
+      const call = d?.initializer;
+      if (!d || !call || !ts.isCallExpression(call) || !generated(call) || marker(checker, call) !== 'snapshot') break;
+      const value = call.arguments[0];
+      if (!ts.isIdentifier(d.name) || !value || !ts.isIdentifier(value))
+        fail(call, 'A loop snapshot needs the name of a scalar local or parameter');
+      const { expr, sort } = lowering.expression(value, inner, contract);
+      if (!isScalar(sort) || expr.kind !== 'var') fail(value, 'A loop snapshot needs a scalar local or parameter');
+      const name = '#snapshot' + d.pos;
+      lowering.introduce(d.name, inner, true, name);
+      inner.set(name, sort);
+      snapshots.add(d);
+      before.push({ kind: 'const', name, expr, loc: location(value) });
+      continue;
+    }
     if (!ts.isExpressionStatement(annotation) || !ts.isCallExpression(annotation.expression)) break;
     const call = annotation.expression;
     const kind = marker(checker, call);
@@ -195,12 +234,12 @@ function loop(
     if (!generated(call)) lowering.hiddenCalls++;
     const arg = call.arguments[0]!;
     if (kind === 'decreases') {
-      decreases = measure(lowering, arg, scope);
+      decreases = measure(lowering, arg, inner);
       break;
     }
-    invariants.push(lowering.expected(arg, scope, contract, 'boolean'));
+    invariants.push(lowering.expected(arg, inner, contract, 'boolean'));
   }
-  const annotations = invariants.length + (decreases ? 1 : 0);
+  const annotations = snapshots.size + invariants.length + (decreases ? 1 : 0);
   const first = statements[annotations];
   if (
     decreases &&
@@ -210,9 +249,24 @@ function loop(
     marker(checker, first.expression) === 'invariant'
   )
     fail(first, 'Unsupported loop. Put invariants before decreases');
-  const inner = new Map(scope);
   lowering.loops++;
   const remaining = statements.slice(annotations);
+  if (snapshots.size) {
+    const visit = (part: ts.Node): void => {
+      const d = ts.isIdentifier(part) && valueSymbol(part, checker)?.valueDeclaration;
+      if (d && snapshots.has(d)) fail(part, 'Only the loop invariants and measure may read a loop snapshot');
+      ts.forEachChild(part, visit);
+    };
+    // Handwritten helper calls still run in JavaScript, where no snapshot is declared.
+    for (const statement of statements.slice(snapshots.size, annotations))
+      if (
+        ts.isExpressionStatement(statement) &&
+        ts.isCallExpression(statement.expression) &&
+        !generated(statement.expression)
+      )
+        visit(statement);
+    remaining.forEach(visit);
+  }
   const body = [
     ...head(inner),
     ...(lowering.bucket
@@ -221,12 +275,12 @@ function loop(
     ...tail,
   ];
   lowering.loops--;
+  const written = invariants.length;
   const inferred: Extract<Stmt, { kind: 'while' }>['inferred'] = {};
   const candidates: Expr[] = [];
   const filled: Expr[] = [];
   // Unique, so that no loop inside this one changes it.
   const start = '#start' + node.pos;
-  const before: Stmt[] = [];
   const after = ts.isDoStatement(node);
   const update = ts.isWhileStatement(node) ? leadingUpdate(node.expression) : undefined;
   const up = update?.operator === ts.SyntaxKind.PlusPlusToken;
@@ -289,6 +343,16 @@ function loop(
       inferred.decreases = candidate.distance;
     }
   }
+  if (written) {
+    const loc = location(node);
+    for (const name of unsignedStores(body)) {
+      if (scope.get(name) !== 'number') continue;
+      const value: Expr = { kind: 'var', name, loc };
+      const bound = (n: number): Expr => ({ kind: 'literal', value: n, loc });
+      candidates.push({ kind: 'binary', op: '<=', left: bound(0), right: value, loc });
+      candidates.push({ kind: 'binary', op: '<=', left: value, right: bound(2 ** 32 - 1), loc });
+    }
+  }
   if (after) {
     const again = firstOrAgain(test, scope, body, start);
     before.push(...again.before);
@@ -311,6 +375,27 @@ function loop(
       if (left.kind === 'var' && scope.has(left.name))
         filled.unshift({ kind: 'binary', op: '===', left, right: { kind: 'length', name, loc }, loc });
     }
+  // In a two-way scan try a strict upper bound on the backward pass and a nonnegative index on the forward pass.
+  if (ts.isWhileStatement(node) && tail[0]?.kind === 'if' && test.kind === 'conditional') {
+    const { loc } = test;
+    for (const forward of [test.yes, test.else]) {
+      if (
+        forward.kind !== 'binary' ||
+        forward.op !== '<' ||
+        forward.left.kind !== 'var' ||
+        scope.get(forward.left.name) !== 'number' ||
+        forward.right.kind !== 'length'
+      )
+        continue;
+      const zero: Expr = { kind: 'literal', value: 0, loc };
+      const above: Expr = { kind: 'binary', op: '<=', left: zero, right: forward.left, loc };
+      candidates.push({
+        ...test,
+        yes: test.yes === forward ? above : forward,
+        else: test.else === forward ? above : forward,
+      });
+    }
+  }
   // The value before a postfix update is a safe integer, so the test can compute it from the value after.
   if (update && ts.isPostfixUnaryExpression(update)) {
     const loc = location(update);
@@ -485,6 +570,19 @@ function forAwait(lowering: Lowering, node: ts.ForOfStatement, scope: Scope): St
   ];
 }
 
+// Materialize the elements once, before the hidden counter starts. A module array
+// must have passed the same checks for writes and aliases as a table read.
+function literalList(lowering: Lowering, source: ts.Expression, scope: Scope) {
+  const { checker, constants } = lowering;
+  const declaration = namedConstant(source, checker, constants);
+  const original =
+    declaration?.initializer && constantTable(source, checker, constants)?.kind === 'array'
+      ? frozenValue(declaration.initializer)?.node
+      : source;
+  if (!original || !ts.isArrayLiteralExpression(original) || original.elements.some(ts.isSpreadElement)) return;
+  return arrayValue(lowering, original, declaration ? new Map() : scope, executable);
+}
+
 function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, iterable: ts.Expression): Stmt[] {
   const loc = location(node);
   const list = node.initializer;
@@ -578,13 +676,15 @@ function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, 
     fail(binding, 'Expected for (const x of xs) or for (const [i, x] of xs.entries())');
   const points =
     stringType(lowering.checker.getTypeAtLocation(source)) && codePoints(lowering, source, scope, executable);
-  const split = points || splitArray(lowering, source, scope, executable);
+  const arrayValueAtEntry =
+    points || (literalList(lowering, source, scope) ?? splitArray(lowering, source, scope, executable));
   const name = records
     ? firstField(records).name
-    : ((points ? '#parts' + node.pos : undefined) ??
-      lowering.listName(source) ??
-      (lowering.isName(source) && !local ? lowering.irName(source) : '#parts' + node.pos));
-  if (split) scope.set(name, split.sort);
+    : arrayValueAtEntry
+      ? '#parts' + node.pos
+      : (lowering.listName(source) ??
+        (lowering.isName(source) && !local ? lowering.irName(source) : '#parts' + node.pos));
+  if (arrayValueAtEntry) scope.set(name, arrayValueAtEntry.sort);
   // The entries that the collection has now. The loop cannot change it.
   const visited = (local?.lists ?? []).map(({ name: field, sort, expr }): Stmt => {
     const own = records ? `${records.name}[].${field}` : name;
@@ -653,7 +753,7 @@ function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, 
     );
   return [
     ...before,
-    ...(split ? [{ loc, kind: 'const', name, expr: split.expr } as const] : []),
+    ...(arrayValueAtEntry ? [{ loc, kind: 'const', name, expr: arrayValueAtEntry.expr } as const] : []),
     ...visited,
     { loc: kLoc, kind: 'let', name: k, expr: { loc: kLoc, kind: 'literal', value: 0 } },
     ...made,
@@ -716,15 +816,19 @@ export function forLoop(lowering: Lowering, node: ts.ForStatement, scope: Scope)
   const declares = init && ts.isVariableDeclarationList(init);
   if (declares && (init.flags & ts.NodeFlags.BlockScoped) > ts.NodeFlags.Let)
     fail(init, 'Expected a let declaration in the for initializer');
-  if (!node.condition) fail(node, 'Unsupported for loop without a condition');
   // A variable from above the loop keeps its last value after the loop, so it stays in the outer scope.
   const before = init && !declares ? startValues(lowering, node, init, scope) : [];
   const inner = new Map(scope);
   const start = declares ? variables(lowering, init, inner, false) : before;
-  const test = lowering.condition(node.condition, inner, loopTest);
+  const test: Expr = node.condition
+    ? lowering.condition(node.condition, inner, loopTest)
+    : { kind: 'literal', value: true, loc: location(node) };
   const { incrementor } = node;
-  const step = (part: ts.Expression): Stmt[] =>
-    assign(lowering, part, part, inner) ?? fail(part, 'Expected an update such as i++, i--, i += c or i -= c');
+  const step = (part: ts.Expression): Stmt[] => {
+    if (ts.isBinaryExpression(part) && part.operatorToken.kind === ts.SyntaxKind.CommaToken)
+      return [...step(part.left), ...step(part.right)];
+    return assign(lowering, part, part, inner) ?? fail(part, 'Expected an update such as i++, i--, i += c or i -= c');
+  };
   const update = incrementor
     ? lowering.withCalls(incrementor, () =>
         ts.isConditionalExpression(incrementor)

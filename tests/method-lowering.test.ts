@@ -968,7 +968,7 @@ test.each([
     'a local without a value in a loop',
     same,
     'for (let i; ; ) return this;',
-    'Unsupported for loop without a condition',
+    'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
   ],
   [
     'a read of a local without a value',
@@ -1817,12 +1817,18 @@ test.each([
       'while (true) this.x = 1;',
       'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
     ],
-    ['for (;;) this.x = 1;', 'Unsupported for loop without a condition'],
+    [
+      'for (;;) this.x = 1;',
+      'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
+    ],
     [
       'for (let i = this.x; i < 3; i++) this.x = 1;',
       'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
     ],
-    ['for (let i = 0; ; i++) this.x = 1;', 'Unsupported for loop without a condition'],
+    [
+      'for (let i = 0; ; i++) this.x = 1;',
+      'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
+    ],
     [
       'for (let i = 0; i < a.x; i++) this.x = 1;',
       'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
@@ -2513,6 +2519,16 @@ function receiver(v) { return this.x; }
 `;
   const source = (contract: string, body: string) =>
     point(contract.replaceAll('; ', '\n'), body, 'boolean') + helpers.replaceAll(' @', '\n * @');
+  test('a numeric helper retains its range beside a core API import', async () => {
+    const run = (value: number) =>
+      check(
+        "import { verify } from '@verifyscript/core';\n" +
+          source('@ensures result', `return next(${value}) === ${value + 1};`),
+        'Point.change',
+      );
+    expect(await run(254)).toBeUndefined();
+    expect((await run(255))?.message).toContain('uint8');
+  });
   test.each([
     ['its body', '@requires a.x > 3; @ensures this.x === 3', 'this.x = clamp(a.x, 2, 3); return true;'],
     [

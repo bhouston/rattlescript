@@ -305,6 +305,31 @@ test('a cast of the result to a type parameter says only that it is a string', a
   expect(messages).toEqual(['Postcondition failed', 'Postcondition failed']);
 });
 
+test.each([
+  ['text', "typeof value === 'string'", "isText<T>(value: T): boolean { return typeof value === 'string'; }"],
+  [
+    'array',
+    'Array.isArray(value) || result === 0',
+    'size<T>(value: T): number { return Array.isArray(value) ? value.length : 0; }',
+  ],
+  ['order', 'a < b', 'order<V>(a: V, b: V): boolean { return a < b; }'],
+])('generic tests for %s', async (kind, claim, fn) => {
+  const clause = kind === 'array' ? claim : 'result === (' + claim + ')';
+  const code = `/** ${kind === 'order' ? "@requires typeof a === 'string' && typeof b === 'string'\n * " : ''}@ensures (${clause}) */
+ export function ${fn}`;
+  expect((await check(code)).messages).toEqual([]);
+  expect((await check(code.replace('@ensures (', '@ensures !('))).messages).toEqual(['Postcondition failed']);
+});
+
+test('a generic comparison must prove both operands are strings', async () => {
+  const code = `/** @requires typeof a === 'string'
+ * @ensures true */
+export function order<T>(a: T, b: T): boolean { return a < b; }`;
+  const report = await check(code);
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join(' ')).toContain('can be something other than string');
+});
+
 test('a cast to Uppercase<T> gives no unproved literal to a caller', async () => {
   const { verified, messages } = await check(`
     /** @ensures result === text */
@@ -411,11 +436,16 @@ test.each([
   ['<T>(x: T): string', 'return `${x}`;', 'Conversion to string ' + opaque],
   ['<T>(x: T): T', 'throw new Error(`no ${x}`);', 'Conversion to string ' + opaque],
   ['<T>(x: T): boolean', 'return Number.isFinite(x);', 'Number.isFinite ' + opaque],
-  ['<T>(x: T): boolean', "return typeof x === 'string';", 'typeof is unsupported on a value of the type parameter T'],
   ['<T>(x: T): boolean', "return x === 'a';", 'Expected <T>, got string. A value of a type parameter'],
   ['<U, T extends U>(x: T, y: U): boolean', 'return x === y;', 'Expected <T>, got <U>'],
   ['<T extends { m(): number }>(x: T): number', 'return x.m();', 'Declare the parameter with an object type'],
   ['<T>(x: T | string): boolean', 'return x === null;', 'can only be joined with null or undefined'],
+  [
+    '<T extends object>(x: T, k: keyof T): T[keyof T]',
+    'return 1 as T[keyof T];',
+    'Expected bigint, number, boolean or string',
+  ],
+  ['<T>(x: T, k: keyof T): T[keyof T]', 'return x[k];', 'Expected bigint, number, boolean or string'],
   ['<T, K extends keyof T>(x: T, k: K): T[K]', 'return x[k];', 'Expected bigint, number, boolean or string'],
   ['<T>(x: T | null = null): boolean', 'return x === null;', 'type parameter cannot have a default'],
   ['<T extends uint8>(x: T): T', 'return x;', 'Use a numeric annotation directly'],
@@ -855,4 +885,21 @@ export function sameKey<T, U>(a: T, b: U, mapper: (value: T | U) => number): boo
       )
     ).verified,
   ).toEqual([]);
+});
+
+test('a checked caller cannot treat a generic key read as pure', async () => {
+  const { verified, messages } = await check(`
+    /** @ensures true */
+    export function read<T extends object>(o: T, key: keyof T): T[keyof T] { return o[key]; }
+    /** @ensures result */
+    export function same<T extends { x: number, y: number }>(o: T): boolean {
+      const before = o.x;
+      const value = read(o, 'y');
+      return Object.is(before, o.x);
+    }
+  `);
+  expect(verified).toEqual(['read']);
+  expect(messages).toEqual([
+    'A generic key can select a getter with unknown effects. Pass the lookup result as a parameter',
+  ]);
 });

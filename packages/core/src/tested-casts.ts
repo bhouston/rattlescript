@@ -1,11 +1,88 @@
 import ts from 'typescript';
 import { isClause } from './contract-expression.js';
 import { isLabel } from './constant-tables.js';
+import { builtIn } from './extensions.js';
 import { modifies } from './field-types.js';
-import { unwrap, wrapper } from './module-writes.js';
-import { bindingOf, namesOf } from './scopes.js';
+import { isConstant, unwrap, wrapper } from './module-writes.js';
+import { bindingOf, isGlobal, namesOf } from './scopes.js';
 
 const partsOf = (type: ts.Type) => (type.isUnion() ? type.types : [type]);
+
+/** A guard immediately preceding a returned object, including one passed to Object.freeze. */
+function throwingGuard(object: ts.ObjectLiteralExpression) {
+  const call = object.parent;
+  const statement =
+    ts.isCallExpression(call) &&
+    call.arguments.length === 1 &&
+    call.arguments[0] === object &&
+    ts.isPropertyAccessExpression(call.expression) &&
+    call.expression.name.text === 'freeze' &&
+    ts.isIdentifier(call.expression.expression) &&
+    call.expression.expression.text === 'Object' &&
+    isGlobal(call.expression.expression)
+      ? call.parent
+      : call;
+  if (!ts.isReturnStatement(statement) || !ts.isBlock(statement.parent)) return;
+  const statements = statement.parent.statements;
+  const index = statements.indexOf(statement);
+  if (index < 1) return;
+  const guard = statements[index - 1]!;
+  if (!ts.isIfStatement(guard) || guard.elseStatement) return;
+  const body = guard.thenStatement;
+  const first = ts.isBlock(body) ? body.statements.at(0) : body;
+  if (first && ts.isThrowStatement(first)) return guard.expression;
+}
+
+/** A Number test that establishes a property cast to number. Only a constant keeps the tested value.
+ * A second read of a property can run a getter. */
+export function finiteCast(value: ts.Expression, checker: ts.TypeChecker): 'isFinite' | 'isSafeInteger' | undefined {
+  if (
+    !ts.isAsExpression(value) ||
+    value.type.kind !== ts.SyntaxKind.NumberKeyword ||
+    !ts.isIdentifier(value.expression)
+  )
+    return;
+  const property = value.parent;
+  if (
+    !ts.isPropertyAssignment(property) ||
+    property.initializer !== value ||
+    !ts.isObjectLiteralExpression(property.parent)
+  )
+    return;
+  const name = bindingOf(value.expression);
+  if (!name || !(ts.isVariableDeclaration(name.parent) || ts.isBindingElement(name.parent)) || !isConstant(name.parent))
+    return;
+  const choice = property.parent.parent;
+  const positive = ts.isConditionalExpression(choice) && choice.whenTrue === property.parent;
+  const test = positive ? choice.condition : throwingGuard(property.parent);
+  if (!test) return;
+  // A true conjunction passes every test. A disjunction that did not throw failed every negated test.
+  const operator = positive ? ts.SyntaxKind.AmpersandAmpersandToken : ts.SyntaxKind.BarBarToken;
+  const checked = (expr: ts.Expression): 'isFinite' | 'isSafeInteger' | undefined => {
+    if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === operator)
+      return checked(expr.left) ?? checked(expr.right);
+    const call = positive
+      ? expr
+      : ts.isPrefixUnaryExpression(expr) && expr.operator === ts.SyntaxKind.ExclamationToken && expr.operand;
+    if (!call || !ts.isCallExpression(call) || call.arguments.length !== 1) return;
+    const callee = call.expression;
+    const arg = call.arguments[0]!;
+    if (
+      !ts.isPropertyAccessExpression(callee) ||
+      !ts.isIdentifier(callee.expression) ||
+      callee.expression.text !== 'Number' ||
+      !isGlobal(callee.expression) ||
+      !ts.isIdentifier(arg) ||
+      bindingOf(arg) !== name ||
+      !builtIn(checker.getSymbolAtLocation(callee.expression)?.valueDeclaration) ||
+      !builtIn(checker.getResolvedSignature(call)?.declaration)
+    )
+      return;
+    const method = callee.name.text;
+    if (method === 'isFinite' || method === 'isSafeInteger') return method;
+  };
+  return checked(test);
+}
 
 /** The types that `typeof` tells apart: the type itself, and the flags of all its types, such as literals. */
 const kinds: Record<string, { plain: ts.TypeFlags; like: ts.TypeFlags }> = {

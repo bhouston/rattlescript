@@ -1,4 +1,6 @@
+import { builtIn } from './extensions.js';
 import ts from 'typescript';
+import { providerCall } from './module-provider.js';
 import type {
   ArraySort,
   ExternalMethod,
@@ -200,19 +202,16 @@ export function hasCall(node: ts.Node, checker: ts.TypeChecker): boolean {
   return !!ts.forEachChild(node, (child) => !ts.isStatement(child) && hasCall(child, checker));
 }
 
-export type DestructuredParameter = ts.ParameterDeclaration & { name: ts.ObjectBindingPattern };
+export type DestructuredParameter = ts.ParameterDeclaration & { name: ts.BindingPattern };
 
-/** Whether a parameter is an object pattern. Only a function has one, and `patternShape` checks what it contains. */
+/** Whether a parameter of a function is an object or tuple pattern. */
 export const isDestructured = (param: ts.ParameterDeclaration): param is DestructuredParameter =>
-  ts.isObjectBindingPattern(param.name) && ts.isFunctionLike(param.parent) && !ts.isClassElement(param.parent);
+  !ts.isIdentifier(param.name) && ts.isFunctionLike(param.parent) && !ts.isClassElement(param.parent);
 
 /** The name of a parameter. One of a function can have a default, be optional or be a rest parameter. */
 export function parameterName(param: ts.ParameterDeclaration, defaults = false) {
   if (!ts.isIdentifier(param.name))
-    fail(
-      param,
-      'Only object patterns in the parameters of top-level functions can be destructured. Name the parameter',
-    );
+    fail(param, 'Only top-level functions can destructure object and tuple parameters. Name the parameter');
   if (param.name.text === 'this') fail(param, thisUnsupported);
   if (((param.dotDotDotToken || param.questionToken || param.initializer) && !defaults) || param.modifiers?.length) {
     return fail(param, 'Only simple required parameters are supported');
@@ -253,6 +252,7 @@ export interface ObjectForms {
 export type PageChange = 'state' | 'page';
 
 export interface Signature {
+  dynamicConstruction?: ts.ReturnStatement;
   /** The global queue to which a strict function only appends its native arguments object. */
   nativeQueuePush?: string;
   /** Present only when the result is an opaque JSX element or null. */
@@ -263,6 +263,8 @@ export interface Signature {
   returnsVoid: boolean;
   /** Set for a function with a parameter of type `never`. No value has the type, so nothing can call it, and it is not checked. */
   uncallable?: true;
+  /** A lookup that can run a getter with unknown effects. Its result can be checked only in isolation. */
+  indexedRead?: ts.ElementAccessExpression;
   // Set for a function of a package, whose declaration has a contract and no code, and for one with `@trusted`.
   trusted?: TrustedDeclaration;
   preconditions: number;
@@ -309,6 +311,8 @@ export function declaredFunction(symbol: ts.Symbol | undefined, functions: Map<t
 
 /** A record parameter or a part of one. In an array of records, `index` says which element it belongs to. */
 export interface RecordPath {
+  /** A fresh literal result for which only membership tests are available. */
+  literalKeys?: string[];
   name: string;
   sort: Sort | Shape;
   index?: Expr;
@@ -322,6 +326,7 @@ export interface RecordPath {
   when?: When;
   /** The object can be null or undefined. See `Param.object`. If it is 'unknown', the value can also be a scalar. */
   nil?: Presence;
+  kinds?: string;
   /** The local that says whether there is an object, for one that `?.` led to. Without it, the input `name` says it. */
   state?: string;
   /** A key of an index signature. See `Shape`. */
@@ -426,6 +431,7 @@ export function plainName(node: ts.Expression): ts.Expression {
 export class Lowering {
   readonly jsxFactory?: string;
   readonly scalarOrArray?: Signature['scalarOrArray'];
+  readonly indexedRead?: ts.ElementAccessExpression;
   readonly signatures: Environment['signatures'];
   readonly checker: ts.TypeChecker;
   readonly libs: Libraries;
@@ -494,8 +500,8 @@ export class Lowering {
   readonly setResults = new Set<ts.Symbol>();
   /** The local Dates in scope, whose sort is that of their time value, and whether each is no Date of a subclass. */
   readonly dates = new Map<string, boolean>();
-  /** The local iterators of `matchAll`: the local that has the text which is left, and the regular expression. */
-  readonly matchIterators = new Map<ts.Symbol, { name: string; regex: string }>();
+  /** A local iterator keeps the remaining text of matchAll or the count left in an array. */
+  readonly iterators = new Map<ts.Symbol, { name: string; regex?: string }>();
   /** The calls of `next` and the constants with their results, by the local that has the text of the match. */
   readonly matches = new Map<ts.Node | ts.Symbol, string>();
   /** The constants with one of some regular expressions, by the local that has its position in the list. */
@@ -584,6 +590,7 @@ export class Lowering {
     ({
       jsxFactory: this.jsxFactory,
       scalarOrArray: this.scalarOrArray,
+      indexedRead: this.indexedRead,
       declaration: this.declaration,
       methods: this.methods,
       fn: this.fn,
@@ -599,6 +606,7 @@ export class Lowering {
     for (const entry of this.fn.records ?? []) {
       const { name } = this.declaration.parameters.find((p) => parameterKey(p) === entry.name)!;
       // A pattern binds names of its own, and those of its scalar fields are ordinary parameters.
+      if (ts.isArrayBindingPattern(name)) continue; // A tuple pattern binds only scalars.
       const bound = ts.isObjectBindingPattern(name) ? bindings(name, entry.sort as Shape) : [[name, entry] as const];
       for (const [id, { sort, nil, array }] of bound)
         if (typeof sort !== 'string')
@@ -607,6 +615,7 @@ export class Lowering {
             sort,
             ...(array && { array }),
             ...(nil && !array && { nil }),
+            ...(entry.kinds && { kinds: entry.kinds }),
           });
     }
     for (const { name, when } of this.fn.params) {
@@ -634,6 +643,12 @@ export class Lowering {
     const inPlace = method?.name.text === 'sort' && ts.isIdentifier(method.expression) && method.expression;
     const sorted = inPlace && this.checker.getSymbolAtLocation(inPlace);
     if (sorted) this.sorted.add(sorted);
+    if (ts.isBinaryExpression(node) && ts.isArrayLiteralExpression(node.left))
+      for (const pair of this.literalStores(node) ?? []) {
+        if (!ts.isElementAccessExpression(pair.target) || !ts.isIdentifier(pair.target.expression)) continue;
+        const array = this.checker.getSymbolAtLocation(pair.target.expression);
+        if (array) this.mutated.add(array);
+      }
     if (binding) (shifts ? this.shifted : this.mutated).add(binding);
     ts.forEachChild(node, (child) => this.scan(child));
   }
@@ -642,7 +657,7 @@ export class Lowering {
   literalStores(update: ts.BinaryExpression) {
     if (update.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
     const { left, right } = update;
-    const pairs: { target: ts.Identifier; value: ts.Expression }[] = [];
+    const pairs: { target: ts.Identifier | ts.ElementAccessExpression; value: ts.Expression }[] = [];
     if (
       ts.isArrayLiteralExpression(left) &&
       ts.isArrayLiteralExpression(right) &&
@@ -650,7 +665,16 @@ export class Lowering {
     ) {
       for (const [i, target] of left.elements.entries()) {
         const value = right.elements[i]!;
-        if (!ts.isIdentifier(target) || ts.isSpreadElement(value) || ts.isOmittedExpression(value)) return;
+        if (
+          !ts.isIdentifier(target) &&
+          !(
+            ts.isElementAccessExpression(target) &&
+            ts.isIdentifier(target.expression) &&
+            ts.isNumericLiteral(target.argumentExpression)
+          )
+        )
+          return;
+        if (ts.isSpreadElement(value) || ts.isOmittedExpression(value)) return;
         pairs.push({ target, value });
       }
     } else if (
@@ -702,7 +726,7 @@ export class Lowering {
         values.push(node.right);
       else if (ts.isBinaryExpression(node))
         for (const { target, value } of this.literalStores(node) ?? [])
-          if (valueSymbol(target, this.checker) === local) values.push(value);
+          if (ts.isIdentifier(target) && valueSymbol(target, this.checker) === local) values.push(value);
       ts.forEachChild(node, visit);
     };
     visit(this.declaration);
@@ -802,7 +826,7 @@ export class Lowering {
       const field = object.sort.find(({ name }) => name === at.name.text);
       const { state = object.name, nil } = object;
       const own = field?.when && { ...field.when, tag: object.name + '.' + field.when.tag };
-      const when = own ?? (nil ? whenObject(state, nil) : object.when);
+      const when = own ?? (nil ? whenObject(state, nil, object.kinds) : object.when);
       return (
         field && {
           name: object.name + '.' + field.name,
@@ -1125,10 +1149,14 @@ export class Lowering {
   signatureOf(node: ts.Node | undefined) {
     const name = this.functionName(node);
     const signature = name ? this.signatures.get(name) : undefined;
+    if (signature && node && providerCall(signature.declaration, this.checker))
+      fail(node, 'A replaceable module function can change shared state. Check its wrapper separately');
     if (signature && node) refuseCastResult(node, signature.declaration, this.checker);
-    // A JSX presence flag cannot be exposed as a scalar to another function.
+    if (signature?.indexedRead && node)
+      fail(node, 'A generic key can select a getter with unknown effects. Pass the lookup result as a parameter');
     if (signature?.fn.rowInputs && node) fail(node, 'Calls taking nested arrays are unsupported');
     if (signature?.fn.rows && node) fail(node, 'Calls returning nested arrays are unsupported');
+    // A JSX presence flag cannot be exposed as a scalar to another function.
     if (signature?.jsxFactory && node) fail(node, 'Calls to JSX components are unsupported');
     if (signature?.fn.generator && node && !(ts.isCallExpression(node.parent) && this.started.has(node.parent)))
       fail(
@@ -1136,6 +1164,8 @@ export class Lowering {
         `${node.getText()} is an async generator. Read its values with for await (const item of ${node.getText()}(...))`,
       );
     if (signature?.fn.buckets && node) fail(node, 'Calls returning maps of arrays are unsupported');
+    if (signature?.dynamicConstruction && node)
+      fail(node, 'A dynamic constructor can run arbitrary code. Checked code cannot call this function');
     if (signature?.fn.page && node)
       fail(
         node,
@@ -1288,7 +1318,23 @@ export class Lowering {
     const { flags } = type;
     // A wrong type predicate can lead here. TypeScript accepts such a value for every type and leaves it out of a union.
     // A value of a type parameter stays opaque.
-    if (flags & ts.TypeFlags.Never && !isGeneric(sortParts(value.sort).base) && reliedOn(node, this.checker, proved))
+    // String(x) converts the lowered value even if a bad predicate makes TypeScript consider x unreachable.
+    const converted = (at: ts.Node) => {
+      const call = at.parent;
+      return (
+        value.sort === 'string' &&
+        ts.isCallExpression(call) &&
+        call.arguments[0] === at &&
+        ts.isIdentifier(call.expression) &&
+        call.expression.text === 'String' &&
+        builtIn(this.checker.getSymbolAtLocation(call.expression)?.valueDeclaration)
+      );
+    };
+    if (
+      flags & ts.TypeFlags.Never &&
+      !isGeneric(sortParts(value.sort).base) &&
+      reliedOn(node, this.checker, (at) => proved(at) || converted(at))
+    )
       fail(
         node,
         'TypeScript finds that no value can get here, which the checker does not prove. If that is right, write a throw here',

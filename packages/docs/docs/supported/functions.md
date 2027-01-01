@@ -223,13 +223,13 @@ export function clamp(n: bigint): bigint {
 **Limits.**
 
 - A call needs every argument. Parameters are simple names without defaults, and take numbers, bigints, booleans and strings.
-- Only calls and array method arguments use the name. A function cannot be returned, stored in a `let`, an array or a field, or get a second name.
+- A second untyped `const` can name a local `const` arrow declared earlier in the same function body, as in `const add = increment`. Use these names for calls or array method arguments. A function stored in a `let`, an array or a field is unsupported.
 - No function inside a function can write to a variable of the function around it. Return the new value and assign it at the call.
 - A body that is one expression cannot assign.
 - A body with statements reads only the numbers, bigints, booleans and strings of the function around it, and returns a number, a bigint, a boolean, a string or nothing. Declare the types of its parameters, as for a checked function.
 - Calls of a function with statements stand in code that runs, not in a contract, an assertion, the test of a loop or a callback.
 - A comment such as `@assert` in a function that nothing calls is an error, because nothing would check it.
-- Unsupported: a function that calls itself or that calls another which calls it, `async` functions and generators, type parameters, a contract on the function, a type on the name of the `const`, `this` and `arguments` in a function declaration or expression, a function with statements in a method, and [isolated checks](../classes.md#check-class-methods-in-isolation).
+- Unsupported: a function that calls itself or that calls another which calls it, `async` functions and generators, type parameters, a contract on the function, a type on the name of the `const`, `this` and `arguments` in a function declaration or expression, a function with statements in a method, and most [isolated checks](../classes.md#check-class-methods-in-isolation). An isolated top-level function declaration can directly call a local `const` arrow with an expression body that computes with scalar arguments and captured scalar values.
 
 ## Function parameters
 
@@ -254,7 +254,7 @@ export function some<T>(xs: readonly T[], test: (x: T, i: number) => boolean): b
 
 - With `@pure` alone, the proof must hold for every function with those properties. Contracts can call the parameter in `forall`, `exists` and array callbacks.
 - A requirement on the function is a `@requires` that calls it, as in `@requires g(x) > x` or `@requires forall(0, n, (i) => g(i) >= 0)`. A caller has to prove it for the function that it passes.
-- Arguments and results can be `number`, `int`, `bigint`, `boolean`, `string` or a type parameter. An argument can also be an array, if the call passes a parameter of the checked function by its name. A predicate can return `boolean | undefined`. A result can also be `void`, for a call as a statement.
+- Arguments and results can be `number`, `int`, `bigint`, `boolean`, `string`, `unknown`, `any` or a type parameter. An argument can also be an array, if the call passes a parameter of the checked function by its name. A predicate can return `boolean | undefined`. A result can also be `void`, for a call as a statement.
 - A function parameter that can be `undefined` needs no `@pure` if the function does not use it, or only passes it on to a [trusted function](../contracts.md#trust-a-function-of-your-own) or to another such parameter. The same holds for a field of a parameter, as in `toDate(date, options?.in)`.
 - A parameter with a generic call signature such as `<T>(x: T) => T` can be tested as a function value without `@pure`. Calling it is unsupported.
 - `String(f)` and `` `${f}` `` give a text of which nothing is known, not even that two of them are equal. The conversion can throw. A contract cannot use it.
@@ -265,6 +265,10 @@ export function some<T>(xs: readonly T[], test: (x: T, i: number) => boolean): b
 - Literal types such as `0 | 1` are not assumed for a result. Test the value before you rely on it.
 - A callback may have trailing optional parameters if every call omits them. For example, call `translate(key, fallback)` when its third parameter is `options?: object`.
 - Unsupported: rest parameters, a parameter that can be `undefined`, values that can be `null`, overloads, a type alias with type parameters, `test.call(...)`, passing a parameter with `@pure` on to an array method, methods of classes, and `.vts` files.
+
+### A replaceable module callback
+
+A parameterless wrapper can return a call to a module variable such as `let source: () => number = () => 0`. Each assignment must be the whole body of a setter that stores a parameter of the same type. VerifyScript leaves that setter unchecked and lists the callback's return type as an assumption. The callback can throw or return any number, including `NaN`. The wrapper's postconditions can only refer to its result. Other checked functions cannot call the wrapper because the callback can change shared state.
 
 ### A callback on a fallback object
 

@@ -2,6 +2,7 @@ import { checkArrayBinding } from './var-scope.js';
 import ts from 'typescript';
 import { aliased, allKinds, arraySort, arrayType, isList, nilOf, scalarSort, type Policy } from './declared-sorts.js';
 import { canRunFirst } from './evaluation-order.js';
+import { isAccess, returnsOnly } from './module-writes.js';
 import { changedParameter } from './field-types.js';
 import { marker } from './contract-expression.js';
 import type { ArraySort, Expr, Fn, Nullable, Shape, Stmt } from '@verifyscript/ir';
@@ -57,6 +58,7 @@ import {
   elementPath,
   isElement,
   isObjectKeys,
+  keysAlias,
   nullableArgument,
   optionalPath,
   reached,
@@ -90,6 +92,7 @@ import {
   presentType,
   reading,
   recordShape,
+  jsdocFields,
   presentRecordShape,
 } from './records.js';
 import {
@@ -120,7 +123,6 @@ import { closed, namedConstant } from './module-scope.js';
 import { fail, literalResult, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 import { globalMatch } from './lower-matches.js';
-import { isAccess } from './module-writes.js';
 import { parsed } from './schema-parses.js';
 import { isParse, schemaElement, unnamedParse } from './schemas.js';
 import { platformFile } from './library.js';
@@ -158,6 +160,24 @@ export function recordResult(
   let shape =
     taggedShape(element, checker, policy) ??
     objectShape(element, checker, policy, { ...withUnions(checker, policy), freshResult });
+  // No value can be manufactured for an arbitrary T. Omit a generic payload only when
+  // the literals at every return prove that its variant is absent.
+  if (shape && node.typeParameters?.length) {
+    const tag = shape.find((field) => field.tag && field.sort === 'boolean');
+    if (tag) {
+      const fixed = fixedTag(node, tag.name);
+      if (fixed !== undefined)
+        shape = shape.filter(
+          (field) =>
+            !(
+              field.when?.tag === tag.name &&
+              field.when.values === String(!fixed) &&
+              typeof field.sort === 'string' &&
+              isGeneric(field.sort)
+            ),
+        );
+    }
+  }
   // A final spread can overwrite earlier properties through extra keys hidden
   // by the parameter type. Expose only the fields declared by that source.
   if (shape && shape.some((f) => f.optional)) {
@@ -358,6 +378,46 @@ const changeable = (checker: ts.TypeChecker, type: ts.Type, shape: Shape, path =
     return own.symbol.name === 'ReadonlyArray' ? [] : [`${path}.${name}`];
   });
 
+/** The keys tested in postconditions on a union of fresh object literals. No field values are assumed. */
+function literalKeys(node: ts.SignatureDeclaration, type: ts.Type, checker: ts.TypeChecker): ObjectResult | undefined {
+  if (
+    !ts.isFunctionDeclaration(node) ||
+    !node.body ||
+    !type.isUnion() ||
+    !type.types.every((t) => t.flags & ts.TypeFlags.Object)
+  )
+    return;
+  const keys = new Set<string>();
+  function visit(part: ts.Node) {
+    if (
+      ts.isBinaryExpression(part) &&
+      part.operatorToken.kind === ts.SyntaxKind.InKeyword &&
+      ts.isIdentifier(part.right) &&
+      isResult(part.right, checker) &&
+      ts.isStringLiteral(part.left) &&
+      !(part.left.text in Object.prototype)
+    )
+      keys.add(part.left.text);
+    ts.forEachChild(part, visit);
+  }
+  visit(node.body);
+  if (!keys.size) return;
+  const literal = (value: ts.Expression): boolean => {
+    const expr = strip(value);
+    return ts.isConditionalExpression(expr)
+      ? literal(expr.whenTrue) && literal(expr.whenFalse)
+      : ts.isObjectLiteralExpression(expr) &&
+          expr.properties.every(
+            (field) =>
+              (ts.isPropertyAssignment(field) || ts.isShorthandPropertyAssignment(field)) &&
+              ts.isIdentifier(field.name) &&
+              field.name.text !== '__proto__',
+          );
+  };
+  if (!returnsOnly(node.body, literal)) return;
+  return { keys: [...keys], sort: [...keys].map((_, i) => ({ name: '@has' + i, sort: 'boolean' })) };
+}
+
 /**
  * The type of a result that is one object, for a type that admits null, is an array with a fixed length or has an array
  * that the contract of the function reads. Other results are elements of an array, which keep their identity. See
@@ -383,6 +443,25 @@ export function objectResult(
     if (found && empty) return { sort: [] };
   }
   const whole = checker.getTypeFromTypeNode(type);
+  if (whole.flags & ts.TypeFlags.TypeParameter && ts.isFunctionDeclaration(node) && node.body) {
+    const constraint = node.typeParameters?.find((t) => checker.getTypeAtLocation(t.name) === whole)?.constraint;
+    let made = false;
+    const fresh = returnsOnly(node.body, (value) => {
+      made = true;
+      return (
+        ts.isAsExpression(value) &&
+        checker.getTypeFromTypeNode(value.type) === whole &&
+        ts.isObjectLiteralExpression(value.expression)
+      );
+    });
+    // A cast cannot establish extra fields or stronger types of a particular instantiation.
+    if (constraint && fresh && made) {
+      const fields = jsdocFields(aliased(constraint, checker) ?? constraint, policy.defaultSort);
+      if (fields) return { sort: fields };
+    }
+  }
+  const keys = literalKeys(node, whole, checker);
+  if (keys) return keys;
   const nil = nilOf(whole);
   const missing = nil.null || nil.undefined;
   const own = missing ? presentType(type, checker) : type;
@@ -450,7 +529,7 @@ export const resultFields = (object: ObjectResult): NonNullable<Fn['fields']> =>
 export function objectNamed(
   lowering: Lowering,
   name: string,
-  { sort, nil, kinds, made }: ObjectResult,
+  { sort, nil, kinds, made, keys }: ObjectResult,
   scope: Scope,
 ): RecordPath {
   for (const field of objectLeaves(name, { sort, ...(nil && { nil }), ...(kinds && { kinds }) })) {
@@ -459,6 +538,7 @@ export function objectNamed(
     if (made?.includes(array.slice(name.length))) lowering.newArrays.add(field.name);
     if (field.when?.tag === presenceOf(array)) lowering.admit(array, field.when.sort as Nullable, scope);
   }
+  if (keys) return { name, sort: [], literalKeys: keys };
   return { name, sort, ...(nil && { nil }) };
 }
 
@@ -576,6 +656,19 @@ export function returnedObject(lowering: Lowering, value: ts.Expression, scope: 
   if (arms) return [...before, ...arms];
   const loc = location(given);
   const type = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(lowering.declaration)!);
+  if (
+    type.flags & ts.TypeFlags.TypeParameter &&
+    ts.isAsExpression(given) &&
+    ts.isObjectLiteralExpression(given.expression)
+  )
+    given = given.expression;
+  if (object.keys) {
+    if (!ts.isObjectLiteralExpression(given)) return fail(given, 'Expected a fresh object literal');
+    const { made } = objectValues(lowering, given, { sort: [] }, scope);
+    const names = new Set(dataFields(given).map(([name]) => name));
+    const fields = object.keys.map((key): Expr => ({ kind: 'literal', value: names.has(key), loc }));
+    return [...made, { kind: 'return', loc, expr: { kind: 'literal', value: true, loc }, fields }];
+  }
   const arrays: Early[] = [];
   const named = namedArrays(lowering, given, object, scope, type, arrays);
   const { made, values } = objectValues(lowering, given, object, scope);
@@ -1339,7 +1432,7 @@ export function makesArray(lowering: Lowering, given: ts.Expression): boolean {
   const made = lowering.signatureOf(node.expression)?.fn;
   if (made) return !!made.arrayResult || !!made.recordResult?.array;
   const { checker } = lowering;
-  if (isObjectKeys(node, checker) || isArrayFrom(node, checker)) return true;
+  if (keysAlias(lowering, node) || isObjectKeys(node, checker) || isArrayFrom(node, checker)) return true;
   const { expression } = node;
   if (!ts.isPropertyAccessExpression(expression) || expression.questionDotToken) return false;
   return (
@@ -1896,6 +1989,60 @@ function returnedFields(
   return [...made, { kind: 'return', loc, expr: { kind: 'literal', value: 1, loc }, fields }];
 }
 
+function fixedTag(node: ts.SignatureDeclaration, name: string): boolean | undefined {
+  let fixed: boolean | undefined;
+  const always = returnsLiterals(node, (literal) => {
+    let found = false;
+    for (const field of literal.properties) {
+      if (!(ts.isPropertyAssignment(field) || ts.isShorthandPropertyAssignment(field)) || !ts.isIdentifier(field.name))
+        return false;
+      if (field.name.text !== name) continue;
+      if (found || !ts.isPropertyAssignment(field)) return false;
+      const kind = field.initializer.kind;
+      if (kind !== ts.SyntaxKind.FalseKeyword && kind !== ts.SyntaxKind.TrueKeyword) return false;
+      const value = kind === ts.SyntaxKind.TrueKeyword;
+      if (fixed !== undefined && fixed !== value) return false;
+      fixed = value;
+      found = true;
+    }
+    return found;
+  });
+  return always ? fixed : undefined;
+}
+
+// A generic helper may always return the same variant. Keep the call, including its checks and identity,
+// but do not ask it for fields that are absent in every object it constructs.
+function fixedVariant(lowering: Lowering, node: ts.Expression, path: RecordPath, sort: Shape): Expr[] | undefined {
+  if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return;
+  const tag = sort.find((f) => f.tag && f.sort === 'boolean');
+  if (!tag) return;
+  const target = lowering.signatureOf(node.expression);
+  if (
+    !target ||
+    target.trusted ||
+    target.fn.trusted ||
+    !target.fn.recordResult ||
+    target.fn.recordResult.optional ||
+    target.fn.recordResult.array ||
+    target.fn.promise ||
+    !ts.isFunctionDeclaration(target.declaration) ||
+    !target.declaration.typeParameters?.length
+  )
+    return;
+  const fixed = fixedTag(target.declaration, tag.name);
+  if (fixed === undefined) return;
+  const live = sort.filter((f) => f.when?.tag !== tag.name || f.when.values !== String(!fixed));
+  if (live.length === sort.length) return;
+  const given = fieldsOf(lowering, node, path, live, 'The returned objects');
+  const names = fieldArrays('', live);
+  const loc = location(node);
+  return fieldArrays('', sort).map(({ name, sort }): Expr => {
+    const index = names.findIndex((f) => f.name === name);
+    if (index >= 0 && name !== '[].' + tag.name) return given[index]!;
+    const value: Expr = index < 0 ? padding(elementSort(sort), loc) : { kind: 'literal', value: fixed!, loc };
+    return { kind: 'elements', sort, values: [value], loc };
+  });
+}
 /** A frozen literal in the same module keeps its scalar fields across calls. */
 function frozenResult(lowering: Lowering, node: ts.Expression) {
   const { checker, constants } = lowering;
@@ -2016,7 +2163,8 @@ export function returnedRecords(
     path = { ...source, name: only };
   }
   if (!value?.checked) checkFields(checker, node, type, array);
-  const fields = fieldsOf(lowering, node, path, result.sort, 'The returned objects');
+  const kept = !result.array && !result.optional && value ? fixedVariant(lowering, node, path, result.sort) : undefined;
+  const fields = kept ?? fieldsOf(lowering, node, path, result.sort, 'The returned objects');
   return [...made, { kind: 'return', loc, expr: { kind: 'length', name: firstField(path).name, loc }, fields }];
 }
 

@@ -113,7 +113,6 @@ describe.each([{}, { isolated: true }])('with options %j', (options) => {
     ['a var', tags + 'export var f = (a) => a;', 'Expected a contract'],
     ['several bindings', tags + 'export const f = (a) => a, one = 1;', 'Expected a contract'],
     ['a generator', tags + 'export const f = function* (a) { return a; };', 'Expected a contract'],
-    ['a nested arrow', 'export const o = { p: {\n' + tags + 'f: (a) => a } };', 'Expected a contract'],
     ['a comment inside the declaration', 'export const f = ' + tags + '(a) => a;', 'Expected a contract'],
     ['this', tags + 'export const f = (a) => this;', 'TS2322'],
     [
@@ -337,6 +336,30 @@ describe('a function that is the fallback for a built-in', () => {
   });
 });
 
+test.each([{}, { isolated: true }])('an anonymous default declaration with %j', async (options) => {
+  const code = `/**
+   * @param {number} a
+   * @param {number} b
+   * @returns {number}
+   * @requires a >= 0 && b >= 0
+   * @ensures kept: result >= 0
+   */
+  export default function (a, b) {
+    return Math.max(a, b);
+  }`;
+  expect(await check(code, options)).toEqual({ verified: ['vsDefault'], diagnostics: [] });
+  const bad = await check(code.replace('result >=', 'result <'), options);
+  expect(bad.verified).toEqual([]);
+  expect(bad.diagnostics).toMatchObject([
+    {
+      line: 6,
+      clause: 'kept',
+      message: 'Postcondition failed',
+      counterexample: { a: expect.any(String), b: expect.any(String) },
+    },
+  ]);
+});
+
 describe('checked exports (#2144)', () => {
   const contract = '@param {number} x\n * @returns {number}\n * @requires x > 0\n * @ensures result === x\n */\n';
   const build = (source: string) => {
@@ -351,6 +374,7 @@ describe('checked exports (#2144)', () => {
     ['one in a var', 'export var sign = function (x) { return x; };', 'sign'],
     ['one with another exported name', 'const sign = function (x) { return x; };\nexport { sign as other };', 'other'],
     ['one that is the default export', 'const sign = function (x) { return x; };\nexport default sign;', 'default'],
+    ['an anonymous declaration', 'export default function (x) { return x; }', 'default'],
     ['an arrow that is the default export', 'export default (x) => x;', 'default'],
   ])('check the calls of %s', async (_, code, name) => {
     const { diagnostics, outputs } = await build(`/** ${contract}${code}`);
@@ -363,11 +387,14 @@ describe('checked exports (#2144)', () => {
     expect(() => module[name]('2')).toThrow('invalid argument x');
   });
 
-  test('report a method of an exported object, which gets no check', async () => {
-    const source = `const api = {\n/** ${contract}sign(x) { return x; } };\n`;
+  test.each([
+    ['sign', 'api.sign'],
+    ["'row.sign'", 'api["row.sign"]'],
+  ])('report a method %s of an exported object, which gets no check', async (key, name) => {
+    const source = `const api = {\n/** ${contract}${key}(x) { return x; } };\n`;
     const report = await build(source + 'export { api };');
     expect(report.diagnostics.map((d) => d.message)).toEqual([
-      'Checked exports cannot check calls of api.sign. Declare it as a function and export that',
+      `Checked exports cannot check calls of ${name}. Declare it as a function and export that`,
     ]);
     expect(report.outputs).toEqual([]);
   });
@@ -400,4 +427,44 @@ test('JSDoc Number supports numeric comparisons on an isolated arrow', async () 
    * @ensures implies(a >= 0, result === a) */
   export const positive = (a) => (a < 0 ? 0 : a);`;
   expect(await check(code, { isolated: true })).toEqual({ verified: ['positive'], diagnostics: [] });
+});
+
+test.each([
+  ['cast', ': Handler = ((path: string) => path) as Handler'],
+  ['expression', ' = function (path: string): string { return path; }'],
+])('checks a TypeScript constant with a function %s', async (_, value) => {
+  const source = `type Handler = (path: string) => string;
+  /** @ensures kept: result === path */
+  export const handler${value};`;
+  expect(await check(source, {}, 'ts')).toEqual({ verified: ['handler'], diagnostics: [] });
+  const wrong = await check(source.replace('===', '!=='), {}, 'ts');
+  expect(wrong.diagnostics).toMatchObject([
+    { line: 2, clause: 'kept', message: 'Postcondition failed', counterexample: { path: expect.any(String) } },
+  ]);
+});
+
+test('checks a TypeScript function expression with an inferred null result', async () => {
+  const source = '/** @ensures result === null */\nexport const stubNull = function () { return null; };';
+  expect(await check(source, {}, 'ts')).toEqual({ verified: ['stubNull'], diagnostics: [] });
+});
+
+test('an assertion cannot hide that the arrow does not fit the binding', async () => {
+  const source = `type Handler = (path: string) => string;
+  /** @ensures true */
+  export const handler: Handler = ((path: string) => 1) as Handler;`;
+  const report = await check(source, {}, 'ts');
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toContain('TS2322');
+});
+
+test('reports arguments in a function expression', async () => {
+  const source = `/**
+   * @param {number} date
+   * @returns {number}
+   * @ensures result >= 0
+   */
+  export const count = function (date) { return date === 0 ? 0 : arguments.length; };`;
+  const report = await check(source);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toContain('arguments is unsupported');
 });

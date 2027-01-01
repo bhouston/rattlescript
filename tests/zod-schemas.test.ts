@@ -1055,6 +1055,7 @@ export class Cart {
 test('a member with a schema leaves the other members of a class', async () => {
   const { verified, messages } = await check(`${order}
 const limit = 2;
+const runtime = Date.now();
 export class Cart {
   count = 1;
   /** @ensures result === 1 */
@@ -1064,10 +1065,12 @@ export class Cart {
   two(): number { return 1; }
   /** @ensures result === 2 */
   other(): number { return limit; }
+  /** @ensures result === 2 */
+  dynamic(): number { return runtime; }
 }`);
-  expect(verified).toEqual(['Cart.one']);
+  expect(verified).toEqual(['Cart.one', 'Cart.other']);
   // Only a member that names a schema gets the message about schemas.
-  expect(messages.toSorted()).toEqual(['Postcondition failed', "Unknown or unsupported variable 'limit'"]);
+  expect(messages.toSorted()).toEqual(['Postcondition failed', "Unknown or unsupported variable 'runtime'"]);
 });
 
 test('a schema needs float64 numbers', async () => {

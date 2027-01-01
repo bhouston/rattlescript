@@ -1,6 +1,6 @@
 import { deepStrictEqual } from 'node:assert';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { join, resolve } from 'node:path';
 
@@ -116,16 +116,14 @@ if (mode === '--frames' || mode === '--identity') {
     'gained',
   );
 } else if (projects[name].upstreamProofs) {
-  const report = verify('upstream');
-  review();
+  const [report] = review('upstream');
   deepStrictEqual(report.diagnostics, []);
   deepStrictEqual(report.verified.toSorted(), projects[name].upstreamProofs.toSorted());
   const contracted = report.summaries.filter((s) => s.postconditions > s.trivialPostconditions);
   deepStrictEqual(contracted.map((s) => s.name).toSorted(), projects[name].upstreamProofs.toSorted());
 } else if (projects[name].proofs) {
   // Files that cannot share one check have a command of their own.
-  const reports = [args, ...moreArgs].map((params, i) => verify('fork' + (i || ''), params));
-  review();
+  const reports = review('fork');
   const all = (key) => reports.flatMap((report) => report[key]);
   checkInventory(cwd, projects[name], {
     verified: all('verified'),
@@ -149,8 +147,7 @@ if (mode === '--frames' || mode === '--identity') {
 } else {
   const baseline = verify('baseline');
   expand();
-  const report = verify('expanded');
-  review();
+  const [report] = review('expanded');
   // Names can repeat in different modules. Preserve their multiplicity.
   // Leave out the file: another function of the same name can make its path longer.
   const plain = (proofs) => proofs.map((proof) => proof.replace(/ \(.*\)$/, ''));
@@ -172,10 +169,15 @@ if (mode === '--frames' || mode === '--identity') {
   }
 }
 
-function review() {
-  const strength = [args, ...moreArgs].flatMap(
-    (params, i) => verify('strength' + (i || ''), ['--review', ...params]).strength,
-  );
+function review(label) {
+  // The reviewed check also supplies the diagnostics and proof inventory.
+  const reports = [args, ...moreArgs].map((params, i) => {
+    const suffix = i || '';
+    const report = verify(label + suffix, ['--review', ...params]);
+    copyFileSync('study-results/' + label + suffix + '.json', 'study-results/strength' + suffix + '.json');
+    return report;
+  });
+  const strength = reports.flatMap((report) => report.strength);
   const counts = Object.groupBy(strength, ({ status }) => status);
   const restated = strength.filter((item) => item.status === 'exact' && item.restated).length;
   console.log(
@@ -184,4 +186,5 @@ function review() {
       .map(([status, items]) => items.length + ' ' + status)
       .join(', ') + `, ${restated} exact ones repeat the body`,
   );
+  return reports;
 }

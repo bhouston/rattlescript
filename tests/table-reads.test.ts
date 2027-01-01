@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
+import { expectProofPair } from './proof-pair.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-regressions-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -197,16 +198,63 @@ export function f(items, i, k) { return items[i][k]; }`;
   expect(await check(elements(''))).toEqual({ verified: [], messages: ['Array index out of bounds'] });
 });
 
+test('a finite key on a dictionary can select a missing entry', async () => {
+  const file = join(dir, 'finite-dictionary-key.ts');
+  writeFileSync(
+    file,
+    `
+export function required(p: Record<string, number>, k: 'x' | 'y'): number { return p[k]; }
+/** @ensures Object.is(result, p[k]) */
+export function maybe(p: Record<string, number>, k: 'x' | 'y'): number | undefined { return p[k]; }`,
+  );
+  const { verified, diagnostics } = await verify([file]);
+  expect(verified).toEqual(['maybe']);
+  expect(diagnostics).toMatchObject([{ message: 'p[k] can be undefined', counterexample: expect.any(Object) }]);
+});
+
 test('a key that can name no known field is refused', async () => {
   const file = join(dir, 'unknown-key.ts');
   for (const [parameters, message] of [
     ['p: { x: number; y: number }, k: string', /TS7053|The key must name a field/],
-    ["p: Record<string, number>, k: 'x' | 'y'", 'Read record fields by name'],
     ["p: { x: { a: number }; y: { a: number } }, k: 'x' | 'y'", 'Read record fields by name'],
   ] as const) {
     writeFileSync(file, `export function f(${parameters}): unknown { return p[k]; }`);
     const { verified, diagnostics } = await verify([file]);
     expect(verified).toEqual([]);
     expect(diagnostics.map((d) => d.message).join('\n')).toMatch(message);
+  }
+});
+
+const dictionary = `interface Props {
+  readonly id: number;
+  readonly [key: string]: number;
+}`;
+
+test('a precondition can restrict a string key to named and dictionary fields', async () => {
+  await expectProofPair({
+    source: `${dictionary}
+      /** @requires key === 'id' || 'width' === key
+       * @ensures target: Object.is(result, props[key]) */
+      export function subject(props: Props, key: string): number | undefined {
+        return props[key];
+      }`,
+    property: 'Object.is(result, props[key])',
+    replacement: 'result !== undefined',
+    witness: { key: '"width"' },
+  });
+});
+
+test('a compared key still has to name a supported field on every path', async () => {
+  const file = join(dir, 'unguarded-dictionary-key.ts');
+  for (const guard of ["key === 'width' || key === 'constructor'", "key === 'width' || key !== 'id'"]) {
+    writeFileSync(
+      file,
+      `${dictionary}
+      /** @requires ${guard} */
+      export function subject(props: Props, key: string): number | undefined { return props[key]; }`,
+    );
+    const { verified, diagnostics } = await verify([file]);
+    expect(verified).toEqual([]);
+    expect(diagnostics).toMatchObject([{ message: 'The key must name a field of the object' }]);
   }
 });

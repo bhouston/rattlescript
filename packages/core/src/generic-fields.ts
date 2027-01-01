@@ -1,4 +1,6 @@
 import ts from 'typescript';
+import { builtIn } from './extensions.js';
+import { isClause } from './contract-expression.js';
 import { identitySort, scalarAnnotation, scalarSort, type Policy } from './declared-sorts.js';
 import {
   recordFields,
@@ -227,6 +229,11 @@ export function genericField(lowering: Lowering, node: ts.Expression, scope: Sco
   }
   // `x.at.y` reads `x.at` first, which says why it cannot be read.
   if (!(type.flags & ts.TypeFlags.TypeParameter)) return void genericField(lowering, node.expression, scope, mode);
+  if (
+    ts.isIdentifier(node.expression) &&
+    lowering.recordParams.has(lowering.checker.getSymbolAtLocation(node.expression)!)
+  )
+    return;
   const own = receiverSort(lowering, node.expression);
   if (!own) return;
   const sort = readSort(lowering, node, type, node.name.text);
@@ -545,4 +552,82 @@ export function resultField(lowering: Lowering, node: ts.Expression, scope: Scop
     sort: field.sort,
     expr: { kind: 'apply', loc: location(node), name: '.' + node.name.text, sort: field.sort, args: [value.expr] },
   };
+}
+
+/** A utility type can hide fields of a parameter that the function returns
+ * unchanged. Preserve the identity only for a direct return of the same T.
+ */
+export function projectedIdentity(
+  node: ts.FunctionLikeDeclaration,
+  written: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+) {
+  if (
+    !written ||
+    !ts.isTypeReferenceNode(written) ||
+    !ts.isIdentifier(written.typeName) ||
+    !['Partial', 'Omit'].includes(written.typeName.text) ||
+    !checker.getSymbolAtLocation(written.typeName)?.declarations?.every(builtIn)
+  )
+    return;
+  const arg = written.typeArguments?.[0];
+  const type = arg && checker.getTypeFromTypeNode(arg);
+  if (!type || !(type.flags & ts.TypeFlags.TypeParameter) || !node.body || !ts.isBlock(node.body)) return;
+  const [step, ...more] = node.body.statements.filter((s) => !isClause(s));
+  if (more.length || !step || !ts.isReturnStatement(step) || !step.expression || !ts.isIdentifier(step.expression))
+    return;
+  const param = checker.getSymbolAtLocation(step.expression)?.valueDeclaration;
+  if (
+    param &&
+    ts.isParameter(param) &&
+    param.parent === node &&
+    ts.isIdentifier(param.name) &&
+    checker.getTypeAtLocation(param) === type
+  )
+    return arg;
+}
+
+/** A direct lookup preserves the association of the key and the object in T[keyof T].
+ * Neither a cast nor a different object with the same constraint is sufficient. */
+export function indexedProjection(fn: ts.FunctionLikeDeclaration, checker: ts.TypeChecker) {
+  if (
+    !ts.isFunctionDeclaration(fn) ||
+    !fn.type ||
+    !ts.isIndexedAccessTypeNode(fn.type) ||
+    !fn.body ||
+    fn.parameters.length !== 2
+  )
+    return;
+  const [statement, ...rest] = fn.body.statements.filter((s) => !isClause(s));
+  if (rest.length || !statement || !ts.isReturnStatement(statement)) return;
+  const read = statement.expression;
+  if (!read || !ts.isElementAccessExpression(read) || read.questionDotToken) return;
+  const parameter = (id: ts.Expression) => {
+    const p = ts.isIdentifier(id) && checker.getSymbolAtLocation(id)?.valueDeclaration;
+    if (
+      p &&
+      ts.isParameter(p) &&
+      p.parent === fn &&
+      ts.isIdentifier(p.name) &&
+      !p.initializer &&
+      !p.questionToken &&
+      !p.dotDotDotToken
+    )
+      return p;
+  };
+  const object = parameter(read.expression);
+  const key = parameter(read.argumentExpression);
+  if (!object || !key) return;
+  const type = checker.getTypeAtLocation(object);
+  const index = checker.getTypeAtLocation(key);
+  if (
+    !(type.flags & ts.TypeFlags.TypeParameter) ||
+    type.getConstraint()?.flags !== ts.TypeFlags.NonPrimitive ||
+    !(index.flags & ts.TypeFlags.Index) ||
+    (index as ts.IndexType).type !== type ||
+    checker.getTypeFromTypeNode(fn.type.objectType) !== type ||
+    checker.getTypeFromTypeNode(fn.type.indexType) !== index
+  )
+    return;
+  return { key, read };
 }

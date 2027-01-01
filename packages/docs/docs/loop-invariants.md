@@ -29,6 +29,21 @@ export function countPositive(amounts) {
 
 VerifyScript also guesses invariants from the function contract and keeps only the guesses it can prove. When a proof still fails, the diagnostic names the loop to annotate. [Loop proofs](vts/loops.md#infer-invariants-for-sums-counts-maxima-and-searches) lists what it guesses.
 
+## Remember where a nested loop started
+
+If two loops advance the same index, the outer loop may need a proof that the inner loop never moves it back. Give the index a name in the comment before the inner loop.
+
+```ts
+/** @snapshot start = i
+ * @invariant start <= i && i <= text.length
+ * @decreases text.length - i */
+for (; i < text.length; i++) {
+  if (text[i] === '"') break;
+}
+```
+
+Each entry into this loop saves the current value of `i` as `start`. It stays fixed across that loop's iterations. Name a scalar local or parameter, and use the snapshot only in the loop's `@invariant` and `@decreases` comments. In a counted loop the initializer runs before the snapshot. In a `while` loop with a leading counter update, the first update runs before the snapshot.
+
 ## Sum an array in order
 
 VerifyScript infers that after `i` iterations, `sum` equals the result of adding the first `i` elements from left to right. This lets you compare the loop with `reduce` without writing an invariant.

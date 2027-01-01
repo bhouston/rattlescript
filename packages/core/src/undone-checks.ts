@@ -1057,12 +1057,44 @@ function returnsLiteralArgument(value: ts.Expression, fn: ts.FunctionLikeDeclara
   );
 }
 
+/** A nonempty string literal takes an immediate `if (key) return ...` before the method can change its argument. */
+function guardedReturn(value: ts.Expression, fn: ts.FunctionLikeDeclaration, checker: ts.TypeChecker) {
+  if (
+    !ts.isMethodDeclaration(fn) ||
+    !ts.isClassLike(fn.parent) ||
+    !ts.isCallExpression(value) ||
+    !ts.isPropertyAccessExpression(value.expression) ||
+    fn.parameters.length !== 1
+  )
+    return;
+  const [key] = fn.parameters;
+  const arg = value.arguments.at(0);
+  const first = fn.body?.statements[0];
+  if (
+    !arg ||
+    !ts.isStringLiteralLike(arg) ||
+    !arg.text ||
+    !ts.isIdentifier(key.name) ||
+    key.initializer ||
+    key.dotDotDotToken ||
+    !first ||
+    !ts.isIfStatement(first) ||
+    !ts.isIdentifier(first.expression)
+  )
+    return;
+  const symbol = checker.getSymbolAtLocation(first.expression);
+  if (symbol?.valueDeclaration !== key || symbol.declarations?.length !== 1) return;
+  const branch = first.thenStatement;
+  const line = ts.isBlock(branch) ? branch.statements.at(0) : branch;
+  return line && ts.isReturnStatement(line) ? line : undefined;
+}
+
 /** The type of a value that a function returns although its declared type says something else. */
 function wrongResult(
   result: Result,
   context: Context,
   /** The functions on the way here, each with the overload of the call. */
-  seen: (Omit<Result, 'value'> & { fn: ts.Node; declared: ts.Node | undefined })[] = [],
+  seen: (Omit<Result, 'value'> & { fn: ts.Node; declared: ts.Node | undefined; branch?: ts.ReturnStatement })[] = [],
   dereferenced = false,
 ): string | undefined {
   const { value, defined: replaced, awaited } = result;
@@ -1111,9 +1143,20 @@ function wrongResult(
     const awaits = !!(ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async);
     // `??` replaces no promise of an async function, whatever is in it.
     const defined = replaced && (!awaits || awaited);
-    if (seen.some((s) => s.fn === fn && s.declared === declared && s.defined === defined && s.awaited === awaited))
+    // A call with an empty or unknown key must still inspect the fallback, even after a literal call.
+    const branch = declared !== fn && direct?.fn === fn ? guardedReturn(value, fn, checker) : undefined;
+    if (
+      seen.some(
+        (s) =>
+          s.fn === fn &&
+          s.declared === declared &&
+          s.defined === defined &&
+          s.awaited === awaited &&
+          s.branch === branch,
+      )
+    )
       return;
-    seen.push({ fn, declared, defined, awaited });
+    seen.push({ fn, declared, defined, awaited, branch });
     const typeOf = (type: ts.Type) => (awaits && checker.getAwaitedType(type)) || type;
     const target = typeOf(checker.getReturnTypeOfSignature(signature));
     // The type `() => void` takes any function, but the body of `function f(): void` cannot return a value.
@@ -1153,7 +1196,7 @@ function wrongResult(
       empty(checker.getReturnTypeOfSignature(own)) &&
       !empty(target);
     const ends = !defined && (silent || (!allows(target) && endsWithout(fn, checker)));
-    return visit(fn.body) ?? (ends ? 'undefined' : undefined);
+    return visit(branch ?? fn.body) ?? (ends ? 'undefined' : undefined);
   }
 }
 

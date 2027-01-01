@@ -87,14 +87,16 @@ export const objectLeaves = (
   outer?: When,
 ): ReturnType<typeof leaves> =>
   nil === 'unknown'
-    ? [{ name, sort: nil, ...(kinds && { refinement: kinds }) }, ...leaves(name, sort, whenObject(name, nil))]
+    ? [{ name, sort: nil, ...(kinds && { refinement: kinds }) }, ...leaves(name, sort, whenObject(name, nil, kinds))]
     : nil
       ? [{ name, sort: nil, object: true, ...(outer && { when: outer }) }, ...leaves(name, sort, whenThere(name, nil))]
       : leaves(name, sort, outer);
 
 /** The condition for the fields of an object that can be missing. */
-export const whenObject = (name: string, nil: Presence): When =>
-  nil === 'unknown' ? { tag: name, sort: nil, values: 'object' } : whenThere(name, nil);
+export const whenObject = (name: string, nil: Presence, kinds?: string): When =>
+  nil === 'unknown'
+    ? { tag: name, sort: nil, values: kinds === 'Function|NonCallableObject' ? 'NonCallableObject' : 'object' }
+    : whenThere(name, nil);
 
 /** The same for the elements of an array that can be missing. */
 export const whenThere = (name: string, nil: Presence): When => ({

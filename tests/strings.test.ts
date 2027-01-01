@@ -390,7 +390,7 @@ export function wrap(s) {
     'js',
   );
   expect((await verify([tag])).diagnostics.map((d) => d.message)).toEqual([
-    'Expected one expression on one line after @ensures. Put notes above the tags, and split a long condition into several @ensures tags. In a string, write an at sign after a space or in {@link as \\x40',
+    'Expected one expression after @ensures. Put notes above the tags, and split a long condition into several @ensures tags. In a string, write an at sign after a space or in {@link as \\x40',
   ]);
 });
 
@@ -439,7 +439,7 @@ describe.each([false, true])('an at sign in a string of a contract, isolated: %s
     async (post) => {
       const { verified, problems } = await check(post, 'return name;');
       expect(verified).toEqual([]);
-      expect(problems.join()).toMatch(/^4:4 Expected one expression on one line after @ensures.* as \\x40/);
+      expect(problems.join()).toMatch(/^4:4 Expected one expression after @ensures.* as \\x40/);
     },
   );
 });

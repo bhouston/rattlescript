@@ -34,6 +34,7 @@ const spec = { name: 'E.m', params: [], fields: new Set<string>(), float64: fals
 // Every property is required here, so tsc also reports a new optional one. Give each nested
 // expression a call, in the order in which the callees must be found.
 const nested: { [K in Expr['kind']]: Required<Omit<Extract<Expr, { kind: K }>, 'kind' | 'loc'>> } = {
+  symbol: { id: 'input.ts:0', binding: 'INVALID' },
   literal: { value: 1, floating: false, intrinsic: 'I' },
   var: { name: 'x', guard: [] },
   length: { name: 'xs' },
@@ -66,6 +67,7 @@ const nested: { [K in Expr['kind']]: Required<Omit<Extract<Expr, { kind: K }>, '
   matchLengths: { operand: a, regex: '/a+/', floating: false },
   matches: { operand: a, regex: '/a+/' },
   parts: { operand: a, separator: b, regex: '/,/', limit: c },
+  segments: { operand: a },
   keys: { checks: [a, b], valuesOf: 'keys' },
   fresh: { values: [a, b], sort: 'number[]' },
   push: { name: 'xs', values: [a, b] },

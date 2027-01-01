@@ -26,3 +26,17 @@
 @@ -8 +8 @@
 -export function isPreviewLoadId(value: unknown): value is string {
 +export function isPreviewLoadId(value: unknown): boolean {
+--- a/electron/ipc/cursor/bounds.ts
++++ b/electron/ipc/cursor/bounds.ts
+@@ -118,3 +118,10 @@
+ export function getWindowBoundsFromNativeSource(
+-	source?: NativeMacWindowSource | null,
++	source?: {
++		id: string;
++		name: string;
++		x?: unknown;
++		y?: unknown;
++		width?: unknown;
++		height?: unknown;
++	} | null,
+ ): WindowBounds | null {

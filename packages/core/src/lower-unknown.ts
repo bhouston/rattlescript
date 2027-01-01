@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { marker } from './contract-expression.js';
 import { isArrayTest } from './array-reads.js';
 import {
   allKinds,
@@ -123,20 +124,94 @@ function equalSort(lowering: Lowering, node: ts.Expression) {
   }
 }
 
-/** Whether a name is `message` of the standard Error. */
-const ofError = (name: ts.MemberName, { checker }: Lowering) =>
-  name.text === 'message' &&
-  !!checker
-    .getSymbolAtLocation(name)
-    ?.declarations?.every((d) => builtIn(d) && ts.isInterfaceDeclaration(d.parent) && d.parent.name.text === 'Error');
+/** A pure typeof test over an unknown array uses the same indexed reads as x[i]. */
+function everyType(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed | undefined {
+  const access = node.expression;
+  if (
+    !ts.isPropertyAccessExpression(access) ||
+    access.name.text !== 'every' ||
+    node.questionDotToken ||
+    access.questionDotToken ||
+    node.arguments.length !== 1 ||
+    lowering.methods
+  )
+    return;
+  const object = access.expression;
+  const { checker } = lowering;
+  if (
+    !ts.isIdentifier(object) ||
+    scope.get(lowering.nameOf(object)) !== 'unknown' ||
+    lowering.unionArray(object) ||
+    !checker.isArrayType(checker.getTypeAtLocation(object))
+  )
+    return;
+  const callback = node.arguments[0]!;
+  if (
+    !ts.isArrowFunction(callback) ||
+    callback.modifiers?.length ||
+    callback.parameters.length !== 1 ||
+    !ts.isBinaryExpression(callback.body)
+  )
+    return;
+  const param = callback.parameters[0]!;
+  const { left, right, operatorToken } = callback.body;
+  if (
+    !ts.isIdentifier(param.name) ||
+    param.initializer ||
+    param.dotDotDotToken ||
+    !ts.isTypeOfExpression(left) ||
+    !ts.isIdentifier(left.expression) ||
+    checker.getSymbolAtLocation(left.expression) !== checker.getSymbolAtLocation(param.name) ||
+    operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken ||
+    !ts.isStringLiteral(right) ||
+    !['string', 'number', 'boolean', 'bigint', 'symbol', 'undefined', 'function', 'object'].includes(right.text)
+  )
+    return;
+  const { expr: operand, sort } = lowering.expression(object, scope, mode);
+  if (sort !== 'unknown') return;
+  const loc = location(node);
+  const size = lowering.freshCallbackBinding();
+  const name = lowering.freshCallbackBinding();
+  const value: Expr = {
+    kind: 'convert',
+    target: 'number',
+    operand: { kind: 'convert', target: 'float64', operand: { kind: 'lengthOf', operand, array: true, loc }, loc },
+    loc,
+  };
+  const test: Expr = { kind: 'test', test: 'isArray', of: 'Array', operand, loc };
+  const element: Expr = { kind: 'elementOf', operand, index: { kind: 'var', name, loc }, loc };
+  const body: Expr = { kind: 'test', test: 'typeof', of: right.text, operand: element, loc };
+  const all: Expr = {
+    kind: 'quantifier',
+    op: 'forall',
+    name,
+    lower: { kind: 'literal', value: 0, loc },
+    upper: { kind: 'var', name: size, loc },
+    body,
+    loc,
+  };
+  return {
+    sort: 'boolean',
+    expr: {
+      kind: 'binding',
+      name: size,
+      value,
+      check: { expr: test, message: 'The receiver of every must be an array' },
+      body: all,
+      loc,
+    },
+  };
+}
 
-/** The message of a value that has to be an Error. It is unknown and never changes. */
-export function messageOf(value: Expr, loc: Location, name: string): Expr {
-  const error: Expr = { kind: 'var', name, loc };
-  const expr: Expr = { kind: 'test', test: 'instanceof', of: 'Error', operand: error, loc };
-  const check = { expr, message: 'The value may not be an Error here' };
-  const body: Expr = { kind: 'apply', name: '#Error.message', sort: 'string', args: [error], loc };
-  return { kind: 'binding', name, value, check, body, loc };
+function freshMember(sort: 'unknown' | 'boolean', loc: Location): Expr {
+  // Getters and proxies can return a different value on each evaluation.
+  return {
+    kind: 'external',
+    receiver: '',
+    spec: { name: '', params: [], fields: new Set(), float64: true, sort, requires: [], ensures: [] },
+    args: [],
+    loc,
+  };
 }
 
 /** A membership test gives no guarantee about the value, even for an inherited key. */
@@ -169,14 +244,7 @@ function opaqueMember(
   const check: Expr = boxed
     ? { kind: 'binary', op: '!=', left: ref, right: { kind: 'literal', value: null, loc }, loc }
     : predicate('object', ref, 'unknown')!;
-  // Getters and proxies can return a different value on each evaluation.
-  const body: Expr = {
-    kind: 'external',
-    receiver: '',
-    spec: { name: '', params: [], fields: new Set(), float64: true, sort, requires: [], ensures: [] },
-    args: [],
-    loc,
-  };
+  const body = freshMember(sort, loc);
   return {
     sort,
     expr: {
@@ -190,8 +258,25 @@ function opaqueMember(
   };
 }
 
+/** Whether a name is `message` of the standard Error. */
+const ofError = (name: ts.MemberName, { checker }: Lowering) =>
+  name.text === 'message' &&
+  !!checker
+    .getSymbolAtLocation(name)
+    ?.declarations?.every((d) => builtIn(d) && ts.isInterfaceDeclaration(d.parent) && d.parent.name.text === 'Error');
+
+/** The message of a value that has to be an Error. It is unknown and never changes. */
+export function messageOf(value: Expr, loc: Location, name: string): Expr {
+  const error: Expr = { kind: 'var', name, loc };
+  const expr: Expr = { kind: 'test', test: 'instanceof', of: 'Error', operand: error, loc };
+  const check = { expr, message: 'The value may not be an Error here' };
+  const body: Expr = { kind: 'apply', name: '#Error.message', sort: 'string', args: [error], loc };
+  return { kind: 'binding', name, value, check, body, loc };
+}
+
 /** `x.length` where x can be any value, `x.message` after `x instanceof Error`, and `x[i]` after `Array.isArray(x)`. */
 export function unknownRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (ts.isCallExpression(node)) return everyType(lowering, node, scope, mode);
   if (
     ts.isPropertyAccessExpression(node) &&
     !node.questionDotToken &&
@@ -200,6 +285,9 @@ export function unknownRead(lowering: Lowering, node: ts.Expression, scope: Scop
   )
     return opaqueMember(lowering, node, node.expression, scope, mode, 'unknown');
   if (ts.isElementAccessExpression(node) && !node.questionDotToken) {
+    if (!lowering.proofContext(mode) && lowering.indexedRead === node) {
+      return { sort: 'unknown', expr: freshMember('unknown', location(node)) };
+    }
     const key = inner(node.argumentExpression);
     if (
       ts.isPropertyAccessExpression(key) &&
@@ -247,12 +335,28 @@ export function unknownRead(lowering: Lowering, node: ts.Expression, scope: Scop
   if (!(length || message || element) || node.questionDotToken) return;
   let object = inner(node.expression);
   while (ts.isAssertionExpression(object)) object = inner(object.expression);
-  if (!ts.isIdentifier(object) || scope.get(lowering.nameOf(object)) !== 'unknown') return;
+  if (!ts.isIdentifier(object)) return;
+  const stored = scope.get(lowering.nameOf(object));
+  if (length && isGeneric(stored)) {
+    const type = lowering.checker.getTypeAtLocation(node.expression);
+    if (type.isIntersection() && type.types.some((t) => lowering.checker.isArrayType(t))) {
+      const operand = tested(lowering, 'isArray', node.expression, scope, mode);
+      return known(lowering, node, {
+        sort: 'unknown',
+        expr: { kind: 'lengthOf', operand, array: true, loc: location(node) },
+      });
+    }
+  }
+  if (stored !== 'unknown') return;
   if (lowering.unionArray(object)) return;
   const { expr: operand, sort } = lowering.expression(node.expression, scope, mode);
   if (sort !== 'unknown') return;
   if (message) return { sort: 'string', expr: messageOf(operand, location(node), lowering.freshCallbackBinding()) };
-  const array = lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(node.expression));
+  const type = lowering.checker.getTypeAtLocation(node.expression);
+  // The engine bounds the length only under the runtime array tag. A string keeps its UTF-16 length.
+  const array =
+    lowering.checker.isArrayType(type) ||
+    (length && type.isUnion() && type.types.some((t) => lowering.checker.isArrayType(t)));
   if (element) {
     if (!array) return;
     // A method can change an array that another value holds too.
@@ -332,7 +436,8 @@ export const asksTypeof = (node: ts.Expression) =>
 /** The value that a test asks about. */
 function tested(lowering: Lowering, op: string, value: ts.Expression, scope: Scope, mode: Mode): Expr {
   const given = lowering.expression(value, scope, mode);
-  if (isGeneric(sortParts(given.sort).base)) fail(value.parent, opaque(op, given.sort));
+  if (isGeneric(sortParts(given.sort).base) && op !== 'typeof' && op !== 'isArray')
+    fail(value.parent, opaque(op, given.sort));
   return convert(given, 'unknown', value);
 }
 
@@ -412,6 +517,7 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
       const entry = lowering.fn.functions![value.text]!;
       const param = checker.getSymbolAtLocation(value)?.valueDeclaration;
       if (
+        !entry.nullable &&
         !entry.promise &&
         !entry.asyncIterable &&
         param &&
@@ -541,3 +647,68 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
 }
 const typeofHint =
   "Compare typeof with one of its results, such as 'number' or 'object'. Its text can be used in other ways too, except that of a function parameter or a global";
+
+/** A getter or constructor can run arbitrary code. Only check a terminal return, with no caller or input observations. */
+export function dynamicConstruction(node: ts.SignatureDeclaration, checker: ts.TypeChecker) {
+  if (!ts.isFunctionDeclaration(node) || !node.body || node.parameters.length !== 1) return;
+  const parameter = node.parameters[0]!;
+  const last = node.body.statements.at(-1);
+  if (
+    !ts.isIdentifier(parameter.name) ||
+    parameter.initializer ||
+    parameter.dotDotDotToken ||
+    !(checker.getTypeAtLocation(parameter).flags & ts.TypeFlags.Any) ||
+    !last ||
+    !ts.isReturnStatement(last) ||
+    !last.expression ||
+    !ts.isNewExpression(last.expression)
+  )
+    return;
+  const call = last.expression;
+  const access = call.expression;
+  if (
+    !ts.isPropertyAccessExpression(access) ||
+    access.name.text !== 'constructor' ||
+    !ts.isIdentifier(access.expression) ||
+    checker.getSymbolAtLocation(access.expression)?.valueDeclaration !== parameter ||
+    !call.arguments?.every((a) => ts.isNumericLiteral(a))
+  )
+    return;
+  const observes = (part: ts.Node): boolean =>
+    (ts.isIdentifier(part) && checker.getSymbolAtLocation(part)?.valueDeclaration === parameter) ||
+    !!ts.forEachChild(part, observes);
+  if (
+    node.body.statements
+      .slice(0, -1)
+      .every(
+        (s) =>
+          ts.isExpressionStatement(s) &&
+          ts.isCallExpression(s.expression) &&
+          marker(checker, s.expression) === 'ensures' &&
+          !observes(s),
+      )
+  )
+    return last;
+}
+
+/** A successful construction can return any object, even a function or the receiver itself. */
+export function constructedValue(lowering: Lowering, node: ts.ReturnStatement): Stmt[] {
+  const loc = location(node);
+  const name = lowering.freshCallbackBinding();
+  const expr: Expr = { kind: 'var', name, loc };
+  return [
+    {
+      kind: 'const',
+      name,
+      expr: { kind: 'apply', name: '#constructed', args: [], sort: 'unknown', fresh: true, loc },
+      loc,
+    },
+    {
+      kind: 'if',
+      test: predicate('object', expr, 'unknown')!,
+      yes: [{ kind: 'return', expr, loc }],
+      else: [{ kind: 'throw', values: [], loc }],
+      loc,
+    },
+  ];
+}

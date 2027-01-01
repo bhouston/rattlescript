@@ -87,6 +87,20 @@ describe('a group that can be undefined converts to a number', () => {
 });
 
 const date = 'const m = /^(?<year>\\d{4})-(?<month>\\d\\d)(?<rest>x)?$/.exec(s);';
+test('exec reads a required capture from a module constant', async () => {
+  await expectProofPair({
+    source: `const PORT = /^([a-z]+):([0-9]+)$/;
+/** @ensures target: implies(text === '', result === null) */
+export function subject(text: string): string | null {
+  const match = PORT.exec(text);
+  return match === null ? null : match[1];
+}`,
+    property: "implies(text === '', result === null)",
+    replacement: "implies(text === '', result !== null)",
+    witness: {},
+  });
+});
+
 describe('named groups', () => {
   test('of a constant pattern', async () => {
     const source = `const PORT = /^([a-z]+):(?<port>[0-9]+)$/;

@@ -3,6 +3,63 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
+import { expectProofPair } from './proof-pair.js';
+
+test('a for loop can return from the body without a condition', async () => {
+  await expectProofPair({
+    source: `/** @requires Number.isInteger(maximum) && 1 <= maximum && maximum <= 1000
+ * @ensures target: result >= maximum */
+export function subject(maximum: number): number {
+  /** @invariant Number.isInteger(value) && 1 <= value && value <= 1000
+   * @decreases 1000 - value */
+  for (let value = 1; ; value++) if (value >= maximum) return value;
+}`,
+    property: 'result >= maximum',
+    replacement: 'result > maximum',
+    witness: { maximum: expect.any(String) },
+  });
+});
+
+test('a continue executes comma-separated updates from left to right', async () => {
+  await expectProofPair({
+    source: `/** @ensures target: result === 2 */
+export function subject(): number {
+  let j = -1;
+  /** @invariant 0 <= i && i <= 3 && j === i - 1
+   * @decreases 3 - i */
+  for (let i = 0; i < 3; j = i, i++) continue;
+  return j;
+}`,
+    property: 'result === 2',
+    replacement: 'result === 3',
+    witness: { $result: '2' },
+  });
+});
+
+test('the previous index is assigned before advancing the counter', async () => {
+  const body = `/**
+ * @param {readonly number[]} values
+ * @returns {number}
+ * @ensures target: values.length > 0 || result === 0
+ */
+export function changes(values) {
+  let count = 0;
+  for (let i = 0, j = values.length - 1; i < values.length; j = i, i += 1) {
+    if (values[i] !== values[j]) count += 1;
+  }
+  return count;
+}`;
+  const run = (source: string) => verify([fixture(source, 'js')], { isolated: true });
+  expect(await run(body)).toMatchObject({ verified: ['changes'], diagnostics: [] });
+  expect((await run(body.replace('=== 0', '!== 0'))).diagnostics).toMatchObject([
+    {
+      line: 4,
+      clause: 'target',
+      message: expect.stringMatching(/^Postcondition failed/),
+      counterexample: { 'values.length': '0' },
+    },
+  ]);
+});
 
 // Counted for loops lower to `let i = a; while (test) { body; update }` and
 // for...of loops to a hidden index loop. Each counterexample below would pass
@@ -23,6 +80,54 @@ async function check(body: string) {
     diagnostics: report.diagnostics.map(({ line, column, message }) => ({ line, column, message })),
   };
 }
+
+test.each([
+  ['', "['-', '_', ' ']", 'includes'],
+  ["const BLOCKED: readonly string[] = ['.local/share'];", 'BLOCKED', 'startsWith'],
+  ["export const BLOCKED = Object.freeze(['a', 'b']);", 'BLOCKED', 'startsWith'],
+])('visits each element of %s %s', async (declaration, source, method) => {
+  await expectProofPair({
+    source: `${declaration}
+/** @ensures target: implies(text === '', result === false) */
+export function subject(text: string): boolean {
+  for (const item of ${source}) {
+    if (text.${method}(item)) return true;
+  }
+  return false;
+}`,
+    property: "implies(text === '', result === false)",
+    replacement: "implies(text === '', result === true)",
+    witness: { text: '""', $result: 'false' },
+  });
+});
+
+test('a loop reads the value that the array literal saved before the body', async () => {
+  await expectProofPair({
+    source: `/** @ensures target: result === -1 || result === 7 */
+export function subject(): number {
+  let x = 7;
+  for (const saved of [x, x]) {
+    x = 12;
+    return saved;
+  }
+  return -1;
+}`,
+    property: 'result === -1 || result === 7',
+    replacement: 'result === -1',
+    witness: { $result: '7' },
+  });
+});
+
+test('an exported list may have changed before the loop', async () => {
+  const report = await check(`export const BLOCKED: readonly string[] = ['x'];
+/** @ensures true */
+export function f(): string {
+  for (const item of BLOCKED) return item;
+  return '';
+}`);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toMatch(/exported/);
+});
 
 test.each([
   [
@@ -298,15 +403,15 @@ test.each([
     'for (const k in xs) {}',
     'for...in is unsupported, because it also visits inherited fields. Name the fields, or use for...of over Object.keys or a readonly array',
   ],
-  [
-    'for (const x of [1, 2]) {}',
-    'for...of is only supported over a readonly array parameter, a Map or Set that is a local or a parameter of a function, or a const array local or a string. Other Maps and Sets and other iterables are unsupported',
-  ],
+  ['for (const x of [1, , 2]) {}', 'Arrays with holes are unsupported. Write a value for every element'],
   ['for (let x of xs) {}', 'Expected for (const x of xs) or for (const [i, x] of xs.entries())'],
   ['for (const [i] of xs.entries()) {}', 'Expected for (const [i, x] of xs.entries()) over a readonly array'],
   ['for (const x of xs) { invariant(x >= 0); }', "Unknown or unsupported variable 'x'"],
   ['for (const x of xs) invariant(x >= 0);', "Unknown or unsupported variable 'x'"],
-  ['for (let i = 0; ; i++) {}', 'Unsupported for loop without a condition'],
+  [
+    'for (let i = 0; ; i++) {}',
+    'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
+  ],
   ['for (n++; n < 2; n++) {}', 'Expected a let declaration or an assignment such as i = 0 in the for initializer'],
   ['for (let i = 0; i < 2; f(xs)) {}', 'Expected an update such as i++, i--, i += c or i -= c'],
 ])('rejects %s', async (loop, message) => {

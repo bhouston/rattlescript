@@ -303,3 +303,59 @@ test.each([
   expect(await run('Grid')).toEqual([]);
   expect(await run('new Grid()')).toEqual(['Grid.own']);
 });
+
+test('an isolated caller uses a static method of a relative import', async () => {
+  const main = `import { Failure } from './error.js';
+    /** @param {number} id
+     * @returns {number}
+     * @ensures result === id && result >= 0 */
+    export function makeId(id) {
+      Failure.invariant(id >= 0);
+      return id;
+    }`;
+  const error = `export class Failure extends Error {
+    /** @param {boolean} condition
+     * @returns {void} */
+    static invariant(condition) { if (!condition) throw new Failure('Unexpected'); }
+  }`;
+  const run = async (text: string, code = error) => {
+    const dir = mkdtempSync(join(root, 'call-'));
+    const path = join(dir, 'main.js');
+    writeFileSync(path, text);
+    writeFileSync(join(dir, 'error.js'), code);
+    return verify([path], { isolated: true });
+  };
+  expect(await run(main)).toEqual({ verified: ['makeId'], diagnostics: [], mayThrow: ['makeId'] });
+  expect((await run(main.replace('result >= 0', 'result > 0'))).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: expect.anything(),
+  });
+  expect((await run(main, error + '\nFailure.invariant = () => {};')).verified).toEqual([]);
+});
+
+test('a TypeScript caller reads a field of an imported static factory result', async () => {
+  const entry = `import {Index} from './index.js';
+    /** @ensures result === 0 */
+    export function start(): number { return Index.empty().size; }`;
+  const helper = `export class Index {
+    readonly size: number;
+    constructor(size: number) { this.size = size; }
+    /** @ensures Object.is(result.size, 0) */
+    static empty(): Index { return new Index(0); }
+  }`;
+  const run = (main: string, lib = helper) => {
+    const dir = mkdtempSync(join(root, 'factory-'));
+    const path = join(dir, 'entry.ts');
+    writeFileSync(path, main);
+    writeFileSync(join(dir, 'index.ts'), lib);
+    return verify([path]);
+  };
+  expect(await run(entry)).toMatchObject({ verified: expect.arrayContaining(['start']), diagnostics: [] });
+  expect((await run(entry.replace('=== 0', '=== 1'))).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: expect.anything(),
+  });
+  const changed = await run(entry + '\nIndex.empty = () => new Index(1);');
+  expect(changed.verified).not.toContain('start');
+  expect((await run(entry, helper.replace('new Index(0)', 'new Index(1)'))).verified).not.toContain('start');
+});

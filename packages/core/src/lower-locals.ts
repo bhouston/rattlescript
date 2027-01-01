@@ -1,6 +1,7 @@
+import { recordShape } from './records.js';
 import { marker } from './contract-expression.js';
 import ts from 'typescript';
-import { innerDeclaration } from './local-functions.js';
+import { inlineTuple, innerDeclaration } from './local-functions.js';
 import { aliased, arraySort, arrayType, declared, nilOf, primitive, refuseAny, scalarSort } from './declared-sorts.js';
 import type { ArraySort, Expr, Sort, Stmt } from '@verifyscript/ir';
 import {
@@ -8,6 +9,7 @@ import {
   isArray,
   isCollection,
   isGeneric,
+  isPair,
   isNullable,
   nullable,
   sortParts,
@@ -43,7 +45,17 @@ import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, measurement, objectPath, presence, setField } from './lower-objects.js';
 import { genericPattern, heldRecord } from './generic-fields.js';
 import { lastIndexStore, matchLocal } from './lower-matches.js';
-import { bindRecord, changedRecord, elementAssign, mergedLocal, ofRecord, recordLocal } from './lower-records.js';
+import { calledParameter, parameterCall } from './function-parameters.js';
+import {
+  bindPath,
+  bindRecord,
+  changedRecord,
+  elementAssign,
+  mergedLocal,
+  ofRecord,
+  recordLocal,
+} from './lower-records.js';
+import { constantTable } from './module-scope.js';
 import { defaultsPattern } from './lower-tables.js';
 import {
   chained,
@@ -52,6 +64,7 @@ import {
   missingLocal,
   moveLocal,
   objectLocal,
+  objectNamed,
   unnamed,
 } from './record-results.js';
 import { patternLocal, splitLocal, splitPattern } from './lower-strings.js';
@@ -61,7 +74,7 @@ import { binary as scalarBinary, common, compoundOperator, numeric, truth, type 
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 import { moduleVariable } from './lower-math.js';
-import { assignedFirst, checkArrayBinding, localDeclaration } from './var-scope.js';
+import { assignedFirst, checkArrayBinding, localDeclaration, moduleRecord, snapshotReads } from './var-scope.js';
 import { parsedLocal } from './schema-parses.js';
 import { commentType } from './syntax.js';
 
@@ -95,6 +108,106 @@ function checkLocalRange(type: ts.TypeNode, checker: ts.TypeChecker, record?: St
   visit(type, false);
 }
 
+/** Save the chosen literal in source order, including values skipped by the pattern. */
+function literalPattern(
+  lowering: Lowering,
+  pattern: ts.ArrayBindingPattern,
+  value: ts.Expression,
+  scope: Scope,
+): Stmt[] | undefined {
+  const choice = ts.isConditionalExpression(value) ? value : undefined;
+  const first = choice ? unwrap(choice.whenTrue) : value;
+  const second = choice && unwrap(choice.whenFalse);
+  if (!ts.isArrayLiteralExpression(first) || (second && !ts.isArrayLiteralExpression(second))) return;
+  if (first.elements.length < pattern.elements.length || (second && second.elements.length !== first.elements.length))
+    return fail(value, 'Use literals of the same length with a value for each name');
+  const made: Stmt[] = [];
+  const save = (expr: Expr): Expr => {
+    const name = lowering.freshCallbackBinding();
+    made.push({ kind: 'const', name, expr, loc: expr.loc });
+    return { kind: 'var', name, loc: expr.loc };
+  };
+  const test = choice && save(lowering.condition(choice.condition, scope, executable));
+  const scalar = (node: ts.Expression) => {
+    if (ts.isSpreadElement(node) || ts.isOmittedExpression(node))
+      return fail(node, 'Use a literal without spreads or holes');
+    const item = lowering.expression(node, scope, executable);
+    if (item.sort === 'object') return fail(node, 'Use scalar values in an array pattern');
+    return item;
+  };
+  const values = first.elements.map((node, i) => {
+    const a = scalar(node);
+    if (!second || !test) return { sort: a.sort, expr: save(a.expr) };
+    const b = scalar(second.elements[i]!);
+    const sort = common(a.sort, b.sort, value, fail);
+    return {
+      sort,
+      expr: save({
+        kind: 'conditional',
+        test,
+        yes: convert(a, sort, node),
+        else: convert(b, sort, second.elements[i]!),
+        loc: location(value),
+      }),
+    };
+  });
+  for (const [i, item] of pattern.elements.entries()) {
+    if (ts.isOmittedExpression(item)) continue;
+    if (item.initializer || item.dotDotDotToken || !ts.isIdentifier(item.name))
+      return fail(item, 'A pattern for a literal needs plain names without defaults or rest');
+    const name = lowering.introduce(item.name, scope, true);
+    const { sort, expr } = values[i]!;
+    scope.set(name, sort);
+    made.push({ kind: 'const', name, expr, calls: true, loc: location(item) });
+  }
+  return made;
+}
+
+// A copy keeps its own presence flag. A later read of the module slot can yield another record.
+function moduleSnapshot(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  if (
+    lowering.projected ||
+    !d.initializer ||
+    !ts.isIdentifier(d.initializer) ||
+    !ts.isIdentifier(d.name) ||
+    d.type ||
+    (d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const ||
+    d.parent.parent.parent !== lowering.declaration.body
+  )
+    return;
+  const { checker } = lowering;
+  const type = moduleRecord(checker.getSymbolAtLocation(d.initializer)?.valueDeclaration, checker);
+  if (!type) return;
+  if (!snapshotReads(d.name, d.parent.parent.parent, checker))
+    fail(d, 'A module record may change. Test for undefined and read each field once without passing the record on');
+  const sort = recordShape(type, checker, lowering.policy);
+  if (!sort || !sort.every((field) => field.sort === 'string')) return;
+  const name = '#snapshot' + d.pos;
+  const nil = 'boolean|undefined';
+  const loc = location(d);
+  const expr: Expr = {
+    kind: 'conditional',
+    test: { kind: 'apply', name: '#present', sort: 'boolean', args: [], fresh: true, loc },
+    yes: convert({ sort: 'boolean', expr: { kind: 'literal', value: true, loc } }, nil, d),
+    else: convert(nothing(undefined, loc), nil, d),
+    loc,
+  };
+  const made: Stmt[] = [{ kind: 'const', name, expr, loc }];
+  scope.set(name, nil);
+  for (const field of sort) {
+    const key = name + '.' + field.name;
+    scope.set(key, 'string');
+    made.push({
+      kind: 'const',
+      name: key,
+      loc,
+      expr: { kind: 'apply', name: '#moduleField', sort: 'string', args: [], fresh: true, loc },
+    });
+  }
+  bindPath(lowering, d.name, { name, sort, nil }, scope);
+  return made;
+}
+
 export function variables(lowering: Lowering, list: ts.VariableDeclarationList, scope: Scope, ghost: boolean): Stmt[] {
   const { signatures, checker, projected, policy, ghosts, mutated } = lowering;
   const flags = list.flags & ts.NodeFlags.BlockScoped;
@@ -105,11 +218,50 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     const matches = !ghost && (matchLocal(lowering, d, scope) ?? patternLocal(lowering, d, scope));
     if (matches) return matches;
     const note = d.type ?? commentType(d);
+    if (
+      !ghost &&
+      !note &&
+      flags === ts.NodeFlags.Const &&
+      ts.isIdentifier(d.name) &&
+      d.initializer &&
+      ts.isCallExpression(d.initializer)
+    ) {
+      const call = d.initializer;
+      const callee = calledParameter(lowering, call);
+      const type = callee && lowering.fn.functions?.[callee];
+      if (type && type.second) {
+        const projection = parameterCall(lowering, call, scope, executable, false, 0)!.expr;
+        if (projection.kind !== 'apply') return fail(call, 'Expected a pure callback');
+        const loc = location(call);
+        const made: Stmt[] = [];
+        // Evaluate the arguments once before projecting both components.
+        const args = projection.args.map((expr): Expr => {
+          const name = lowering.freshCallbackBinding();
+          made.push({ kind: 'const', name, expr, loc });
+          return { kind: 'var', name, loc };
+        });
+        const name = lowering.freshCallbackBinding();
+        const sort = [type.sort, type.second].map((item, index) => {
+          const key = name + '.' + index;
+          scope.set(key, item);
+          made.push({
+            kind: 'const',
+            name: key,
+            loc,
+            expr: { ...projection, args, sort: item, name: index ? projection.name + ', item 1' : projection.name },
+          });
+          return { name: String(index), sort: item };
+        });
+        bindPath(lowering, d.name, { name, sort }, scope);
+        return made;
+      }
+    }
     const record =
       !ghost &&
       (undefinedLocal(lowering, d, scope) ??
         (d.initializer &&
-          (parsedLocal(lowering, d, scope) ??
+          (moduleSnapshot(lowering, d, scope) ??
+            parsedLocal(lowering, d, scope) ??
             missingLocal(lowering, d, scope) ??
             mergedLocal(lowering, d, scope) ??
             objectLocal(lowering, d, scope) ??
@@ -123,29 +275,32 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (parts) return parts;
     if (!ghost && !note && flags === ts.NodeFlags.Const && ts.isArrayBindingPattern(d.name) && d.initializer) {
       const call = unwrap(d.initializer);
+      const literal = literalPattern(lowering, d.name, call, scope);
+      if (literal) return literal;
+      const tuple = ts.isCallExpression(call) && inlineTuple(lowering, call, scope);
+      if (tuple) {
+        bindPath(lowering, d.name, tuple.path, scope);
+        return tuple.made;
+      }
       const result = ts.isCallExpression(call) && lowering.signatureOf(call.expression)?.fn;
-      if (result && result.arrayResult && !result.missing && !result.rows) {
+      const named = ts.isIdentifier(call) && checker.isArrayType(checker.getTypeAtLocation(call));
+      if (named || (result && result.arrayResult && !result.missing && !result.rows)) {
         const before: Stmt[] = [];
-        const array = arrayValue(
-          lowering,
-          call,
-          scope,
-          executable,
-          undefined,
-          false,
-          chained(lowering, scope, before),
-        )!;
+        const array = arrayValue(lowering, call, scope, executable, undefined, false, chained(lowering, scope, before));
+        if (!array) return fail(call, 'Expected a dense array of scalar values');
         const name = lowering.freshCallbackBinding();
         before.push({ kind: 'const', name, expr: array.expr, loc: location(call) });
         for (const [i, item] of d.name.elements.entries()) {
           if (ts.isOmittedExpression(item)) continue;
-          if (item.initializer || item.dotDotDotToken || !ts.isIdentifier(item.name))
-            return fail(item, 'A pattern for an array result needs plain names without defaults or rest');
+          if (item.initializer || !ts.isIdentifier(item.name))
+            return fail(item, 'A pattern for an array needs plain names without defaults');
           const local = lowering.introduce(item.name, scope, true);
-          scope.set(local, elementSort(array.sort));
           const loc = location(item);
           const index: Expr = { kind: 'literal', value: i, loc };
-          before.push({ kind: 'const', name: local, loc, calls: true, expr: { kind: 'index', name, index, loc } });
+          const rest = !!item.dotDotDotToken;
+          scope.set(local, rest ? array.sort : elementSort(array.sort));
+          const expr: Expr = rest ? { kind: 'slice', name, from: index, loc } : { kind: 'index', name, index, loc };
+          before.push({ kind: 'const', name: local, loc, calls: true, expr });
         }
         return before;
       }
@@ -400,7 +555,7 @@ export function assign(
   node: ts.Node,
   scope: Scope,
   saved?: Typed,
-  target?: ts.Identifier,
+  target?: ts.Identifier | ts.ElementAccessExpression,
 ): Stmt[] | undefined {
   const { checker, declaration, mixed, float64, mutable } = lowering;
   const loc = location(node);
@@ -423,6 +578,17 @@ export function assign(
     (ts.isPostfixUnaryExpression(update) || ts.isPrefixUnaryExpression(update)) && compoundOperator(update.operator)
       ? update
       : undefined;
+  // A direct store of an ordinary record parameter has no expression effects. Each subsequent
+  // read already allows every possible value, so no state is carried into another call.
+  if (
+    !target &&
+    !saved &&
+    !lowering.projected &&
+    assignment &&
+    ts.isIdentifier(assignment.left) &&
+    moduleRecord(checker.getSymbolAtLocation(assignment.left)?.valueDeclaration, checker)
+  )
+    return [];
   const ofModule =
     !target &&
     !ts.isIdentifier(unwrap(update)) &&
@@ -432,9 +598,55 @@ export function assign(
   if (!assignment && !step) return;
   const left = target ?? (assignment ? assignment.left : step!.operand);
   if (!saved && assignment && ts.isExpressionStatement(node)) {
+    if (
+      ts.isElementAccessExpression(left) &&
+      ts.isNumericLiteral(left.argumentExpression) &&
+      assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    ) {
+      const table = constantTable(left.expression, checker, lowering.constants);
+      if (table?.scratchLength !== undefined) {
+        const index = Number(left.argumentExpression.text);
+        if (!Number.isInteger(index) || index < 0 || index >= table.scratchLength)
+          fail(left, 'A scratch array store needs an in-bounds index');
+        // The view never escapes and no proof can read its cells. Preserve
+        // evaluation of the right hand side, including calls and obligations.
+        const value = lowering.expression(assignment.right, scope, executable);
+        if (!numeric(value.sort)) fail(assignment.right, 'A numeric scratch array needs a number');
+        return [{ kind: 'const', name: lowering.freshCallbackBinding(), expr: value.expr, loc }];
+      }
+    }
+    const call = unwrap(assignment.right);
+    if (
+      ts.isArrayLiteralExpression(left) &&
+      assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isCallExpression(call)
+    ) {
+      const result = lowering.signatureOf(call.expression)?.fn.object;
+      if (result && !result.nil && isPair(result.sort) && !lowering.chains(call)) {
+        const name = lowering.freshCallbackBinding();
+        const { expr } = lowering.expression(call, scope, executable, { bind: name });
+        objectNamed(lowering, name, result, scope);
+        const made: Stmt[] = [{ kind: 'const', name, expr, loc: location(call) }];
+        for (const [i, item] of left.elements.entries()) {
+          if (ts.isOmittedExpression(item)) continue;
+          const field = result.sort.at(i);
+          if (!ts.isIdentifier(item) || !field || field.array || typeof field.sort !== 'string' || field.when)
+            return fail(item, 'Assign scalar tuple elements to plain local names');
+          const part: Typed = {
+            sort: field.sort,
+            expr: { kind: 'var', name: name + '.' + field.name, loc: location(item) },
+          };
+          const writes = assign(lowering, assignment, node, scope, part, item)!;
+          for (const write of writes) write.calls = true;
+          made.push(...writes);
+        }
+        return made;
+      }
+    }
     const pairs = lowering.literalStores(assignment);
     if (
       pairs?.every(({ target }) => {
+        if (ts.isElementAccessExpression(target)) return mutable.has(lowering.nameOf(target.expression));
         const decl = localDeclaration(target, checker);
         return (
           decl &&
@@ -515,7 +727,9 @@ export function assign(
       fail(update, 'Only r[i] = e is supported on a local array. Write r[i] = r[i] + e instead');
     const sort = scope.get(name) as ArraySort;
     const index = lowering.expected(left.argumentExpression, scope, executable, 'number');
-    const value = lowering.expected(assignment.right, scope, executable, elementSort(sort));
+    const value = saved
+      ? convert(saved, elementSort(sort), left)
+      : lowering.expected(assignment.right, scope, executable, elementSort(sort));
     noteElements(lowering, name, [value]);
     return [
       {
@@ -548,7 +762,7 @@ export function assign(
   if (lowering.nullable && storedTypeof(left, checker))
     fail(left, 'A local that keeps typeof cannot be assigned again');
   const binding = localDeclaration(left, checker);
-  const parameter = binding && ts.isBindingElement(binding) ? ts.walkUpBindingElementsAndPatterns(binding) : binding;
+  const owner = binding && ts.isBindingElement(binding) ? ts.walkUpBindingElementsAndPatterns(binding) : binding;
   const name = lowering.irName(left);
   let sort = scope.get(name);
   if (mutable.has(name)) fail(left, 'A mutable local array cannot be reassigned. Use push or r[i] = e');
@@ -576,10 +790,10 @@ export function assign(
     isArray(sort) ||
     !binding ||
     // Postconditions read parameters at entry, so reassigning one is a plain local update.
-    (!(ts.isParameter(parameter!) && parameter.parent === declaration) &&
-      (!ts.isVariableDeclaration(binding) ||
-        !ts.isVariableDeclarationList(binding.parent) ||
-        !!(binding.parent.flags & ts.NodeFlags.Const)))
+    (!(ts.isParameter(owner!) && owner.parent === declaration) &&
+      (!ts.isVariableDeclaration(owner!) ||
+        !ts.isVariableDeclarationList(owner.parent) ||
+        !!(owner.parent.flags & ts.NodeFlags.Const)))
   )
     fail(left, unsupportedStyle(left, lowering.checker) ?? 'Assignment only supported for let locals and parameters');
   let expr: Expr;

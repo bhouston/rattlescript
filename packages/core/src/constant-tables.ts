@@ -1,6 +1,7 @@
 import ts from 'typescript';
+import { commentReturnType } from './syntax.js';
 import { memberKey, reflected, usesEval, wrapper } from './module-writes.js';
-import { bindingsOf, isGlobal, namesOf } from './scopes.js';
+import { bindingOf, bindingsOf, isGlobal, namesOf } from './scopes.js';
 import { assigned } from './untrusted.js';
 
 // Lookup tables in top-level constants: a Set, a Map, an array or an object whose contents the initializer lists.
@@ -8,13 +9,19 @@ import { assigned } from './untrusted.js';
 /** The contents of a table, in the order of the source. An entry of a Map or an object has a key. */
 export interface Table {
   kind: 'Set' | 'Map' | 'array' | 'object';
-  entries: { name?: string; key?: ts.Expression; value: ts.Expression; part?: string }[];
+  entries: { name?: string; key?: ts.Expression; value: ts.Expression; part?: string; row?: Table }[];
   /** Whether `Object.freeze` protects the contents, which are scalars. */
   frozen: boolean;
+  /** The single initialization push of a table filled by a counted loop. */
+  fill?: ts.Identifier;
+  /** A private scratch view has a fixed length but no known elements. */
+  scratchLength?: number;
+  view?: true;
 }
 
 /** Each use of a table expands to one comparison for each entry. */
 const limit = 256;
+export { limit as tableLimit };
 
 /** The expression without parentheses and type assertions. */
 export function unwrap(given: ts.Expression): ts.Expression {
@@ -34,6 +41,97 @@ export function frozenValue(initializer: ts.Expression) {
   if (reflected(node) !== 'freeze') return { node, frozen: false };
   const { expression, arguments: args } = node as ts.CallExpression;
   return ofObject(expression) && args.length === 1 ? { node: unwrap(args[0]!), frozen: true } : undefined;
+}
+
+// The same method must always give the same function. The inliner uses
+// identity to detect a call back into a function it is already lowering.
+const methods = new WeakMap<ts.MethodDeclaration, ts.ArrowFunction>();
+
+/** A method can use the arrow inliner only if nothing can observe its receiver. */
+function methodArrow(field: ts.MethodDeclaration) {
+  const existing = methods.get(field);
+  if (existing) return existing;
+  const observesCall = (node: ts.Node): boolean =>
+    node.kind === ts.SyntaxKind.ThisKeyword ||
+    node.kind === ts.SyntaxKind.SuperKeyword ||
+    ts.isMetaProperty(node) ||
+    (ts.isIdentifier(node) && (node.text === 'arguments' || node.text === 'eval')) ||
+    !!ts.forEachChild(node, observesCall);
+  if (!field.body || field.modifiers?.length || field.asteriskToken || field.typeParameters || observesCall(field))
+    return;
+  // Keep the parsed parameters, body, positions and bindings. Only the function
+  // node needs to be an expression in the table, like an arrow field.
+  const arrow = ts.factory.createArrowFunction(
+    undefined,
+    undefined,
+    field.parameters,
+    field.type ?? commentReturnType(field),
+    undefined,
+    field.body,
+  );
+  ts.setTextRange(arrow, field);
+  Object.assign(arrow, { parent: field.parent });
+  methods.set(field, arrow);
+  return arrow;
+}
+
+// A literal matrix mapped to frozen records by a destructuring arrow.
+// Retain the original cell expressions for evaluation and diagnostics.
+function mappedRows(node: ts.Expression): Table['entries'] | undefined {
+  if (
+    !ts.isCallExpression(node) ||
+    !ts.isPropertyAccessExpression(node.expression) ||
+    node.expression.name.text !== 'map' ||
+    node.arguments.length !== 1
+  )
+    return;
+  const rows = unwrap(node.expression.expression);
+  const map = node.arguments[0]!;
+  if (
+    !ts.isArrayLiteralExpression(rows) ||
+    rows.elements.length > limit ||
+    !ts.isArrowFunction(map) ||
+    map.modifiers?.length ||
+    map.parameters.length !== 1 ||
+    ts.isBlock(map.body)
+  )
+    return;
+  const param = map.parameters[0]!;
+  if (param.initializer || param.dotDotDotToken || !ts.isArrayBindingPattern(param.name)) return;
+  const names: string[] = [];
+  for (const binding of param.name.elements) {
+    if (
+      !ts.isBindingElement(binding) ||
+      binding.initializer ||
+      binding.dotDotDotToken ||
+      !ts.isIdentifier(binding.name)
+    )
+      return;
+    names.push(binding.name.text);
+  }
+  const record = frozenValue(map.body);
+  if (!record?.frozen || !ts.isObjectLiteralExpression(record.node)) return;
+  const columns: number[] = [];
+  for (const field of record.node.properties) {
+    if (!ts.isShorthandPropertyAssignment(field) || field.objectAssignmentInitializer) return;
+    const index = names.indexOf(field.name.text);
+    if (index < 0) return;
+    columns.push(index);
+  }
+  // Every cell must pass the table's ordinary value checks.
+  if (new Set(columns).size !== names.length || columns.length > limit) return;
+  const entries: Table['entries'] = [];
+  for (const value of rows.elements) {
+    if (
+      !ts.isArrayLiteralExpression(value) ||
+      value.elements.length !== names.length ||
+      value.elements.some((e) => ts.isSpreadElement(e) || ts.isOmittedExpression(e))
+    )
+      return;
+    const fields = columns.map((i) => ({ name: names[i]!, value: value.elements[i]! }));
+    entries.push({ value, row: { kind: 'object', frozen: true, entries: fields } });
+  }
+  return entries;
 }
 
 /** The table that an initializer creates, or why its contents are unknown. Any other value is undefined. */
@@ -74,6 +172,8 @@ export function tableOf(
       text.text.split(node.arguments[0].text, limit + 1).map((part) => ({ value: text, part })),
     );
   }
+  const rows = mappedRows(node);
+  if (rows) return found('array', rows);
   if (ts.isArrayLiteralExpression(node))
     return found(
       'array',
@@ -88,6 +188,10 @@ export function tableOf(
         if (typeof copied === 'string')
           reason ??= `The contents of ${field.expression.getText()} are unknown. ${copied}`;
         return typeof copied === 'object' && copied.kind === 'object' ? copied.entries : undefined;
+      }
+      if (ts.isMethodDeclaration(field) && ts.isIdentifier(field.name) && field.name.text !== '__proto__') {
+        const value = methodArrow(field);
+        return value && [{ name: field.name.text, value }];
       }
       // `__proto__: x` sets the prototype.
       if (!ts.isPropertyAssignment(field)) return;
@@ -107,13 +211,26 @@ export function tableOf(
   if (kind !== 'Set' && kind !== 'Map') return;
   const [list, ...others] = node.arguments ?? [];
   const items = list && unwrap(list);
-  const values = !items ? [] : ts.isArrayLiteralExpression(items) ? elements(items) : undefined;
-  if (others.length || !values) return found(kind, undefined);
-  if (kind === 'Set')
-    return found(
-      kind,
-      values.map((value) => ({ value })),
-    );
+  if (others.length || (items && !ts.isArrayLiteralExpression(items))) return found(kind, undefined);
+  if (!items) return found(kind, []);
+  if (kind === 'Set') {
+    const entries: Table['entries'] = [];
+    for (const item of items.elements) {
+      if (ts.isOmittedExpression(item)) return found(kind, undefined);
+      if (ts.isSpreadElement(item)) {
+        const text = unwrap(item.expression);
+        if (!ts.isStringLiteralLike(text)) return found(kind, undefined);
+        // String iteration yields code points, unlike split(''), which yields UTF-16 units.
+        for (const part of text.text) {
+          entries.push({ value: text, part });
+          if (entries.length > limit) return found(kind, entries);
+        }
+      } else entries.push({ value: item });
+    }
+    return found(kind, entries);
+  }
+  const values = elements(items);
+  if (!values) return found(kind, undefined);
   const pairs = values.map((pair) => {
     const inner = unwrap(pair);
     return ts.isArrayLiteralExpression(inner) && inner.elements.length === 2 ? elements(inner) : undefined;
@@ -121,6 +238,162 @@ export function tableOf(
   return found(
     kind,
     pairs.includes(undefined) ? undefined : pairs.map((pair) => ({ key: pair![0]!, value: pair![1]! })),
+  );
+}
+
+// A private empty array followed immediately by a counted loop. The loop
+// cannot call user code or expose any intermediate state of the table.
+export function filledTable(d: ts.VariableDeclaration): Table | undefined {
+  const statement = d.parent.parent;
+  if (
+    !ts.isVariableStatement(statement) ||
+    !ts.isSourceFile(statement.parent) ||
+    !ts.isExternalModule(statement.parent) ||
+    statement.declarationList.declarations.length !== 1
+  )
+    return;
+  const list = statement.parent.statements;
+  const loop = list[list.indexOf(statement) + 1];
+  if (!loop || !ts.isForStatement(loop)) return;
+  const { initializer, condition, incrementor } = loop;
+  if (
+    !initializer ||
+    !ts.isVariableDeclarationList(initializer) ||
+    !(initializer.flags & ts.NodeFlags.Let) ||
+    initializer.declarations.length !== 1 ||
+    !condition ||
+    !ts.isBinaryExpression(condition) ||
+    condition.operatorToken.kind !== ts.SyntaxKind.LessThanToken ||
+    !ts.isNumericLiteral(condition.right) ||
+    !incrementor ||
+    !(ts.isPrefixUnaryExpression(incrementor) || ts.isPostfixUnaryExpression(incrementor)) ||
+    incrementor.operator !== ts.SyntaxKind.PlusPlusToken
+  )
+    return;
+  const counter = initializer.declarations[0]!;
+  const readsCounter = (node: ts.Expression) => ts.isIdentifier(node) && bindingOf(node) === counter.name;
+  if (
+    !counter.initializer ||
+    !ts.isNumericLiteral(counter.initializer) ||
+    !readsCounter(condition.left) ||
+    !readsCounter(incrementor.operand)
+  )
+    return;
+  const start = Number(counter.initializer.text);
+  const end = Number(condition.right.text);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start || end - start > limit) return;
+  const body = ts.isBlock(loop.statement) ? loop.statement.statements : [loop.statement];
+  if (body.length !== 1 || !ts.isExpressionStatement(body[0]!)) return;
+  const push = body[0].expression;
+  if (
+    !ts.isCallExpression(push) ||
+    !ts.isPropertyAccessExpression(push.expression) ||
+    push.expression.name.text !== 'push' ||
+    !ts.isIdentifier(push.expression.expression) ||
+    bindingOf(push.expression.expression) !== d.name ||
+    push.arguments.length !== 1
+  )
+    return;
+  const text = push.arguments[0]!;
+  if (
+    !ts.isCallExpression(text) ||
+    globalName(text.expression) !== 'String' ||
+    text.arguments.length !== 1 ||
+    !readsCounter(text.arguments[0]!)
+  )
+    return;
+  const entries = Array.from({ length: end - start }, (_, i) => ({ value: condition.right, part: String(start + i) }));
+  return { kind: 'array', frozen: false, entries, fill: push.expression.expression };
+}
+
+const numericViews = {
+  Int8Array,
+  Uint8Array,
+  Uint8ClampedArray,
+  Int16Array,
+  Uint16Array,
+  Int32Array,
+  Uint32Array,
+  Float32Array,
+  Float64Array,
+};
+
+/** A typed literal table or a private scratch view. Neither can expose its buffer. */
+export function moduleView(d: ts.VariableDeclaration): Table | undefined {
+  const init = d.initializer;
+  if (
+    !init ||
+    !ts.isNewExpression(init) ||
+    init.arguments?.length !== 1 ||
+    !ts.isIdentifier(d.name) ||
+    !ts.isExternalModule(d.getSourceFile())
+  )
+    return;
+  const name = globalName(init.expression);
+  if (!name || !Object.hasOwn(numericViews, name)) return;
+  const input = unwrap(init.arguments[0]!);
+  if (ts.isNumericLiteral(input)) {
+    const length = Number(input.text);
+    if (Number.isSafeInteger(length) && length >= 0 && length <= 0xffffffff)
+      return { kind: 'array', entries: [], frozen: false, view: true, scratchLength: length };
+    return;
+  }
+  if (!ts.isArrayLiteralExpression(input) || input.elements.length > limit) return;
+  // Inline only literals that survive the element conversion unchanged.
+  const view = new numericViews[name as keyof typeof numericViews](1);
+  const entries: Table['entries'] = [];
+  for (const value of input.elements) {
+    const negative = ts.isPrefixUnaryExpression(value) && value.operator === ts.SyntaxKind.MinusToken;
+    const literal = negative ? value.operand : value;
+    if (!ts.isNumericLiteral(literal)) return;
+    const number = Number(literal.text) * (negative ? -1 : 1);
+    view[0] = number;
+    if (!Number.isFinite(number) || !Object.is(view[0], number)) return;
+    entries.push({ value });
+  }
+  return { kind: 'array', entries, frozen: false, view: true };
+}
+
+function viewUse(id: ts.Identifier, scratch: boolean): boolean {
+  const access = id.parent;
+  if (ts.isPropertyAccessExpression(access) && access.expression === id && access.name.text === 'length')
+    return !assigned(outside(access)) && !ts.isDeleteExpression(outside(access).parent);
+  if (!ts.isElementAccessExpression(access) || access.expression !== id) return false;
+  if (!scratch) {
+    if (assigned(outside(access)) || ts.isDeleteExpression(outside(access).parent)) return false;
+    // A computed property name could expose the buffer or a mutating method.
+    const index = access.argumentExpression;
+    if (ts.isNumericLiteral(index)) return true;
+    const param = ts.isIdentifier(index) ? bindingOf(index)?.parent : undefined;
+    if (
+      !param ||
+      !ts.isParameter(param) ||
+      !param.type ||
+      param.initializer ||
+      param.dotDotDotToken ||
+      !ts.isIdentifier(param.name)
+    )
+      return false;
+    const types = ts.isUnionTypeNode(param.type) ? param.type.types : [param.type];
+    if (
+      !types.every(
+        (type) =>
+          type.kind === ts.SyntaxKind.NumberKeyword ||
+          (ts.isLiteralTypeNode(type) && ts.isNumericLiteral(type.literal)),
+      )
+    )
+      return false;
+    return namesOf(id.getSourceFile())
+      .get(param.name.text)!
+      .every((use) => use === param.name || bindingOf(use) !== param.name || !assigned(outside(use)));
+  }
+  const store = access.parent;
+  return (
+    ts.isNumericLiteral(access.argumentExpression) &&
+    ts.isBinaryExpression(store) &&
+    store.left === access &&
+    store.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isExpressionStatement(store.parent)
   );
 }
 
@@ -300,7 +573,7 @@ export function privateRows(d: ts.VariableDeclaration): boolean {
 /** Why the contents of a table are unknown when a function runs. It reads the whole file, so pass the original. */
 export function tableProblem(
   d: ts.VariableDeclaration,
-  { kind, entries, frozen }: Table,
+  { kind, entries, frozen, fill, view, scratchLength }: Table,
   known: (value: ts.Expression) => boolean,
   /** A more exact reason why a value is unknown. */
   reason: (value: ts.Expression) => string | undefined = () => undefined,
@@ -310,7 +583,7 @@ export function tableProblem(
 ): string | undefined {
   const file = d.getSourceFile();
   const knownEntry = (value: ts.Expression) => {
-    if (kind === 'object') {
+    if (kind === 'object' || kind === 'array') {
       const inner = tableOf({ initializer: value });
       if (typeof inner === 'object' && inner.kind === 'object' && inner.frozen)
         return inner.entries.every((entry) => known(entry.value));
@@ -318,7 +591,7 @@ export function tableProblem(
     return known(value);
   };
   const unknown = entries
-    .flatMap(({ key, value }) => (key ? [key, value] : [value]))
+    .flatMap(({ key, value, row }) => (row ? row.entries.map((e) => e.value) : key ? [key, value] : [value]))
     .find((value) => !knownEntry(value));
   if (unknown)
     return (
@@ -350,7 +623,14 @@ export function tableProblem(
     use = namesOf(file)
       .get((binding.name as ts.Identifier).text)!
       .find((id) => {
-        if (id === binding.name || isLabel(id) || !bindingsOf(id).includes(binding.name as ts.Identifier)) return false;
+        if (
+          id === fill ||
+          id === binding.name ||
+          isLabel(id) ||
+          !bindingsOf(id).includes(binding.name as ts.Identifier)
+        )
+          return false;
+        if (view) return !viewUse(id, scratchLength !== undefined);
         const alias = id.parent;
         if (
           followAliases &&
