@@ -8,6 +8,7 @@ import {
   booleanContradiction,
   classify,
   floating,
+  integerInput,
   roundedComparison,
   promote,
   promoted,
@@ -241,4 +242,9 @@ test('round comparisons use exact half-integer boundaries in both directions', a
   expect(ctx.isTrue(await ctx.simplify(ctx.And(...goals)))).toBe(true);
   for (const bound of [0.5, 2 ** 52, -(2 ** 52), Number.MAX_VALUE])
     expect(roundedComparison('<', rounded(0.5), floating(fp(bound)))).toBeUndefined();
+});
+
+test('an empty disjunction is no integer test', async () => {
+  const ctx = await getContext();
+  expect(integerInput(ctx.Or())).toBeUndefined();
 });
