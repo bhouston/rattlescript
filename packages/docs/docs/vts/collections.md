@@ -38,6 +38,8 @@ The checker models each method exactly as JavaScript defines it, so `every` is t
 
 ## Copy or map with Array.from
 
+With `Array.from({ length: n }, (_, i) => i)`, the mapper gets `undefined` and the index at every position. The length must be a nonnegative integer no larger than 4294967295. The object literal must contain just the length property.
+
 For a dense array of scalars, `Array.from(xs)` creates a shallow copy in order. A mapper can read the element and its index, just as in `map`. For example, `Array.from(['a', 'bbb'], s => s.length)` gives `[1, 3]`. Both forms assume the standard array iterator. Custom iterators, strings and a `thisArg` are unsupported.
 
 ## Build an array with push

@@ -1383,6 +1383,24 @@ function chosen(
 export function chained(lowering: Lowering, scope: Scope, before: Stmt[]): Naming {
   const naming: Naming = (node, target) => {
     const name = hidden(lowering, 'part');
+    if (
+      ts.isObjectLiteralExpression(node) &&
+      node.properties.length === 1 &&
+      ts.isCallExpression(node.parent) &&
+      isArrayFrom(node.parent, lowering.checker) &&
+      node.parent.arguments[0] === node &&
+      node.parent.arguments.length === 2
+    ) {
+      const prop = node.properties[0]!;
+      if (ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === 'length') {
+        const loc = location(node);
+        const length = lowering.expected(prop.initializer, scope, executable, 'number');
+        const value = convert(nothing(false, loc), 'unknown', node);
+        scope.set(name, 'unknown[]');
+        before.push({ kind: 'const', name, loc, expr: { kind: 'filled', length, value, sort: 'unknown[]', loc } });
+        return { name };
+      }
+    }
     const records = created(lowering, node, name, scope);
     if (records?.path.array) {
       const { path } = records;

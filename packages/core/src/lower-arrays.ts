@@ -1179,7 +1179,8 @@ export function arrayValue(
       // iterate by code point, so an arbitrary iterable's length is not a count of its values.
       const { checker } = lowering;
       const message = 'Array.from needs a dense array of scalars with the standard iterator';
-      if (!checker.isArrayType(checker.getTypeAtLocation(input))) return fail(input, message);
+      if (!checker.isArrayType(checker.getTypeAtLocation(input)) && !(mapper && ts.isObjectLiteralExpression(input)))
+        return fail(input, message);
       const source = receiver(lowering, input, scope, mode, naming, mapper ? undefined : target);
       const sort = source && scope.get(source.name);
       if (!source || source.records || !isArray(sort)) return fail(input, message);
