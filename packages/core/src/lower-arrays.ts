@@ -41,6 +41,7 @@ import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { unwrap, frozenValue, projectedColumn, projectedPairs } from './constant-tables.js';
 import { constantTable, namedConstant, resolveSymbol, valueSymbol } from './module-scope.js';
+import { platformGlobal } from './library.js';
 import { constantTexts } from './lower-tables.js';
 import {
   convert,
@@ -582,39 +583,55 @@ export function tablePredicate(lowering: Lowering, node: ts.Expression, scope: S
     return;
   const method = node.expression.name.text;
   if (method !== 'some' && method !== 'every') return;
-  const table = constantTable(node.expression.expression, lowering.checker, lowering.constants);
-  if (
-    table?.kind !== 'array' ||
-    !table.entries.length ||
-    !table.entries.every((e) => e.part !== undefined || ts.isStringLiteralLike(e.value))
-  )
-    return;
+  const input = node.expression.expression;
   const loc = location(node);
   const literal = (value: number | string): Expr => ({ kind: 'literal', value, loc });
-  const { expr } = iterate(lowering, node, scope, mode, lowering.freshCallbackBinding(), 'string[]', method);
+  let sort: ArraySort = 'string[]';
+  let values: Expr[];
+  if (ts.isArrayLiteralExpression(input) && input.elements.length && !input.elements.some(ts.isSpreadElement)) {
+    const array = arrayValue(lowering, input, scope, mode);
+    if (array?.expr.kind !== 'elements') return;
+    sort = array.sort;
+    values = array.expr.values;
+  } else {
+    const table = constantTable(input, lowering.checker, lowering.constants);
+    if (
+      table?.kind !== 'array' ||
+      !table.entries.length ||
+      !table.entries.every((e) => e.part !== undefined || ts.isStringLiteralLike(e.value))
+    )
+      return;
+    values = table.entries.map((entry) => literal(entry.part ?? (entry.value as ts.StringLiteralLike).text));
+  }
+  const { expr } = iterate(lowering, node, scope, mode, lowering.freshCallbackBinding(), sort, method);
   if (expr.kind !== 'iterate') return;
   // Bind each known entry to the same checked callback body. JavaScript short-circuits in list order.
-  const tests = table.entries.map((entry, i): Expr => {
+  // Evaluate every initializer before short-circuiting the callback.
+  const names = values.map(() => lowering.freshCallbackBinding());
+  const tests = names.map((name, i): Expr => {
     const body: Expr = expr.position
       ? { kind: 'binding', name: expr.position, value: literal(i), body: expr.body, loc }
       : expr.body;
     return {
       kind: 'binding',
       name: expr.element,
-      value: literal(entry.part ?? (entry.value as ts.StringLiteralLike).text),
+      value: { kind: 'var', name, loc },
       body,
       loc,
     };
   });
   return {
     sort: 'boolean',
-    expr: tests.reduce((left, right): Expr => ({
-      kind: 'binary',
-      op: method === 'some' ? '||' : '&&',
-      left,
-      right,
-      loc,
-    })),
+    expr: values.reduceRight<Expr>(
+      (body, value, i) => ({ kind: 'binding', name: names[i]!, value, body, loc }),
+      tests.reduce((left, right): Expr => ({
+        kind: 'binary',
+        op: method === 'some' ? '||' : '&&',
+        left,
+        right,
+        loc,
+      })),
+    ),
   };
 }
 
@@ -648,6 +665,24 @@ export function iterate(
   if (!['every', 'some', 'find', 'findIndex', 'findLast', 'findLastIndex', 'map', 'flatMap', 'filter'].includes(method))
     fail(node, unsupportedMethod(method));
   const arrow = callbackArgument(lowering, node.arguments[from ? 1 : 0], scope);
+  if (
+    (method === 'some' || method === 'every') &&
+    !records &&
+    numeric(elementSort(sort)) &&
+    !node.typeArguments &&
+    node.arguments.length === 1 &&
+    arrow &&
+    ts.isPropertyAccessExpression(arrow) &&
+    arrow.name.text === 'isFinite' &&
+    platformGlobal(arrow.expression, lowering.checker) &&
+    arrow.expression.text === 'Number' &&
+    builtIn(lowering.checker.getSymbolAtLocation(arrow.name)?.valueDeclaration)
+  ) {
+    const element = lowering.freshCallbackBinding();
+    const body: Expr = { kind: 'math', method: 'isFinite', args: [{ kind: 'var', name: element, loc }], loc };
+    const expr: Expr = { kind: 'iterate', method, name, element, body, loc };
+    return { sort: undefined, expr };
+  }
   if (
     method === 'filter' &&
     !records &&
