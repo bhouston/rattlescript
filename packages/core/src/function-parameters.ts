@@ -116,7 +116,25 @@ export function functionType(
   const found = functionDeclaration(param, checker);
   if (!found) return;
   const { signature, declaration } = found;
-  if (!ts.isIdentifier(param.name) || !pureParameters(param.parent).includes(param.name.text))
+  const result = checker.getReturnTypeOfSignature(signature);
+  // An effectful callback may close over any of the caller's objects. The engine also
+  // checks the complete lowered body and its callees for observations of shared state.
+  const scalar = (p: ts.ParameterDeclaration) =>
+    !!(
+      checker.getTypeAtLocation(p).flags &
+      (ts.TypeFlags.NumberLike |
+        ts.TypeFlags.BigIntLike |
+        ts.TypeFlags.BooleanLike |
+        ts.TypeFlags.StringLike |
+        ts.TypeFlags.Boolean)
+    );
+  const effect =
+    result.flags & ts.TypeFlags.Void &&
+    ts.isFunctionDeclaration(param.parent) &&
+    !!param.parent.body &&
+    param.parent.parameters.every((p) => p === param || scalar(p)) &&
+    declaration.parameters.every(scalar);
+  if (!ts.isIdentifier(param.name) || (!effect && !pureParameters(param.parent).includes(param.name.text)))
     fail(
       param,
       `A call of ${param.name.getText()} could change something or give another result each time. If callers only pass functions that change nothing, always return and give the same result for the same arguments, add @pure ${param.name.getText()} to the contract`,
@@ -175,7 +193,6 @@ export function functionType(
     ...(found.nullable && { nullable: true as const }),
     ...(Object.keys(alternatives).length && { alternatives }),
   };
-  const result = checker.getReturnTypeOfSignature(signature);
   if (result.flags & ts.TypeFlags.Void) return { ...input, sort: 'boolean', void: true };
   const note = declaration.type;
   if (
@@ -294,6 +311,37 @@ export function parameterCall(
   if (index === 1) arrays.push('item 1');
   const sort = index === 1 ? type.second! : type.sort;
   const loc = location(node);
+  if (type.void && !pureParameters(lowering.declaration).includes(name)) {
+    if (!runs(lowering, mode)) fail(node, 'A callback with effects can only be called in executable code');
+    const params = type.params.map((input, i) => {
+      if (isArray(input) || isCollection(input))
+        return fail(node, 'Pass only scalar values to a callback with effects');
+      return { name: 'arg' + i, sort: input };
+    });
+    // A statement discards the dummy Boolean. Evaluate each argument, including its
+    // safety obligations, and account for the possibility of an exception.
+    return {
+      sort,
+      expr: {
+        kind: 'external',
+        loc,
+        receiver: '',
+        args,
+        spec: {
+          name: '#effectCallback',
+          params,
+          fields: new Set(),
+          float64: true,
+          sort,
+          requires: [],
+          ensures: [],
+          calculated: true,
+          throws: true,
+          declaration: { ...loc, name, declaration: node.expression.getText() },
+        },
+      },
+    };
+  }
   const expr: Expr = { kind: 'apply', loc, name: [name, ...arrays].join(', '), sort, args };
   if (!type.nullable) return { sort, expr };
   const value: Expr = { kind: 'var', name, loc };
