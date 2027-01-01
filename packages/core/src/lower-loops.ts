@@ -475,6 +475,54 @@ function startsAt(lowering: Lowering, node: ts.IterationStatement, name: string,
 
 // `for (const x of xs)` over a readonly array parameter or const array local reads `xs[k]` for a
 // counter k from 0 to xs.length. `for (const [i, x] of xs.entries())` names k.
+// On a dense, unchanged array a synchronous forEach visits exactly the
+// elements of for...of. Preserve the original symbols in the body and binding.
+export function forEachLoop(
+  lowering: Lowering,
+  node: ts.ExpressionStatement,
+  call: ts.CallExpression,
+  scope: Scope,
+): Stmt[] | undefined {
+  const access = call.expression;
+  const [arrow] = call.arguments;
+  if (
+    !ts.isPropertyAccessExpression(access) ||
+    access.name.text !== 'forEach' ||
+    access.questionDotToken ||
+    call.questionDotToken ||
+    !ts.isIdentifier(access.expression) ||
+    !isArray(scope.get(lowering.irName(access.expression))) ||
+    !lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(access.expression)) ||
+    call.arguments.length !== 1 ||
+    !arrow ||
+    !ts.isArrowFunction(arrow) ||
+    arrow.modifiers?.length ||
+    !ts.isBlock(arrow.body) ||
+    arrow.parameters.length !== 1
+  )
+    return;
+  const param = arrow.parameters[0]!;
+  if (param.dotDotDotToken || param.initializer || !ts.isIdentifier(param.name)) return;
+  const unsafe = (n: ts.Node): boolean =>
+    ts.isReturnStatement(n) ||
+    ts.isCallExpression(n) ||
+    ts.isFunctionLike(n) ||
+    ts.isVariableStatement(n) ||
+    ts.isElementAccessExpression(n) ||
+    ts.isPropertyAccessExpression(n) ||
+    ts.isThrowStatement(n) ||
+    !!ts.forEachChild(n, unsafe);
+  if (unsafe(arrow.body)) return;
+  const list = ts.factory.createVariableDeclarationList(
+    [ts.factory.createVariableDeclaration(param.name)],
+    ts.NodeFlags.Const,
+  );
+  const visit = ts.factory.createForOfStatement(undefined, list, access.expression, arrow.body);
+  ts.setTextRange(visit, node);
+  Object.assign(visit, { parent: node.parent });
+  return iterateOver(lowering, visit, scope, access.expression);
+}
+
 export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope): Stmt[] {
   const source = node.expression;
   if (node.awaitModifier) return forAwait(lowering, node, scope);

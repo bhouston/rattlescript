@@ -497,6 +497,12 @@ A synchronous parameter used for its function metadata supplies stable data fiel
 
 ## 4. Execute symbolically
 
+In an executable array callback, `parseFloat` and `Number.parseFloat` use a fresh function from strings to binary64 values at each call site. This preserves the dependency on the callback argument. The ES pack allows any number, including NaN, for a parsed string.
+
+Inside a callback or quantifier, `trim` preserves the empty string. For other inputs it gives a string that depends on the input, with no additional assumptions. The lowering of a callback pattern such as `const [from, to] = item.split("/")` binds the source once and gives each name the same missing-part checks as a direct read.
+
+An array callback can use a nested string array `indexOf` search, JSON quoting of a string or a checked, closed unary string helper. The search result is an uninterpreted function of the string sought, fresh at each call site. Quoting and string helpers use uninterpreted functions of the input. This lets the caller reason about the surrounding array length without assuming facts about a free callback index. The helper remains a dependency and must verify without preconditions.
+
 The frontend recognizes `Array.from(text).reverse().join('')` as one string operation on a fresh array, `reverseCodePoints`. For a literal the engine reverses whole code points. For a symbolic input it preserves UTF-16 length and leaves strings of at most one code unit unchanged. Reversing twice need not restore unpaired surrogates.
 
 `solve` in [engine.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/engine.ts) first calls `validate` in [validate.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/validate.ts). It checks that names are declared once and before use, that sorts agree, that every jump has a target and that calls match a signature. It also reads code that no execution can reach, which the engine skips. A function that fails has no proof, and neither have its callers. Its diagnostic asks for a report, because only a bug in the lowering can cause it. When lowering already refused a callee, the validator can lack the sort of a result such as `f().slice(2)`. In that case it leaves the missing dependency to `solve`, which rejects the caller.

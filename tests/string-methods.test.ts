@@ -194,11 +194,8 @@ export function f(xs: readonly string[]): boolean { return xs.every((x) => x.tri
 export function g(s: string): boolean { return true; }
 /** @ensures implies(result && xs.length > 0, xs[0].split(',')[0] === xs[0]) */
 export function h(xs: readonly string[]): boolean { return xs.every((x) => x.split(',')[0] === x.replaceAll(',', ',')); }`);
-  expect(report.verified).toEqual(['h']);
-  expect(report.messages).toEqual([
-    'String method trim is unsupported in a quantifier or an array callback',
-    'String method padEnd is unsupported in a quantifier or an array callback',
-  ]);
+  expect(report.verified).toEqual(['f', 'h']);
+  expect(report.messages).toEqual(['String method padEnd is unsupported in a quantifier or an array callback']);
 });
 
 test('guards a precondition with each method', async () => {
