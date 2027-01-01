@@ -821,6 +821,16 @@ function lowerWith(
       return rest.length === 1 && node.types.length === 2 ? orNull(declaredType(rest[0])) : undefined;
     }
     const type = namedType(node);
+    // The dictionary can be stored by identity. It declares no readable fields.
+    if (
+      type &&
+      globalName(type) === 'Record' &&
+      ts.isTypeReferenceNode(node) &&
+      node.typeArguments?.length === 2 &&
+      node.typeArguments[0]!.kind === ts.SyntaxKind.StringKeyword &&
+      node.typeArguments[1]!.kind === ts.SyntaxKind.AnyKeyword
+    )
+      return { sort: 'object', known: true, type: { file: node.getSourceFile(), name: '<object>', record: new Map() } };
     const elements = type?.element;
     if (elements && !elements.element && !elements.generic && methods.classDeclaration(elements))
       return { sort: 'object', array: true, elements, known: true };
