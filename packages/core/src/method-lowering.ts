@@ -1943,7 +1943,7 @@ function lowerWith(
           param.questionToken ||
           canBeOmitted(param) ||
           nullableDomain(commentType(param)) ||
-          copy.name.elements.some((e) => e.initializer || !ts.isIdentifier(e.name))
+          copy.name.elements.some((e) => e.initializer ?? !ts.isIdentifier(e.name))
         )
           fail(param, 'Use a required object pattern without defaults in a standalone synchronous method');
         const shape = patternShape(copy.name, commentType(copy), checker, policy);
