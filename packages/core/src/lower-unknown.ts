@@ -22,6 +22,7 @@ import {
   type Stmt,
   tags,
 } from '@verifyscript/ir';
+import { nodeImport } from './lower-node-classes.js';
 import { platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, type Lowering, type Mode } from './lowering.js';
@@ -561,6 +562,8 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
     return { sort: 'string', expr: { kind: 'binding', name, value, body, loc } };
   }
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) {
+    if (nodeImport(node.right, checker) === 'Stream')
+      return test('instanceof', 'node:stream.Stream', tested(lowering, 'instanceof', node.left, scope, mode));
     if (!platformGlobal(node.right, checker))
       fail(
         node.right,

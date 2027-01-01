@@ -162,6 +162,7 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
+import { nodeClass, nodeImport, nodeObject } from './lower-node-classes.js';
 import { counterCache } from './module-cache.js';
 import { forgetPage } from './page-state.js';
 import { matchRead, matchReads, patternArgument } from './lower-matches.js';
@@ -1113,6 +1114,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const name = lowering.freshCallbackBinding();
     return { ...value, expr: checked(name, value.expr, holds, 'Type invariant failed: never', loc) };
   }
+  const platformObject = nodeObject(lowering, node, scope, mode);
+  if (platformObject) return platformObject;
   const simple = scalar(
     node,
     loc,
@@ -3339,6 +3342,15 @@ export function lower(
     if (use.module && library) {
       if (use.name === '*' && use.node === node)
         fail(node, 'A namespace import can only be used to name its exports, as in m.f()');
+      const builtinClass = !type && nodeImport(node, checker);
+      if (
+        builtinClass &&
+        (builtinClass !== 'http' ||
+          (ts.isPropertyAccessExpression(node.parent) && node.parent.name.text === 'globalAgent'))
+      ) {
+        if (!library.approves(use.module.text)) fail(node, 'The contracts of ' + use.module.text + ' are not approved');
+        return;
+      }
       const from = use as LibraryUse;
       try {
         if (type) declaration = schemaTypeName(use.symbol, checker) ?? library.declaration(from, true);
@@ -3961,6 +3973,16 @@ export function lower(
             continue;
           }
           const given = checker.getTypeAtLocation(param);
+          if (
+            !external &&
+            !trusted &&
+            !param.initializer &&
+            !param.dotDotDotToken &&
+            nodeClass(checker.getNonNullableType(given), 'Agent')
+          ) {
+            params.push({ name: id, sort: nullable(identitySort, nilOf(given)) });
+            continue;
+          }
           if (!external && !trusted && !param.initializer && !param.dotDotDotToken && opaquePlatformInput(given)) {
             params.push({ name: id, sort: 'unknown' });
             continue;
@@ -4274,7 +4296,9 @@ export function lower(
           (float64 && !numericPolicy.mixed)
         );
         // Nothing reads a field of a Date or a function.
-        const identityResult = identity?.identities.has(checker.getNonNullableType(result));
+        const identityResult =
+          identity?.identities.has(checker.getNonNullableType(result)) ||
+          (plain && !external && nodeClass(checker.getNonNullableType(result), 'AsyncLocalStorage'));
         const written = resultAnnotation(node, checker);
         const unionResult =
           plain && !external && !givesPromise(node) ? arrayUnion(written, result, checker, numericPolicy) : undefined;
