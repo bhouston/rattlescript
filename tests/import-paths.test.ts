@@ -382,6 +382,7 @@ test.each<[string, Files, object?]>([
       'src/m.d.ts': anyModule.replace('*', '*.frag'),
     },
   ],
+  ['./a.svg', { 'src/a.svg': '<svg/>', 'src/m.d.ts': anyModule.replace('*', '*.svg') }],
   ['./a.css?raw', { 'src/a.css': '', 'src/m.d.ts': anyModule.replace('*', '*?raw') }],
   [
     './a.css',
@@ -611,4 +612,20 @@ test('valid JSON does not excuse a package alias that could run code', async () 
   );
   expect(report.verified).toEqual([]);
   expect(report.messages.join()).toContain('this is the package being checked');
+});
+
+test('an SVG component, a loader query and a competing script cannot supply a URL', async () => {
+  const declaration = anyModule.replace('*', '*.svg');
+  const files = { 'src/a.svg': '<svg/>', 'src/a.ts': useAsset('./a.svg'), 'src/m.d.ts': declaration };
+  const wrong = await check({ ...files, 'src/a.ts': files['src/a.ts'].replace('>= 0', '> 0') });
+  expect(wrong).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+  const ambiguous = await check({ ...files, 'src/a.svg.js': replaces });
+  expect(ambiguous.messages.join()).toContain('Ambiguous relative import');
+  for (const changed of [
+    { 'src/m.d.ts': declaration.replace('string', '() => string') },
+    { 'src/m.d.ts': declaration.replace('string', 'any') },
+    { 'src/a.ts': useAsset('./a.svg?component'), 'src/m.d.ts': declaration.replace('*.svg', '*.svg?component') },
+  ]) {
+    expect((await check({ ...files, ...changed })).messages.join()).toContain('A bundler can load a .svg file as code');
+  }
 });

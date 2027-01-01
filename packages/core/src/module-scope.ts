@@ -1570,6 +1570,28 @@ export function describesAsset(source: ts.SourceFile, path: string, declared: ts
   return !!asset && declared.every((d) => !ts.isSourceFile(d) || (d.isDeclarationFile && resolve(d.fileName) === own));
 }
 
+// Some bundlers turn SVG files into components. Only accept the URL form declared specifically for SVG.
+function svgUrl(
+  path: string,
+  clause: ts.ImportClause | undefined,
+  declared: ts.Declaration[] | undefined,
+  checker: ts.TypeChecker,
+) {
+  const module = declared?.[0];
+  return (
+    path.endsWith('.svg') &&
+    !path.includes('?') &&
+    clause?.name &&
+    !clause.namedBindings &&
+    declared?.length === 1 &&
+    module &&
+    ts.isModuleDeclaration(module) &&
+    module.name.text === '*.svg' &&
+    checker.getTypeAtLocation(clause.name).flags === ts.TypeFlags.String &&
+    assetFile(clause.getSourceFile().fileName, path, /\.svg$/)
+  );
+}
+
 /** Check that an import or re-export can only mean the module that TypeScript reads. */
 export function checkModule(
   node: ts.ImportDeclaration | ts.ExportDeclaration,
@@ -1604,7 +1626,7 @@ export function checkModule(
     if (isNative(source) || proofImport(node)) {
       if (!target || !isNative(target) || resolved !== requested + '.ts' || !named!.length)
         fail(node, 'Expected a named native proof import');
-    } else if (!describesAsset(source, path, declared)) {
+    } else if (!describesAsset(source, path, declared) && !svgUrl(path, clause, declared, checker)) {
       const extension = extensionOf(path.replace(/\?.*$/s, ''));
       if (declared && !target && extension && !implementationFile(extension) && !assetExtension.test(extension))
         fail(

@@ -132,7 +132,9 @@ A file such as `style.d.css.ts` next to `style.css` works too, with `allowArbitr
 | Video  | `.mp4`, `.webm`, `.ogv`, `.mov`, `.m4v`                                                                                               |
 | Text   | `.txt`, `.csv`, `.tsv`                                                                                                                |
 
-Any other file, such as `.svg`, `.vue` or `.wasm`, is rejected, because a bundler can load it as code.
+A default import such as `import icon from './icon.svg'` also works when `declare module '*.svg'` gives the default export the type `string`. Check that the bundler supplies a URL and runs no component code. Loader queries and component declarations are unsupported.
+
+Any other file, such as `.vue` or `.wasm`, is rejected, because a bundler can load it as code.
 
 ## Path aliases
 
