@@ -555,26 +555,27 @@ function narrowed(lowering: Lowering, node: ts.Expression, value: Typed, mode: M
 
 // Keep the ordinary bounds obligation unless this use (or a use of the inferred const)
 // explicitly handles absence. TypeScript normally types xs[i] as the element type.
-function testsMissingIndex(lowering: Lowering, node: ts.Expression, scope: Scope): boolean {
+// A return that takes undefined counts only with `returns`.
+function testsMissingIndex(lowering: Lowering, node: ts.Expression, scope: Scope, returns = true): boolean {
   const { parent } = node;
-  if (ts.isParenthesizedExpression(parent)) return testsMissingIndex(lowering, parent, scope);
+  if (ts.isParenthesizedExpression(parent)) return testsMissingIndex(lowering, parent, scope, returns);
   if (ts.isBinaryExpression(parent)) {
     const op = parent.operatorToken.getText();
     // Between booleans, || is a test and no fallback.
     if (op === '||' && lowering.checker.getTypeAtLocation(node).flags & ts.TypeFlags.BooleanLike) return false;
     // The right operand is itself the value, as xs[j] in `xs[i] || xs[j] || 0`.
-    if (op === '??' || op === '||') return parent.left === node || testsMissingIndex(lowering, parent, scope);
+    if (op === '??' || op === '||') return parent.left === node || testsMissingIndex(lowering, parent, scope, returns);
     return /^[!=]==?$/.test(op) && isUndefined(lowering, parent.left === node ? parent.right : parent.left, scope);
   }
   if (ts.isPrefixUnaryExpression(parent)) return parent.operator === ts.SyntaxKind.ExclamationToken;
   if (ts.isConditionalExpression(parent))
-    return parent.condition !== node && testsMissingIndex(lowering, parent, scope);
+    return parent.condition !== node && testsMissingIndex(lowering, parent, scope, returns);
   if (ts.isTypeOfExpression(parent)) return true;
   if (
     parent === lowering.declaration ||
     (ts.isReturnStatement(parent) && ts.findAncestor(parent, ts.isFunctionLike) === lowering.declaration)
   )
-    return !lowering.methods && !lowering.fn.arrayResult && !!sortParts(lowering.fn.sort).undefined;
+    return returns && !lowering.methods && !lowering.fn.arrayResult && !!sortParts(lowering.fn.sort).undefined;
   if (
     !ts.isVariableDeclaration(parent) ||
     !ts.isIdentifier(parent.name) ||
@@ -585,14 +586,13 @@ function testsMissingIndex(lowering: Lowering, node: ts.Expression, scope: Scope
   const type = parent.type ?? commentType(parent);
   if (type && !nilOf(lowering.checker.getTypeFromTypeNode(type)).undefined) return false;
   const symbol = lowering.checker.getSymbolAtLocation(parent.name);
+  const uses = (namesOf(node.getSourceFile()).get(parent.name.text) ?? []).filter(
+    (use) => use.pos > parent.end && symbol && lowering.checker.getSymbolAtLocation(use) === symbol,
+  );
+  // Returning the const says nothing about its other uses, as in `f(x); return x`, which still need the element.
   return (
-    !!symbol &&
-    (namesOf(node.getSourceFile()).get(parent.name.text) ?? []).some(
-      (use) =>
-        use.pos > parent.end &&
-        lowering.checker.getSymbolAtLocation(use) === symbol &&
-        testsMissingIndex(lowering, use, scope),
-    )
+    uses.some((use) => testsMissingIndex(lowering, use, scope, false)) ||
+    (uses.length > 0 && uses.every((use) => testsMissingIndex(lowering, use, scope, returns)))
   );
 }
 
