@@ -20,6 +20,8 @@ Find the package or module responsible for a task below. [The pipeline in code](
 | [scripts](https://github.com/bhouston/verifyscript/tree/main/scripts), [studies](https://github.com/bhouston/verifyscript/tree/main/studies) | Self-verification, the search for false proofs, package checks, latency and library studies                     |
 | [skills](https://github.com/bhouston/verifyscript/tree/main/skills)                                                                          | Instructions for AI agents that write contracts                                                                 |
 
+The executable in `cli.ts` runs `cli-worker.ts` in a separate process. During verification `recovery.ts` sends completed function outcomes to the parent so it can report partial results if the worker fails.
+
 The CLI's `load-config.ts` discovers a trusted configuration module, loads it with jiti and validates it against the schema in `config.ts`. The latter exposes `defineConfig` through `verifyscript/config`. The CLI applies defaults before invoking the command handler. Core APIs do not load executable configuration.
 
 The [TLA-ts exporter](https://github.com/bhouston/verifyscript/blob/main/packages/cli/src/export-tla.ts) shares the CLI's `test-plan.ts` contract reader with `vsc test`. It generates a bounded model for an external checker without running the verification pipeline.

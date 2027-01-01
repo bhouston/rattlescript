@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createVerificationSession, type ContractSummary, type Options, type Project } from '@verifyscript/core';
 import { leftOut, nullChecks, printReport } from './cli-shared.js';
+import { monitor, recovery } from './recovery.js';
 import { printError } from './crash-report.js';
 
 const missing = 'missing';
@@ -87,6 +88,7 @@ export async function watch(
     try {
       if (error) throw error;
       const { files, compilerOptions, skipped } = project!;
+      monitor(options, false);
       const report = await session.verify(files, { ...options, compilerOptions, otherFiles: skipped });
       printReport(
         { ...report, summaries, ...leftOut(project!), ...nullChecks(compilerOptions) },
@@ -94,6 +96,7 @@ export async function watch(
         false,
         options.warnNumberTypes,
       );
+      recovery.send?.({ done: true });
       // ponytail: an edit to a new declaration file during its first run is missed until the next edit.
       declarations = report.declarations;
       stamps = new Map([...inputs(declarations), ...stamps]);

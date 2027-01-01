@@ -10,6 +10,7 @@ import {
   verificationOptions,
   printReport,
 } from '../cli-shared.js';
+import { monitor } from '../recovery.js';
 import { progress } from '../progress.js';
 import { watch } from '../watch.js';
 import {
@@ -234,6 +235,7 @@ export const command = defineCommand({
       ? progress(args.reporter === 'plain')
       : undefined;
     const project = load();
+    if (args.initProof === undefined) monitor(options, !!(json || args.assumptions || args.evidence));
     const { files, compilerOptions, skipped } = project;
     Object.assign(options, { compilerOptions, otherFiles: skipped });
     const rest = { requireCore: args.requireCore, summaries, ...leftOut(project), ...nullChecks(compilerOptions) };
@@ -290,7 +292,11 @@ export const command = defineCommand({
       const events: Parameters<NonNullable<typeof options.onStudy>>[0][] = [];
       options.onStudy = (event) => events.push(event);
       let retries = 0;
-      options.onFrameRetry = () => retries++;
+      const reset = options.onFrameRetry;
+      options.onFrameRetry = () => {
+        reset?.();
+        retries++;
+      };
       let attempts = 0;
       let resources = 0;
       options.onQuery = (q) => {

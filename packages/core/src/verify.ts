@@ -54,7 +54,7 @@ export interface Options {
    */
   queryResourceLimit?: number;
   /**
-   * Limit of processor time per solver attempt in milliseconds. Defaults to 60000. This is a backstop for a solver
+   * Limit of processor time per solver attempt in milliseconds. Defaults to 10000. This is a backstop for a solver
    * that hangs. A low value makes the result depend on the machine, so use `queryResourceLimit` to limit work.
    */
   queryTimeoutMs?: number;
@@ -74,6 +74,8 @@ export interface Options {
       | { name: string; status: 'checking' | 'failed' }
       | { name: string; status: 'verified'; summary: ContractSummary; mayThrow: boolean },
   ) => void;
+  /** Publish progress immediately. Discard earlier events when onFrameRetry fires. */
+  onAttemptProgress?: Options['onProgress'];
   /** Receive clause counts for each verified declaration, including reused proofs. */
   onSummary?: (summary: ContractSummary) => void;
   /** Require an explicit ensures clause other than literal true on every executable value-returning function. */
@@ -367,6 +369,7 @@ export function createVerificationSession() {
           proofLevels: config.proofLevels,
           onStudy: config.onStudy,
           onProgress: config.onProgress,
+          onAttemptProgress: config.onAttemptProgress,
           onSummary: config.onSummary,
           onCheckedFrame: config.onCheckedFrame,
           onFrameRetry: config.onFrameRetry,

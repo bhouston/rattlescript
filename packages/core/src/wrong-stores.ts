@@ -1905,8 +1905,8 @@ export function wrongStores(
       (type, other) => maySame(type)(other),
       (type) => outside.shapeOf(type),
     ));
-  const elsewhere = apart.length ? outsideStores(files, checker, generated, apart) : undefined;
-  const outside = outsideStores(files, checker, generated, undefined, elsewhere);
+  const elsewhere = apart.length ? outsideStores(files, program, generated, apart) : undefined;
+  const outside = outsideStores(files, program, generated, undefined, elsewhere);
   // A generic assertion erases the origin of a dictionary in the type of (this.table as any)[key].
   // Readonly alone is insufficient: a constructor, a subclass or an unchecked cast can replace the field.
   const privateTables = new Map<ts.Identifier, boolean>();
