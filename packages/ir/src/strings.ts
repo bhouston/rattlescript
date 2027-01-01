@@ -284,11 +284,23 @@ function unitIn(s: Seq, needle: Seq, found: Bool, lemma: (fact: Bool) => void): 
   return found;
 }
 
-/** Whether a term is the part of `s` from the start to some position. */
+/** A choice of prefixes is a prefix. A branch can keep all of the original text. */
 function startOf(part: Seq, s: Seq): boolean {
-  if (!s.ctx.isApp(part) || part.decl().kind() !== Op.Z3_OP_SEQ_EXTRACT) return false;
-  const [source, from] = part.children() as [Seq, Arith, Arith];
-  return source.eqIdentity(s) && from.eqIdentity(s.ctx.Int.val(0));
+  const pending = [part];
+  const seen = new Set<number>();
+  for (const value of pending) {
+    if (value.eqIdentity(s) || seen.has(value.id())) continue;
+    seen.add(value.id());
+    if (!s.ctx.isApp(value)) return false;
+    if (value.decl().kind() === Op.Z3_OP_ITE) {
+      pending.push(value.arg(1) as Seq, value.arg(2) as Seq);
+      continue;
+    }
+    if (value.decl().kind() !== Op.Z3_OP_SEQ_EXTRACT) return false;
+    const [source, from] = value.children() as [Seq, Arith, Arith];
+    if (!source.eqIdentity(s) || !from.eqIdentity(s.ctx.Int.val(0))) return false;
+  }
+  return true;
 }
 
 /** Methods whose result for constants is a constant too, so that more is known of what code does with it. */

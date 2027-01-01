@@ -63,6 +63,29 @@ export function subject(text: string): number { return text.indexOf('b/', 1); }`
     witness: {},
   },
   {
+    title: 'keeping the host or slicing off its port always returns a prefix',
+    source: `/** @requires host.length > 0
+ * @ensures target: host.startsWith(result) */
+export function subject(host: string): string {
+  if (host[0] === '[') return host.slice(0, host.indexOf(']') + 1);
+  const port = host.indexOf(':');
+  return port === -1 ? host : host.slice(0, port);
+}`,
+    property: 'host.startsWith(result)',
+    replacement: "host.startsWith(result) && (host !== 'x' || result.length < host.length)",
+    witness: { host: '"x"' },
+  },
+  {
+    title: 'both choices have to be prefixes',
+    source: `/** @ensures target: s.startsWith(result) */
+export function subject(s: string, keep: boolean): string {
+  return keep ? s : s.slice(0, 1);
+}`,
+    property: 's.startsWith(result)',
+    replacement: "s.startsWith(keep ? result : 'a')",
+    witness: { keep: 'false' },
+  },
+  {
     title: 'a slice up to an unsigned index is a prefix',
     source: `/** @ensures target: key.startsWith(result) */
 export const subject = (key: string) => key.slice(0, key.indexOf('@') >>> 0);`,
