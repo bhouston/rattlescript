@@ -21,12 +21,27 @@ import {
 } from './library.js';
 import { checkerOptions, platformPacks, redeclarations, resolveImports } from './project.js';
 import { annotateDeclarations } from './library-imports.js';
-import { declarationFile, implementationFile, javascriptFile, sourceOfMethod, urlScripts } from './extensions.js';
+import {
+  declarationFile,
+  implementationFile,
+  javascriptFile,
+  sourceOfMethod,
+  typescriptFile,
+  urlScripts,
+} from './extensions.js';
 import { moduleSpecifier } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { checkedImport, nativeSources } from './proof-imports.js';
 import { globalTypes, withNumericTypes } from './jsdoc-numeric.js';
-import { annotate, contractSpelling, tagWarnings, withoutExamples, type Rejection } from './jsdoc.js';
+import {
+  annotate,
+  contractSpelling,
+  exportClauses,
+  remapAnnotation,
+  tagWarnings,
+  withoutExamples,
+  type Rejection,
+} from './jsdoc.js';
 import type { CheckedSignature } from './lowering.js';
 import { MethodSources } from './method-source.js';
 import { confusedLimit, limitName, hasContractTag } from './contract-expression.js';
@@ -440,10 +455,12 @@ function rewriteProgram(
     if (!parsed) {
       // Use the proposed text in both passes, including the original class
       // declarations used to map method diagnostics back to the source.
-      const loaded =
+      const input =
         proposal !== undefined && path === inputs.proposed
           ? hideExamples(ts.createSourceFile(path, proposal, format, true), format)
           : read(path, format, ...args);
+      const moved = input && !input.isDeclarationFile && implementationFile(path) ? exportClauses(input) : undefined;
+      const loaded = moved ? ts.createSourceFile(path, moved.text, format, true) : input;
       if (loaded && definitions.includes(path)) {
         if (projectPacks.has(path)) return annotateDeclarations(packForChecker(loaded), format);
         packSources.set(path, loaded);
@@ -454,11 +471,18 @@ function rewriteProgram(
         });
       }
       if (loaded && !classes && !loaded.isDeclarationFile && implementationFile(path) && inputs.files.includes(path))
-        spelling.set(path, tagWarnings(loaded));
+        spelling.set(path, moved ? tagWarnings(loaded).map(moved.back) : tagWarnings(loaded));
       // Read the same clauses for shadowing checks and for proof generation.
       const normalized = loaded && !loaded.isDeclarationFile && implementationFile(path) && contractSpelling(loaded);
       const original = normalized ? ts.createSourceFile(path, normalized, format, true) : loaded;
-      if (!projected && original && implementationFile(path) && original.statements.some(ts.isClassDeclaration))
+      if (
+        !projected &&
+        original &&
+        implementationFile(path) &&
+        (original.statements.some(ts.isClassDeclaration) ||
+          (typescriptFile.test(path) &&
+            original.statements.some((s) => ts.isFunctionDeclaration(s) && hasContractTag(s))))
+      )
         classFiles.set(path, original);
       if (original?.isDeclarationFile && !platformFile(original)) return annotateDeclarations(original, format);
       if (!original || original.isDeclarationFile || !implementationFile(path)) return original;
@@ -487,6 +511,7 @@ function rewriteProgram(
         methodSources,
         classesOnly,
       );
+      if (moved && annotated) annotated = remapAnnotation(annotated, moved.back);
       const found = projected && annotated && !('message' in annotated) ? literalInstance(path, original) : undefined;
       if (found) {
         // The file names of the problems say that their positions are those of the source.

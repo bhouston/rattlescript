@@ -206,7 +206,7 @@ test('explains imports in isolated functions', async () => {
 test.each([
   ['requires', 'x >= 0 - must be small'],
   ['requires', 'x >= 0, always'],
-  ['requires', 'x >= 0 &&\n *   x < 5'],
+  ['requires', 'x >= 0 &&\n *   x < 5 or so'],
   ['ensures', 'result === x the same value'],
   ['decreases', 'x the count'],
 ])('reports one message for extra text in @%s %j', async (tag, text) => {
@@ -214,7 +214,7 @@ test.each([
     `/**\n * @param {number} x\n * @returns {number}\n * @${tag} ${text}\n */\nexport function f(x) { return x; }\n`,
   );
   const split = tag === 'decreases' ? '' : `, and split a long condition into several @${tag} tags`;
-  const message = `Expected one expression on one line after @${tag}. Put notes above the tags${split}`;
+  const message = `Expected one expression ${tag === 'decreases' ? 'on one line ' : ''}after @${tag}. Put notes above the tags${split}`;
   for (const isolated of [false, true])
     expect((await verify([source], { isolated })).diagnostics).toEqual([
       expect.objectContaining({ message, line: 4, column: 4 }),

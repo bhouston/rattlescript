@@ -425,6 +425,25 @@ test('the numeric names of a project are not the ones of this package', async ()
   expect(report.messages.join()).toMatch(/cannot replace/);
 });
 
+test('a caller of the verifier sees its API beside contract helpers', async () => {
+  const run = (claim: string) =>
+    check({
+      'a.ts': `import { verify } from '@verifyscript/core';
+/** @ensures ${claim} */
+export function some(files: number): boolean {
+  return files > 0;
+}
+export const run = () => verify(['a.ts']);`,
+      'tsconfig.json': config({ module: 'esnext', moduleResolution: 'bundler', lib: ['esnext', 'dom'] }),
+      'node_modules/@verifyscript/core/index.d.ts': fake,
+    });
+  expect(await run('result === (files > 0)')).toEqual({
+    verified: ['some'],
+    messages: [expect.stringContaining('found Promise')],
+  });
+  expect((await run('result !== (files > 0)')).messages.join()).toContain('Postcondition failed');
+});
+
 test('the editor types of this package keep their meaning in TypeScript', async () => {
   const files = { 'tsconfig.json': config({ types: ['@verifyscript/core/jsdoc'] }) };
   const code = (body: string) => `/** @ensures true */\nexport function f(x: float64): int { return ${body}; }\n`;
