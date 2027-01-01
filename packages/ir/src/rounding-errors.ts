@@ -1,4 +1,5 @@
 import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type Expr as Z3Expr, type FP } from 'z3-solver';
+import { safe } from './terms.js';
 import * as fp from './float64.js';
 import {
   arithmetic,
@@ -94,6 +95,14 @@ export function approximate(ctx: Context, formulas: Bool[]): Bool[] | undefined 
       ? ctx.ToReal(ctx.FreshConst(ctx.Int.sort(), '#whole') as Arith)
       : ctx.FreshConst(ctx.Real.sort(), '#real')) as unknown as Arith;
     facts.push(value.ge(real(min)), value.le(real(max)));
+    const integer = fp.promoted(t);
+    if (integer) {
+      // Outside the safe range promotion can discard low bits, so leave the exact value open.
+      const n = visit(integer) as Arith;
+      facts.push(safe(n).implies(value.eq(ctx.ToReal(n))));
+      rounded = true;
+      return value;
+    }
     const op = arithmetic.get(kind);
     if (kind === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) {
       rounded = true;
@@ -108,6 +117,19 @@ export function approximate(ctx: Context, formulas: Bool[]): Bool[] | undefined 
     const exact = x && y && exactly(op, t, x, y);
     if (exact) {
       rounded = true;
+      // Rounding is monotone and fixes each representable endpoint. The error
+      // bound alone would allow a tiny step past an endpoint, even at zero.
+      if (op === '+') facts.push(y.ge(0).implies(value.ge(x)), y.le(0).implies(value.le(x)));
+      if (op === '-') facts.push(x.ge(y).implies(value.ge(0)), x.le(y).implies(value.le(0)));
+      if (op === '*') {
+        const within = (a: Arith, b: Arith) =>
+          a
+            .ge(0)
+            .and(b.ge(0))
+            .and(b.le(1))
+            .implies(value.ge(0).and(value.le(a)));
+        facts.push(within(x, y), within(y, x));
+      }
       // The exact result has at most the size of the largest result, 2^e <= size < 2^(e + 1). There two neighbors have the
       // distance 2^(e - 52). A sum of subnormal numbers is exact, and any other subnormal result is off by at most 2^-1075.
       const size = Math.max(Math.abs(min), Math.abs(max));

@@ -78,6 +78,12 @@ test.each([
     "typeof d !== 'number' || Object.is(result, d)",
     "typeof d === 'number' || result > 0",
   ],
+  [
+    'd: Date | number | string',
+    'return +d;',
+    "(typeof d !== 'number' || Object.is(result, d)) && (!(d instanceof Date) || Object.is(result, d.getTime()))",
+    "typeof d !== 'number' || result === d",
+  ],
   ['d: Date', 'const e: Date | string = d; return +e;', 'Object.is(result, +d)', 'result !== +d'],
   ['d: unknown', 'return d instanceof Date ? +d : 0;', '!!d || result === 0', 'result === 0'],
   ['d: Date', 'return Number.isNaN(+d) ? 0 : valid(d);', 'Number.isNaN(+d) || result === +d', 'result === +d'],
@@ -876,3 +882,11 @@ export function subject(): number { return epoch; }`);
     expect(result.messages.join(' ')).toContain('whose value is unknown');
   },
 );
+
+test('a cast cannot hide a bigint from unary plus on a Date union', async () => {
+  const result = await check(`/** @requires typeof x === 'bigint'
+ * @ensures true */
+export function fromAny(x:any):number {return +(x as number|string|Date);}`);
+  expect(result.verified).toEqual([]);
+  expect(result.messages).toContain('Unary plus requires a Date, a number or a string here');
+});

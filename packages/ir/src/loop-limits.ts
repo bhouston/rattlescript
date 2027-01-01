@@ -206,18 +206,22 @@ export class LoopLimits {
         return [whole, floor.ge(x.floor), floor.le(up)];
       case '+':
       case '-': {
-        if (op === '-' && y && y.value === undefined && args[0]!.integer) {
-          // Within the safe range the floors of whole operands are exact, and so is their nonnegative difference.
+        if (y && y.value === undefined) {
+          // A sum or difference of safe integers stays whole. Up to the cutoffs it is exact,
+          // and any larger result rounds to the cutoff or beyond.
+          const fits = (z: Arith) => z.ge(Number.MIN_SAFE_INTEGER).and(z.le(Number.MAX_SAFE_INTEGER));
           const exact = ctx.And(
             x.nan.not(),
             y.nan.not(),
             x.fraction.not(),
             y.fraction.not(),
-            y.floor.ge(0),
-            y.floor.le(x.floor),
-            x.floor.le(Number.MAX_SAFE_INTEGER),
+            fits(x.floor),
+            fits(y.floor),
           );
-          limit.facts = limit.facts.and(exact.implies(ctx.And(limit.nan.not(), whole, floor.eq(x.floor.sub(y.floor)))));
+          const n = op === '+' ? x.floor.add(y.floor) : x.floor.sub(y.floor);
+          const top = ctx.Int.val(2n ** 53n);
+          const cut = ctx.If(n.gt(top), top, ctx.If(n.lt(top.neg()), top.neg(), n));
+          limit.facts = limit.facts.and(exact.implies(ctx.And(limit.nan.not(), whole, floor.eq(cut))));
           return;
         }
         if (!Number.isSafeInteger(y?.value)) return;
