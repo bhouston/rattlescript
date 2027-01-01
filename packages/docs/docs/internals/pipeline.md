@@ -534,6 +534,8 @@ For a tagged template, `taggedCall` in `lower-calls.ts` gives `functionCall` the
 
 **Constant patterns.** `regexProblem` in `module-scope.ts` refuses a constant whose object can reach other code. `constantText` calculates the text of a constant and of the arguments of `new RegExp`, and a use of such a constant lowers to a literal. For a constant with the `g` or `y` flag, `statefulCall` in `lower-matches.ts` drops the flag. A `test` is then the membership test and an unknown boolean, because a match from any `lastIndex` is a match somewhere in the text. So no statement has to forget a `lastIndex`. `afterReset` finds the calls that start at 0, for which the test alone is exact. For an isolated function, `onlyReads` checks the uses in the original file by name, without types.
 
+**Anchored regular expressions.** For a single start-anchored branch without multiline mode, `anchoredCharacter` checks whether its first required unit is a single ASCII character. When the exact match is unavailable, `matchTest` gives the solver the implication from a successful match to that prefix. Exact matches already expose their runs.
+
 **Optional match text.** For `/pattern/.exec(text)?.[0]`, `firstRead` evaluates the input once. A failed test gives `undefined`. A successful test gives a substring of the input, which may be empty.
 
 **Match fallbacks.** `firstRead` checks `(match && text) || fallback` as two conditions. It reads the text only on a match and selects the fallback for an empty string. A top-level capture with positive minimum length in a single branch of `exec` participates whenever that branch matches.
@@ -599,8 +601,6 @@ For a function with result type `any` that always returns an empty object litera
 **Properties on a local function.** `localFunctionField` uses a separate scalar local for each property of a function declared directly in the enclosing body. A single assignment there captures the value at the write. Reads need that assignment in scope. The function cannot escape or be captured, and built-in function properties are excluded.
 
 **Named helpers in an object.** `helperObject` follows a shorthand field such as `{ isString }` to a module function or a constant arrow. A private object must occur only as the receiver of a direct call to one of those functions. An object shared through an export needs `Object.freeze` because an importer could replace a property. `checkNames` records the target so the regular call lowering checks preconditions and uses the function's guarantees.
-
-**Anchored regular expressions.** For a single start-anchored branch without multiline mode, `anchoredCharacter` checks whether its first required unit is a single ASCII character. When the exact match is unavailable, `matchTest` gives the solver the implication from a successful match to that prefix. Exact matches already expose their runs.
 
 **Search loops.** For a private array of arrows or labelled patterns, `iterationTable` checks all uses of the table and the bound functions or patterns. For up to 16 entries, `searchTable` expands the conditional returns in source order. Each arrow call uses `inline` and each test uses the regular expression of its row.
 
@@ -1036,8 +1036,6 @@ For `vsc build`, `analyze` continues only if there are no diagnostics:
 
 **Static registry values.** For a method returning a spread of a new Set of `Object.values` of its own static dictionary, `registryValues` checks the class binding, static declaration, element type and global names. The return creates a fresh array with an arbitrary unsigned length. The field initializer does not imply an empty registry on later calls.
 
-`getterCaller` in `ts-classes.ts` projects a constant arrow that reads a local class parameter’s getter or compares it with a literal. The projection preserves the contract and checks the read on the same heap as the getter. It excludes earlier executable statements and skips untrusted declarations.
-
 **Accessor contracts.** `lowerMethod` checks static getters and setters without a receiver and rejects `this` and `super` there. A checked instance getter can return early after a comparison of plain fields, constants and literals. Executable reads of that getter rely on its separately checked contract, including the proof of each return path.
 
 **Boolean fields.** For an unannotated instance field initialized to `true` or `false`, `initialTypeNode` in `methods.ts` infers `boolean` if every store it finds gives a boolean literal. The usual checks for conflicting declarations and stores still apply.
@@ -1047,6 +1045,8 @@ For `vsc build`, `analyze` continues only if there are no diagnostics:
 When a field names a type alias for a union of string literals, `classesAsJavaScript` resolves the alias with TypeScript and puts its literals in the field annotation. Public and private fields then use the same checks on reads and writes as an inline union.
 
 **Global symbol slots.** In `module-writes.ts`, `namedWrites` keeps computed writes to `globalThis` in the write inventory, including direct casts and constant aliases. A direct write under an unknown text key can replace any built-in. For a constant text key, `builtin` checks the name itself. It does not mark text globals as replaced when the key comes from `Symbol.for`, a local factory returning that call, or an unchanged `symbol` parameter of a top-level module function. For the parameter case, calls in that file must supply registered symbols. External callers must respect the parameter type. A cleanup loop using `Reflect.deleteProperty` must enumerate symbols with `Object.getOwnPropertySymbols` and test a description prefix disjoint from `Symbol.` to exclude well-known symbols. Writes to built-in objects and their prototypes still count.
+
+`getterCaller` in `ts-classes.ts` projects a constant arrow that reads a local class parameter’s getter or compares it with a literal. The projection preserves the contract and checks the read on the same heap as the getter. It excludes earlier executable statements and skips untrusted declarations.
 
 **Accessors on plain objects.** In [wrong-stores.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/wrong-stores.ts), `accessorIn` checks the types of computed property keys and descriptor lists. TypeScript can retain a literal key or an accessor in a descriptor even across an import. The search checks assignments to a named descriptor map. It follows a named literal into an untyped variable, argument or result, through a prototype assignment and through the target of nested `Object.assign` calls. It also checks type predicates and casts of arrays or function results that can hide a getter. In isolated mode `constantKey` in `module-writes.ts` follows chains of local constants without the program's type checker.
 
