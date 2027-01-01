@@ -108,7 +108,11 @@ test.each([
     'f(g: (n: number | null) => boolean): boolean { return g(1); }',
     'number|null is unsupported'.replace('number', 'float64'),
   ],
-  ['@pure g', 'f(g: (...n: number[]) => boolean): boolean { return g(1); }', 'Only simple required parameters'],
+  [
+    '@pure g',
+    'f(g: (...n: number[]) => boolean): boolean { return g(...[1]); }',
+    'Pass each argument of a rest callback separately',
+  ],
   [
     '@pure g',
     'f(xs: readonly number[], g: (n: number) => boolean): boolean { return xs.every(g); }',
@@ -128,6 +132,40 @@ test.each([
   ['@pure g', 'f(g: (n: number) => boolean): boolean { var g = (n: number) => true; return g(1); }', 'declared again'],
 ])('refuses %s in %s', async (tag, code, message) => {
   const { verified, messages } = await check(`${int}/** ${tag}\n * @ensures true */\nexport function ${code}\n`);
+  expect(verified).toEqual([]);
+  expect(messages).toContain(message);
+});
+
+const textOf = (body: string, ensures: string) =>
+  check(`/** @pure g\n * @ensures ${ensures} */\nexport function f(g: () => number)${body}\n`);
+
+test.each([
+  ['String', ': string { return String(g); }', 'result.length >= 0'],
+  ['a template', ': string { return `<${g}>`; }', "result.startsWith('<')"],
+  ['a stored text', ': boolean { const text = String(g); return text === text; }', 'result'],
+  ['a local of its name', ": string { { const g = 'a'; return String(g); } }", "result === 'a'"],
+])('gives an unknown text for a function in %s', async (_, body, ensures) => {
+  expect(await textOf(body, ensures)).toEqual({ verified: ['f'], messages: '' });
+});
+
+test.each([
+  ['a known text', ': string { return String(g); }', "result !== ''", 'Postcondition failed'],
+  ['equal texts', ': boolean { return String(g) === String(g); }', 'result', 'Postcondition failed'],
+  [
+    'no error',
+    ': boolean { try { const text = String(g); return text === text; } catch { return false; } }',
+    'result',
+    'Postcondition failed',
+  ],
+  [
+    'its text in a contract',
+    ': string { return String(g); }',
+    'result === String(g)',
+    'only be used in code that runs',
+  ],
+  ['its value', ': boolean { return g === g; }', 'result', 'g is a function. It can only be called'],
+])('refuses %s for a function', async (_, body, ensures, message) => {
+  const { verified, messages } = await textOf(body, ensures);
   expect(verified).toEqual([]);
   expect(messages).toContain(message);
 });
