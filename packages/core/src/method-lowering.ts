@@ -3695,6 +3695,9 @@ function lowerWith(
       // The checker of this file does not know the names in a default of another one.
       const given = (ts.isParameter(parent) && parent.initializer === node) || isObjectDefault(parent);
       if (given) return methods.freshDefault(node, ts.findAncestor(node, ts.isFunctionLike)!);
+      // Both dynamic forms go through creator's subclass check.
+      if (callee.kind === ts.SyntaxKind.ThisKeyword && ts.isMethodDeclaration(method) && isStaticMember(method))
+        return type;
       if (callee.getText() === 'this.constructor') return self.object!.type;
       const binding = ts.isIdentifier(callee) && checker.getSymbolAtLocation(callee)?.declarations?.[0];
       if (binding && (importsOne(binding) || (ts.isClassDeclaration(binding) && ts.isSourceFile(binding.parent))))

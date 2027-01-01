@@ -380,3 +380,27 @@ test('a static factory runs the implicit constructor before writing a field', as
     witness: {},
   });
 });
+
+test.each([false, true])('a static method constructs its receiver, isolated %s', async (isolated) => {
+  const source = `export class Type {
+    /** @param {string} type */
+    constructor(type) { this.type = type; }
+    /** @param {string} type
+     * @returns {Type}
+     * @ensures result.type === type
+     */
+    static get(type) { return new this(type); }
+  }`;
+  const factory = (code: string) => check('type.js', code, { isolated });
+  expect(await factory(source)).toEqual({ verified: ['Type.get'], messages: [] });
+  expect((await factory(source.replace('===', '!=='))).messages).toEqual(['Postcondition failed']);
+  const child = "class Child extends Type { constructor() { super('other'); } }";
+  expect((await factory(source + child)).messages).toContainEqual(expect.stringContaining('Cannot tell which class'));
+  const other = await check(
+    'type.js',
+    source,
+    { isolated },
+    { 'child.js': "import { Type } from './type.js';\n" + child },
+  );
+  expect(other.verified).not.toContain('Type.get');
+});
