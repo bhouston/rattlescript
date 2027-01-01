@@ -505,6 +505,10 @@ class Validator {
         const element = e.of === 'key' ? key : value;
         return element && arrayOf(element as Exclude<Sort, 'object'>);
       }
+      case 'filled':
+        this.expect(e.length, 'number', scope, 'an array length');
+        this.expect(e.value, elementSort(e.sort), scope, 'a fill value');
+        return e.sort;
       case 'elements':
       case 'fresh':
         for (const x of e.values) this.expect(x, elementSort(e.sort), scope, 'an element');

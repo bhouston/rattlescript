@@ -391,6 +391,8 @@ A synchronous parameter used for its function metadata supplies stable data fiel
 
 ## 4. Execute symbolically
 
+For `new Array(n).fill(x)`, `denseFill` recognizes the two standard operations together. The `filled` expression checks the length against the unsigned 32-bit range. It evaluates the fill value once, even when the length is zero, and every in-bounds read gives that value. A partial fill could leave holes and does not qualify.
+
 `solve` in [engine.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/engine.ts) first calls `validate` in [validate.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/validate.ts). It checks that names are declared once and before use, that sorts agree, that every jump has a target and that calls match a signature. It also reads code that no execution can reach, which the engine skips. A function that fails has no proof, and neither have its callers. Its diagnostic asks for a report, because only a bug in the lowering can cause it. When lowering already refused a callee, the validator can lack the sort of a result such as `f().slice(2)`. In that case it leaves the missing dependency to `solve`, which rejects the caller.
 
 For the ordinary CLI check, `checkGroup` forwards progress from `solve` through `Options.onProgress`. The engine reports a result only after the whole recursive group finishes. It delays the result of a method with additional override contracts until it knows whether all of them hold. The CLI prints proof summaries as results arrive and uses the final report for diagnostics, warnings, totals and the exit code.
