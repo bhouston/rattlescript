@@ -2028,6 +2028,91 @@ function lowerWith(
     const arrayResult = optionalArray ?? arraySort(returned, checker, policy);
     const last = method.body!.statements.at(-1);
     const value = last && ts.isReturnStatement(last) ? last.expression : undefined;
+    // An own-property test can rule out inherited values in a numeric
+    // dictionary. The initializer does not determine the contents at entry.
+    const guardedTable = () => {
+      if (
+        expanded ||
+        part ||
+        receiverClass ||
+        !isMethod ||
+        !ts.isMethodDeclaration(method) ||
+        isAsync(method) ||
+        method.body?.statements.length !== 1 ||
+        method.parameters.length !== 1 ||
+        commentType(method.parameters[0]!)?.kind !== ts.SyntaxKind.StringKeyword ||
+        !value ||
+        !ts.isConditionalExpression(value) ||
+        !ts.isElementAccessExpression(value.whenTrue) ||
+        !ts.isCallExpression(value.condition) ||
+        !ts.isPropertyAccessExpression(value.condition.expression) ||
+        value.condition.expression.name.text !== 'hasOwn' ||
+        value.condition.arguments.length !== 2 ||
+        value.condition.arguments[0]!.getText() !== value.whenTrue.expression.getText() ||
+        value.condition.arguments[1]!.getText() !== value.whenTrue.argumentExpression.getText() ||
+        !ts.isIdentifier(value.whenFalse) ||
+        value.whenFalse.text !== 'undefined' ||
+        !ts.isPropertyAccessExpression(value.whenTrue.expression) ||
+        value.whenTrue.expression.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+        !ts.isIdentifier(value.whenTrue.argumentExpression) ||
+        value.whenTrue.argumentExpression.text !== method.parameters[0]!.name.getText()
+      )
+        return;
+      const key = value.whenTrue.expression.name.text;
+      const source = sources.generated?.get(resolve(type.file.fileName))?.source;
+      const cls = source?.statements.find(
+        (n): n is ts.ClassDeclaration => ts.isClassDeclaration(n) && n.name?.text === type.name,
+      );
+      if (
+        !source ||
+        source.statements.length !== 1 ||
+        !cls ||
+        cls.heritageClauses ||
+        ts.getDecorators(cls)?.length ||
+        cls.members.length !== 2 ||
+        cls.members.some(
+          (m) =>
+            !ts.isPropertyDeclaration(m) && (!ts.isMethodDeclaration(m) || m.name.getText() !== method.name.getText()),
+        )
+      )
+        return;
+      const field = cls.members.find((m) => m.name?.getText() === key);
+      if (
+        !field ||
+        !ts.isPropertyDeclaration(field) ||
+        isStaticMember(field) ||
+        !field.initializer ||
+        !ts.isObjectLiteralExpression(field.initializer) ||
+        (!(ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Private) && !ts.isPrivateIdentifier(field.name)) ||
+        ts.getDecorators(field)?.length ||
+        !field.type ||
+        !ts.isTypeReferenceNode(field.type) ||
+        field.type.typeName.getText() !== 'Record' ||
+        field.type.typeArguments?.length !== 2 ||
+        field.type.typeArguments[0]!.kind !== ts.SyntaxKind.StringKeyword ||
+        field.type.typeArguments[1]!.kind !== ts.SyntaxKind.NumberKeyword ||
+        !field.initializer.properties.every(
+          (p) =>
+            ts.isPropertyAssignment(p) &&
+            ts.isIdentifier(p.name) &&
+            p.name.text !== '__proto__' &&
+            ts.isNumericLiteral(p.initializer),
+        )
+      )
+        return;
+      const writes = moduleWrites(source);
+      if (
+        writes.changesPrototype ||
+        writes.unnamed.length ||
+        writes.properties.has(key) ||
+        writes.properties.has('hasOwn') ||
+        writes.bindings.has('Object') ||
+        methods.accessor(type, key)
+      )
+        return;
+      return key;
+    };
+    const guarded = guardedTable();
     const implied =
       layout && (!returned || returned.getText() === 'TypedArray') && value
         ? value.kind === ts.SyntaxKind.ThisKeyword
@@ -2325,6 +2410,8 @@ function lowerWith(
       )
         fail(param, 'A method rest parameter needs a synchronous method without overrides and an array of scalars');
     }
+    if (guarded) params.push({ name: '#own', sort: 'boolean' }, { name: '#ownValue', sort: plainSort });
+
     const stored = records.filter(({ name }) => name.startsWith('this.'));
     params.push(...stored.flatMap(arrayInputs), ...scalarArrays);
     // An array is a sequence of integer length, and its index is an integer.
@@ -3060,6 +3147,88 @@ function lowerWith(
         if (declared.map && code && through) fail(node, `A ${declared.map.name} is unsupported in an invariant`);
         access(object, key, kind, node, mode);
         return { object, key: slot, declared };
+      }
+      // A reset followed by one insertion gives the receiver a private,
+      // fresh table. Only that exact key has a known value at exit.
+      const dict = object.object?.type;
+      if (
+        dict &&
+        methods.dictionary(dict) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        ts.isIdentifier(node.argumentExpression) &&
+        !expanded &&
+        !part &&
+        !code &&
+        isMethod &&
+        !isAsync(method) &&
+        !trusted &&
+        ts.isMethodDeclaration(method) &&
+        method.body?.statements.length === 3
+      ) {
+        const key = node.expression.name.text;
+        const annotation = methods.fieldTypeNode(self.object!.type!, key);
+        const item = annotation && ts.isTypeReferenceNode(annotation) && annotation.typeArguments?.[1];
+        const declared = item && namedType(item);
+        const [reset, put, end] = method.body.statements;
+        const parameter = checker.getSymbolAtLocation(node.argumentExpression)?.valueDeclaration;
+        const assignment = (s?: ts.Statement) =>
+          s &&
+          ts.isExpressionStatement(s) &&
+          ts.isBinaryExpression(s.expression) &&
+          s.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          s.expression;
+        const first = assignment(reset);
+        const second = assignment(put);
+        if (
+          declared &&
+          methods.classDeclaration(declared) &&
+          first &&
+          second &&
+          end &&
+          ts.isReturnStatement(end) &&
+          end.expression?.kind === ts.SyntaxKind.ThisKeyword &&
+          ts.isObjectLiteralExpression(first.right) &&
+          !first.right.properties.length &&
+          ts.isPropertyAccessExpression(first.left) &&
+          first.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          first.left.name.text === key &&
+          ts.isElementAccessExpression(second.left) &&
+          ts.isIdentifier(second.left.argumentExpression) &&
+          second.left.argumentExpression.text === node.argumentExpression.text &&
+          ts.isPropertyAccessExpression(second.left.expression) &&
+          second.left.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          second.left.expression.name.text === key &&
+          ts.isIdentifier(second.right) &&
+          parameter &&
+          ts.isParameter(parameter) &&
+          parameter.parent === declaration &&
+          (kind === 'write' || (mode.post && !mode.entry))
+        ) {
+          const arg = lowering.expected(node.argumentExpression, scope, mode, 'string');
+          const loc = location(node);
+          const test: Expr = {
+            kind: 'binary',
+            op: '!==',
+            left: arg,
+            right: { kind: 'literal', value: '__proto__', loc },
+            loc,
+          };
+          const index = withCheck(
+            '#ownKey' + temporaries++,
+            arg,
+            test,
+            'Exclude __proto__ before storing a dictionary entry',
+            loc,
+          );
+          if (kind === 'write') accesses.push({ root: 'this', key, kind, element: true, type: self.object!.type });
+          return {
+            object: self,
+            index,
+            key: field('#dictionary ' + key, { sort: 'object', keys: 'string' }, node),
+            declared: { sort: 'object', type: declared },
+          };
+        }
       }
       if (object.object?.sequence) fail(node, 'The elements of an array of records are unsupported');
       if (object.object?.view) {
@@ -4649,6 +4818,44 @@ function lowerWith(
       mode: Mode,
       use: Use,
     ): Typed | undefined {
+      if (guarded) {
+        const at = location(node);
+        const matches = (target?: ts.Expression, key?: ts.Expression) =>
+          !!target &&
+          ts.isPropertyAccessExpression(target) &&
+          target.name.text === guarded &&
+          target.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          !!key &&
+          ts.isIdentifier(key) &&
+          checker.getSymbolAtLocation(key)?.valueDeclaration === declaration.parameters[0];
+        const own: Expr = { kind: 'var', name: '#own', loc: at };
+        if (
+          ts.isCallExpression(node) &&
+          !ts.isOptionalChain(node) &&
+          ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.name.text === 'hasOwn' &&
+          platformGlobal(node.expression.expression, checker) &&
+          node.expression.expression.text === 'Object' &&
+          node.arguments.length === 2 &&
+          matches(...node.arguments)
+        ) {
+          access(self, guarded, 'read', node, mode);
+          return { sort: 'boolean', expr: own };
+        }
+        if (ts.isElementAccessExpression(node) && matches(node.expression, node.argumentExpression)) {
+          access(self, guarded, 'read', node, mode);
+          return {
+            sort: plainSort,
+            expr: withCheck(
+              '#ownRead' + temporaries++,
+              { kind: 'var', name: '#ownValue', loc: at },
+              own,
+              'Check Object.hasOwn before reading a numeric entry',
+              at,
+            ),
+          };
+        }
+      }
       const { condition = false } = use;
       const loc = location(node);
       if (
