@@ -7,6 +7,12 @@ sidebar_label: node-prewarm
 
 [node-prewarm](https://github.com/bhouston/node-prewarm) warms up Node’s compile cache by starting an application, waiting for it to accept connections and shutting it down. We verified contracts on **8 of 19 functions** and found that the probe could use the wrong port or hang past the listen timeout.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 8 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    2 |                 6 |                 5 |              0 |     3 |         0 |       0 |
+
 ## Run it yourself
 
 ```sh

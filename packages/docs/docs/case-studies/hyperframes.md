@@ -7,6 +7,14 @@ sidebar_label: HyperFrames
 
 [HyperFrames](https://github.com/heygen-com/hyperframes) renders videos from HTML pages. We verified contracts on **480 of 9,565 functions and methods** in two of its folders and found that some animations that fade in are read as never visible, that a check of the timing misses repeated tweens, and that a bent volume curve can get louder than its own points.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 480 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|  253 |               164 |                22 |             26 |   341 |        28 |      63 |
+
+63 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

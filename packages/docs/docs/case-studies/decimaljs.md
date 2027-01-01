@@ -7,6 +7,12 @@ sidebar_label: decimal.js
 
 [decimal.js](https://github.com/MikeMcl/decimal.js) is a library for decimal numbers of any precision, with square roots, logarithms and trigonometric functions. We verified contracts on **41 of 210 functions and methods** and found no bugs.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 41 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                41 |                10 |              0 |    23 |         8 |       0 |
+
 ## Run it yourself
 
 ```sh

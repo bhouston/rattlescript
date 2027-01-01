@@ -7,6 +7,12 @@ sidebar_label: Formal JavaScript
 
 [Formal JavaScript](https://github.com/aidenybai/formaljs) is an open index of formally verified JavaScript, with a website and a script that checks its models. We verified contracts on **22 of 176 functions and methods** and found that the script can accept a Lean proof that rests on its own axiom, that it rejects a TLA+ proof whose module list spans two lines, and that the search of the website can put the project that the reader named last.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 22 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   12 |                10 |                 3 |              1 |    17 |         1 |       0 |
+
 ## Run it yourself
 
 ```sh

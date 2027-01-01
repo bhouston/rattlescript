@@ -7,6 +7,14 @@ sidebar_label: OpenClaw
 
 [OpenClaw](https://github.com/openclaw/openclaw) is a personal AI assistant that answers in many chat apps. We verified contracts on **250 of 2,533 functions and methods** for its schedules, session costs and shared helpers and found that a cache hit rate of 57% is shown as 56.99%, and that streamed answers lose words or keep text that the finished answer removes.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 250 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|  142 |                67 |                39 |             21 |   137 |        12 |      41 |
+
+41 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

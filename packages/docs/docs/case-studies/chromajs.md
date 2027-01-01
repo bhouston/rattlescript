@@ -7,6 +7,12 @@ sidebar_label: chroma.js
 
 [chroma.js](https://github.com/gka/chroma.js) converts, mixes and scales colors. We verified contracts on **62 of 294 functions and methods** and found that mixing two ordinary colors in `hsv` or `hcg` can throw an error.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 62 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                62 |                 4 |              1 |    43 |        14 |       0 |
+
 ## Run it yourself
 
 ```sh

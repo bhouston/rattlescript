@@ -7,6 +7,12 @@ sidebar_label: Behave-Graph
 
 [Behave-Graph](https://github.com/bhouston/behave-graph) runs behavior graphs in TypeScript. We verified contracts on **5 of 9 functions and methods** in the scalar math and number formatting code. A single small number can turn into two values when the library reads its own output.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 5 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                 5 |                 2 |              0 |     3 |         0 |       0 |
+
 ## Run it yourself
 
 ```sh

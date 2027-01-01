@@ -7,6 +7,14 @@ sidebar_label: Three.js
 
 [Three.js](https://github.com/mrdoob/three.js) is a JavaScript library for rendering 3D scenes in a browser. Its math classes often let callers reuse an object to store the result. We verified contracts on **903 of 3,909 eligible declarations** (23.1%), including 381 of the 541 functions and methods in `src/math` (70.4%), and found 50 methods that give a wrong result when an object is used twice in one call.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 903 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |               683 |                23 |             18 |     5 |       637 |     220 |
+
+220 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 On the [study branch](https://github.com/bhouston/three.js/tree/proofscript-math), run `npm ci` and `npm run verify` to check `Line3.js`. `verify.config.js` holds the options.

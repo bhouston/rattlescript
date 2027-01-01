@@ -7,6 +7,12 @@ sidebar_label: Koa
 
 [Koa](https://github.com/koajs/koa) provides HTTP request and response objects. We checked how it selects a protocol behind a proxy, formats a query and extracts a media type. We verified **13 of 174 functions and methods** on the study branch.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 13 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   12 |                 1 |                 5 |              4 |     4 |         0 |       0 |
+
 ## Run it yourself
 
 ```sh

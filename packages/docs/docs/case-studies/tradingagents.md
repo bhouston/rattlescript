@@ -7,6 +7,14 @@ sidebar_label: TradingAgents
 
 [TradingAgents](https://github.com/TauricResearch/TradingAgents) lets AI agents research a stock and calculate returns, risk and indicators from its prices. We verified contracts on **136 of 3,156 functions and methods** and found that it cannot combine a currency pair and a stock in dollars, that Bollinger bands show a position for prices that do not move, and that a citation such as `[e7-e7]` makes the program hang.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 136 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   43 |                49 |                 4 |              3 |    73 |        12 |      44 |
+
+44 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

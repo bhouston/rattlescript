@@ -7,6 +7,14 @@ sidebar_label: ies-tools
 
 [ies-tools](https://github.com/bhouston/ies-tools) converts and charts IES photometric files, which describe how much light a fixture emits in different directions. We verified contracts on **38 of 102 functions** and found that a logarithmic chart could loop forever.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 38 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   10 |                11 |                 8 |              5 |     7 |         1 |      17 |
+
+17 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

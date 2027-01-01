@@ -7,6 +7,14 @@ sidebar_label: clidoc
 
 [clidoc](https://github.com/bhouston/clidoc) generates command-line reference documentation for Docusaurus from the same command definitions that produce `--help`. We verified contracts on **15 of 49 functions** and found no bugs.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 15 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   11 |                 0 |                 0 |              0 |    11 |         0 |       4 |
+
+4 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

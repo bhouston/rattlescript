@@ -7,6 +7,14 @@ sidebar_label: Orca
 
 [Orca](https://github.com/stablyai/orca) is a desktop app that runs several coding agents side by side, each in its own Git worktree. We verified contracts on **209 of 919 functions and methods** in nine of its folders and found 4 bugs. For example, an untracked folder that is a Git repository of its own gets no status in the File Explorer.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 209 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|  132 |                76 |                26 |             15 |   147 |        20 |       1 |
+
+One study proof has no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

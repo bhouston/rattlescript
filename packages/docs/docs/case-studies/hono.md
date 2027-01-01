@@ -7,6 +7,14 @@ sidebar_label: Hono
 
 [Hono](https://github.com/honojs/hono) is a web framework built on standard JavaScript APIs such as `Request` and `Response`. We verified contracts on **44 of 1,135 functions and methods**.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 44 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   40 |                 3 |                 9 |              3 |    28 |         3 |       1 |
+
+One study proof has no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

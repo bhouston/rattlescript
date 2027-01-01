@@ -7,6 +7,14 @@ sidebar_label: React Three Fiber
 
 [React Three Fiber](https://github.com/pmndrs/react-three-fiber) is a React renderer for three.js. We verified contracts on **32 of 514 functions and methods** and found that the size of the viewport ignores the zoom of a perspective camera, that removing a prop of a light sets it to 0 instead of its default, and that an object with a pointer capture can get each event twice.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 32 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                 0 |                 0 |              0 |     0 |         0 |      32 |
+
+32 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 `yarn verify` checks the contracts kept on the study branch. It does not run the small models or the public API examples we used to find the 11 bugs. The branch keeps the original behavior. Some contracts deliberately leave out cases that fail.

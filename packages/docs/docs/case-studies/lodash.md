@@ -7,6 +7,12 @@ sidebar_label: lodash
 
 [lodash](https://github.com/lodash/lodash) provides JavaScript utilities for arrays, objects and strings. We verified contracts on **113 of 479 functions** (23.6%), not counting 11 trusted helpers, and found one bug: `_.lastIndexOf([1, 2], undefined)` returns 2, which is no index of the array.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 113 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   40 |                73 |                30 |             12 |    49 |        22 |       0 |
+
 ## Run it yourself
 
 ```sh

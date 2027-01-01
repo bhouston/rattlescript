@@ -7,6 +7,12 @@ sidebar_label: Fastify
 
 [Fastify](https://github.com/fastify/fastify) builds HTTP routes from plugins. We checked how it joins route prefixes, selects a forwarded header value and detects a closed HTTP/2 stream. We verified **20 of 533 functions and methods** on the study branch.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 20 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                20 |                13 |              1 |     6 |         0 |       0 |
+
 ## Run it yourself
 
 ```sh

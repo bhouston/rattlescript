@@ -7,6 +7,12 @@ sidebar_label: yargs-file-commands
 
 [yargs-file-commands](https://github.com/bhouston/yargs-file-commands) builds a yargs command-line interface from a directory of files, where files define commands and subdirectories group them. We verified contracts on **5 of 25 functions** and found that hidden files and test fixtures became commands and that array exports lost their handlers.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 5 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    5 |                 0 |                 2 |              1 |     0 |         2 |       0 |
+
 ## Run it yourself
 
 ```sh

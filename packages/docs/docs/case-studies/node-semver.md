@@ -7,6 +7,12 @@ sidebar_label: node-semver
 
 [node-semver](https://github.com/npm/node-semver) parses and compares package versions. We checked character classification, ordering, range bounds and release labels. We verified **19 of 141 functions and methods** on the study branch.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 19 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                19 |                11 |              4 |     3 |         1 |       0 |
+
 ## Run it yourself
 
 ```sh

@@ -7,6 +7,12 @@ sidebar_label: D3 Ease
 
 [D3 Ease](https://github.com/d3/d3-ease) maps elapsed time to animation progress. We verified **26 of 50 functions and methods**.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 26 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   17 |                 9 |                 0 |              1 |    25 |         0 |       0 |
+
 ## Run it yourself
 
 ```sh

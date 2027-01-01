@@ -7,6 +7,14 @@ sidebar_label: validator.js
 
 [validator.js](https://github.com/validatorjs/validator.js) checks and cleans up text, such as email addresses, card numbers, tax numbers and dates. We verified contracts on **280 of 379 functions and methods** and found that `isCreditCard` accepts `5108`, and that the rules for many countries reject valid numbers or accept invalid ones.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 280 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|  212 |                64 |               102 |             15 |   152 |         7 |       4 |
+
+4 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

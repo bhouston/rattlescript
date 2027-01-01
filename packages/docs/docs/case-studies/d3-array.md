@@ -7,6 +7,12 @@ sidebar_label: D3 Array
 
 [D3 Array](https://github.com/d3/d3-array) provides the comparison and statistics functions exported by D3. We verified **27 of 151 functions and methods**.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 27 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                27 |                 9 |              4 |     8 |         6 |       0 |
+
 ## Run it yourself
 
 ```sh

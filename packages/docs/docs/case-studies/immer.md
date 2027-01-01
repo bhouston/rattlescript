@@ -7,6 +7,12 @@ sidebar_label: Immer
 
 [Immer](https://github.com/immerjs/immer) creates immutable updates from operations on a draft. We verified contracts on **13 of 197 functions and methods** and found that `slice` with a fraction gives empty elements if a plugin is enabled.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 13 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                13 |                 3 |              4 |     2 |         4 |       0 |
+
 ## Run it yourself
 
 ```sh

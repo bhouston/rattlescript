@@ -7,6 +7,14 @@ sidebar_label: Motion
 
 [Motion](https://github.com/motiondivision/motion), formerly Framer Motion, animates web pages, with springs, gestures, scroll effects and layout animations for React and plain JavaScript. We verified contracts on **115 of 2,447 functions and methods** and found that the easings `circIn` and `circOut` are swapped for `opacity` and other values that the browser animates, that a drop shadow with an `rgba()` color does not fade out, and that a repeated sequence with two elements plays the second one wrong.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 115 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   34 |                26 |                 2 |              6 |    50 |         2 |      55 |
+
+55 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

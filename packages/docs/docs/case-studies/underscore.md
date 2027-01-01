@@ -7,6 +7,12 @@ sidebar_label: Underscore
 
 [Underscore](https://github.com/jashkenas/underscore) provides collection operations and utility functions. We verified contracts on **7 of 193 functions and methods**.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 7 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                 7 |                 3 |              3 |     1 |         0 |       0 |
+
 ## Run it yourself
 
 ```sh
