@@ -74,7 +74,7 @@ Start at `lower` near the end of `frontend.ts`. It calls `lowerBody` for each fu
 
 | Module                           | What it lowers                                                                       |
 | -------------------------------- | ------------------------------------------------------------------------------------ |
-| `lower-loops`                    | Loops                                                                                |
+| `lower-loops`                    | Loops and synchronous forEach callbacks that update scalar locals                    |
 | `lower-switch`                   | `switch`                                                                             |
 | `lower-locals`                   | Declarations and assignments                                                         |
 | `lower-updates`                  | `++`, `--`, `shift` and assignments as values, which run before or after a statement |
