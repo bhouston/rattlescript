@@ -77,9 +77,11 @@ For top-level preconditions and postconditions, `bodyClause` in `contract-expres
 
 **Overloads.** When an implementation has no result annotation, `insertClauses` uses `unknown` for the result parameter of the postcondition marker. `ReturnType` would select the last overload. Lowering uses the result sort inferred from the body of the implementation.
 
+**Compact clauses.** For a leading `//@ensures` or `/*@requires` comment, `exportClauses` in `jsdoc.ts` makes space for the extra star in the JSDoc opener. Its reverse map removes these spaces from reported columns before mapping clauses that follow `export`.
+
 **Clauses after export.** In `jsdoc.ts`, `exportClauses` moves the export keyword past a single-line JSDoc precondition or postcondition before `function`, retaining the previous JSDoc types. The host reads the rearranged text for both shadowing checks and proofs. `remapAnnotation` restores the diagnostic columns in the moved part of the line.
 
-**Malformed function clauses.** In files of named function declarations with bodies and no trusted functions, `annotate` can isolate a malformed or misspelled precondition or postcondition. It preserves the tag boundary, rechecks the remaining text and records the original failure in `invalidContract`. `checkTypes` keeps that declaration out of proofs with `untrusted` and leaves out its callers. Recovery stops when the tag has no unambiguous owner or another annotation error remains.
+**Malformed function clauses.** In files of named function declarations without trusted bodies, `annotate` indexes the attached preconditions and postconditions by source offset. Type aliases, interfaces and type-only imports can accompany the functions. Each retry masks the names of the rejected tags without changing their boundaries or columns. The reader records the owners and diagnostics in `invalidContracts` and stops if an error has no unambiguous owner. `checkTypes` excludes each affected declaration and its callers from proofs while retaining the implementations for type checking.
 
 **Methods of a constant object.** Before `annotate` reads a file, `copyObjectMethods` in [object-methods.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/object-methods.ts) adds a copy of each method with a contract to the end of the text, as a top-level function, and hides the contract tags of the original. When a typed constant gives an arrow field its parameter types, the copy uses the type of that field (for example, `typeof urls.main`). An object literal has no scope of its own, so the copy means the same if it does not use `this` or `super`. Every later step, also of an isolated check, sees only a function. For nested fields, the check for replacement covers each object on the path. A reserved letter separates path components in the generated identifier. A quoted key is encoded as hexadecimal UTF-16 so it cannot introduce code or be confused with a nested path. `shownName` prints `texts["row.closed"]` and `texts.row.closed` separately, and `origin` maps positions back.
 
@@ -493,6 +495,14 @@ For a function with result type `any` that always returns an empty object litera
 
 **Search loops.** For a private array of arrows or labelled patterns, `iterationTable` checks all uses of the table and the bound functions or patterns. For up to 16 entries, `searchTable` expands the conditional returns in source order. Each arrow call uses `inline` and each test uses the regular expression of its row.
 
+**Records in tuple results.** `pairShape` passes the record type at a result index to `recordShape`. Its fields and optional presence flag use the same projections as a nested record in an object result.
+
+**Arrays in tuple results.** `pairShape` retains an array at a tuple result index. `changeable` records which arrays a caller can mutate, so the return path checks that each of them is fresh.
+
+**Callbacks in arrays.** `lengthInput` checks every use of an array of functions before representing only its length. For a tuple result, `pairShape` marks each callback as a position with no readable fields. `recordArgument` accepts an inline arrow there and `recordPath` refuses to read it.
+
+**Tuple maps in JavaScript.** `tupleMapCast` permits the return cast only for a built-in map over a numeric tuple parameter with matching input, cast and result lengths. `returnedObject` binds the arrow parameter separately to each position and checks the result of each expression.
+
 **A tuple from a local function.** `inlineTuple` in `local-functions.ts` checks a call without arguments that returns one tuple literal. It evaluates all the elements at the call site, even positions that the caller skips. The caller binds its pattern to the resulting scalar fields.
 
 **Functions in a table.** `tableRead` lowers a call such as `checks[key](x)` to a choice of the bodies, which `inline` lowers as for a function inside the checked one. A plain method that cannot observe its receiver, `arguments` or `new.target` uses the same inliner as an arrow field. `methodArrow` keeps the original body and parameters, and caches the expression so a recursive call meets the same function. A call with a calculated key keeps a table without `Object.freeze` known only if `keyNames` in `module-scope.ts` finds that each value of the key names an entry. Another key could reach `__defineGetter__`. The type of a variable does not count alone, because a cast can hide its value.
@@ -510,6 +520,14 @@ For a function with result type `any` that always returns an empty object litera
 **BigInt widths.** In `lower-math.ts`, `mathCall` lowers [`BigInt.asUintN`](https://tc39.es/ecma262/#sec-bigint.asuintn) to a low-bit mask. For [`BigInt.asIntN`](https://tc39.es/ecma262/#sec-bigint.asintn) it adds half the modulus before masking and subtracts it afterwards. The operand appears once, even for a zero width.
 
 **Filled arrays.** For `new Array(n).fill(x)`, `denseFill` recognizes the two standard operations together. The `filled` expression checks the length against the unsigned 32-bit range. It evaluates the fill value once, even when the length is zero, and every in-bounds read gives that value. A partial fill could leave holes and does not qualify.
+
+**Optional array results of methods.** For a synchronous method without checked callers or overrides, `method-lowering.ts` uses the presence field and array result of a free function. The same return lowering and contract checks apply to both.
+
+**Record arrays in class calls.** A standalone rest parameter uses the same columns as a single array argument. For a constructor that only stores its array, `method-lowering.ts` accepts an array literal of named parameters and passes its length. The constructor allocates a fresh heap array with that length and unknown elements.
+
+**Map field callbacks.** `resetValues` in `method-lowering.ts` lowers a single numeric store in a `forEach` callback to a countdown from the size of the map. Each iteration selects an arbitrary object by index in a hidden field. The loop forgets the written field across aliases while preserving map membership.
+
+**Tagged fields of classes.** The TypeScript projection in `pipeline.ts` retains the tagged union at the original field name, as it does for a parameter. `method-lowering.ts` tracks a nullable heap reference, checks each variant-specific read against the tag and protects the fields against writes through aliases. The projection preserves explicit type arguments from a built-in `Map` initializer so that membership tests need only the key type.
 
 **Typed array parameters.** `libraryOf` uses `viewOf` to resolve the platform declaration through a type alias before looking up the contract pack. A project interface with the same name keeps its own fields.
 
@@ -628,7 +646,7 @@ For a function parameter or result that admits only `null`, `undefined` or both,
 
 **Generators.** Synchronous `Generator<T>` declarations and async generators share the same body checks. A `yield` of a fresh record carries its scalar fields in declaration order. The engine captures their values before deciding how execution resumes. The `ensures` clauses of a generator describe each value that it yields. A `yield` leaves the function on a path of its own, like a return, but no `finally` runs on it. The other path goes on, and `yields` in `frontend.ts` splits it into the next step, a throw and a return for a consumer that stops. A return ends the body and has nothing to check. `forAwait` in `lower-loops.ts` saves the arguments of the call before the loop and calls the generator once for each value. The engine takes such a call by its contract, never by its body.
 
-**Loops.** A loop is checked through its invariant and a decreasing measure. The state before an arbitrary iteration forgets each local that the loop assigns. In a method it also forgets each field that the loop, or a method called in it, can write.
+**Loops.** In a loop, `method-lowering.ts` sends calculated reads of scalar array fields through the same indexed heap cells and bounds checks as reads outside the loop. A loop is checked through its invariant and a decreasing measure. The state before an arbitrary iteration forgets each local that the loop assigns. In a method it also forgets each field that the loop, or a method called in it, can write.
 
 - `forLoop` lowers an omitted test to `true` and puts comma-separated updates in order at the end of the body and on each `continue`. For an array scan with `j = i, i++`, `guess` in `loop-inference.ts` tries `j === (i === 0 ? values.length : i) - 1`. The engine checks the relation at entry and on every back edge.
 - `do body while (test)` becomes `while (true) { body; if (!test) break; }` in `doLoop` ([lower-loops.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-loops.ts)), so the body is lowered once and a `continue` runs the test.
