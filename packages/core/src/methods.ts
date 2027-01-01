@@ -450,6 +450,42 @@ const isPatternPart = ({ parent }: ts.Node) =>
   ts.isSpreadElement(parent) ||
   ts.isSpreadAssignment(parent);
 
+const omittedByClass = new WeakMap<ts.ClassDeclaration, Set<string>>();
+/** A separate proof of a method must not assume that a missing constructor argument is a number. */
+function omittedFields(cls: ts.ClassDeclaration) {
+  const cached = omittedByClass.get(cls);
+  if (cached) return cached;
+  const fields = new Set<string>();
+  omittedByClass.set(cls, fields);
+  const ctor = cls.members.find(ts.isConstructorDeclaration);
+  if (!ctor?.body || !ctor.parameters.length) return fields;
+  const parameters = new Set<string>();
+  for (const [i, param] of ctor.parameters.entries())
+    if (
+      !param.initializer &&
+      ts.isIdentifier(param.name) &&
+      jsdocNumericName(commentType(param)) === 'float64' &&
+      contains(
+        cls,
+        (n) =>
+          ts.isNewExpression(n) && n.expression.getText() === 'this.constructor' && (n.arguments?.length ?? 0) <= i,
+      )
+    )
+      parameters.add(param.name.text);
+  if (parameters.size)
+    visitAll(ctor.body, (n) => {
+      if (
+        assigns(n) &&
+        ts.isPropertyAccessExpression(n.left) &&
+        n.left.expression.kind === syntax.ThisKeyword &&
+        ts.isIdentifier(n.right) &&
+        parameters.has(n.right.text)
+      )
+        fields.add(n.left.name.text);
+    });
+  return fields;
+}
+
 // Every value that a class gives its own field `key`.
 function storedValues(cls: ts.ClassDeclaration, key: string) {
   const values: ts.Expression[] = [];
@@ -2878,6 +2914,8 @@ export class Methods {
   /** Why a field can have no value in a new object, although its type does not say so. */
   unset(type: ClassRef, key: string) {
     const cls = this.classDeclaration(type);
+    if (cls && omittedFields(cls).has(key))
+      return `The field ${key} can be undefined because its constructor argument was omitted`;
     const problem = cls && this.checked?.unsetField?.(cls.getSourceFile().fileName, cls.name!.text, key);
     // A base class that cannot be told is the cause of the problem, and its message is more exact.
     if (problem) Array.from(this.chain(cls));
