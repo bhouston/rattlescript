@@ -561,6 +561,8 @@ For a function with result type `any` that always returns an empty object litera
 
 **BigInt widths.** In `lower-math.ts`, `mathCall` lowers [`BigInt.asUintN`](https://tc39.es/ecma262/#sec-bigint.asuintn) to a low-bit mask. For [`BigInt.asIntN`](https://tc39.es/ecma262/#sec-bigint.asintn) it adds half the modulus before masking and subtracts it afterwards. The operand appears once, even for a zero width.
 
+**Filled arrays.** For `new Array(n).fill(x)`, `denseFill` recognizes the two standard operations together. The `filled` expression checks the length against the unsigned 32-bit range. It evaluates the fill value once, even when the length is zero, and every in-bounds read gives that value. A partial fill could leave holes and does not qualify.
+
 **Optional array results of methods.** For a synchronous method without checked callers or overrides, `method-lowering.ts` uses the presence field and array result of a free function. The same return lowering and contract checks apply to both.
 
 **Record arrays in class calls.** A standalone rest parameter uses the same columns as a single array argument. For a constructor that only stores its array, `method-lowering.ts` accepts an array literal of named parameters and passes its length. The constructor allocates a fresh heap array with that length and unknown elements.

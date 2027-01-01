@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { parameterType } from './signature-types.js';
-import { fillLoop } from './refused-features.js';
+import { denseFill, fillLoop } from './refused-features.js';
 import { invariantFirst } from './contract-expression.js';
 import { callbackArgument, noteCall } from './inner-functions.js';
 import {
@@ -93,7 +93,7 @@ export function aliasing(operation: string) {
 function newArrayOf(sort: Sort, node: ts.Node): ArraySort {
   const { base } = sortParts(sort);
   if (!base) fail(node, 'Declare the type of an array whose first element is null or undefined');
-  if (base === 'boolean' || sort === 'object') return fail(node, 'Array elements must be strings, bigint or numeric');
+  if (sort === 'object') return fail(node, 'Array elements must be scalars');
   if (isGeneric(base) && isNullable(sort)) fail(node, nullableElements);
   return arrayOf(sort);
 }
@@ -1523,6 +1523,7 @@ export function arrayValue(
   while (ts.isParenthesizedExpression(node)) node = node.expression;
   const loc = location(node);
   let result: { sort: ArraySort; expr: Expr } | undefined;
+  const fill = denseFill(node, lowering.checker);
   const all = promiseAll(lowering, node);
   if (all) {
     const map = startedMap(lowering, node, all, mode, returning);
@@ -1603,6 +1604,13 @@ export function arrayValue(
         loc,
       },
     };
+  } else if (fill) {
+    const length = lowering.expected(fill.length, scope, mode, 'number');
+    const initial = lowering.expression(fill.value, scope, mode);
+    if (initial.sort === 'object' || initial.sort === 'unknown') fail(fill.value, 'Fill an array with a scalar value');
+    const sort = target ?? arrayOf(initial.sort);
+    const value = convert(initial, elementSort(sort), fill.value);
+    result = { sort, expr: { kind: 'filled', sort, length, value, loc } };
   } else if (
     ts.isCallExpression(node) &&
     !ts.isOptionalChain(node) &&
@@ -1645,7 +1653,8 @@ export function arrayValue(
       // iterate by code point, so an arbitrary iterable's length is not a count of its values.
       const { checker } = lowering;
       const message = 'Array.from needs a dense array of scalars with the standard iterator';
-      if (!checker.isArrayType(checker.getTypeAtLocation(input))) return fail(input, message);
+      if (!checker.isArrayType(checker.getTypeAtLocation(input)) && !(mapper && ts.isObjectLiteralExpression(input)))
+        return fail(input, message);
       const source = receiver(lowering, input, scope, mode, naming, mapper ? undefined : target);
       const sort = source && scope.get(source.name);
       if (!source || source.records || !isArray(sort)) return fail(input, message);
@@ -1839,6 +1848,7 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
       return isArray(expr.spec.sort as Sort);
     default:
       return [
+        'filled',
         'rowCopy',
         'elements',
         'join',
@@ -2035,13 +2045,18 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
         : annotation
           ? undefined
           : (fn.arrayResult ?? pushedSort(d, lowering)));
+  if (sort && sortParts(elementSort(sort)).base === 'boolean' && isNullable(elementSort(sort)))
+    fail(
+      d,
+      'A mutable boolean array needs non-nullable elements. For nullable elements use a numeric, bigint or string type',
+    );
   if (!annotation) countElements(lowering, d, name, sort);
   if (annotation) refuseAny(d, checker, sort);
   if (!sort)
     return fail(
       d,
       annotation
-        ? 'A local array that changes needs elements of a numeric, bigint or string type'
+        ? 'A local array that changes needs elements of a numeric, boolean, bigint or string type'
         : 'Annotate the element type of a mutable array local, for example number[]',
     );
   const converted = values.map((v, i) => convert(v, elementSort(sort), init.elements[i]!));

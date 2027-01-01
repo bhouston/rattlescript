@@ -7,6 +7,7 @@ sidebar_label: Arrays and collections
 
 A local copy such as `var keys = xs.slice()` or `let keys = xs.map(f)` can be read like a `const` when the binding is never assigned again. The usual scope checks for `var` still apply.
 
+You can index a list of number or string literals directly, as in `[1, 2, 5][i % 3]`. The index must be in bounds.
 Two required array parameters can refer to the same array. If `a === b`, their lengths are equal. Equal lengths alone do not establish identity.
 
 Use `xs.length` to count elements. For `Object.keys(xs)` to enumerate exactly the indexes in order, each index must be an enumerable own property and there must be no extra enumerable string keys. An array type alone cannot establish these conditions.
