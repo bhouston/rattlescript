@@ -513,7 +513,7 @@ A call returned directly from a function can give a different specialization of 
 
 **Type predicates.** For a checked top-level function, `lowerBody` adds the return type obligations from `predicateClaims` in `type-predicates.ts` to `fn.ensures`. For `v is number`, a true result requires a number and a false result excludes every number, including NaN. An assertion such as `asserts v is number` requires a number on each normal return. If the checker cannot express either branch, it refuses the guard. For a string parameter narrowed to an unsupported template literal type, `predicateClaims` sets `unprovedPredicate`. The engine checks explicit postconditions separately for a single guard outside proof recording and replay. It reports a failing clause or explains that the written postconditions hold while the narrowing remains unproved. It never caches a proof, marks the guard verified or lets callers rely on it. For a record parameter with required scalar inputs, a predicate can narrow those fields to required readonly primitive properties. The engine checks their conjunction on a true result and its negation on a false result. Overloads can restrict these obligations to the inputs they accept. The [limits on structural types and unchecked calls](../supported/values.md#type-predicates) apply.
 
-**Calls that supply fields.** `unnamed` in `record-results.ts` binds the single record in a read such as `read(text).color` once. `canRunFirst` checks that the binding cannot move ahead of another check. A returned literal whose fields are all such calls binds them in source order. For a single required record with only refinements and literal `true` guarantees, the engine uses the checked body under its usual inlining restrictions. A meaningful postcondition still supplies a modular summary.
+**Calls that supply fields.** `unnamed` in `record-results.ts` binds the single record in a read such as `read(text).color` once. `canRunFirst` checks that the binding cannot move ahead of another check. For a logical assignment, the binding runs inside the branch that stores the value. A returned literal whose fields are all such calls binds them in source order. For a single required record with only refinements and literal `true` guarantees, the engine uses the checked body under its usual inlining restrictions. A meaningful postcondition still supplies a modular summary.
 
 **Function defaults.** `closed` admits the non-coercing `Number` predicates when checking a parameter initializer. It also admits a known field of a constant object and a scalar data field of an earlier record parameter. It also accepts a direct `byteLength` read from an earlier typed array parameter. For a frozen constant object, `objectLiteralDefault` uses the literal under `Object.freeze` to check both the default and omitted arguments. `defaultOf` substitutes the earlier arguments in the caller. `repeatableArgument` permits only deterministic numeric calls with repeatable operands and no spread or quotient rewrite. A user call still needs a local binding.
 
@@ -605,6 +605,8 @@ For a function with result type `any` that always returns an empty object litera
 
 **Random fills.** `object-writes.ts` lowers `crypto.randomFillSync(view)` from `node:crypto` to a whole-range write. When a range has neither a value nor a source, the engine uses an arbitrary field map indexed by each element address. The element type still bounds every value. No assumption concerns the distribution or equality of the samples. An exception can also leave arbitrary contents.
 
+**Readonly arrays in local functions.** `expand` in `local-functions.ts` can use a required readonly scalar array parameter as a capture or an argument. It records the input name and array sort so that the engine binds the caller’s array at each call. Even a one-expression body uses this path for array arguments. A scalar binding would lose the elements.
+
 **Properties on a local function.** `localFunctionField` uses a separate scalar local for each property of a function declared directly in the enclosing body. A single assignment there captures the value at the write. Reads need that assignment in scope. The function cannot escape or be captured, and built-in function properties are excluded.
 
 **Named helpers in an object.** `helperObject` follows a shorthand field such as `{ isString }` to a module function or a constant arrow. A private object must occur only as the receiver of a direct call to one of those functions. An object shared through an export needs `Object.freeze` because an importer could replace a property. `checkNames` records the target so the regular call lowering checks preconditions and uses the function's guarantees.
@@ -615,9 +617,17 @@ For a function with result type `any` that always returns an empty object litera
 
 **Arrays in tuple results.** `pairShape` retains an array at a tuple result index. `changeable` records which arrays a caller can mutate, so the return path checks that each of them is fresh.
 
+**Captured sets.** Local functions with statements can read an enclosing `ReadonlySet` parameter. `expand` in `local-functions.ts` passes its existing array of values to the inner function and keeps the set marker when binding the input under its local name.
+
 **Callbacks in arrays.** `lengthInput` checks every use of an array of functions before representing only its length. For a tuple result, `pairShape` marks each callback as a position with no readable fields. `recordArgument` accepts an inline arrow there and `recordPath` refuses to read it.
 
+**Returning a closure.** `returnsClosure` in `local-functions.ts` recognizes function-valued return expressions and local constant bindings. The lowering checks the binding is initialized and restricts the body to a single computation. The result has an arbitrary identity and a `typeof` fact. `lower-calls.ts` prevents callers from treating the factory as a function with a stable result.
+
+**Captured scalar records.** For a required record parameter with plain scalar fields, `expand` in `local-functions.ts` passes the field values into the expanded call as separate arguments. The inner scope associates their paths with the original TypeScript symbol. Nested records and fields needing presence checks are excluded.
+
 **Tuple maps in JavaScript.** `tupleMapCast` permits the return cast only for a built-in map over a numeric tuple parameter with matching input, cast and result lengths. `returnedObject` binds the arrow parameter separately to each position and checks the result of each expression.
+
+**Local arrows in isolated JavaScript.** `isolatedBody` in `local-functions.ts` checks expressions in a block arrow in declaration order. It admits a name after checking its initializer. The expanded call still evaluates every initializer and checks its safety, including unused values.
 
 **A tuple from a local function.** `inlineTuple` in `local-functions.ts` checks a call without arguments that returns one tuple literal. It evaluates all the elements at the call site, even positions that the caller skips. The caller binds its pattern to the resulting scalar fields.
 
