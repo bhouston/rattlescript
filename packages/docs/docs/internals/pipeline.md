@@ -638,6 +638,8 @@ For a function with result type `any` that always returns an empty object litera
 
 **Tagged fields of classes.** The TypeScript projection in `pipeline.ts` retains the tagged union at the original field name, as it does for a parameter. `method-lowering.ts` tracks a nullable heap reference, checks each variant-specific read against the tag and protects the fields against writes through aliases. The projection preserves explicit type arguments from a built-in `Map` initializer so that membership tests need only the key type.
 
+For a fixed numeric tuple in an optional field, `lowerCallable` gives each constant index a separate heap slot. Each read must establish that the field is present. Writes are excluded because another name can refer to the same tuple.
+
 **Typed array parameters.** `libraryOf` uses `viewOf` to resolve the platform declaration through a type alias before looking up the contract pack. A project interface with the same name keeps its own fields.
 
 **Heap facts in quantifiers.** A path can include a completed `every` check when the next one reads an array. The engine walks the solver terms with `termsOf` to distinguish variables bound inside the earlier formula from free symbols for the current index or accumulator. If it finds a free callback symbol or reaches the traversal limit, it refuses to carry the fact out of the quantifier.
@@ -1065,6 +1067,10 @@ For a class field with a numeric inline record type, `checkRecordRange` in `meth
 **Methods returning fresh records.** For a TypeScript method returning object literals on every path, `freshResult` in `ts-classes.ts` resolves the alias before removing imports. It uses `jsdocFields` to recognize required scalar fields in a local type literal and writes their original types in the JSDoc result. For imported aliases it asks TypeScript for the required scalar fields. This includes a shape inferred from a schema and gives no facts about schema validation or parsing. A method that can return an existing object keeps its named result type so the verifier can track identity.
 
 `dataName` in `records.ts` accepts quoted property names in record types and literals, including hyphenated headers. It excludes `__proto__` and quoted names containing dots, which separate fields in a nested path.
+
+A synchronous method returning a tuple or an inline record or null uses `objectResult` and `resultFields` from `record-results.ts`. As for functions, a nullable result carries a presence tag and tuple fields use their numeric indices. For a method returning only fresh literals and null, `freshResult` in `ts-classes.ts` can project a nullable record alias using the checker’s instantiated scalar types.
+
+A method returning an inline object with array fields uses the same array freshness checks as a function. Its lengths need integer arithmetic even if the elements are floats. A nested record of scalars can be kept in a local constant when it is immediately returned, so no statement can change its nested fields before the return.
 
 When a class has numeric constructor properties, `untrusted.ts` can isolate checked getters and methods from conflicting declarations behind unrelated fields. It checks every contracted member's body and postconditions. A rectangle method can return a fresh record of numeric literals and direct property reads. The engine evaluates fields in declaration order, so `recordValues` permits numeric literals to move past reads while preserving the relative order of other initializers.
 

@@ -148,8 +148,8 @@ import { constant, importsOne, type Constants } from './module-scope.js';
 import { memberKey, moduleWrites, wrapper } from './module-writes.js';
 import { builtinUse, staticChange, staticValue } from './patches.js';
 import { arrayArgument, instantiation } from './lower-calls.js';
-import { recordResult } from './record-results.js';
-import { jsdocFields, maybeOf, members, presentType } from './records.js';
+import { recordResult, objectResult, resultFields } from './record-results.js';
+import { reading, recordShape, jsdocFields, maybeOf, members, presentType } from './records.js';
 import { isGlobal, isVoidZero } from './scopes.js';
 import { notNumber, nullableDomain, unreadable, unreadableResult, type NullableDomain } from './null-guard.js';
 import { isNotification, notification, notificationTag } from './notifications.js';
@@ -776,6 +776,7 @@ function lowerWith(
    * to one of them, through any object, could change such a value.
    */
   const stableKeys = new Set<string>();
+  let optionalTuple: ts.ElementAccessExpression | undefined;
   // Direct resets update the heap and the scalar array parameter together.
   // A write through an alias, even one in a callee, cannot update the parameter.
   const scalarKeys = new Set<string>();
@@ -1983,8 +1984,30 @@ function lowerWith(
         method,
         'An async method that gives an array of objects cannot use other arrays of objects, because other code can change the objects in them before the caller goes on',
       );
-    const fields =
-      !constructs && !isAsync(method) && !expanded && !part && !elements && !ts.isAccessor(method)
+    const standalone = !constructs && !isAsync(method) && !expanded && !part && !elements && !ts.isAccessor(method);
+    let structured: Fn['object'];
+    if (standalone && ts.isMethodDeclaration(method) && returned) {
+      if (ts.isTypeLiteralNode(returned)) {
+        // An array in the result needs integer lengths even in a method over floats.
+        const parts = returned.members.flatMap((p) => (ts.isPropertySignature(p) && p.type ? [p.type] : []));
+        if (parts.some((t) => arrayType(t, checker))) {
+          structured = objectResult(declaration, checker, { ...policy, mixed: true }, true);
+          if (structured?.made) found.numeric = true;
+        } else if (parts.some(ts.isTypeLiteralNode)) {
+          const sort = recordShape(returned, checker, policy, reading());
+          if (sort) structured = { sort };
+        }
+      } else if (
+        ts.isTupleTypeNode(returned) ||
+        (ts.isUnionTypeNode(returned) &&
+          returned.types.some(ts.isTypeLiteralNode) &&
+          returned.types.some((t) => ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword))
+      )
+        structured = objectResult(declaration, checker, policy, false);
+    }
+    const fields = structured
+      ? resultFields(structured)
+      : standalone
         ? jsdocFields(returned, policy.defaultSort, ts.isMethodDeclaration(method))
         : undefined;
     const typed = constructs || elements || fields || optionalArray ? undefined : annotated(method);
@@ -2255,11 +2278,12 @@ function lowerWith(
         arrayResult || elements
           ? 'number'
           : returnsVoid || fields
-            ? 'boolean'
+            ? (structured?.nil ?? 'boolean')
             : returned && !missing && result?.sort !== 'object' && result?.sort !== 'unknown'
               ? declaredSort(primitive(checker.getTypeFromTypeNode(returned), returned), returned, checker, policy)
               : result!.sort,
       ...(fields && { fields }),
+      ...(structured && { object: structured }),
       ...(arrayResult && { arrayResult }),
       ...(presence && { missing: presence, fields: [{ name: presenceOf(''), sort: presence }] }),
       ...(Object.keys(promises).length > 0 && { functions: promises }),
@@ -4359,6 +4383,40 @@ function lowerWith(
     ): Typed | undefined {
       const { condition = false } = use;
       const loc = location(node);
+      if (
+        ts.isElementAccessExpression(node) &&
+        !node.questionDotToken &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        !node.expression.questionDotToken &&
+        node.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        self.object?.type &&
+        ts.isNumericLiteral(node.argumentExpression)
+      ) {
+        const key = node.expression.name.text;
+        const declared = methods.fieldTypeNode(self.object.type, key);
+        const tuple = declared && canBeUndefined(declared) && present(declared);
+        if (tuple && ts.isTupleTypeNode(tuple) && tuple.elements.every((t) => t.kind === ts.SyntaxKind.NumberKeyword)) {
+          const index = Number(node.argumentExpression.text);
+          if (!Number.isInteger(index) || index >= tuple.elements.length) fail(node, 'Expected a valid tuple index');
+          const state = nullableField(self, key, node.expression, mode);
+          if (state?.domain?.undefined && !state.domain.null) {
+            optionalTuple = node;
+            const name = field('#tuple.' + key + '.' + index, number, node);
+            const value = load(self, name, number, loc, mode.entry);
+            const test: Expr = {
+              kind: 'binary',
+              op: '!==',
+              left: state.kind,
+              right: { kind: 'literal', value: 1n, loc },
+              loc,
+            };
+            return {
+              ...value,
+              expr: withCheck(lowering.freshCallbackBinding(), value.expr, test, key + ' can be undefined', loc),
+            };
+          }
+        }
+      }
       // A membership query does not need a layout for the dictionary's values.
       if (
         ts.isCallExpression(node) &&
@@ -6046,6 +6104,8 @@ function lowerWith(
       'An element at a constant index is read or written here, and the method changes the length of an array. State a limit of the length in @requires, such as >= 2 instead of === 2',
     );
   const change = used.find(({ root: path, kind }) => kind === 'write' && path !== fresh && !isMade(path));
+  if (optionalTuple && (change || notified))
+    fail(optionalTuple, 'An optional tuple field needs a method without writes');
   // No object that exists before the call is the one that a constructor makes.
   const made = ts.isConstructorDeclaration(root) ? ['this', fresh] : [fresh];
   const shared = used.find((access) => {
