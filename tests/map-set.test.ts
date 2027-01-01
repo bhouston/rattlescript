@@ -608,13 +608,18 @@ test.each(['new Set(names)', '{ const out = new Map(names.map((name, position) =
   'infer collection built from a string array: %s',
   async (body) => {
     const code = `/** @ensures empty: names.length > 0 || result.size === 0
+ * @ensures names.length === 0 || result.size > 0
  * @ensures result.size <= names.length */
 export const build = (names:readonly string[]) => ${body};`;
     expect(await check(code, 'ts')).toMatchObject({ verified: ['build'], diagnostics: [] });
-    const wrong = code.replace('===', '!==');
-    expect((await check(wrong, 'ts')).diagnostics).toMatchObject([
-      { clause: 'empty', message: expect.stringMatching(/^Postcondition failed/), counterexample: expect.any(Object) },
-    ]);
+    for (const wrong of [code.replace('===', '!=='), code.replace('names.length > 0 || ', '')])
+      expect((await check(wrong, 'ts')).diagnostics).toMatchObject([
+        {
+          clause: 'empty',
+          message: expect.stringMatching(/^Postcondition failed/),
+          counterexample: expect.any(Object),
+        },
+      ]);
   },
 );
 

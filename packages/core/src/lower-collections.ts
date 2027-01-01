@@ -277,11 +277,19 @@ function fromStrings(lowering: Lowering, init: ts.NewExpression, name: string, s
       kind: 'while',
       loc,
       test: binary(i, '<', n),
-      invariants: [binary(zero, '<=', i), binary(i, '<=', n), binary(size, '<=', i)],
+      invariants: [
+        binary(zero, '<=', i),
+        binary(i, '<=', n),
+        binary(size, '<=', i),
+        binary(binary(i, '===', zero), '||', binary(size, '>', zero)),
+      ],
       decreases: binary(n, '-', i),
       inferred: {},
-      body: [{ kind: 'assign', name, expr: put, loc }],
-      update: [{ kind: 'assign', name: counter, expr: binary(i, '+', one), loc }],
+      body: [
+        { kind: 'assign', name, expr: put, loc },
+        { kind: 'assign', name: counter, expr: binary(i, '+', one), loc },
+      ],
+      update: [],
     },
   ];
 }
