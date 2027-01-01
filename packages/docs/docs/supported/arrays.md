@@ -173,7 +173,7 @@ A function can [read fields of the elements, search, and use `filter`, `slice`, 
 
 **Limits.**
 
-- Functions read only the length of an array inside an element.
+- Functions read only the length of an array inside an element. For example, after `const all = [order, ...orders]`, `all[0].items.length` gives the length of `order.items` when `order` has the same type as the elements of `orders`.
 - A spread of an object and a change to an element are rejected. See [#598](https://github.com/bhouston/verifyscript/issues/598).
 - An assertion that repeats the type, as in `return xs[0] as Item`, still requires a proof that the element exists.
 

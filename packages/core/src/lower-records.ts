@@ -414,7 +414,7 @@ export function refuseUnclaimed(lowering: Lowering, given: ts.Expression, scope:
 }
 
 const innerArray =
-  'Of an array inside an element, only the length can be read, and only if the outer array is a parameter of a function, a filter or slice of one, or a new array that starts with a spread of one, as in [...xs, x]';
+  'Of an array inside an element, only the length can be read, and only if the outer array is a parameter of a function, a filter or slice of one, or a new array with a spread of one, as in [...xs, x] or [x, ...xs]';
 
 /** The way to the element of an array of records at an index. */
 export function elementPath({ name, sort, map }: RecordPath, index: Expr): RecordPath {
