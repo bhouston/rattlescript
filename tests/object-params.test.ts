@@ -411,7 +411,7 @@ export function f(${params}): boolean { return true; }`;
   expect(messages(await verify([save(source('{ a = 3 }: { a?: uint8 } = { a: 30 }'))]))).toEqual([]);
 });
 
-test('only executable functions can destructure', async () => {
+test('an executable method can destructure a parameter but a spec function cannot', async () => {
   const report = await verify([
     save(
       `spec function pos({ a }: { a: int }): boolean { return a > 0; }
@@ -419,11 +419,11 @@ export function f(a: int): int { return a; }`,
       'vts',
     ),
     save(
-      'class K {\n/** @param {{ a: number }} p\n * @returns {number}\n * @ensures true */\nm({ a }) { return a; }\n}',
+      'class K {\n/** @param {{ a: number }} p\n * @returns {number}\n * @ensures Object.is(result, a) */\nm({ a }) { return a; }\n}',
       'js',
     ),
   ]);
-  expect(report.verified).toEqual(['f']);
+  expect(report.verified).toEqual(['f', 'K.m']);
   expect(messages(report).join('\n')).toContain('Object patterns are supported only on parameters of first-order');
 });
 
