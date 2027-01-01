@@ -56,7 +56,7 @@ import {
   recordLocal,
 } from './lower-records.js';
 import { constantTable } from './module-scope.js';
-import { defaultsPattern } from './lower-tables.js';
+import { defaultsPattern, localRows } from './lower-tables.js';
 import {
   chained,
   createdLocal,
@@ -260,7 +260,8 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       !ghost &&
       (undefinedLocal(lowering, d, scope) ??
         (d.initializer &&
-          (moduleSnapshot(lowering, d, scope) ??
+          (localRows(lowering, d) ??
+            moduleSnapshot(lowering, d, scope) ??
             parsedLocal(lowering, d, scope) ??
             missingLocal(lowering, d, scope) ??
             mergedLocal(lowering, d, scope) ??
