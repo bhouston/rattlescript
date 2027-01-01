@@ -149,6 +149,8 @@ const knownTags = [...contractTags, 'spec', 'trusted', 'fresh'];
 const directives = [...knownTags, ...permissions, 'numeric', 'structural', 'scalar', 'pure'];
 const directiveWord = new RegExp('@(?:' + directives.join('|') + ')\\b', 'i');
 
+const commentKeyword = /(?<=^(?:\/\/\s*|\/?[\s*]*))@(\w+)(?![\w-])/gm;
+
 const unknownTag = (name: string, suggestion: string) =>
   'Unknown contract tag @' + name + '. Did you mean @' + suggestion + '?';
 
@@ -162,7 +164,7 @@ export function ignoredTags(source: ts.SourceFile): { offset: number; message: s
   function comment(start: number, end: number) {
     const jsdoc = text.startsWith('/**', start);
     // Only a tag that starts its line. Commented-out JSDoc in `//` lines has a `*` first.
-    for (const match of text.slice(start, end).matchAll(/(?<=^(?:\/\/\s*|\/?[\s*]*))@(\w+)(?![\w-])/gm)) {
+    for (const match of text.slice(start, end).matchAll(commentKeyword)) {
       const name = match[1]!;
       // Userscript metadata uses @require in ordinary comments. Other near misses of
       // preconditions and postconditions must not make an unchecked clause look proved.
@@ -1026,6 +1028,17 @@ export function annotate(
       )
         continue;
       if (!ts.isFunctionDeclaration(fn) || !fn.body || !fn.name || trustedBody(fn)) return result;
+      // An ordinary comment with a misspelled clause never became JSDoc.
+      // Only consider leading trivia. A trailing comment may belong to the preceding declaration.
+      for (const range of ts.getLeadingCommentRanges(givenInput, fn.pos) ?? []) {
+        if (givenInput.startsWith('/**', range.pos)) continue;
+        const text = givenInput.slice(range.pos, range.end);
+        for (const match of text.matchAll(commentKeyword)) {
+          if (!intended(match[1]!, ['requires', 'ensures'])) continue;
+          const start = range.pos + match.index;
+          owners.set(start, { name: fn.name.text, end: start + match[0].length });
+        }
+      }
       for (const tag of ts.getJSDocTags(fn)) {
         if (intended(tag.tagName.text, ['requires', 'ensures']))
           owners.set(tag.getStart(), { name: fn.name.text, end: tag.tagName.end });
