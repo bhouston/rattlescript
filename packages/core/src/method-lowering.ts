@@ -4253,6 +4253,35 @@ function lowerWith(
       }
       const argument = given && ts.isIdentifier(node) && given.get(node.text);
       if (argument) return argument;
+      // A present dictionary is truthy. Read only its existing absence tag.
+      if (
+        condition &&
+        !getters.size &&
+        ts.isPropertyAccessExpression(node) &&
+        node.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        self.object?.type &&
+        !node.questionDotToken
+      ) {
+        const annotation = methods.fieldTypeNode(self.object.type, node.name.text);
+        const domain = nullableDomain(annotation);
+        const dictionary = annotation && domain?.undefined && !domain.null && present(annotation);
+        const ref = dictionary && namedType(dictionary);
+        if (
+          ref &&
+          globalName(ref) === 'Record' &&
+          dictionary &&
+          ts.isTypeReferenceNode(dictionary) &&
+          dictionary.typeArguments?.length === 2 &&
+          dictionary.typeArguments[0]!.kind === ts.SyntaxKind.StringKeyword
+        ) {
+          const state = nullableField(self, node.name.text, node, mode);
+          if (state)
+            return {
+              sort: 'boolean',
+              expr: { kind: 'binary', op: '!==', left: state.kind, right: { kind: 'literal', value: 1n, loc }, loc },
+            };
+        }
+      }
       const param = ts.isIdentifier(node) && optional(lowering, node, scope);
       if (param && condition) {
         if (param.object?.type?.scalar) fail(node, canBeFalseScalar);
