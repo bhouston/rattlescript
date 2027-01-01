@@ -330,6 +330,7 @@ import {
   checkModule,
   describesAsset,
   closed,
+  arithmeticCall,
   constantEpoch,
   constantPower,
   exponentOfTwo,
@@ -1066,11 +1067,11 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       };
     }
     wholeTable(lowering, node);
-    const epoch = constantEpoch(named.initializer!, checker);
-    if (epoch !== undefined)
+    const fixed = constantEpoch(named.initializer!, checker) ?? arithmeticCall(named.initializer!, checker);
+    if (fixed !== undefined)
       return {
         sort: float64 && !mixed ? 'float64' : 'number',
-        expr: { kind: 'literal', value: epoch, floating: float64 && !mixed, loc },
+        expr: { kind: 'literal', value: fixed, floating: float64 && !mixed, loc },
       };
     const value = constantText(named.initializer!, checker, constants);
     if (value !== undefined) return { sort: 'string', expr: { kind: 'literal', value, loc } };
