@@ -61,6 +61,7 @@ import {
   inferredFields,
   jsdocFields,
   recordFields,
+  namedResult,
   presentType,
   recordShape,
   extraFields,
@@ -346,7 +347,8 @@ import type { LibraryImport, LibraryImports, LibraryUse } from './library-import
 import { predicateClaims } from './type-predicates.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import type { browserArguments, BuiltinWrite } from './wrong-stores.js';
-import { checkVars, isModule, numberVariable } from './var-scope.js';
+import { checkVars, isModule, moduleRecord, numberVariable } from './var-scope.js';
+import { providerCall, providerSetter } from './module-provider.js';
 import {
   isParse,
   namesType,
@@ -796,6 +798,36 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (use.position) return recordCall(lowering, node as ts.CallExpression, scope, mode)!;
   const ofModule = moduleVariable(lowering, node, scope, mode);
   if (ofModule) return ofModule;
+  if (ts.isCallExpression(node) && providerCall(lowering.declaration, checker) === node) {
+    if (lowering.proofContext(mode) || lowering.fn.spec || lowering.fn.lemma || (!float64 && !mixed))
+      fail(node, 'A replaceable module function needs executable float64 code');
+    const name = node.expression.getText();
+    const loc = location(node);
+    return {
+      sort: 'float64',
+      expr: {
+        kind: 'external',
+        receiver: '',
+        args: [],
+        loc,
+        spec: {
+          name,
+          params: [],
+          fields: new Set(),
+          float64: true,
+          sort: 'float64',
+          requires: [],
+          ensures: [],
+          throws: true,
+          declaration: {
+            name,
+            ...loc,
+            declaration: 'Every replacement callback returns a number if it returns normally.',
+          },
+        },
+      },
+    };
+  }
   const methodThere = methodTest(node, checker);
   if (methodThere !== undefined)
     return { sort: 'boolean', expr: { kind: 'literal', value: methodThere, loc: location(node) } };
@@ -2941,7 +2973,11 @@ export function lower(
   // A top-level `let` with an arrow function is a function only while no code gives it another value.
   const stableArrow = (use: ts.Identifier, d: ts.Declaration | undefined) => {
     const unstable = d && !projected && names.has(d) && !inTypeQuery(use) && unstableArrow(d, checker);
-    if (unstable) fail(use, unstable);
+    if (unstable) {
+      const fn = ts.findAncestor(use, ts.isFunctionLike);
+      if (fn && providerCall(fn, checker)?.expression === use) return;
+      fail(use, unstable);
+    }
   };
   const helpers = new Map<ts.Declaration, ReturnType<typeof helperObject>>();
   const table = (d: ts.Declaration) => {
@@ -3024,7 +3060,8 @@ export function lower(
         sources.includes(d.getSourceFile()) &&
         isModuleValue(d) &&
         !constants.has(d) &&
-        numberVariable(d, checker) !== undefined
+        numberVariable(d, checker) !== undefined &&
+        (projected || !moduleRecord(d, checker))
       )
         if (
           !ts.findAncestor(node, ts.isTypeNode) &&
@@ -3184,6 +3221,17 @@ export function lower(
           checker.getSymbolAtLocation(node.expression)?.declarations?.some((d) => d.getSourceFile() === file)
         )
           return;
+        if (
+          !projected &&
+          ts.isFunctionDeclaration(node) &&
+          providerSetter(node, checker) &&
+          !statesContract(node, checker)
+        ) {
+          unsupported.add(owner!);
+          unread.add(file);
+          skipped++;
+          return;
+        }
         const unstable = !projected && unstableArrow(item, checker);
         if (unstable) {
           if (statesContract(node, checker)) fail((item as ts.VariableDeclaration).name, unstable);
@@ -3301,7 +3349,37 @@ export function lower(
           assumed.add(name);
           checkTrusted(node, checker, library);
         }
-        if (isAsync(node) || givesPromise(node)) checkAsync(node, checker, trusts || !!external);
+        const settled =
+          isAsync(node) && !isGenerator(node) && !trusts && !external && node.type && resultAnnotation(node, checker);
+        const record = settled && (ts.isTypeLiteralNode(settled) ? settled : namedResult(settled, checker));
+        const freshRecord =
+          !!record &&
+          !!fulfilled(returnType(node, checker), checker) &&
+          record.members.length > 0 &&
+          record.members.every(
+            (p) =>
+              ts.isPropertySignature(p) &&
+              !p.questionToken &&
+              p.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword) &&
+              p.type &&
+              [
+                ts.SyntaxKind.StringKeyword,
+                ts.SyntaxKind.BooleanKeyword,
+                ts.SyntaxKind.NumberKeyword,
+                ts.SyntaxKind.BigIntKeyword,
+              ].includes(p.type.kind),
+          ) &&
+          returnsLiterals(node, (o) =>
+            o.properties.every(
+              (p) =>
+                (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) &&
+                ts.isIdentifier(p.name) &&
+                p.name.text !== 'then' &&
+                p.name.text !== '__proto__',
+            ),
+          );
+        if (isAsync(node) || givesPromise(node))
+          checkAsync(node, checker, trusts || !!external, undefined, false, freshRecord);
         const trusted = external?.trusted ?? (trusts ? trustedDeclaration(node, name) : undefined);
         const objects: Libraries = new Map();
         const records: NonNullable<Fn['records']> = [];
@@ -4020,7 +4098,7 @@ export function lower(
                     checker,
                     numericPolicy.defaultSort,
                     fail,
-                    trusts,
+                    trusts || freshRecord,
                   ));
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
         // Only the check of the body can show that a result of type `T[]` is a new array.
