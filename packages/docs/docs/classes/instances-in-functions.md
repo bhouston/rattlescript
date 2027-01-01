@@ -50,7 +50,7 @@ Functions cannot create an instance, return one or call its methods. With `--iso
 
 ## Change an instance in a function
 
-A function can write to the fields of an instance, as to those of an [object of an interface](../vts/records.md#change-a-record), if the class only holds data:
+A function can write to the fields of an instance, as to those of an [object of an interface](../vts/records.md#change-a-record), when its instance fields are public data.
 
 ```ts
 // node.ts
@@ -66,4 +66,4 @@ export function cleanNode(node: GridNode): void {
 }
 ```
 
-Such a class has public fields and maybe a constructor. It has no method, accessor, private field, type parameter or `@invariant`, and takes no part in inheritance. An instance of any other class is changed only by its methods, because a write from outside could break what they rely on. A function cannot change a field with a narrower numeric type, such as `uint8`.
+Such a class can have a constructor and public methods with their own contracts. It has no accessor, private or protected member, type parameter or `@invariant`, and takes no part in inheritance. An instance of any other class is changed only by its methods, because a write from outside could break what they rely on. A function cannot change a field with a narrower numeric type, such as `uint8`.
