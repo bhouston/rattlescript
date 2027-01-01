@@ -259,6 +259,8 @@ For a `const` pattern on a literal, `literalPattern` in `lower-locals.ts` saves 
 
 For a destructuring assignment from a call that returns a fixed-length tuple, `assign` in `lower-locals.ts` evaluates the call once. It writes each scalar result field in order, using the same checks as for an individual assignment. A leading semicolon can form an empty statement, which `plainStatement` lowers to no instructions.
 
+For a direct tuple return, `recordArgument` in `lower-records.ts` checks the current length of a mutable local array before reading its elements as tuple fields. It refuses to take this snapshot for a call or across a `finally` block, where later writes could still change the array.
+
 For destructuring assignment into scalar locals declared without an initializer or into initialized `let` locals in an array pattern, `literalStores` matches the pattern against a literal for both type inference and lowering. `assign` saves every value in an IR constant before checking each target and preserves possible interruptions at array iterator steps. For a `const` pattern on a named array or an array result, `variables` saves the source once and checks an indexed read for each ordinary binding. A rest binding takes a fresh slice from its position, which may be empty.
 
 For a swap such as `[out[0], out[1]] = [out[1], out[0]]`, `Lowering.scan` marks the array as mutated. `literalStores` accepts numeric literal indices on named local arrays. The right side is saved before either store, and each store uses the usual checks for bounds and the element sort. A copy of an array of a type parameter keeps that parameter as its element sort.
