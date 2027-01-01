@@ -647,6 +647,52 @@ test('a caller cannot use the entry state it has overwritten to discharge a snap
   expect((await check(source, { isolated: true })).messages.join(' ')).toMatch(/Precondition failed/);
 });
 
+test('private listener lists can be filled or notified without observing their effects', async () => {
+  const push = `#listeners: (()=>void)[] = [];
+ /** @ensures true */
+ listen(cb:()=>void):void { this.#listeners.push(cb) }`;
+  const dispatch = `#listeners: (()=>void)[] = [];
+ /** @ensures true */
+ abort():void { this.#listeners.forEach(s=>s()) }`;
+  for (const [source, name] of [
+    [push, 'C.listen'],
+    [dispatch, 'C.abort'],
+  ] as const) {
+    expect(await check(cls(source))).toMatchObject({ verified: [name], messages: [] });
+    expect((await check(cls(source.replace('ensures true', 'ensures false')))).verified).toEqual([]);
+    expect(
+      (await check(cls(source.replace('ensures true', 'ensures Object.is(this.n, old(this.n))')))).verified,
+    ).toEqual([]);
+  }
+  expect((await check(cls(dispatch.replace('s=>s()', 's=>{s();this.n=4;}')))).verified).toEqual([]);
+  expect(
+    (await check(cls(dispatch, '/** @ensures Object.is(this.n, old(this.n)) */\ncall():void {this.abort()}'))).verified,
+  ).not.toContain('C.call');
+});
+
+test('a constructor supplied predicate can short circuit or return either boolean', async () => {
+  const source = `private readonly runners:{readonly [K in 'read'|'write']:(path:string)=>boolean};
+ constructor(read:(path:string)=>boolean){this.runners={read, write:read};}
+ /** @ensures implies(path==='',!result) */
+ read(path:string):boolean {
+   const { runners }=this;
+   return path!=='' && runners.read(path);
+ }`;
+  expect(await check(cls(source))).toMatchObject({ verified: ['C.read'], messages: [] });
+  for (const other of [
+    source.replace("path!==''", "path===''"),
+    source.replace("implies(path==='',!result)", '!result'),
+    source.replace("implies(path==='',!result)", 'Object.is(this.n,old(this.n))'),
+    source
+      .replace("path!=='' && runners.read(path)", 'runners.read(path)===runners.read(path)')
+      .replace("implies(path==='',!result)", 'result'),
+    source.replace('private readonly runners', 'runners'),
+    source.replace('write:read', 'write:()=>false'),
+  ]) {
+    expect((await check(cls(other))).verified, other).toEqual([]);
+  }
+});
+
 test('renaming a view in a binding pattern still checks the index', async () => {
   const result = await check(
     cls(

@@ -62,6 +62,76 @@ export type ModuleWrites = {
   text?: Unsupported;
 };
 
+/** A fresh, private index signature used only through entries of one method.
+ * In particular the field itself cannot escape to a narrower alias. */
+export function privateEntries(cls: ts.ClassDeclaration, method: string, key: string) {
+  if (cls.heritageClauses || ts.getDecorators(cls)?.length) return;
+  const field = cls.members.find((m) => m.name && ts.isIdentifier(m.name) && m.name.text === key);
+  if (
+    !field ||
+    !ts.isPropertyDeclaration(field) ||
+    !field.initializer ||
+    !(ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Private) ||
+    ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Static ||
+    ts.getDecorators(field)?.length ||
+    !ts.isObjectLiteralExpression(field.initializer) ||
+    !field.initializer.properties.every(
+      (p) =>
+        ts.isPropertyAssignment(p) &&
+        ts.isIdentifier(p.name) &&
+        p.name.text !== '__proto__' &&
+        ts.isNumericLiteral(p.initializer),
+    )
+  )
+    return;
+  if (
+    !field.type ||
+    !ts.isTypeReferenceNode(field.type) ||
+    field.type.typeName.getText() !== 'Record' ||
+    field.type.typeArguments?.length !== 2 ||
+    field.type.typeArguments[0]!.kind !== ts.SyntaxKind.StringKeyword
+  )
+    return;
+  const kind = field.type.typeArguments[1]!.kind;
+  if (kind !== ts.SyntaxKind.NumberKeyword && kind !== ts.SyntaxKind.AnyKeyword) return;
+  const source = cls.getSourceFile();
+  const writes = moduleWrites(source);
+  if (
+    writes.changesPrototype ||
+    writes.properties.has(key) ||
+    writes.unnamed.some(
+      (n) =>
+        !ts.isPropertyAccessExpression(n) ||
+        n.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+        !ts.isElementAccessExpression(n.parent),
+    )
+  )
+    return;
+  for (const id of namesOf(source).get(key) ?? []) {
+    if (id === field.name) continue;
+    const access = id.parent;
+    if (
+      !ts.isPropertyAccessExpression(access) ||
+      access.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+      !ts.isElementAccessExpression(access.parent) ||
+      access.parent.expression !== access
+    )
+      return;
+    const use = access.parent.parent;
+    // No method calls through an entry or nested stores. In particular a
+    // copied function must not get the dictionary as its receiver.
+    if (!(
+      ts.isReturnStatement(use) ||
+      ts.isVariableDeclaration(use) ||
+      (ts.isBinaryExpression(use) && use.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+    ))
+      return;
+    const owner = ts.findAncestor(access, ts.isFunctionLike);
+    if (!owner || !ts.isMethodDeclaration(owner) || owner.parent !== cls || owner.name.getText() !== method) return;
+  }
+  return kind;
+}
+
 /** Whether a change of a class can replace a member: a method, an accessor or a field. */
 export const changes = ({ key, accessors }: ClassChange, member: string, kind: keyof ModuleWrites) =>
   key === undefined
