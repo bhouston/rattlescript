@@ -1466,7 +1466,7 @@ test('the function parameter of a callee is not the one of the caller with its n
   expect(run(source('true')).f((n: bigint) => n, 0n)).toBe(1n);
 });
 
-test('a function cannot return a function', async () => {
+test('an uncontracted function cannot return a function', async () => {
   const { verified, messages } = await check(
     'export function f(n: bigint): (k: bigint) => bigint { return (k) => k + n; }',
   );
@@ -1634,4 +1634,34 @@ test('a passed function captures collection parameters', async () => {
   expect((await check(changed)).messages).toContain(computes);
   const effect = code.replace('values.get(n)', 'values.get(n = 1n)');
   expect((await check(effect)).messages).toContain('cannot assign');
+});
+
+test.each(['ts', 'js', 'isolated'])('the kind of a returned arrow in %s', async (mode) => {
+  const source =
+    mode === 'ts'
+      ? `/** @ensures typeof result === 'function' */
+export function skip(skipped:string): (s:string)=>string { return (s) => s === skipped ? '' : s; }`
+      : `/** @param {string} skipped
+ * @returns {(s: string) => string}
+ * @ensures typeof result === 'function'
+ */
+export function skip(skipped) { return (s) => s === skipped ? '' : s; }`;
+  const runCheck = (text: string) => check(text, mode === 'ts' ? 'ts' : 'js', mode === 'isolated');
+  expect((await runCheck(source)).verified).toEqual(['skip']);
+  expect((await runCheck(source.replace("'function'", "'object'"))).messages).toBe('Postcondition failed');
+  expect(typeof run(source).skip('a')).toBe('function');
+});
+
+test('a returned arrow gives a caller no stable identity and permits no writes', async () => {
+  const factory = `/** @ensures typeof result === 'function' */
+ export function make(n: bigint): (k:bigint)=>bigint { return k=>k+n; }`;
+  const called = await check(
+    factory +
+      `
+ /** @ensures result */
+ export function same(n: bigint):boolean { return make(n) === make(n); }`,
+  );
+  expect(called.verified).not.toContain('same');
+  expect(called.messages).toContain('A returned closure has no checked call contract or stable identity');
+  expect((await check(factory.replace('k+n', '(n += k)'))).verified).toEqual([]);
 });

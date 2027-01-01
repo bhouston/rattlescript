@@ -222,13 +222,15 @@ export function clamp(n: bigint): bigint {
 **Limits.**
 
 - A call needs every argument. Parameters are simple names without defaults, and take numbers, bigints, booleans and strings.
-- Only calls and array method arguments use the name. A function cannot be returned, stored in a `let`, an array or a field, or get a second name.
+- Only calls and array method arguments use the name. A named local function cannot be returned, stored in a `let`, an array or a field, or get a second name.
 - No function inside a function can write to a variable of the function around it. Return the new value and assign it at the call.
 - A body that is one expression cannot assign.
 - A body with statements reads only the numbers, bigints, booleans and strings of the function around it, and returns a number, a bigint, a boolean, a string or nothing. Declare the types of its parameters, as for a checked function.
 - Calls of a function with statements stand in code that runs, not in a contract, an assertion, the test of a loop or a callback.
 - A comment such as `@assert` in a function that nothing calls is an error, because nothing would check it.
 - Unsupported: a function that calls itself or that calls another which calls it, `async` functions and generators, type parameters, a contract on the function, a type on the name of the `const`, `this` and `arguments` in a function declaration or expression, a function with statements in a method, and [isolated checks](../classes.md#check-class-methods-in-isolation).
+
+**Returning an arrow.** A function declaration with a postcondition and an explicit function return type can directly return an arrow with a simple expression body, as in `return s => s === skipped ? "" : s`. The checker can prove `typeof result === "function"`. The proof covers creation of the function. What happens on a later call is unchecked, and a checked caller cannot use this factory.
 
 ## Function parameters
 
