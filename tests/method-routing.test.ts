@@ -164,6 +164,24 @@ export class C {
   expect(await check(loop('this.x > 0'))).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
 });
 
+test('an arrow reads a class parameter through its getter', async () => {
+  const source = `export class Box {
+  size = 'small'
+  /** @ensures result === this.size */
+  get label(): string { return this.size }
+}
+/** @ensures result === (box.size === 'small') */
+export const isSmall = (box: Box): boolean => box.label === 'small'
+`;
+  const run = (s: string) => check({ 'box.ts': s });
+  const good = await run(source);
+  expect(good.messages).toEqual([]);
+  expect(good.verified).toContain('isSmall');
+  expect((await run(source.replace('box.label ===', 'box.label !=='))).messages).toContain('Postcondition failed');
+  const changed = await run(source + "\nexport class Big extends Box { get label(): string { return 'big'; } }");
+  expect(changed.verified).not.toContain('isSmall');
+});
+
 test('lists the fields that the annotations of a loop read, because they run', async () => {
   const { assumptions } = await check(
     js(
@@ -573,24 +591,6 @@ test('a caller cannot use the entry state it has overwritten to discharge a snap
  g() { this.n = 2; return this.f(); }`,
   );
   expect((await check(source, { isolated: true })).messages.join(' ')).toMatch(/Precondition failed/);
-});
-
-test('an arrow reads a class parameter through its getter', async () => {
-  const source = `export class Box {
-  size = 'small'
-  /** @ensures result === this.size */
-  get label(): string { return this.size }
-}
-/** @ensures result === (box.size === 'small') */
-export const isSmall = (box: Box): boolean => box.label === 'small'
-`;
-  const run = (s: string) => check({ 'box.ts': s });
-  const good = await run(source);
-  expect(good.messages).toEqual([]);
-  expect(good.verified).toContain('isSmall');
-  expect((await run(source.replace('box.label ===', 'box.label !=='))).messages).toContain('Postcondition failed');
-  const changed = await run(source + "\nexport class Big extends Box { get label(): string { return 'big'; } }");
-  expect(changed.verified).not.toContain('isSmall');
 });
 
 test('renaming a view in a binding pattern still checks the index', async () => {
