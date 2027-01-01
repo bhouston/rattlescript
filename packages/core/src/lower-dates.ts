@@ -5,7 +5,7 @@ import { parts, setters } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { platformGlobal } from './library.js';
 import { convert, executable, isUndefined, type Lowering, type Mode } from './lowering.js';
-import type { Typed } from './scalar.js';
+import { convertAny, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 // A Date has the sort unknown, and its time value is a function of the object, since no checked code changes one. The
@@ -255,7 +255,34 @@ export function dateValue(lowering: Lowering, node: ts.Expression, scope: Scope,
   const time = (value: ts.Expression) => timeValue(lowering, value, scope, mode);
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.PlusToken) {
     const expr = time(node.operand);
-    return expr && { sort: 'float64', expr };
+    if (expr) return { sort: 'float64', expr };
+    const type = checker.getTypeAtLocation(node.operand);
+    if (
+      !type.isUnion() ||
+      !hasDate(type) ||
+      !type.types.every((t) => isDate(t) || t.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.StringLike))
+    )
+      return;
+    const value = lowering.expected(node.operand, scope, mode, 'unknown');
+    const name = lowering.freshCallbackBinding();
+    const operand: Expr = { kind: 'var', name, loc };
+    // Keep the number unchanged, including -0. Only a Date reads the clipped time value.
+    const date: Expr = { kind: 'test', test: 'instanceof', of: 'Date', operand, loc };
+    const body: Expr = {
+      kind: 'conditional',
+      loc,
+      test: date,
+      yes: { kind: 'date', of: 'time', operand, loc },
+      else: convertAny(operand, 'float64', true),
+    };
+    // A cast can hide a bigint. Unlike Number(x), unary plus throws for it.
+    const is = (of: string): Expr => ({ kind: 'test', test: 'typeof', of, operand, loc });
+    const primitive: Expr = { kind: 'binary', op: '||', left: is('number'), right: is('string'), loc };
+    const check = {
+      expr: { kind: 'binary', op: '||', left: date, right: primitive, loc } as Expr,
+      message: 'Unary plus requires a Date, a number or a string here',
+    };
+    return { sort: 'float64', expr: { kind: 'binding', name, value, body, check, loc } };
   }
   if (ts.isBinaryExpression(node) && /^[<>]=?$/.test(node.operatorToken.getText())) {
     const left = time(node.left);

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { verify } from '../packages/core/src/verify.js';
+import { compile, verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-function-parameters-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -744,4 +744,51 @@ export const apply = (text: string, handler: Handler): string => (handler === un
   expect((await check(code.replace('? text : text', '? text : handler(text)'))).messages).toContain(
     'Only direct calls',
   );
+});
+
+const holder = `/**
+ * @param {((value: number) => number) & { placeholder: string }} func
+ * @returns {string}
+ * @ensures field: result === func.placeholder
+ */
+export function getHolder(func) {
+  return func.placeholder;
+}`;
+
+test('a function with a declared property can supply a record field', async () => {
+  expect(await check(holder, 'js')).toEqual({ verified: ['getHolder'], messages: '' });
+  const path = join(dir, 'function-field.js');
+  writeFileSync(path, holder.replace('===', '!=='));
+  const bad = await verify([path]);
+  expect(bad.verified).toEqual([]);
+  expect(bad.diagnostics).toMatchObject([
+    { message: 'Postcondition failed', line: 4, clause: 'field', counterexample: expect.any(Object) },
+  ]);
+});
+
+test.each(['func(1);', 'func.placeholder = "other";'])(
+  'a function whose data is read does not permit %s',
+  async (statement) => {
+    const code = holder.replace('return func.placeholder;', statement + ' return func.placeholder;');
+    const report = await check(code, 'js');
+    expect(report.verified).toEqual([]);
+    expect(report.messages).toContain('needs one signature');
+  },
+);
+
+test('a checked export requires data properties on a callable value', async () => {
+  const path = join(dir, 'checked-function-field.js');
+  writeFileSync(path, holder);
+  const report = await compile([path], { checkedExports: true });
+  expect(report.diagnostics).toEqual([]);
+  const { getHolder } = await import(
+    /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(report.outputs[0]!.javascript)
+  );
+  expect(getHolder(Object.assign(() => 0, { placeholder: 'here' }))).toBe('here');
+  for (const bad of [
+    { placeholder: 'here' },
+    () => 0,
+    Object.defineProperty(() => 0, 'placeholder', { get: () => 'here' }),
+  ])
+    expect(() => getHolder(bad)).toThrow('invalid argument');
 });

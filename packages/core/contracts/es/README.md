@@ -80,6 +80,8 @@ For a positive normal `x`, the checker also bounds [Math.log2](https://tc39.es/e
 
 Contracts can repeat two-argument [Math.hypot](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.hypot) and [Math.log10](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.log10) calls on identical arguments. For inputs at least 10 the pack trusts a common logarithm above 0.5.
 
+On the first quadrant, from 0 through `Math.PI / 2`, the pack trusts [Math.sin](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.sin) to be nonnegative. For angles of magnitude at most 1.51 radians it trusts [Math.cos](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.cos) to be at least 0.06. The mathematical minimum there exceeds 0.06075. These bounds cover inverse trigonometric domains. They give no accuracy guarantee for the result of composing a function with its inverse.
+
 A sign guarantee alone permits infinity, for example when `Math.exp` overflows or `Math.log` receives zero.
 
 #### Powers
