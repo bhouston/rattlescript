@@ -46,6 +46,7 @@ import {
   arrayChange,
   arrayFields,
   declareArray,
+  denseElement,
   moveElements,
   readArray,
   shortenArray,
@@ -1178,17 +1179,21 @@ export class ObjectWrites {
       };
     };
 
-    /** `every` and `some` of a typed array, as a quantifier over its elements. */
-    const viewTest = (lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed | undefined => {
+    /** `every` and `some` of typed arrays and dense array contracts, quantified over the visible cells. */
+    const arrayTest = (lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed | undefined => {
       const callee = node.expression;
       if (!ts.isPropertyAccessExpression(callee) || !/^(?:every|some)$/.test(callee.name.text)) return;
       const kind = viewOf(checker.getTypeAtLocation(callee.expression));
-      if (!kind || !refers(lowering, callee.expression, scope)) return;
+      if (!kind && !(mode.inContract && checker.isArrayType(checker.getTypeAtLocation(callee.expression)))) return;
+      if (!refers(lowering, callee.expression, scope)) return;
       if (node.questionDotToken || callee.questionDotToken) fail(node, 'Optional chaining is unsupported');
       const loc = location(node);
-      const { expr: owner } = object(lowering, callee.expression, scope, mode).value;
-      const { key, declared } = element(() => {}, kind);
-      const sort = arrayOf(declared.sort as Scalar);
+      const { expr: owner, object: reference } = object(lowering, callee.expression, scope, mode).value;
+      const view = kind && element(() => {}, kind);
+      const scalar = view?.declared.sort ?? (reference as Reference).dense;
+      if (!scalar) return;
+      const key = view?.key ?? denseElement;
+      const sort = arrayOf(scalar as Scalar);
       const { expr } = iterate(lowering, node, scope, mode, '#view', sort, callee.name.text);
       if (expr.kind !== 'iterate') return fail(node, 'Expected a callback');
       const name = expr.position ?? lowering.freshCallbackBinding();
@@ -1855,7 +1860,7 @@ export class ObjectWrites {
           return value;
         }
         if (ts.isCallExpression(node))
-          return viewTest(lowering, node, scope, mode) ?? call(lowering, node, scope, mode);
+          return arrayTest(lowering, node, scope, mode) ?? call(lowering, node, scope, mode);
         const made = newViewOf(node, checker);
         if (made) fail(node, `Give the new ${made} a name first, as in const bytes = ${node.getText()}`);
         const target = written(node);
