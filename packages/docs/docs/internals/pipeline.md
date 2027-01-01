@@ -292,6 +292,8 @@ For a numeric matrix beside an array write, `ObjectWrites` maps each outer index
 
 For indexed writes and appends to a scalar array parameter, `indexedStore` routes the function and callers through the object heap. This keeps old values and aliasing visible when two indices coincide. In isolated functions a write inside a nested callback alone leaves the function with the read-only array parameter checker, which rejects the write at its source. A tuple result selects mixed mode for its fixed positions. A returned array reference retains its identity. `writeArray` checks the length limit for an append and checks that an index computed from the length before evaluating the right side still equals the length.
 
+`restrictedElement` in `object-writes.ts` lets an explicit `float64` element use the same mutable array heap as an ordinary binary64 number. Unlike narrower numeric annotations, it permits every binary64 value. `parameterRecord` and `jsdocFields` also preserve binary64 for inline method inputs and results.
+
 For a chain such as `a.child.x = b.y = f()`, `store` in `object-writes.ts` saves each owner from left to right before the call. It writes the scalar result from right to left. Each assignment passes its saved value along the chain even if the call replaced `a.child`.
 
 `object-writes.ts` and `method-lowering.ts` lower the operand of `old` with reads directed to the entry heap. `checkEntryValue` in `entry-value.ts` rejects a bare object reference such as `old(b)`. An index outside that expression would read the current heap. A field read can still yield the reference held in the field on entry, even if the body replaces it.
