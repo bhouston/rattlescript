@@ -93,6 +93,26 @@ export const packFile = (source: Pick<ts.SourceFile, 'fileName'>) => resolve(sou
 export const packOf = (fileName: string) =>
   packFile({ fileName }) ? resolve(fileName).slice(packs.length).split(sep)[0] : undefined;
 
+const viewNames = [
+  'Float64Array',
+  'Float32Array',
+  'Int8Array',
+  'Uint8Array',
+  'Uint8ClampedArray',
+  'Int16Array',
+  'Uint16Array',
+  'Int32Array',
+  'Uint32Array',
+] as const;
+export type ViewName = (typeof viewNames)[number];
+export const viewNamed = (name?: string) => viewNames.find((view) => view === name);
+/** The kind of typed array that a type is. The project can declare a type with such a name. */
+export function viewOf(type: ts.Type): ViewName | undefined {
+  const symbol = type.getSymbol();
+  const known = symbol?.declarations?.every((d) => platformFile(d.getSourceFile()) || packFile(d.getSourceFile()));
+  return known ? viewNamed(symbol?.name) : undefined;
+}
+
 /** The library types that an expression, a declaration or a type uses, for one that has no model. */
 export function libraryTypes(node: ts.Node, checker: ts.TypeChecker): string[] {
   const names: string[] = [];

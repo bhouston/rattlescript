@@ -36,6 +36,31 @@ export const rootOfSquare = (z: Arith, sum: Arith, square: Arith, x: Arith): Boo
     .and(sum.ge(square))
     .implies(z.ge(size(x)));
 
+/**
+ * A nonzero rounded sum or difference involving an operand of magnitude at least 2^-458
+ * has magnitude at least 2^-511. Even the gap below 2^-458 is that large. A smaller
+ * result would require a distinct binary64 value strictly inside an adjacent gap.
+ */
+export function squareFactorGap(x: Arith, a: Arith, b: Arith): Bool {
+  const threshold = 0x2350000000000000n;
+  return isNumber(x)
+    .and(size(a).ge(threshold).or(size(b).ge(threshold)))
+    .implies(size(x).eq(0).or(size(x).ge(leastFactor)));
+}
+
+/**
+ * For |x| <= d in this interval, rounding the normal reciprocal of d incurs
+ * relative error at most 2^-53. The product before rounding has magnitude
+ * at most 1 + 2^-53, so the next number above 1 is a conservative bound.
+ */
+export function scaledByReciprocal(z: Arith, x: Arith, d: Arith): Bool {
+  return size(x)
+    .le(d)
+    .and(d.ge(leastFactor))
+    .and(d.le(0x5fe0000000000000n))
+    .implies(size(z).le(one + 1n));
+}
+
 /** True facts about `z = x op y`, or about `z = Math.sqrt(x)`. */
 export function roundingFacts(op: Operation, z: Arith, x: Arith, y: Arith): Bool[] {
   const { ctx } = z;
@@ -72,6 +97,12 @@ export function roundingFacts(op: Operation, z: Arith, x: Arith, y: Arith): Bool
         s.lt(0).eq(p.lt(opposite)),
         s.gt(0).eq(p.gt(opposite)),
         z.eq(-1).eq(x.eq(-1).and(other.eq(-1))),
+        // Adding a zero changes at most the sign of a zero.
+        p.eq(0).implies(s.eq(q)),
+        q.eq(0).implies(s.eq(p)),
+        // The magnitude cannot exceed twice the larger magnitude. Doubling a normal
+        // value adds one to its exponent. For a subnormal the place increases less.
+        r.le((ctx.If(a.ge(b), a, b) as Arith).add(1n << 52n)),
         // A step up does not go down, and a step down does not go up.
         q.ge(0).implies(s.ge(p)),
         q.le(0).implies(s.le(p)),

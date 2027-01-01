@@ -177,7 +177,7 @@ test.each([
     'const a = [...map].slice(); const b = [...map].slice(); return Number(a[0] === b[0]);',
     'An entry of a Map has no name',
   ],
-  ['map: ReadonlyMap<{ a: number }, string>', 'return 0;', 'Object keys are unsupported'],
+  ['map: ReadonlyMap<number[], string>', 'return 0;', 'Object keys are unsupported'],
   ['map: ReadonlyMap<string, number[]>', 'return 0;', 'must be bigint, number, boolean or string'],
   ['map?: ReadonlyMap<string, number>', "return map?.get('a')!;", 'Expected map.get(key)'],
 ])('refuses %s with %s', async (parameter, body, message) => {
@@ -442,4 +442,29 @@ export function wide(counts: ReadonlyMap<string, int>): number { return byte(cou
     expect.stringContaining('it can change the Map counts'),
     expect.stringContaining('Precondition failed calling byte'),
   ]);
+});
+
+test.each(['Map', 'ReadonlyMap'])('%s with a union of string values keeps its return invariant', async (kind) => {
+  const source = `type Color = 'red' | 'green';
+/** @ensures missing: implies(!colors.has(id), result === undefined) */
+export function colorOf(colors: ${kind}<string, Color>, id: string): Color | undefined {
+  const color = colors.get(id);
+  if (color !== undefined) return color;
+  return undefined;
+}`;
+  expect(await check(source)).toMatchObject({ verified: ['colorOf'], diagnostics: [] });
+  expect((await check(source.replace('result === undefined', 'result !== undefined'))).diagnostics).toMatchObject([
+    { line: 2, clause: 'missing', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  const wider = `${source}
+  /** @ensures true */
+  export function read(id: string): string | undefined {
+    const colors = new Map<string, Color>();
+    colors.set(id, 'blue' as Color);
+    return colorOf(colors, id);
+  }`;
+  expect((await check(wider)).diagnostics[0]?.message).toContain(
+    'The value can be something other than "green" or "red"',
+  );
+  expect((await check(wider.replace("'blue' as Color", "'red'"))).diagnostics).toEqual([]);
 });

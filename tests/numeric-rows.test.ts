@@ -91,7 +91,7 @@ test.each([
   ['ring.length > 0', 'return ring[0][0];', 'Array index out of bounds'],
   ['ring.length > 0', 'const [x] = ring[0]; return x;', 'Array index out of bounds'],
   ['ring.length > 0 && ring[0].length > 0', 'return ring[0][-1];', 'Array index out of bounds'],
-  ['ring.length > 0 && ring[0].length > 0', 'ring[0][0] = 1; return 0;', 'is changed here'],
+  ['ring.length > 0', 'ring[0][0] = 1; return 0;', 'array index in bounds'],
   ['ring.length > 0 && ring[0].length > 0', 'const p = ring[0]; p[0] = 1; return 0;', 'is changed here'],
   ['', 'for (const p of ring) p.push(1); return 0;', 'push is supported only on a local array'],
   ['ring.length > 0', 'ring[0] = [1]; return 0;', 'is changed here'],
@@ -158,4 +158,50 @@ export function f(m) { return m[0][0]; }`,
     );
   expect(await f('Object.is(result, m[0][0])')).toMatchObject({ verified: ['f'], diagnostics: [] });
   expect((await f('result === m[0][0]')).verified).toEqual([]);
+});
+test('a row selected in a for-of stays in the original table', async () => {
+  const code = `/**
+ * @param {int} movement
+ * @returns {number}
+ * @requires 2 <= movement && movement <= 123
+ * @ensures 0 <= result && result <= 175
+ */
+export function decode(movement) {
+  const bands = [
+    [2, 0.125, 0.125],
+    [39, 15, 1],
+    [94, 70, 2],
+  ];
+  let band = bands[0];
+  /** @invariant band[0] <= movement && 0 <= band[1] && 0 <= band[2] */
+  for (const candidate of bands) if (movement >= candidate[0]) band = candidate;
+  const [firstCode, firstKt, stepKt] = band;
+  return firstKt + (movement - firstCode) * stepKt;
+}`;
+  const result = await check(code, true);
+  expect(result.diagnostics).toEqual([]);
+  expect(result.verified).toContain('decode');
+  expect(
+    (
+      await check(code.replace('2 <= movement && movement <= 123', 'movement === 2').replace('<= 175', '<= 0'), true)
+    ).diagnostics.map((d) => d.message),
+  ).toContain('Postcondition failed');
+  expect((await check(code.replace('bands[0]', 'bands[3]'), true)).verified).not.toContain('decode');
+});
+
+test('a JavaScript matrix shares its rows with an output vector', async () => {
+  const text = `/** @param {number[][]} a
+ * @returns {number[][]}
+ * @requires a.length === 2 && a[0].length === 2 && a[1].length === 2
+ * @ensures result.length === 2 */
+export function clear(a) { a[0][0] = 0; return a; }
+/** @param {number[][]} a
+ * @param {number[]} b
+ * @returns {number[]}
+ * @requires a.length === 1 && a[0].length === 1 && b.length === 1
+ * @ensures result.length === 1 */
+export function divide(a, b) { b[0] = b[0] / a[0][0]; return b; }`;
+  expect(await check(text, false)).toMatchObject({ verified: ['clear', 'divide'], diagnostics: [] });
+  const growing = await check(text.replace('b[0] = b[0]', 'b[b.length] = b[0]'), false);
+  expect(growing.diagnostics.map((d) => d.message).join()).toContain('write only within the current array length');
 });

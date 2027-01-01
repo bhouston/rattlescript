@@ -73,7 +73,7 @@ export function all(ys: readonly number[]): int {
 }
 ```
 
-- A default reads parameters that are numbers, bigints, booleans or strings, also ones that can be `null` or `undefined`, and the `length` or an element of an earlier scalar array. It can combine these values with literals, top-level constants, fields of a [constant object](arrays.md#lookup-tables), operators and the `Math` functions that a [constant](../verification.md#what-is-checked) can use. It can also call `Number.isFinite`, `Number.isNaN`, `Number.isInteger` and `Number.isSafeInteger` on a scalar.
+- A default reads parameters that are numbers, bigints, booleans or strings, also ones that can be `null` or `undefined`, and the `length` or an element of an earlier scalar array. A default can also read `byteLength` from an earlier numeric typed array such as a `Uint8Array`. It can combine these values with literals, top-level constants, fields of a [constant object](arrays.md#lookup-tables), operators and the `Math` functions that a [constant](../verification.md#what-is-checked) can use. It can also call `Number.isFinite`, `Number.isNaN`, `Number.isInteger` and `Number.isSafeInteger` on a scalar.
 - A call that leaves the argument out, or passes `undefined`, evaluates the default with its own arguments. A later default that reads the parameter sees the same value.
 - A contract reads the value after the default, so there `undefined` is already replaced.
 
@@ -233,13 +233,15 @@ export function clamp(n: bigint): bigint {
 **Limits.**
 
 - A call needs every argument. Parameters are simple names without defaults, and take numbers, bigints, booleans and strings.
-- A second untyped `const` can name a local `const` arrow declared earlier in the same function body, as in `const add = increment`. Use these names for calls or array method arguments. A function stored in a `let`, an array or a field is unsupported.
+- A second untyped `const` can name a local `const` arrow declared earlier in the same function body, as in `const add = increment`. Use these names for calls or array method arguments. Returning a named local function or storing it in a `let`, an array or a field is unsupported.
 - No function inside a function can write to a variable of the function around it. Return the new value and assign it at the call.
 - A body that is one expression cannot assign.
 - A body with statements reads only the numbers, bigints, booleans and strings of the function around it, and returns a number, a bigint, a boolean, a string or nothing. Declare the types of its parameters, as for a checked function.
 - Calls of a function with statements stand in code that runs, not in a contract, an assertion, the test of a loop or a callback.
 - A comment such as `@assert` in a function that nothing calls is an error, because nothing would check it.
 - Unsupported: a function that calls itself or that calls another which calls it, `async` functions and generators, type parameters, a contract on the function, a type on the name of the `const`, `this` and `arguments` in a function declaration or expression, a function with statements in a method, and most [isolated checks](../classes.md#check-class-methods-in-isolation). An isolated top-level function declaration can directly call a local `const` arrow with an expression body that computes with scalar arguments and captured scalar values.
+
+**Returning an arrow.** A function declaration with a postcondition and an explicit function return type can directly return an arrow with a simple expression body, as in `return s => s === skipped ? "" : s`. The checker can prove `typeof result === "function"`. The proof covers creation of the function. What happens on a later call is unchecked, and a checked caller cannot use this factory.
 
 ## Function parameters
 

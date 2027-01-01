@@ -98,7 +98,8 @@ test.each([
   ['the result', 'f(): number { return this.scores.push(1); }', 'as a statement'],
   ['a spread', 'f(): void { this.scores.push(...[1, 2]); }', 'as a statement'],
   ['another method', 'f(): void { this.scores.shift(); }', 'as a statement'],
-  ['the result of pop', 'f(): number { return this.scores.pop()!; }', 'as a statement'],
+  ['a conditional pop', 'f(b: boolean): boolean { return b && this.names.pop() === "x"; }', 'as a statement'],
+  ['unchecked empty pop', 'f(): number { return this.scores.pop()!; }', 'undefined'],
   ['a read-only array', 'f(xs: readonly number[]): void { this.scores.push(1); }', 'with a readonly array'],
   [
     'an unknown new element',

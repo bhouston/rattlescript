@@ -223,17 +223,38 @@ const isFunction = (type: ts.Type) =>
   type.getCallSignatures().length > 0 &&
   !type.getProperties().length;
 
-/** Whether a type is the RegExp of the platform. A subclass can have an `exec` of its own. */
-export function isRegExp(type: ts.Type): boolean {
-  const { name, declarations } = type.getSymbol() ?? {};
-  return name === 'RegExp' && !!(type.flags & ts.TypeFlags.Object) && !!declarations?.every(builtIn);
+const named = (type: ts.Type, names: string[]) => {
+  const { name = '', declarations } = type.getSymbol() ?? {};
+  return (
+    names.includes(name) &&
+    !!(type.flags & ts.TypeFlags.Object) &&
+    !!declarations?.every((d) => builtIn(d) || packFile(d.getSourceFile()))
+  );
+};
+
+/** Whether a type is an array, also `[]` and that of a global match, whose interface TypeScript does not count as one. */
+export function isList(type: ts.Type, checker: ts.TypeChecker): boolean {
+  if (type.isUnion()) return type.types.every((part) => isList(part, checker));
+  if (checker.isTupleType(type)) return !checker.getTypeArguments(type as ts.TypeReference).length;
+  const symbol = type.getSymbol();
+  return checker.isArrayType(type) || (symbol?.name === 'RegExpMatchArray' && !!symbol.declarations?.every(builtIn));
 }
 
+/** Whether a type is the RegExp of the platform. A subclass can have an `exec` of its own. */
+export const isRegExp = (type: ts.Type) => named(type, ['RegExp']);
+/** Whether a type is the Error of the platform. TypeScript also accepts a plain object with a name and a message. */
+export const isError = (type: ts.Type) => named(type, ['Error']);
+
+/** Whether a type is an Error or a union with one. */
+export const hasError = (type: ts.Type) => (type.isUnion() ? type.types : [type]).some(isError);
+
+const matchTypes = ['RegExpExecArray', 'RegExpMatchArray'];
 const scalarKinds = ['number', 'string', 'bigint', 'symbol', 'boolean'];
 /**
  * The kinds and values of a union of different scalar types as a refinement, as in `number|"auto"|null`. A value of it
  * has the sort 'unknown'. There is none for a type with one kind of scalar or with anything else than scalars. Where
- * `dates` are allowed, `Date`, `RegExp`, `Function` and `object` are kinds, also alone. With `arrays`, the type needs an array beside a
+ * `dates` are allowed, `Date`, `RegExp`, `Error`, `Function` and `object` are kinds, also alone. The result of `exec`
+ * beside null is an `object`. With `arrays`, the type needs an array beside a
  * scalar, which has the kind `Array`. The member `held` is a plain object. It has the kind `object`, because a function
  * can also have the fields.
  */
@@ -259,12 +280,13 @@ export function scalarUnion(
   const called = dates && (type.isUnion() ? type.types : [type]).some(isFunction);
   let object = false;
   let regex = false;
+  let error = false;
   let bytes = false;
   for (const t of type.isUnion() ? type.types : [type]) {
     if (t.flags & (Null | Undefined | Void) || (dated && isDate(t)) || (array && isArray(t))) continue;
     if (called && isFunction(t)) continue;
     if (held?.includes(t)) continue;
-    if (dates && t.flags & ts.TypeFlags.NonPrimitive) {
+    if (dates && (t.flags & ts.TypeFlags.NonPrimitive || (nil.null && named(t, matchTypes)))) {
       object = true;
       continue;
     }
@@ -281,6 +303,10 @@ export function scalarUnion(
     }
     if (dates && isRegExp(t)) {
       regex = true;
+      continue;
+    }
+    if (dates && isError(t)) {
+      error = true;
       continue;
     }
     // Only a whole symbol type admits every symbol. A unique symbol names one identity.
@@ -300,7 +326,7 @@ export function scalarUnion(
       ? !kinds.size
       : arrays
         ? !array || !kinds.size
-        : kinds.size < 2 && !dated && !called && !object && !regex && !bytes
+        : kinds.size < 2 && !dated && !called && !object && !regex && !error && !bytes
   )
     return;
   if (found.has('true') && found.has('false')) for (const value of ['true', 'false']) found.delete(value);
@@ -314,6 +340,7 @@ export function scalarUnion(
     ...(called ? ['Function'] : []),
     ...(object || held ? ['object'] : []),
     ...(regex ? ['RegExp'] : []),
+    ...(error ? ['Error'] : []),
     ...(bytes ? ['Uint8Array'] : []),
     ...values,
     ...(nil.null ? ['null'] : []),
@@ -1354,6 +1381,8 @@ export function arraySort(
     if (plain !== 'local' && flags & ts.TypeFlags.Boolean) return of('boolean');
     if (flags & ts.TypeFlags.Number || annotationSort(value, checker))
       return of(declared('number', value, checker, policy) as Scalar);
+    // The refinement of the parameter says what each element is.
+    if (plain === 'parameter' && !policy.method && isRegExp(checker.getTypeFromTypeNode(element))) return 'unknown[]';
     const type = checker.getNonNullableType(checker.getTypeFromTypeNode(element));
     if (plain !== 'local' && !policy.method && literalValues(type))
       return of(declared(primitive(type, element), value, checker, policy) as Scalar);
@@ -1486,6 +1515,9 @@ export function setSort(type: ts.TypeNode | undefined, checker: ts.TypeChecker, 
   const element =
     policy.method || (policy.floating && !policy.mixed) ? undefined : collectionTypes(type, checker, 'Set')?.[0];
   if (!element) return;
+  // Opaque values retain identity and SameValueZero, including NaN and
+  // signed zeros. An unknown scalar has no collection key encoding.
+  if (element.kind === ts.SyntaxKind.UnknownKeyword) return arrayOf('<#unknown>');
   const generic = parameterizedSort(checker.getTypeFromTypeNode(element), element, element, checker, policy);
   if (generic && isNullable(generic)) fail(element, nullableElements);
   return arrayOf((generic ?? collectionPart(element, 0, checker, policy)) as Exclude<Sort, 'object' | 'unknown'>);
@@ -1506,10 +1538,10 @@ export function hasIdentityMap(fn: Fn) {
   return fn.params.some((p) => p.sort === arrayOf(identitySort));
 }
 
-/** Object-to-object maps in a first-order function. Use the same domain for
- * entries, other parameters and the result, independent of record shape. */
+/** Object keys in a first-order function. All object identities share one domain.
+ * Plain scalar values keep their own sort, regardless of the key type. */
 export function identityMaps(node: CheckedFunction, checker: ts.TypeChecker) {
-  const maps = new Set<ts.ParameterDeclaration>();
+  const maps = new Map<ts.ParameterDeclaration, Sort>();
   const identities = new Set<ts.Type>();
   for (const param of node.parameters) {
     const type = parameterType(param, checker);
@@ -1522,17 +1554,21 @@ export function identityMaps(node: CheckedFunction, checker: ts.TypeChecker) {
     )
       continue;
     const parts = type.typeArguments.map((t) => checker.getTypeFromTypeNode(t));
-    if (
-      !parts.every(
-        (t) =>
-          t.flags & ts.TypeFlags.NonPrimitive ||
-          (t.flags & ts.TypeFlags.Object &&
-            !admitsNumber(t, checker) &&
-            !checker.isArrayType(t) &&
-            t.getProperties().every((p) => p.declarations?.every(ts.isPropertySignature))),
-      )
-    )
-      continue;
+    const object = (t: ts.Type) =>
+      t.flags & ts.TypeFlags.NonPrimitive ||
+      (t.flags & ts.TypeFlags.Object &&
+        !admitsNumber(t, checker) &&
+        !checker.isArrayType(t) &&
+        t.getProperties().every((p) => p.declarations?.every(ts.isPropertySignature)));
+    const [key, value] = parts;
+    if (!object(key!)) continue;
+    const scalar = [
+      ts.SyntaxKind.StringKeyword,
+      ts.SyntaxKind.NumberKeyword,
+      ts.SyntaxKind.BooleanKeyword,
+      ts.SyntaxKind.BigIntKeyword,
+    ].includes(type.typeArguments[1]!.kind);
+    if (!scalar && !object(value!)) continue;
     if (param.initializer || checker.isOptionalParameter(param) || node.typeParameters || !node.body)
       fail(param, 'An object map needs a required parameter in a non-generic function');
     const binding = checker.getSymbolAtLocation(param.name);
@@ -1551,8 +1587,9 @@ export function identityMaps(node: CheckedFunction, checker: ts.TypeChecker) {
       ts.forEachChild(use, check);
     }
     check(node.body);
-    maps.add(param);
-    for (const part of parts) identities.add(part);
+    maps.set(param, scalar ? primitive(value!, param) : identitySort);
+    identities.add(key!);
+    if (!scalar) identities.add(value!);
   }
   return maps.size ? { maps, identities } : undefined;
 }
@@ -1575,7 +1612,11 @@ export function mapShape(
     if (sort) return { name: 'value', sort };
     const generic = parameterizedSort(checker.getTypeFromTypeNode(type), type, type, checker, policy);
     if (generic && isNullable(generic)) fail(type, nullableElements);
-    const refinement = ranges && entryRange(type, checker);
+    // A checked function only reads its Map, even when the parameter is
+    // mutable in TypeScript. A caller has to establish every listed value.
+    const value = checker.getTypeFromTypeNode(type);
+    const texts = checked && i === 1 && (value.isUnion() ? value.types : [value]).every((t) => t.isStringLiteral());
+    const refinement = texts ? literalValues(value) : ranges && entryRange(type, checker);
     return {
       name: ['key', 'value'][i]!,
       sort: generic ?? collectionPart(type, i, checker, policy, !!refinement),
@@ -1614,6 +1655,11 @@ export function parameterSort(
       );
     return collection.sort;
   }
+  if (hasError(checker.getTypeAtLocation(param)))
+    fail(
+      param,
+      'A parameter cannot have the type Error, because TypeScript also accepts a plain object with a name and a message. Declare it as unknown and test it with instanceof Error',
+    );
   const array = arraySort(annotation, checker, policy, 'parameter');
   // A structural record may itself be an array. Leave both alternatives
   // unrestricted and require a runtime guard before reading a length.

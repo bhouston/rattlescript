@@ -142,6 +142,26 @@ export function invalid(): string { return (1.25).toFixed(101); }`,
   expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'toFixed precision out of range']);
 });
 
+test('toFixed prints one character for a digit including negative zero', () =>
+  expectProofPair({
+    source: `/** @requires Number.isInteger(x) && x >= 0 && x <= 9
+ * @ensures target: result.length === 1 */
+export function subject(x: number): string { return x.toFixed(0); }`,
+    property: 'result.length === 1',
+    replacement: 'result.length > 1',
+    witness: { x: expect.any(String) },
+  }));
+
+test('toFixed crosses the digit boundary at 9.5', () =>
+  expectProofPair({
+    source: `/** @requires x === 9.5
+ * @ensures target: result.length === 2 */
+export function subject(x: number): string { return x.toFixed(0); }`,
+    property: 'result.length === 2',
+    replacement: 'result.length === 1',
+    witness: { x: '9.5', $result: '"10"' },
+  }));
+
 test('toFixed of an input that equals a constant has the last digit of Node', () =>
   expectProofPair({
     source: `/**

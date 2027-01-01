@@ -68,7 +68,7 @@ import { canBe, checked, onlyIf, present, tagValues } from './tagged-unions.js';
 import { builtIn } from './extensions.js';
 import { platformFile, platformGlobal } from './library.js';
 import { asDeclared } from './property-origin.js';
-import { builtinAlias, namedConstant, valueSymbol } from './module-scope.js';
+import { builtinAlias, namedConstant, valueSymbol, symbolField } from './module-scope.js';
 import { arrayKeys, literalKey, readKeys } from './read-keys.js';
 import { either, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
@@ -138,13 +138,19 @@ export function counted(node: ts.Expression) {
 }
 
 /** The index that `xs.at(i)` reads. A negative `i` counts from the end. */
-function relative(lowering: Lowering, node: ts.CallExpression, records: RecordPath, scope: Scope, mode: Mode): Typed {
+export function relativePosition(
+  lowering: Lowering,
+  node: ts.CallExpression,
+  name: string,
+  scope: Scope,
+  mode: Mode,
+): Typed {
   const [position] = node.arguments;
   if (node.arguments.length !== 1 || ts.isSpreadElement(position!)) fail(node, 'Expected at(i) with one position');
   const loc = location(node);
   const given = lowering.expected(position!, scope, mode, 'number');
   return once(lowering, { sort: 'number', expr: given }, ({ expr: at }) => {
-    const length: Expr = { kind: 'length', name: firstField(records).name, loc };
+    const length: Expr = { kind: 'length', name, loc };
     const test: Expr = { kind: 'binary', op: '<', left: at, right: { kind: 'literal', value: 0, loc }, loc };
     const yes: Expr = { kind: 'binary', op: '+', left: length, right: at, loc };
     return { sort: 'number', expr: { kind: 'conditional', test, yes, else: at, loc } };
@@ -232,7 +238,7 @@ export function optionalPath(
     // Without a match, the index is -1, where the array has no element.
     const { expr } =
       name.text === 'at'
-        ? relative(lowering, node, records, scope, mode)
+        ? relativePosition(lowering, node, firstField(records).name, scope, mode)
         : lowering.expression(node, scope, mode, { position: true });
     return elementPath(records, expr);
   }
@@ -296,7 +302,17 @@ export function optionalPath(
     /^(0|[1-9]\d*)$/.test(node.argumentExpression.text)
       ? node.argumentExpression.text
       : literalIndex(node);
-  const key = lowering.isMap(parent) ? ['key', 'value'][Number(index)] : pair ? index : literalKey(node);
+  const symbolic =
+    typeof parent.sort !== 'string' &&
+    parent.sort[0]?.name.startsWith('#symbol:') &&
+    ts.isElementAccessExpression(node);
+  const key = symbolic
+    ? symbolField(node.argumentExpression, checker, lowering.constants)
+    : lowering.isMap(parent)
+      ? ['key', 'value'][Number(index)]
+      : pair
+        ? index
+        : literalKey(node);
   if (pair && key === undefined) return fail(node, pairUses);
   if (key === undefined && checker.isArrayType(checker.getTypeAtLocation(node.expression)))
     return fail(node, innerArray);
@@ -498,6 +514,14 @@ function asked(lowering: Lowering, node: ts.Expression, scope: Scope): 'missing'
     if (op === '&&' && parent.left === node) return 'true';
     return /^(?:&&|\|\|)$/.test(op) && asked(lowering, parent, scope) ? 'true' : undefined;
   }
+  if (
+    ts.isCallExpression(parent) &&
+    parent.arguments[0] === node &&
+    ts.isIdentifier(parent.expression) &&
+    parent.expression.text === 'Boolean' &&
+    builtIn(lowering.checker.getSymbolAtLocation(parent.expression)?.valueDeclaration)
+  )
+    return 'true';
   const tests =
     (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) ||
     (ts.isConditionalExpression(parent) && parent.condition === node) ||
@@ -923,6 +947,26 @@ export function hasAny(lowering: Lowering, node: ts.Expression, scope: Scope, mo
 export const existing = ({ name, sort, nil, index }: RecordPath, loc: Location) =>
   read(firstCell(name, objectLeaves(name, { sort: sort as Shape, ...(nil && { nil }) })), index, loc);
 
+// An entry is a fresh pair. A callback may name it if it observes
+// only the key and value, never the identity of the pair itself.
+function entryProjections(name: ts.Identifier, checker: ts.TypeChecker) {
+  const parameter = name.parent;
+  if (!ts.isParameter(parameter) || !ts.isArrowFunction(parameter.parent)) return false;
+  const symbol = checker.getSymbolAtLocation(name);
+  const escapes = (node: ts.Node): boolean => {
+    if (ts.isIdentifier(node) && valueSymbol(node, checker) === symbol) {
+      const access = node.parent;
+      return (
+        !ts.isElementAccessExpression(access) ||
+        access.expression !== node ||
+        !['0', '1'].includes(literalIndex(access) ?? '')
+      );
+    }
+    return !!ts.forEachChild(node, escapes);
+  };
+  return !!symbol && !escapes(parameter.parent.body);
+}
+
 /**
  * Let a name, or the names in an object pattern, stand for a record or parts of it. No checked function changes a
  * record, so a read through the name later gives the same value. The index must keep its value too.
@@ -938,7 +982,8 @@ export function bindPath(
   if (ts.isIdentifier(name)) {
     lowering.guard(path);
     // Each read of an entry gives a new array, so a name for one could be compared with another.
-    if (typeof path.sort !== 'string' && lowering.isMap(path)) fail(name, mapEntries);
+    if (typeof path.sort !== 'string' && lowering.isMap(path) && !entryProjections(name, checker))
+      fail(name, mapEntries);
     const values = path.array && typeof path.sort === 'string';
     lowering.introduce(name, scope, false, values ? path.name : undefined);
     if (!values) recordParams.set(checker.getSymbolAtLocation(name)!, path);
@@ -973,6 +1018,50 @@ export function bindPath(
   if (ts.isArrayBindingPattern(name) || typeof path.sort === 'string' || path.array)
     return fail(name, 'Expected an object pattern for an object with fields');
   for (const element of name.elements) {
+    if (element.dotDotDotToken && defaults && ts.isIdentifier(element.name)) {
+      const source = ts.isVariableDeclaration(name.parent) && name.parent.initializer;
+      const binding = source && ts.isIdentifier(source) && checker.getSymbolAtLocation(source)?.valueDeclaration;
+      if (
+        !binding ||
+        !ts.isParameter(binding) ||
+        binding.parent !== lowering.declaration ||
+        lowering.methods ||
+        path.index ||
+        path.when ||
+        path.nil ||
+        path.optional ||
+        checker.getTypeAtLocation(source).isTypeParameter() ||
+        checker.getTypeAtLocation(source).isClass()
+      )
+        return fail(element, 'Use rest on a plain object parameter with required scalar fields');
+      const loc = location(element);
+      lowering.fn.spread = loc;
+      const omitted = new Set(name.elements.filter((part) => !part.dotDotDotToken).map(propertyKey));
+      const sort = path.sort.filter((field) => !omitted.has(field.name));
+      const copy = lowering.freshCallbackBinding();
+      for (const field of sort) {
+        if (
+          typeof field.sort !== 'string' ||
+          field.array ||
+          field.optional ||
+          field.when ||
+          field.indexed ||
+          field.collection
+        )
+          return fail(element, 'Use rest on a plain object parameter with required scalar fields');
+        const key = copy + '.' + field.name;
+        scope.set(key, field.sort);
+        defaults.push({
+          kind: 'const',
+          name: key,
+          expr: readField(lowering, fieldOf(path, field), loc),
+          loc,
+          calls: true,
+        });
+      }
+      bindPath(lowering, element.name, { name: copy, sort }, scope);
+      continue;
+    }
     if (
       element.dotDotDotToken ||
       (element.initializer && !defaults) ||
@@ -1007,6 +1096,26 @@ export function boundField(path: RecordPath, shape: Shape, element: ts.BindingEl
   return missing(element, symbol, checker);
 }
 
+export function onlyReadsLength(name: ts.Identifier, root: ts.Node, checker: ts.TypeChecker) {
+  const symbol = checker.getSymbolAtLocation(name);
+  if (!symbol) return false;
+  let seen = false;
+  const other = (node: ts.Node): boolean => {
+    if (ts.isIdentifier(node) && node !== name && valueSymbol(node, checker) === symbol) {
+      const access = node.parent;
+      seen = true;
+      return (
+        !ts.isPropertyAccessExpression(access) ||
+        access.expression !== node ||
+        access.name.text !== 'length' ||
+        writtenUse(access)
+      );
+    }
+    return !!ts.forEachChild(node, other);
+  };
+  return !other(root) && seen;
+}
+
 /** Project a conditional array to its length only if every use reads that field.
  * The singleton arm still evaluates its element under the original guard.
  */
@@ -1030,23 +1139,7 @@ function chosenLength(lowering: Lowering, d: ts.VariableDeclaration, scope: Scop
     !checker.isArrayType(checker.getTypeAtLocation(field))
   )
     return;
-  const symbol = checker.getSymbolAtLocation(d.name);
-  if (!symbol) return;
-  let seen = false;
-  const other = (node: ts.Node): boolean => {
-    if (ts.isIdentifier(node) && node !== d.name && valueSymbol(node, checker) === symbol) {
-      const access = node.parent;
-      seen = true;
-      return (
-        !ts.isPropertyAccessExpression(access) ||
-        access.expression !== node ||
-        access.name.text !== 'length' ||
-        writtenUse(access)
-      );
-    }
-    return !!ts.forEachChild(node, other);
-  };
-  if (other(d.parent.parent.parent) || !seen) return;
+  if (!onlyReadsLength(d.name, d.parent.parent.parent, checker)) return;
   const value = recordValue(lowering, field, scope, executable);
   if (value?.sort !== 'unknown') return;
   const test = lowering.condition(choice.condition, scope, executable);
@@ -1073,6 +1166,36 @@ function chosenLength(lowering: Lowering, d: ts.VariableDeclaration, scope: Scop
 
 /** `const item = xs[i]`, `const { price } = xs[i]` or `const margin = view.margin`. Undefined if the value is no record. */
 export function recordLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  const init = d.initializer!;
+  if (
+    ts.isConditionalExpression(init) &&
+    ts.isIdentifier(d.name) &&
+    ts.isIdentifier(init.whenTrue) &&
+    isUndefined(lowering, init.whenFalse, scope) &&
+    (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
+  ) {
+    const path = recordPath(lowering, init.whenTrue, scope, executable);
+    if (
+      path &&
+      typeof path.sort !== 'string' &&
+      !path.index &&
+      !path.array &&
+      !path.when &&
+      path.nil &&
+      path.nil !== 'unknown' &&
+      sortParts(path.nil).undefined
+    ) {
+      checkFields(lowering.checker, init, lowering.checker.getTypeAtLocation(d.name));
+      const loc = location(d);
+      const state = '#' + d.pos + d.name.text;
+      const test = lowering.condition(init.condition, scope, executable);
+      const yes = stateOf(lowering, path, loc);
+      const absent = convert({ sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } }, path.nil, init);
+      bindPath(lowering, d.name, { ...path, state }, scope);
+      scope.set(state, path.nil);
+      return [{ kind: 'const', name: state, expr: { kind: 'conditional', test, yes, else: absent, loc }, loc }];
+    }
+  }
   const cast = extraCast(d, lowering.checker);
   if (cast) {
     const root = recordPath(lowering, cast.source, scope, executable);
@@ -1221,7 +1344,7 @@ function kept(lowering: Lowering, path: RecordPath, node: ts.Node, scope: Scope,
 }
 
 /** `const b = a?.b`. The object is there if each one before it is, which another local remembers. */
-function behindOptional(
+export function behindOptional(
   lowering: Lowering,
   d: ts.VariableDeclaration,
   path: RecordPath,
