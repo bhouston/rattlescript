@@ -756,7 +756,7 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
 }
 
 /** Each term of some formulas once, also in quantifiers, unless there are too many. */
-function termsOf(formulas: Z3Expr[]): Z3Expr[] | undefined {
+export function termsOf(formulas: Z3Expr[]): Z3Expr[] | undefined {
   const found = new Map<number, Z3Expr>();
   const pending = [...formulas];
   for (let t = pending.pop(); t; t = pending.pop()) {
