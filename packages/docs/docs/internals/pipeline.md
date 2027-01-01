@@ -450,7 +450,7 @@ For `Array.from(s.matchAll(/a+/g), m => m[0].length)`, `mappedMatchLengths` chec
 
 **Mixed union fields.** For a union parameter in a function without writes, `recordField` in `records.ts` can keep an outer field of type `any[] | null` or `unknown[] | null` as an unknown value. A field of type `any` on another member then shares that input. Testing for null needs no model of the elements.
 
-**Optional callback arguments.** `functionType` in `function-parameters.ts` records only the required parameters of a pure callback. Every application must pass exactly those arguments. When a caller forwards a callback, `functionArgument` in `local-functions.ts` compares the types at these positions. No proof depends on a supplied optional value.
+**Optional callback arguments.** `functionType` in `function-parameters.ts` records only the required parameters of a pure callback. Every application must pass exactly those arguments. When a caller forwards a callback, `functionArgument` in `local-functions.ts` compares the types at these positions. No proof depends on a supplied optional value. A pure callback taking a named array may pass unchanged to a matching pure parameter. Supplying a local function there still requires scalar arguments.
 
 **Array callback proofs.** `callbackBody` in `lower-arrays.ts` sequences a comment calling a lemma as an unused binding. The engine evaluates the initializer as erased proof code. After checking the preconditions, it guards the lemma's guarantee with the path and preconditions and universally quantifies all enclosing array indices. This permits the fact to be used in a callback without leaking a free index. The usual purity checks still reject other calls that introduce assumptions.
 
