@@ -1,7 +1,7 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
 import type { Expr, Sort } from '@verifyscript/ir';
-import { trigArity, isGeneric, isNullable, nullable, sortParts } from '@verifyscript/ir';
+import { abstractMathArity, isGeneric, isNullable, nullable, sortParts } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { arrayValue } from './lower-arrays.js';
 import { guardedPrimitive } from './lower-unknown.js';
@@ -16,6 +16,7 @@ import {
   compoundOperator,
   numeric,
   opaque,
+  optionalNumber,
   parameterName,
   truth,
   untested,
@@ -109,6 +110,8 @@ export function conversion(lowering: Lowering, node: ts.Expression, scope: Scope
   // The text decides the number, and the engine knows only that it is one. Nothing else runs.
   if (sort === 'string' && method === 'Number')
     return { sort: 'float64', expr: { kind: 'coerce', loc: location(node), to: 'float64', operand: expr, text: true } };
+  const optional = method === 'Number' && optionalNumber(value);
+  if (optional) return optional;
   if (sort === 'unknown') fail(node, untested(`${method}(x)`));
   // A value of the type stays as it is, also NaN and -0.
   if (method === 'Number' ? numeric(sort) : !test && sort === 'bigint') return value;
@@ -137,10 +140,11 @@ export function aliasCall(lowering: Lowering, node: ts.CallExpression, scope: Sc
   if (math) {
     if ((mode.inContract && !mode.loopTest) || fn.spec || fn.lemma)
       fail(node, 'Calls inside contracts are unsupported');
-    return (
-      mathCall(lowering, node, math.receiver, math.method, scope, mode) ??
-      fail(node, 'Unsupported library method Math.' + math.method)
-    );
+    const known = mathCall(lowering, node, math.receiver, math.method, scope, mode);
+    if (known) return known;
+    const call = external(lowering, node, scope, mode, math.receiver, math.method);
+    if (!call || call.spec.sort === 'void') fail(node, 'Unsupported library method Math.' + math.method);
+    return { sort: call.spec.sort as Sort, expr: call };
   }
   let member = ts.isIdentifier(node.expression)
     ? namedConstant(node.expression, checker, constants)?.initializer
@@ -159,6 +163,62 @@ export function aliasCall(lowering: Lowering, node: ts.CallExpression, scope: Sc
   if (!call || call.spec.sort === 'void')
     return fail(node, `Unsupported library method ${member.getText()}, which ${node.expression.getText()} names`);
   return { sort: call.spec.sort as Sort, expr: call };
+}
+
+const roundingMethods = ['floor', 'ceil', 'trunc', 'round'];
+
+/** The type suggests branches. A proof obligation checks the actual key before the argument runs. */
+export function indexedRounding(
+  lowering: Lowering,
+  node: ts.CallExpression,
+  scope: Scope,
+  mode: Mode,
+): Typed | undefined {
+  const access = node.expression;
+  if (
+    !ts.isElementAccessExpression(access) ||
+    ts.isOptionalChain(node) ||
+    !ts.isIdentifier(access.expression) ||
+    access.expression.text !== 'Math'
+  )
+    return;
+  const key = access.argumentExpression;
+  const type = lowering.checker.getTypeAtLocation(key);
+  const methods = (type.isUnion() ? type.types : [type]).map((t) => (t.isStringLiteral() ? t.value : ''));
+  const first = methods[0];
+  if (!first || methods.some((m) => !roundingMethods.includes(m))) return;
+  const value = lowering.expected(key, scope, mode, 'string');
+  // All four operations share argument conversions and the integer quotient rule.
+  const call = mathCall(lowering, node, access.expression, first, scope, mode);
+  if (call?.expr.kind !== 'math') return;
+  const { expr, sort } = call;
+  const loc = location(key);
+  const name = lowering.freshCallbackBinding();
+  const is = (method: string): Expr => ({
+    kind: 'binary',
+    op: '===',
+    left: { kind: 'var', name, loc },
+    right: { kind: 'literal', value: method, loc },
+    loc,
+  });
+  let body: Expr = expr;
+  let allowed = is(first);
+  for (const method of methods.slice(1)) {
+    const test = is(method);
+    body = { kind: 'conditional', test, yes: { ...expr, method }, else: body, loc };
+    allowed = { kind: 'binary', op: '||', left: allowed, right: test, loc };
+  }
+  return {
+    sort,
+    expr: {
+      kind: 'binding',
+      name,
+      value,
+      body,
+      loc,
+      check: { expr: allowed, message: 'Expected a rounding method of Math' },
+    },
+  };
 }
 
 // A call of a Math, Number or Object function that the engine models. Returns undefined for any other call.
@@ -180,10 +240,10 @@ export function mathCall(
   const name = receiver.getText();
   // Specifications can refer to deterministic results. Executable calls still
   // go through the ES pack's domain obligation.
-  if (float64 && lowering.proofContext(mode) && name === 'Math' && (method === 'sqrt' || trigArity(method))) {
+  if (float64 && lowering.proofContext(mode) && name === 'Math' && (method === 'sqrt' || abstractMathArity(method))) {
     if (!builtIn(checker.getSymbolAtLocation(receiver)?.valueDeclaration))
       fail(node, 'Expected the global Math object');
-    if (node.arguments.length !== (trigArity(method) || 1)) fail(node, 'Incorrect arity for Math.' + method);
+    if (node.arguments.length !== (abstractMathArity(method) || 1)) fail(node, 'Incorrect arity for Math.' + method);
     const args = node.arguments.map((arg) => lowering.expected(arg, scope, mode, 'float64'));
     return { sort: 'float64', expr: { kind: 'math', loc, method, args } };
   }
@@ -230,7 +290,7 @@ export function mathCall(
   }
   let quotient = node.arguments[0];
   while (quotient && ts.isParenthesizedExpression(quotient)) quotient = quotient.expression;
-  const rounding = ['floor', 'ceil', 'trunc', 'round'].includes(method);
+  const rounding = roundingMethods.includes(method);
   const division =
     rounding &&
     node.arguments.length === 1 &&
@@ -332,6 +392,17 @@ export function mathCall(
       return { sort: 'number', expr: { kind: 'math', loc, method, args: [operands[0]!.expr], quotient: true } };
     const floating =
       method === 'fround' || operands.some((value) => value.sort === 'float64' || value.sort === 'float32');
+    if (floating && method === 'clz32') {
+      // Math.clz32 reads ToUint32(x), exactly the value of x >>> 0.
+      const bits: Expr = {
+        kind: 'binary',
+        op: '>>>',
+        loc,
+        left: operands[0]!.expr,
+        right: { kind: 'literal', value: 0, loc },
+      };
+      return word({ kind: 'math', loc, method, args: [bits] }, float64 && !mixed);
+    }
     const known = ['abs', 'sign', 'min', 'max', 'fround', 'round', 'trunc', 'floor', 'ceil', 'imul'];
     if (floating && !known.includes(method)) fail(node, 'Unsupported float64 Math.' + method);
     // Each operand converts from its own sort, as for the 32-bit operators.

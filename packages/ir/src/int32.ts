@@ -227,6 +227,13 @@ export function compareWords(op: string, a: IntegerTerm, b: IntegerTerm, prefer:
   const literal = (x: IntegerTerm) => ctx.isIntVal(x.z);
   if (!a.word?.native && !b.word?.native && !(prefer && (exact(a) || literal(a)) && (exact(b) || literal(b)))) return;
   if (!exact(a) && !exact(b)) return;
+  // Compare a joined word directly to an arithmetic expression. The
+  // proof attempt can then replace the word by its sum of fields.
+  if (
+    (a.word?.zeros !== undefined && !exact(b) && !literal(b)) ||
+    (b.word?.zeros !== undefined && !exact(a) && !literal(a))
+  )
+    return;
   // A word equals an arbitrary integer exactly when the integer fits the
   // interpretation of the word and their low bits agree. Keeping these
   // tests separate lets Z3 solve mask identities without a signed extension.

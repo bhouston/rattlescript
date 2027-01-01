@@ -21,6 +21,8 @@ These problems reject the whole file: `eval`, code that may replace a built-in o
 
 ### Stores that do not fit the type of a field
 
+[Patterns that do not verify](../patterns.md) shows common stores of this kind and how to rewrite them. This section has the exact rules.
+
 A checked method assumes that each field holds a value of its declared type and that the class `@invariant` holds. Code that is not checked, such as a rejected method or one without a contract, may break this. VerifyScript finds a store that TypeScript reports as a type error, with strict null checks, and rejects the methods that read the field:
 
 ```js

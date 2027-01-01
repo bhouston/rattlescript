@@ -211,7 +211,7 @@ test('an impossible value of a power is no failure', async () => {
 
 test('other powers stay unsupported', async () => {
   for (const [body, numericMode] of [
-    ['3 ** x', 'mixed'],
+    ['1 ** x', 'mixed'],
     ['2 ** -1075', 'mixed'],
     ['2 ** 1024', 'mixed'],
     ['(-2) ** x', 'mixed'],

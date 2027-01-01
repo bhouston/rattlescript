@@ -15,11 +15,11 @@ import {
 import { nilOf } from './declared-sorts.js';
 import { type Library, packFile, platformFile, platformGlobal, timerFunctions } from './library.js';
 import type { Scope } from './loop-inference.js';
-import { executable, type Lowering, type Mode } from './lowering.js';
+import { convert, executable, type Lowering, type Mode } from './lowering.js';
 import { unwrap } from './module-writes.js';
 import { webAttribute, webDeclaration, webType } from './patches.js';
 import { packageName } from './schema-parts.js';
-import type { Typed } from './scalar.js';
+import { parsedText, type Typed } from './scalar.js';
 import { isGlobal } from './scopes.js';
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
@@ -288,6 +288,7 @@ export function external(
   scope: Scope,
   mode: Mode,
   access: ts.Expression = call.expression,
+  mathMethod?: string,
 ): ExternalCall | undefined {
   const { checker, libs, objects, mixed, float64, fieldsRead } = lowering;
   // The global parseFloat and parseInt are the functions of Number with these names.
@@ -296,13 +297,13 @@ export function external(
     (access.text === 'parseFloat' || access.text === 'parseInt') &&
     builtIn(checker.getSymbolAtLocation(access)?.valueDeclaration);
   if (call.questionDotToken) return;
-  if (!parse && (!ts.isPropertyAccessExpression(access) || access.questionDotToken)) return;
-  const owner = ts.isPropertyAccessExpression(access) ? access.expression : undefined;
-  const path = owner && objectPath(lowering, owner);
+  if (!mathMethod && !parse && (!ts.isPropertyAccessExpression(access) || access.questionDotToken)) return;
+  const owner = mathMethod ? access : ts.isPropertyAccessExpression(access) ? access.expression : undefined;
+  const path = !mathMethod && owner ? objectPath(lowering, owner) : undefined;
   const object = path ? objects.get(path) : undefined;
   const receiver = path ?? owner?.getText() ?? 'Number';
   const global = receiver === 'Math' ? receiver : ['Number', 'Date'].includes(receiver) && receiver + 'Constructor';
-  const method = ts.isPropertyAccessExpression(access) ? access.name.text : access.getText();
+  const method = mathMethod ?? (ts.isPropertyAccessExpression(access) ? access.name.text : access.getText());
   if (object?.unknown) return packageCall(lowering, call, path!, object.unknown, scope, mode);
   if (object && webMethod(call, 'matches', checker)) return matchCall(lowering, call, path!, scope, mode);
   const spec = (object ?? (global ? libs.get(global) : undefined))?.external.get(method);
@@ -317,7 +318,11 @@ export function external(
   if (call.typeArguments || call.arguments.length < required || call.arguments.length > spec.params.length)
     fail(call, 'Invalid argument count for ' + spec.name);
   for (const key of [...spec.fields].map((field) => receiver + '.' + field)) fieldsRead.add(key);
-  const args = call.arguments.map((arg, i) => lowering.expected(arg, scope, mode, spec.params[i]!.sort));
+  const parses = /^NumberConstructor\.parse(?:Float|Int)$/.test(spec.name);
+  const args = call.arguments.map((arg, i) => {
+    const value = lowering.expression(arg, scope, mode);
+    return (parses && !i && parsedText(value)) || convert(value, spec.params[i]!.sort, arg);
+  });
   return {
     kind: 'external',
     loc: location(call),

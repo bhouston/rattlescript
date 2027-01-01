@@ -45,7 +45,22 @@ export function proofOnly(node: ts.Node): boolean {
     (modifiers.get(node.getSourceFile())?.has(node.getStart()) ?? false) || !!lemmaTag(node) || !!lemmaTag(node, 'spec')
   );
 }
+/** A Flow pragma on an isolated JavaScript module with explicit type syntax. */
+export function flowSyntax(source: ts.SourceFile) {
+  const pragma = ts
+    .getLeadingCommentRanges(source.text, 0)
+    ?.some(({ pos, end }) => /^\/[/*]\s*@flow\b/.test(source.text.slice(pos, end)));
+  return (
+    !!pragma &&
+    source.statements.some(
+      (s) =>
+        ts.isTypeAliasDeclaration(s) || (ts.isFunctionDeclaration(s) && (!!s.type || s.parameters.some((p) => p.type))),
+    )
+  );
+}
+
 export interface Parsed {
+  flow?: boolean;
   imports?: string[];
   isolatedTags?: Map<string, ts.JSDocTag[]>;
   /** A malformed contract whose implementation remains available for type checking alone. */

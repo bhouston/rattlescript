@@ -101,3 +101,31 @@ test('a variable called Math does not have the constants', async () => {
   );
   expect((await verify([file])).verified).toEqual([]);
 });
+
+test.each([false, true])('a destructured Math call checks the ES contract (isolated %s)', async (isolated) => {
+  const file = join(dir, 'wave.js');
+  writeFileSync(
+    file,
+    `const { cos: wave } = Math;
+/** @param {number} h
+ * @returns {number}
+ * @requires Number.isFinite(h)
+ * @ensures result <= 1 */
+export function right(h) { return wave(h); }
+/** @param {number} h
+ * @returns {number}
+ * @requires h === 0
+ * @ensures target: result < 1 */
+export function wrong(h) { return wave(h); }
+/** @param {number} h
+ * @returns {number}
+ * @ensures true */
+export function unsafe(h) { return wave(h); }`,
+  );
+  const report = await verify([file], { isolated });
+  expect(report.verified).toEqual(['right']);
+  expect(report.diagnostics).toMatchObject([
+    { message: 'Postcondition failed', clause: 'target', line: 10, counterexample: { h: expect.any(String) } },
+    { message: expect.stringMatching(/Precondition failed/) },
+  ]);
+});
