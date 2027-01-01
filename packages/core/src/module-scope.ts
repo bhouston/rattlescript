@@ -1386,11 +1386,11 @@ export function constant(
   checker: ts.TypeChecker,
   constants: Constants,
   unknown: (d: ts.VariableDeclaration, reason: string) => void,
+  initialized?: Set<ts.Node>,
   files?: ReadonlySet<ts.SourceFile>,
   /** All files of the project that run with these. */
   running?: readonly ts.SourceFile[],
   closedImports = false,
-  initialized?: Set<ts.Node>,
 ) {
   const kind = node.declarationList.flags & ts.NodeFlags.BlockScoped;
   const lost = javascriptFile.test(node.getSourceFile().fileName) && lostConstantType(node);

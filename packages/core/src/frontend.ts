@@ -3852,10 +3852,10 @@ export function lower(
               if (createsFunction(d.initializer)) skipped++;
             });
           },
+          initialized,
           files,
           running,
           closedRegexImports,
-          initialized,
         );
         // With a wrong type, an operator could throw when the module loads.
         const distrust = untrusted.get(node);
