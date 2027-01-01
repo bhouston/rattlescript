@@ -205,6 +205,8 @@ When an ordinary record parameter exceeds the field budget, `recordShape` can re
 
 **A record or an array.** For a parameter such as `Patch | readonly Patch[]`, `parameterSort` leaves the value unrestricted. Even a structural record can be an array. A runtime check such as `Array.isArray` lets `unknownRead` read its length.
 
+**Guarded loop keys.** For a write inside the positive arm of an `if` on a constant `for (const k in obj)` key, `filteredKey` in `field-types.ts` checks which field names the guard can accept. It reads the local helper bodies for `Set.has` with a private constant list of strings and `startsWith` with a literal prefix. A disjunction must exclude the field on both sides. Another use of the set or its source array, a possible replacement of the built-ins, or a guard the check cannot follow keeps the write in the ordinary search.
+
 **A generic table lookup.** When a field gets its value from a generic helper that indexes a table, throws for an absent entry and returns the entry, `guardedLookup` in `wrong-stores.ts` checks the actual entries against the field type. This needs a private constant array or numeric record of literals used only at that call. A cast in an entry or another use of the table leaves the ordinary check in place.
 
 **Property descriptors.** `defineProperty` in `lower-objects.ts` accepts a literal getter on an extra key of a newly returned object or a string data descriptor on an otherwise unused dictionary parameter. It checks the key and value expressions and emits a potentially throwing external call. The return cannot read the new property. `Fn.standaloneEffect` prevents callers and callbacks from using the function as a pure helper.
