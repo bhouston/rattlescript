@@ -344,7 +344,7 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
       parts.push({ origin: at.getStart(), text: 'class ' + name + ' extends Error {}\n' });
       continue;
     }
-    const value = methods.numericImport(id, at);
+    const value = methods.importedObject(name, at.getSourceFile()) ?? methods.numericImport(id, at);
     if (value !== undefined) parts.push({ origin: at.getStart(), text: 'const ' + name + ' = ' + value + ';\n' });
   }
   return parts.map((part) => ({ ...part, shared: true }));

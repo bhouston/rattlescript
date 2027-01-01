@@ -1,5 +1,6 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
+import { providerCall } from './module-provider.js';
 import type {
   ArraySort,
   ExternalMethod,
@@ -1151,6 +1152,8 @@ export class Lowering {
     const signature = name ? this.signatures.get(name) : undefined;
     if (signature?.readsFunctionFields && node)
       fail(node, 'A checked call cannot rely on properties of the function itself. Pass the properties as arguments');
+    if (signature && node && providerCall(signature.declaration, this.checker))
+      fail(node, 'A replaceable module function can change shared state. Check its wrapper separately');
     if (signature && node) refuseCastResult(node, signature.declaration, this.checker);
     if (signature?.indexedRead && node)
       fail(node, 'A generic key can select a getter with unknown effects. Pass the lookup result as a parameter');
