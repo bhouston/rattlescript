@@ -5,6 +5,7 @@ import { mapEntries } from './module-maps.js';
 import { proofImport } from './proof-imports.js';
 import {
   iterationTable,
+  projectedPairs,
   arrowIn,
   filledTable,
   frozenValue,
@@ -31,6 +32,7 @@ import {
 import { knownNumericType, lostConstantType } from './jsdoc-numeric.js';
 import type { LoweredMethod } from './method-lowering.js';
 import type { LibraryImports } from './library-imports.js';
+import { viewOf } from './library.js';
 import { namedWrites, usesEval, wrapper } from './module-writes.js';
 import { bindingOf, bindingsOf, namesOf } from './scopes.js';
 import { assigned } from './untrusted.js';
@@ -314,7 +316,7 @@ function keyNames(key: ts.Expression, checker: ts.TypeChecker, seen: readonly ts
 
 /** Why the contents of a lookup table are unknown, or undefined if they are known. */
 function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker: ts.TypeChecker, constants: Constants) {
-  if (typeof table === 'object' && iterationTable(d, table)) return;
+  if (typeof table === 'object' && (iterationTable(d, table) || projectedPairs(d))) return;
   return typeof table === 'string'
     ? table
     : tableProblem(
@@ -961,6 +963,8 @@ export function closed(
       );
     }
     if (read === node) return scalar(type);
+    if (ts.isPropertyAccessExpression(node) && node.name.text === 'byteLength' && viewOf(type))
+      return !node.questionDotToken;
     if (ts.isPropertyAccessExpression(node) && !checker.isArrayType(checker.getNonNullableType(type))) {
       const property = type.getProperty(node.name.text);
       return (

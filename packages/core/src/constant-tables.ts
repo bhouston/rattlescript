@@ -211,6 +211,19 @@ export function tableOf(
   if (kind !== 'Set' && kind !== 'Map') return;
   const [list, ...others] = node.arguments ?? [];
   const items = list && unwrap(list);
+  // Resolve an earlier, checked array from this file. A scratch view has
+  // unknown contents, and a mapped record is not a scalar Set key.
+  if (kind === 'Set' && items && ts.isIdentifier(items) && !others.length) {
+    const source = named?.(items);
+    if (
+      typeof source === 'object' &&
+      source.kind === 'array' &&
+      !source.view &&
+      !source.fill &&
+      !source.entries.some((entry) => entry.row)
+    )
+      return found('Set', source.entries);
+  }
   if (others.length || (items && !ts.isArrayLiteralExpression(items))) return found(kind, undefined);
   if (!items) return found(kind, []);
   if (kind === 'Set') {
@@ -696,6 +709,15 @@ export function tableProblem(
           return false;
         if (view) return !viewUse(id, scratchLength !== undefined);
         const alias = id.parent;
+        // The built-in Set copies the elements without retaining the array.
+        if (
+          kind === 'array' &&
+          ts.isNewExpression(alias) &&
+          globalName(alias.expression) === 'Set' &&
+          alias.arguments?.length === 1 &&
+          alias.arguments[0] === id
+        )
+          return false;
         if (
           followAliases &&
           ts.isVariableDeclaration(alias) &&
@@ -724,4 +746,71 @@ export function tableProblem(
   )
     return `The write to ${use.parent.getText()} in line ${line + 1} can change it. Pass ${d.name.getText()} as an object parameter to each function and use that parameter in @ensures`;
   return `The code ${use.parent.getText().split('\n')[0]} in line ${line + 1} can change it or pass it on. Remove that use${own ? ', or write Object.freeze(...) around the value' : ''}`;
+}
+
+// A private numeric table can be projected without exposing either array.
+// Require every reference to select one column, so no row can escape or change.
+export function projectedColumn(id: ts.Identifier) {
+  const access = id.parent;
+  const call = access.parent;
+  if (
+    !ts.isPropertyAccessExpression(access) ||
+    access.expression !== id ||
+    access.name.text !== 'map' ||
+    access.questionDotToken ||
+    !ts.isCallExpression(call) ||
+    call.expression !== access ||
+    call.questionDotToken ||
+    call.arguments.length !== 1
+  )
+    return;
+  const fn = call.arguments[0]!;
+  if (!ts.isArrowFunction(fn) || fn.modifiers?.length || fn.parameters.length !== 1 || !ts.isIdentifier(fn.body))
+    return;
+  const param = fn.parameters[0]!;
+  if (
+    !ts.isArrayBindingPattern(param.name) ||
+    param.initializer ||
+    param.dotDotDotToken ||
+    param.name.elements.length > 2
+  )
+    return;
+  const body = fn.body;
+  if (
+    param.name.elements.some(
+      (e) => ts.isBindingElement(e) && (!!e.initializer || !!e.dotDotDotToken || !ts.isIdentifier(e.name)),
+    )
+  )
+    return;
+  const column = param.name.elements.findIndex(
+    (e) => ts.isBindingElement(e) && ts.isIdentifier(e.name) && e.name.text === body.text,
+  );
+  return column < 0 ? undefined : column;
+}
+export function projectedPairs(d: ts.VariableDeclaration) {
+  const file = d.getSourceFile();
+  const init = d.initializer;
+  if (
+    !init ||
+    !ts.isArrayLiteralExpression(init) ||
+    !init.elements.length ||
+    init.elements.length > limit ||
+    !ts.isIdentifier(d.name) ||
+    !(ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const) ||
+    ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export ||
+    !ts.isExternalModule(file) ||
+    usesEval(file)
+  )
+    return;
+  const rows: ts.ArrayLiteralExpression[] = [];
+  for (const row of init.elements) {
+    if (!ts.isArrayLiteralExpression(row) || row.elements.length !== 2 || !row.elements.every(ts.isNumericLiteral))
+      return;
+    rows.push(row);
+  }
+  for (const id of namesOf(file).get(d.name.text) ?? []) {
+    if (id === d.name || isLabel(id) || !bindingsOf(id).includes(d.name)) continue;
+    if (projectedColumn(id) === undefined) return;
+  }
+  return rows;
 }
