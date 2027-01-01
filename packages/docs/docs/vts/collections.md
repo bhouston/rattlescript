@@ -36,6 +36,8 @@ The checker models each method exactly as JavaScript defines it, so `every` is t
 - The result of `find` can be `undefined`. [Compare it or use `??`](../supported/values.md#values-that-can-be-null-or-undefined) before you use the value. Class methods cannot use `find`.
 - `find`, `findIndex`, `findLast`, `findLastIndex`, `indexOf`, `lastIndexOf`, `map` and `filter` cannot stand inside another callback or a quantifier. Array methods that this page does not list, function references, a `thisArg` and the trailing `array` callback parameter are rejected.
 
+You can destructure a slice or a freshly sorted array directly, as in `const [a, b] = xs.slice(start, start + 2)`. Prove the array has a value at each position you bind.
+
 ## Copy or map with Array.from
 
 With `Array.from({ length: n }, (_, i) => i)`, the mapper gets `undefined` and the index at every position. The length must be a nonnegative integer no larger than 4294967295. The object literal must contain just the length property.
