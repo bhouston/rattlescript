@@ -582,32 +582,50 @@ export function outsideStores(
     return !!limit && (!own || checker.isTypeAssignableTo(own, constraint(limit)) || constraint(limit) === limit);
   };
 
-  const disguises = new Map<ts.Type, ts.Type[]>();
-  const namedDisguises = new Map<ts.Type, ts.Type[]>();
+  /** Keeps the answers about pairs of types, for types that `maySame` compares again for each owner. */
+  const remembered = (compare: (type: ts.Type, other: ts.Type) => boolean) => {
+    const answers = new Map<ts.Type, Map<ts.Type, boolean>>();
+    return (type: ts.Type, other: ts.Type) => {
+      let known = answers.get(type);
+      if (!known) answers.set(type, (known = new Map()));
+      let answer = known.get(other);
+      if (answer === undefined) known.set(other, (answer = compare(type, other)));
+      return answer;
+    };
+  };
+  const overlapsGiven = remembered((type, other) => overlaps(type, other));
+  const seesGiven = remembered(sees);
+  const disguises = new Map<ts.Type, Set<ts.Type>>();
+  const namedDisguises = new Map<ts.Type, Set<ts.Type>>();
   /** Whether an object of one type may be the object of the other, also under a type that the code gives it. */
   function maySame(type: ts.Type, owner: ts.Type | undefined, namedOnly = false): boolean {
     if (!owner || (namedOnly ? names(type, owner) : overlaps(type, owner))) return true;
     const cache = namedOnly ? namedDisguises : disguises;
     let others = cache.get(owner);
     if (!others) {
-      const found = (others = [owner]);
+      const found = (others = new Set([owner]));
       const { named, shapes } = conversions();
       const [rest, open] = [new Set(named.keys()), new Set(namedOnly ? [] : shapes.keys())];
-      const add = (types: Set<ts.Type>) =>
-        found.push(
-          ...[...types].flatMap(partsOf).filter((to) => namedOnly || to.isIntersection() || !overlaps(to, owner)),
-        );
+      const add = (types: Set<ts.Type>) => {
+        for (const to of [...types].flatMap(partsOf))
+          if (!found.has(to) && (namedOnly || to.isIntersection() || !overlaps(to, owner))) found.add(to);
+      };
       // An object can get a type in more than one step.
       for (const other of found) {
         const any = dictionary(other);
         for (const from of rest)
           if ((names(from, other) || (any && dictionary(from) && sees(from, other))) && rest.delete(from))
             add(named.get(from)!);
-        for (const from of open) if (!any && overlaps(from, other) && open.delete(from)) add(shapes.get(from)!);
+        if (any) continue;
+        // All the others come from the conversions, which are the same for each owner.
+        const overlapping = other === owner ? overlaps : overlapsGiven;
+        for (const from of open) if (overlapping(from, other) && open.delete(from)) add(shapes.get(from)!);
       }
       cache.set(owner, others);
     }
-    return others.some((other) => (namedOnly ? names(type, other) : sees(type, other)));
+    for (const other of others)
+      if (namedOnly ? names(type, other) : (other === owner ? sees : seesGiven)(type, other)) return true;
+    return false;
   }
 
   const isContainer = (type: ts.Type) => checker.isArrayLikeType(type) || isCollection(type);
