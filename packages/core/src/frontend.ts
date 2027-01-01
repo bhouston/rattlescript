@@ -188,7 +188,7 @@ import {
 import { nodeClass, nodeImport, nodeObject } from './lower-node-classes.js';
 import { socketImport } from './lower-socket.js';
 import { pathMember, pathValue } from './lower-path.js';
-import { counterCache } from './module-cache.js';
+import { constructorStore, counterCache, moduleConstructor } from './module-cache.js';
 import { forgetPage } from './page-state.js';
 import { utf8 } from './lower-utf8.js';
 import { matchRead, matchReads, matchValue, patternArgument, someValue } from './lower-matches.js';
@@ -3216,6 +3216,11 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   };
   // Each @requires with the number of requirements before it.
   const clauses: [number, ts.Expression][] = [];
+  for (const read of signature.constructorStore?.reads ?? [])
+    lowering.updates.set(read, {
+      sort: identitySort,
+      expr: { kind: 'var', name: fn.params[0]!.name, loc: location(read) },
+    });
   const cache = !fn.trusted && !methods ? counterCache(declaration, checker) : undefined;
   for (const node of implementation.statements) {
     if (cache && node === cache.test) {
@@ -3411,6 +3416,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
         break;
       }
     }
+    if (node === signature.constructorStore?.store) continue;
     if (signature.dynamicConstruction && node === signature.dynamicConstruction) {
       fn.body.push(...constructedValue(lowering, signature.dynamicConstruction));
       break;
@@ -4019,6 +4025,16 @@ export function lower(
           return;
         }
       }
+      const setter = owner ? signatures.get(owner)?.constructorStore : undefined;
+      if (setter && (node === setter.left || setter.reads.includes(node))) return;
+      if (ts.isNewExpression(node.parent) && node.parent.expression === node) {
+        const initial = moduleConstructor(d, checker);
+        if (initial)
+          fail(
+            node,
+            `${node.text} can hold another constructor, even a proxy that returns an array of a different length. Use new ${initial} directly`,
+          );
+      }
       // `typeof limit` as a type only reads the type.
       if (
         d &&
@@ -4549,6 +4565,8 @@ export function lower(
               fail(name, what + ' cannot be assigned. Store the new value in a local');
           });
         };
+        const setter =
+          !projected && !external && !trusted && !isAsync(node) && !proofOnly(node) && constructorStore(node, checker);
         const lookup = !external && !trusted && !isAsync(node) && !proofOnly(node) && indexedProjection(node, checker);
         // Its parameters have no meaning, and its body never runs.
         for (const param of uncallable ? [] : node.parameters) {
@@ -4660,6 +4678,10 @@ export function lower(
             (callbackContext || callbacks.has(param) || increasingCallback(param.type, checker, !!callbackContext))
           )
             fail(param, onlyScalars);
+          if (setter) {
+            params.push({ name: id, sort: identitySort });
+            continue;
+          }
           const mapValue = identity?.maps.get(param);
           if (mapValue) {
             firstOrder(param, 'Object maps');
@@ -5439,6 +5461,7 @@ export function lower(
           ...(changedMap && { changedMap }),
           ...(functionStrings(node, checker) && { readsFunctionFields: true }),
           ...(construction && { dynamicConstruction: construction }),
+          ...(setter && { constructorStore: setter }),
           policy: numericPolicy,
           ...(filled && { filled }),
           returnsVoid,

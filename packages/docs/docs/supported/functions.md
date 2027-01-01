@@ -244,6 +244,24 @@ VerifyScript checks `@pure` only where a [checked function passes the function](
 
 A wrapper without parameters can return a call to a module variable such as `let source: () => number = () => 0`. Each assignment to the variable must be the whole body of a setter that stores a parameter of the same type. The callback is not checked: it can throw or return any number, including `NaN`, and the report lists its return type as an assumption. Other checked functions cannot call the wrapper.
 
+### A replaceable typed array constructor
+
+A setter can store its only argument in a module variable initialized to a typed array constructor. Its postcondition can compare the two identities directly.
+
+```js
+export let ArrayType = Float32Array;
+
+/**
+ * @param {Float32ArrayConstructor} type
+ * @ensures ArrayType === type
+ */
+export function setArrayType(type) {
+  ArrayType = type;
+}
+```
+
+The assignment must be the whole body. Other checked functions cannot call the setter. A proxy around `Float32Array` keeps its type and can return an array of a different length, so `new ArrayType(n)` cannot guarantee a length of `n`.
+
 ## Functions as arguments
 
 A checked function can pass a function to a function that takes one, if VerifyScript can see that the argument changes nothing, always returns and gives the same result for the same arguments.
