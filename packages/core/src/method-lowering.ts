@@ -1015,6 +1015,21 @@ function lowerWith(
     const array = arrayType(annotation, checker);
     if (!array) {
       const declared = param ? objectKey(node) : declaredType(node);
+      // An empty literal has identity but gives the caller no data fields.
+      const [only, next] = method.body?.statements ?? [];
+      if (
+        !param &&
+        only &&
+        !next &&
+        ts.isReturnStatement(only) &&
+        only.expression &&
+        ts.isObjectLiteralExpression(only.expression) &&
+        !only.expression.properties.length &&
+        declared?.type &&
+        !declared.type.generic &&
+        globalName(declared.type) === 'Object'
+      )
+        declared.type = { file: node.getSourceFile(), name: '<object>', record: new Map() };
       const problem = some(node, ts.isImportTypeNode)
         ? 'Types of other files are unsupported here. Write the type out, or import a class with `@import`'
         : undefined;
@@ -4630,6 +4645,47 @@ function lowerWith(
       ) {
         return [{ kind: 'write', object: first.object, field: first.key, value: { kind: 'new', loc }, loc }];
       }
+      const record = first?.declared.type?.name === '<record>' && first.declared.type.record;
+      if (
+        first &&
+        places.length === 1 &&
+        !first.index &&
+        record &&
+        ts.isObjectLiteralExpression(right) &&
+        ts.isBinaryExpression(right.parent) &&
+        right.parent.right === right &&
+        right.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+      ) {
+        // Evaluate the owner once, then the initializers in source order. The
+        // previous field remains visible until the literal is complete.
+        const { id, object, key } = first;
+        const freshObject = name(id, '#new');
+        const statements: Stmt[] = [
+          { kind: 'const', name: '#owner' + id, expr: object, loc },
+          { kind: 'const', name: '#new' + id, expr: { kind: 'new', loc }, loc },
+        ];
+        const missing = new Map(record);
+        for (const property of right.properties) {
+          if (!ts.isPropertyAssignment(property) || !ts.isIdentifier(property.name))
+            return fail(property, 'Expected an explicit record field and value');
+          const member = property.name.text;
+          const annotation = missing.get(member);
+          const declared = annotation && declaredType(annotation);
+          if (!declared || declared.refinement || !['boolean', 'number', 'float64'].includes(declared.sort))
+            return fail(property, 'Expected a distinct boolean or numeric record field');
+          missing.delete(member);
+          statements.push({
+            kind: 'write',
+            object: freshObject,
+            field: field(member, declared, property),
+            value: assigned(lower(property.initializer), declared, property.initializer),
+            loc: location(property),
+          });
+        }
+        if (missing.size) return fail(right, 'Expected all fields of the record');
+        statements.push({ kind: 'write', object: name(id, '#owner'), field: key, value: freshObject, loc });
+        return statements;
+      }
       const created = places.length === 1 && first!.declared.view;
       if (created && ts.isNewExpression(right) && viewNamed(right.expression.getText()) === created) {
         const { object, key: field, id } = first!;
@@ -5237,6 +5293,14 @@ function lowerWith(
           ];
         }
       }
+      if (
+        ts.isReturnStatement(node) &&
+        node.expression &&
+        ts.isObjectLiteralExpression(node.expression) &&
+        !node.expression.properties.length &&
+        result?.type?.name === '<object>'
+      )
+        return [{ kind: 'return', expr: { kind: 'new', loc }, loc }];
       if (ts.isReturnStatement(node) && node.expression && result?.sort === 'object')
         return [{ kind: 'return', expr: assigned(lowering.expression(node.expression, scope, {}), result, node), loc }];
       const [local, other] = ts.isVariableStatement(node) ? node.declarationList.declarations : [];
