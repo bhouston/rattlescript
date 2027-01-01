@@ -20,6 +20,7 @@ import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
 import {
   arithmeticWord,
+  consecutiveWords,
   compareWords,
   complement,
   equalsSource,
@@ -4366,7 +4367,11 @@ class Execution {
       return { sort: 'number', z, word: word(() => toWord(a).and(toWord(b)), 'int32') };
     }
     if (a.sort === 'float64' || a.word?.native || Number.isNaN(literal)) {
-      const result = operate(e.op, toWord(a), toWord(b))!;
+      const left = toWord(a);
+      const right = toWord(b);
+      if (e.op === '&' && a.sort === 'float64' && b.sort === 'float64' && !this.quantifierDepth)
+        this.relaxFacts.push(...consecutiveWords(a.z, b.z, left, right, this.relaxed));
+      const result = operate(e.op, left, right)!;
       // Integer arithmetic cannot see that `hash & (size - 1)` is an index below the size.
       if (e.op === '&' && !this.quantifierDepth)
         for (const mask of [a, b])
@@ -6589,14 +6594,27 @@ class Execution {
     return whole;
   }
 
-  /** What `parseInt(text, radix)` gives for a text of digits alone, if every number that they can write is safe. */
+  /** Bounds for `parseInt(text, radix)` while every integer of the given length is safe. */
   private radixDigits(result: fp.FloatTerm, text: Seq, radix = NaN) {
-    if (!Number.isInteger(radix) || radix < 2 || radix > 36 || radix === 10) return;
+    if (!Number.isInteger(radix) || radix < 2 || radix > 36) return;
     this.digits.used = true;
     if (!this.digits.allowed || this.quantifierDepth) return;
     const { ctx } = this;
     const limits: number[] = [];
     while (radix ** (limits.length + 1) - 1 <= Number.MAX_SAFE_INTEGER) limits.push(radix ** (limits.length + 1) - 1);
+    // The prefix read by parseInt has at most one digit per code unit. A sign or 0x
+    // consumes space, and without a digit the result is NaN. These radices require
+    // exact parsing at every length in limits.
+    if (radix === 10 || radix === 16) {
+      const bounds = limits.map((limit, k) =>
+        text
+          .length()
+          .gt(k + 1)
+          .or(result.z.abs().le(limit)),
+      );
+      this.queries.push({ assume: result.z.isNaN().or(ctx.And(...bounds)) });
+      if (radix === 10) return;
+    }
     const pattern = `/^[${digitSet(radix, 0, true)}]{1,${limits.length}}$/`;
     const when = ctx.InRe(text, regexTerm(ctx, parseRegex(pattern)));
     const z = ctx.Int.const('#parsed' + this.fresh++);
@@ -6744,6 +6762,16 @@ class Execution {
         assume: path.implies(fp.smallAngleBound(method, x.z, result.z)),
       });
     }
+    if (
+      this.options.inverseTrigImplementation &&
+      (spec.name === 'Math.asin' || spec.name === 'Math.acos') &&
+      spec.params.length === 1 &&
+      result.sort === 'float64'
+    ) {
+      const x = env.get(spec.params[0].name);
+      const bound = x?.sort === 'float64' && fp.inverseTrigBound(spec.name, x.z, result.z);
+      if (bound) this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(bound) });
+    }
     if (spec.name === 'Math.log2' && spec.params.length === 1 && result.sort === 'float64') {
       const x = env.get(spec.params[0].name);
       if (x?.sort === 'float64')
@@ -6764,7 +6792,6 @@ class Execution {
           assume: path.and(decimalBase).and(prefix).implies(fp.classify('isNaN', result).not()),
         });
         const decimal = fp.constant(radix.z) === 10;
-        this.digits.used ||= decimal;
         if (decimal && this.digits.allowed) {
           result.digits = digitsOf(text.z);
           this.hosted.push({

@@ -193,7 +193,11 @@ test.each([
     `f(): void { if (this.items.some(i => i.id > 0)) this.items.push(${item}); }`,
     'push is supported only on a local array',
   ],
-  ['a new array in the field', 'f(): number { this.items = []; return 1; }', 'Assignment only supported'],
+  [
+    'reading a record after replacement',
+    'f(): number { this.items = []; return this.items[0]!.id; }',
+    'Assignment only supported',
+  ],
   [
     'a new length',
     'f(): number { this.items.length = 0; return this.items.some((i) => i.id > 3) ? 1 : 0; }',
@@ -443,3 +447,33 @@ export class Cart {
   },
   200_000,
 );
+
+test('a named export leaves one class declaration for the subclass check (#2954)', async () => {
+  const result = await check(`export class Clip { duration = 0 }
+    type Entry = { node: Clip; offset: number }
+    export class Track {
+      private entries: Entry[] = [];
+      /** @ensures implies(this.entries.length === 0, !result) */
+      has(node: Clip): boolean {
+        return this.entries.some(entry => entry.node === node);
+      }
+    }`);
+  expect(result.messages).toEqual([
+    expect.stringContaining('Cannot check whether a subclass of Clip replaces duration with an accessor'),
+  ]);
+});
+
+test('replacing a record list gives it a new length and keeps its entry length', async () => {
+  const source = (post: string) => `${head}
+    /** @requires this.items.length > 0
+      * @ensures ${post} */
+    clear(): this { this.items = []; return this; }
+  }`;
+  expect(await check(source('this.items.length === 0 && old(this.items.length) > 0'))).toEqual({
+    verified: ['Cart.clear'],
+    messages: [],
+  });
+  expect((await check(source('this.items.length === old(this.items.length)'))).messages).toEqual([
+    expect.stringContaining('Postcondition failed'),
+  ]);
+});
