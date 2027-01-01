@@ -254,7 +254,7 @@ import { conversion, mathCall, moduleVariable, numberConstant } from './lower-ma
 import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
 import { dynamicConstruction, constructedValue, asksTypeof, known, typeTest, unknownRead } from './lower-unknown.js';
-import { byteInput, nullableView, viewLengthInput, viewOf } from './lower-views.js';
+import { byteInput, nullableView, viewLengthInput, viewOf, viewResult } from './lower-views.js';
 import { elementSearch } from './record-search.js';
 import { search, searchLiteral } from './value-search.js';
 import { ranges } from './record-storage.js';
@@ -4034,7 +4034,7 @@ export function lower(
           : (givesPromise(node) && checker.getAwaitedType(declared)) || declared;
         // Only the heap has an identity for a typed array.
         const view =
-          (viewOf(result) || nullableView(result, checker)) &&
+          (viewOf(result) || nullableView(result, checker) || viewResult(result, checker)) &&
           !trusted &&
           !uncallable &&
           writes.signature(node, name, numericPolicy);

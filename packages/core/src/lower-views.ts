@@ -85,6 +85,18 @@ export function viewOf(type: ts.Type): ViewName | undefined {
   return known ? viewNamed(symbol?.name) : undefined;
 }
 
+/** A list of numeric views, or a choice between different kinds of views.
+ * Only the result length is common to all supported observations. */
+export function viewResult(type: ts.Type, checker: ts.TypeChecker) {
+  const array = checker.isArrayType(type);
+  if (!array && !type.isUnion()) return;
+  const item = array ? checker.getIndexTypeOfType(type, ts.IndexKind.Number) : type;
+  if (!item) return;
+  const kinds = (item.isUnion() ? item.types : [item]).map(viewOf);
+  if (!kinds.length || !kinds.every((kind) => kind !== undefined)) return;
+  return { array, kinds };
+}
+
 /** The members of a parameter type that has `Uint8Array` and else only arrays of numbers, without `Uint8Array` itself. */
 function besideBytes(param: ts.ParameterDeclaration | undefined, checker: ts.TypeChecker): ts.TypeNode[] | undefined {
   const type = param && parameterType(param, checker);

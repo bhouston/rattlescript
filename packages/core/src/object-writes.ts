@@ -48,7 +48,17 @@ import { iterate } from './lower-arrays.js';
 import { arrayChange, arrayFields, declareArray, moveElements, readArray, writeArray } from './object-array-writes.js';
 import { literal } from './store-identity.js';
 import { plainInstances } from './class-fields.js';
-import { converted, element, newView, nullableView, viewLength, viewNamed, viewOf, type ViewName } from './lower-views.js';
+import {
+  converted,
+  element,
+  newView,
+  nullableView,
+  viewLength,
+  viewNamed,
+  viewOf,
+  viewResult,
+  type ViewName,
+} from './lower-views.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { parameterType } from './signature-types.js';
@@ -109,7 +119,13 @@ function keyOf(node: Access): string {
 }
 
 /** What is known of a reference: the fields that its type declares. */
-type Reference = ObjectType & { shape: Shape; dense?: Sort; dictionary?: Sort; view?: ViewName };
+type Reference = ObjectType & {
+  shape: Shape;
+  dense?: Sort;
+  dictionary?: Sort;
+  view?: ViewName;
+  views?: ReturnType<typeof viewResult>;
+};
 
 const dictionaryItem = '#dictionary element';
 const writtenKey = '#dictionary written';
@@ -462,7 +478,7 @@ export function objectChangers(
       const signature = checker.getSignatureFromDeclaration(fn);
       if (signature) {
         const result = checker.getReturnTypeOfSignature(signature);
-        if (viewOf(result) || nullableView(result, checker)) return true;
+        if (viewOf(result) || nullableView(result, checker) || viewResult(result, checker)) return true;
       }
       if (fn.parameters.some((p) => viewRecord(p, checker))) return true;
       return some(fn.body, (node) => {
@@ -828,13 +844,24 @@ export class ObjectWrites {
     // No object here holds an array, so none of them can refer to the result.
     const maybeView = nullableView(result, checker);
     const view = viewOf(result) ?? maybeView;
-    const newArray = !view && !async && !sharedArrays && arraySort(annotation, checker, policy, 'parameter');
+    const views = viewResult(result, checker);
+    const newArray = !view && !views && !async && !sharedArrays && arraySort(annotation, checker, policy, 'parameter');
     if (newArray && expanded)
       fail(node, 'It changes an object and returns an array, so another function cannot call it');
     const arrayResult = newArray || undefined;
     let reference: Reference | undefined;
     if (arrayResult) sort = 'number';
-    else if (view) {
+    else if (views) {
+      if (async || expanded || this.recursive.has(node))
+        fail(
+          node,
+          'Return a list or choice of typed arrays only from a synchronous function without checked callers or recursion',
+        );
+      for (const kind of views.kinds) this.declareView(kind);
+      this.shareLength();
+      reference = { shape: [], views };
+      sort = 'object';
+    } else if (view) {
       if (async)
         fail(node, 'Other code can change a typed array during an await. Return the values that the caller needs');
       if (this.recursive.has(node))
@@ -1227,6 +1254,11 @@ export class ObjectWrites {
       const item = (value.object as Reference).dictionary;
       if (item) return dictionaryRead(lowering, node, scope, mode, value.expr, item);
       const { dense, view } = value.object as Reference;
+      if ((value.object as Reference).views) {
+        if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'length')
+          return fail(node, 'Read only the length of a list or choice of typed arrays');
+        return { sort: 'number', expr: { kind: 'field', object: value.expr, field: 'length', loc: location(node) } };
+      }
       if (dense) return readArray(lowering, node, scope, mode, value.expr, dense);
       if (isPair(shape) && isCalculated(node)) {
         const index = lowering.expected(node.argumentExpression, scope, mode, 'number');
@@ -2109,6 +2141,51 @@ export class ObjectWrites {
             if (output.nil === 'null' && assignment.kind === ts.SyntaxKind.NullKeyword) {
               const loc = location(node);
               return [{ kind: 'return', expr: { kind: 'null', loc }, loc }];
+            }
+            if (output.views) {
+              const { array, kinds } = output.views;
+              const result = (source: ts.Expression): Stmt[] => {
+                const loc = location(source);
+                if (ts.isConditionalExpression(source))
+                  return [
+                    {
+                      kind: 'if',
+                      loc,
+                      test: lowering.condition(source.condition, scope, {}),
+                      yes: result(unwrap(source.whenTrue)),
+                      else: result(unwrap(source.whenFalse)),
+                    },
+                  ];
+                const name = '#result' + this.temporaries++;
+                const value: Expr = { kind: 'var', name, loc };
+                if (array) {
+                  if (!ts.isArrayLiteralExpression(source)) return fail(source, 'Return a list of named typed arrays');
+                  const entries = source.elements.map((item): Stmt => {
+                    if (!ts.isIdentifier(item))
+                      return fail(item, 'Name each typed array before returning it in an array');
+                    const entry = object(lowering, item, scope, {}).value;
+                    if (!entry.object?.view || !kinds.includes(entry.object.view))
+                      fail(item, 'Expected a typed array of the declared kind');
+                    return { kind: 'const', name: '#item' + this.temporaries++, expr: entry.expr, loc: location(item) };
+                  });
+                  return [
+                    { kind: 'const', name, expr: { kind: 'new', loc }, loc },
+                    ...entries,
+                    {
+                      kind: 'write',
+                      object: value,
+                      field: 'length',
+                      value: { kind: 'literal', value: entries.length, loc },
+                      loc,
+                    },
+                    { kind: 'return', expr: value, loc },
+                  ];
+                }
+                const kind = newViewOf(source, checker);
+                if (!kind || !kinds.includes(kind)) return fail(source, 'Return a new typed array of a declared kind');
+                return [...create(lowering, name, source, kind, scope), { kind: 'return', expr: value, loc }];
+              };
+              return result(assignment);
             }
             if (!output.dense && !output.view) {
               if (

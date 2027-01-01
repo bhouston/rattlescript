@@ -396,6 +396,7 @@ Methods can [read and write the elements of a typed array in a field](../classes
 - Such a function can use `every`, `some` and `forall` on the array, for example in a loop invariant.
 - A parameter can be a union of numeric typed arrays, optional or nullable when the function tests for absence and reads only the length.
 - A function can return a typed array or `null`. A checked caller cannot yet use that nullable result.
+- A function can return an array literal of named typed arrays, or choose between allocations of different types such as `Uint16Array` and `Uint32Array`. For these results the contract can read `length` only, and calls from checked functions are unsupported.
 - An async or recursive function cannot return a typed array.
 - Assignments to another array’s length do not replace the typed array’s length getter.
 - Deleting or redefining `length` may invalidate the check.

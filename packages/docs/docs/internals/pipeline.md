@@ -433,6 +433,7 @@ For a function with result type `any` that always returns an empty object litera
 
 **Typed arrays in records.** `viewRecord` routes a function that reads a typed array field through the heap. `recordField` preserves the view kind as the refinement of an object field. A read follows that reference, so another parameter can point to the same cells. The null heap reference stands for an absent optional field. An indexed read with `??` checks that the index is an in-bounds integer before selecting the element. A fresh record result uses a new heap object and writes its fields in source order.
 
+**Lists and choices of typed arrays.** `viewResult` recognizes a list of views or a union of different view types. Only the length is readable on this result. For an array literal, the lowering checks the named views and stores the number of entries on a fresh object. For a conditional allocation, each branch checks the allocation and returns its own view.
 
 `checkCalls` in `frontend.ts` refuses a Node.js `Buffer` argument for a `Uint8Array` parameter. To cover callers outside the checked code, `object-writes.ts` follows local constants to distinguish fresh allocations from possible buffers. For a possible buffer it checks the bounds of `fill` and models a `slice` as a copy only when reads cannot observe sharing. An immediate copy from `subarray` reads the source range directly.
 
