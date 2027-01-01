@@ -59,7 +59,7 @@ export function clamp(x, low, high) {
 }
 ```
 
-The real insertion is on one line, the original comment stays in place, and an import of the markers is appended to the file. The result carries an `original` function that maps a position in the rewritten text back to the user's file and restores the label `inRange`.
+For top-level preconditions and postconditions, `bodyClause` in `contract-expression.ts` blanks line breaks and leading comment stars without changing expression offsets. A break inside a literal still fails the expression check. The real insertion is on one line, the original comment stays in place, and an import of the markers is appended to the file. The result carries an `original` function that maps a position in the rewritten text back to the user's file and restores the label `inRange`.
 
 **`@snapshot dx = x - y`** becomes `const dx = __verifyscript_js_snapshot(x - y)` before the clauses. A local of the body with that name puts the rest of the body in a block of its own. A call of a function does not run its body, so the lowering puts the value of a snapshot into each `@ensures` that reads it, as a `binding`.
 

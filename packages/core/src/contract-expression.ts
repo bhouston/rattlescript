@@ -48,7 +48,10 @@ export const operations = [
 ];
 
 /** What to write for a clause that {@link tagExpression} rejects. */
-export function expressionExpected(node: ts.JSDocTag, lines = 'on one line '): string {
+export function expressionExpected(
+  node: ts.JSDocTag,
+  lines = node.tagName.text === 'decreases' ? 'on one line ' : '',
+): string {
   const tag = node.tagName.text;
   const expected =
     tag === 'snapshot'
@@ -316,7 +319,7 @@ export function bodyComments(host: ts.Node): BodyComment[] {
 export const bodyTags = (host: ts.Node) => bodyComments(host).flatMap(({ tags }) => tags);
 
 /**
- * The text after the name of a tag in a function body. Each line break is blank, with the star after it,
+ * The text after a clause tag in a declaration or function body. Each line break is blank, with the star after it,
  * so an expression can have several lines and every offset stays the same. A line break in a literal is part of
  * its value, so that text is returned as it is, and {@link tagExpression} rejects it.
  */
