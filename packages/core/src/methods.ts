@@ -4024,7 +4024,18 @@ export function misfitOf(
     );
   };
   const within = (range: ts.Node, { start, end }: Misfit) => range.getStart() <= start && end <= range.end;
-  if (!direct) {
+  // The receiver and key decide where a delete or a literal assignment takes effect. Neither
+  // supplies the stored value. Still check the operation itself against the field's declared type.
+  const fixed =
+    ts.isDeleteExpression(node.parent) ||
+    (ts.isBinaryExpression(node.parent) &&
+      node.parent.left === node &&
+      node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      (node.parent.right.kind === ts.SyntaxKind.NullKeyword ||
+        isBoolean(node.parent.right) ||
+        ts.isNumericLiteral(node.parent.right) ||
+        ts.isStringLiteralLike(node.parent.right)));
+  if (!direct && !fixed) {
     if (ts.isForOfStatement(whole.parent)) add(whole.parent.expression);
     follow(value ?? whole);
   }
