@@ -22,6 +22,7 @@
     "docs:generate": "pnpm build && node packages/cli/dist/cli.js __opencli --out packages/docs/verifyscript.json",
     "docs:build": "pnpm docs:generate && pnpm --filter @verifyscript/docs build",
     "docs:dev": "pnpm docs:generate && pnpm --filter @verifyscript/docs dev",
+    "docs:link-check": "pnpm --filter @verifyscript/docs link-check",
     "package:check": "pnpm build && node scripts/check-packages.mjs",
     "test:release": "node --test scripts/check-release.mjs",
     "release": "semantic-release"
