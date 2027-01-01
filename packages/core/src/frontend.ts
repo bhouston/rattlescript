@@ -3753,6 +3753,7 @@ export function lower(
   contractsOnly = false,
   options: ts.CompilerOptions = {},
   closedRegexImports = false,
+  closedCollectionImports = false,
   // Where the code gives a browser object the type of an object that a function changes.
   argumentsOfBrowser: typeof browserArguments = () => [],
   // Whether the original of a projection writes to a method that the text of an array calls.
@@ -3888,6 +3889,7 @@ export function lower(
           files,
           running,
           closedRegexImports,
+          closedCollectionImports,
         );
         // With a wrong type, an operator could throw when the module loads.
         const distrust = untrusted.get(node);

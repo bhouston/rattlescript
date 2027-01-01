@@ -35,6 +35,8 @@ export interface Assumptions extends Location, NumericAssumptions {
   };
   /** All consumers of exported regular expressions are present and use static ES module imports. */
   closedRegexImports?: true;
+  /** All consumers of exported readonly sets and maps are supplied and use static ES imports. */
+  closedCollectionImports?: true;
   /** Verified function or method. */
   name: string;
   /** Class fields that supply record inputs to this function or functions it calls. */

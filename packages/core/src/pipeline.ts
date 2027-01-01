@@ -729,6 +729,7 @@ async function checkGroup(
       config.contractsOnly && !config.projected,
       program.getCompilerOptions(),
       !config.projected && config.closedRegexImports,
+      !config.projected && config.closedCollectionImports,
       browserArguments,
       (file) => !!parsedSource(file)?.replacesText,
     );
@@ -1024,6 +1025,7 @@ function proofLevel(item: Assumptions): NonNullable<CompileReport['proofLevels']
   const { name, file, line, column } = item;
   const reasons: string[] = [];
   if (item.scope === 'isolated') reasons.push('isolated declarations and field types hold at runtime');
+  if (item.closedCollectionImports) reasons.push('all readonly set and map imports are known');
   if (item.closedRegexImports) reasons.push('all regular expression imports are known');
   if (item.smallAngleTrig) reasons.push('trigonometric accuracy of ' + item.smallAngleTrig.implementation);
   if (item.instanceFields)
@@ -1049,6 +1051,7 @@ function describeProofs(
     const loc = parsedSource(item.file)?.original({ ...item, message: '' }) ?? item;
     const inputs = {
       ...item,
+      ...(config.closedCollectionImports && !config.projected && { closedCollectionImports: true as const }),
       ...(config.closedRegexImports && !config.projected && { closedRegexImports: true as const }),
       ...(config.smallAngleTrigImplementation &&
         item.trusted.some(({ name }) => name === 'Math.sin' || name === 'Math.cos') && {
@@ -2017,6 +2020,8 @@ function validate(paths: string[], build: boolean, config: Options) {
     if (limit !== undefined && !validQueryLimit(limit))
       throw new Error('Expected ' + name + ' in the range 1 to 2147483647');
   }
+  if (config.isolated && config.closedCollectionImports)
+    throw new Error('Closed collection imports require whole modules');
   if (config.isolated && config.closedRegexImports) throw new Error('Closed regex imports require whole modules');
   const runtime = config.smallAngleTrigImplementation;
   if (runtime !== undefined && (typeof runtime !== 'string' || !runtime.trim()))

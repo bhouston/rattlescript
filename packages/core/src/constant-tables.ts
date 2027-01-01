@@ -657,6 +657,7 @@ export function tableProblem(
   /** The names that a calculated key can have, if its type lists them. */
   keys: (key: ts.Expression) => string[] | undefined = () => undefined,
   followAliases = false,
+  checkedConsumers = false,
 ): string | undefined {
   const file = d.getSourceFile();
   const knownEntry = (value: ts.Expression) => {
@@ -683,7 +684,7 @@ export function tableProblem(
       return `Other code can change its regular expressions. They need an object in a file with an import or export, which is not exported and only used as in ${d.name.getText()}[key].test(s) and key in ${d.name.getText()}`;
   }
   const own = kind === 'array' || kind === 'object';
-  if (!frozen && ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export)
+  if (!frozen && !checkedConsumers && ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export)
     return `It is exported, so code in another file can change it. ${own ? 'Write Object.freeze(...) around its value' : 'Remove the export'}`;
   if (!frozen && file.text.includes('eval') && usesEval(file)) return 'eval can change it';
   if (frozen) return;
