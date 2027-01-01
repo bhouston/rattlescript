@@ -653,7 +653,17 @@ export function classesAsJavaScript(
       // The value of a static field is code of the module, which `context` restates.
       const dropped = ts.isPropertyDeclaration(member) && isStaticMember(member) && member.initializer;
       if (!dropped) typeSyntax(member, twin.members[cls.members.indexOf(member)]!);
-      if (ts.isPropertyDeclaration(member)) {
+      // Contracted arrow fields keep their own initializer. Document their signatures
+      // just like methods so the JavaScript projection can check their bodies.
+      const arrow =
+        ts.isPropertyDeclaration(member) &&
+        !dropped &&
+        member.initializer &&
+        ts.isArrowFunction(member.initializer) &&
+        hasContractTag(member)
+          ? member.initializer
+          : undefined;
+      if (ts.isPropertyDeclaration(member) && !arrow) {
         const last = source.text[member.end - 1] === ';' ? member.end - 1 : member.end;
         const start = dropped ? (member.type ?? member.exclamationToken ?? member.name).end : last;
         // Without it, a field named `get` or `set` would join the next member.
@@ -711,11 +721,12 @@ export function classesAsJavaScript(
         continue;
       }
       // A plain class has only fields, methods, constructors and accessors.
-      const method = member as ts.MethodDeclaration | ts.ConstructorDeclaration | ts.AccessorDeclaration;
+      const method = arrow ?? (member as ts.MethodDeclaration | ts.ConstructorDeclaration | ts.AccessorDeclaration);
       const tags: string[] = [];
-      const same = twin.members[cls.members.indexOf(member)] as typeof method;
+      const original = twin.members[cls.members.indexOf(member)]!;
+      const same = (ts.isPropertyDeclaration(original) ? original.initializer : original) as typeof method;
       for (const [i, param] of method.parameters.entries()) {
-        if (ts.isParameterPropertyDeclaration(param, method)) {
+        if (ts.isConstructorDeclaration(method) && ts.isParameterPropertyDeclaration(param, method)) {
           // Instance field initializers run before the constructor assigns these
           // properties. The default belongs to the parameter, not the field.
           modifiers(param);
@@ -746,7 +757,7 @@ export function classesAsJavaScript(
         tags.push('@returns {' + (record ?? numericArray(same.type) ?? annotation(method.type, same.type)) + '}');
         remove(method.type, method.type.getFullStart() - 1);
       }
-      document(method, tags);
+      document(member, tags);
     }
   }
   const callers = new Set<ts.FunctionDeclaration>();
