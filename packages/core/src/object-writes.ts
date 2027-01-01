@@ -9,6 +9,7 @@ import type { Scope } from './loop-inference.js';
 import type { Expr, Fn, HeapField, Param, Scalar, Shape, Sort, Stmt } from '@verifyscript/ir';
 import {
   arrayOf,
+  arrayInputs,
   declaredName,
   elementSort,
   isArray,
@@ -419,6 +420,76 @@ function numericMatrix(annotation: ts.TypeNode | undefined, checker: ts.TypeChec
   return !!outer && arrayType(outer.element, checker)?.element.kind === ts.SyntaxKind.NumberKeyword;
 }
 
+// The two arrays may coincide only when both are empty. In that case
+// the loop never runs, so the record columns remain valid in either case.
+function projectedRecords(fn: Callable, param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
+  const statements = fn.body.statements.filter(
+    (s) =>
+      !(
+        ts.isExpressionStatement(s) &&
+        ts.isCallExpression(s.expression) &&
+        marker(checker, s.expression) &&
+        generated(s.expression)
+      ),
+  );
+  const [loop] = statements;
+  if (
+    statements.length !== 1 ||
+    !loop ||
+    !ts.isForOfStatement(loop) ||
+    loop.awaitModifier ||
+    !ts.isIdentifier(loop.expression) ||
+    checker.getSymbolAtLocation(loop.expression)?.valueDeclaration !== param ||
+    !ts.isVariableDeclarationList(loop.initializer)
+  )
+    return;
+  const binding = loop.initializer.declarations[0];
+  const body = ts.isBlock(loop.statement) ? loop.statement.statements : [loop.statement];
+  const statement = body[0];
+  if (
+    !binding ||
+    !ts.isIdentifier(binding.name) ||
+    !statement ||
+    body.length !== 1 ||
+    !ts.isExpressionStatement(statement)
+  )
+    return;
+  const call = statement.expression;
+  if (
+    !ts.isCallExpression(call) ||
+    !ts.isPropertyAccessExpression(call.expression) ||
+    arrayChange(call) !== 'push' ||
+    call.arguments.length !== 1
+  )
+    return;
+  const receiver = call.expression.expression;
+  const value = call.arguments[0]!;
+  if (
+    !ts.isIdentifier(receiver) ||
+    !ts.isPropertyAccessExpression(value) ||
+    !ts.isIdentifier(value.expression) ||
+    checker.getSymbolAtLocation(value.expression)?.valueDeclaration !== binding
+  )
+    return;
+  const output = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
+  if (
+    !output ||
+    !ts.isParameter(output) ||
+    output === param ||
+    output.parent !== fn ||
+    fn.parameters.length !== 2 ||
+    !scalarArray(receiver, checker)
+  )
+    return;
+  const input = arrayType(parameterType(param, checker), checker);
+  if (
+    input &&
+    checker.isArrayType(checker.getTypeAtLocation(param)) &&
+    isObject(checker.getTypeFromTypeNode(input.element), checker)
+  )
+    return input.element;
+}
+
 // Direct indexed stores on dictionaries and dense arrays use the same heap as arrays
 // reached through object fields. Include callers so aliases stay visible.
 function indexedStore(fn: Callable, node: ts.Node, checker: ts.TypeChecker, projected = false) {
@@ -686,6 +757,7 @@ export class ObjectWrites {
     const async = isAsync(node);
     const promises: NonNullable<Fn['functions']> = {};
     const params: Param[] = [];
+    const records: NonNullable<Fn['records']> = [];
     const arrayParams = new Map<string, ts.ParameterDeclaration>();
     let sharedArrays =
       async ||
@@ -719,6 +791,27 @@ export class ObjectWrites {
       // field facts to the heap, even when it aliases an object being updated.
       if (type.flags & ts.TypeFlags.Unknown) {
         params.push({ name: id, sort: 'unknown' });
+        continue;
+      }
+      const projection = !expanded && !async && projectedRecords(node, param, checker);
+      if (projection) {
+        const sort = recordShape(projection, checker, policy, reading());
+        if (
+          !sort?.length ||
+          sort.some(
+            (field) =>
+              typeof field.sort !== 'string' ||
+              field.array ||
+              field.optional ||
+              field.indexed ||
+              field.nil ||
+              field.when ||
+              field.cases,
+          )
+        )
+          fail(param, 'Use a list of records with required scalar fields');
+        records.push({ name: id, sort, array: true });
+        params.push(...arrayInputs(id, { sort }));
         continue;
       }
       if (numericMatrix(parameterType(param, checker), checker)) {
@@ -843,7 +936,8 @@ export class ObjectWrites {
     if (sharedArrays)
       for (const input of params) {
         if (!isArray(input.sort)) continue;
-        const param = arrayParams.get(input.name)!;
+        const param = arrayParams.get(input.name);
+        if (!param) continue; // A column of the unchanged record array.
         const element = arrayType(parameterType(param, checker), checker)?.element;
         const dense = elementSort(input.sort);
         if (!element || !checker.isArrayType(checker.getTypeAtLocation(param)))
@@ -949,6 +1043,7 @@ export class ObjectWrites {
     }
     const fn: Fn = {
       heap: this.heap,
+      ...(records.length && { records }),
       ...(async && { promise: true }),
       ...(Object.keys(promises).length && { functions: promises }),
       ...(expanded && { expanded }),

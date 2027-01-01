@@ -243,6 +243,8 @@ For an unannotated string local assigned in a loop, `lower-loops.ts` proposes me
 
 An array parameter of records with required scalar fields can hold a fresh record literal at a checked index or receive it through `push` or `splice`. These operations use the scalar array length checks, including the uint32 capacity bound. The element map stores identities. `recordLiteral` evaluates the fields in source order and writes them on a fresh identity. A synchronous function with no other object parameters or call expansion keeps this heap separate from differently typed arrays.
 
+For a loop that appends a field of each record to a scalar array, `projectedRecords` supplies the unchanged record columns to `forOf`. The arrays can coincide only when both are empty, in which case the loop does no writes. The loop checks the invariant that the destination length is its entry length plus the number of records visited. The caller must provide enough capacity.
+
 A record parameter can contain an untouched array of records. `object-array-writes.ts` tracks these arrays across the functions sharing a heap and rejects a scalar array in that heap because an empty array could have both types. `ObjectWrites.field` refuses reads and writes of the array itself.
 
 In a `while` test such as `backwards ? i-- : ++i < xs.length`, `chosenStep` lowers the updates to an `if` before the first test and on every back edge. The test chooses the corresponding condition using the same boolean variable. The two numeric updates cannot change it. The engine tries the bounds `backwards ? i < xs.length : 0 <= i` by induction.
