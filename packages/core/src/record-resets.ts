@@ -3,7 +3,7 @@ import type { Expr, Shape, Stmt } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode } from './lowering.js';
 import { denseElement } from './object-array-writes.js';
-import { literal } from './store-identity.js';
+import { literal } from './helper-effects.js';
 import { fail, location } from './unsupported.js';
 
 function names(node: ts.Expression, declaration: ts.Declaration, checker: ts.TypeChecker) {

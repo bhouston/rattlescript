@@ -146,6 +146,22 @@ The second command enables an experimental check. You can also set `strictStores
 
 Strict stores tracks fresh local objects by default. For example, in a function with `const tmp = { x: 0 }; const alias = tmp; alias.x = value;`, the write cannot change a caller’s `point.x`. The experiment checks all uses of the local object. Returning it, capturing it or writing a new key keeps the ordinary strict check. Writes to `this.x` and caller-supplied parameters still count.
 
+A local helper can call an earlier helper on the same object. For example, the write to `tmp.x` below stays local even when the checker follows both calls.
+
+```js
+function work() {
+  const read = (p) => p.src;
+  const copy = (p) => {
+    p.x = read(p);
+  };
+  const tmp = { src: 'text', x: 0 };
+  copy(tmp);
+  return tmp.x;
+}
+```
+
+The checker requires every call to use a fresh local object with its own data fields. A helper that reads global data, returns the object or passes it to an unknown function keeps the ordinary strict check.
+
 The check is off by default. It adds no runtime guards and considers only the program that you give it. The other assumptions above still apply.
 
 ### What strict stores cost in a paired check

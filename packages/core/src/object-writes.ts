@@ -60,7 +60,7 @@ import {
   writeArray,
 } from './object-array-writes.js';
 import { resetStore, resetLoop, recordTest } from './record-resets.js';
-import { literal } from './store-identity.js';
+import { literal } from './helper-effects.js';
 import { plainInstances } from './class-fields.js';
 import {
   converted,
