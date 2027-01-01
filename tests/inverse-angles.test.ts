@@ -50,7 +50,7 @@ test('removing the runtime assumption invalidates a cached angle proof', async (
       file,
       `/** @requires x === 0.5
  * @ensures result >= -0.001 */
-export function angle(x:number) { return x - Math.asin((2 / 3) * Math.sin(x)); }`,
+export function angle(x:number) { return x - Math.asin((1 / 2) * Math.sin(x)); }`,
     );
     const session = createVerificationSession();
     await expect(session.verify([file], { inverseTrigImplementation: ' ' })).rejects.toThrow('Name the implementation');
