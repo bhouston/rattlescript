@@ -231,6 +231,7 @@ export function css(value: string | bigint): string {
 - **Mixed operands.** `c ? 'auto' : 1`, `s || n`, `x ?? 'none'` and `m.get(k) ?? 'none'` can have operands of different types. The result is such a union. If TypeScript finds one type for the result of `||`, as in `(s && parseFloat(s)) || 0`, where only `''` could be a string, the check proves that type.
 - **Same value.** `result === x` is false for `NaN`. Write `Object.is(result, x)` to say that a function returns the same value.
 - **Loops.** For a local such as `let v: string | number = 0`, the verifier tries to prove that the type stays the same on every iteration. If it needs help, write an invariant such as `@invariant typeof v === 'number'`.
+- **Symbol fields.** A required object parameter can have fields such as `{ readonly [kLimit]: number }` when each key is a constant declared earlier in the module with `const kLimit = Symbol("limit")`. Read a field as `context[kLimit]`. This assumes stable scalar data fields. Aliases, writes, checked calls and runtime export guards are unsupported for these parameters.
 - **Keys.** `PropertyKey` means `string | number | symbol`. Test `typeof key === 'symbol'` before converting the other keys to text. A symbol compares by identity. A union such as `string | symbol` works too.
 - **Dates.** [`Date`](dates.md) can be part of the union in a parameter of a top-level function.
 - With [`--checked-exports`](../jsdoc.md#check-calls-at-run-time), an exported function tests the type of the value.

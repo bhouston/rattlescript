@@ -1171,6 +1171,18 @@ export function text(
       lowering.expected(access.expression, scope, mode, 'string'),
       lowering.expected(access.argumentExpression, scope, mode, 'number'),
     ];
+    // Missing s[i] and charAt's empty string both differ from any nonempty string literal.
+    const compare = access.parent;
+    if (
+      ts.isIdentifier(access.expression) &&
+      ts.isBinaryExpression(compare) &&
+      (compare.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+        compare.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken)
+    ) {
+      const other = compare.left === access ? compare.right : compare.left;
+      if (ts.isStringLiteral(other) && other.text)
+        return { sort: 'string', expr: { kind: 'string', loc, method: 'charAt', args } };
+    }
     return { sort: 'string', expr: { kind: 'string', loc, method: 'index', args } };
   }
   const name = access.name.text;

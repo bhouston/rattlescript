@@ -81,3 +81,26 @@ export function subject(v: number, w: number): number {
   expect(verified).toEqual([]);
   expect(messages).toEqual([expect.stringMatching(/^Postcondition failed/)]);
 });
+
+test('the first subtraction in a bit count can round a fraction before truncation', async () => {
+  const source = `/**
+ * @ensures all: mask !== -1 || result === 32
+ * @ensures range: 0 <= result && result <= 32 */
+export const countBits = (mask: number) => {
+  let x = mask - ((mask >>> 1) & 0x55555555);
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  return Math.imul((x + (x >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
+};`;
+  const file = join(dir, 'count.ts');
+  writeFileSync(file, source);
+  const report = await verify([file]);
+  expect(report.diagnostics).toMatchObject([
+    {
+      clause: 'range',
+      message: expect.stringMatching(/^Postcondition failed/),
+      counterexample: { mask: '-16.999999999999996' },
+    },
+  ]);
+  writeFileSync(file, source.replace('/**', '/** @requires (mask | 0) === mask'));
+  expect((await verify([file])).verified).toEqual(['countBits']);
+}, 120_000);
