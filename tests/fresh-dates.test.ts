@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
+import { expectProofPair } from './proof-pair.js';
 import { verify, type Options } from '../packages/core/src/verify.js';
 
 const root = mkdtempSync(join(tmpdir(), 'verifyscript-fresh-'));
@@ -137,4 +138,86 @@ export function g(d) { const e = f(d); e.setTime(3); return e.getTime(); }`;
     messages: [],
   });
   expect((await check(code('return d;'), { isolated: true }, 'js')).verified).toEqual([]);
+});
+
+test('read a fresh result after passing a changed date', async () => {
+  const code = `/**
+ * @fresh
+ * @ensures implies(Number.isNaN(+date), Number.isNaN(+result))
+ */
+export function startOfDay(date: Date): Date {
+  const start = new Date(date);
+  start.setHours(0, 0, 0, 0);
+  return start;
+}
+
+/** @ensures implies(Number.isNaN(+date), !result) */
+export function isLater(date: Date): boolean {
+  const next = new Date(date);
+  next.setDate(next.getDate() + 1);
+  const start = startOfDay(next);
+  return start.getTime() > date.getTime();
+}`;
+  expect((await check(code)).messages).toEqual([]);
+});
+
+test('pass a changed date beside an hour', async () => {
+  const code = `/**
+ * @fresh
+ * @ensures implies(Number.isNaN(+date), Number.isNaN(+result))
+ */
+function startOfDay(date: Date, hour: number): Date {
+  const start = new Date(date);
+  start.setHours(0, 0, 0, 0);
+  return start;
+}
+
+/** @ensures implies(Number.isNaN(+date), Number.isNaN(result)) */
+export function nextDay(date: Date): number {
+  const next = new Date(date);
+  next.setDate(next.getDate() + 1);
+  return +startOfDay(next, 0);
+}`;
+  expect((await check(code)).messages).toEqual([]);
+});
+
+test.each(['', ', zone'])('a trusted fresh copy preserves a changed date%s', async (option) => {
+  const params = option ? ', zone?: string' : '';
+  const source = `/**
+ * @trusted
+ * @fresh
+ * @ensures Object.is(+result, +date)
+ */
+export function copy(date: Date${params}): Date { return new Date(date); }
+
+/** @ensures target: implies(Number.isNaN(+date), Number.isNaN(+result)) */
+export function subject(date: Date${params}): Date {
+  const local = copy(date${option});
+  local.setDate(1);
+  return copy(local${option});
+}`;
+  await expectProofPair({
+    source,
+    property: 'implies(Number.isNaN(+date), Number.isNaN(+result))',
+    replacement: '!Number.isNaN(+result)',
+    witness: {},
+  });
+});
+
+test('a fresh result cannot alias a local that changes again', async () => {
+  const source = `/** @fresh
+ * @ensures Object.is(+result, +date) */
+function copy(date: Date): Date { return new Date(date); }
+/** @ensures target: result === 5 */
+export function subject(): number {
+ const local = new Date(1);
+ local.setTime(5);
+ const other = copy(local);
+ local.setTime(6);
+ return +other;
+}`;
+  await expectProofPair({ source, property: 'result === 5', replacement: 'result === 6', witness: { $result: '5' } });
+  expect((await check(source.replace('@fresh', '@trusted'))).messages).toContainEqual(
+    expect.stringContaining('that this function makes'),
+  );
 });

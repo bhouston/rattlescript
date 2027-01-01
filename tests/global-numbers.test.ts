@@ -55,7 +55,7 @@ describe.each([false, true])('isolated: %s', (isolated) => {
 
   test.each([
     ['a whole number', 'Number.isInteger(result) && !Object.is(result, -0)', 'result >= 0'],
-    ['a time value', '-8640000000000000 <= result && result <= 8640000000000000', 'result < 8640000000000000'],
+    ['a time value', '-8639999654400000 <= result && result <= 8639999654400000', 'result < 8639999654400000'],
   ])('the clock gives %s', async (_, right, wrong) => {
     const run = (ensures: string) =>
       check(js([], 'number', ['ensures ' + ensures], 'return Date.now();'), { isolated });
@@ -154,7 +154,7 @@ export function sum(): number {
   while (i < 3) { s = s > 1 ? 0 : 1; i++; }
   return s;
 }
-/** @ensures -8640000000000000 <= result */
+/** @ensures -8639999654400000 <= result */
 export function now(): int { return Date.now(); }
 /** @ensures result === now() */
 export function stated(): int { return now(); }

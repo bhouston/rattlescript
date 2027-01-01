@@ -2149,7 +2149,7 @@ class Model {
       'class Far extends Point { z = 1; }',
     ],
     ['a class that is assigned', 'assigned or declared again', made, undefined, 'export function set(c) { Cell = c; }'],
-    ['a class that is not known', 'new Date ', 'const q = new Date();'],
+    ['a class that is not known', 'Unsupported expression: NewExpression', 'const q = new UnknownClass();'],
     ['a derived class', inherited, dynamic, undefined, 'class Far extends Point {}'],
     ['a constructor that is replaced', inherited, dynamic, undefined, 'Point.prototype.constructor = Model;'],
     ['a field that is declared again', 'Expected a field with a name of its own', made, 'n = 1;\nn;\n' + cell],
@@ -2164,6 +2164,10 @@ class Model {
     ['too few arguments', 'Expected every argument of Cell', 'const q = new Cell();'],
   ])('%s stays unsupported', async (_, message, body, members, rest) => {
     await expect(check(source(V + 'true', body, members, '', rest), 'Model.make')).rejects.toThrow(message);
+  });
+
+  test('a method can construct a Date from the clock', async () => {
+    expect(await check(source(V + 'true', 'const q = new Date();'), 'Model.make')).toBeUndefined();
   });
 
   test('new this.constructor needs a constructor that nothing replaces', async () => {
