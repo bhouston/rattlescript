@@ -424,7 +424,13 @@ describe('the order of float64 values', () => {
     expect(await step(2 ** 53 - 2, whole)).toBe('unsat');
     expect(2 ** 53 + 1).toBe(2 ** 53);
     expect(await step(2 ** 53, whole)).toBe('sat');
-    expect(await step(2 ** 53 - 2)).toBe('sat');
+    // Even for fractions, adding 1 below this bound always increases x. It need not increase
+    // it by exactly 1. Compare the real difference to distinguish integer and fractional inputs.
+    const short = (...facts: Bool[]) =>
+      answer(approximate(ctx, [...facts, ...between(x, 0, 1), x.add(rm, 1).toReal().lt(x.toReal().add(1))]));
+    expect(await short(whole)).toBe('unsat');
+    expect(0.4 + 1 - 0.4).toBeLessThan(1);
+    expect(await short()).toBe('sat');
   });
 
   test('the actual results stay possible with real numbers and rounding errors', async () => {
