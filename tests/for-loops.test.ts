@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
+import { expectProofPair } from './proof-pair.js';
 
 // Counted for loops lower to `let i = a; while (test) { body; update }` and
 // for...of loops to a hidden index loop. Each counterexample below would pass
@@ -23,6 +24,54 @@ async function check(body: string) {
     diagnostics: report.diagnostics.map(({ line, column, message }) => ({ line, column, message })),
   };
 }
+
+test.each([
+  ['', "['-', '_', ' ']", 'includes'],
+  ["const BLOCKED: readonly string[] = ['.local/share'];", 'BLOCKED', 'startsWith'],
+  ["export const BLOCKED = Object.freeze(['a', 'b']);", 'BLOCKED', 'startsWith'],
+])('visits each element of %s %s', async (declaration, source, method) => {
+  await expectProofPair({
+    source: `${declaration}
+/** @ensures target: implies(text === '', result === false) */
+export function subject(text: string): boolean {
+  for (const item of ${source}) {
+    if (text.${method}(item)) return true;
+  }
+  return false;
+}`,
+    property: "implies(text === '', result === false)",
+    replacement: "implies(text === '', result === true)",
+    witness: { text: '""', $result: 'false' },
+  });
+});
+
+test('a loop reads the value that the array literal saved before the body', async () => {
+  await expectProofPair({
+    source: `/** @ensures target: result === -1 || result === 7 */
+export function subject(): number {
+  let x = 7;
+  for (const saved of [x, x]) {
+    x = 12;
+    return saved;
+  }
+  return -1;
+}`,
+    property: 'result === -1 || result === 7',
+    replacement: 'result === -1',
+    witness: { $result: '7' },
+  });
+});
+
+test('an exported list may have changed before the loop', async () => {
+  const report = await check(`export const BLOCKED: readonly string[] = ['x'];
+/** @ensures true */
+export function f(): string {
+  for (const item of BLOCKED) return item;
+  return '';
+}`);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toMatch(/exported/);
+});
 
 test.each([
   [
@@ -298,10 +347,7 @@ test.each([
     'for (const k in xs) {}',
     'for...in is unsupported, because it also visits inherited fields. Name the fields, or use for...of over Object.keys or a readonly array',
   ],
-  [
-    'for (const x of [1, 2]) {}',
-    'for...of is only supported over a readonly array parameter, a Map or Set that is a local or a parameter of a function, or a const array local. Strings, other Maps and Sets and other iterables are unsupported',
-  ],
+  ['for (const x of [1, , 2]) {}', 'Arrays with holes are unsupported. Write a value for every element'],
   ['for (let x of xs) {}', 'Expected for (const x of xs) or for (const [i, x] of xs.entries())'],
   ['for (const [i] of xs.entries()) {}', 'Expected for (const [i, x] of xs.entries()) over a readonly array'],
   ['for (const x of xs) { invariant(x >= 0); }', "Unknown or unsupported variable 'x'"],

@@ -1368,7 +1368,7 @@ function mutableCopy(
       : undefined;
   const made = arrayValue(lowering, init, scope, executable, target);
   if (!made || !makesNewArray(lowering, made.expr)) return;
-  if (!['float64[]', 'number[]', 'bigint[]', 'string[]'].includes(made.sort))
+  if (!isGeneric(elementSort(made.sort)) && !['float64[]', 'number[]', 'bigint[]', 'string[]'].includes(made.sort))
     fail(d, 'A local array that changes needs elements of a numeric, bigint or string type');
   if (!annotation) countElements(lowering, d, name, made.sort);
   else refuseAny(d, checker, made.sort);

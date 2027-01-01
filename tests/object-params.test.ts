@@ -948,7 +948,7 @@ test.each([
   ['o: { a?: number } | null', "'a' in o!", 'true', false],
   ['os: readonly { a?: number }[]', "'a' in os[0]!", 'true', false],
   ['o: Record<string, number>', "'a' in o", 'true', true, [{}, { a: 1 }]],
-  ['o: { a?: number }, k: string', 'k in o', 'true', false],
+  ['o: { a?: number }, k: string', 'k in o', 'true', true],
   // A string or a symbol has these types, and the operator in throws for it.
   ['o: { length: number }', "'length' in o", 'result', false],
   ['o: { description: string | undefined }', "'description' in o", 'true', false],
@@ -999,6 +999,20 @@ export function replyUrl(reply: Reply): string | undefined {
   expect(() => replyUrl(Object.defineProperty({ status: 200 }, 'url', { get: () => 'url' }))).toThrow(
     'invalid argument reply.url',
   );
+});
+
+test('a text key may be present or absent in an indexed record', async () => {
+  const source = `/** @ensures target: result === true || result === false */
+export function hasIn(object: Readonly<Record<string, number>>, key: string): boolean {
+ return key in object;
+}`;
+  expect(await verify([save(source)])).toMatchObject({ verified: ['hasIn'], diagnostics: [] });
+  for (const claim of ['result', '!result']) {
+    const report = await verify([save(source.replace('result === true || result === false', claim))]);
+    expect(report.diagnostics).toMatchObject([
+      { line: 1, clause: 'target', message: 'Postcondition failed', counterexample: { key: expect.any(String) } },
+    ]);
+  }
 });
 
 test('a tuple parameter gives names to the contract and the body', async () => {
