@@ -24,7 +24,7 @@ export interface Step {
   reads: FieldRead[];
   /** Whether any function of the project can run. */
   unknown?: boolean;
-  /** The parameters of a function that run. Who calls the function knows their code. */
+  /** Parameters that can run code, including a receiver that can have an accessor supplied by the caller. */
   given?: ts.Expression[];
   /** What a function or a constructor of the project gets as arguments: functions, and parameters that can be one. */
   handed?: { code: Body[]; unknown: boolean; given: ts.Expression[] };
@@ -266,6 +266,26 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
       return table.entries.map(({ name }) => name!);
   };
 
+  /** A caller can supply its own accessors, methods and conversion hooks even for a named class. */
+  function fromCaller(given: ts.Expression, seen = new Set<ts.Symbol>()): boolean {
+    const node = unwrap(given);
+    if (isValue(typeOf(node))) return false;
+    if (isAccess(node)) return fromCaller(node.expression, seen);
+    if (ts.isConditionalExpression(node)) return fromCaller(node.whenTrue, seen) || fromCaller(node.whenFalse, seen);
+    if (ts.isBinaryExpression(node) && keeping.has(node.operatorToken.kind))
+      return fromCaller(node.left, seen) || fromCaller(node.right, seen);
+    const symbol = ts.isIdentifier(node) && resolveSymbol(node, checker);
+    const d = symbol && symbol.valueDeclaration;
+    if (!d || !symbol || seen.has(symbol)) return false;
+    seen.add(symbol);
+    if (ts.isParameter(d)) return ts.isConstructorDeclaration(d.parent);
+    if (!ts.isVariableDeclaration(d)) return false;
+    if (d.initializer && fromCaller(d.initializer, seen)) return true;
+    return !!writesOf(d.getSourceFile())
+      .get(symbol)
+      ?.some(({ value }) => value && fromCaller(value, seen));
+  }
+
   /** As `members`, for a call. An object of type any can come from other code, with another function of that name. */
   const called = (type: ts.Type, key: string, node: ts.Node, seen: Set<ts.Node>) =>
     anyObject(type) ? undefined : members(type, key, node, seen);
@@ -279,7 +299,9 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
     // Code that replaces the method of a class under a key known only at run time is not supported. If the type of its
     // object names no class, this does not count as such code.
     const method = platform || (!!d && ts.isMethodDeclaration(d) && ts.isClassLike(d.parent));
-    const calculated = (byName.get('()') ?? []).filter((one) => !method || !loose(one));
+    const calculated = [...(byName.get('()') ?? []), ...(byName.get('*') ?? [])].filter(
+      (one) => !method || !loose(one),
+    );
     for (const one of [...(byName.get(key) ?? []), ...calculated]) {
       const { code, value, accessor } = one;
       if (accessor || !canHave(type, one)) continue;
@@ -432,7 +454,7 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
     };
     const runs = (part: ts.Expression) => {
       if (isParameter(part)) return given.push(part);
-      const found = callees(part);
+      const found = fromCaller(part) ? undefined : callees(part);
       // A function of the project with that name can still be the one that runs.
       const key = !found && isAccess(part) && keyOf(part);
       if (key) code.push(...(members(typeOf((part as ts.PropertyAccessExpression).expression), key) ?? []));
@@ -443,8 +465,10 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
       }
       add(found);
     };
-    const converts = (part: ts.Expression, deep = false) =>
+    const converts = (part: ts.Expression, deep = false) => {
+      unknown ||= fromCaller(part);
       inner(typeOf(part), deep).forEach((type) => add(methods(type, deep ? [...conversions, 'toJSON'] : conversions)));
+    };
     const iterates = (type: ts.Type) => add(methods(type, ['[Symbol.iterator]', '[Symbol.asyncIterator]']));
     const itemOf = (type: ts.Type) => checker.getIndexTypeOfType(type, ts.IndexKind.Number) ?? checker.getAnyType();
     /** Follow `[a, b] = list` and `({ size: this.size } = options)`, where the right side has the type. */
@@ -543,6 +567,7 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
     } else if (node.kind === ts.SyntaxKind.ThisKeyword) {
       if (gives(node)) reads.push({ node, type: typeOf(node), given: node as ts.Expression });
     } else if (isAccess(node)) {
+      if (fromCaller(node.expression)) given.push(node.expression);
       const type = typeOf(node.expression);
       const key = keyOf(node);
       const { parent } = node;

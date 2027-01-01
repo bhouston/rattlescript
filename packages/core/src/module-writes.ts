@@ -354,6 +354,11 @@ function builtin(given: ts.Expression, member = false): ts.MemberName | ts.Liter
   const key = accessKey(node);
   const global = key ? globalReceiver(node.expression) : globalObject(node.expression);
   if (key && intrinsics.has(key.text) && (member || global)) return key;
+  // A computed write directly through (globalThis as T) can replace the same names as one through a constant alias.
+  if (!key && global && ts.isElementAccessExpression(node)) {
+    const name = constantKey(node.argumentExpression);
+    if (name === undefined || intrinsics.has(name)) return builtinReceiver(node.expression);
+  }
   return global ? undefined : builtin(node.expression, true);
 }
 
@@ -654,7 +659,7 @@ function registeredKey(key: ts.Expression): boolean {
 
 /** A symbol cannot name a text global. Keep checking the write itself and writes through the stored value. */
 function symbolSlot(node: ts.Expression): boolean {
-  if (!ts.isElementAccessExpression(node) || !ts.isIdentifier(node.expression)) return false;
+  if (!ts.isElementAccessExpression(node)) return false;
   const realm = constantValue(node.expression);
   if (!isGlobalName(realm, 'globalThis')) return false;
   const key = node.argumentExpression;

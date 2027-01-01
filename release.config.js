@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { generateNotes } from '@semantic-release/release-notes-generator';
 
 // Publish each package after those it depends on, so its workspace:* range resolves to the same release.
 const packages = ['packages/ir', 'packages/core', 'packages/cli', 'packages/typescript-plugin'];
@@ -22,7 +23,14 @@ export default {
         ],
       },
     ],
-    ['@semantic-release/release-notes-generator', { preset: 'conventionalcommits' }],
+    {
+      // GitHub rejects notes of more than 125,000 characters. It links a commit hash without a URL by itself.
+      generateNotes: async (_, context) =>
+        (await generateNotes({ preset: 'conventionalcommits' }, context)).replace(
+          /\[([0-9a-f]{7,40})\]\(https:\/\/[^)]+\/commit\/[0-9a-f]+\)/g,
+          '$1',
+        ),
+    },
     ...packages.map((path) => ['@anolilab/semantic-release-pnpm', { pkgRoot: path }]),
     {
       prepare: () => {
