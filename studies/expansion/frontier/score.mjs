@@ -26,8 +26,13 @@ export function rank(proposals) {
   return order;
 }
 
+const resources = (r) =>
+  r.context?.length && r.context.every((c) => Number.isFinite(c.solver?.resources))
+    ? r.context.reduce((sum, c) => sum + c.solver.resources, 0)
+    : null;
+
 export function compare(a, b, effort = {}) {
-  for (const key of ['project', 'ref', 'inputs', 'split']) strictEqual(a[key], b[key], key + ' changed');
+  for (const key of ['project', 'ref', 'inputs', 'split', 'node']) strictEqual(a[key], b[key], key + ' changed');
   const { project, ref, split } = a;
   const study = corpus[project];
   strictEqual(study.ref, ref);
@@ -41,6 +46,7 @@ export function compare(a, b, effort = {}) {
     ok(r.rows.every((x) => ['proved', 'blocked', 'file blocker', 'unmeasured'].includes(x.status)));
   }
   const result = {
+    solverResources: [resources(a), resources(b)],
     project,
     split,
     before: a.build,

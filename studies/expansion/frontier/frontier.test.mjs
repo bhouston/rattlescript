@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { corpus, instrument, classify } from './replay.mjs';
+import { corpus, instrument, classify, batchContext } from './replay.mjs';
 import { rank, compare } from './score.mjs';
 
 test('the pilot has 90 distinct candidates and holds out whole files', () => {
@@ -65,4 +65,19 @@ test('rank marginal benefits without counting a caller twice', () => {
   ];
   expect(rank(proposals).map((r) => r.estimatedPerDay)).toEqual([2, 1, 0.5]);
   expect(() => rank([{ days: 0, callers: [] }])).toThrow();
+});
+
+test('keep batch diagnostics separate from the candidate and retain solver costs', () => {
+  const report = {
+    diagnostics: [{ file: '/repo/dependency.ts', line: 7, message: 'Missing /repo/lib.ts' }],
+    unchecked: 9,
+    metrics: { attempts: 5, retries: 1, resources: 377 },
+  };
+  expect(batchContext(report, '/repo')).toEqual({
+    diagnostics: 1,
+    unchecked: 9,
+    first: { file: 'dependency.ts', line: 7, message: 'Missing lib.ts' },
+    solver: report.metrics,
+  });
+  expect(batchContext({ diagnostics: [] }, '/repo').solver).toBeNull();
 });

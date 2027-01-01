@@ -56,7 +56,21 @@ export function classify(report, c, cwd) {
   };
 }
 
-function replay([project, root, binary, split, build]) {
+export function batchContext(report, cwd) {
+  const { attempts, retries, resources } = report.metrics ?? {};
+  const d = report.diagnostics[0];
+  return {
+    diagnostics: report.diagnostics.length,
+    unchecked: report.unchecked ?? null,
+    first: d
+      ? { file: relative(cwd, resolve(cwd, d.file)), line: d.line, message: d.message.replaceAll(cwd + '/', '') }
+      : null,
+    solver: report.metrics ? { attempts, retries, resources } : null,
+  };
+}
+
+function replay([project, root, binary, split, build, metrics]) {
+  ok(metrics === undefined || metrics === '--study-metrics');
   const { ref, cases } = corpus[project];
   ok(
     ['train', 'holdout'].includes(split) && build,
@@ -96,6 +110,7 @@ function replay([project, root, binary, split, build]) {
   const args = batches.map((batch) => [
     'check',
     '--no-config',
+    ...(metrics ? [metrics] : []),
     '--json',
     '--query-resource-limit',
     '2000000',
@@ -110,6 +125,7 @@ function replay([project, root, binary, split, build]) {
       changed.push(input);
     }
     const start = performance.now();
+    const context = [];
     const rows = args.flatMap((batch, index) => {
       const run = spawnSync(process.execPath, [cli, ...batch], {
         cwd,
@@ -118,6 +134,13 @@ function replay([project, root, binary, split, build]) {
         timeout: 600000,
       });
 
+      const targets = inputs
+        .filter((input) => batches[index].includes(relative(cwd, input.path)))
+        .flatMap((input) => input.targets);
+      if (run.error?.code === 'ETIMEDOUT') {
+        context.push({ files: batches[index], timeoutMs: 600000 });
+        return targets.map((c) => ({ id: c.file + '#' + c.name, status: 'unmeasured', reason: 'timeout' }));
+      }
       if (run.error || ![0, 1].includes(run.status)) throw run.error ?? Error(run.stderr);
       let report;
       try {
@@ -125,18 +148,29 @@ function replay([project, root, binary, split, build]) {
       } catch {
         throw Error(run.stderr + run.stdout.slice(0, 500));
       }
-      return inputs
-        .filter((input) => batches[index].includes(relative(cwd, input.path)))
-        .flatMap((input) => input.targets.map((c) => ({ id: c.file + '#' + c.name, ...classify(report, c, cwd) })));
+      context.push({ files: batches[index], ...batchContext(report, cwd) });
+      return targets.map((c) => ({ id: c.file + '#' + c.name, ...classify(report, c, cwd) }));
     });
     const elapsedMs = Math.round(performance.now() - start);
     console.log(
       JSON.stringify(
-        { project, ref, split, build, version, elapsedMs, inputs: digest([ref, args, groups]), rows },
+        {
+          project,
+          ref,
+          split,
+          build,
+          version,
+          elapsedMs,
+          node: process.version,
+          context,
+          inputs: digest([ref, args, groups]),
+          rows,
+        },
         null,
         2,
       ),
     );
+    if (context.some((group) => group.timeoutMs)) process.exitCode = 2;
   } finally {
     for (const input of changed)
       if (readFileSync(input.path, 'utf8') === input.text) writeFileSync(input.path, input.source);

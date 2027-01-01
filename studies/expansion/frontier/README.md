@@ -43,3 +43,9 @@ To plan work, pass one proposal file to the same command. Use project-qualified 
 ```
 
 The greedy estimate ranks additional distinct callers per day after subtracting prior selections. Enter a bundle for changes that must land together. Record the rationale for expecting each caller to finish. The result is a prioritization aid, with no guarantee of optimality.
+
+## Batch evidence
+
+Append `--study-metrics` after the build ID for both runs to measure solver attempts, retries and resource use. The score reports the sum across complete batches, including existing contracts in the checked files. An uninstrumented run reports unknown solver cost. Compare builds with the same Node version. The default pilot ran without metrics.
+
+Each batch retains a first diagnostic and the reported number of unchecked functions. Treat dependency diagnostics as context, even if every candidate was skipped. A batch timeout emits unmeasured rows and the process exits with status 2 after saving the JSON to standard output. Other command failures stop the comparison.
