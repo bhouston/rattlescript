@@ -93,7 +93,7 @@ export interface FloatTerm {
   sum?: Sum;
   /** The value of sums and differences of safe integers, with each step rounded. Its size is at most `limit`. */
   rounded?: Rounded | undefined;
-  /** Exact integer sum or difference when both the operand and result are safe integers, or a power of two. */
+  /** Exact integer sum, difference, product or power of two under the guard when the result is safe. */
   guardedSum?: { guard: Bool; z: Arith };
   /** The value is a known integer on some paths, as a call returns it. See `sameInteger` in the engine. */
   partly?: boolean;
@@ -788,14 +788,14 @@ export const divisorSize = (divisor: FP) => {
   return value === undefined ? undefined : Math.abs(value);
 };
 
-/** Whether `x % divisor` has an exact model for every x: a power of two from 1 to 2^64. */
+/** Whether `x % divisor` has an exact model for every x: a power of two from 2^-64 to 2^64. */
 export const isExactDivisor = (divisor: number | undefined): divisor is number =>
-  divisor !== undefined && divisor >= 1 && divisor <= 2 ** 64 && 2 ** Math.round(Math.log2(divisor)) === divisor;
+  divisor !== undefined && divisor >= 2 ** -64 && divisor <= 2 ** 64 && 2 ** Math.round(Math.log2(divisor)) === divisor;
 
 /**
  * The remainder of a division by anything but 1. JavaScript truncates the quotient, where fp.rem rounds it to nearest.
  * The exact remainder is always a binary64 value, and the sign of the divisor does not matter. This is exact for a power
- * of two from 2 to 2^64, and otherwise for a dividend below twice the divisor. Elsewhere the same operands give the same
+ * of two from 2^-64 to 2^64, and otherwise for a dividend below twice the divisor. Elsewhere the same operands give the same
  * unknown number in the right range, so a model proves nothing.
  */
 function remainder(left: FloatTerm, right: FloatTerm): FloatTerm {
@@ -817,7 +817,9 @@ function remainder(left: FloatTerm, right: FloatTerm): FloatTerm {
     zeroCondition = integer(x, Math.log2(literal));
     // Scaling by a power of two is exact here. The quotient is at least 1, so it does not underflow.
     const quotient = math(ctx, 'trunc', [size.mul(rounding, val(1 / literal))])!;
-    rest = size.sub(rounding, quotient.mul(rounding, divisor));
+    const difference = size.sub(rounding, quotient.mul(rounding, divisor));
+    // Scaling up can overflow. From 2^52 times the divisor, all binary64 values are already multiples.
+    rest = literal < 1 ? (ctx.If(size.ge(2 ** 52 * literal), val(0), difference) as FP) : difference;
   } else {
     const any = ctx.Function.declare('#remainder', sort, sort, sort).call(size, divisor) as FP;
     const known = ctx.If(any.ge(0).and(any.lt(divisor)), any, val(0)) as FP;
@@ -1008,6 +1010,14 @@ function integer(x: FP, power = 0): Bool {
       exponent.uge(1075 + power).or(fraction.shl(exponent.sub(1023 + power).zeroExt(41)).eq(x.ctx.BitVec.val(0, 52))),
     );
   return x.isZero().or(x.isNormal().and(whole));
+}
+
+/** The x of `Number.isInteger(x)`, as `integer` writes this test. */
+export function integerInput(test: Bool): FP | undefined {
+  const isA = (t: Bool | FP, kind: Op) => t.ctx.isApp(t) && t.decl().kind() === kind;
+  if (!isA(test, Op.Z3_OP_OR) || !isA(test.arg(0) as Bool, Op.Z3_OP_FPA_IS_ZERO)) return;
+  const x = test.arg(0).arg(0) as FP;
+  return x.sort.ebits() === 11 && x.sort.sbits() === 53 && integer(x).eqIdentity(test) ? x : undefined;
 }
 
 export function classify(method: string, term: FloatTerm): Bool {

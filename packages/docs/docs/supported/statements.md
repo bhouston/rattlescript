@@ -85,6 +85,8 @@ export function delta(d: 'up' | 'down' | 'left' | 'right'): number {
 
 ## Functions that throw
 
+A standalone synchronous function with primitive parameters can also use the result of a declared error or warning factory stored in a module `const`. Use `throw new LimitError()` for a factory returning `new () => Error`, or a statement such as `warnUnsafe(source);` for one returning `(detail: string) => void`. A warning can throw. Other checked code cannot call a function that uses these factories.
+
 A `throw` ends the function, so the code after a guard can rely on it, and postconditions hold whenever the function returns.
 
 ```ts
@@ -129,7 +131,7 @@ export function check(x: number): number {
 
 **Limits.**
 
-- Some permitted input must return. If the solver proves that every input throws, the check fails with `Every permitted input throws, so the postconditions say nothing`. The exception is a [throwing helper](#a-check-that-every-case-is-handled) with an explicit `@ensures false`.
+- Some permitted input must return. If the solver proves that every input throws, the check fails with `Every permitted input throws, so the postconditions say nothing`. The exception is a [throwing helper](#a-check-that-every-case-is-handled) with an explicit `@ensures false` or `@ensures true`.
 - An error class with a constructor or fields, options such as `{ cause }` and other thrown values are rejected.
 - An error in a local can only get fields with plain names and be thrown by the same function. Nothing can read it, copy it or pass it on.
 - A possible prototype change in the project can replace the base constructor of an error subclass, so it prevents this check.
@@ -202,7 +204,7 @@ export function width(s: Shape): bigint {
 
 **Limits.**
 
-- A synchronous helper such as `function fail(message: string): never { throw new Error(message); }` also works. Its body must consist of one throw. Without a contract the checker skips the helper. Give it `@ensures false` to check the throw expression and prove that it cannot return. Callers still have to prove each call unreachable.
+- A synchronous helper such as `function fail(message: string): never { throw new Error(message); }` also works. Its body must consist of one throw. Without a contract the checker skips the helper. Give the declaration or a block arrow `@ensures false` or `@ensures true` to check the throw expression and prove that it cannot return. Callers must prove the call unreachable. One exception is a standalone call to a local, uncontracted function declaration that takes a string and throws a standard error with that message. The verifier checks the argument and treats the call as a throw.
 - Nothing can call a function with a parameter of type `never`, so it is counted as [not checked](files.md#code-that-is-not-checked) and cannot have a contract.
 - The call is rejected in a contract and on the right side of `&&`, `||` and `??`.
 

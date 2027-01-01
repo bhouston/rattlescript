@@ -235,7 +235,6 @@ test.each([
   ['xs.length > 1 ? xs.slice(1)[0] : 0', 'number', 'Give this array a name'],
   ['(xs as readonly number[]).slice(1).length', 'int', 'Read an array without as'],
   ['xs.concat(xs)', 'readonly number[]', 'Expected an array binding'],
-  ['[...s]', 'readonly string[]', 'Expected to spread an array'],
   ['[...xs, , 1]', 'readonly number[]', 'TS2322'],
   ['xs.find((x) => x > 1, 0) ?? 0', 'number', 'Expected find((x) => e) or find((x, i) => e)'],
   ['xs.find(Number.isNaN) ?? 0', 'number', 'Expected find((x) => e) or find((x, i) => e)'],

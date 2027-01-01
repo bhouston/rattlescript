@@ -31,6 +31,7 @@ import {
   refuseRestricted,
   scalarAnnotation,
   canBeFalse,
+  isRegExp,
   scalarUnion,
   scalarSort,
   takesScalar,
@@ -1346,7 +1347,8 @@ function arrayField(
   const sort = array && elementSort(array);
   if (!sort || isGeneric(sortParts(sort).base)) return unsupported(type, plainElements);
   const { element } = arrayType(written, checker)!;
-  const values = literalValues(checker.getNonNullableType(checker.getTypeFromTypeNode(element)));
+  const given = checker.getTypeFromTypeNode(element);
+  const values = isRegExp(given) ? 'RegExp' : literalValues(checker.getNonNullableType(given));
   return { sort, ...refined(numericAnnotationName(scalarAnnotation(element), checker) ?? values, sort) };
 }
 
@@ -1739,6 +1741,8 @@ export function elementShape(
   if (!element) return;
   const given = checker.getTypeFromTypeNode(element);
   if (!policy.method && !policy.changes && isDate(given)) return;
+  // `arraySort` takes a list of patterns.
+  if (isRegExp(given)) return;
   const nil = nilOf(given);
   const missing = nil.null || nil.undefined;
   const present = missing ? presentType(element, checker) : element;
