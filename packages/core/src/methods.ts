@@ -397,7 +397,7 @@ function duplicate(cls: ts.ClassDeclaration, member: ts.MethodDeclaration | ts.A
     (m) =>
       m !== member &&
       m.name &&
-      !isStaticMember(m) &&
+      isStaticMember(m) === isStaticMember(member) &&
       couldBe(m.name, memberKey(member.name)!) &&
       !(ts.isAccessor(member) && ts.isAccessor(m) && m.kind !== member.kind),
   );
@@ -1492,8 +1492,8 @@ export class Methods {
     if (
       inherited &&
       (this.derived(cls, () => true) ||
-        this.projectSubclass(cls) ||
         cls.members.some((m) => m.name && couldBe(m.name, key)) ||
+        this.projectSubclass(cls) ||
         [...this.writers(this.chain(cls))].some(({ properties }) => properties.has(key)))
     )
       throw new Error('Cannot tell which class ' + type.name + '.' + key + ' is');
@@ -2264,11 +2264,13 @@ export class Methods {
     const label = type.name + '.' + key;
     if (
       !ts.isMethodDeclaration(member) ||
-      !ts.isIdentifier(member.name) ||
+      !(ts.isIdentifier(member.name) || ts.isPrivateIdentifier(member.name)) ||
       !member.body ||
       member.asteriskToken ||
       member.modifiers?.some(({ kind }) => kind !== ts.SyntaxKind.StaticKeyword) ||
-      cls.members.some((m) => m !== member && m.name && couldBe(m.name, key)) ||
+      cls.members.some(
+        (m) => m !== member && (isStaticMember(m) || !ts.isMethodDeclaration(m)) && m.name && couldBe(m.name, key),
+      ) ||
       cls.members.some(ts.isClassStaticBlockDeclaration) ||
       ts.getDecorators(cls)?.length ||
       reserved(member) ||
@@ -3972,6 +3974,39 @@ export function storesFirst(node: ts.Node, key: string): boolean {
   );
 }
 
+/** A reader and its contracts must use only known members, without passing the record on. */
+export function readsOnly(checking: ts.Node, key: string, safe: (member: string) => boolean) {
+  if (
+    !(ts.isMethodDeclaration(checking) || ts.isGetAccessorDeclaration(checking)) ||
+    !checking.body ||
+    checking.parameters.length ||
+    !ts.isClassDeclaration(checking.parent) ||
+    checking.parent.heritageClauses ||
+    classInvariants(checking.parent).length ||
+    isStaticMember(checking)
+  )
+    return false;
+  const [line, ...rest] = checking.body.statements;
+  if (rest.length || !line || !ts.isReturnStatement(line) || !line.expression) return false;
+  const read = (node: ts.Node) =>
+    ts.isPropertyAccessExpression(node) &&
+    safe(node.name.text) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === key &&
+    node.expression.expression.kind === ts.SyntaxKind.ThisKeyword;
+  if (!read(line.expression)) return false;
+  const usesMore = (node: ts.Node): boolean =>
+    !read(node) && (node.kind === ts.SyntaxKind.ThisKeyword || !!ts.forEachChild(node, usesMore));
+  const tags = ts.getJSDocTags(checking);
+  if (!tags.some((tag) => tag.tagName.text === 'ensures')) return false;
+  return tags.every((tag) => {
+    if (['returns', 'return', 'type'].includes(tag.tagName.text)) return true;
+    if (tag.tagName.text !== 'ensures' || typeof tag.comment !== 'string') return false;
+    const clause = clauseSyntax(tag.comment, tag);
+    return !clause.diagnostics.length && !usesMore(clause.source);
+  });
+}
+
 /**
  * An error in the code around a store, or where a variable that this code uses gets a wrong value. Set `value` to follow
  * only the variables in it. With `passed`, a call gives the value to a parameter of the code.
@@ -4061,6 +4096,15 @@ export function misfitOf(
   const throws = scalar && ![whole, ...givers].some(skips);
   const found = misfits.find(
     (misfit) =>
+      !(
+        misfit.unaffected &&
+        checking &&
+        key &&
+        !misfit.argument &&
+        node.getStart() === misfit.start &&
+        node.end === misfit.end &&
+        readsOnly(checking, key, (name) => misfit.unaffected!.includes(name))
+      ) &&
       !(proven && misfit.provable) &&
       !(throws && misfit.argument && misfit.missing) &&
       !(alias && misfit.parameter) &&
