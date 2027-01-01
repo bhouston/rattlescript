@@ -308,6 +308,32 @@ function readsPart(use: ts.Identifier): boolean {
   return partIndex(call ? parent.parent : parent, true) !== undefined;
 }
 
+export function callbackSplit(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope, mode: Mode) {
+  if (
+    !ts.isArrayBindingPattern(d.name) ||
+    !d.initializer ||
+    d.type ||
+    !isSplit(d.initializer, lowering.checker) ||
+    ts.isOptionalChain(d.initializer)
+  )
+    return;
+  const split = d.initializer;
+  const loc = location(d);
+  const source = (split.expression as ts.PropertyAccessExpression).expression;
+  const value = lowering.expected(source, scope, mode, 'string');
+  const name = lowering.freshCallbackBinding();
+  const next = new Map(mode.callbackLocals);
+  for (const [index, item] of d.name.elements.entries()) {
+    if (ts.isOmittedExpression(item)) continue;
+    if (index > maxPart || !ts.isIdentifier(item.name) || item.dotDotDotToken || item.initializer)
+      fail(item, 'Use simple names for split parts in a callback');
+    const symbol = lowering.checker.getSymbolAtLocation(item.name);
+    if (!symbol) fail(item, 'Unbound array callback local');
+    next.set(symbol, partOf(lowering, item, split, { kind: 'var', name, loc }, index));
+  }
+  return { name, value, next };
+}
+
 /** `const [name, value] = s.split('=')`. Each name is a read of one part, which can be undefined. */
 export function splitPattern(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
   if (!ts.isArrayBindingPattern(d.name) || !d.initializer) return;

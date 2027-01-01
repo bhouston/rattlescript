@@ -5151,10 +5151,15 @@ class Execution {
             if (e.method === 'split' || e.method === 'at') missing.push(violation);
             else this.queries.push({ loc, message, formula: path.and(violation) });
           },
-          define,
+          this.quantifierDepth && e.method === 'trim' ? lemma : define,
           lemma,
           e.regex,
         );
+        if (this.quantifierDepth && e.method === 'trim') {
+          // The trim function remains unconstrained under a binder except on the empty input.
+          const input = args[0]!.z as Seq;
+          return { sort: 'string', z: this.ctx.If(input.length().eq(0), input, result.z as Seq) };
+        }
         if (e.method === 'charCodeAt' && !this.quantifierDepth) {
           const [text, index] = args.map(({ z }) => z) as [Seq, Arith];
           this.units.push({ code: result.z as Arith, text, index });
