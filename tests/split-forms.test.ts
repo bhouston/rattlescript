@@ -201,6 +201,16 @@ test.each<[string, string, string, string, string, Record<string, string>, strin
     "s === 'a\\nb'",
   ],
   ['s: string', 'boolean', 'result', '!result', "return s.split('.').includes('x');", { s: '"a.x"' }, "s === 'a.x'"],
+  // The last code unit of the replacement forms a new separator with the following text.
+  [
+    's: string',
+    'string',
+    "result === '😀ab'",
+    "!result.includes('ab')",
+    "return s.split('ab').join('😀a');",
+    { s: '"abb"' },
+    "s === 'abb'",
+  ],
   [
     's: string',
     'string',
