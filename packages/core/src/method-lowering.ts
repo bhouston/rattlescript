@@ -1899,8 +1899,23 @@ function lowerWith(
         ? jsdocFields(returned, policy.defaultSort, checker)
         : undefined;
     const typed = constructs || elements || fields || optionalArray ? undefined : annotated(method);
+    // A method returning an optional field with a null fallback needs only its presence tag.
+    const end = declaration.body!.statements.at(-1);
+    const coalesced = end && ts.isReturnStatement(end) && end.expression;
+    const nullFallback =
+      !expanded &&
+      !part &&
+      coalesced &&
+      ts.isBinaryExpression(coalesced) &&
+      coalesced.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+      coalesced.right.kind === ts.SyntaxKind.NullKeyword &&
+      ts.isPropertyAccessExpression(coalesced.left) &&
+      coalesced.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+      nullableDomain(returnType(method))?.null &&
+      sources.generated?.get(resolve(file.fileName))?.optionalObjects.has(type.name + '.' + coalesced.left.name.text) &&
+      coalesced.left;
     const missing =
-      constructs || fields || elements || optionalArray || typed?.supported || typed?.declared
+      constructs || fields || elements || optionalArray || (!nullFallback && (typed?.supported || typed?.declared))
         ? undefined
         : nullableDomain(returnType(method));
     const scalarResult = missing && scalarField(missing, method);
@@ -4927,6 +4942,14 @@ function lowerWith(
         return [{ kind: 'return', expr: self.expr, loc }];
       if (missing && ts.isReturnStatement(node)) {
         const { expression: value } = node;
+        if (nullFallback && value === nullFallback.parent && !scalarResult) {
+          const from = nullish(lowering, nullFallback, scope, {});
+          if (!from?.domain?.undefined || from.domain.null || from.declared)
+            fail(value, 'Expected an optional object field before ?? null');
+          const tag = (value: bigint): Expr => ({ kind: 'literal', value, loc });
+          const test: Expr = { kind: 'binary', op: '===', left: from.kind, right: tag(1n), loc };
+          return [{ kind: 'return', expr: { kind: 'conditional', test, yes: tag(0n), else: tag(2n), loc }, loc }];
+        }
         if (value && scalarResult && (missing.text === true || missing.numeric === 'number')) {
           const given = (part: ts.Expression): Expr => {
             if (ts.isParenthesizedExpression(part)) return given(part.expression);
