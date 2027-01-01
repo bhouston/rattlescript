@@ -43,3 +43,23 @@ test('a fresh iterator has no first key on an empty Map', async () => {
 test('a numeric key is unsupported', async () => {
   expect((await check('result !== undefined', 'number')).diagnostics[0]?.message).toMatch(/string keys/);
 });
+test('a nonempty Map may contain undefined through an alias with wider keys', async () => {
+  const file = join(root, 'wider.ts');
+  writeFileSync(
+    file,
+    `export class Cache {
+  map: Map<string,string> = new Map();
+  /** @ensures this.map.size === 0 || result !== undefined */
+  oldest(): string | undefined {return this.map.keys().next().value;}
+}
+export function fill(c:Cache) {
+  const wider: Map<string | undefined,string> = c.map;
+  wider.set(undefined,'a');
+}`,
+  );
+  const result = await verify([file]);
+  expect(result.verified).not.toContain('Cache.oldest');
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({ line: 3, message: expect.stringMatching(/^Postcondition failed/) }),
+  );
+});

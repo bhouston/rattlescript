@@ -1911,7 +1911,10 @@ function lowerWith(
       constructs || fields || elements || optionalArray || typed?.supported || typed?.declared
         ? undefined
         : nullableDomain(returnType(method));
-    const scalarResult = missing && scalarField(missing, method);
+    // Map aliases can store keys of a wider type. Keep the result opaque so
+    // that reading the first key establishes only whether it can be absent.
+    const firstKey = missing?.undefined && value && ts.isPropertyAccessExpression(value) && firstKeyReceiver(value);
+    const scalarResult = missing && !firstKey ? scalarField(missing, method) : undefined;
     const result: Declared | undefined = constructs
       ? { sort: 'object', type }
       : elements || fields || optionalArray
@@ -2990,16 +2993,6 @@ function lowerWith(
           if (map) return mapGet(mapEntry(mapUse(lowering, scope, call), call, map, mode), null);
         }
       }
-      if (ts.isPropertyAccessExpression(node)) {
-        const target = firstKeyReceiver(node);
-        const map = target && mapOf(lowering, target, scope, mode);
-        if (map) {
-          if (['keys', 'next'].some((name) => moduleWrites(file).properties.has(name)))
-            fail(node, 'A Map iterator method may be replaced in this file');
-          found.numeric = true;
-          return firstMapKey(mapUse(lowering, scope, node), node, map, mode);
-        }
-      }
       const compared = compareEntry(lowering, node, scope, mode);
       if (compared) return compared;
       const access = ts.isCallExpression(node) ? node.expression : node;
@@ -3487,7 +3480,6 @@ function lowerWith(
       const entry = ts.isCallExpression(node) && entryValue(node, mode);
       if (entry) return nullish(lowering, entry, scope, entryMode(mode));
       if (!ts.isPropertyAccessExpression(node) || node.questionDotToken || !refers(lowering, node, scope, mode)) return;
-      if (firstKeyReceiver(node)) return;
       const object = lowering.expression(node.expression, scope, mode);
       if (!access && object.object?.type && methods.accessor(object.object.type, node.name.text, true))
         return expandGetter(
@@ -4912,6 +4904,16 @@ function lowerWith(
         return [{ kind: 'return', expr: self.expr, loc }];
       if (missing && ts.isReturnStatement(node)) {
         const { expression: value } = node;
+        if (firstKey && value && ts.isPropertyAccessExpression(value)) {
+          const target = firstKeyReceiver(value);
+          const map = target && mapOf(lowering, target, scope, {});
+          if (map) {
+            if (['keys', 'next'].some((name) => moduleWrites(file).properties.has(name)))
+              fail(value, 'A Map iterator method may be replaced in this file');
+            found.numeric = true;
+            return [{ kind: 'return', expr: firstMapKey(mapUse(lowering, scope, value), value, map), loc }];
+          }
+        }
         if (value && scalarResult && (missing.text === true || missing.numeric === 'number')) {
           const given = (part: ts.Expression): Expr => {
             if (ts.isParenthesizedExpression(part)) return given(part.expression);

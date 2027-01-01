@@ -598,7 +598,7 @@ For a function with result type `any` that always returns an empty object litera
 
 **Map field lookups.** For `this.map.get(key) ?? null`, `mapValue` in `method-lowering.ts` uses the same membership and value cells as a plain lookup. The missing branch returns a scalar null in place of undefined. A present empty string stays an empty string.
 
-**Map field keys.** For `this.map.keys().next().value`, `firstMapKey` in `lower-maps.ts` reads the current size. An empty Map gives undefined. A nonempty Map with string keys gives an arbitrary string. The model makes no claim about insertion order.
+**Map field keys.** For `this.map.keys().next().value`, `firstMapKey` in `lower-maps.ts` reads the current size. An empty Map gives undefined. For a nonempty Map, the result tag is arbitrary because an alias may have stored a key of another type. The model makes no claim about insertion order or the value of the key.
 
 **Lists in Map fields.** When a method returns `this.map.get(key)` as an optional list, `method-lowering.ts` returns only the presence tag. A missing key gives undefined. For a present key the tag is unconstrained between undefined and a list, because an alias can write the entry. No elements or length are exposed.
 
