@@ -395,13 +395,15 @@ A typed array read or write can advance a cursor field, as in `this.bytes[this.p
 
 - A read from a `Uint8Array` parameter needs a proof that the index is in bounds. The exceptions are the same as for an array of numbers, such as `!bytes[0]` and `bytes[0] || 0`.
 - A function can read `length` and elements and use `every`, `some` and `for...of` on numeric typed array parameters. A `Float32Array` or `Float64Array` read can give `NaN`. A `Uint8Array` read gives an integer from 0 to 255. A function can pass bytes to a checked function with a `Uint8Array` parameter, including in safe-integer mode.
+- A `Uint8Array` parameter accepts `reduceRight((word, byte) => (word << 8) | byte, 0)`. Use a two-parameter inline arrow and an initial value. The checker can prove an integer result for bitwise steps.
 - The type can also be `Uint8Array | readonly number[]`, which allows the same reads. Tests such as `Array.isArray` and `instanceof` are unsupported there.
 - `at`, `includes`, `indexOf`, `byteLength` and `byteOffset` use the contracts of the [es pack](../contracts.md). For `Uint8Array`, `Int8Array` and `Uint8ClampedArray`, `byteLength` equals `length`. A function with one of these operations cannot use `every` or `some`, or pass the array on.
 - A function can write to an element, make an array with `new Uint8Array(length)`, and return one, also of the other kinds of numbers. A write needs a proof that the index is in bounds, and converts the number as at run time.
 - `bytes.fill(value, start, end)` and `bytes.set(source, offset)` work as statements. `bytes.slice(start, end)` and `new Uint8Array(source)` need a `const` or a `return`. A source is an array literal or a typed array of the same kind.
 - VerifyScript rejects a Node.js `Buffer` argument for a `Uint8Array` parameter even though TypeScript allows it. `Buffer.slice` shares the original memory, while `Uint8Array.slice` copies it. `Buffer.fill` can throw for positions that `Uint8Array.fill` adjusts to fit.
 - Unchecked callers can still supply a `Buffer`. For a `Uint8Array` parameter, prove that each `fill` position is between zero and the length, inclusive. Use a local `slice` only for reads when nothing can change the shared bytes. To return a copy or keep it across a write, use `new Uint8Array(bytes.subarray(start, end))`. A plain typed array created locally can use `slice` and negative `fill` positions directly.
-- A `subarray` can be the immediate source of a copy or `set`. Keeping the shared view, or creating a typed array from an underlying buffer or an array of numbers, is unsupported.
+- A function can return a slice of a parameter directly when no checked caller uses it. A checked caller could observe the difference between a copy and a shared view.
+- A `subarray` can be the immediate source of a copy or `set`, a local constant or a return value. Its elements share storage with the original array. Two calls to `new Uint8Array(buffer)` with the same `ArrayBuffer` parameter also share their elements. Constructor offsets and variable arrays of numbers are unsupported.
 - Such a function can use `every`, `some` and `forall` on the array, for example in a loop invariant.
 - An async or recursive function cannot return a typed array.
 - Assignments to another array’s length do not replace the typed array’s length getter.
