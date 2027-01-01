@@ -64,7 +64,7 @@ export const hasTag = ({ tag }: UnknownTerm, ...names: string[]): Bool =>
   tag.ctx.Or(...names.map((name) => tag.eq(tags.indexOf(name))));
 
 /**
- * `x instanceof Of` or `Array.isArray(x)`. Nothing is known of the answer, except that one object always gets the same
+ * `x instanceof Of`, `ArrayBuffer.isView(x)` or `Array.isArray(x)`. Nothing is known of the answer, except that one object always gets the same
  * one.
  */
 export function classTest(value: UnknownTerm, test: string, of: string): Bool {
@@ -72,7 +72,7 @@ export function classTest(value: UnknownTerm, test: string, of: string): Bool {
   if (!value.identity) return ctx.Bool.val(false);
   const answers = ctx.Array.const(`#${test} ${of}`, ctx.Int.sort(), ctx.Bool.sort());
   // The Proxy of an array has the type 'object' too.
-  const kinds = test === 'isArray' ? ['object'] : ['object', 'function'];
+  const kinds = test === 'isArray' || test === 'isView' ? ['object'] : ['object', 'function'];
   return hasTag(value, ...kinds).and(answers.select(value.identity) as Bool);
 }
 export const isDate = (value: UnknownTerm) => classTest(value, 'instanceof', 'Date');
