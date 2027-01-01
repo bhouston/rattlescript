@@ -1289,7 +1289,6 @@ test.each([
   'const { ...r } = V; this.options = r;',
   'const p: H = this; p.options = V;',
   'const c = V; const p: K = this; p.options = c;',
-  'try { throw V; } catch (e: any) { this.options = e; }',
   "const m = new Map([['a', V]]); this.n = m.get('a')!.size;",
   'for (const v of Object.values(V)) this.n = v;',
   'for (const [,v] of Object.entries(V)) this.n = v;',
@@ -1313,8 +1312,32 @@ export class P {
   /** @ensures result === true */
   ok(): boolean { return typeof this.options.size === 'number' && typeof this.n === 'number'; }
 }`;
-  expect((await check(program(false), 'ts')).verified).not.toContain('P.ok');
-  expect((await check(program(true), 'ts')).verified).toContain('P.ok');
+  const options = body.includes('structuredClone') ? { lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'] } : {};
+  expect((await check(program(false), 'ts', options)).verified).not.toContain('P.ok');
+  const good = await check(program(true), 'ts', options);
+  expect(good.verified, JSON.stringify(good.diagnostics)).toContain('P.ok');
+});
+
+// A getter in the spread can throw a different value before the explicit throw.
+test('a catch binding can receive a string from a getter even with a required size', async () => {
+  const program = (body: string) => `
+type Opt = { size: number };
+export class P {
+  options: Opt = { size: 1 };
+  part(x: Opt): void {
+    try { throw { ...this.options, ...x }; } catch (e: any) { ${body} }
+  }
+  /** @ensures result === true */
+  ok(): boolean { return typeof this.options.size === 'number'; }
+}`;
+  const bad = await check(program('this.options = e;'), 'ts');
+  expect(bad.verified).not.toContain('P.ok');
+  expect(bad.diagnostics.map((d) => d.message).join(' ')).toContain('e has type any');
+  const good = await check(
+    program("const size = e.size; if (typeof size === 'number') this.options = { size };"),
+    'ts',
+  );
+  expect(good.verified).toContain('P.ok');
 });
 
 test('an unset field copied through an array (#2168)', async () => {

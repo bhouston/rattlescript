@@ -2040,7 +2040,7 @@ test.each<[name: string, body: string, members?: string, before?: string]>([
   [
     'a field with two possible values',
     "this.s = () => this.x; if (a > 5) this.s = this; this.y = typeof this.s === 'function' ? this.s() : 0;",
-    's: any;',
+    's: C | (() => number);',
   ],
   [
     'a conjunction in a method',
@@ -2068,7 +2068,7 @@ test.each<[name: string, body: string, members?: string, before?: string]>([
   ['arguments', 'this.y = take(this);', '', 'const take = function(c: C): number { return (arguments[0] as C).x; };'],
   ['thisArg', 'this.y = 1; [1].forEach(function (this: C) { this.y = this.x; }, this);'],
   ['the initial value of a reduction', 'this.y = 1; [1].reduce((c) => { c.y = c.x; return c; }, this);'],
-  ['an added function', 'const o: any = {}; o.g = () => this.x; this.y = o.g();'],
+  ['an added function', 'const o: { g?: () => number } = {}; o.g = () => this.x; this.y = o.g();'],
   ['a stored callback', 'this.y = 1; const e = new E(); e.on(() => { this.y = this.x; }); e.fire();', '', event],
   ['a method hidden by a function', 'this.get = () => this.x; this.y = this.get();', 'get(): number { return 1; }'],
   [
