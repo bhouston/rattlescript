@@ -658,9 +658,9 @@ export type Stmt = {
   | { kind: 'wait'; names: string[]; kept: string[]; facts: Expr[]; after?: Expr[]; heap?: true }
   // `Promise.all` starts these calls, whose results come later. So what they need holds without the guarantees of others.
   | { kind: 'start'; values: Expr[] }
-  // An async generator gives its consumer a value, for which the postconditions have to hold at once: no `finally` runs
+  // A generator gives its consumer a value, for which the postconditions have to hold at once: no `finally` runs
   // before the consumer has it. The statements after it say what the consumer can do.
-  | { kind: 'yield'; expr: Expr }
+  | { kind: 'yield'; expr: Expr; fields?: Expr[] }
   // Unlabeled jumps to the innermost loop, or switch for `break`.
   | { kind: 'break' }
   | { kind: 'continue' }
@@ -704,7 +704,6 @@ export function expressions(s: Stmt): Expr[] {
     case 'external':
       return [s];
     case 'yield':
-      return [s.expr];
     case 'return':
     case 'assert':
       return [s.expr, ...(s.fields ?? [])];
@@ -888,7 +887,7 @@ export interface Fn {
   /** A call gives a promise, and the contract describes its value. */
   promise?: true;
   /**
-   * An async generator. It has `promise` too. `sort` and `ensures` describe each value that it yields. The IR of a
+   * A generator. An async generator has `promise` too. `sort` and `ensures` describe each value that it yields. The IR of a
    * consumer has a call where it gets one, and a return of the generator only ends its body.
    */
   generator?: true;

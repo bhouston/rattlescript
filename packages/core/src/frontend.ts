@@ -60,6 +60,7 @@ import {
   readsFieldArray,
   inferredFields,
   jsdocFields,
+  filledRecord,
   recordFields,
   namedResult,
   presentType,
@@ -72,7 +73,7 @@ import {
 } from './records.js';
 import { callbackContracts } from './callback-contract.js';
 import { genericStep } from './callback-context.js';
-import { calledParameter, functionType, parameterCall } from './function-parameters.js';
+import { calledParameter, functionText, functionType, parameterCall, refuseFunction } from './function-parameters.js';
 import { genericField, resultField, projectedIdentity, indexedProjection } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
@@ -247,7 +248,7 @@ import {
   unnamed,
 } from './record-results.js';
 import { doLoop, forLoop, forOf, measure, whileLoop } from './lower-loops.js';
-import { functionCall, isSnapshot, rangedParameters, unlikeEntry } from './lower-calls.js';
+import { functionCall, isSnapshot, rangedParameters, taggedCall, unlikeEntry } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, moduleVariable, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
@@ -299,6 +300,8 @@ import {
   declarations,
   functionBinding,
   functionNames,
+  functionStrings,
+  functionStringStore,
   implementation,
   importUse,
   inexactPower,
@@ -387,6 +390,7 @@ import {
   givesPromise,
   isAsync,
   isGenerator,
+  yieldedRecord,
   promiseAll,
   promiseType,
   resultAnnotation,
@@ -858,6 +862,15 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     };
   const ofModule = moduleVariable(lowering, node, scope, mode);
   if (ofModule) return ofModule;
+  if (
+    ts.isPropertyAccessExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    valueSymbol(node.expression, checker)?.valueDeclaration === lowering.declaration &&
+    functionStrings(lowering.declaration, checker)?.has(node.name.text)
+  ) {
+    const name = `#function-field ${node.expression.text}.${node.name.text}`;
+    return { sort: 'string', expr: { kind: 'apply', name, sort: 'string', args: [], loc: location(node) } };
+  }
   if (ts.isCallExpression(node) && providerCall(lowering.declaration, checker) === node) {
     if (lowering.proofContext(mode) || lowering.fn.spec || lowering.fn.lemma || (!float64 && !mixed))
       fail(node, 'A replaceable module function needs executable float64 code');
@@ -1116,7 +1129,13 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (simple?.sort === 'unknown' && ts.isBinaryExpression(node) && node.operatorToken.getText() === '||')
     return narrowed(lowering, node, simple, mode);
   if (simple) return simple;
-  const string = text(lowering, node, scope, mode, (part) => listText(lowering, part, scope, mode));
+  const string = text(
+    lowering,
+    node,
+    scope,
+    mode,
+    (part) => functionText(lowering, part, mode) ?? listText(lowering, part, scope, mode),
+  );
   if (string) return string;
   const converted = conversion(lowering, node, scope, mode);
   if (converted) return converted;
@@ -1192,6 +1211,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const name = lowering.unionArray(node) ? lowering.nameOf(node) : lowering.irName(node);
     const sort = scope.get(name);
     if (!sort) missingBinding(lowering, node);
+    if (!sort) refuseFunction(lowering, node);
     if (!sort) return fail(node, `Unknown or unsupported variable '${node.text}'`);
     if (isArray(sort)) fail(node, lowering.isSet(node) ? setUses : 'Arrays support only .length and indexed reads');
     if (lowering.dates.has(name)) {
@@ -1342,6 +1362,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   if (ts.isCallExpression(node) && (member || ts.isIdentifier(node.expression)) && !node.questionDotToken)
     return functionCall(lowering, node, scope, mode, use);
+  if (ts.isTaggedTemplateExpression(node)) return taggedCall(lowering, node, scope, mode, use);
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && !ts.isOptionalChain(node)) {
     const made = strip(node.expression.expression);
     const method = node.expression.name.text;
@@ -1452,7 +1473,7 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
       fn.fields,
       (e, sort) => lowering.expected(e, scope, executable, sort),
       fail,
-      !!commentReturnType(lowering.declaration),
+      !!fn.generator || !!commentReturnType(lowering.declaration),
     );
     return [{ loc, kind: 'return', expr: { kind: 'literal', loc, value: true }, fields }];
   }
@@ -1461,13 +1482,13 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
 }
 
 /**
- * Lower `yield e;` and `return;` in an async generator. Undefined for any other statement. The consumer can go on with
+ * Lower `yield e;` and `return;` in a generator. Undefined for any other statement. The consumer can go on with
  * the next value, stop the generator, which runs each `finally` around it, or throw there.
  */
 function yields(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined {
   const loc = location(node);
   if (ts.isReturnStatement(node)) {
-    if (node.expression) fail(node, 'A checked async generator can only give values with yield. Write return;');
+    if (node.expression) fail(node, 'A checked generator can only give values with yield. Write return;');
     return [complete(loc)];
   }
   const given = ts.isExpressionStatement(node) ? unwrap(node.expression) : undefined;
@@ -1481,8 +1502,10 @@ function yields(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | 
     else: [],
     loc,
   });
+  const [item] = returned(lowering, given.expression, scope, loc);
+  if (item?.kind !== 'return') fail(given, 'Yield a scalar or a fresh record');
   return [
-    { kind: 'yield', expr: lowering.expected(given.expression, scope, executable, lowering.fn.sort), loc },
+    { ...item, kind: 'yield' },
     choose('throw', { kind: 'throw', values: [], loc }),
     choose('stop', complete(loc)),
   ];
@@ -1527,6 +1550,46 @@ function standardError(node: ts.Expression, checker: ts.TypeChecker) {
   );
 }
 
+// Only a direct super(message) call and simple string parameters. Defaults, decorators
+// and additional statements can run application code on the throw path.
+function forwardsMessage(cls: ts.ClassDeclaration, call: ts.NewExpression, checker: ts.TypeChecker) {
+  const [ctor, ...others] = cls.members;
+  if (
+    !ctor ||
+    others.length ||
+    !ts.isConstructorDeclaration(ctor) ||
+    !ctor.body ||
+    ctor.parameters.length !== call.arguments?.length ||
+    call.arguments.some(ts.isSpreadElement)
+  )
+    return false;
+  const [line, ...more] = ctor.body.statements;
+  if (
+    !line ||
+    more.length ||
+    !ts.isExpressionStatement(line) ||
+    !ts.isCallExpression(line.expression) ||
+    line.expression.expression.kind !== ts.SyntaxKind.SuperKeyword ||
+    line.expression.arguments.length !== 1
+  )
+    return false;
+  const message = line.expression.arguments[0]!;
+  return (
+    ts.isIdentifier(message) &&
+    ctor.parameters.some((p) => checker.getSymbolAtLocation(message)?.valueDeclaration === p) &&
+    ctor.parameters.every(
+      (p) =>
+        ts.isIdentifier(p.name) &&
+        p.name.text !== '__proto__' &&
+        !p.initializer &&
+        !p.dotDotDotToken &&
+        !p.questionToken &&
+        p.type?.kind === ts.SyntaxKind.StringKeyword &&
+        !ts.getDecorators(p)?.length,
+    )
+  );
+}
+
 // Plain static methods do not change the inherited constructor or run on the throw path.
 function inheritedError(node: ts.Identifier, checker: ts.TypeChecker) {
   const call = node.parent;
@@ -1538,13 +1601,14 @@ function inheritedError(node: ts.Identifier, checker: ts.TypeChecker) {
     !cls.name ||
     !ts.isSourceFile(cls.parent) ||
     cls.parent.isDeclarationFile ||
-    cls.members.some(
-      (m) =>
-        !ts.isMethodDeclaration(m) ||
-        !ts.isIdentifier(m.name) ||
-        !m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) ||
-        ts.getDecorators(m)?.length,
-    ) ||
+    (!forwardsMessage(cls, call, checker) &&
+      cls.members.some(
+        (m) =>
+          !ts.isMethodDeclaration(m) ||
+          !ts.isIdentifier(m.name) ||
+          !m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) ||
+          ts.getDecorators(m)?.length,
+      )) ||
     ts.getDecorators(cls)?.length ||
     cls.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)
   )
@@ -1565,6 +1629,12 @@ function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt
   // A standard error without `new` gives the same object. `inheritedError` accepts only a class with `new`.
   const created = ts.isNewExpression(error) || ts.isCallExpression(error) ? error : undefined;
   const [message, ...others] = created?.arguments ?? [];
+  if (created && ts.isIdentifier(created.expression) && inheritedError(created.expression, checker)?.members.length)
+    return {
+      loc: location(node),
+      kind: 'throw',
+      values: (created.arguments ?? []).map((arg) => lowering.expected(arg, scope, executable, 'string')),
+    };
   if (
     !created ||
     !ts.isIdentifier(created.expression) ||
@@ -2637,6 +2707,17 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     inPrologue = false;
     // The rest of the body is trusted, or only checks the types in the tags of a package.
     if (fn.trusted || methods?.instead) break;
+    if (fn.fields && ts.isVariableStatement(node)) {
+      const filled = signature.filled;
+      if (filled?.first === node) {
+        const loc = location(filled.last);
+        const fields = fn.fields.map(({ name, sort }) =>
+          lowering.expected(filled.values.get(name)!, locals, executable, sort),
+        );
+        fn.body.push({ kind: 'return', expr: { kind: 'literal', value: true, loc }, fields, loc });
+        break;
+      }
+    }
     if (signature.dynamicConstruction && node === signature.dynamicConstruction) {
       fn.body.push(...constructedValue(lowering, signature.dynamicConstruction));
       break;
@@ -3285,6 +3366,7 @@ export function lower(
             return;
           }
         }
+        if (functionStringStore(node, checker)) return;
         // `export default f` only names a declaration or an import of this file. A global could be a getter.
         if (
           ts.isExportAssignment(node) &&
@@ -3403,7 +3485,7 @@ export function lower(
           (!ts.isFunctionDeclaration(node) && !ts.isArrowFunction(node)) ||
           (ts.isFunctionDeclaration(node) && !node.name) ||
           !node.body ||
-          (node.asteriskToken && (!isAsync(node) || isNative(file) || !!external)) ||
+          (node.asteriskToken && ((!isAsync(node) && !node.type) || isNative(file) || !!external)) ||
           (!external &&
             node.modifiers?.some(
               (m) =>
@@ -3461,7 +3543,7 @@ export function lower(
                 p.name.text !== '__proto__',
             ),
           );
-        if (isAsync(node) || givesPromise(node))
+        if (isGenerator(node) || isAsync(node) || givesPromise(node))
           checkAsync(node, checker, trusts || !!external, undefined, false, freshRecord);
         const trusted = external?.trusted ?? (trusts ? trustedDeclaration(node, name) : undefined);
         const objects: Libraries = new Map();
@@ -4167,23 +4249,29 @@ export function lower(
               )
           );
         const freshFields =
-          !written &&
-          !external &&
-          !trusted &&
-          !callback &&
-          !proofOnly(node) &&
-          !givesPromise(node) &&
-          !(node.flags & ts.NodeFlags.JavaScriptFile) &&
-          newFields
-            ? inferredFields(result, checker, numericPolicy.defaultSort)
-            : node.flags & ts.NodeFlags.JavaScriptFile &&
+          isGenerator(node) && written
+            ? jsdocFields(yieldedRecord(written, checker), numericPolicy.defaultSort)
+            : !written &&
+                !external &&
                 !trusted &&
                 !callback &&
                 !proofOnly(node) &&
-                (newFields || !plain) &&
-                (projected || readonlyResult(commentReturnType(node)))
-              ? jsdocFields(commentReturnType(node), numericPolicy.defaultSort)
-              : undefined;
+                !givesPromise(node) &&
+                !(node.flags & ts.NodeFlags.JavaScriptFile) &&
+                newFields
+              ? inferredFields(result, checker, numericPolicy.defaultSort)
+              : node.flags & ts.NodeFlags.JavaScriptFile &&
+                  !trusted &&
+                  !callback &&
+                  !proofOnly(node) &&
+                  (newFields || !plain) &&
+                  (projected || readonlyResult(commentReturnType(node)))
+                ? jsdocFields(commentReturnType(node), numericPolicy.defaultSort)
+                : undefined;
+        const filled =
+          plain && !external && !object && !missing && !identityResult
+            ? filledRecord(node, checker, numericPolicy.defaultSort)
+            : undefined;
         const fields =
           identityResult || factory || uncallable
             ? undefined
@@ -4191,7 +4279,8 @@ export function lower(
               ? resultFields(object)
               : missing
                 ? [{ name: presenceOf(''), sort: missing }]
-                : (freshFields ??
+                : (filled?.fields ??
+                  freshFields ??
                   recordFields(
                     identified || opaque ? undefined : inline && written,
                     checker,
@@ -4224,6 +4313,7 @@ export function lower(
         const returnTag =
           !identityResult &&
           !freshFields &&
+          !filled &&
           !inline &&
           !arrayResult &&
           !recordsResult &&
@@ -4261,8 +4351,10 @@ export function lower(
           dynamicConstruction(node, checker);
         signatures.set(name, {
           declaration: node,
+          ...(functionStrings(node, checker) && { readsFunctionFields: true }),
           ...(construction && { dynamicConstruction: construction }),
           policy: numericPolicy,
+          ...(filled && { filled }),
           returnsVoid,
           ...(uncallable && { uncallable }),
           ...(lookup && { indexedRead: lookup.read }),
@@ -4400,7 +4492,7 @@ export function lower(
       const lost = script && !entry.fn.trusted && lostType(declaration);
       if (lost) fail(lost.node, lost.message);
       for (const part of readParts(declaration)) refuseFeatures(part, checker, !!entry.nativeQueuePush);
-      if (!projected && !entry.fn.trusted) checkClaims(declaration, checker, !entry.fn.spec);
+      if (!projected && !entry.fn.trusted) checkClaims(declaration, checker, !entry.fn.spec, entry.filled?.cast);
       wider.set(entry.fn, inferNumbers(entry, environment));
     }, entry.declaration);
     underWay.delete(entry);

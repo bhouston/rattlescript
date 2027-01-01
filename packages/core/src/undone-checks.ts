@@ -1,14 +1,27 @@
 import ts from 'typescript';
-import { checksOf } from './checked-values.js';
+import { checksOf, passed as passedTests } from './checked-values.js';
 import { marker } from './lowering.js';
 import { setsField } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
 import { builtIn, typescriptFile } from './extensions.js';
-import { changed, changers } from './field-types.js';
+import { alwaysLeaves } from './contract-expression.js';
+import { argumentsFor, changed, changers, modifies, reassigned } from './field-types.js';
 import { platformFile } from './library.js';
-import { memberKey, reflected, storing, unwrap, wrapper } from './module-writes.js';
+import {
+  accessKey,
+  isAccess,
+  isConstant,
+  isNewObject,
+  memberKey,
+  reflected,
+  storing,
+  unwrap,
+  wrapper,
+} from './module-writes.js';
 import { constructorOf, derivedClasses, mayDerive } from './patches.js';
+import { bindingOf, isGlobal, namesOf } from './scopes.js';
 import { commentReturnType, commentType } from './syntax.js';
+import { assigned } from './untrusted.js';
 import { anything, givesVoid, readSymbol, runsItself, takesAnything, tested, usesVoid } from './void-results.js';
 
 /** A store that can be wrong without a type error at the store. */
@@ -169,6 +182,33 @@ const isAny = (type: ts.Type) => !!(type.flags & ts.TypeFlags.Any);
 const canBeUnset = (type: ts.Type, checker: ts.TypeChecker) =>
   !isAny(type) && checker.isTypeAssignableTo(checker.getUndefinedType(), type);
 
+/** The object literals that the calls give a parameter, if nothing else can give it an object or change one. */
+function writtenArguments(use: ts.Identifier, checker: ts.TypeChecker): ts.Expression[] | undefined {
+  const name = bindingOf(use);
+  const given = name && ts.isParameter(name.parent) ? argumentsFor(name) : undefined;
+  if (!name || !given?.length) return;
+  // A cast or the type any can hide an undefined in the literal.
+  const hides = (node: ts.Node): boolean =>
+    ts.isNonNullExpression(node) ||
+    ts.isAssertionExpression(node) ||
+    (ts.isParenthesizedExpression(node) && !!commentType(node)) ||
+    !!ts.forEachChild(node, hides);
+  const isWritten = (node: ts.Expression): boolean => {
+    if (ts.isParenthesizedExpression(node)) return isWritten(node.expression);
+    if (ts.isConditionalExpression(node)) return isWritten(node.whenTrue) && isWritten(node.whenFalse);
+    const members = ts.isObjectLiteralExpression(node) && checker.getTypeAtLocation(node).getProperties();
+    return !!members && !members.some((member) => isAny(checker.getTypeOfSymbol(member))) && !hides(node);
+  };
+  const isRead = (one: ts.Identifier) =>
+    one === name ||
+    bindingOf(one) !== name ||
+    ts.isSpreadAssignment(one.parent) ||
+    (ts.isPropertyAccessExpression(one.parent) &&
+      !changed(one.parent) &&
+      !(ts.isCallExpression(one.parent.parent) && one.parent.parent.expression === one.parent));
+  return given.every(isWritten) && namesOf(name.getSourceFile()).get(name.text)!.every(isRead) ? given : undefined;
+}
+
 /** The members of a value of which a copy can hold something else than their declared type in an object `own`. */
 export function undefinedMembers(
   value: ts.Expression,
@@ -180,6 +220,9 @@ export function undefinedMembers(
   while (wrapper(node) && !ts.isAssertionExpression(node) && !commentType(node)) node = node.expression;
   if (ts.isConditionalExpression(node))
     return [node.whenTrue, node.whenFalse].flatMap((one) => undefinedMembers(one, own, declared, checker));
+  // A function that only this file calls, each time with a new object, gets no other members than those written there.
+  const written = ts.isIdentifier(node) ? writtenArguments(node, checker) : undefined;
+  if (written) return written.flatMap((one) => undefinedMembers(one, own, declared, checker));
   const found: { name: string; what: string; node: ts.Expression; unset: boolean }[] = [];
   const lose = (name: string, what = 'undefined', unset = true) => {
     const to = declared(name);
@@ -322,6 +365,38 @@ export function lostMember(
   return losses(value, path, checker).find((loss) => !target || counts(target, loss))?.message;
 }
 
+/** Whether a value is surely a text, so that a sum with it is one too, whatever the other value is. */
+function isText(given: ts.Expression, checker: ts.TypeChecker): boolean {
+  const value = ts.isParenthesizedExpression(given) && !commentType(given) ? given.expression : given;
+  if (value !== given) return isText(value, checker);
+  if (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value)) return true;
+  if (ts.isBinaryExpression(value))
+    return (
+      value.operatorToken.kind === ts.SyntaxKind.PlusToken && [value.left, value.right].some((x) => isText(x, checker))
+    );
+  if (ts.isCallExpression(value)) {
+    const method = checker.getResolvedSignature(value)?.declaration;
+    // `JSON.stringify` has the result string too, but can give undefined.
+    const owner = method && ts.isInterfaceDeclaration(method.parent) && method.parent.name.text;
+    return (
+      !ts.isOptionalChain(value) &&
+      !!(checker.getTypeAtLocation(value).flags & ts.TypeFlags.String) &&
+      builtIn(method) &&
+      !!owner &&
+      ['String', 'Number', 'Array', 'ReadonlyArray'].includes(owner)
+    );
+  }
+  const variable = ts.isIdentifier(value) ? nameSymbol(value, checker)?.valueDeclaration : undefined;
+  return (
+    !!variable &&
+    ts.isVariableDeclaration(variable) &&
+    isConstant(variable) &&
+    variable.end <= value.pos &&
+    !!variable.initializer &&
+    isText(variable.initializer, checker)
+  );
+}
+
 /** The expressions that can give a value its result, also through a variable without a type. */
 function sources(
   value: ts.Expression,
@@ -348,6 +423,7 @@ function sources(
     return left ? inner(value.left, value.right) : inner(value.right);
   if (ts.isBinaryExpression(value)) {
     const operator = value.operatorToken.getText();
+    if (operator === '+' && isText(value, checker)) return [];
     if (['&&', '&&=', '+'].includes(operator)) return inner(value.left, value.right);
     // Any other operator gives a new number, string or boolean.
     return [',', '='].includes(operator) ? inner(value.right) : [];
@@ -437,7 +513,7 @@ function results(
   if (ts.isObjectLiteralExpression(value)) return within(...contents(value));
   if (ts.isBinaryExpression(value)) {
     const operator = value.operatorToken.getText();
-    if (!passing.has(operator)) return [];
+    if (!passing.has(operator) || (operator === '+' && isText(value, checker))) return [];
     if (operator === ',') return inner(value.right);
     // In `await (p() ?? 2)`, a promise is there, so `??` does not replace what it gives.
     const left =
@@ -639,6 +715,130 @@ function items(value: ts.Expression, checker: ts.TypeChecker) {
   return list && ts.isArrayLiteralExpression(list) ? list.elements : undefined;
 }
 
+/** The part of a test that shows that an array has an element where the test gave `outcome`. */
+function showsElement(given: ts.Expression, outcome: boolean, list: string): ts.Expression | undefined {
+  const test = unwrap(given);
+  const isLength = (node: ts.Expression) =>
+    ts.isPropertyAccessExpression(node) &&
+    !node.questionDotToken &&
+    node.name.text === 'length' &&
+    node.expression.getText() === list;
+  if (isLength(test)) return outcome ? test : undefined;
+  if (ts.isPrefixUnaryExpression(test) && test.operator === ts.SyntaxKind.ExclamationToken)
+    return showsElement(test.operand, !outcome, list);
+  if (!ts.isBinaryExpression(test)) return;
+  const { left, right } = test;
+  const operator = test.operatorToken.getText();
+  if (operator === (outcome ? '&&' : '||'))
+    return showsElement(right, outcome, list) ?? showsElement(left, outcome, list);
+  if (!isLength(unwrap(left)) || !ts.isNumericLiteral(right)) return;
+  const [length, bound] = [operator, Number(right.text)];
+  const shows = outcome
+    ? length === '>' ||
+      (length === '>=' && bound > 0) ||
+      (/^===?$/.test(length) && bound > 0) ||
+      (/^!==?$/.test(length) && !bound)
+    : (length === '<' && bound > 0) || length === '<=' || (/^===?$/.test(length) && !bound);
+  return shows ? test : undefined;
+}
+
+/**
+ * Whether a test shows that the array of a call such as `xs.pop()` has an element, with no other code between the test and
+ * the call: `while (xs.length > 0) ys.push(xs.pop()!)`.
+ */
+function takesElement(call: ts.CallExpression, checker: ts.TypeChecker, target: ts.Type | undefined): boolean {
+  const { expression: callee } = call;
+  const method = checker.getResolvedSignature(call)?.declaration;
+  if (!method || !builtIn(method) || !ts.isPropertyAccessExpression(callee) || call.questionDotToken) return false;
+  if (!['pop', 'shift'].includes(callee.name.text) || callee.questionDotToken) return false;
+  const list = checker.getTypeAtLocation(callee.expression);
+  // The element itself can be undefined, as in an array of `number | undefined`.
+  const item = checker.isArrayType(list) ? list.getNumberIndexType() : undefined;
+  if (!item || !target || !checker.isTypeAssignableTo(item, target)) return false;
+  let root: ts.Expression = callee.expression;
+  for (; ts.isPropertyAccessExpression(root); root = root.expression)
+    if ((checker.getSymbolAtLocation(root.name)?.flags ?? ts.SymbolFlags.Accessor) & ts.SymbolFlags.Accessor)
+      return false;
+  if (!ts.isIdentifier(root) && !isThis(root)) return false;
+  return passedTests(call).some(([given, outcome]) => {
+    const test = showsElement(given, outcome, callee.expression.getText());
+    if (!test) return false;
+    // The next round of a loop between the two takes another element.
+    const around = ts.findAncestor(given.parent, (n) => n.pos <= call.pos && call.end <= n.end)!;
+    for (let at: ts.Node = call.parent; at !== around; at = at.parent)
+      if (ts.isIterationStatement(at, false)) return false;
+    const runs = (node: ts.Node): boolean => {
+      if (node.end <= test.end || node.pos >= call.pos) return false;
+      if (ts.isVariableDeclaration(node) && node.name.getText() === root.getText()) return true;
+      const ends = node.pos >= test.end && node.end <= call.pos;
+      const acts =
+        ts.isCallOrNewExpression(node) ||
+        ts.isTaggedTemplateExpression(node) ||
+        ts.isAwaitExpression(node) ||
+        ts.isYieldExpression(node) ||
+        ts.isDeleteExpression(node) ||
+        ts.isForInStatement(node) ||
+        ts.isForOfStatement(node) ||
+        ts.isPostfixUnaryExpression(node) ||
+        (ts.isPrefixUnaryExpression(node) && assigned(node.operand)) ||
+        (ts.isPropertyAccessExpression(node) &&
+          !!((checker.getSymbolAtLocation(node.name)?.flags ?? 0) & ts.SymbolFlags.Accessor)) ||
+        modifies(node) ||
+        runsHidden(node, checker);
+      return (ends && acts) || !!ts.forEachChild(node, runs);
+    };
+    return !runs(around);
+  });
+}
+
+/**
+ * Whether a constant surely has a value because a test shows that another variable has none. After
+ * `let own = old ? undefined : []`, a missing `own` shows that `old` is there, if the code only gives `own` new objects.
+ */
+function hasAlternative(read: ts.Identifier, checker: ts.TypeChecker): boolean {
+  const old = bindingOf(read);
+  if (!old || !ts.isVariableDeclaration(old.parent) || !isConstant(old.parent)) return false;
+  // The type does not count, because an assertion or a cast can hide a missing value.
+  const isObject = (node: ts.Expression) => {
+    if (ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node) || ts.isNewExpression(node))
+      return true;
+    if (!ts.isCallExpression(node) || ts.isOptionalChain(node)) return false;
+    const method = checker.getResolvedSignature(node)?.declaration;
+    return !!method?.type && builtIn(method) && ts.isMethodSignature(method) && ts.isArrayTypeNode(method.type);
+  };
+  return passedTests(read).some(([test, outcome]) => {
+    let [node, isSet] = [unwrap(test), outcome];
+    for (; ts.isPrefixUnaryExpression(node); node = unwrap(node.operand)) {
+      if (node.operator !== ts.SyntaxKind.ExclamationToken) return false;
+      isSet = !isSet;
+    }
+    const own = ts.isIdentifier(node) && !isSet ? bindingOf(node) : undefined;
+    const d = own?.parent;
+    // A `var` has no value before its declaration runs.
+    if (!own || !d || !ts.isVariableDeclaration(d) || !(d.parent.flags & ts.NodeFlags.Let) || !d.initializer)
+      return false;
+    const first = unwrap(d.initializer);
+    if (!ts.isConditionalExpression(first)) return false;
+    const [condition, nothing] = [unwrap(first.condition), unwrap(first.whenTrue)];
+    return (
+      ts.isIdentifier(condition) &&
+      bindingOf(condition) === old &&
+      (nothing.kind === ts.SyntaxKind.NullKeyword ||
+        (ts.isIdentifier(nothing) && nothing.text === 'undefined' && isGlobal(nothing))) &&
+      isObject(first.whenFalse) &&
+      namesOf(own.getSourceFile())
+        .get(own.text)!
+        .filter((use) => bindingOf(use) === own && assigned(use))
+        .every(
+          ({ parent }) =>
+            ts.isBinaryExpression(parent) &&
+            parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+            isObject(parent.right),
+        )
+    );
+  });
+}
+
 /** Whether a non-null assertion hides a missing value on its way to a field. */
 function assertedMissing(
   read: ts.NonNullExpression,
@@ -679,10 +879,12 @@ function assertedMissing(
     !ts.isElementAccessExpression(source)
   )
     return;
+  const to = target ?? checker.getContextualType(value);
+  if (ts.isIdentifier(source) && hasAlternative(source, checker)) return;
+  if (ts.isCallExpression(source) && takesElement(source, checker, checker.getContextualType(read) ?? to)) return;
   // TypeScript has already narrowed the operand if a test before the assertion ruled out null or undefined.
   const type = checker.getTypeAtLocation(source);
   const parts = type.isUnion() ? type.types : [type];
-  const to = target ?? checker.getContextualType(value);
   for (const part of parts) {
     if (!(part.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined)) || (to && checker.isTypeAssignableTo(part, to)))
       continue;
@@ -1221,15 +1423,152 @@ function endsWithout(fn: ts.SignatureDeclaration, checker: ts.TypeChecker) {
   );
 }
 
+const missing = ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void | ts.TypeFlags.Never;
+
+/** Whether a conversion of a value to a text or a number can run a method of an object, such as `valueOf`. */
+function convertsObject(value: ts.Expression, checker: ts.TypeChecker): boolean {
+  const object = (type: ts.Type): boolean => {
+    if (type.isUnion()) return type.types.some(object);
+    if (type.isIntersection()) return type.types.every(object);
+    if (type.flags & (primitive | missing)) return false;
+    if (type.flags & ts.TypeFlags.Instantiable) {
+      const constraint = checker.getBaseConstraintOfType(type);
+      return !constraint || constraint === type || object(constraint);
+    }
+    return !(type.symbol?.name === 'Date' && type.symbol.declarations?.every(builtIn));
+  };
+  return object(checker.getTypeAtLocation(value));
+}
+
+/** Whether an iteration over a value can run an iterator that is not built in. */
+function iteratesObject(value: ts.Node, checker: ts.TypeChecker): boolean {
+  const known = (type: ts.Type): boolean =>
+    type.isUnion()
+      ? type.types.every(known)
+      : !!(type.flags & ts.TypeFlags.StringLike) ||
+        checker.isArrayType(type) ||
+        checker.isTupleType(type) ||
+        (/^(?:Readonly)?(?:Map|Set)$/.test(type.symbol?.name ?? '') && !!type.symbol.declarations?.every(builtIn));
+  return !known(checker.getTypeAtLocation(value));
+}
+
+/** Whether an operator or a statement without a call runs code of an object: a conversion, an iterator or `hasInstance`. */
+function runsHidden(node: ts.Node, checker: ts.TypeChecker): boolean {
+  const converts = (value: ts.Expression) => convertsObject(value, checker);
+  if (ts.isTemplateExpression(node))
+    return !ts.isTaggedTemplateExpression(node.parent) && node.templateSpans.some((span) => converts(span.expression));
+  if (ts.isPrefixUnaryExpression(node))
+    return node.operator !== ts.SyntaxKind.ExclamationToken && converts(node.operand);
+  if (ts.isPostfixUnaryExpression(node)) return converts(node.operand);
+  if (ts.isElementAccessExpression(node)) return converts(node.argumentExpression);
+  if (ts.isComputedPropertyName(node)) return converts(node.expression);
+  if (ts.isForOfStatement(node)) return iteratesObject(node.expression, checker);
+  if (ts.isSpreadElement(node)) return iteratesObject(node.expression, checker);
+  if (ts.isArrayBindingPattern(node)) {
+    const { parent } = node;
+    return iteratesObject((ts.isVariableDeclaration(parent) && parent.initializer) || node, checker);
+  }
+  if (!ts.isBinaryExpression(node)) return false;
+  const { left, right } = node;
+  const operator = node.operatorToken.getText();
+  if (operator === '=') return ts.isArrayLiteralExpression(unwrap(left)) && iteratesObject(right, checker);
+  if (operator === 'in') return converts(left);
+  if (operator === 'instanceof')
+    return checker
+      .getTypeAtLocation(right)
+      .getProperties()
+      .some((p) => p.name.startsWith('__@hasInstance') && !p.declarations?.every(builtIn));
+  if (/^(?:[!=]==|&&=?|\|\|=?|\?\?=?|,)$/.test(operator)) return false;
+  const isMissing = (value: ts.Expression) =>
+    !(checker.getTypeAtLocation(value).flags & ~(ts.TypeFlags.Null | ts.TypeFlags.Undefined));
+  if (/^[!=]=$/.test(operator) && (isMissing(left) || isMissing(right))) return false;
+  return converts(left) || converts(right);
+}
+
 /** Whether a node runs code that is not written in it, other than a built-in function. */
 function runsCode(node: ts.Node, checker: ts.TypeChecker) {
+  if (runsHidden(node, checker)) return true;
   if (ts.isAwaitExpression(node) || ts.isYieldExpression(node) || ts.isTaggedTemplateExpression(node)) return true;
   if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return false;
   if (ts.isCallExpression(node) && marker(checker, node)) return false;
   const passesCode = node.arguments?.some(
     (arg) => !ts.isFunctionLike(arg) && checker.getTypeAtLocation(arg).getCallSignatures().length,
   );
-  return passesCode || !builtIn(checker.getResolvedSignature(node)?.declaration);
+  const declared = checker.getResolvedSignature(node)?.declaration;
+  // The types of Node.js declare this one, too. Others there, such as `emit`, can run any code.
+  const clones =
+    !!declared &&
+    ts.isFunctionDeclaration(declared) &&
+    declared.name?.text === 'structuredClone' &&
+    platformFile(declared.getSourceFile());
+  return passesCode || !(clones || builtIn(declared));
+}
+
+/** Whether the code in a branch always leaves the function, so that nothing in it runs before the code after the branch. */
+function leavesFunction(branch: ts.Statement): boolean {
+  const jumps = (node: ts.Node): boolean =>
+    ts.isBreakOrContinueStatement(node) || (!ts.isFunctionLike(node) && !!ts.forEachChild(node, jumps));
+  // A `catch` or a `finally` around the branch can go on after it.
+  const inTry = ts.findAncestor(branch, (n) => (ts.isFunctionLike(n) ? 'quit' : ts.isTryStatement(n)));
+  return alwaysLeaves(branch) && !jumps(branch) && !inTry;
+}
+
+/** The function that a call runs, if no other code can take its place. */
+function fixedFunction(call: ts.Node, checker: ts.TypeChecker): ts.FunctionLikeDeclaration | undefined {
+  if (!ts.isCallExpression(call) || !ts.isIdentifier(call.expression)) return;
+  const fn = called(call, checker)?.fn;
+  const holder = fn && ts.isFunctionDeclaration(fn) ? fn : fn?.parent;
+  if (!holder || !(ts.isFunctionDeclaration(holder) || (ts.isVariableDeclaration(holder) && isConstant(holder))))
+    return;
+  return holder.name && ts.isIdentifier(holder.name) && !reassigned(holder.name) ? fn : undefined;
+}
+
+/**
+ * Whether a call can change a field with one of the names in an object that was there before it. Only functions with a
+ * known body are followed, and a store under a calculated key counts, except in an object that the function has made.
+ */
+function mayChange(
+  call: ts.Node,
+  names: ReadonlySet<string>,
+  checker: ts.TypeChecker,
+  seen = new Set<ts.Node>(),
+): boolean {
+  const fn = fixedFunction(call, checker);
+  if (!fn) return true;
+  if (seen.has(fn)) return false;
+  seen.add(fn);
+  const isOwn = (object: ts.Expression) => {
+    const node = unwrap(object);
+    const made = ts.isIdentifier(node) ? bindingOf(node) : node;
+    return isNewObject(node) && !!made && !!ts.findAncestor(made, (n) => n === fn);
+  };
+  const visit = (node: ts.Node): boolean => {
+    if (isAccess(node)) {
+      const key = accessKey(node)?.text;
+      const stores = changed(node) || assigned(node);
+      if (stores && (key === undefined || names.has(key)) && !isOwn(node.expression)) return true;
+      const name = ts.isPropertyAccessExpression(node) && checker.getSymbolAtLocation(node.name);
+      if (name && name.flags & ts.SymbolFlags.Accessor && !name.declarations?.every(builtIn)) return true;
+    }
+    const [target] = ts.isCallExpression(node) && reflected(node) ? node.arguments : [];
+    if (target && !/^(?:is|keys|values|entries|fromEntries|freeze)$/.test(reflected(node)!) && !isOwn(target))
+      return true;
+    if (runsCode(node, checker) && mayChange(node, names, checker, seen)) return true;
+    return !!ts.forEachChild(node, visit);
+  };
+  return visit(fn);
+}
+
+/** The names of the fields on the way to a field, unless code can replace the object at the start or an element. */
+function fieldsOnPath(read: ts.PropertyAccessExpression): Set<string> | undefined {
+  const names = new Set<string>();
+  let node: ts.Expression = read;
+  for (; ts.isPropertyAccessExpression(node); node = unwrap(node.expression)) names.add(node.name.text);
+  if (node.kind === ts.SyntaxKind.ThisKeyword) return names;
+  const root = ts.isIdentifier(node) ? bindingOf(node) : undefined;
+  // Another module can give the name of an import a new value.
+  const isLocal = root && (ts.isParameter(root.parent) || ts.isVariableDeclaration(root.parent));
+  return isLocal && !reassigned(root) ? names : undefined;
 }
 
 /** The first node after a check of `read` and before `read` that can change the field. */
@@ -1239,8 +1578,11 @@ function undoing(read: ts.PropertyAccessExpression, checker: ts.TypeChecker): ts
   // code and then store the field, and a constant avoids it. Follow the control flow if that rejects too much.
   let used = false;
   let loop = read.pos;
+  const names = fieldsOnPath(read);
   const visit = (node: ts.Node): ts.Node | undefined => {
     if (node.pos >= Math.max(loop, read.end)) return;
+    if (ts.isIfStatement(node.parent) && node !== node.parent.expression && node.end <= read.pos)
+      if (leavesFunction(node as ts.Statement)) return;
     // What a loop runs after the store comes before it in the next round.
     if (used && ts.isIterationStatement(node, false) && node.end >= read.end) loop = Math.max(loop, node.end);
     const inner = ts.forEachChild(node, visit);
@@ -1248,7 +1590,7 @@ function undoing(read: ts.PropertyAccessExpression, checker: ts.TypeChecker): ts
     const field = ts.isPropertyAccessExpression(node) && node.name.text === read.name.text ? node : undefined;
     if (field && field !== read && field.getText() === name) used = true;
     else if (used && node.end <= loop && ((field && field !== read && changed(field)) || runsCode(node, checker)))
-      return node;
+      return field || !names || mayChange(node, names, checker) ? node : undefined;
   };
   const body = ts.findAncestor(read, ts.isFunctionLike);
   return body && visit(body);
