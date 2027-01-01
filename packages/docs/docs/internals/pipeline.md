@@ -1116,6 +1116,8 @@ For a function parameter that names a type through JSDoc `@import`, `Methods.imp
 
 For a direct throw of an imported error, `Methods.importedError` checks the original module for a stable, empty subclass of the global `Error`. The projection keeps that class under its imported name. The ordinary throw checker still checks the message and constructor.
 
+For a write such as `this.limits.count = count`, `narrowerField` in `methods.ts` checks the stores to `limits` before ruling out a field of an unrelated class. Each store must give it a new object literal with plain properties. A computed store, a copied object or a hidden write can still connect the two fields. A narrower member of another record still counts.
+
 An isolated function that writes to an object parameter without a class takes the ordinary path through `ObjectWrites`. No class is known there, so `keepClasses` in `isolated.ts` first refuses writes to a field that a class invariant of the run reads, or that a class of the run declares with a narrower type (`narrowerField` in `methods.ts`). A function with a class parameter, and its callers, go to `lowerMethod`, which checks the invariants itself and calls `narrowerField` for each write to an object without a class. For TypeScript interfaces and object aliases, it reads the field type from the generated structural class. An optional field includes `undefined` in that type.
 
 A scalar field with the same refinement can be optional on one object and required on another if the program leaves it untouched. `ObjectWrites.oneType` tracks those names in `mixedPresence` and refuses any heap access to them, including a write through an alias.

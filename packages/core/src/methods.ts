@@ -1822,9 +1822,20 @@ export class Methods {
         !!given?.every((g) => members.some((m) => this.admits(m, g)))
       );
     };
+    // A record that always starts as a new literal cannot be an instance of a
+    // different class. Its members can still occur in other structural records.
+    const field = type && !('kind' in type) && type.field;
+    const owner = field && field.owner && isOwnField(node.expression, field.key) && this.classDeclaration(field.owner);
+    let fresh: boolean | undefined;
     for (const cls of this.classes()) {
       const types = this.declaredTypes(cls).get(key) ?? [];
-      const narrow = types.find((declared) => !fits(declared));
+      const narrow = types.find((declared) => {
+        if (fits(declared)) return false;
+        if (!field || !owner || this.related(owner, cls) || this.known(() => this.ownTypeNode(cls, key)) !== declared)
+          return true;
+        fresh ??= !this.consult(() => this.oldCollection(owner, field.key, 'record'));
+        return !fresh;
+      });
       const broken = narrow
         ? `the type ${narrow.getText()} that ${cls.name!.text} gives ${key}`
         : !types.length && !this.keepsKind(cls, key, kind, kinds)
@@ -1881,7 +1892,7 @@ export class Methods {
       return 'an array that the method changes can be the one in it. Limit the new value in @requires, or use a constant limit in the invariant';
     const id = classPlace(cls) + ' ' + field.key;
     if (!this.sharedArrays.has(id)) {
-      const store = this.consult(() => this.oldArray(cls, field.key));
+      const store = this.consult(() => this.oldCollection(cls, field.key, 'array'));
       const place = store && (ts.isClassLike(store) ? 'no code' : this.place(store));
       this.sharedArrays.set(
         id,
@@ -1893,8 +1904,8 @@ export class Methods {
   }
 
   private sharedArrays = new Map<string, string | undefined>();
-  /** The first place that may store an array in the field which is not new. */
-  private oldArray(cls: ts.ClassDeclaration, field: string): ts.Node | undefined {
+  /** The first place that may store an existing array or record in the field. */
+  private oldCollection(cls: ts.ClassDeclaration, field: string, kind: 'array' | 'record'): ts.Node | undefined {
     const files = this.program();
     // The generated form of a TypeScript file has its checked classes, and restates the writes of the rest. So only the
     // classes count there. The original counts as a whole, as only it has the constants and types of the module.
@@ -1911,8 +1922,13 @@ export class Methods {
     // `this.a = this.b = []` stores one array twice. A method such as `slice` can be one of the program.
     const isNew = (value: ts.Expression) =>
       !contains(value, assigns) &&
-      results(value).every(
-        (v) => v.kind === ts.SyntaxKind.NullKeyword || (!ts.isIdentifier(v) && containerOf(v) === 'Array'),
+      results(value).every((v) =>
+        kind === 'array'
+          ? v.kind === ts.SyntaxKind.NullKeyword || (!ts.isIdentifier(v) && containerOf(v) === 'Array')
+          : ts.isObjectLiteralExpression(v) &&
+            v.properties.every(
+              (p) => ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text !== '__proto__',
+            ),
       );
     // `Object.assign(q, { xs })` and `Object.defineProperty(q, 'xs', { value })`.
     const stores = (call: string, args: readonly ts.Expression[]) => {

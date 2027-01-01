@@ -60,6 +60,42 @@ test('a call changes the object of the caller between two reads (#1630)', async 
   expect(await run(source('reset(p); return p.x;'))).toEqual({ verified: ['reset'], messages: [failed] });
 });
 
+test('a record made in place is distinct from an unrelated instance with a narrower field (#3040)', async () => {
+  const source = `export class Items {
+    constructor() {
+      /** @type {NonNegativeInteger} */
+      this.count = 0;
+    }
+  }
+  /** @typedef {Object} Limits
+   * @property {float64} start
+   * @property {float64} count */
+  export class Range {
+    constructor() {
+      /** @type {Limits} */
+      this.limits = { start: 0, count: Infinity };
+    }
+    /** @param {float64} count
+     * @ensures target: Object.is(this.limits.count, count) */
+    setCount(count) { this.limits.count = count; }
+  }`;
+  expect(await run(source)).toEqual({ verified: ['Range.setCount'], messages: [] });
+  const bad = await check(source.replace('target: Object.is', 'target: !Object.is'));
+  expect(bad.diagnostics).toMatchObject([
+    { line: 16, clause: 'target', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  for (const store of ['this.limits = other;', 'this[key] = other;', 'Object.assign(this, { limits: other });']) {
+    const alias = source.replace(
+      '    /** @param',
+      `    replace(other, key) { ${store} }
+    /** @param`,
+    );
+    expect((await run(alias)).messages).toContainEqual(
+      expect.stringContaining('which can break the type NonNegativeInteger'),
+    );
+  }
+});
+
 test('a write cannot break the invariant of a class (#1630)', async () => {
   const box = `/** @invariant this.x >= 0 && this.half >= 0 */
   export class Box {
