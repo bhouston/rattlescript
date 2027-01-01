@@ -838,7 +838,15 @@ function project(
     base?: Overridable,
   ) {
     const kind = !method || ts.isMethodDeclaration(method) ? '' : ts.isGetAccessorDeclaration(method) ? 'get$' : 'set$';
-    const name = cls.text + '.' + kind + (method?.name.getText() ?? 'constructor');
+    const shared =
+      method &&
+      ts.isMethodDeclaration(method) &&
+      !isStaticMember(method) &&
+      ts.isClassDeclaration(method.parent) &&
+      method.parent.members.some(
+        (m) => ts.isMethodDeclaration(m) && isStaticMember(m) && m.name.getText() === method.name.getText(),
+      );
+    const name = cls.text + (shared ? '.prototype.' : '.') + kind + (method?.name.getText() ?? 'constructor');
     const jsx = method && findJsx(method);
     if (jsx) fail(jsx, jsxUnsupported);
     const result = lowerMethod(source, name, methodSources, direct, base ? undefined : method && usage, !float64, base);
