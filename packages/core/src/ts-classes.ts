@@ -553,7 +553,16 @@ export function classesAsJavaScript(
     )
       return 'string';
   }
+  function aliasBody(ref: ts.TypeNode | undefined) {
+    if (!ref || !ts.isTypeReferenceNode(ref) || ref.typeArguments) return;
+    const declarations = resolveSymbol(ref.typeName, checker)?.declarations;
+    const declaration = declarations?.length === 1 ? declarations[0] : undefined;
+    if (declaration && ts.isTypeAliasDeclaration(declaration) && !declaration.typeParameters) return declaration.type;
+  }
   function annotation(node: ts.TypeNode, same: ts.TypeNode | undefined) {
+    const body = aliasBody(same);
+    if (body && (body.kind === ts.SyntaxKind.NumberKeyword || body.kind === ts.SyntaxKind.StringKeyword))
+      return type(body);
     const bound = stringBound(node, same);
     if (bound) return bound;
     const array = arrayType(same, checker);
@@ -663,15 +672,7 @@ export function classesAsJavaScript(
         if (member.type) {
           const same = twin.members[cls.members.indexOf(member)] as ts.PropertyDeclaration;
           const ref = same.type;
-          const alias =
-            ref && ts.isTypeReferenceNode(ref) && !ref.typeArguments
-              ? resolveSymbol(ref.typeName, checker)?.declarations
-              : undefined;
-          const declaration = alias?.length === 1 ? alias[0] : undefined;
-          const body =
-            declaration && ts.isTypeAliasDeclaration(declaration) && !declaration.typeParameters
-              ? declaration.type
-              : undefined;
+          const body = aliasBody(ref);
           const code =
             stringBound(member.type, ref) ??
             numericArray(ref) ??
