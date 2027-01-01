@@ -5433,8 +5433,8 @@ export function lower(
           !givesPromise(node) &&
           !isGenerator(node) &&
           sort === 'unknown' &&
-          !!(result.flags & ts.TypeFlags.Unknown) &&
-          dynamicConstruction(node, checker);
+          !!(result.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any)) &&
+          dynamicConstruction(node, checker, !!(result.flags & ts.TypeFlags.Unknown));
         signatures.set(name, {
           declaration: node,
           ...(changedMap && { changedMap }),

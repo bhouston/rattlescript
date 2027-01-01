@@ -812,7 +812,7 @@ const typeofHint =
   "Compare typeof with one of its results, such as 'number' or 'object'. Its text can be used in other ways too, except that of a function parameter or a global";
 
 /** A getter or constructor can run arbitrary code. Only check a terminal return, with no caller or input observations. */
-export function dynamicConstruction(node: ts.SignatureDeclaration, checker: ts.TypeChecker) {
+export function dynamicConstruction(node: ts.SignatureDeclaration, checker: ts.TypeChecker, unknownResult: boolean) {
   if (!ts.isFunctionDeclaration(node) || !node.body || node.parameters.length !== 1) return;
   const parameter = node.parameters[0]!;
   const last = node.body.statements.at(-1);
@@ -823,20 +823,26 @@ export function dynamicConstruction(node: ts.SignatureDeclaration, checker: ts.T
     !(checker.getTypeAtLocation(parameter).flags & ts.TypeFlags.Any) ||
     !last ||
     !ts.isReturnStatement(last) ||
-    !last.expression ||
-    !ts.isNewExpression(last.expression)
+    !last.expression
   )
     return;
-  const call = last.expression;
-  const access = call.expression;
-  if (
-    !ts.isPropertyAccessExpression(access) ||
-    access.name.text !== 'constructor' ||
-    !ts.isIdentifier(access.expression) ||
-    checker.getSymbolAtLocation(access.expression)?.valueDeclaration !== parameter ||
-    !call.arguments?.every((a) => ts.isNumericLiteral(a))
-  )
-    return;
+  const value = last.expression;
+  const input = (id: ts.Expression) =>
+    ts.isIdentifier(id) && checker.getSymbolAtLocation(id)?.valueDeclaration === parameter;
+  if (ts.isObjectLiteralExpression(value)) {
+    const [source] = value.properties;
+    if (value.properties.length !== 1 || !source || !ts.isSpreadAssignment(source) || !input(source.expression)) return;
+  } else {
+    if (!unknownResult || !ts.isNewExpression(value)) return;
+    const access = value.expression;
+    if (
+      !ts.isPropertyAccessExpression(access) ||
+      access.name.text !== 'constructor' ||
+      !input(access.expression) ||
+      !value.arguments?.every((a) => ts.isNumericLiteral(a))
+    )
+      return;
+  }
   const observes = (part: ts.Node): boolean =>
     (ts.isIdentifier(part) && checker.getSymbolAtLocation(part)?.valueDeclaration === parameter) ||
     !!ts.forEachChild(part, observes);
@@ -854,7 +860,7 @@ export function dynamicConstruction(node: ts.SignatureDeclaration, checker: ts.T
     return last;
 }
 
-/** A successful construction can return any object, even a function or the receiver itself. */
+/** A spread creates an ordinary object. A constructor may also return a function. */
 export function constructedValue(lowering: Lowering, node: ts.ReturnStatement): Stmt[] {
   const loc = location(node);
   const name = lowering.freshCallbackBinding();
@@ -868,7 +874,11 @@ export function constructedValue(lowering: Lowering, node: ts.ReturnStatement): 
     },
     {
       kind: 'if',
-      test: predicate('object', expr, 'unknown')!,
+      test: predicate(
+        ts.isObjectLiteralExpression(node.expression!) ? 'NonCallableObject' : 'object',
+        expr,
+        'unknown',
+      )!,
       yes: [{ kind: 'return', expr, loc }],
       else: [{ kind: 'throw', values: [], loc }],
       loc,
