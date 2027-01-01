@@ -825,9 +825,9 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
     const [unknown] = wide?.exposed.values() ?? [];
     if (unknown && ts.isSourceFile(node.parent)) stopped.set(idOf(node.parent.fileName, node.name?.text, ''), unknown);
     if (!early) return;
-    const affected = independentFields(chain, early.key) ? [node] : chain;
+    if (independentFields(chain, early.key)) chain.pop();
     const message = `\`${early.key}\` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set \`${early.key}\` first`;
-    for (const at of affected)
+    for (const at of chain)
       if (!found.has(at) && !at.getSourceFile().isDeclarationFile) {
         found.set(at, { ...location(early.node), message });
         // An isolated check of a function has only the names of its classes.
@@ -859,7 +859,7 @@ function independentFields(chain: ts.ClassLikeDeclaration[], key: string) {
     !base ||
     !child ||
     base.heritageClauses ||
-    chain.some((cls) => ts.getDecorators(cls)?.length || classInvariants(cls).length)
+    chain.some((cls) => !ts.isClassDeclaration(cls) || !!ts.getDecorators(cls)?.length || !!classInvariants(cls).length)
   )
     return false;
   const literal = (e: ts.Expression) =>
@@ -872,7 +872,14 @@ function independentFields(chain: ts.ClassLikeDeclaration[], key: string) {
   const roots = new Set<string>();
   const fields = new Set<string>();
   for (const m of base.members) {
-    if (!m.name || !ts.isIdentifier(m.name) || roots.has(m.name.text) || m.modifiers?.length) return false;
+    if (
+      !m.name ||
+      !ts.isIdentifier(m.name) ||
+      roots.has(m.name.text) ||
+      (ts.canHaveModifiers(m) && ts.getModifiers(m)?.length) ||
+      (ts.canHaveDecorators(m) && ts.getDecorators(m)?.length)
+    )
+      return false;
     roots.add(m.name.text);
     if (ts.isPropertyDeclaration(m) && m.initializer && literal(m.initializer)) fields.add(m.name.text);
     else if (!ts.isMethodDeclaration(m)) return false;
@@ -1762,8 +1769,8 @@ function walk(
       !ts.isBlock(code.body) ||
       checked ||
       invariant ||
-      code.parameters.some((p) => p.initializer || p.dotDotDotToken || !ts.isIdentifier(p.name)) ||
-      !ts.isIdentifier(code.parameters[0]?.name ?? code) ||
+      code.parameters.some((p) => !!p.initializer || !!p.dotDotDotToken || !ts.isIdentifier(p.name)) ||
+      !code.parameters.length ||
       (!ts.isIdentifier(call.expression) &&
         !(ts.isPropertyAccessExpression(call.expression) && ts.isIdentifier(call.expression.expression)))
     )
@@ -1797,7 +1804,7 @@ function walk(
     const ctor = constructorOf(cls);
     if (
       !ctor?.body ||
-      ctor.parameters.some((p) => p.initializer || p.modifiers?.length || !ts.isIdentifier(p.name)) ||
+      ctor.parameters.some((p) => !!p.initializer || !!p.modifiers?.length || !ts.isIdentifier(p.name)) ||
       chain.at(-1)?.heritageClauses?.some((c) => c.token === ts.SyntaxKind.ExtendsKeyword)
     )
       return;
@@ -1828,7 +1835,7 @@ function walk(
     if (
       chain.some(
         (c) =>
-          ts.getDecorators(c)?.length ||
+          !!ts.getDecorators(c)?.length ||
           c.members.some(
             (m) =>
               (ts.isConstructorDeclaration(m) && m !== ctor) ||
@@ -3303,8 +3310,11 @@ function walk(
       const [test, yes, no] = ts.isIfStatement(node)
         ? [node.expression, node.thenStatement, node.elseStatement]
         : [node.condition, node.whenTrue, node.whenFalse];
+      if (node === firstOwn && !checked) {
+        next(test);
+        return next(yes);
+      }
       next(test);
-      if (node === firstOwn && !checked) return next(yes);
       if (skippedBySuper(node, test)) return next(no);
       const before = copy(set);
       // At the top level of a constructor only one arm can run. Retain either leak after the join.
