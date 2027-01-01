@@ -1,3 +1,4 @@
+import { checkArrayBinding } from './var-scope.js';
 import ts from 'typescript';
 import { unwrap } from './constant-tables.js';
 import { always } from './evaluation-order.js';
@@ -1147,7 +1148,8 @@ export function matchLocal(lowering: Lowering, d: ts.VariableDeclaration, scope:
     lowering.matchLists.set(checker.getSymbolAtLocation(d.name)!, { name, regex });
     return [{ kind: 'const', name, expr: texts, loc: location(d) }];
   }
-  const known = isConst && ts.isIdentifier(d.name) && matchCall(lowering, value);
+  const known = ts.isIdentifier(d.name) && matchCall(lowering, value);
+  if (known) checkArrayBinding(d);
   if (known && known.stateful) return matchFrom(lowering, d, known.regex, known.text, scope);
   if (known) {
     const { regex, text } = known;

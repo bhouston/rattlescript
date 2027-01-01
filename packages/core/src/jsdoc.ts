@@ -659,6 +659,8 @@ function replacedNative(fn: ts.Node) {
 
 /** The name that `export default (x) => x` gets in the copy to prove. */
 export const defaultArrowName = 'vsArrow';
+/** The name given to a declaration such as `export default function () {}`. */
+export const defaultDeclarationName = 'vsDefault';
 
 /**
  * A function expression that neither uses its private name nor observes the
@@ -686,6 +688,25 @@ function boundExpressions(source: ts.SourceFile): string | undefined {
         chars ??= source.text.split('');
         chars.splice(start, header.length, ...`const ${defaultArrowName} =`.padEnd(header.length).split(''));
         defaultArrow = true;
+      }
+    }
+    if (
+      ts.isFunctionDeclaration(statement) &&
+      !statement.name &&
+      statement.body &&
+      !statement.asteriskToken &&
+      hasContractTag(statement) &&
+      !source.text.includes(defaultDeclarationName) &&
+      !/\\u/.test(source.text)
+    ) {
+      // The anonymous declaration is hoisted. Keep it a declaration and replace only
+      // the header up to the opening parenthesis, leaving the parameters in place.
+      const start = statement.getStart();
+      const header = source.text.slice(start, statement.parameters.pos - 1);
+      if (/^export[ \t]+default[ \t]+function[ \t]*$/.test(header)) {
+        chars ??= source.text.split('');
+        chars.splice(start, header.length, ...`function ${defaultDeclarationName}`.padEnd(header.length).split(''));
+        chars.push(`\n;export { ${defaultDeclarationName} as default };\n`);
       }
     }
     if (!ts.isVariableStatement(statement) || !hasContractTag(statement)) continue;
