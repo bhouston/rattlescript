@@ -211,8 +211,12 @@ export function classProblem(cls: ts.ClassDeclaration, checker: ts.TypeChecker):
       return instanceofChanged(nameOf(at));
     if (checker.getTypeAtLocation(at).symbol.declarations?.length !== 1)
       return `${nameOf(at)} has more than one declaration, so its fields cannot be told`;
-    if (baseClass(at, checker) === undefined)
+    if (baseClass(at, checker) === undefined) {
+      const base = at.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+      if (base && ts.isCallExpression(base))
+        return `The base class of ${nameOf(at)} comes from ${base.getText()}. Its constructor can return a Proxy that changes reads even of readonly fields`;
       return `The base class of ${nameOf(at)} cannot be told, so it can have any member`;
+    }
   }
 }
 

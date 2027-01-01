@@ -1640,6 +1640,141 @@ function use${i}(own${i}: any, c: boolean) { return c ? bag.a${i} : own${i}; }`,
   });
 });
 
+// A method returns `flat`, which its own class never sets. The object can be of a subclass that sets it.
+test.each([
+  ['a subclass that sets the field', 'p.getFlat()', '', true],
+  ['a subclass, through another method', 'p.inner()', '', true],
+  ['the base class', 'g.getFlat()', '', false],
+  ['the base class, through another method', 'g.inner()', '', false],
+  ['either of them', 'c ? p.getFlat() : g.getFlat()', '', false],
+  ['a method of a subclass that calls it on both', 'p.pick(p, g, c)', '', false],
+  ['a method that reads the field of another object', 'p.of(g)', '', false],
+  ['a subclass that does not set it', 'l.getFlat()', '', false],
+  ['a sibling that also fits Point', 'p.getFlat()', 'class Similar extends Geometry { k = 1; }', false],
+  ['either of two subclasses', '(c ? p : l).getFlat()', '', false],
+  [
+    'a subclass whose own subclass has another method',
+    'p.getFlat()',
+    'export class Sub extends Point { z!: number; override getFlat(): number { return this.z; } }',
+    false,
+  ],
+])('a field gets the result of a method of %s', async (_, value, more, valid) => {
+  const source = `export class Geometry {
+  flat!: number;
+  getFlat(): number { return this.flat; }
+  inner(): number { return this.getFlat(); }
+  pick(p: Point, g: Geometry, c: boolean): number { return c ? p.getFlat() : g.getFlat(); }
+  of(g: Geometry): number { return g.flat; }
+}
+export class Point extends Geometry { override flat = 1; k = 1; }
+export class Line extends Geometry { l = 1; }
+${more}
+export class Cache {
+  all = 0;
+  add(p: Point, g: Geometry, l: Line, c: boolean): void { this.all = ${value}; }
+  /** @ensures typeof result === 'number' */
+  read(): number { return this.all; }
+}`;
+  expect((await check(source, 'ts')).verified).toEqual(valid ? ['Cache.read'] : []);
+});
+
+// Nothing sets `x`, so the member is undefined. The type of the object can allow that.
+test.each([
+  ['{ z: number; n?: number }', '{ z: 1, n: this.x }', true],
+  ['{ z: number; n: number | undefined }', '{ z: 1, n: c ? 1 : this.x }', true],
+  ['{ z: number; n: number }', '{ z: 1, n: this.x }', false],
+  ['{ z?: { n: number } }', '{ z: { n: this.x } }', false],
+  ['{ m?: number; n: number }', '{ m: t, n: t }', false],
+  ["{ kind: 'a'; n: number } | { kind: 'b'; n?: number }", "{ kind: 'a', n: this.x }", false],
+])('a field of the type %s gets the object %s', async (type, value, valid) => {
+  const source = `export type S = ${type};
+export class V { x!: number; get(c: boolean): S { const t = this.x; return ${value}; } }
+export class M {
+  s: S | null = null;
+  up(v: V, c: boolean): void { this.s = v.get(c); }
+  /** @ensures result === (this.s !== null) */
+  has(): boolean { return this.s !== null; }
+}`;
+  expect((await check(source, 'ts')).verified).toEqual(valid ? ['M.has'] : []);
+});
+
+test('an optional member of a returned record can be missing in isolated JavaScript', async () => {
+  const file = join(directory, 'isolated0.js');
+  writeFileSync(
+    file,
+    `/**
+ * @typedef {Object} State
+ * @property {number} zoom
+ * @property {number} [next]
+ */
+export class View {
+  constructor() {
+    this.zoom = 1;
+    /** @type {number} */
+    this.next_;
+  }
+  /** @return {State} */
+  getState() { return { zoom: this.zoom, next: this.next_ }; }
+}
+export class Map1 {
+  constructor() {
+    /** @type {State|null} */
+    this.state_ = null;
+  }
+  /** @param {View} view */
+  up(view) { this.state_ = view.getState(); }
+  /** @return {boolean}
+   * @ensures result === (this.state_ !== null) */
+  isRendered() { return !!this.state_; }
+}`,
+  );
+  expect(await verify([file], { isolated: true })).toMatchObject({ verified: ['Map1.isRendered'], diagnostics: [] });
+});
+
+test('the constructor of the receiver fills an inherited field on demand in isolated JavaScript', async () => {
+  const file = join(directory, 'isolated1.js');
+  const code = `export class Geometry {
+  constructor() {
+    /** @type {number[]} */
+    this.flat;
+  }
+  /** @return {number[]} */
+  getFlat() { return this.flat; }
+}
+export class Point extends Geometry {
+  constructor() {
+    super();
+    this.set();
+  }
+  set() {
+    if (!this.flat) this.flat = [];
+    this.flat.length = 1;
+  }
+}
+export class Cache {
+  constructor() {
+    /** @type {number[]} */
+    this.all = [];
+    this.n = 0;
+  }
+  /** @param {Point} p */
+  add(p) { this.all = p.getFlat(); }
+  /** @ensures reset: this.n === 0 */
+  clear() { this.all = []; this.n = 0; }
+}`;
+  writeFileSync(file, code);
+  expect(await verify([file], { isolated: true })).toMatchObject({ verified: ['Cache.clear'], diagnostics: [] });
+  writeFileSync(file, code.replace('this.n === 0', 'this.n === 1'));
+  expect(await verify([file], { isolated: true })).toMatchObject({
+    verified: [],
+    diagnostics: [{ message: 'Postcondition failed', line: 27, clause: 'reset', counterexample: {} }],
+  });
+  writeFileSync(file, code.replace('if (!this.flat)', 'if (this.flat)'));
+  expect((await verify([file], { isolated: true })).diagnostics[0]?.message).toContain(
+    'can return a value of type undefined',
+  );
+});
+
 // #3119. A wrong summary does not change the type of a node or the array that holds it.
 async function checkGraph(body: string) {
   const file = join(directory, `graph${++count}.ts`);

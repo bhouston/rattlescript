@@ -64,3 +64,46 @@ test.each([
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]?.message).toMatch(/module constant/);
 });
+
+const records = `type Known = { text: string; key: string };
+const FIRST: Known[] = [{ text: 'a', key: 'key.a' }];
+const ALL: Known[] = [...FIRST, { text: 'b', key: 'key.b' }];
+
+/** @ensures target: implies(text === 'a', result === 'key.a') */
+export function keyOf(text: string): string | null {
+  for (const known of ALL) {
+    if (known.text === text) {
+      return known.key;
+    }
+  }
+  return null;
+}`;
+test('a search over a spread of literal records reads each row in order', async () => {
+  expect(await check(records)).toMatchObject({ verified: ['keyOf'], diagnostics: [] });
+  expect((await check(records.replace("result === 'key.a'", "result === 'key.b'"))).diagnostics).toMatchObject([
+    { line: 5, clause: 'target', message: 'Postcondition failed', counterexample: { text: '"a"' } },
+  ]);
+});
+
+test('the first matching row wins even when a later row has the same text', async () => {
+  expect((await check(records.replace("text: 'b'", "text: 'a'"))).verified).toEqual(['keyOf']);
+  expect(
+    (await check(records.replace("text === 'a', result === 'key.a'", "text === 'b', result === 'key.b'"))).verified,
+  ).toEqual(['keyOf']);
+});
+
+test.each([
+  records + '\nexport { FIRST };',
+  records + '\nFIRST[0].key = "changed";',
+  records + '\nconst alias = ALL;',
+  records + '\nfor (const row of ALL) row.key = "changed";',
+  records + '\nfor (const row of ALL) { const alias = row; alias.key = "changed"; }',
+  records.replace("key: 'key.a'", "get key() { return 'key.a'; }"),
+  records.replace("text: 'a'", 'text: String(Math.random())'),
+])('refuse a record spread that can change %#', async (source) => {
+  const report = await check(source);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message).join()).toMatch(
+    /ALL is a module constant whose contents are unknown/,
+  );
+});

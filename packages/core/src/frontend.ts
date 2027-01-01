@@ -94,7 +94,7 @@ import { genericField, resultField, projectedIdentity, indexedProjection } from 
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
 import { getterCaller, classCaller, scalarClassCaller } from './ts-classes.js';
 import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
-import { classStandIns, standInForClass } from './class-types.js';
+import { classStandIns, standInForClass, localFieldMixin } from './class-types.js';
 import {
   changes,
   foreignWrites,
@@ -182,6 +182,7 @@ import {
   sameBuffer,
   platformBuffer,
   packageParameter,
+  packageResult,
   objectPath,
   presence,
   whole,
@@ -189,7 +190,7 @@ import {
 import { nodeClass, nodeImport, nodeObject } from './lower-node-classes.js';
 import { socketImport } from './lower-socket.js';
 import { pathMember, pathValue } from './lower-path.js';
-import { counterCache, moduleReset } from './module-cache.js';
+import { constructorStore, counterCache, moduleConstructor, moduleReset } from './module-cache.js';
 import { forgetPage } from './page-state.js';
 import { utf8 } from './lower-utf8.js';
 import { matchRead, matchReads, matchValue, patternArgument, someValue } from './lower-matches.js';
@@ -345,6 +346,7 @@ import {
   functionBinding,
   functionNames,
   helperObject,
+  mutableHelpers,
   functionStrings,
   functionStringStore,
   implementation,
@@ -1296,11 +1298,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       return differs ? element : { sort: 'boolean', expr: { kind: 'unary', op: '!', operand: element.expr, loc } };
     }
     const nil = (side: ts.Expression) => side.kind === ts.SyntaxKind.NullKeyword;
-    const present = nil(node.right)
-      ? presence(lowering, node.left)
-      : nil(node.left)
-        ? presence(lowering, node.right)
-        : undefined;
+    const present =
+      (nil(other) && packageResult(lowering, side, scope, mode)?.call) ||
+      (nil(node.right) ? presence(lowering, node.left) : nil(node.left) ? presence(lowering, node.right) : undefined);
     if (present)
       return {
         sort: 'boolean',
@@ -3331,6 +3331,11 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   };
   // Each @requires with the number of requirements before it.
   const clauses: [number, ts.Expression][] = [];
+  for (const read of signature.constructorStore?.reads ?? [])
+    lowering.updates.set(read, {
+      sort: identitySort,
+      expr: { kind: 'var', name: fn.params[0]!.name, loc: location(read) },
+    });
   const cache = !fn.trusted && !methods ? counterCache(declaration, checker) : undefined;
   const reset = !fn.trusted && !methods && !lowering.projected ? moduleReset(declaration, checker) : undefined;
   for (const [read, literal] of reset?.reads ?? [])
@@ -3530,6 +3535,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
         break;
       }
     }
+    if (node === signature.constructorStore?.store) continue;
     if (signature.dynamicConstruction && node === signature.dynamicConstruction) {
       fn.body.push(...constructedValue(lowering, signature.dynamicConstruction));
       break;
@@ -4223,6 +4229,16 @@ export function lower(
           return;
         }
       }
+      const setter = owner ? signatures.get(owner)?.constructorStore : undefined;
+      if (setter && (node === setter.left || setter.reads.includes(node))) return;
+      if (ts.isNewExpression(node.parent) && node.parent.expression === node) {
+        const initial = moduleConstructor(d, checker);
+        if (initial)
+          fail(
+            node,
+            `${node.text} can hold another constructor, even a proxy that returns an array of a different length. Use new ${initial} directly`,
+          );
+      }
       // `typeof limit` as a type only reads the type.
       if (
         d &&
@@ -4451,6 +4467,13 @@ export function lower(
           skipped++;
           return;
         }
+        // A local mixin is checked as part of the class projection. It has no scalar call signature.
+        if (!external && owner && ts.isArrowFunction(node) && localFieldMixin(node) && !statesContract(node, checker)) {
+          unsupported.add(owner);
+          unread.add(file);
+          skipped++;
+          return;
+        }
         const unstable = !projected && unstableArrow(item, checker);
         if (unstable) {
           if (statesContract(node, checker)) fail((item as ts.VariableDeclaration).name, unstable);
@@ -4558,6 +4581,10 @@ export function lower(
                 !(m.kind === ts.SyntaxKind.AsyncKeyword && !isNative(file)),
             ))
         ) {
+          if (ts.isExportAssignment(node) && !isNative(file)) {
+            const reason = mutableHelpers(node, checker);
+            if (reason) fail(node, reason);
+          }
           return fail(node, unsupportedStatement(node, isNative(file)));
         }
         if (!external) checkOverloads(node, checker);
@@ -4756,6 +4783,8 @@ export function lower(
               fail(name, what + ' cannot be assigned. Store the new value in a local');
           });
         };
+        const setter =
+          !projected && !external && !trusted && !isAsync(node) && !proofOnly(node) && constructorStore(node, checker);
         const lookup = !external && !trusted && !isAsync(node) && !proofOnly(node) && indexedProjection(node, checker);
         const interfaceStore =
           !external && !trusted && !isAsync(node) && !proofOnly(node) && isolatedSetter(node, checker);
@@ -4869,6 +4898,10 @@ export function lower(
             (callbackContext || callbacks.has(param) || increasingCallback(param.type, checker, !!callbackContext))
           )
             fail(param, onlyScalars);
+          if (setter) {
+            params.push({ name: id, sort: identitySort });
+            continue;
+          }
           const mapValue = identity?.maps.get(param);
           if (mapValue) {
             firstOrder(param, 'Object maps');
@@ -5676,6 +5709,7 @@ export function lower(
           ...(changedMap && { changedMap }),
           ...(functionStrings(node, checker) && { readsFunctionFields: true }),
           ...(construction && { dynamicConstruction: construction }),
+          ...(setter && { constructorStore: setter }),
           policy: numericPolicy,
           ...(filled && { filled }),
           returnsVoid,

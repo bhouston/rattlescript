@@ -3,7 +3,8 @@ import { builtIn } from './extensions.js';
 import { generated, marker } from './lowering.js';
 import { bindingsOf, namesOf } from './scopes.js';
 import { isNative } from './syntax.js';
-import { countedRange, numberVariable } from './var-scope.js';
+import { viewNamed } from './library.js';
+import { countedRange, isModule, numberVariable } from './var-scope.js';
 
 // A null-prototype dictionary, filled only by this function from the same counter.
 // On a hit, the stored number is a previous reading of that counter. On a miss,
@@ -128,6 +129,84 @@ export function counterCache(fn: ts.Node, checker: ts.TypeChecker) {
   for (const use of names.get(id.text) ?? [])
     if (use !== d.name && bindingsOf(use).includes(d.name) && !allowed.has(use.parent)) return;
   return { d, reads, test, step, ret };
+}
+
+/** The initial built-in of a mutable typed array constructor binding, before any setter runs. */
+export function moduleConstructor(target: ts.Declaration | undefined, checker: ts.TypeChecker) {
+  if (
+    !target ||
+    !ts.isVariableDeclaration(target) ||
+    !ts.isIdentifier(target.name) ||
+    !ts.isVariableStatement(target.parent.parent) ||
+    !ts.isSourceFile(target.parent.parent.parent) ||
+    (target.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Let ||
+    !target.initializer ||
+    !ts.isIdentifier(target.initializer) ||
+    !builtIn(checker.getSymbolAtLocation(target.initializer)?.valueDeclaration)
+  )
+    return;
+  return viewNamed(target.initializer.text);
+}
+
+// A direct final assignment cannot run other code before the postcondition. The argument's
+// identity survives, even for a subclass. This says nothing about what its constructor does.
+export function constructorStore(fn: ts.Node, checker: ts.TypeChecker) {
+  if (
+    !ts.isFunctionDeclaration(fn) ||
+    !fn.body ||
+    !ts.isSourceFile(fn.parent) ||
+    fn.asteriskToken ||
+    fn.typeParameters ||
+    fn.parameters.length !== 1 ||
+    isNative(fn.parent)
+  )
+    return;
+  const store = fn.body.statements.at(-1);
+  if (!store || !ts.isExpressionStatement(store) || !ts.isBinaryExpression(store.expression)) return;
+  const param = fn.parameters[0]!;
+  if (!ts.isIdentifier(param.name) || param.initializer || param.dotDotDotToken || checker.isOptionalParameter(param))
+    return;
+  const type = checker.getTypeAtLocation(param).getSymbol();
+  if (!type?.name.endsWith('ArrayConstructor') || !type.declarations?.some(builtIn) || !isModule(fn.parent, checker))
+    return;
+  const { left, right, operatorToken } = store.expression;
+  if (
+    !ts.isIdentifier(left) ||
+    operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !ts.isIdentifier(right) ||
+    checker.getSymbolAtLocation(right)?.valueDeclaration !== param
+  )
+    return;
+  const target = checker.getSymbolAtLocation(left)?.valueDeclaration;
+  const initial = moduleConstructor(target, checker);
+  if (!initial || type.name !== initial + 'Constructor' || target?.getSourceFile() !== fn.parent) return;
+  const reads: ts.Identifier[] = [];
+  for (const stmt of fn.body.statements.slice(0, -1)) {
+    if (
+      !ts.isExpressionStatement(stmt) ||
+      !ts.isCallExpression(stmt.expression) ||
+      !generated(stmt.expression) ||
+      marker(checker, stmt.expression) !== 'ensures'
+    )
+      return;
+    const arg = stmt.expression.arguments.at(0);
+    if (
+      !arg ||
+      !ts.isArrowFunction(arg) ||
+      !ts.isBinaryExpression(arg.body) ||
+      ![ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(
+        arg.body.operatorToken.kind,
+      )
+    )
+      return;
+    for (const operand of [arg.body.left, arg.body.right]) {
+      if (!ts.isIdentifier(operand)) return;
+      const binding = checker.getSymbolAtLocation(operand)?.valueDeclaration;
+      if (binding === target) reads.push(operand);
+      else if (binding !== param) return;
+    }
+  }
+  return { store, left, reads };
 }
 
 // All fields are own data properties of a private literal. The function writes
