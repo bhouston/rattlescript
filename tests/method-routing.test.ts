@@ -574,3 +574,26 @@ test('a caller cannot use the entry state it has overwritten to discharge a snap
   );
   expect((await check(source, { isolated: true })).messages.join(' ')).toMatch(/Precondition failed/);
 });
+
+test('private listener lists can be filled or notified without observing their effects', async () => {
+  const push = `#listeners: (()=>void)[] = [];
+ /** @ensures true */
+ listen(cb:()=>void):void { this.#listeners.push(cb) }`;
+  const dispatch = `#listeners: (()=>void)[] = [];
+ /** @ensures true */
+ abort():void { this.#listeners.forEach(s=>s()) }`;
+  for (const [source, name] of [
+    [push, 'C.listen'],
+    [dispatch, 'C.abort'],
+  ] as const) {
+    expect(await check(cls(source))).toMatchObject({ verified: [name], messages: [] });
+    expect((await check(cls(source.replace('ensures true', 'ensures false')))).verified).toEqual([]);
+    expect(
+      (await check(cls(source.replace('ensures true', 'ensures Object.is(this.n, old(this.n))')))).verified,
+    ).toEqual([]);
+  }
+  expect((await check(cls(dispatch.replace('s=>s()', 's=>{s();this.n=4;}')))).verified).toEqual([]);
+  expect(
+    (await check(cls(dispatch, '/** @ensures Object.is(this.n, old(this.n)) */\ncall():void {this.abort()}'))).verified,
+  ).not.toContain('C.call');
+});
