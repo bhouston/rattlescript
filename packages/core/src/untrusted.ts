@@ -888,7 +888,7 @@ function unusedFieldTypes(cls: ts.ClassDeclaration): Set<ts.Node> {
 
 // Only the method proof can ignore an unused parameter. Its public signature still
 // carries all dependencies for callers. Contracts are still text at this stage.
-function unusedParameterTypes(cls: ts.ClassDeclaration, unused: Set<ts.Node>) {
+function unusedParameterTypes(cls: ts.ClassDeclaration, unused: Set<ts.Node>, checker: ts.TypeChecker) {
   if (cls.heritageClauses || cls.typeParameters || ts.getDecorators(cls)?.length) return;
   for (const member of cls.members) {
     if (!ts.isMethodDeclaration(member) || !member.body || !hasContractTag(member) || ts.getDecorators(member)?.length)
@@ -900,6 +900,9 @@ function unusedParameterTypes(cls: ts.ClassDeclaration, unused: Set<ts.Node>) {
         parameter.type &&
         ts.isTypeReferenceNode(parameter.type) &&
         !parameter.type.typeArguments &&
+        // A class can carry a suppressed error in executable code. Keep that dependency.
+        !!((checker.getTypeAtLocation(parameter.type).getSymbol()?.flags ?? 0) & ts.SymbolFlags.Interface) &&
+        !checker.getTypeAtLocation(parameter.type).isClass() &&
         !parameter.initializer &&
         !parameter.dotDotDotToken &&
         !ts.getDecorators(parameter)?.length
@@ -2098,7 +2101,7 @@ export function untrustedStatements(
     // The class checker follows types to the code of other classes, also from contracts, which are still comments here.
     const follows = ts.isClassDeclaration(user) && hasContractTag(user);
     const unused = follows ? unusedFieldTypes(user) : undefined;
-    if (follows && unused) unusedParameterTypes(user, unused);
+    if (follows && unused) unusedParameterTypes(user, unused, checker);
     const members = new Map<object | string, Part>([
       [user, user],
       [own.value, own.value],
