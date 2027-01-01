@@ -2946,6 +2946,74 @@ export function claim(a) { return typeof a.x === 'number'; }`;
   });
 });
 
+test('helper retained by the new object', async () => {
+  const source = `class Box {
+  child: { draw: () => number };
+  constructor(child: { draw: () => number }, axis?: string) {
+    if (axis !== undefined) throw new Error('a');
+    this.child = child;
+  }
+}
+export class T {
+  kids: number[] = [];
+  private readonly doc: { draw: () => number };
+  private readonly view: Box;
+  y: number;
+  constructor(n: number) {
+    this.doc = { draw: () => this.kids.length };
+    this.view = new Box(this.doc);
+    this.y = n;
+  }
+  /** @ensures Object.is(result, this.y) */
+  read(): number { return this.y; }
+}
+`;
+  const testCase = (code: string) => check('const all: unknown[] = [];\n' + code, { ext: 'ts' });
+  const result = await testCase(source);
+  expect(result.verified, JSON.stringify(result.diagnostics)).toContain('T.read');
+  for (const variant of [
+    source.replace('this.child = child;', 'child.draw(); this.child = child;'),
+    source.replace('this.child = child;', 'all.push(child); this.child = child;'),
+    source.replace('this.child = child;', 'all.push(this); this.child = child;'),
+    source.replace('new Box(this.doc)', "new Box(this.doc, 'x')"),
+    source.replace('axis?: string', "axis: string = 'x'"),
+    source.replace('this.child = child;', 'return {child};'),
+  ]) {
+    const bad = await testCase(variant);
+    expect(bad.verified).not.toContain('T.read');
+    expect(bad.diagnostics.map((d) => d.message).join(' ')).toContain('throw before setting `y`');
+  }
+});
+
+test('returned sibling of missing field', async () => {
+  const source = `
+class T { y!: number; }
+type Layout = { size: number, other: number };
+function make(): Layout { return { size: new T().y, other: 1 }; }
+export class B {
+  b: Layout = make();
+  /** @ensures Object.is(result, this.b.other) */
+  read(): number { return this.b.other; }
+  /** @ensures Object.is(result, this.b.size) */
+  bad(): number { return this.b.size; }
+}
+`;
+  for (const variant of [source, source.replace('= make();', '= { size: new T().y, other: 1 };')]) {
+    const result = await check(variant, { ext: 'ts' });
+    expect(result.verified, JSON.stringify(result.diagnostics)).toContain('B.read');
+    expect(result.verified).not.toContain('B.bad');
+    expect(result.diagnostics.map((d) => d.message).join(' ')).toMatch(/Field b .*undefined/);
+    for (const change of [
+      variant.replace('other: 1', 'other: new T().y'),
+      variant.replace('result, this.b.other', 'result, this.b.size'),
+    ]) {
+      const bad = await check(change, { ext: 'ts' });
+      expect(bad.verified).not.toContain('B.read');
+      expect(bad.diagnostics.map((d) => d.message).join(' ')).toMatch(/Field b .*undefined/);
+    }
+  }
+});
+
 describe('a constructor that throws after giving away the object', () => {
   const open = 'let last: P | undefined;';
   const fail = "if (a > 5) throw new Error('a');";
