@@ -978,7 +978,12 @@ async function checkGroup(
         );
       }),
     pass,
-    review: review && { ...review, summarize, staticMethods },
+    review: review && {
+      ...review,
+      summarize,
+      staticMethods,
+      onProgress: review.onProgress && ((id, status) => review.onProgress!(displayName(id, config), status)),
+    },
     evidence: goals,
     tape,
     policy: config.requirePostconditions ? policy : undefined,

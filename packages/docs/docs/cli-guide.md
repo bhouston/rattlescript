@@ -48,6 +48,8 @@ In a terminal, `vsc check` shows the current function on one line and keeps the 
 
 `vsc check --reporter plain` prints an append-only log without colors or cursor movement. This is the default in CI and when the output is redirected. Set `NO_COLOR=1` to keep the live line without colors.
 
+For a long review, use `vsc check --review --progress --json > review.json`. The report stays on stdout. On stderr, `--progress` appends one line when each check or review starts and another when it ends. Each line names the function and gives the number completed in that phase. A failed proof counts as a completed check. The exit code stays the same. Leave off `--progress` for a quiet JSON check.
+
 ### Name files with globs
 
 `check`, `build`, `replay`, `suggest` and `vsc test` accept globs in place of file names. Put them in quotes, so that the shell does not expand them:

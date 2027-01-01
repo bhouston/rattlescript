@@ -10,7 +10,7 @@ import {
   verificationOptions,
   printReport,
 } from '../cli-shared.js';
-import { progress } from '../progress.js';
+import { progress, stderrProgress } from '../progress.js';
 import { watch } from '../watch.js';
 import {
   type Report,
@@ -163,6 +163,11 @@ export const command = defineCommand({
         requiresArg: true,
         describe: 'Save concrete postcondition failures to a new .mjs Node test file',
       },
+      progress: {
+        type: 'boolean',
+        conflicts: ['watch', 'init-proof', 'trace-solver'],
+        describe: 'Log proof and contract review progress on stderr, including with --json',
+      },
       reporter: {
         choices: ['default', 'plain'],
         requiresArg: true,
@@ -216,7 +221,10 @@ export const command = defineCommand({
       process.once('SIGINT', () => process.exit());
       await watch(load, options, summaries);
     }
+    const log = args.progress ? stderrProgress() : undefined;
+    if (log) options.onProgress = log.check;
     using display = !(
+      args.progress ||
       json ||
       github ||
       args.traceSolver ||
@@ -283,7 +291,11 @@ export const command = defineCommand({
       : args.assumptions
         ? verifyWithAssumptions
         : args.review || args.reviewChanges || args.requireStrength
-          ? (paths: string[], config: typeof options) => reviewContracts(paths, config, { changes: args.reviewChanges })
+          ? (paths: string[], config: typeof options) =>
+              reviewContracts(paths, config, {
+                changes: args.reviewChanges,
+                onProgress: log?.review,
+              })
           : verify;
     if (args.studyMetrics) {
       const sites = new Map<string, Parameters<NonNullable<typeof options.onCheckedFrame>>[0]>();
