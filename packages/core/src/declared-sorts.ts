@@ -1328,6 +1328,7 @@ export function arraySort(
     if (!policy.method && (element === array.type || anything(checker.getTypeFromTypeNode(element))))
       return 'unknown[]';
     const item = checker.getTypeFromTypeNode(element);
+    if (!policy.method && !policy.changes && plain !== 'local' && isDate(item)) return 'unknown[]';
     if (
       !policy.method &&
       plain !== 'local' &&

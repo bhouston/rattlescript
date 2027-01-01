@@ -701,7 +701,7 @@ test.each([
   ['xs: { a: int }[]', 'const x = xs[0]; x.a++; return 1;', changed],
   ['xs: { a: int }[]', 'xs[0] = xs[1]; return 1;', changed],
   ['xs: { a: int }[]', 'xs.reverse(); return 1;', changed],
-  ['xs: Date[]', 'return xs.length;', 'Date is supported only in parameters and results of top-level functions'],
+  ['xs: Date[]', 'xs.reverse(); return xs.length;', changed],
   ['xs: (S & { readonly a: int })[]', 'return xs.length;', 'is unsupported for the elements of an array'],
   ['xs: Array<S & { price: int }>', 'return xs.length;', 'is unsupported for the elements of an array'],
   ['xs: { length: int }[]', 'return xs[0] ? 1 : 2;', "TypeScript accepts '' or 0 for the type of this object"],

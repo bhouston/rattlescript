@@ -17,6 +17,8 @@ import {
   setSort,
   declared,
   generic,
+  hasDate,
+  isDate,
   hidesNumeric,
   knownSort,
   literalValues,
@@ -1133,6 +1135,13 @@ function recordField(
   // A package function could change an object in the field, or call a function there. A field that the function does not
   // read has no input, so that a caller can pass a value of any type there. In an object that can change, a field has one
   // type in all functions, and a write could end what a test has found.
+  if (!policy.changes && !policy.method && !reading?.all && !indexed && !optional && hasDate(whole)) {
+    const kinds = scalarUnion(whole, undefined, true);
+    if (kinds) {
+      refuseRestricted(written, checker, policy);
+      return { name, sort: 'unknown', refinement: kinds };
+    }
+  }
   if (anything(whole) && !policy.changes && !reading?.all && (!reading?.keys || reading.keys()))
     return { name, sort: 'unknown', ...mark };
   // Preserve array alternatives in a readonly field or an indexed read.
@@ -1682,7 +1691,7 @@ export function elementFields(shape: Shape, element: ts.Node): Shape {
   const known = (fields: Shape): Shape => {
     const read = fields.flatMap((field) => {
       if (field.array) return [];
-      if (typeof field.sort === 'string') return field.sort === 'unknown' ? [] : [field];
+      if (typeof field.sort === 'string') return field.sort === 'unknown' && field.refinement !== 'Date' ? [] : [field];
       const sort = known(field.sort);
       if (!sort.length && !field.nil) return [];
       const copy = { ...field, sort };
@@ -1729,6 +1738,7 @@ export function elementShape(
   while (element && ts.isParenthesizedTypeNode(element)) element = element.type;
   if (!element) return;
   const given = checker.getTypeFromTypeNode(element);
+  if (!policy.method && !policy.changes && isDate(given)) return;
   const nil = nilOf(given);
   const missing = nil.null || nil.undefined;
   const present = missing ? presentType(element, checker) : element;
