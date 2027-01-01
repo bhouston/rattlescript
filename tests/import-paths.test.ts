@@ -484,12 +484,13 @@ export function half(x: number): number { return x / 2; }`;
     verified: [],
     messages: ['Postcondition failed'],
   });
-  for (const changed of [
+  const changes: Files[] = [
     { 'src/m.d.ts': declaration.replace('*?worker', '*') },
     { 'src/m.d.ts': declaration.replace('(): Worker', '(): any') },
     { 'src/double.worker.js': replaces },
     { 'src/a.ts': program.replace('double.worker', 'missing.worker') },
-  ]) {
+  ];
+  for (const changed of changes) {
     expect((await run({ ...files, ...changed })).messages.join()).toContain(
       'A bundler can load a .worker file as code',
     );
