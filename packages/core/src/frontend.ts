@@ -2743,6 +2743,11 @@ function inferredArray(result: ts.Type, checker: ts.TypeChecker, policy: Policy)
 function infersLoops(fn: ts.SignatureDeclaration, checker: ts.TypeChecker) {
   const visit = (node: ts.Node): boolean => {
     if (ts.isFunctionLike(node)) return false;
+    // Ordered collection parameters need integer positions for iteration.
+    if (ts.isForOfStatement(node) && ts.isIdentifier(node.expression)) {
+      const source = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+      if (source && ts.isParameter(source) && collectionParameter(parameterType(source, checker), checker)) return true;
+    }
     if (ts.isIterationStatement(node, false) && !ts.isForOfStatement(node)) {
       const lines = ts.isBlock(node.statement) ? node.statement.statements : [];
       const measured = lines.some(

@@ -827,6 +827,10 @@ For method parameters with a default and no annotation, `classesAsJavaScript` co
 
 When projecting TypeScript classes, `classesAsJavaScript` substitutes a numeric default helper's single closed return expression. It checks the original binding and excludes reassigned, trusted, asynchronous and effectful helpers. Calls that omit the argument evaluate this expression, and the method's contract sees the resulting parameter value.
 
+### Iteration in isolated functions
+
+When a projected function loops directly over a Map or Set parameter, `infersLoops` selects mixed arithmetic by default. The loop uses integer positions in the ordered entries while plain numeric elements retain binary64 semantics.
+
 ### Object identities in maps
 
 For an empty local Map or Set, `newCollection` retains the numeric ranges of both the declaration and the constructor. `collectionUpdate` binds each argument once and checks each applicable numeric refinement on a write. Reads need no additional assumptions about stored entries.
