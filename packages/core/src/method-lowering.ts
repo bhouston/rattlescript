@@ -770,6 +770,8 @@ function lowerWith(
   const heap: HeapField[] = [];
   /** The fields that keep an argument of which nothing is known. See `keptIn`. */
   const keptFields = new Map<string, ts.Node>();
+  const omittedNumbers = new Set<ts.ParameterDeclaration>();
+  const undefinedFields = new Set<string>();
   /** A read of the size of an object without a known class, which can be a map. */
   let sized: ts.Node | undefined;
   /** Whether the method changes a map in a field or makes one. */
@@ -2318,7 +2320,10 @@ function lowerWith(
       const baseType = original && present(original);
       const keeps =
         constructs && !part && !fallback && annotation && !hasBase(declaration.parent as ts.ClassDeclaration);
-      if (keeps && arrayType(present(annotation), checker) && keptIn(declaration, declaration.parameters[i]!)) {
+      if (
+        omittedNumbers.has(param) ||
+        (keeps && arrayType(present(annotation), checker) && keptIn(declaration, declaration.parameters[i]!))
+      ) {
         const name = param.name.getText();
         kept.add(name);
         params.push({ name: presenceOf(name), sort: 'boolean', object: true });
@@ -4580,7 +4585,11 @@ function lowerWith(
           : above
             ? methods.creator(cls, false)
             : created
-              ? methods.creator(cls, !ts.isIdentifier(callee))
+              ? methods.creator(
+                  cls,
+                  !ts.isIdentifier(callee),
+                  callee.getText() === 'this.constructor' && !supplied?.length,
+                )
               : ts.isIdentifier(callee)
                 ? methods.helper(cls)
                 : methods.method(cls, callee.name.text, true, superUser(callee, method)));
@@ -4720,6 +4729,24 @@ function lowerWith(
         // `keptArgument` refuses the omission of a parameter that has to be there.
         const mayKeep = ts.isConstructorDeclaration(target) && !initializer && canBeOmitted(param);
         if (omitted && (optionalScalar(param) || nil === 'undefined' || mayKeep)) return { omitted };
+        // The omitted number is undefined. It may only be stored in fields that nothing in this proof reads.
+        if (
+          !arg &&
+          !initializer &&
+          ts.isConstructorDeclaration(target) &&
+          callee.getText() === 'this.constructor' &&
+          !hasBase(target.parent) &&
+          !hasContractTag(target) &&
+          jsdocNumericName(commentType(param)) === 'float64' &&
+          !methods.invariants(cls).length &&
+          (!before || omittedNumbers.has(param))
+        ) {
+          const copy = withContract(sources, target).declaration;
+          if (keptIn(copy, copy.parameters[i]!)) {
+            omittedNumbers.add(param);
+            return { omitted };
+          }
+        }
         const written =
           omitted && !initializer && ts.isMethodDeclaration(target) && overloadDefault(target, name.getText());
         if (part && omitted)
@@ -4785,6 +4812,10 @@ function lowerWith(
           )
             return fail(arg ?? node, 'Pass an array literal of named record parameters');
           return integer(arg.elements.length, location(arg)).expr;
+        }
+        if (omittedNumbers.has(parameter)) {
+          if (arg) fail(node, 'Pass the same number of arguments to this constructor in each call');
+          return { kind: 'literal', value: false, loc: location(node) };
         }
         if (entry.kept.has(parameter.name.getText())) return keptArgument(node, arg, parameter);
         if (
@@ -5900,6 +5931,8 @@ function lowerWith(
         const { name } = keeping.target;
         if (methods.accessor(type, name.text, true) || methods.setter(type, name.text))
           fail(name, `Accessor ${type.name}.${name.text} cannot be written or listed as a field`);
+        if (method.parameters.some((p) => omittedNumbers.has(p) && p.name.getText() === keeping.value.text))
+          undefinedFields.add(name.text);
         keptFields.set(name.text, name);
         accesses.push({ root: 'this', key: name.text, kind: 'write', type });
         return [];
@@ -6704,7 +6737,12 @@ function lowerWith(
       fail(node, 'The field ' + key + ' is null here but a number elsewhere');
   for (const [key, node] of keptFields)
     if (heap.some(({ name: other }) => other.replace(/^#\w+\./, '').split('.')[0] === key))
-      fail(node, `The array in the field ${key} is unknown after the constructor, and the check uses it`);
+      fail(
+        node,
+        undefinedFields.has(key)
+          ? `The field ${key} can be undefined because its constructor argument was omitted`
+          : `The array in the field ${key} is unknown after the constructor, and the check uses it`,
+      );
   // Other code can store another object there during an `await`.
   if (waiting) for (const { name: key, sort } of heap) if (sort === 'object') replaced.add(key);
   for (const { method, fn, part } of lowered)

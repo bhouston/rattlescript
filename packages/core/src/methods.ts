@@ -5,6 +5,7 @@ import type { MethodSources, Misfit } from './method-source.js';
 import type { ViewName } from './lower-views.js';
 import {
   changesInstanceof,
+  freshWrapper,
   derivedClasses,
   instanceofChanged,
   returnedBefore,
@@ -468,6 +469,42 @@ const isPatternPart = ({ parent }: ts.Node) =>
   ts.isPropertyAssignment(parent) ||
   ts.isSpreadElement(parent) ||
   ts.isSpreadAssignment(parent);
+
+const omittedByClass = new WeakMap<ts.ClassDeclaration, Set<string>>();
+/** A separate proof of a method must not assume that a missing constructor argument is a number. */
+function omittedFields(cls: ts.ClassDeclaration) {
+  const cached = omittedByClass.get(cls);
+  if (cached) return cached;
+  const fields = new Set<string>();
+  omittedByClass.set(cls, fields);
+  const ctor = cls.members.find(ts.isConstructorDeclaration);
+  if (!ctor?.body || !ctor.parameters.length) return fields;
+  const parameters = new Set<string>();
+  for (const [i, param] of ctor.parameters.entries())
+    if (
+      !param.initializer &&
+      ts.isIdentifier(param.name) &&
+      jsdocNumericName(commentType(param)) === 'float64' &&
+      contains(
+        cls,
+        (n) =>
+          ts.isNewExpression(n) && n.expression.getText() === 'this.constructor' && (n.arguments?.length ?? 0) <= i,
+      )
+    )
+      parameters.add(param.name.text);
+  if (parameters.size)
+    visitAll(ctor.body, (n) => {
+      if (
+        assigns(n) &&
+        ts.isPropertyAccessExpression(n.left) &&
+        n.left.expression.kind === syntax.ThisKeyword &&
+        ts.isIdentifier(n.right) &&
+        parameters.has(n.right.text)
+      )
+        fields.add(n.left.name.text);
+    });
+  return fields;
+}
 
 // Every value that a class gives its own field `key`.
 function storedValues(cls: ts.ClassDeclaration, key: string) {
@@ -1491,9 +1528,70 @@ export class Methods {
     return type;
   }
 
+  // An isolated subclass can run the same base constructor and then initialize fields that
+  // no proof observes. Check the complete subclass body and every use of those field names.
+  private onlyAddsFields(base: ts.ClassDeclaration, child: ts.ClassLikeDeclaration) {
+    if (
+      this.checked?.generated ||
+      !ts.isClassDeclaration(child) ||
+      !ts.isSourceFile(child.parent) ||
+      child.parent !== base.parent ||
+      hasBase(base) ||
+      hasContractTag(child) ||
+      ts.getDecorators(child)?.length ||
+      child.heritageClauses?.[0]?.types[0]?.expression.getText() !== base.name?.text
+    )
+      return false;
+    const [ctor, ...others] = child.members;
+    if (
+      !ctor ||
+      others.length ||
+      !ts.isConstructorDeclaration(ctor) ||
+      !ctor.body ||
+      hasContractTag(ctor) ||
+      ctor.parameters.some(
+        (p) => !ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken || ts.getDecorators(p)?.length,
+      )
+    )
+      return false;
+    const call = superCall(ctor);
+    if (call.parent !== ctor.body.statements[0] || call.arguments.length) return false;
+    const additions = new Set<string>();
+    for (const stmt of ctor.body.statements.slice(1)) {
+      if (!ts.isExpressionStatement(stmt)) return false;
+      const assign = stmt.expression;
+      if (
+        !ts.isBinaryExpression(assign) ||
+        assign.operatorToken.kind !== syntax.EqualsToken ||
+        !ts.isPropertyAccessExpression(assign.left) ||
+        assign.left.expression.kind !== syntax.ThisKeyword ||
+        !ts.isIdentifier(assign.left.name) ||
+        !ts.isIdentifier(assign.right) ||
+        !ctor.parameters.some((p) => p.name.getText() === assign.right.getText())
+      )
+        return false;
+      const key = assign.left.name.text;
+      if (key === '__proto__' || key === 'constructor' || base.members.some((m) => m.name && couldBe(m.name, key)))
+        return false;
+      additions.add(key);
+    }
+    // A write to a field of the base could replace data or invoke a setter. A proof in
+    // another method could otherwise assume the omitted argument supplied a number.
+    return this.program().every(
+      (file) =>
+        !contains(
+          file,
+          (n) =>
+            (ts.isIdentifier(n) || ts.isStringLiteralLike(n)) &&
+            additions.has(n.text) &&
+            !ts.findAncestor(n, (a) => a === ctor),
+        ),
+    );
+  }
+
   // The constructor that `new C(...)` runs. `new this.constructor(...)` can also run that of a derived class.
   // ponytail: a class without a constructor has no node to lower. Add an empty one to its copy if methods need it.
-  creator(type: ClassRef, inherited: boolean) {
+  creator(type: ClassRef, inherited: boolean, emptyDynamicCall = false) {
     const cls = this.resolve(type, !inherited);
     const [found, ...more] = cls.members.filter(ts.isConstructorDeclaration);
     if (!found?.body || more.length)
@@ -1510,7 +1608,7 @@ export class Methods {
     const key = 'constructor';
     if (
       inherited &&
-      (this.derived(cls, () => true) ||
+      (this.derived(cls, (other) => !emptyDynamicCall || !this.onlyAddsFields(cls, other)) ||
         cls.members.some((m) => m.name && couldBe(m.name, key)) ||
         this.projectSubclass(cls) ||
         [...this.writers(this.chain(cls))].some(({ properties }) => properties.has(key)))
@@ -1622,7 +1720,7 @@ export class Methods {
       const name = cls.name?.text ?? 'class';
       if (ts.getDecorators(cls)) throw new Error('Decorated class ' + name + ' is unsupported in isolated mode');
       const constructor = cls.members.find(ts.isConstructorDeclaration);
-      if (constructor?.body && !returnsInstance(cls, constructor)) {
+      if (constructor?.body && !returnsInstance(cls, constructor) && !(cls === givenCls && freshWrapper(cls))) {
         if (!returnsGiven(cls))
           throw new Error('The constructor of ' + name + ' returns a value, so its instances are unknown');
         if (changesInstanceof(this.program())) throw new Error(instanceofChanged(name));
@@ -2958,6 +3056,8 @@ export class Methods {
   /** Why a field can have no value in a new object, although its type does not say so. */
   unset(type: ClassRef, key: string) {
     const cls = this.classDeclaration(type);
+    if (cls && omittedFields(cls).has(key))
+      return `The field ${key} can be undefined because its constructor argument was omitted`;
     const problem = cls && this.checked?.unsetField?.(cls.getSourceFile().fileName, cls.name!.text, key);
     // A base class that cannot be told is the cause of the problem, and its message is more exact.
     if (problem) Array.from(this.chain(cls));

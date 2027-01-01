@@ -136,3 +136,90 @@ test('an instance of a subclass may be one of the base class', async () => {
     );
   }
 });
+
+test('an omitted constructor argument can only be stored unobserved', async () => {
+  const code = `export class Curve {
+    /** @param {float64} size */
+    constructor(size) {
+      this.size = size;
+      this.count = 0;
+    }
+    /** @return {Curve}
+     * @ensures result.count === 0 */
+    clone() { return new this.constructor(); }
+  }`;
+  expect(await check(code, true)).toEqual({ verified: ['Curve.clone'], messages: [] });
+  expect((await check(code.replace('count === 0', 'count === 1'), true)).messages).toEqual(['Postcondition failed']);
+  expect((await check(code.replace('result.count === 0', 'typeof result.size === "number"'), true)).verified).toEqual(
+    [],
+  );
+  expect((await check(code.replace('this.count = 0', 'this.count = size'), true)).messages).toEqual([
+    expect.stringContaining('constructor argument was omitted'),
+  ]);
+  const reader =
+    code.slice(0, code.lastIndexOf('}')) +
+    `
+    /** @return {float64} @ensures Object.is(result, this.size) */
+    read() { return this.size; }
+  }`;
+  expect((await check(reader, true)).verified).not.toContain('Curve.read');
+  expect((await check(code.replace('this.count = 0', 'this.count = size + 1'), true)).verified).toEqual([]);
+});
+
+test('a derived constructor may add an unobserved field after super', async () => {
+  const source = `export class Item {
+    constructor() { this.size = 0; }
+    /** @param {Item} source
+     * @return {Item}
+     * @ensures Object.is(this.size, source.size)
+     * @ensures result === this */
+    copy(source) { this.size = source.size; return this; }
+    /** @return {Item}
+     * @ensures Object.is(result.size, this.size) */
+    clone() { return new this.constructor().copy(this); }
+  }
+  export class Big extends Item {
+    /** @param {float64} scale */
+    constructor(scale) { super(); this.scale = scale; }
+  }`;
+  expect(await check(source, true)).toEqual({ verified: ['Item.clone', 'Item.copy'], messages: [] });
+  expect((await check(source.replace('Object.is(result.size', '!Object.is(result.size'), true)).messages).toEqual([
+    'Postcondition failed',
+  ]);
+  for (const bad of ['this.size = scale;', 'this.scale = run();', 'return {};', 'this.__proto__ = scale;'])
+    expect((await check(source.replace('this.scale = scale;', bad), true)).verified).not.toContain('Item.clone');
+});
+
+test('a constructor can return a fresh instance of its own class', async () => {
+  const duration = `export class Duration {
+   /** @param {number} input
+    * @param {boolean} negate */
+   constructor(input, negate) {
+     /** @type {number} */
+     this.ms = input;
+     if (negate) { return new Duration(-input, false); }
+   }
+   /** @returns {number}
+    * @ensures Object.is(result, this.ms) */
+   valueOf() { return this.ms; }
+ }`;
+  const make = `/** @param {number} input
+  * @returns {Duration}
+  * @ensures Object.is(result.ms, input) */
+ export const make = input => new Duration(input, false);`;
+  const both = duration + '\n' + make;
+  expect(await check(both, false)).toEqual({ verified: ['Duration.valueOf', 'make'], messages: [] });
+  expect((await check(both.replace('Object.is(result.ms', '!Object.is(result.ms'), false)).messages).toEqual([
+    'Postcondition failed',
+  ]);
+  expect(
+    (await check(both.replace('Object.is(result, this.ms)', '!Object.is(result, this.ms)'), false)).messages,
+  ).toEqual(['Postcondition failed']);
+  const standalone = duration.slice(0, duration.indexOf('/** @returns')) + '}\n' + make;
+  expect(await check(standalone, false)).toEqual({ verified: ['make'], messages: [] });
+  for (const replacement of ['{}', 'new Duration(-input, true)', 'new Other(-input,false)'])
+    expect((await check(both.replace('new Duration(-input, false)', replacement), false)).verified).toEqual([]);
+  expect(
+    (await check(both.replace('new Duration(input, false)', 'new Duration(input, true)'), false)).verified,
+  ).not.toContain('make');
+});

@@ -328,11 +328,87 @@ export function returnedBefore(use: ts.Identifier): ts.ClassLikeDeclaration | un
   return returned(own.body) ? own.parent : undefined;
 }
 
+/** A numeric wrapper can replace itself once by calling its own constructor with the flag cleared.
+ * Both paths give an instance with the same field. A subclass cannot rely on getting a subclass instance. */
+export function freshWrapper(cls: ts.ClassLikeDeclaration) {
+  if (
+    !ts.isClassDeclaration(cls) ||
+    !ts.isSourceFile(cls.parent) ||
+    !cls.name ||
+    cls.heritageClauses ||
+    decorated(cls) ||
+    assignable(cls)
+  )
+    return;
+  const ctor = constructorOf(cls);
+  if (
+    !ctor?.body ||
+    hasContractTag(ctor) ||
+    ctor.parameters.length !== 2 ||
+    ctor.parameters.some((p) => !ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken || decorated(p)) ||
+    cls.members.some((m) => m !== ctor && (!ts.isMethodDeclaration(m) || !ts.isIdentifier(m.name) || decorated(m)))
+  )
+    return;
+  const [input, flag] = ctor.parameters;
+  if (
+    (input!.type ?? ts.getJSDocType(input!))?.kind !== ts.SyntaxKind.NumberKeyword ||
+    (flag!.type ?? ts.getJSDocType(flag!))?.kind !== ts.SyntaxKind.BooleanKeyword
+  )
+    return;
+  const [store, branch, ...rest] = ctor.body.statements;
+  if (
+    !store ||
+    !ts.isExpressionStatement(store) ||
+    !branch ||
+    !ts.isIfStatement(branch) ||
+    rest.length ||
+    branch.elseStatement ||
+    !ts.isIdentifier(branch.expression) ||
+    bindingOf(branch.expression) !== flag!.name
+  )
+    return;
+  const write = store.expression;
+  if (
+    !ts.isBinaryExpression(write) ||
+    write.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !ts.isPropertyAccessExpression(write.left) ||
+    write.left.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+    !ts.isIdentifier(write.left.name) ||
+    !ts.isIdentifier(write.right) ||
+    bindingOf(write.right) !== input!.name
+  )
+    return;
+  if (ts.getJSDocType(store)?.kind !== ts.SyntaxKind.NumberKeyword) return;
+  const key = write.left.name.text;
+  if (key === '__proto__' || key === 'constructor' || cls.members.some((m) => m.name?.getText() === key)) return;
+  const arm = branch.thenStatement;
+  const line = ts.isBlock(arm) && arm.statements.length === 1 ? arm.statements[0]! : arm;
+  const value = ts.isReturnStatement(line) && line.expression;
+  if (
+    !value ||
+    !ts.isNewExpression(value) ||
+    !ts.isIdentifier(value.expression) ||
+    bindingOf(value.expression) !== cls.name ||
+    value.arguments?.length !== 2 ||
+    value.arguments[1]!.kind !== ts.SyntaxKind.FalseKeyword
+  )
+    return;
+  const arg = value.arguments[0]!;
+  if (
+    !ts.isPrefixUnaryExpression(arg) ||
+    arg.operator !== ts.SyntaxKind.MinusToken ||
+    !ts.isIdentifier(arg.operand) ||
+    bindingOf(arg.operand) !== input!.name
+  )
+    return;
+  return key;
+}
+
 /** Why the objects that `new` makes can be other ones than the class describes. */
 export function replaced(cls: ts.ClassLikeDeclaration, given = false): string | undefined {
   if (decorated(cls)) return `${nameOf(cls)} has a decorator, which can replace the class`;
   const body = constructorOf(cls)?.body;
-  if (body && returns(body, true) && !(given && returnsGiven(cls)))
+  if (body && returns(body, true) && !(given && (returnsGiven(cls) || freshWrapper(cls))))
     return `The constructor of ${nameOf(cls)} returns a value, which can be any object`;
 }
 
