@@ -2811,6 +2811,19 @@ export function wrongStores(
       if (!read && !copy) {
         const other = !path?.length && value && copiedElement(value);
         if (other) return sharedProblem(key, other);
+        // Keep the more specific diagnostics for copies of elements and members of any. In JavaScript an
+        // unannotated parameter can have type any, so keep the existing checks there. pickedStore checks casts.
+        if (
+          cls &&
+          value &&
+          wanted &&
+          !(wanted.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) &&
+          replaces(store.node) &&
+          !javascriptFile.test(source.fileName) &&
+          isAny(value) &&
+          isAny(unwrap(value))
+        )
+          return `Field ${key} is given a value of another type ${whereOf(value)}: ${value.getText()} has type any. Read it once into a constant and check that it has type ${checker.typeToString(wanted)} before storing it`;
         continue;
       }
       const place = placeOf(source, store.node.getStart());
