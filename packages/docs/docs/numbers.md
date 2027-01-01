@@ -223,7 +223,7 @@ On a `bigint`, use `x & 0xffn` to keep the low eight bits. A literal mask of the
 
 ## BigInt shifts and conversions
 
-A `bigint` shifts by a literal count, and converts to and from a number where the conversion is exact.
+A `bigint` shifts by a bounded count, and converts to and from a number where the conversion is exact.
 
 ```js
 /**
@@ -243,7 +243,7 @@ export function high(address) {
 | `Number(x)` | The same integer. It needs proof that the `bigint` is a safe integer, or reports `Number(x) of a bigint requires a safe integer`. The result is never `-0`.                          |
 | `BigInt(x)` | The exact integer, also beyond the safe range. It needs proof that the number `x` is an integer, or reports `BigInt(x) throws a RangeError unless x is an integer`. `-0` gives `0n`. |
 
-- The count of a shift must be a literal or a module constant from `0n` to `1024n`. `<<=` and `>>=` follow the same rules. `>>>` throws a `TypeError` for a `bigint` and is rejected.
+- For `x << n`, `x >> n` and `2n ** n`, prove that `n` is between `0n` and `1024n` inclusive. `<<=` and `>>=` follow the same rules. `>>>` throws a `TypeError` for a `bigint` and is rejected.
 - JavaScript rounds `Number(x)` for a large `x`, and VerifyScript rejects it instead. Compare `x` with `9007199254740991n` and `-9007199254740991n` before the call.
 - For `BigInt(x)`, declare `x` as an `int` or test `Number.isInteger(x)`.
 - `Number(x)` of a number and `BigInt(x)` of a `bigint` give `x` itself, also for `NaN` and `-0`.
