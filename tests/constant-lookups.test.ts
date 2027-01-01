@@ -279,7 +279,7 @@ test.each<[string, string, RegExp]>([
     /unknown here/,
   ],
   ['a spread', `const B = [1];\nconst T = new Set([...B, 2]);\n${inSet}`, /List the elements/],
-  ['another array', `const B = [1, 2];\nconst T = new Set(B);\n${inSet}`, /List the elements/],
+  ['a modified source array', `const B = [1, 2];\nB.push(3);\nconst T = new Set(B);\n${inSet}`, /List the elements/],
   ['a computed name', `const K = 'c';\n${O.replace('b:', '[K]:')}${field}`, /without a computed name/],
   ['a getter', O.replace('a: 1', 'get a() { return 7; }') + field, /a method or __proto__/],
   ['__proto__', `const T: any = { __proto__: { a: 1 } };\n${field}`, /unknown here/],
@@ -305,6 +305,12 @@ test.each<[string, string, RegExp]>([
   const report = await check(text);
   expect(report.verified).not.toContain('f');
   expect(report.messages.join('\n')).toMatch(message);
+});
+
+test('a set copied from a private constant array', async () => {
+  const source = `const B = [1, 2];\nconst T = new Set(B);\n${inSet}`;
+  expect(await check(source)).toEqual({ verified: ['f'], messages: [] });
+  expect((await check(source.replace('x === 2', 'x === 3'))).messages).toEqual(['Postcondition failed']);
 });
 
 test('a set with 250 entries, such as a list of official codes', async () => {
