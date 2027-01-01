@@ -382,6 +382,8 @@ import {
   checkNarrow,
   checkPostcondition,
   fulfilled,
+  returnedPromise,
+  promiseValue,
   givesPromise,
   isAsync,
   isGenerator,
@@ -855,6 +857,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       sort: 'boolean',
       expr: { kind: 'apply', name: '#build.__DEV__', sort: 'boolean', args: [], fresh: true, loc: location(node) },
     };
+  const promiseObject = returnedPromise(lowering, node, scope, mode);
+  if (promiseObject) return promiseObject;
   const ofModule = moduleVariable(lowering, node, scope, mode);
   if (ofModule) return ofModule;
   if (
@@ -4011,7 +4015,13 @@ export function lower(
             params.push({ name: id, sort: nullable(identitySort, nilOf(given)) });
             continue;
           }
-          if (!external && !trusted && !param.initializer && !param.dotDotDotToken && opaquePlatformInput(given)) {
+          if (
+            !external &&
+            !trusted &&
+            !param.initializer &&
+            !param.dotDotDotToken &&
+            (opaquePlatformInput(given) || (!isAsync(node) && promiseValue(given, checker)))
+          ) {
             params.push({ name: id, sort: 'unknown' });
             continue;
           }
@@ -4502,7 +4512,15 @@ export function lower(
               ? 'number'
               : returnsVoid || fields
                 ? (object?.nil ?? 'boolean')
-                : sentinel || scalarOrArray || lookup
+                : sentinel ||
+                    scalarOrArray ||
+                    lookup ||
+                    (!trusted &&
+                      !external &&
+                      !isAsync(node) &&
+                      !givesPromise(node) &&
+                      written &&
+                      promiseValue(result, checker))
                   ? 'unknown'
                   : projection
                     ? scalarSort(checker.getTypeFromTypeNode(projection), node, projection, checker, numericPolicy)
