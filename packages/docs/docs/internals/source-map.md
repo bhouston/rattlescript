@@ -78,7 +78,7 @@ Start at `lower` near the end of `frontend.ts`. It calls `lowerBody` for each fu
 | `lower-switch`                   | `switch`                                                                             |
 | `lower-locals`                   | Declarations and assignments                                                         |
 | `lower-updates`                  | `++`, `--`, `shift` and assignments as values, which run before or after a statement |
-| `lower-arrays`                   | Arrays and their callbacks                                                           |
+| `lower-arrays`                   | Arrays and callbacks, including checked unary predicates in filter                   |
 | `typed-callbacks`                | The numeric types that the parameters and result of a callback declare               |
 | `value-search`                   | The search for an equal value in an array or in the keys of a `Map`                  |
 | `comparators`                    | The order that a comparator such as `(a, b) => a - b` gives to `sort` and `toSorted` |
