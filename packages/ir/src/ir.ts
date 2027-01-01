@@ -412,6 +412,8 @@ export type Expr = { loc: Location } & (
   // that lower `name.push(...values)` and `name[index] = value`.
   | { kind: 'fresh'; values: Expr[]; sort: ArraySort }
   | { kind: 'push'; name: string; values: Expr[] }
+  /** Keep the prefix of a mutable array, proving the length cannot grow. */
+  | { kind: 'truncate'; name: string; length: Expr }
   /** `append` lets the index be the length, where the store adds an element. */
   | { kind: 'store'; name: string; index: Expr; value: Expr; append?: boolean }
   // A function of the contents of an array of records, such as the contents after a `shift`. The contents are the
@@ -485,6 +487,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
       return { ...e, array: f(e.array) };
     case 'joined':
       return { ...e, array: f(e.array), separator: f(e.separator) };
+    case 'truncate':
+      return { ...e, length: f(e.length) };
     case 'slice':
       return { ...e, ...(e.from && { from: f(e.from) }), ...(e.to && { to: f(e.to) }) };
     case 'date':

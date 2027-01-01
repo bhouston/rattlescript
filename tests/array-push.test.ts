@@ -274,7 +274,10 @@ test('mutation that could be observed through another reference is rejected', as
       'A mutable local array cannot be reassigned',
     ],
     ['export function g(): readonly int[] { const r = [1]; r.push(...[2]); return r; }', 'Spread arguments'],
-    ['export function g(): readonly int[] { const r = [1]; r.pop(); return r; }', 'Unsupported array method pop'],
+    [
+      'export function g(): readonly int[] { const r = [1]; r.unshift(2); return r; }',
+      'Unsupported array method unshift',
+    ],
     ['export function g(): int { [0].push(1); return 0; }', 'push is supported only on a local array'],
     ['export function g(): int { const r = []; r.push(1); return r.length; }', 'Annotate the element type'],
   ];

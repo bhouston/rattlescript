@@ -86,7 +86,7 @@ const maxPart = 8;
 const separatorForm =
   'split needs a string literal or a regular expression as the separator, without a limit. Take the first parts with slice, as in const parts = s.split(","); const some = parts.slice(0, 2)';
 const splitForm = `To use the array of a split in a loop, a callback or with a variable index, give it a name, as in const parts = s.split(','). Without a name, only [index], .length, .at(index), .pop() and .shift() are supported. The index is a literal from 0 to ${maxPart}, or -1 in .at(-1)`;
-const namedForm = `Only shift() can change the named array of a split, so .pop() needs a split without a name. The index of .at(index) is a literal from 0 to ${maxPart}, or -1. For another one, test the length and use parts[index]`;
+const namedForm = `The index of .at(index) is a literal from 0 to ${maxPart}, or -1. For another one, test the length and use parts[index]`;
 
 /** Whether a call is `s.split(...)` on a string. */
 const isSplit = (node: ts.Expression, checker: ts.TypeChecker): node is ts.CallExpression =>
