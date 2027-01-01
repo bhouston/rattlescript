@@ -350,6 +350,7 @@ export function outsideStores(
     return said.length && said.every(({ flags }) => flags & ts.TypeFlags.Object) ? said : type.types;
   };
 
+  const strictNulls = !checker.isTypeAssignableTo(checker.getUndefinedType(), checker.getStringType());
   /** Whether an object of one type may be the object of the other. TypeScript compares objects by shape. */
   function overlaps(type: ts.Type, owner: ts.Type, depth = 0): boolean {
     // A type can contain itself, as in `type Tree = Tree[]`.
@@ -358,6 +359,11 @@ export function outsideStores(
     if (owner.isUnionOrIntersection()) return partsThatSay(owner).some((t) => overlaps(type, t, depth + 1));
     if (type.flags & anyObject || openMapped(type)) return true;
     if (!(type.flags & ts.TypeFlags.Object)) return false;
+    // A conversion can have an optional union as its result. Only an object type remains on the left.
+    // Every string literal presents the members of String to it, and likewise for numbers.
+    if (strictNulls && owner.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) return false;
+    if (owner.flags === ts.TypeFlags.StringLiteral) owner = checker.getStringType();
+    if (owner.flags === ts.TypeFlags.NumberLiteral) owner = checker.getNumberType();
     const [a, b] = [classOf(type), classOf(owner)];
     if (a && b) return related(a, b);
     if (fits(type, owner)) return true;
