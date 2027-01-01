@@ -139,7 +139,7 @@ export function comparison(
   if (!body || (ts.isBlock(arrow.body) && arrow.body.statements.length !== 1)) return refuse();
   const value = ts.isReturnStatement(body) ? body.expression : body;
   if (!value || !ts.isExpression(value)) return refuse();
-  if (arrow.parameters.some((p) => p.initializer || p.dotDotDotToken)) return refuse();
+  if (arrow.parameters.some((p) => p.initializer ?? p.dotDotDotToken)) return refuse();
   arrow.parameters.forEach(bind);
   // Compute the sign for a smaller, equal and larger first key. The sorted array model
   // separately requires that no key is NaN. Every test must read the same pair of fields.
