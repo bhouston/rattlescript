@@ -225,7 +225,7 @@ export function positive(x: number): number {
 - The local is `undefined` until its first assignment. Each use that needs a value proves that there is one. If the value can be missing, the check reports `y can be undefined`. This also covers `let y!: number`.
 - Without a declared type, the assigned values decide the type. They must fit together, such as numbers and `null`. Otherwise declare the type, as in `let y: number | string`.
 - `let y, w; y = w = 3;` sets both locals. `[y, w] = [w, y]` evaluates both values before it stores either.
-- `y ??= 4`, `y ||= 4` and `y &&= 4` evaluate the right side only when needed.
+- `y ??= 4`, `y ||= 4` and `y &&= 4` evaluate the right side only when needed, including calls that return records or arrays.
 
 **Limits.**
 

@@ -19,7 +19,7 @@ A checked function can call other checked functions. The caller must meet the `@
 | Overload signatures              | Partial     | The [implementation](#overloads) is checked, and its contract applies to every call.                                                                                                                            |
 | Rest parameters                  | Partial     | [Arrays of scalars](#rest-parameters), as in `...xs: number[]`.                                                                                                                                                 |
 | Tagged templates                 | Partial     | [A function of the project as the tag](#tagged-templates), with scalar values.                                                                                                                                  |
-| Function parameters              | Partial     | Functions without effects that the contract names with [`@pure`](#function-parameters). A call can [pass one](#functions-as-arguments).                                                                         |
+| Function parameters              | Partial     | A [function parameter](#function-parameters) can notify a caller or have a contract with `@pure`. A call can [pass one](#functions-as-arguments).                                                               |
 | Closures and nested functions    | Partial     | [Functions inside functions](#functions-inside-functions) read the variables around them. Not as a result or a stored value.                                                                                    |
 | `Math`                           | Partial     | `min`, `max`, `abs`, `sign`, `floor`, `ceil`, `trunc` and `round`. Also others, such as `sqrt`, `sin`, `pow` and `random`.                                                                                      |
 | A constant for a `Math` function | Partial     | `const nativeMax = Math.max` can be called as `nativeMax(a, b)`, except in contracts and `--isolated` functions. Also for `Number`, `parseFloat` and `parseInt`.                                                |
@@ -187,22 +187,38 @@ export function clamp(n: bigint): bigint {
 ```
 
 - The forms are an arrow function or a function expression in a `const`, a function declaration, which can stand below its calls, and an arrow function that is called where it is written.
+- A local function with statements can capture a required `ReadonlySet` parameter, for example to read `keys.size` and `keys.has(key)`.
 - Array methods take the name of a `const` with an arrow function where they take an [inline arrow callback](../vts/collections.md#check-array-callbacks), as in `xs.filter(isBig)`.
+- In isolated JavaScript, a function can call a local `const` arrow declared directly in its body. The arrow can compute one expression or name intermediate values with `const` before returning an expression. Use simple named parameters and give their types in JSDoc.
 - An arrow function in a method can read `this`, if its body is one expression.
 - A body that is one expression can read an array, a `Map` or a `Set` of the function around it by its name.
+- A local function with statements can capture a required record parameter whose fields are all plain required scalars. It can read `options.step` when the parameter has type `{ readonly step: bigint }`.
 - In a body with statements, a comment with `@assert`, `@lemma name(a)`, or `@invariant` and `@decreases` before a loop [means what it means in a checked function](../jsdoc.md#loop-invariants-and-assertions). It is checked at each call.
 
 **Limits.**
 
-- A call needs every argument. Parameters are simple names without defaults, and take numbers, bigints, booleans and strings.
+- A call needs every argument. Parameters are simple names without defaults, and take numbers, bigints, booleans and strings. A local function can also take a required readonly array of these types. Pass the enclosing function’s unchanged readonly array parameter by name. Its type must match the local parameter, as in `readonly bigint[]`.
 - An inner function cannot write to a variable of the function around it. Return the new value and assign it at the call.
-- A body with statements reads only the scalars of the function around it, and returns a scalar or nothing. Declare the types of its parameters. Its calls stand in code that runs, not in a contract, an assertion, the test of a loop or a callback.
-- An inner function cannot be returned or stored in a `let`, an array or a field. The exception is a function declaration that directly returns an arrow with an expression body, as in `return s => s === skipped ? "" : s`. The proof covers only the creation of that function, not its later calls, and checked code cannot call the factory.
+- A body with statements can read scalars and required readonly scalar array parameters of the function around it. It returns a scalar or nothing. Declare the types of its parameters. Its calls stand in code that runs, not in a contract, an assertion, the test of a loop or a callback.
+- A function declaration with a postcondition can return an arrow or a function expression, directly or through a local `const`. Use an expression body or one `return`, as in `return s => { return s === skipped ? "" : s; }`. The proof covers creation of the function. It gives no guarantees for later calls. Checked code cannot call the factory or store a function in a `let`, array or field.
 - Unsupported: recursion, `async` functions and generators, type parameters, a contract on the function, a type on the name of the `const`, `this` and `arguments` in a function declaration or expression, a function with statements in a method, and most [isolated checks](../classes.md#check-class-methods-in-isolation).
 
 ## Function parameters
 
-A top-level function can take a function and call it, if `@pure` names the parameter.
+A top-level function can notify its caller through a callback that returns `void`.
+
+```ts
+/** @ensures result === n + 1n */
+export function notify(n: bigint, changed: (value: bigint) => void): bigint {
+  const next = n + 1n;
+  changed(next);
+  return next;
+}
+```
+
+The callback can change the caller’s state or throw. The proof covers normal returns. Call it in a statement and use only scalar inputs such as numbers, strings, bigints or booleans for both functions. The proof must be independent of shared state. For example, a callback could change an array parameter even if the call passes no arguments.
+
+To use the result of a function parameter, name it with `@pure`.
 
 ```ts
 /**
@@ -275,7 +291,8 @@ The argument can be:
 - The expression must have a value for every argument that the type allows, not only for the ones that the callee passes. So `(n) => 10n / n` is rejected with `Division by zero`, and `(n) => n + xs[0]` is rejected with `Array index out of bounds` unless the caller knows that `xs` has an element.
 - A named function with `@requires` is an error, because nothing proves it for the calls that the callee makes.
 - Rejected in a passed function: other calls, a read of a nested field or a mutable local collection, a method of an array, an assignment, a function with statements, a function with `@trusted` or of a package, and an expression that chooses between two functions.
-- A function type with an array argument or without a result cannot be passed, and neither can a promise.
+- A `@pure` parameter returning `void` also accepts an empty arrow such as `() => {}`. An expression body still has to be safe for every argument, even though the callee ignores its result. Forwarding a `void` parameter requires `@pure` on both declarations.
+- A function parameter taking an array can only be forwarded with a matching type. Passing promises here is unsupported.
 - In JavaScript, write the type on the parameter, not on the whole function.
 
 ## Rest parameters

@@ -85,6 +85,13 @@ const cases: Case[] = [
     [],
   ],
   [
+    'a local function with statements captures a readonly set parameter',
+    'f(keys: ReadonlySet<string>, x: string): boolean { const included = (key: string): boolean => { const n = keys.size; return n > 0 && keys.has(key); }; return included(x); }',
+    'result === keys.has(x)',
+    'result === false',
+    [new Set(['key']), 'key'],
+  ],
+  [
     'a function declaration below its call',
     'f(n: bigint): bigint { return inc(n); function inc(k: bigint): bigint { return k + 1n; } }',
     'result === n + 1n',
@@ -244,6 +251,13 @@ const cases: Case[] = [
     'result === 101n',
     'result === 200n',
     [],
+  ],
+  [
+    'a local function with statements captures scalar record fields',
+    'f(options: { readonly step: bigint; readonly add: boolean }, x: bigint): bigint { const move = (value: bigint): bigint => { const d = options.step; return options.add ? value + d : value - d; }; return move(x); }',
+    'result === (options.add ? x + options.step : x - options.step)',
+    'result === x',
+    [{ step: 2n, add: true }, 1n],
   ],
   [
     'a function with statements that calls another one',
@@ -460,6 +474,34 @@ const cases: Case[] = [
     'result === 0n',
     [[1n]],
     "import { invariant } from '@verifyscript/core';",
+  ],
+  [
+    'a readonly array that a body with statements reads',
+    'f(xs: readonly bigint[]): bigint { const g = (): bigint => { const t = xs.length ? xs[0]! : 0n; return t; }; return g(); }',
+    'result === (xs.length ? xs[0]! : 0n)',
+    'result === 0n',
+    [[3n]],
+  ],
+  [
+    'a readonly array as an argument of a function with statements',
+    'f(xs: readonly bigint[]): bigint { const first = (ys: readonly bigint[]): bigint => { const t = ys.length ? ys[0]! : 0n; return t; }; return first(xs); }',
+    'result === (xs.length ? xs[0]! : 0n)',
+    'result === 0n',
+    [[3n]],
+  ],
+  [
+    'an expression with a readonly array argument and a captured array',
+    'f(xs: readonly bigint[], ys: readonly bigint[]): bigint { const first = (a: readonly bigint[]): bigint => a.length && ys.length ? a[0]! - ys[0]! : 0n; return first(xs); }',
+    'result === (xs.length && ys.length ? xs[0]! - ys[0]! : 0n)',
+    'result === 0n',
+    [[3n], [1n]],
+  ],
+  [
+    'an inner call binds scalar, record, array and set captures in the same order',
+    'f(xs: readonly bigint[], opts: {readonly step: bigint}, keys: ReadonlySet<bigint>, fallback: bigint): bigint { const g = (): bigint => { const v = xs.length ? xs[0]! : fallback; return keys.has(v) ? v + opts.step : v; }; return g(); }',
+    'result === ((xs.length ? xs[0]! : fallback) + (keys.has(xs.length ? xs[0]! : fallback) ? opts.step : 0n))',
+    'result === fallback',
+    [[4n], { step: 2n }, new Set([4n]), 1n],
   ],
   [
     'a checked function as an argument',
@@ -1142,7 +1184,7 @@ export function f(n) {
   };
   return g(n);
 }`,
-    'checked with --isolated is unsupported',
+    'Use only constants and a return expression in an isolated local arrow',
     'js',
     true,
   );
@@ -1331,14 +1373,9 @@ test.each([
     `${inside} cannot assign`,
   ],
   [
-    'an array that a body with statements reads',
-    'const g = (): bigint => { const t = xs[0] ?? 0n; return t; }; return g();',
-    'reads only the numbers, bigints, booleans and strings',
-  ],
-  [
-    'an array as an argument of a function with statements',
-    'const first = (ys: readonly bigint[]): bigint => { const t = ys[0] ?? 0n; return t; }; return first(xs);',
-    'has to be a number, a bigint, a boolean or a string',
+    'a mutable array passed to a readonly array input of a local function',
+    'const ys: bigint[] = []; const first = (a: readonly bigint[]): bigint => { const t = a[0] ?? 0n; return t; }; return first(ys);',
+    'Pass an unchanged readonly array parameter by name',
   ],
   [
     'a default in a function with statements',
@@ -1398,7 +1435,11 @@ test.each([
   ],
   ['an increment', 'let c = 0n; const bump = (): bigint => c++; bump(); return c;', `${inside} cannot assign`],
   ['a let', 'let g = (k: bigint): bigint => k; return g(x);', stored],
-  ['an array as an argument', 'const first = (ys: readonly bigint[]): bigint => ys[0] ?? 0n; return first(xs);', ''],
+  [
+    'a new array as an argument',
+    'const first = (ys: readonly bigint[]): bigint => ys[0] ?? 0n; return first([1n]);',
+    'Pass an unchanged readonly array parameter by name',
+  ],
   ['a mutable alias', 'const g = (k: bigint): bigint => k; let g2 = g; return g2(x);', stored],
   ['an async arrow function', 'const g = async (k: bigint): Promise<bigint> => k; g(x); return x;', 'cannot be async'],
   ['a type parameter', 'const g = <T,>(k: T): T => k; return g(x);', 'cannot have type parameters'],
@@ -1458,6 +1499,16 @@ test.each([
   expect(verified).not.toContain('f');
   expect(messages).not.toBe('');
   expect(messages).toContain(message);
+});
+
+test('a local function with statements rejects a mutable set capture', async () => {
+  const result = await check(`/** @ensures true */
+export function f(keys: Set<string>, x: string): boolean {
+  const included = (): boolean => { const ok = keys.has(x); return ok; };
+  return included();
+}`);
+  expect(result.verified).not.toContain('f');
+  expect(result.messages).toContain('reads only the numbers');
 });
 
 test('a function in a block cannot take the place of one with its name', async () => {
@@ -1593,9 +1644,20 @@ test('an isolated function can call a local expression arrow', async () => {
   expect((await check(captured, 'js', true)).verified).toEqual(['f']);
   const writes = source.replace('k + 1n', '(n += k)');
   expect((await check(writes, 'js', true)).verified).toEqual([]);
-  const statements = await check(source.replace('(k) => k + 1n', '(k) => { const t = k + 1n; return t; }'), 'js', true);
-  expect(statements.verified).toEqual([]);
-  expect(statements.messages).toContain('checked with --isolated is unsupported');
+  const statements = source.replace('(k) => k + 1n', '(k) => { const t = k + 1n; return t; }');
+  const success = await check(statements, 'js', true);
+  expect(success.diagnostics).toEqual([]);
+  expect(success.verified).toEqual(['f']);
+  const negative = statements.replace('k + 1n', 'k + 2n');
+  const failure = await check(negative, 'js', true);
+  expect(failure.diagnostics).toMatchObject([
+    { line: 4, message: 'Postcondition failed', counterexample: { n: expect.any(String) } },
+  ]);
+  expect(run(negative).f(0n)).toBe(2n);
+  const effect = statements.replace('const t = k + 1n;', 'n++; const t = k + 1n;');
+  expect((await check(effect, 'js', true)).messages).toContain('Use only constants');
+  const unsafe = statements.replace('const t = k + 1n;', 'const unused = 1n / k; const t = k + 1n;');
+  expect((await check(unsafe, 'js', true)).messages).toContain('Division by zero');
 });
 
 test('a passed function can compose exact Math operations on scalars', async () => {
@@ -1762,4 +1824,50 @@ test('an omitted tuple element keeps the checks of the local function', async ()
     return end;
   }`;
   expect((await check(code)).messages).toMatch(/bounds/);
+});
+
+test.each([
+  'return (k) => { return k + n; };',
+  'return function (k) { return k + n; };',
+  'const add = (k: bigint) => k + n; return add;',
+  'const add = function (k: bigint) { return k + n; }; return add;',
+])('a returned closure is callable but has no stable identity: %s', async (body) => {
+  const source = `/** @ensures target: typeof result === 'function' */
+export function make(n: bigint): (k: bigint) => bigint { ${body} }`;
+  const success = await check(source);
+  expect(success.diagnostics).toEqual([]);
+  expect(success.verified).toEqual(['make']);
+  expect(run(source).make(7n)(2n)).toBe(9n);
+  const failure = await check(source.replace("'function'", "'object'"));
+  expect(failure.diagnostics).toMatchObject([
+    { clause: 'target', line: 1, message: 'Postcondition failed', counterexample: { n: expect.any(String) } },
+  ]);
+  const caller = await check(
+    source +
+      `
+/** @ensures result */
+export function same(n: bigint): boolean { return make(n) === make(n); }`,
+  );
+  expect(caller.messages).toContain('A returned closure has no checked call contract or stable identity');
+});
+
+test('a readonly array in an inner function needs a guard for each read', async () => {
+  const source = `/** @ensures true */
+    export function f(xs: readonly bigint[]): bigint {
+      const g = (ys: readonly bigint[]): bigint => { const t = ys[0]!; return t; };
+      return g(xs);
+    }`;
+  const report = await check(source);
+  expect(report.verified).not.toContain('f');
+  expect(report.messages).toContain('Array index out of bounds');
+});
+
+test('a local function with statements refuses a nested record capture', async () => {
+  const result = await check(`/** @ensures true */
+  export function f(o: {readonly more:{readonly x:bigint}}):bigint {
+    const g = (): bigint => { const value = o.more.x; return value; };
+    return g();
+  }`);
+  expect(result.verified).not.toContain('f');
+  expect(result.messages).toContain('Capture only a required record');
 });
