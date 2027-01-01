@@ -16,6 +16,7 @@ import {
   isCollection,
   isGeneric,
   isNullable,
+  nullable,
   isPair,
   sortParts,
   numericRefinement,
@@ -24,6 +25,8 @@ import {
   convert,
   declaredFunction,
   generated,
+  nothing,
+  once,
   isUndefined,
   marker,
   type Lowering,
@@ -57,7 +60,17 @@ import {
 } from './object-array-writes.js';
 import { literal } from './store-identity.js';
 import { plainInstances } from './class-fields.js';
-import { converted, element, newView, viewLength, viewOf, type ViewName } from './lower-views.js';
+import {
+  converted,
+  element,
+  newView,
+  nullableView,
+  viewLength,
+  viewNamed,
+  viewOf,
+  viewResult,
+  type ViewName,
+} from './lower-views.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile, platformGlobal } from './library.js';
 import { parameterType } from './signature-types.js';
@@ -125,6 +138,7 @@ type Reference = ObjectType & {
   dense?: Sort;
   dictionary?: Sort;
   view?: ViewName;
+  views?: ReturnType<typeof viewResult>;
 };
 
 const dictionaryItem = '#dictionary element';
@@ -366,6 +380,25 @@ function isObject(type: ts.Type, checker: ts.TypeChecker): boolean {
     // A Date, a Map or another object of a library has a state that its fields do not show.
     !type.getProperties().some((p) => p.declarations?.some((d) => d.getSourceFile().isDeclarationFile))
   );
+}
+
+/** A direct field uses the heap so a write can also affect a view reached by another path. */
+function viewRecord(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
+  const type = checker.getTypeAtLocation(param);
+  if (
+    !(type.flags & ts.TypeFlags.Object) ||
+    checker.isArrayLikeType(type) ||
+    type.symbol?.declarations?.some((d) => d.getSourceFile().isDeclarationFile)
+  )
+    return false;
+  return type
+    .getProperties()
+    .some(
+      (field) =>
+        field.declarations?.some(ts.isPropertySignature) &&
+        !!viewOf(checker.getNonNullableType(checker.getTypeOfSymbol(field))) &&
+        readKeys(param.name, checker).has(field.name),
+    );
 }
 
 /** A full-buffer random fill from the Node module, in a statement that discards the returned view. */
@@ -636,7 +669,11 @@ export function objectChangers(
   const found = new Set<ts.Node>(
     all.filter((fn) => {
       const signature = checker.getSignatureFromDeclaration(fn);
-      if (signature && viewOf(checker.getReturnTypeOfSignature(signature))) return true;
+      if (signature) {
+        const result = checker.getReturnTypeOfSignature(signature);
+        if (viewOf(result) || nullableView(result, checker) || viewResult(result, checker)) return true;
+      }
+      if (fn.parameters.some((p) => viewRecord(p, checker))) return true;
       return some(fn.body, (node) => {
         if (
           ts.isCallExpression(node) &&
@@ -655,6 +692,14 @@ export function objectChangers(
         )
           return true;
         if (randomFill(node, checker) || indexedStore(fn, node, checker, projected)) return true;
+        if (
+          ts.isVariableDeclaration(node) &&
+          ts.isVariableDeclarationList(node.parent) &&
+          node.parent.flags & ts.NodeFlags.Let &&
+          node.initializer &&
+          viewOf(checker.getTypeAtLocation(node.initializer))
+        )
+          return true;
         const target = written(node);
         // A typed array can share its elements with every other one, and a new one has an identity.
         if (ts.isExpression(node) && newViewOf(node, checker)) return true;
@@ -723,6 +768,39 @@ function readView(lowering: Lowering, access: Access, scope: Scope, mode: Mode, 
   }
   if (view === 'DataView') fail(access, 'Read byteLength of the DataView');
   const { key, declared } = element(() => {}, view);
+  if (
+    ts.isBinaryExpression(access.parent) &&
+    access.parent.left === access &&
+    access.parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken
+  ) {
+    return once(lowering, { sort: 'object', expr: object }, (owner) =>
+      once(lowering, lowering.expression(access.argumentExpression, scope, mode), (value) => {
+        const index = convert(value, 'number', access.argumentExpression);
+        const op = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc });
+        const length: Expr = { kind: 'field', object: owner.expr, field: 'length', entry: mode.entry, loc };
+        const inside = op('&&', op('<=', { kind: 'literal', value: 0, loc }, index), op('<', index, length));
+        const test =
+          value.sort === 'number'
+            ? inside
+            : op('&&', { kind: 'math', method: 'isSafeInteger', args: [value.expr], loc }, inside);
+        const read: Typed = {
+          sort: declared.sort as Sort,
+          expr: { kind: 'field', object: owner.expr, field: key, index, entry: mode.entry, loc },
+        };
+        const sort = nullable(read.sort, { null: false, undefined: true });
+        return {
+          sort,
+          expr: {
+            kind: 'conditional',
+            test,
+            yes: convert(read, sort, access),
+            else: convert(nothing(undefined, loc), sort, access),
+            loc,
+          },
+        };
+      }),
+    );
+  }
   const index = lowering.expected(access.argumentExpression, scope, mode, 'number');
   return { sort: declared.sort as Sort, expr: { kind: 'field', object, field: key, index, entry: mode.entry, loc } };
 }
@@ -790,6 +868,10 @@ export class ObjectWrites {
         return false;
       });
     for (const fn of this.changing) if (!isAsync(fn as Callable) && this.reaches(fn, fn)) this.recursive.add(fn);
+  }
+
+  hasViewRecord(node: ts.Node, param: ts.ParameterDeclaration) {
+    return this.changing.has(node) && viewRecord(param, this.checker);
   }
 
   /** Whether the calls in a function can lead to another one. */
@@ -1074,10 +1156,13 @@ export class ObjectWrites {
     const members = annotation && unionMembers(annotation);
     const nonNull = members?.length === 2 && members.includes('null') && members.find((m) => typeof m !== 'string');
     const arrayAnnotation = nonNull || annotation;
-    const view = viewOf(result);
+    const maybeView = nullableView(result, checker);
+    const view = viewOf(result) ?? maybeView;
+    const views = viewResult(result, checker);
     const array =
       !matrixResult &&
       !view &&
+      !views &&
       !async &&
       arraySort(sharedArrays ? arrayAnnotation : annotation, checker, policy, 'parameter');
     // Keep results made from local literals in the value model. Any return
@@ -1107,7 +1192,17 @@ export class ObjectWrites {
     const arrayResult = newArray || undefined;
     let reference: Reference | undefined;
     if (arrayResult) sort = 'number';
-    else if (matrixResult) {
+    else if (views) {
+      if (async || expanded || this.recursive.has(node))
+        fail(
+          node,
+          'Return a list or choice of typed arrays only from a synchronous function without checked callers or recursion',
+        );
+      for (const kind of views.kinds) this.declareView(kind);
+      this.shareLength();
+      reference = { shape: [], views };
+      sort = 'object';
+    } else if (matrixResult) {
       if (expanded) fail(node, 'Return a matrix from a function without call expansion');
       this.declareField(matrixRow, { sort: 'object', keys: 'number' });
       reference = { shape: [], matrix: true };
@@ -1122,7 +1217,9 @@ export class ObjectWrites {
         );
       this.declareView(view);
       this.shareLength();
-      reference = { shape: [], view };
+      if (maybeView && expanded)
+        fail(node, 'A function that returns a typed array or null cannot be called from another checked function');
+      reference = { shape: [], view, ...(maybeView && { nil: 'null' as const }) };
       sort = 'object';
     } else if (output) {
       const dense = elementSort(output);
@@ -1160,6 +1257,7 @@ export class ObjectWrites {
     }
     const fn: Fn = {
       heap: this.heap,
+      ...(maybeView && { nullable: true }),
       ...(records.length && { records }),
       ...(async && { promise: true }),
       ...(Object.keys(promises).length && { functions: promises }),
@@ -1243,6 +1341,7 @@ export class ObjectWrites {
       {
         ...(nestedDictionary ? { ...reading(() => keys), all: true } : reading()),
         arrays: true,
+        heapView: viewOf,
         unions: (node) => {
           const field = this.checker.getTypeFromTypeNode(node);
           if (field.isUnion() && field.types.every((t) => t.flags & ts.TypeFlags.Object))
@@ -1255,6 +1354,10 @@ export class ObjectWrites {
       },
     );
     if (!shape) return fail(at, `Expected an object type with fields that are ${fieldTypes}`);
+    for (const field of shape) {
+      const kind = field.sort === 'object' && viewNamed(field.refinement);
+      if (kind) this.declareView(kind);
+    }
     this.oneType(at, shape);
     arrayFields(at, this.heap, shape);
     return shape;
@@ -1367,7 +1470,7 @@ export class ObjectWrites {
     key: string,
     node: ts.Node,
     write = false,
-  ): { sort: Sort; refinement?: string; shape?: Shape; dense?: Sort } {
+  ): { sort: Sort; refinement?: string; shape?: Shape; dense?: Sort; view?: ViewName; optional?: true } {
     if (this.mixedPresence.has(key))
       fail(
         node,
@@ -1378,14 +1481,19 @@ export class ObjectWrites {
       refuseKey(node, shape, key);
       return fail(node, `${key} is not a data field with a type that a checked function can read`);
     }
+    // An array has a length that a write changes together with its elements.
+    if (key === 'length') fail(node, 'A field named length is unsupported in an object that can change');
+    const view = found.sort === 'object' && viewNamed(found.refinement);
+    if (view) {
+      this.declareField(key, { sort: 'object', nullable: !!found.optional });
+      return { sort: 'object', shape: [], view, optional: found.optional };
+    }
     const store = write && found.indexed && found.sort === 'string|undefined';
     if (found.nil || (found.indexed && !store) || found.tag || found.when || found.cases)
       fail(
         node,
         `The field ${key} can be missing or belongs to a union, which is unsupported in an object that can change. Declare it as a required field`,
       );
-    // An array has a length that a write changes together with its elements.
-    if (key === 'length') fail(node, 'A field named length is unsupported in an object that can change');
     if (found.array) {
       if (typeof found.sort !== 'string')
         fail(node, 'Leave the array of records untouched in a function that changes an object');
@@ -1420,19 +1528,13 @@ export class ObjectWrites {
       return !!entry && refers(lowering, entry, scope);
     };
 
-    // The null heap reference represents undefined only for these parameters. Require a
-    // presence proof on every other use, including arguments passed to a required parameter.
-    const optionalReference = (
-      lowering: Lowering,
-      node: ts.Expression,
-      scope: Scope,
-      nil: 'null' | 'undefined' = 'undefined',
-    ) => {
+    // The null heap reference represents an absent parameter or a null result.
+    const optionalReference = (lowering: Lowering, node: ts.Expression, scope: Scope, nil?: 'null' | 'undefined') => {
       const id = unwrap(node);
       if (!ts.isIdentifier(id)) return;
       const name = lowering.irName(id);
       const object = known.get(name);
-      if (scope.get(name) !== 'object' || object?.nil !== nil) return;
+      if (scope.get(name) !== 'object' || !object?.nil || (nil && object.nil !== nil)) return;
       const loc = location(node);
       const value: Expr = { kind: 'var', name, loc };
       const compare = (op: '===' | '!=='): Expr => ({
@@ -1503,7 +1605,7 @@ export class ObjectWrites {
       return { sort, expr: { kind: 'binding', name: object, value: owner, body: inner, loc } };
     };
 
-    const read = (lowering: Lowering, node: Access, scope: Scope, mode: Mode): Typed => {
+    const read = (lowering: Lowering, node: Access, scope: Scope, mode: Mode, testing = false): Typed => {
       if (node.questionDotToken) fail(node, 'Optional access is unsupported for an object that can change');
       const bound = mode.quantified || mode.inCallback;
       if (bound && !viewOf(checker.getTypeAtLocation(node.expression)))
@@ -1515,6 +1617,11 @@ export class ObjectWrites {
       const item = (value.object as Reference).dictionary;
       if (item) return dictionaryRead(lowering, node, scope, mode, value.expr, item);
       const { dense, view } = value.object as Reference;
+      if ((value.object as Reference).views) {
+        if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'length')
+          return fail(node, 'Read only the length of a list or choice of typed arrays');
+        return { sort: 'number', expr: { kind: 'field', object: value.expr, field: 'length', loc: location(node) } };
+      }
       if ((value.object as Reference).matrix) {
         const row = readArray(lowering, node, scope, mode, value.expr, 'object', matrixRow);
         if (row.sort === 'object') row.object = { shape: [], dense: 'float64' } as Reference;
@@ -1539,18 +1646,33 @@ export class ObjectWrites {
       if (isPair(shape) && key === 'length')
         return { sort: 'number', expr: { kind: 'literal', value: shape.length, loc: location(node) } };
       const field = this.field(shape, key, node);
-      if (field.shape && !field.dense) this.refuseClass(node, checker.getTypeAtLocation(node));
+      if (field.shape && !field.dense && !field.view) this.refuseClass(node, checker.getTypeAtLocation(node));
+      const loc = location(node);
+      const expr: Expr = { kind: 'field', loc, object: value.expr, field: key, ...(mode.entry && { entry: true }) };
+      if (field.view && field.optional && !testing) {
+        return once(lowering, { sort: 'object', expr }, ({ expr }) => ({
+          sort: 'object',
+          object: { shape: [], view: field.view } as Reference,
+          expr: checked(
+            lowering.freshCallbackBinding(),
+            expr,
+            { kind: 'binary', op: '!==', left: expr, right: { kind: 'null', loc }, loc },
+            key + ' can be undefined',
+            loc,
+          ),
+        }));
+      }
       return {
         sort: field.sort,
-        expr: {
-          kind: 'field',
-          loc: location(node),
-          object: value.expr,
-          field: key,
-          ...(mode.entry && { entry: true }),
-        },
+        expr,
         ...(field.shape && {
-          object: { shape: field.shape, dense: field.dense, path: value.object?.path + '.' + key } as Reference,
+          object: {
+            shape: field.shape,
+            dense: field.dense,
+            view: field.view,
+            ...(field.optional && { nil: 'undefined' }),
+            path: value.object?.path + '.' + key,
+          } as Reference,
         }),
       };
     };
@@ -2108,6 +2230,52 @@ export class ObjectWrites {
       return [...before, ...source.write(target, at)];
     };
 
+    /** Allocate a record and evaluate each initializer once, in source order. */
+    const freshRecord = (
+      lowering: Lowering,
+      literal: ts.ObjectLiteralExpression,
+      shape: Shape,
+      scope: Scope,
+    ): Stmt[] => {
+      const loc = location(literal);
+      const name = '#record' + this.temporaries++;
+      const owner: Expr = { kind: 'var', name, loc };
+      const statements: Stmt[] = [{ kind: 'const', name, expr: { kind: 'new', loc }, loc }];
+      const missing = new Set(shape.map((field) => field.name));
+      for (const item of literal.properties) {
+        if (
+          !(ts.isPropertyAssignment(item) || ts.isShorthandPropertyAssignment(item)) ||
+          !ts.isIdentifier(item.name) ||
+          !missing.delete(item.name.text) ||
+          item.name.text === '__proto__'
+        )
+          return fail(item, 'Write each field of the returned record once with its declared name');
+        const key = item.name.text;
+        const field = this.field(shape, key, item);
+        if (field.optional || (field.shape && !field.view))
+          return fail(item, 'Return required scalar and typed array fields');
+        const source = ts.isPropertyAssignment(item) ? item.initializer : item.name;
+        const saved = '#member' + this.temporaries++;
+        const loc = location(item);
+        const made = newViewOf(source, checker);
+        if (field.view && made === field.view) {
+          statements.push(...create(lowering, saved, source, made, scope));
+        } else {
+          const value = lowering.expression(source, scope, {});
+          if (field.view && value.object?.view !== field.view) fail(item, 'Expected a ' + field.view);
+          statements.push({ kind: 'const', name: saved, expr: convert(value, field.sort, source), loc });
+        }
+        if (field.refinement) {
+          const expr = numericRefinement(field.refinement, saved, loc, false, field.sort);
+          if (!expr) fail(item, 'Unsupported refinement on a returned field');
+          statements.push({ kind: 'assert', expr, refinement: field.refinement, loc });
+        }
+        statements.push({ kind: 'write', object: owner, field: key, value: { kind: 'var', name: saved, loc }, loc });
+      }
+      if (missing.size) fail(literal, 'Return every declared field of the record');
+      return [...statements, { kind: 'return', expr: owner, loc }];
+    };
+
     /** An assignment to a field, also `a.x += 1` and `a.x++` as statements. */
     const store = (
       lowering: Lowering,
@@ -2127,8 +2295,27 @@ export class ObjectWrites {
         some(target, (n) => ts.isExpression(n) && refers(lowering, n, scope))
       )
         fail(target, 'Write each field of the object separately, as in a.x = v');
-      if (ts.isIdentifier(target) && scope.get(lowering.irName(target)) === 'object')
+      if (ts.isIdentifier(target) && scope.get(lowering.irName(target)) === 'object') {
+        const name = lowering.irName(target);
+        const view = (known.get(name) as Reference | undefined)?.view;
+        const declared = checker.getSymbolAtLocation(target)?.valueDeclaration;
+        if (
+          view &&
+          !part &&
+          !returning &&
+          ts.isBinaryExpression(update) &&
+          update.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          declared &&
+          ts.isVariableDeclaration(declared) &&
+          ts.isVariableDeclarationList(declared.parent) &&
+          declared.parent.flags & ts.NodeFlags.Let
+        ) {
+          const { value } = object(lowering, update.right, scope, {});
+          if ((value.object as Reference).view !== view) fail(update.right, `Assign another ${view} to ${name}`);
+          return [{ kind: 'assign', name, expr: value.expr, loc: location(update) }];
+        }
         fail(target, `${target.text} names an object that can change, so it cannot be assigned. Declare a const`);
+      }
       if (!ts.isPropertyAccessExpression(target) && !ts.isElementAccessExpression(target)) return;
       if (!refers(lowering, target.expression, scope)) return;
       const loc = location(part?.value ?? update);
@@ -2197,6 +2384,7 @@ export class ObjectWrites {
       const field = this.field(shape, key, target, simpleStore);
       if (place && (field.shape || !shape.every((f) => this.field(shape, f.name, target).sort === field.sort)))
         fail(target, sameElements);
+      if (field.view) fail(target, 'Write to an element instead of replacing a typed array field');
       if (field.dense) fail(target, 'Assign one array element or use push instead of replacing the whole array');
       const id = this.temporaries++;
       const name = (kind: string): Expr => ({ kind: 'var', name: kind + id, loc });
@@ -2349,19 +2537,36 @@ export class ObjectWrites {
               : isUndefined(lowering, node.left, scope)
                 ? node.right
                 : undefined;
+            if (
+              parameter &&
+              ts.isPropertyAccessExpression(parameter) &&
+              refers(lowering, parameter.expression, scope) &&
+              viewOf(checker.getNonNullableType(checker.getTypeAtLocation(parameter)))
+            ) {
+              const value = read(lowering, parameter, scope, mode, true);
+              if (value.object?.nil === 'undefined') {
+                const loc = location(node);
+                return {
+                  sort: 'boolean',
+                  expr: { kind: 'binary', op, left: value.expr, right: { kind: 'null', loc }, loc },
+                };
+              }
+            }
             const found = parameter && optionalReference(lowering, parameter, scope);
-            if (found) return { sort: 'boolean', expr: found.compare(op) };
+            if (found?.object.nil === 'undefined') return { sort: 'boolean', expr: found.compare(op) };
           }
         }
         if (ts.isIdentifier(node)) {
           const found = optionalReference(lowering, node, scope);
-          if (found) {
+          // A nullable array result retains its reference for comparisons with input arrays.
+          // A typed view or an optional parameter requires a presence proof before use.
+          if (found && (found.object.nil === 'undefined' || (found.object as Reference).view)) {
             const { value, compare, loc } = found;
             const expr = checked(
               lowering.freshCallbackBinding(),
               value,
               compare('!=='),
-              node.text + ' can be undefined',
+              node.text + ' can be ' + found.object.nil,
               loc,
             );
             return { sort: 'object', object: found.object, expr };
@@ -2406,6 +2611,32 @@ export class ObjectWrites {
         const [first, ...others] = ts.isVariableStatement(node) ? node.declarationList.declarations : [];
         const changes = ts.isExpressionStatement(node) && change(lowering, unwrap(node.expression), scope);
         if (changes) return changes;
+        if (
+          first?.initializer &&
+          ts.isObjectBindingPattern(first.name) &&
+          ts.isIdentifier(first.initializer) &&
+          ts.isVariableStatement(node) &&
+          node.declarationList.flags & ts.NodeFlags.Const &&
+          !others.length &&
+          refers(lowering, first.initializer, scope)
+        ) {
+          const { value, shape } = object(lowering, first.initializer, scope, {});
+          if (shape.some((field) => field.sort === 'object' && viewNamed(field.refinement))) {
+            return first.name.elements.map((part) => {
+              const key = part.propertyName ?? part.name;
+              if (part.initializer || part.dotDotDotToken || !ts.isIdentifier(part.name) || !ts.isIdentifier(key))
+                return fail(part, 'Use named fields without defaults in a typed array record pattern');
+              const field = this.field(shape, key.text, part);
+              if (field.optional || (field.shape && !field.view))
+                return fail(part, 'Destructure only scalar and required typed array fields');
+              const name = lowering.introduce(part.name, scope, true);
+              scope.set(name, field.sort);
+              if (field.view) known.set(name, { shape: [], view: field.view } as Reference);
+              const loc = location(part);
+              return { kind: 'const', name, expr: { kind: 'field', object: value.expr, field: key.text, loc }, loc };
+            });
+          }
+        }
         const made = first?.initializer && unwrap(first.initializer);
         const kind = made && newViewOf(made, checker);
         if (kind && ts.isIdentifier(first!.name)) {
@@ -2421,12 +2652,68 @@ export class ObjectWrites {
         }
         if (ts.isVariableStatement(node) && !(node.declarationList.flags & ts.NodeFlags.Const))
           for (const { initializer } of node.declarationList.declarations)
-            if (initializer && isReference(lowering, initializer, scope))
+            if (initializer && isReference(lowering, initializer, scope)) {
+              if (
+                node.declarationList.flags & ts.NodeFlags.Let &&
+                ts.isIdentifier(initializer) &&
+                (known.get(lowering.irName(initializer)) as Reference | undefined)?.view
+              )
+                continue;
               fail(initializer, 'A name for an object that can change must be const');
+            }
         if (ts.isReturnStatement(node) && node.expression && !lowering.returnsVoid && !isAsync(lowering.declaration)) {
           const assignment = unwrap(node.expression);
           if (lowering.fn.sort === 'object') {
             const output = lowering.methods?.result as Reference;
+            if (output.nil === 'null' && assignment.kind === ts.SyntaxKind.NullKeyword) {
+              const loc = location(node);
+              return [{ kind: 'return', expr: { kind: 'null', loc }, loc }];
+            }
+            if (output.views) {
+              const { array, kinds } = output.views;
+              const result = (source: ts.Expression): Stmt[] => {
+                const loc = location(source);
+                if (ts.isConditionalExpression(source))
+                  return [
+                    {
+                      kind: 'if',
+                      loc,
+                      test: lowering.condition(source.condition, scope, {}),
+                      yes: result(unwrap(source.whenTrue)),
+                      else: result(unwrap(source.whenFalse)),
+                    },
+                  ];
+                const name = '#result' + this.temporaries++;
+                const value: Expr = { kind: 'var', name, loc };
+                if (array) {
+                  if (!ts.isArrayLiteralExpression(source)) return fail(source, 'Return a list of named typed arrays');
+                  const entries = source.elements.map((item): Stmt => {
+                    if (!ts.isIdentifier(item))
+                      return fail(item, 'Name each typed array before returning it in an array');
+                    const entry = object(lowering, item, scope, {}).value;
+                    if (!entry.object?.view || !kinds.includes(entry.object.view))
+                      fail(item, 'Expected a typed array of the declared kind');
+                    return { kind: 'const', name: '#item' + this.temporaries++, expr: entry.expr, loc: location(item) };
+                  });
+                  return [
+                    { kind: 'const', name, expr: { kind: 'new', loc }, loc },
+                    ...entries,
+                    {
+                      kind: 'write',
+                      object: value,
+                      field: 'length',
+                      value: { kind: 'literal', value: entries.length, loc },
+                      loc,
+                    },
+                    { kind: 'return', expr: value, loc },
+                  ];
+                }
+                const kind = newViewOf(source, checker);
+                if (!kind || !kinds.includes(kind)) return fail(source, 'Return a new typed array of a declared kind');
+                return [...create(lowering, name, source, kind, scope), { kind: 'return', expr: value, loc }];
+              };
+              return result(assignment);
+            }
             if (output.dense && lowering.fn.nullable && assignment.kind === ts.SyntaxKind.NullKeyword) {
               const loc = location(node);
               return [{ kind: 'return', expr: { kind: 'null', loc }, loc }];
@@ -2467,6 +2754,12 @@ export class ObjectWrites {
               return [{ kind: 'return', expr: value.expr, loc: location(node) }];
             }
             if (!output.dense && !output.view) {
+              if (
+                ts.isObjectLiteralExpression(assignment) &&
+                (output.shape.some((f) => f.sort === 'object' && viewNamed(f.refinement)) ||
+                  [...known.values()].some((o) => o.view))
+              )
+                return freshRecord(lowering, assignment, output.shape, scope);
               const input = ts.isIdentifier(assignment) && checker.getSymbolAtLocation(assignment)?.valueDeclaration;
               if (!input || !ts.isParameter(input) || input.parent !== lowering.declaration)
                 return fail(assignment, 'Return an object parameter directly');

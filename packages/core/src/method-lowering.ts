@@ -5022,6 +5022,43 @@ function lowerWith(
       if (!refers(lowering, effect, scope, {})) return;
       const callee = effect.expression as ts.PropertyAccessExpression;
       const optional = effect.questionDotToken ?? callee.questionDotToken;
+      if (
+        !optional &&
+        ts.isPropertyAccessExpression(callee) &&
+        callee.name.text === 'fill' &&
+        ts.isPropertyAccessExpression(callee.expression) &&
+        callee.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        !callee.expression.questionDotToken &&
+        viewType(methods.fieldTypeNode(type, callee.expression.name.text))
+      ) {
+        const receiver = lowering.expression(callee.expression, scope, {});
+        const view = receiver.object?.view;
+        if (view) {
+          const [value, ...more] = effect.arguments;
+          if (!value || more.length || ts.isSpreadElement(value))
+            fail(effect, 'Use fill(value) on a typed array field');
+          const cell = element(slot(effect), view);
+          onPage(receiver, cell.key, effect);
+          accesses.push({ root: 'this', key: callee.expression.name.text, kind: 'write', element: true });
+          const owner = '#owner' + temporaries++;
+          const given = '#given' + temporaries++;
+          const stored = lowering.expression(value, scope, {});
+          const target: Expr = { kind: 'var', name: owner, loc };
+          return [
+            { kind: 'const', name: owner, expr: receiver.expr, loc },
+            { kind: 'const', name: given, expr: stored.expr, loc },
+            {
+              kind: 'write',
+              object: target,
+              field: cell.key,
+              index: { kind: 'literal', value: 0, loc },
+              count: { kind: 'field', object: target, field: 'length', loc },
+              value: converted(view, { ...stored, expr: { kind: 'var', name: given, loc } }, value),
+              loc,
+            },
+          ];
+        }
+      }
       const resized =
         !optional &&
         callee.expression.kind !== ts.SyntaxKind.SuperKeyword &&

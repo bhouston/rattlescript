@@ -73,6 +73,18 @@ export function newView(
   ];
 }
 
+/** A list of numeric views, or a choice between different kinds of views.
+ * Only the result length is common to all supported observations. */
+export function viewResult(type: ts.Type, checker: ts.TypeChecker) {
+  const array = checker.isArrayType(type);
+  if (!array && !type.isUnion()) return;
+  const item = array ? checker.getIndexTypeOfType(type, ts.IndexKind.Number) : type;
+  if (!item) return;
+  const kinds = (item.isUnion() ? item.types : [item]).map(viewOf);
+  if (!kinds.length || !kinds.every((kind) => kind !== undefined)) return;
+  return { array, kinds };
+}
+
 /** The members of a parameter type that has `Uint8Array` and else only arrays of numbers, without `Uint8Array` itself. */
 function besideBytes(param: ts.ParameterDeclaration | undefined, checker: ts.TypeChecker): ts.TypeNode[] | undefined {
   const type = param && parameterType(param, checker);
@@ -137,6 +149,43 @@ export function viewInput(
   if (view && view !== 'Uint8Array' && !floating && !iterated) return;
   if (floating) return { sort: 'float64[]' };
   return others?.length ? {} : { refinement: (view ?? 'Uint8Array') + '[]' };
+}
+
+/** A union of views can share its length even when the element sorts differ.
+ * Only a presence check and a length read may observe this input. */
+export function viewLengthInput(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
+  if (param.initializer || param.dotDotDotToken || !ts.isIdentifier(param.name)) return false;
+  const type = checker.getTypeAtLocation(param);
+  if (!type.isUnion()) return false;
+  const views = type.types.filter((part) => !(part.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined)));
+  if (!views.length || !views.every(viewOf)) return false;
+  const symbol = checker.getSymbolAtLocation(param.name);
+  if (!symbol) return false;
+  const other = (node: ts.Node): boolean => {
+    if (ts.isShorthandPropertyAssignment(node) && checker.getShorthandAssignmentValueSymbol(node) === symbol)
+      return true;
+    if (ts.isIdentifier(node) && node !== param.name && checker.getSymbolAtLocation(node) === symbol) {
+      const parent = node.parent;
+      if (ts.isPropertyAccessExpression(parent))
+        return parent.expression !== node || parent.name.text !== 'length' || written(parent);
+      if (ts.isBinaryExpression(parent) && /^[!=]==?$/.test(parent.operatorToken.getText())) {
+        const value = parent.left === node ? parent.right : parent.left;
+        return (
+          value.kind !== ts.SyntaxKind.NullKeyword && !(checker.getTypeAtLocation(value).flags & ts.TypeFlags.Undefined)
+        );
+      }
+      return true;
+    }
+    return !!ts.forEachChild(node, other);
+  };
+  return !other(param.parent);
+}
+
+/** The result may be a view of one kind or null. */
+export function nullableView(type: ts.Type, checker: ts.TypeChecker) {
+  return type.isUnion() && type.types.length === 2 && type.types.some((t) => t.flags & ts.TypeFlags.Null)
+    ? viewOf(checker.getNonNullableType(type))
+    : undefined;
 }
 
 /** What the clauses of a method say about paths such as `this.array`. */

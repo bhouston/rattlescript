@@ -174,6 +174,8 @@ import {
   fieldPath,
   fieldValue,
   libraryInputs,
+  sameBuffer,
+  platformBuffer,
   packageParameter,
   objectPath,
   presence,
@@ -283,6 +285,7 @@ import { tableRead, wholeTable } from './lower-tables.js';
 import { codeText, conversion, indexedRounding, mathCall, moduleVariable, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
+import { nullableView, viewInput, viewLengthInput, viewOf, viewResult } from './lower-views.js';
 import {
   dynamicConstruction,
   constructedValue,
@@ -292,7 +295,6 @@ import {
   typeTest,
   unknownRead,
 } from './lower-unknown.js';
-import { viewInput, viewOf } from './lower-views.js';
 import { elementSearch } from './record-search.js';
 import { search, searchLiteral } from './value-search.js';
 import { ranges } from './record-storage.js';
@@ -1197,7 +1199,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const nested = genericField(lowering, node, scope, mode);
     if (nested) return nested;
     const differs = node.operatorToken.getText()[0] === '!';
-    const same = returnsArray(lowering, node, scope, mode) ?? sameElement(lowering, node.left, node.right, scope, mode);
+    const same =
+      sameBuffer(lowering, node) ??
+      returnsArray(lowering, node, scope, mode) ??
+      sameElement(lowering, node.left, node.right, scope, mode);
     if (same) return differs ? { sort: 'boolean', expr: { kind: 'unary', op: '!', operand: same.expr, loc } } : same;
     const missing = (side: ts.Expression) =>
       side.kind === ts.SyntaxKind.NullKeyword || isUndefined(lowering, side, scope);
@@ -3600,6 +3605,13 @@ function symbolInputs(
 /** These inputs can be tested without assuming any library fields or methods.
  * Keep the whole value opaque, including any scalar alternatives. */
 function opaquePlatformInput(type: ts.Type): boolean {
+  if (
+    type.isUnion() &&
+    type.types.some(platformBuffer) &&
+    type.types.some((t) => !!viewOf(t)) &&
+    type.types.every((t) => platformBuffer(t) || !!viewOf(t))
+  )
+    return true;
   const parts = type.isUnion() ? type.types : [type];
   let platform = false;
   for (const part of parts) {
@@ -4401,6 +4413,7 @@ export function lower(
         const libraryOf = (type: ts.TypeNode | undefined) => {
           if (!type) return;
           const actual = checker.getTypeFromTypeNode(type);
+          if (actual.isUnion() && platformBuffer(actual)) return libs.get('ArrayBuffer');
           const symbol = actual.getSymbol();
           if (
             symbol?.name === 'ZonedDateTime' &&
@@ -4450,6 +4463,7 @@ export function lower(
                       !!rowShape(present, checker, float64Policy) ||
                       // The fields and calls of a pack can have integers.
                       !!libraryOf(type) ||
+                      viewLengthInput(p, checker) ||
                       !!viewInput(p, checker) ||
                       readsFieldArray(p, type, checker) ||
                       ((present !== type || checker.isOptionalParameter(p)) && collectionParameter(present, checker))
@@ -4715,6 +4729,7 @@ export function lower(
             params.push({ name: id, sort: 'number[]' });
             continue;
           }
+          if (!external && !trusted && !uncallable && writes.hasViewRecord(node, param)) continue;
           const keyed =
             !trusted &&
             !external &&
@@ -4732,6 +4747,19 @@ export function lower(
           const given = checker.getTypeAtLocation(param);
           if (!external && !trusted && !param.initializer && !param.dotDotDotToken && opaquePlatformInput(given)) {
             params.push({ name: id, sort: 'unknown' });
+            continue;
+          }
+          if (!external && !trusted && numericPolicy.mixed && viewLengthInput(param, checker)) {
+            firstOrder(param, 'Typed array unions');
+            fixed(param, 'A typed array union');
+            const nil = nilOf(given);
+            if (nil.null || nil.undefined) {
+              const sort = nullable('boolean', nil) as Nullable;
+              params.push(
+                { name: presenceOf(id), sort, object: true },
+                { name: id, sort: 'number[]', typed: true, when: whenThere(presenceOf(id), sort) },
+              );
+            } else params.push({ name: id, sort: 'number[]', typed: true });
             continue;
           }
           if (!trusted && !external && type && ts.isUnionTypeNode(type) && !param.initializer && !param.questionToken) {
@@ -5065,7 +5093,11 @@ export function lower(
           ? checker.getTypeFromTypeNode(resultAnnotation(node, checker)!)
           : (givesPromise(node) && checker.getAwaitedType(declared)) || declared;
         // Only the heap has an identity for a typed array.
-        const view = viewOf(result) && !trusted && !uncallable && writes.signature(node, name, numericPolicy);
+        const view =
+          (viewOf(result) || nullableView(result, checker) || viewResult(result, checker)) &&
+          !trusted &&
+          !uncallable &&
+          writes.signature(node, name, numericPolicy);
         if (view) {
           signatures.set(name, view);
           for (const part of readParts(node)) checkNames(part);

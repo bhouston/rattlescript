@@ -779,6 +779,8 @@ export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | u
 
 /** The object types around a field, and how many fields may still be read. */
 export interface Reading {
+  /** A numeric typed array field in a record that lives on the heap. */
+  heapView?: (type: ts.Type) => string | undefined;
   /** Every return makes a new literal from scalar inputs or expressions. Only the latter still need cast checks. */
   freshResult?: 'inputs' | 'expressions';
   open: ts.Node[];
@@ -919,7 +921,19 @@ function shapeOf(
   type: ts.TypeNode,
   checker: ts.TypeChecker,
   policy: Policy,
-  { open, budget, all, keys, arrays, lengths, unions, freshResult, follow, opaqueArrays }: Reading = reading(),
+  {
+    open,
+    budget,
+    all,
+    keys,
+    arrays,
+    lengths,
+    unions,
+    freshResult,
+    follow,
+    opaqueArrays,
+    heapView,
+  }: Reading = reading(),
 ): Shape | undefined {
   if (!found) return;
   const { owner, list } = found;
@@ -960,6 +974,7 @@ function shapeOf(
             ...(opaqueArrays && { opaqueArrays }),
             ...(lengths && { lengths }),
             ...(unions && { unions }),
+            ...(heapView && { heapView }),
           },
           all,
           key,
@@ -1153,6 +1168,10 @@ function recordField(
       refuseRestricted(written, checker, policy);
       return { name, sort: 'unknown', refinement: kinds, ...mark };
     }
+  }
+  const view = written && reading?.heapView?.(checker.getNonNullableType(whole));
+  if (view && !indexed && !nilOf(whole).null) {
+    return { name, sort: 'object', refinement: view, ...((optional || nilOf(whole).undefined) && { optional: true }) };
   }
   const list = names ? presentType(propType, checker) : propType;
   if (written && reading?.arrays && reading.keys && !isClassField(prop) && !indexed) {

@@ -58,7 +58,7 @@ import { splitArray } from './lower-strings.js';
 import { joined, literalArgument, widened } from './lower-arrays.js';
 import { typedParameter } from './typed-callbacks.js';
 import { aliasCall } from './lower-math.js';
-import { guardOf, matchInput, nestedPath, objectPath } from './lower-objects.js';
+import { bufferIdentity, guardOf, matchInput, nestedPath, objectPath } from './lower-objects.js';
 import {
   armOf,
   checkFields,
@@ -647,6 +647,7 @@ function libraryField(
   let owner = path;
   for (const key of keys)
     if (lowering.objects.get(owner)?.objects.has(key)) owner = nestedPath(lowering, owner, key, arg);
+    else if (key === '#buffer') owner = bufferIdentity(lowering, owner) ?? fail(arg, 'Expected an ArrayBuffer');
     else owner += '.' + key;
   const own = lowering.fn.params.find((p) => p.name === owner + flag);
   if (own?.sort !== sort)

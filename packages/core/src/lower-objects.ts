@@ -24,6 +24,50 @@ import { isGlobal } from './scopes.js';
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 
+/** A standard ArrayBuffer or SharedArrayBuffer, including either alternative of ArrayBufferLike. */
+export function platformBuffer(type: ts.Type): boolean {
+  if (type.isUnion()) return type.types.every(platformBuffer);
+  const symbol = type.getSymbol();
+  return (
+    !!symbol &&
+    (symbol.name === 'ArrayBuffer' || symbol.name === 'SharedArrayBuffer') &&
+    !!symbol.declarations?.every((d) => platformFile(d.getSourceFile()) || packFile(d.getSourceFile()))
+  );
+}
+
+/** The unobservable identity of an ES buffer, when a comparison or a call needs it. */
+export function bufferIdentity(lowering: Lowering, path: string) {
+  const library = lowering.objects.get(path);
+  if (
+    !library ||
+    packOf(library.file) !== 'es' ||
+    (library !== lowering.libs.get('ArrayBuffer') && library !== lowering.libs.get('SharedArrayBuffer'))
+  )
+    return;
+  const name = path + '.#buffer';
+  if (!lowering.fn.params.some((p) => p.name === name)) lowering.fn.params.push({ name, sort: 'bigint' });
+  return name;
+}
+
+/** Buffer identity includes the length, but distinct buffers can have equal lengths. */
+export function sameBuffer(lowering: Lowering, node: ts.BinaryExpression): Typed | undefined {
+  if (!lowering.objects.size || !ts.isIdentifier(node.left) || !ts.isIdentifier(node.right)) return;
+  const left = lowering.nameOf(node.left);
+  const right = lowering.nameOf(node.right);
+  if (!lowering.objects.has(left) || !lowering.objects.has(right)) return;
+  const loc = location(node);
+  const identity = '.#buffer';
+  if (!bufferIdentity(lowering, left) || !bufferIdentity(lowering, right)) return;
+  const same = (key: string): Expr => ({
+    kind: 'binary',
+    op: '===',
+    left: input(lowering, loc, left + key, guardOf(lowering, left)),
+    right: input(lowering, loc, right + key, guardOf(lowering, right)),
+    loc,
+  });
+  return { sort: 'boolean', expr: { kind: 'binary', op: '&&', left: same(identity), right: same('.byteLength'), loc } };
+}
+
 // Every field with a scalar type is an input of the function.
 export function libraryInputs(name: string, library: Library, mixed: boolean, at: ts.Node): Param[] {
   return [...library.fields].flatMap(([field, { nullable, state, ...info }]) => {

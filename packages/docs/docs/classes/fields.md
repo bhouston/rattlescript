@@ -317,7 +317,7 @@ A method or a constructor can also make a new typed array, as in `this.items = n
 
 - An index outside the array is an error, although JavaScript ignores such a write and reads `undefined`.
 - An `@invariant` can use the length but not the elements.
-- Methods of typed arrays, such as `fill`, `set` and `slice`, and typed arrays of bigints are unsupported. `new Uint32Array(x)` needs a number for `x`, not an array or a buffer.
+- A statement such as `this.items.fill(value)` writes every element of a numeric typed array field. Start and end positions, `set`, `slice` and typed arrays of bigints are unsupported. `new Uint32Array(x)` needs a number for `x`, not an array or a buffer.
 - Nothing may detach or resize the buffer, or change it from another thread.
 
 ## Read an array of objects in a method
