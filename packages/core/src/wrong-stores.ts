@@ -1498,7 +1498,7 @@ export function wrongStores(
   // A wrong member of a literal says nothing about its siblings or the object itself.
   const missing = new Map<ts.Node, Set<string>>();
   // In a source checkout the annotation helpers compare Array.prototype methods by identity.
-  const helpers = fileURLToPath(new URL('./annotations', import.meta.url)) + '.ts';
+  const helpers = fileURLToPath(new URL('./annotations', import.meta.url)).replaceAll('\\', '/') + '.ts';
   let exposedPrototype: boolean | undefined;
   const prototypeAccess = () =>
     (exposedPrototype ??= [...files, ...apart].some((file) => file.fileName !== helpers && mentionsPrototype(file)));
