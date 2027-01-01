@@ -1096,6 +1096,26 @@ export function boundField(path: RecordPath, shape: Shape, element: ts.BindingEl
   return missing(element, symbol, checker);
 }
 
+export function onlyReadsLength(name: ts.Identifier, root: ts.Node, checker: ts.TypeChecker) {
+  const symbol = checker.getSymbolAtLocation(name);
+  if (!symbol) return false;
+  let seen = false;
+  const other = (node: ts.Node): boolean => {
+    if (ts.isIdentifier(node) && node !== name && valueSymbol(node, checker) === symbol) {
+      const access = node.parent;
+      seen = true;
+      return (
+        !ts.isPropertyAccessExpression(access) ||
+        access.expression !== node ||
+        access.name.text !== 'length' ||
+        writtenUse(access)
+      );
+    }
+    return !!ts.forEachChild(node, other);
+  };
+  return !other(root) && seen;
+}
+
 /** Project a conditional array to its length only if every use reads that field.
  * The singleton arm still evaluates its element under the original guard.
  */
@@ -1119,23 +1139,7 @@ function chosenLength(lowering: Lowering, d: ts.VariableDeclaration, scope: Scop
     !checker.isArrayType(checker.getTypeAtLocation(field))
   )
     return;
-  const symbol = checker.getSymbolAtLocation(d.name);
-  if (!symbol) return;
-  let seen = false;
-  const other = (node: ts.Node): boolean => {
-    if (ts.isIdentifier(node) && node !== d.name && valueSymbol(node, checker) === symbol) {
-      const access = node.parent;
-      seen = true;
-      return (
-        !ts.isPropertyAccessExpression(access) ||
-        access.expression !== node ||
-        access.name.text !== 'length' ||
-        writtenUse(access)
-      );
-    }
-    return !!ts.forEachChild(node, other);
-  };
-  if (other(d.parent.parent.parent) || !seen) return;
+  if (!onlyReadsLength(d.name, d.parent.parent.parent, checker)) return;
   const value = recordValue(lowering, field, scope, executable);
   if (value?.sort !== 'unknown') return;
   const test = lowering.condition(choice.condition, scope, executable);

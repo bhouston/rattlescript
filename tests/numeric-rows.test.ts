@@ -159,6 +159,35 @@ export function f(m) { return m[0][0]; }`,
   expect(await f('Object.is(result, m[0][0])')).toMatchObject({ verified: ['f'], diagnostics: [] });
   expect((await f('result === m[0][0]')).verified).toEqual([]);
 });
+test('a row selected in a for-of stays in the original table', async () => {
+  const code = `/**
+ * @param {int} movement
+ * @returns {number}
+ * @requires 2 <= movement && movement <= 123
+ * @ensures 0 <= result && result <= 175
+ */
+export function decode(movement) {
+  const bands = [
+    [2, 0.125, 0.125],
+    [39, 15, 1],
+    [94, 70, 2],
+  ];
+  let band = bands[0];
+  /** @invariant band[0] <= movement && 0 <= band[1] && 0 <= band[2] */
+  for (const candidate of bands) if (movement >= candidate[0]) band = candidate;
+  const [firstCode, firstKt, stepKt] = band;
+  return firstKt + (movement - firstCode) * stepKt;
+}`;
+  const result = await check(code, true);
+  expect(result.diagnostics).toEqual([]);
+  expect(result.verified).toContain('decode');
+  expect(
+    (
+      await check(code.replace('2 <= movement && movement <= 123', 'movement === 2').replace('<= 175', '<= 0'), true)
+    ).diagnostics.map((d) => d.message),
+  ).toContain('Postcondition failed');
+  expect((await check(code.replace('bands[0]', 'bands[3]'), true)).verified).not.toContain('decode');
+});
 
 test('a JavaScript matrix shares its rows with an output vector', async () => {
   const text = `/** @param {number[][]} a
