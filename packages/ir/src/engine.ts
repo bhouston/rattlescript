@@ -2481,6 +2481,16 @@ class Execution {
     return z;
   }
 
+  /** Where this guard holds the term equals the given safe integer, ignoring the sign of zero. */
+  private safePart(x: fp.FloatTerm) {
+    if (x.integer) return { guard: this.ctx.Bool.val(true), z: x.integer.z };
+    if (x.partly && x.guardedSum) {
+      const { guard, z } = x.guardedSum;
+      return { guard: guard.and(safe(z)), z };
+    }
+    if (this.checked(x.z)) return { guard: this.isSafe(x), z: this.project(x.z) };
+  }
+
   private projected(x: fp.FloatTerm): Arith {
     const sum = x.guardedSum;
     return sum
@@ -4239,6 +4249,12 @@ class Execution {
       // The low 32 bits are those of ToInt32. The mask excludes the sign bit.
       if (Number.isInteger(Math.log2(literal + 1)))
         return { sort: 'number', z: low.mod(literal + 1), ...bits('int32') };
+      // A contiguous field is one residue shifted into position. This
+      // keeps the relation to a quotient when the next shift extracts it.
+      const unit = literal & -literal;
+      const range = literal / unit + 1;
+      if (Number.isInteger(Math.log2(range)))
+        return { sort: 'number', z: a.z.div(unit).mod(range).mul(unit), ...bits('int32') };
       let z: Arith = this.ctx.Int.val(0);
       for (let bit = 0; bit < 31; bit++) {
         const power = 2 ** bit;
@@ -4742,6 +4758,19 @@ class Execution {
             );
             if (e.op === '===' || e.op === 'is') this.equalities.push({ op: e.op, left: a.z, right: b.z, test });
             if (sufficient) this.relaxed.push([rounded, this.ctx.Bool.const('#rounded' + this.relaxed.length)]);
+            if (e.op !== 'is' && !a.integer && !b.integer && (a.guardedSum || b.guardedSum)) {
+              const x = this.safePart(a),
+                y = this.safePart(b);
+              const exact = x && y && compareIntegers(e.op, x.z, y.z);
+              if (exact)
+                return bool(
+                  this.ctx.If(
+                    x.guard.and(y.guard),
+                    exact,
+                    this.orFree(test, this.ctx.Bool.const('#compared' + test.id())),
+                  ),
+                );
+            }
             // In the safe-integer case use the same projection as a later
             // narrowing. This keeps index and range proofs in integer arithmetic.
             if (e.op !== 'is' && !!a.integer !== !!b.integer) {
@@ -4884,6 +4913,17 @@ class Execution {
             const nonnegative = e.op === '+' && x.nonnegative && y.nonnegative;
             if (nonnegative || (first && second))
               result.sum = { z: e.op === '+' ? x.z.add(y.z) : x.z.sub(y.z), nonnegative };
+          }
+          // A masked digit times a whole power of two, or the addition of
+          // that product to a checked accumulator. Keep every intermediate guard.
+          if (result && (e.op === '*' || e.op === '+') && (a.guardedSum || b.guardedSum)) {
+            const x = this.safePart(a),
+              y = this.safePart(b);
+            if (x && y) {
+              const z = e.op === '*' ? x.z.mul(y.z) : x.z.add(y.z);
+              result.guardedSum = { guard: x.guard.and(y.guard), z };
+              result.partly = true;
+            }
           }
           if (result && (e.op === '+' || e.op === '-') && !!leftPart !== !!rightPart) {
             const operand = leftPart ? b : a;
@@ -5102,7 +5142,10 @@ class Execution {
           if (value.sort === 'float64') {
             if (e.method === 'isInteger' && this.executing && !this.inClause && narrowsNumbers(this.executing))
               this.integerTests.add(value.z.id());
-            if (e.method === 'isSafeInteger') this.checkedIntegers.add(value.z.id());
+            if (e.method === 'isSafeInteger') {
+              this.checkedIntegers.add(value.z.id());
+              if (value.guardedSum && value.partly) return bool(this.isSafe(value));
+            }
             const test = fp.classify(e.method, value);
             // Whether a sum of rounded values is whole depends only on its size. Only a proof uses this.
             if (value.integral && !value.bits && !this.quantifierDepth && /^is(Safe)?Integer$/.test(e.method)) {
@@ -6882,7 +6925,7 @@ class Execution {
           leak.loc,
           leak.path,
         );
-    // An explicit false guarantee asks us to prove that there is no normal return.
+    // For a literal boolean contract on a never helper, prove that there is no normal return.
     // Keep every check in the throw expression and check the fallthrough path as usual.
     const guarantee = fn.ensures.length === 1 && fn.ensures[0]!.expr;
     const noReturn =
@@ -6892,7 +6935,7 @@ class Execution {
       throws &&
       guarantee &&
       guarantee.kind === 'literal' &&
-      guarantee.value === false;
+      typeof guarantee.value === 'boolean';
     if (noReturn)
       exits.push({ loc, env: inner, path: fallthrough, result: { sort: 'boolean', z: this.ctx.Bool.val(true) } });
     if (!exits.length)

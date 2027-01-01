@@ -1208,10 +1208,29 @@ export function guard(message:string):void { if (message !== '') throw new Error
     diagnostics: [{ file: normal, line: 1, message: 'Postcondition failed', counterexample: { message: '""' } }],
   });
   expect(
-    await check(`/** @ensures true */
+    await check(`/** @ensures message === "" */
 export function fail(message:string):never { throw new Error(message); }`),
   ).toEqual({
     verified: [],
     messages: ['Every path throws, so there is no result to check'],
+  });
+});
+
+test('a literal true contract on a never arrow checks the throw and reports no normal return', async () => {
+  const file = fixture(`/** @ensures true */
+ export const fail = (text:string):never => {throw new Error(text)}`);
+  expect(await verify([file])).toMatchObject({ verified: ['fail'], mayThrow: ['fail'], diagnostics: [] });
+  expect(
+    await check(`/** @ensures true */
+export function fail(message:string):never { throw new Error(message); }`),
+  ).toEqual({
+    verified: ['fail'],
+    messages: [],
+  });
+  const unsafe = fixture(`/** @ensures true */
+ export const fail = (xs:string[]):never => {throw new Error(xs[0])}`);
+  expect(await verify([unsafe])).toMatchObject({
+    verified: [],
+    diagnostics: [{ message: 'Array index out of bounds' }],
   });
 });

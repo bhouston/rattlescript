@@ -25,7 +25,7 @@ sidebar_label: Common rejections
 | An `enum`                                              | [A union of the values](../unsupported.md#enums), and a constant for each one                                                       |
 | `async` code outside the subset                        | [Await the data in one function and compute in another](#unsupported-statement-or-unsupported-expression).                          |
 
-For a feature that is left out by decision, such as `arguments` or `with`, see [Unsupported features](../unsupported.md). To read a counterexample or a solver model, see [Diagnostics](../diagnostics.md).
+If the message names a store in another line or file, see [Patterns that do not verify](../patterns.md). For a feature that is left out by decision, such as `arguments` or `with`, see [Unsupported features](../unsupported.md). To read a counterexample or a solver model, see [Diagnostics](../diagnostics.md).
 
 ## `Unsupported statement` or `Unsupported expression`
 
