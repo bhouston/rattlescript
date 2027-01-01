@@ -2275,9 +2275,86 @@ export class Methods {
     if (wrong) throw new Error(wrong);
     this.checkMember(cls, member, cls, true);
     for (const { computed } of this.writers([cls]))
-      if (computed.some((target) => !freshObject(target)))
+      if (computed.some((target) => !freshObject(target) && this.registryWrite(member)?.left.expression !== target))
         throw new Error(label + ' may be replaced by a computed write');
     return member;
+  }
+
+  /** A static method stores one instance in an initially empty registry.
+   * Its key and value are plain parameters. No code can replace the registry
+   * or supply a different one through an override. */
+  registryWrite(method: ts.MethodDeclaration) {
+    const cls = method.parent;
+    if (
+      !ts.isClassDeclaration(cls) ||
+      !cls.name ||
+      !isStaticMember(method) ||
+      !method.body ||
+      cls.members.some(ts.isAccessor)
+    )
+      return;
+    const [first, last, moreStatements] = method.body.statements;
+    if (
+      !first ||
+      !last ||
+      moreStatements ||
+      !ts.isExpressionStatement(first) ||
+      !ts.isReturnStatement(last) ||
+      !last.expression ||
+      !ts.isIdentifier(last.expression)
+    )
+      return;
+    const write = first.expression;
+    if (
+      !ts.isBinaryExpression(write) ||
+      write.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !ts.isElementAccessExpression(write.left) ||
+      !ts.isIdentifier(write.right)
+    )
+      return;
+    const entry = write.left;
+    const target = entry.expression;
+    if (
+      !ts.isPropertyAccessExpression(target) ||
+      target.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+      !ts.isIdentifier(entry.argumentExpression) ||
+      last.expression.text !== entry.argumentExpression.text
+    )
+      return;
+    const key = target.name.text;
+    const [field, ...more] = cls.members.filter((m) => isStaticMember(m) && m.name && couldBe(m.name, key));
+    if (
+      !field ||
+      more.length ||
+      cls.members.find(isStaticMember) !== field ||
+      !ts.isPropertyDeclaration(field) ||
+      !field.initializer ||
+      !ts.isObjectLiteralExpression(field.initializer) ||
+      field.initializer.properties.length ||
+      ts.getDecorators(field)?.length ||
+      cls.heritageClauses ||
+      [...this.subclasses(cls, () => true)].length
+    )
+      return;
+    const type = commentType(field);
+    const index = enclosingParameter(entry.argumentExpression);
+    const value = enclosingParameter(write.right);
+    if (
+      !type ||
+      !ts.isTypeReferenceNode(type) ||
+      type.typeName.getText() !== 'Record' ||
+      type.typeArguments?.length !== 2 ||
+      type.typeArguments[0]!.kind !== ts.SyntaxKind.StringKeyword ||
+      type.typeArguments[1]!.getText() !== cls.name.text ||
+      !index ||
+      commentType(index)?.kind !== ts.SyntaxKind.StringKeyword ||
+      !value ||
+      commentType(value)?.getText() !== cls.name.text
+    )
+      return;
+    for (const writes of this.writers([cls]))
+      if (writes.properties.has(key) || writes.changesPrototype || writes.unnamed.some((t) => t !== target)) return;
+    return { left: entry, write };
   }
 
   /** What can change the static members of a class. */

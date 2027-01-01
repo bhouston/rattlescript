@@ -4364,6 +4364,16 @@ function lowerWith(
       const operator = assignment ? node.operatorToken.kind : node.operator;
       const op = compoundOperator(operator);
       if (!op && operator !== ts.SyntaxKind.EqualsToken) return;
+      // Static registry contents are opaque. Only a standalone method can
+      // write the registry, so no caller can assume that it stays unchanged.
+      if (
+        !expanded &&
+        !part &&
+        ts.isMethodDeclaration(method) &&
+        ts.isElementAccessExpression(left) &&
+        methods.registryWrite(method)?.write.getText() === node.getText()
+      )
+        return [];
       if (!op && ts.isPropertyAccessExpression(left) && isEmptyArray(right)) {
         const stored = storedArrays.get(left);
         const sort = stored && scope.get(stored.name);
