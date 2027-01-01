@@ -266,6 +266,10 @@ export function some<T>(xs: readonly T[], test: (x: T, i: number) => boolean): b
 - A callback may have trailing optional parameters if every call omits them. For example, call `translate(key, fallback)` when its third parameter is `options?: object`.
 - Unsupported: rest parameters, a parameter that can be `undefined`, values that can be `null`, overloads, a type alias with type parameters, `test.call(...)`, passing a parameter with `@pure` on to an array method, methods of classes, and `.vts` files.
 
+### A replaceable module callback
+
+A parameterless wrapper can return a call to a module variable such as `let source: () => number = () => 0`. Each assignment must be the whole body of a setter that stores a parameter of the same type. VerifyScript leaves that setter unchecked and lists the callback's return type as an assumption. The callback can throw or return any number, including `NaN`. The wrapper's postconditions can only refer to its result. Other checked functions cannot call the wrapper because the callback can change shared state.
+
 ### A callback on a fallback object
 
 Freezing a default object does not restrict the callback on an object supplied by the caller. If the callback always returns the same value for the same arguments without changing anything, pass it as a separate parameter and name it with `@pure`. Choose the default before calling the checked function.

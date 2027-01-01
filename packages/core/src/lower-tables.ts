@@ -208,7 +208,7 @@ export function tableRead(
     return once(lowering, argumentOf(argument!), (key) => {
       const matches = (entry: Table['entries'][number]) => {
         const item = entry.key ?? entry.value;
-        return sameValueZero(lowering, node, [item, value(item, entry.part)], [argument!, key]);
+        return sameValueZero(lowering, node, [item, value(item, entry.key ? undefined : entry.part)], [argument!, key]);
       };
       return method === 'get' ? lookup(table, missing, matches) : { sort: 'boolean', expr: any(entries.map(matches)) };
     });

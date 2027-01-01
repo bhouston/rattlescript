@@ -53,11 +53,11 @@ test.each([
     'old() can read only scalar parameters here. It can read an object or array only in @ensures of class methods, of async functions and of functions that change an object parameter',
   ],
   [
-    fn('number', 'Promise<number>', 'true', 'return (await Promise.resolve(x)) + 0;').replace(
+    fn('number', 'Promise<number>', 'true', 'const values = await Promise.resolve([x]); return values.length;').replace(
       'export function',
       'export async function',
     ),
-    'Unsupported await of Promise.resolve(x). Await a parameter of the type Promise<T>, a call of an async function with a contract, or a value that is not an object',
+    'Unsupported await of Promise.resolve([x]). Await a parameter of the type Promise<T>, a call of an async function with a contract, or a value that is not an object',
   ],
   [
     fn('number', 'number', 'result === x', 'do { return x; } while (true);'),

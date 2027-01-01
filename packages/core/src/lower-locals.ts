@@ -1,3 +1,4 @@
+import { recordShape } from './records.js';
 import { marker } from './contract-expression.js';
 import ts from 'typescript';
 import { inlineTuple, innerDeclaration } from './local-functions.js';
@@ -72,7 +73,7 @@ import { binary as scalarBinary, common, compoundOperator, numeric, truth, type 
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 import { moduleVariable } from './lower-math.js';
-import { assignedFirst, checkArrayBinding, localDeclaration } from './var-scope.js';
+import { assignedFirst, checkArrayBinding, localDeclaration, moduleRecord, snapshotReads } from './var-scope.js';
 import { parsedLocal } from './schema-parses.js';
 import { commentType } from './syntax.js';
 
@@ -104,6 +105,51 @@ function checkLocalRange(type: ts.TypeNode, checker: ts.TypeChecker, record?: St
       for (const field of node.members) if (ts.isPropertySignature(field) && field.type) visit(field.type, true);
   };
   visit(type, false);
+}
+
+// A copy keeps its own presence flag. A later read of the module slot can yield another record.
+function moduleSnapshot(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  if (
+    lowering.projected ||
+    !d.initializer ||
+    !ts.isIdentifier(d.initializer) ||
+    !ts.isIdentifier(d.name) ||
+    d.type ||
+    (d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const ||
+    d.parent.parent.parent !== lowering.declaration.body
+  )
+    return;
+  const { checker } = lowering;
+  const type = moduleRecord(checker.getSymbolAtLocation(d.initializer)?.valueDeclaration, checker);
+  if (!type) return;
+  if (!snapshotReads(d.name, d.parent.parent.parent, checker))
+    fail(d, 'A module record may change. Test for undefined and read each field once without passing the record on');
+  const sort = recordShape(type, checker, lowering.policy);
+  if (!sort || !sort.every((field) => field.sort === 'string')) return;
+  const name = '#snapshot' + d.pos;
+  const nil = 'boolean|undefined';
+  const loc = location(d);
+  const expr: Expr = {
+    kind: 'conditional',
+    test: { kind: 'apply', name: '#present', sort: 'boolean', args: [], fresh: true, loc },
+    yes: convert({ sort: 'boolean', expr: { kind: 'literal', value: true, loc } }, nil, d),
+    else: convert(nothing(undefined, loc), nil, d),
+    loc,
+  };
+  const made: Stmt[] = [{ kind: 'const', name, expr, loc }];
+  scope.set(name, nil);
+  for (const field of sort) {
+    const key = name + '.' + field.name;
+    scope.set(key, 'string');
+    made.push({
+      kind: 'const',
+      name: key,
+      loc,
+      expr: { kind: 'apply', name: '#moduleField', sort: 'string', args: [], fresh: true, loc },
+    });
+  }
+  bindPath(lowering, d.name, { name, sort, nil }, scope);
+  return made;
 }
 
 export function variables(lowering: Lowering, list: ts.VariableDeclarationList, scope: Scope, ghost: boolean): Stmt[] {
@@ -158,7 +204,8 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       !ghost &&
       (undefinedLocal(lowering, d, scope) ??
         (d.initializer &&
-          (parsedLocal(lowering, d, scope) ??
+          (moduleSnapshot(lowering, d, scope) ??
+            parsedLocal(lowering, d, scope) ??
             missingLocal(lowering, d, scope) ??
             mergedLocal(lowering, d, scope) ??
             objectLocal(lowering, d, scope) ??
@@ -477,6 +524,17 @@ export function assign(
     (ts.isPostfixUnaryExpression(update) || ts.isPrefixUnaryExpression(update)) && compoundOperator(update.operator)
       ? update
       : undefined;
+  // A direct store of an ordinary record parameter has no expression effects. Each subsequent
+  // read already allows every possible value, so no state is carried into another call.
+  if (
+    !target &&
+    !saved &&
+    !lowering.projected &&
+    assignment &&
+    ts.isIdentifier(assignment.left) &&
+    moduleRecord(checker.getSymbolAtLocation(assignment.left)?.valueDeclaration, checker)
+  )
+    return [];
   const ofModule =
     !target &&
     !ts.isIdentifier(unwrap(update)) &&

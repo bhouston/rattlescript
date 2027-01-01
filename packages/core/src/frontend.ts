@@ -68,6 +68,7 @@ import {
   inferredFields,
   jsdocFields,
   recordFields,
+  namedResult,
   presentType,
   recordShape,
   extraFields,
@@ -172,6 +173,7 @@ import { matchRead, matchReads, patternArgument } from './lower-matches.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { dictionaryPresence, lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
 import { mathConstant } from './numeric-limits.js';
+import { changed } from './field-types.js';
 import { isGlobal, namesOf } from './scopes.js';
 import {
   returnedCollection,
@@ -298,6 +300,7 @@ import {
   inexactPower,
   inertArrowBinding,
   isModuleValue,
+  writeOnlyMap,
   loadsNothing,
   moduleValue,
   constantText,
@@ -353,7 +356,8 @@ import type { LibraryImport, LibraryImports, LibraryUse } from './library-import
 import { predicateClaims } from './type-predicates.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import type { browserArguments, BuiltinWrite } from './wrong-stores.js';
-import { checkVars, isModule, numberVariable } from './var-scope.js';
+import { checkVars, isModule, moduleRecord, numberVariable } from './var-scope.js';
+import { providerCall, providerSetter } from './module-provider.js';
 import {
   isParse,
   namesType,
@@ -733,6 +737,40 @@ function optionalArray(lowering: Lowering, node: ts.Expression, scope: Scope, mo
   return other ? coalesce(node, value, other) : value;
 }
 
+// The host supplies the module URL. The object itself is writable, so every use in this
+// module must just read the URL. A projection cannot establish that restriction.
+function moduleUrl(node: ts.Expression, lowering: Lowering): Typed | undefined {
+  const meta = (n: ts.Node) => ts.isMetaProperty(n) && n.keywordToken === ts.SyntaxKind.ImportKeyword;
+  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'url' || !meta(node.expression)) return;
+  const file = node.getSourceFile();
+  if (
+    lowering.projected ||
+    isNative(file) ||
+    !builtIn(lowering.checker.getSymbolAtLocation(node.name)?.valueDeclaration)
+  )
+    return;
+  const unsafe = (n: ts.Node): boolean => {
+    if (meta(n)) {
+      const access = n.parent;
+      if (!ts.isPropertyAccessExpression(access) || access.name.text !== 'url' || changed(access)) return true;
+      let use: ts.Node = access;
+      while (
+        ts.isParenthesizedExpression(use.parent) ||
+        ts.isAsExpression(use.parent) ||
+        ts.isNonNullExpression(use.parent)
+      )
+        use = use.parent;
+      return ts.isForOfStatement(use.parent) || ts.isForInStatement(use.parent);
+    }
+    return !!ts.forEachChild(n, unsafe);
+  };
+  if (unsafe(file)) fail(node, 'Cannot read import.meta.url because the module can change import.meta');
+  return {
+    sort: 'string',
+    expr: { kind: 'apply', name: '#import.meta.url', sort: 'string', args: [], fresh: true, loc: location(node) },
+  };
+}
+
 // The same answer for each call, because an engine has a built-in or not.
 function nativeProbe(node: ts.Expression): Typed | undefined {
   if (!ts.isCallExpression(node) || node.expression.getText() !== nativeCall) return;
@@ -803,8 +841,51 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   // The variable can also hold null or undefined, and an assignment has the type of the value alone.
   if (updated) return isAssignment(node) ? narrowed(lowering, node, updated, mode) : updated;
   if (use.position) return recordCall(lowering, node as ts.CallExpression, scope, mode)!;
+  if (
+    lowering.projected &&
+    ts.isIdentifier(node) &&
+    node.text === '__DEV__' &&
+    ts.isIfStatement(node.parent) &&
+    node.parent.expression === node &&
+    platformGlobal(node, checker) &&
+    !scope.has(node.text)
+  )
+    return {
+      sort: 'boolean',
+      expr: { kind: 'apply', name: '#build.__DEV__', sort: 'boolean', args: [], fresh: true, loc: location(node) },
+    };
   const ofModule = moduleVariable(lowering, node, scope, mode);
   if (ofModule) return ofModule;
+  if (ts.isCallExpression(node) && providerCall(lowering.declaration, checker) === node) {
+    if (lowering.proofContext(mode) || lowering.fn.spec || lowering.fn.lemma || (!float64 && !mixed))
+      fail(node, 'A replaceable module function needs executable float64 code');
+    const name = node.expression.getText();
+    const loc = location(node);
+    return {
+      sort: 'float64',
+      expr: {
+        kind: 'external',
+        receiver: '',
+        args: [],
+        loc,
+        spec: {
+          name,
+          params: [],
+          fields: new Set(),
+          float64: true,
+          sort: 'float64',
+          requires: [],
+          ensures: [],
+          throws: true,
+          declaration: {
+            name,
+            ...loc,
+            declaration: 'Every replacement callback returns a number if it returns normally.',
+          },
+        },
+      },
+    };
+  }
   const methodThere = methodTest(node, checker);
   if (methodThere !== undefined)
     return { sort: 'boolean', expr: { kind: 'literal', value: methodThere, loc: location(node) } };
@@ -812,6 +893,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (asked) return asked;
   const own =
     intlProbe(lowering, node, scope) ??
+    moduleUrl(node, lowering) ??
     nativeProbe(node) ??
     methods?.expression(lowering, node, scope, mode, use) ??
     awaited(lowering, node, scope, mode, use) ??
@@ -1432,8 +1514,7 @@ function standardError(node: ts.Expression, checker: ts.TypeChecker) {
   );
 }
 
-// Only an empty, undecorated subclass has the inherited constructor and
-// no field initializers or other application code to run on the throw path.
+// Plain static methods do not change the inherited constructor or run on the throw path.
 function inheritedError(node: ts.Identifier, checker: ts.TypeChecker) {
   const call = node.parent;
   if (!ts.isNewExpression(call) || call.expression !== node || !ts.isThrowStatement(call.parent)) return;
@@ -1444,7 +1525,13 @@ function inheritedError(node: ts.Identifier, checker: ts.TypeChecker) {
     !cls.name ||
     !ts.isSourceFile(cls.parent) ||
     cls.parent.isDeclarationFile ||
-    cls.members.length ||
+    cls.members.some(
+      (m) =>
+        !ts.isMethodDeclaration(m) ||
+        !ts.isIdentifier(m.name) ||
+        !m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) ||
+        ts.getDecorators(m)?.length,
+    ) ||
     ts.getDecorators(cls)?.length ||
     cls.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)
   )
@@ -1921,6 +2008,20 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     }
     const cancelled = cancelTimer(lowering, call, scope);
     if (cancelled) return cancelled;
+    if (
+      ts.isPropertyAccessExpression(call.expression) &&
+      ts.isIdentifier(call.expression.expression) &&
+      writeOnlyMap(call.expression.expression, checker)
+    ) {
+      // The arguments still run, including any bounds checks or preconditions.
+      return call.arguments.map((arg, i) => ({
+        loc: location(arg),
+        kind: 'const',
+        name: `#cache:${node.pos}:${i}`,
+        expr: lowering.expression(arg, scope, executable).expr,
+        calls: true,
+      }));
+    }
     const updated = collectionUpdate(lowering, call, scope);
     if (updated) return updated;
     const dated = dateUpdate(lowering, call, scope);
@@ -3047,7 +3148,11 @@ export function lower(
   // A top-level `let` with an arrow function is a function only while no code gives it another value.
   const stableArrow = (use: ts.Identifier, d: ts.Declaration | undefined) => {
     const unstable = d && !projected && names.has(d) && !inTypeQuery(use) && unstableArrow(d, checker);
-    if (unstable) fail(use, unstable);
+    if (unstable) {
+      const fn = ts.findAncestor(use, ts.isFunctionLike);
+      if (fn && providerCall(fn, checker)?.expression === use) return;
+      fail(use, unstable);
+    }
   };
   // Every name of a module that a function uses must lead to a checked declaration or to one of a package. The types
   // that it uses can name others.
@@ -3121,10 +3226,12 @@ export function lower(
       // `typeof limit` as a type only reads the type.
       if (
         d &&
+        !writeOnlyMap(node, checker) &&
         sources.includes(d.getSourceFile()) &&
         isModuleValue(d) &&
         !constants.has(d) &&
-        numberVariable(d, checker) !== undefined
+        numberVariable(d, checker) !== undefined &&
+        (projected || !moduleRecord(d, checker))
       )
         if (
           !ts.findAncestor(node, ts.isTypeNode) &&
@@ -3279,6 +3386,17 @@ export function lower(
           checker.getSymbolAtLocation(node.expression)?.declarations?.some((d) => d.getSourceFile() === file)
         )
           return;
+        if (
+          !projected &&
+          ts.isFunctionDeclaration(node) &&
+          providerSetter(node, checker) &&
+          !statesContract(node, checker)
+        ) {
+          unsupported.add(owner!);
+          unread.add(file);
+          skipped++;
+          return;
+        }
         const unstable = !projected && unstableArrow(item, checker);
         if (unstable) {
           if (statesContract(node, checker)) fail((item as ts.VariableDeclaration).name, unstable);
@@ -3396,7 +3514,37 @@ export function lower(
           assumed.add(name);
           checkTrusted(node, checker, library);
         }
-        if (isAsync(node) || givesPromise(node)) checkAsync(node, checker, trusts || !!external);
+        const settled =
+          isAsync(node) && !isGenerator(node) && !trusts && !external && node.type && resultAnnotation(node, checker);
+        const record = settled && (ts.isTypeLiteralNode(settled) ? settled : namedResult(settled, checker));
+        const freshRecord =
+          !!record &&
+          !!fulfilled(returnType(node, checker), checker) &&
+          record.members.length > 0 &&
+          record.members.every(
+            (p) =>
+              ts.isPropertySignature(p) &&
+              !p.questionToken &&
+              p.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword) &&
+              p.type &&
+              [
+                ts.SyntaxKind.StringKeyword,
+                ts.SyntaxKind.BooleanKeyword,
+                ts.SyntaxKind.NumberKeyword,
+                ts.SyntaxKind.BigIntKeyword,
+              ].includes(p.type.kind),
+          ) &&
+          returnsLiterals(node, (o) =>
+            o.properties.every(
+              (p) =>
+                (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) &&
+                ts.isIdentifier(p.name) &&
+                p.name.text !== 'then' &&
+                p.name.text !== '__proto__',
+            ),
+          );
+        if (isAsync(node) || givesPromise(node))
+          checkAsync(node, checker, trusts || !!external, undefined, false, freshRecord);
         const trusted = external?.trusted ?? (trusts ? trustedDeclaration(node, name) : undefined);
         const objects: Libraries = new Map();
         const records: NonNullable<Fn['records']> = [];
@@ -4129,7 +4277,7 @@ export function lower(
                     checker,
                     numericPolicy.defaultSort,
                     fail,
-                    trusts,
+                    trusts || freshRecord,
                   ));
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
         // Only the check of the body can show that a result of type `T[]` is a new array.

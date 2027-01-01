@@ -24,7 +24,7 @@ import {
 import { boundNames, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode, Signature, Use } from './lowering.js';
-import { overloaded, valueSymbol } from './module-scope.js';
+import { implementation, overloaded, valueSymbol } from './module-scope.js';
 import { unreadInstance } from './read-keys.js';
 import type { Typed } from './scalar.js';
 import { parameterType, resultType, returnType } from './signature-types.js';
@@ -100,6 +100,19 @@ export function resultAnnotation(node: ts.SignatureDeclaration, checker: ts.Type
 
 const inPackage = (node: ts.Node) => node.getSourceFile().isDeclarationFile;
 
+function forwardingCall(node: ts.Node) {
+  if (!ts.isFunctionDeclaration(node) || !node.body || !node.type || !promised(node.type) || isAsync(node)) return;
+  const last = node.body.statements.at(-1);
+  if (
+    last &&
+    ts.isReturnStatement(last) &&
+    last.expression &&
+    ts.isCallExpression(last.expression) &&
+    ts.isIdentifier(last.expression.expression)
+  )
+    return last.expression;
+}
+
 /**
  * Whether a call of the function gives a promise, whose value the contract describes. No check reads the body of a
  * function with `@trusted` or of a package, so there the declared type says it.
@@ -107,7 +120,7 @@ const inPackage = (node: ts.Node) => node.getSourceFile().isDeclarationFile;
 export function givesPromise(node: ts.SignatureDeclaration): boolean {
   if (isAsync(node)) return !isGenerator(node);
   const written = node.type ?? commentReturnType(node);
-  return !!written && !!promised(written) && (inPackage(node) || !!trustedBody(node));
+  return !!written && !!promised(written) && (inPackage(node) || !!trustedBody(node) || !!forwardingCall(node));
 }
 
 /**
@@ -495,13 +508,59 @@ export function checkAsync(
   method?: (param: ts.ParameterDeclaration) => boolean,
   /** The method makes an array of plain objects and gives it without a wait. */
   objects = false,
+  freshRecord = false,
 ) {
   const atOnce = !!method && runsAtOnce(node, checker);
+  const forwarded = !trusted && forwardingCall(node);
+  if (forwarded && ts.isFunctionDeclaration(node)) {
+    const target = valueSymbol(forwarded.expression, checker)?.valueDeclaration;
+    const params = node.parameters.map((p) => p.name.getText());
+    const contractOnly = node
+      .body!.statements.slice(0, -1)
+      .every(
+        (s) =>
+          ts.isExpressionStatement(s) &&
+          ts.isCallExpression(s.expression) &&
+          ['requires', 'ensures'].includes(marker(checker, s.expression) ?? ''),
+      );
+    if (
+      !target ||
+      !ts.isFunctionDeclaration(target) ||
+      !isAsync(target) ||
+      !target.body ||
+      !contractOnly ||
+      !node.parameters.every(
+        (p) => ts.isIdentifier(p.name) && !p.initializer && immutable(checker.getTypeAtLocation(p)),
+      ) ||
+      !forwarded.arguments.every((a) => ts.isIdentifier(a) && params.includes(a.text))
+    )
+      fail(forwarded, 'Forward a call of a checked async function directly with primitive parameters');
+  }
   if (ts.getEffectiveTypeParameterDeclarations(node).length)
     fail(node, 'Type parameters are unsupported in an async function, because a value of such a type can be a promise');
-  if (overloaded(node)) fail(node, 'Overloads are unsupported on an async function. Write one signature');
+  if (overloaded(node)) {
+    // The implementation contract describes fulfillment. Each call checks the overload's narrower result.
+    const scalar = (fn: ts.FunctionDeclaration) => {
+      const result = fulfilled(returnType(fn, checker), checker);
+      return (
+        !fn.typeParameters &&
+        !!result &&
+        immutable(result) &&
+        fn.parameters.every((p) => immutable(checker.getTypeAtLocation(p)))
+      );
+    };
+    if (
+      !ts.isFunctionDeclaration(node) ||
+      !ts.isSourceFile(node.parent) ||
+      trusted ||
+      !scalar(node) ||
+      !node.parent.statements.some((s) => implementation(s) === node) ||
+      node.parent.statements.some((s) => ts.isFunctionDeclaration(s) && implementation(s) === node && !scalar(s))
+    )
+      fail(node, 'Overloads are unsupported on an async function. Write one signature');
+  }
   if (isGenerator(node)) checkGenerator(node, checker, trusted);
-  else checkResult(node, checker, trusted, objects);
+  else if (!freshRecord) checkResult(node, checker, trusted, objects);
   if (trusted) return;
   if (method) resultAnnotation(node, checker);
   for (const param of node.parameters)
@@ -829,6 +888,26 @@ export function awaited(
     if (lowering.parts.has(node)) return;
     fail(node, unnamedParse);
   }
+  // Resolve preserves primitives. For an object it can instead invoke a user-defined then.
+  if (
+    ts.isCallExpression(value) &&
+    !ts.isOptionalChain(value) &&
+    !value.typeArguments &&
+    ts.isPropertyAccessExpression(value.expression) &&
+    value.expression.name.text === 'resolve' &&
+    ts.isIdentifier(value.expression.expression) &&
+    value.expression.expression.text === 'Promise' &&
+    platformGlobal(value.expression.expression, checker) &&
+    checker.getSymbolAtLocation(value.expression.name)?.declarations?.every(builtIn) &&
+    value.arguments.length === 1
+  ) {
+    const arg = value.arguments[0]!;
+    if (!ts.isSpreadElement(arg) && immutable(checker.getTypeAtLocation(arg))) {
+      const result = lowering.expression(arg, scope, mode, use);
+      if (['number', 'bigint', 'string', 'boolean', 'float64', 'float32'].includes(result.sort)) return result;
+      fail(arg, 'Resolve a primitive number, bigint, string or boolean');
+    }
+  }
   if (lowering.methods && ts.isCallExpression(value)) {
     const result = lowering.expression(value, scope, mode, use);
     if (result.sort === 'object') fail(value, 'Unsupported await of an object');
@@ -850,7 +929,11 @@ export function awaited(
  */
 function returnsPromise(declaration: ts.Node, node: ts.Expression): boolean {
   const parent = skipParentheses(node);
-  if (!(ts.isReturnStatement(parent) || parent === declaration) || !isAsync(declaration)) return false;
+  if (
+    !(ts.isReturnStatement(parent) || parent === declaration) ||
+    (!isAsync(declaration) && forwardingCall(declaration) !== node)
+  )
+    return false;
   if (ts.findAncestor(parent, (n) => (ts.isFunctionLike(n) ? 'quit' : ts.isTryStatement(n))))
     fail(
       node,
