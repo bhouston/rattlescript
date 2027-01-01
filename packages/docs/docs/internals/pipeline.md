@@ -615,6 +615,12 @@ For a function with result type `any` that always returns an empty object litera
 
 **Record arrays in class calls.** A standalone rest parameter uses the same columns as a single array argument. For a constructor that only stores its array, `method-lowering.ts` accepts an array literal of named parameters and passes its length. The constructor allocates a fresh heap array with that length and unknown elements.
 
+**Map field lookups.** For `this.map.get(key) ?? null`, `mapValue` in `method-lowering.ts` uses the same membership and value cells as a plain lookup. The missing branch returns a scalar null in place of undefined. A present empty string stays an empty string.
+
+**Map field keys.** For `this.map.keys().next().value`, `firstMapKey` in `lower-maps.ts` reads the current size. An empty Map gives undefined. For a nonempty Map, the result tag is arbitrary because an alias may have stored a key of another type. The model makes no claim about insertion order or the value of the key.
+
+**Lists in Map fields.** When a method returns `this.map.get(key)` as an optional list, `method-lowering.ts` returns only the presence tag. A missing key gives undefined. For a present key the tag is unconstrained between undefined and a list, because an alias can write the entry. No elements or length are exposed.
+
 **Map field callbacks.** `resetValues` in `method-lowering.ts` lowers a single numeric store in a `forEach` callback to a countdown from the size of the map. Each iteration selects an arbitrary object by index in a hidden field. The loop forgets the written field across aliases while preserving map membership.
 
 **Tagged fields of classes.** The TypeScript projection in `pipeline.ts` retains the tagged union at the original field name, as it does for a parameter. `method-lowering.ts` tracks a nullable heap reference, checks each variant-specific read against the tag and protects the fields against writes through aliases. The projection preserves explicit type arguments from a built-in `Map` initializer so that membership tests need only the key type.
