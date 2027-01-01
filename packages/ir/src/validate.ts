@@ -99,6 +99,10 @@ class Validator {
       if (scope.has(name)) refuse(fn.loc, `Parameter ${name} is declared twice`);
       scope.set(name, sort);
     }
+    for (const name of fn.presenceChoices ?? []) {
+      if (!name.startsWith('#has:') || scope.has(name)) refuse(fn.loc, 'Invalid field presence choice');
+      scope.set(name, 'boolean');
+    }
     for (const { name, fields } of fn.globals ?? []) {
       for (const [, value] of fields) this.expr(value, new Map());
       scope.set(name, 'object');
@@ -534,6 +538,9 @@ class Validator {
       case 'matchLengths':
         this.expect(e.operand, 'string', scope, 'a text');
         return e.floating ? 'float64[]' : 'number[]';
+      case 'segments':
+        this.expect(e.operand, 'string', scope, 'a text');
+        return 'unknown[]';
       case 'parts':
         this.expect(e.operand, 'string', scope, 'a text');
         return 'string[]';

@@ -806,3 +806,70 @@ export function alias(): string { return mimes.a!; }`,
     expect(result.messages.join()).toMatch(/can change it/);
   },
 );
+
+const formats = `const formats = {
+  d(count: number): string { return count === 1 ? 'day' : 'days'; },
+  h(count: number): string { return count === 1 ? 'hour' : 'hours'; },
+};
+/** @ensures target: implies(!empty && unit === 'd' && count === 1, result === 'day') */
+export function describe(unit: 'd' | 'h', count: number, empty: boolean): string {
+  return empty ? '' : formats[unit](count);
+}`;
+
+test('a variable key selects a method of a constant object', async () => {
+  await expectProofPair({
+    source: formats,
+    name: 'describe',
+    property: "implies(!empty && unit === 'd' && count === 1, result === 'day')",
+    replacement: "implies(!empty && unit === 'd' && count === 1, result === 'hour')",
+    witness: { unit: '"d"', count: '1', empty: 'false', $result: '"day"' },
+  });
+});
+
+test.each(['this.h(count)', 'arguments[0]', 'formats.d(count)'])('a table method cannot use %s', async (body) => {
+  const report = await check(formats.replace("count === 1 ? 'day' : 'days'", body));
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join()).toMatch(/unknown|method|cannot call itself/);
+});
+
+test('a table method must still be the one the literal created', async () => {
+  const report = await check(formats + "\nformats.d = () => 'other';");
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join()).toContain('can change it');
+});
+
+test('a constant object keeps a null field', async () => {
+  await expectProofPair({
+    source: `interface Metrics { flux: number | null; reason: string }
+const unsupported: Metrics = { flux: null, reason: 'unsupported' };
+/** @ensures target: supported || result === null */
+export function subject(supported: boolean, value: number): number | null {
+  return supported ? value : unsupported.flux;
+}`,
+    property: 'supported || result === null',
+    replacement: 'supported || result !== null',
+    witness: { supported: 'false' },
+  });
+});
+
+test('a Set spreads a literal string by code point', async () => {
+  await expectProofPair({
+    source: `const letters = new Set([...'A🌻', 'x']);
+/** @ensures target: result === (s === 'A' || s === '🌻' || s === 'x') */
+export function subject(s: string): boolean { return letters.has(s); }`,
+    property: "result === (s === 'A' || s === '🌻' || s === 'x')",
+    replacement: "s !== '🌻' || !result",
+    witness: { s: '"\\ud83c\\udf3b"' },
+  });
+});
+
+test.each([
+  ['const items = ["x"]; const T = new Set([...items]);', /List the elements/],
+  ['const T = new Set([..."' + 'A'.repeat(257) + '"]);', /limit is 256/],
+  ['const T = new Set([..."abc"]); T.add("d");', /can change it/],
+])('refuse unknown or oversized Set contents %s', async (setup, expected) => {
+  const result = await check(`${setup}
+/** @ensures result */
+export function subject(s: string): boolean { return T.has(s); }`);
+  expect(result.messages.join(' ')).toMatch(expected);
+});

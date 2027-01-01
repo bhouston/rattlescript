@@ -109,6 +109,21 @@ export function packageProblem(name: string, from: string): string | undefined {
 export const ownPackage = (name: string) =>
   `Cannot import '${name}': this is the package being checked. Import it by its relative path, so that it is checked`;
 
+/** A literal package subpath to JavaScript with no choice of runtime files. */
+export function packageScript(from: string, name: string): string | undefined {
+  const match = /^((?:@[\w.-]+\/)?[\w-][\w.-]*)\/([\w.-]+\.m?js)$/.exec(name);
+  if (!match || packageProblem(name, from)) return;
+  const folder = ts.findConfigFile(dirname(from), (path) => ts.sys.directoryExists(path), 'node_modules/' + match[1]);
+  if (!folder) return;
+  const manifest = resolve(folder, 'package.json');
+  const text = ts.sys.readFile(manifest);
+  if (!text) return;
+  const { config, error } = ts.parseConfigFileTextToJson(manifest, text);
+  if (error || config?.name !== match[1] || config.type !== 'module' || config.exports !== undefined) return;
+  const path = resolve(folder, match[2]!);
+  if (ts.sys.fileExists(path) && !mapped(path)) return path;
+}
+
 /** The scripts that an import such as `./c.js?x` in the file `from` can load. TypeScript finds no file for it. */
 export function urlScripts(name: string, from: string, options: ts.CompilerOptions): string[] {
   const [, ...paths] = urlPaths(name);
@@ -211,14 +226,14 @@ export function mapped(path: string, checker?: ts.TypeChecker): string | undefin
  * The file that is not code and that a relative import in the file `from` loads through a bundler, such as `./a.frag` or
  * `./a.css?raw`. A path that can also lead to code, or to a file that does not exist, has none.
  */
-export function assetFile(from: string, name: string): string | undefined {
+export function assetFile(from: string, name: string, extension = assetExtension): string | undefined {
   const [given] = name.split('?') as [string];
-  if (!relativePath(name) || /[%#!\\]/.test(name) || !assetExtension.test(given)) return;
+  if (!relativePath(name) || /[%#!\\]/.test(name) || !extension.test(given)) return;
   const path = resolve(dirname(from), given);
   const exists = (file: string) => ts.sys.fileExists(file);
   const scripts = [...sourceCandidates(path), path + '.es6', path + '.es'];
   const real = ts.sys.realpath?.(path) ?? path;
-  if (!exists(path) || !assetExtension.test(real) || scripts.some(exists) || [path, real].some((file) => mapped(file)))
+  if (!exists(path) || !extension.test(real) || scripts.some(exists) || [path, real].some((file) => mapped(file)))
     return;
   return path;
 }

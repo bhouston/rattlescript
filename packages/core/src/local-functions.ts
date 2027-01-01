@@ -4,7 +4,7 @@ import { hasDate, parameterSort, refuseRestricted, scalarAnnotation, scalarSort 
 import { unwrap } from './constant-tables.js';
 import { builtIn } from './extensions.js';
 import { changedParameter } from './field-types.js';
-import type { Expr, Fn, FunctionArgument, FunctionType, Param, Sort } from '@verifyscript/ir';
+import type { Expr, Fn, FunctionArgument, FunctionType, Param, Sort, Stmt } from '@verifyscript/ir';
 import {
   integerDomain,
   byPlace,
@@ -22,7 +22,16 @@ import { platformFile } from './library.js';
 import { givesPromise, resultAnnotation } from './lower-await.js';
 import type { Scope } from './loop-inference.js';
 import { typedParameter, typedResult } from './typed-callbacks.js';
-import { convert, marker, parameterName, type Lowering, type Mode, type Signature, type Use } from './lowering.js';
+import {
+  convert,
+  executable,
+  marker,
+  parameterName,
+  type Lowering,
+  type Mode,
+  type Signature,
+  type Use,
+} from './lowering.js';
 import type { CheckedFunction } from './module-scope.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
@@ -32,12 +41,14 @@ import {
   noteCall,
   declared,
   declares,
+  localAlias,
   early,
   isFunctionValue,
   named,
   strip,
   type Inner,
 } from './inner-functions.js';
+import { pairShape } from './records.js';
 import { isVoidZero } from './scopes.js';
 
 const elsewhere =
@@ -429,16 +440,31 @@ function moved(e: Expr, loc: Expr['loc'], node: ts.Node): Expr {
   return { ...mapChildren(e, (child) => moved(child, loc, node)), loc };
 }
 
-/** A call of a function inside the checked one is its body, with the arguments as constants. */
-export function inline(
-  lowering: Lowering,
-  node: ts.CallExpression,
-  fn: Inner,
-  scope: Scope,
-  mode: Mode,
-  use: Use,
-): Typed {
-  if (lowering.projected)
+/** The projection keeps a local arrow in the same top-level function as its calls. */
+function isolatedArrow(lowering: Lowering, fn: Inner) {
+  const owner = lowering.declaration;
+  const declaration = fn.parent;
+  if (
+    !ts.isVariableDeclaration(declaration) ||
+    declaration.initializer !== fn ||
+    !ts.isVariableDeclarationList(declaration.parent)
+  )
+    return false;
+  const statement = declaration.parent.parent;
+  return (
+    !lowering.methods &&
+    ts.isFunctionDeclaration(owner) &&
+    ts.isSourceFile(owner.parent) &&
+    ts.isArrowFunction(fn) &&
+    !ts.isBlock(fn.body) &&
+    !ts.isArrayLiteralExpression(strip(fn.body)) &&
+    ts.isVariableStatement(statement) &&
+    statement.parent === owner.body
+  );
+}
+
+function checkCall(lowering: Lowering, node: ts.CallExpression, fn: Inner) {
+  if (lowering.projected && !isolatedArrow(lowering, fn))
     fail(node, 'A function inside a method or inside a function checked with --isolated is unsupported');
   checkHead(fn);
   const count = fn.parameters.length;
@@ -456,8 +482,60 @@ export function inline(
       node,
       'A function inside a function cannot call itself. Move it to the top level of the module and give it @decreases',
     );
+  return running;
+}
+
+/** A single tuple literal returned by a local function. Evaluate all elements, including those without a binding. */
+export function inlineTuple(lowering: Lowering, node: ts.CallExpression, scope: Scope) {
+  const callee = strip(node.expression);
+  if (!ts.isIdentifier(callee)) return;
+  const fn = named(lowering, callee);
+  const body = fn && single(fn);
+  if (!fn || fn.parameters.length || !body || !ts.isArrayLiteralExpression(body)) return;
+  const sort = pairShape(resultAnnotation(fn, lowering.checker), lowering.checker, lowering.policy);
+  if (!sort) return;
+  if (!declared(lowering, callee, fn, scope)) early(callee);
+  const running = checkCall(lowering, node, fn);
+  checkBody(fn, body, () => true);
+  if (sort.length !== body.elements.length) fail(body, 'Return one value for each tuple element');
+  const name = lowering.freshCallbackBinding();
+  const loc = location(node);
+  running.add(fn);
+  try {
+    const made = body.elements.map((item, i): Stmt => {
+      const field = sort[i]!;
+      if (
+        typeof field.sort !== 'string' ||
+        field.refinement ||
+        ts.isSpreadElement(item) ||
+        ts.isOmittedExpression(item)
+      )
+        return fail(item, 'Return scalar values without numeric refinements, holes or spreads in the tuple');
+      const expr = moved(lowering.expected(item, scope, executable, field.sort), loc, node);
+      const part = name + '.' + field.name;
+      scope.set(part, field.sort);
+      return { kind: 'const', name: part, expr, loc, calls: true };
+    });
+    return { made, path: { name, sort } };
+  } finally {
+    running.delete(fn);
+  }
+}
+
+/** A call of a function inside the checked one is its body, with the arguments as constants. */
+export function inline(
+  lowering: Lowering,
+  node: ts.CallExpression,
+  fn: Inner,
+  scope: Scope,
+  mode: Mode,
+  use: Use,
+): Typed {
+  const running = checkCall(lowering, node, fn);
   if (!single(fn)) return expand(lowering, node, fn, scope, mode, use);
   const value = bodyOf(fn);
+  if (lowering.projected)
+    onlyComputes(lowering, value, scope, new Set(fn.parameters.map((p) => lowering.irName(parameterName(p)))));
   // JavaScript evaluates every argument before the body, in the scope of the call.
   const given = node.arguments.map((arg) => {
     const value = lowering.expression(arg, scope, mode);
@@ -727,9 +805,9 @@ export function localFunction(
  * a call takes other bodies than an array method does.
  */
 export function innerDeclaration(lowering: Lowering, d: ts.VariableDeclaration | ts.FunctionDeclaration, scope: Scope) {
-  const fn = declares(d);
+  const fn = declares(d) ?? localAlias(lowering, d);
   if (!fn) return false;
-  if (lowering.projected)
+  if (lowering.projected && !isolatedArrow(lowering, fn))
     fail(d, 'A function inside a method or inside a function checked with --isolated is unsupported');
   if (ts.isVariableDeclaration(d)) {
     if (d.type) fail(d.type, 'Put the types on the parameters and the result of the function, and none on its name');
@@ -1047,16 +1125,19 @@ export function functionArgument(
   const parameter = to.name.getText();
   const { checker, declaration, fn: caller } = lowering;
   if (!arg) return fail(declaration, `Pass a function for ${parameter}`);
+  if (type.rest) fail(arg, 'Passing a rest callback to another function is unsupported');
+  if (type.nullable) fail(arg, 'Passing a nullable callback is unsupported');
   if (type.second) fail(arg, 'Passing a function that returns a pair is unsupported');
   if (type.alternatives) fail(arg, 'Passing a callback that takes a union of type parameters is unsupported');
-  if (type.promise || type.void || type.params.some((sort) => isArray(sort) || isCollection(sort)))
+  const value = strip(arg);
+  const param = ts.isIdentifier(value) ? checker.getSymbolAtLocation(value)?.valueDeclaration : undefined;
+  const forwarded = param && ts.isParameter(param) && param.parent === declaration;
+  if (type.promise || type.void || type.params.some((sort) => (!forwarded && isArray(sort)) || isCollection(sort)))
     fail(
       arg,
       `A call cannot pass a function for ${parameter}, because its type takes an array, a Set or a Map, or returns nothing`,
     );
-  const value = strip(arg);
-  const param = ts.isIdentifier(value) ? checker.getSymbolAtLocation(value)?.valueDeclaration : undefined;
-  if (param && ts.isParameter(param) && param.parent === declaration) {
+  if (forwarded) {
     const name = param.name.getText();
     const own = caller.functions?.[name];
     if (!own || JSON.stringify(own) !== JSON.stringify(type))

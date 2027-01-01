@@ -32,7 +32,8 @@ import ts from 'typescript';
 import { rowSort } from './lower-records.js';
 import { collectionFields, maybeOf, unreadFields } from './records.js';
 import { present } from './tagged-unions.js';
-import { defaultArrowName } from './jsdoc.js';
+import { hasContractTag } from './contract-expression.js';
+import { defaultArrowName, defaultDeclarationName } from './jsdoc.js';
 import { hasIdentityMap, isDate, nilOf } from './declared-sorts.js';
 import type { Parsed } from './syntax.js';
 
@@ -407,6 +408,13 @@ function exportedFunctions(source: ts.SourceFile) {
     )
     .flatMap((node) => {
       if (ts.isArrowFunction(node)) return [{ name: defaultArrowName, exported: 'default', fn: node }];
+      if (
+        ts.isFunctionDeclaration(node) &&
+        !node.name &&
+        ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Default &&
+        hasContractTag(node)
+      )
+        return [{ name: defaultDeclarationName, exported: 'default', fn: node }];
       const name = (node as ts.FunctionDeclaration | ts.VariableDeclaration).name?.getText();
       if (!name) return [];
       const flags = ts.getCombinedModifierFlags(node);
@@ -462,7 +470,11 @@ export function guardExports(
     cursor = at;
   };
   for (const fn of functions)
-    if (fn.spread)
+    if (fn.presenceChoices)
+      diagnostics.push(
+        parsed.original({ ...fn.loc, message: 'Checked exports do not support field presence guarantees' }),
+      );
+    else if (fn.spread)
       diagnostics.push(
         parsed.original({
           ...fn.spread,
@@ -484,6 +496,16 @@ export function guardExports(
             message: 'Checked exports cannot rule out getters on extra fields. Use Object.keys and read named fields',
           }),
         );
+  for (const fn of functions) {
+    const name = declaredName(fn.name);
+    if (name.startsWith('default.'))
+      diagnostics.push(
+        parsed.original({
+          ...fn.loc,
+          message: `Checked exports cannot check calls of ${name}. Declare it as a function and export that`,
+        }),
+      );
+  }
   for (const { name, exported, fn: literal } of exportedFunctions(source)) {
     const error = (loc: Location, message: string) => parsed.original({ ...loc, message });
     const fn = literal?.body && functions.find((f) => declaredName(f.name) === name);
@@ -492,7 +514,7 @@ export function guardExports(
       for (const f of functions) {
         const unguarded = declaredName(f.name);
         // The methods of a constant object have names such as api.f.
-        if (unguarded === name || unguarded.startsWith(name + '.'))
+        if (unguarded === name || unguarded.startsWith(name + '.') || unguarded.startsWith(name + '['))
           diagnostics.push(
             error(
               f.loc,
@@ -507,7 +529,7 @@ export function guardExports(
     const failure = (loc: Location, message: string) => {
       const d = error(loc, message);
       const label = d.clause ? ` [${d.clause}]` : '';
-      return `throw new globalThis.TypeError(${JSON.stringify(`${basename(d.file)}:${d.line}:${d.column} ${name === defaultArrowName ? exported : name} ${message}${label}`)});`;
+      return `throw new globalThis.TypeError(${JSON.stringify(`${basename(d.file)}:${d.line}:${d.column} ${name === defaultArrowName || name === defaultDeclarationName ? exported : name} ${message}${label}`)});`;
     };
     // The guards run at once and would read the promise, not the value that the contract describes.
     if (fn.promise) {

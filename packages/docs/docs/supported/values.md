@@ -142,6 +142,17 @@ export function age(name: string, ages?: ReadonlyMap<string, bigint>): bigint {
 - A contract can compare `result === item` when every return gives that same required, nonnullable parameter directly or gives `null` or `undefined`, as in `return found ? item : null`. Reassignment, a `finally` block, a new object and a choice between different parameters rule out this comparison.
 - If the result type has no `null`, the result is an [element of an array](../vts/collections.md#read-an-array-of-records) or a new object, which a contract can compare with an element. A contract that reads [an array in the result](../vts/records.md#return-an-object-with-an-array) has rules of its own.
 
+### Optional dictionaries
+
+When the keys are known, list them in the parameter type. The optional read skips the lookup if the dictionary is missing. The fallback also handles a missing entry in a dictionary that was supplied.
+
+```ts
+/** @ensures implies(types === undefined, result === '') */
+export const typeOf = (name: 'js' | 'ts', types?: Record<string, string>): string => types?.[name] ?? '';
+```
+
+An unrestricted `string` could name an inherited property. For example, `{}['toString']` is a function, so `?? ''` would leave that function in the result. For arbitrary keys, use a `ReadonlyMap` and `types?.get(name) ?? ''`.
+
 ## Literal types
 
 A type that lists strings, numbers, bigints or booleans, such as `'up' | 'down'`, `0 | 1` or `true`, is a precondition of a parameter. A caller proves it, and the body can rely on it:
@@ -421,6 +432,8 @@ export function toCount(value: any): number {
 ```
 
 - **`typeof`.** A template can include the result directly, as in `` `type ${typeof x}` ``. For `null` the answer is `'object'`. `typeof x` is supported in a comparison with one of its results, as in `typeof x !== 'object'`, or with another one, as in `typeof x === typeof y` for two values that are scalars or have the type `unknown` or `any`. `typeof Blob === 'undefined'` asks whether a global exists, and the proof covers both answers.
+- **A dynamic constructor.** A synchronous function with one `any` parameter and result type `unknown` can consist of `return new value.constructor(0);`. Use numeric literal arguments and postconditions on the result alone. The constructor can throw or run arbitrary code. If it returns normally, the result is an object, possibly a function. Other checked functions cannot call this wrapper.
+
 - **Fields of a global.** After `typeof navigator !== 'undefined'`, code can read `navigator.hardwareConcurrency` and the other fields of `navigator`, `screen`, `location`, `history`, `performance` and `document` that are numbers, strings or booleans, also in an object that is always there, as in `document.children.length`. The [DOM contracts](../contracts.md) give the range of many of them, and of the others only the type is known. Each read can give another value, so read a field into a `const` to use it twice. A contract cannot read one.
 - **Narrowing.** After a test, the value has the type that TypeScript gives it. The check proves this where the value is used, and reports `x can be something other than number` otherwise. A caller can rely on a [type predicate](#type-predicates) such as `isNumber`, because the check proves it. `x as number` and `/** @type {number} */ (x)` are checked in the same way.
 - **Equality.** TypeScript keeps the type `any` after `===` with a number, string, bigint or boolean. The check gives `x` the type of that value where the test holds, as in `x === 0 ? x : 1`, and `x` keeps its sign of zero. This works in an `if`, in `? :` and after `&&`, unless the branch assigns `x`.

@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { marker } from './contract-expression.js';
 import { isArrayTest } from './array-reads.js';
 import {
   allKinds,
@@ -10,7 +11,17 @@ import {
   reliedOn,
   widenedParameter,
 } from './declared-sorts.js';
-import { isArray, isGeneric, isNullable, predicate, sortParts, type Expr, type Stmt, tags } from '@verifyscript/ir';
+import {
+  isArray,
+  isGeneric,
+  isNullable,
+  predicate,
+  sortParts,
+  type Expr,
+  type Location,
+  type Stmt,
+  tags,
+} from '@verifyscript/ir';
 import { platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, type Lowering, type Mode } from './lowering.js';
@@ -191,6 +202,17 @@ function everyType(lowering: Lowering, node: ts.CallExpression, scope: Scope, mo
   };
 }
 
+function freshMember(sort: 'unknown' | 'boolean', loc: Location): Expr {
+  // Getters and proxies can return a different value on each evaluation.
+  return {
+    kind: 'external',
+    receiver: '',
+    spec: { name: '', params: [], fields: new Set(), float64: true, sort, requires: [], ensures: [] },
+    args: [],
+    loc,
+  };
+}
+
 /** A membership test gives no guarantee about the value, even for an inherited key. */
 function opaqueMember(
   lowering: Lowering,
@@ -221,14 +243,7 @@ function opaqueMember(
   const check: Expr = boxed
     ? { kind: 'binary', op: '!=', left: ref, right: { kind: 'literal', value: null, loc }, loc }
     : predicate('object', ref, 'unknown')!;
-  // Getters and proxies can return a different value on each evaluation.
-  const body: Expr = {
-    kind: 'external',
-    receiver: '',
-    spec: { name: '', params: [], fields: new Set(), float64: true, sort, requires: [], ensures: [] },
-    args: [],
-    loc,
-  };
+  const body = freshMember(sort, loc);
   return {
     sort,
     expr: {
@@ -253,6 +268,9 @@ export function unknownRead(lowering: Lowering, node: ts.Expression, scope: Scop
   )
     return opaqueMember(lowering, node, node.expression, scope, mode, 'unknown');
   if (ts.isElementAccessExpression(node) && !node.questionDotToken) {
+    if (!lowering.proofContext(mode) && lowering.indexedRead === node) {
+      return { sort: 'unknown', expr: freshMember('unknown', location(node)) };
+    }
     const key = inner(node.argumentExpression);
     if (
       ts.isPropertyAccessExpression(key) &&
@@ -315,7 +333,11 @@ export function unknownRead(lowering: Lowering, node: ts.Expression, scope: Scop
   if (lowering.unionArray(object)) return;
   const { expr: operand, sort } = lowering.expression(node.expression, scope, mode);
   if (sort !== 'unknown') return;
-  const array = lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(node.expression));
+  const type = lowering.checker.getTypeAtLocation(node.expression);
+  // The engine bounds the length only under the runtime array tag. A string keeps its UTF-16 length.
+  const array =
+    lowering.checker.isArrayType(type) ||
+    (length && type.isUnion() && type.types.some((t) => lowering.checker.isArrayType(t)));
   if (element) {
     if (!array) return;
     // A method can change an array that another value holds too.
@@ -474,6 +496,7 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
       const entry = lowering.fn.functions![value.text]!;
       const param = checker.getSymbolAtLocation(value)?.valueDeclaration;
       if (
+        !entry.nullable &&
         !entry.promise &&
         !entry.asyncIterable &&
         param &&
@@ -600,3 +623,68 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
 }
 const typeofHint =
   "typeof is supported only in a comparison with one of its results or with another typeof, as in typeof x === 'number' or typeof x !== typeof y, or directly in a template substitution. A local without a declared type can keep it for such comparisons, except in an array callback";
+
+/** A getter or constructor can run arbitrary code. Only check a terminal return, with no caller or input observations. */
+export function dynamicConstruction(node: ts.SignatureDeclaration, checker: ts.TypeChecker) {
+  if (!ts.isFunctionDeclaration(node) || !node.body || node.parameters.length !== 1) return;
+  const parameter = node.parameters[0]!;
+  const last = node.body.statements.at(-1);
+  if (
+    !ts.isIdentifier(parameter.name) ||
+    parameter.initializer ||
+    parameter.dotDotDotToken ||
+    !(checker.getTypeAtLocation(parameter).flags & ts.TypeFlags.Any) ||
+    !last ||
+    !ts.isReturnStatement(last) ||
+    !last.expression ||
+    !ts.isNewExpression(last.expression)
+  )
+    return;
+  const call = last.expression;
+  const access = call.expression;
+  if (
+    !ts.isPropertyAccessExpression(access) ||
+    access.name.text !== 'constructor' ||
+    !ts.isIdentifier(access.expression) ||
+    checker.getSymbolAtLocation(access.expression)?.valueDeclaration !== parameter ||
+    !call.arguments?.every((a) => ts.isNumericLiteral(a))
+  )
+    return;
+  const observes = (part: ts.Node): boolean =>
+    (ts.isIdentifier(part) && checker.getSymbolAtLocation(part)?.valueDeclaration === parameter) ||
+    !!ts.forEachChild(part, observes);
+  if (
+    node.body.statements
+      .slice(0, -1)
+      .every(
+        (s) =>
+          ts.isExpressionStatement(s) &&
+          ts.isCallExpression(s.expression) &&
+          marker(checker, s.expression) === 'ensures' &&
+          !observes(s),
+      )
+  )
+    return last;
+}
+
+/** A successful construction can return any object, even a function or the receiver itself. */
+export function constructedValue(lowering: Lowering, node: ts.ReturnStatement): Stmt[] {
+  const loc = location(node);
+  const name = lowering.freshCallbackBinding();
+  const expr: Expr = { kind: 'var', name, loc };
+  return [
+    {
+      kind: 'const',
+      name,
+      expr: { kind: 'apply', name: '#constructed', args: [], sort: 'unknown', fresh: true, loc },
+      loc,
+    },
+    {
+      kind: 'if',
+      test: predicate('object', expr, 'unknown')!,
+      yes: [{ kind: 'return', expr, loc }],
+      else: [{ kind: 'throw', values: [], loc }],
+      loc,
+    },
+  ];
+}

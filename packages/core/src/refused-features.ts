@@ -1,10 +1,17 @@
+import { checkArrayBinding } from './var-scope.js';
 import ts from 'typescript';
 import { builtIn } from './extensions.js';
 import { valueSymbol } from './module-scope.js';
 import { runsText } from './module-writes.js';
-import { enumUnsupported, fail, holesUnsupported, namespaceUnsupported, replacesNames } from './unsupported.js';
+import {
+  argumentsUnsupported,
+  enumUnsupported,
+  fail,
+  holesUnsupported,
+  namespaceUnsupported,
+  replacesNames,
+} from './unsupported.js';
 
-const argumentsUnsupported = 'arguments is unsupported in checked code. Give each value a named parameter';
 const arrayUnsupported =
   'The Array constructor is unsupported, because Array(3) makes an array with holes. List the elements, as in [1, 2], or push them to an empty array';
 
@@ -24,8 +31,7 @@ export function fillLoop(node: ts.Expression, checker: ts.TypeChecker) {
     !ts.isVariableDeclaration(d) ||
     !ts.isIdentifier(d.name) ||
     !ts.isVariableDeclarationList(d.parent) ||
-    d.parent.declarations.length !== 1 ||
-    !(d.parent.flags & ts.NodeFlags.Const)
+    d.parent.declarations.length !== 1
   )
     return;
   const line = d.parent.parent;
@@ -33,6 +39,7 @@ export function fillLoop(node: ts.Expression, checker: ts.TypeChecker) {
   const lines = line.parent.statements;
   const next = lines[lines.indexOf(line) + 1];
   if (!next || !ts.isForStatement(next)) return;
+  checkArrayBinding(d);
   return { loop: next, capacity: node.arguments[0]! };
 }
 

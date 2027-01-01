@@ -5,6 +5,8 @@ import ts from 'typescript';
 import { loadsNothing } from './module-scope.js';
 import { proofImport } from './proof-imports.js';
 import { anything } from './declared-sorts.js';
+import * as helpers from './annotations.js';
+import { snapshotCall } from './entry-value.js';
 import { markers } from './emit.js';
 import {
   builtIn,
@@ -320,6 +322,29 @@ export function resolveImports(
   native: ReadonlyMap<string, unknown>,
 ) {
   const annotations = fileURLToPath(new URL('./annotations', import.meta.url));
+  const api = fileURLToPath(new URL('../dist/index.d.ts', import.meta.url));
+  // The full declaration graph includes the verifier itself. Load it only for callers of the API.
+  function needsApi(source: ts.SourceFile) {
+    let needed = false;
+    for (const node of source.statements) {
+      if (
+        !ts.isImportDeclaration(node) ||
+        !ts.isStringLiteral(node.moduleSpecifier) ||
+        node.moduleSpecifier.text !== core
+      )
+        continue;
+      const bindings = node.importClause?.namedBindings;
+      if (!bindings || !ts.isNamedImports(bindings)) continue;
+      // methodContracts adds this private marker. The method checker loads only the direct
+      // module, so it needs the numeric declarations themselves, even beside an API import.
+      if (bindings.elements.some((specifier) => specifier.name.text === snapshotCall)) return false;
+      needed ||= bindings.elements.some((specifier) => {
+        const name = (specifier.propertyName ?? specifier.name).text;
+        return !Object.hasOwn(helpers, name) && !knownNumericType(name) && !markers.has(name);
+      });
+    }
+    return needed;
+  }
   const found = (path: string, extension: ts.Extension) => ({
     resolvedModule: { resolvedFileName: path.replaceAll('\\', '/'), extension },
   });
@@ -332,6 +357,13 @@ export function resolveImports(
   host.getModuleResolutionCache = () => cache;
   host.resolveModuleNameLiterals = (literals, from, redirected, _, source) =>
     literals.map((literal) => {
+      if (
+        literal.text === core &&
+        needsApi(source) &&
+        host.fileExists(api) &&
+        withoutAliases(literal, source, options, host)
+      )
+        return found(api, ts.Extension.Dts);
       if (literal.text === core)
         return host.fileExists(annotations + '.d.ts')
           ? found(annotations + '.d.ts', ts.Extension.Dts)
@@ -360,7 +392,7 @@ export function resolveImports(
 
 /** The file that an import means to a tool that ignores `paths` and `baseUrl`, as Node.js does. */
 export function withoutAliases(
-  specifier: ts.StringLiteral,
+  specifier: ts.StringLiteralLike,
   source: ts.SourceFile,
   options: ts.CompilerOptions,
   host: ts.CompilerHost,
@@ -409,6 +441,19 @@ function entryPoints(path: string): unknown[] {
   return [json.main, json.module, json.browser, main].filter((value) => value !== undefined).flatMap(leaves);
 }
 
+// A literal local entry must name exactly the file being checked. A condition, wildcard or
+// extension substitution could select a different implementation when the program runs.
+function localImport(name: string, source: ts.SourceFile, target: string, host: ts.CompilerHost) {
+  if (!/^#[\w./-]+$/.test(name)) return false;
+  const manifest = ts.findConfigFile(dirname(source.fileName), (path) => host.fileExists(path), 'package.json');
+  if (!manifest) return false;
+  const { config, error } = ts.parseConfigFileTextToJson(manifest, host.readFile(manifest) ?? '');
+  const path = config?.imports?.[name];
+  if (error || typeof path !== 'string' || !/^\.\/[\w./-]+$/.test(path) || path.split('/').includes('..')) return false;
+  if (['browser', 'react-native', 'alias'].some((key) => config[key]?.[name] !== undefined)) return false;
+  return resolve(dirname(manifest), path) === resolve(target);
+}
+
 /**
  * Explain why an import that is not relative may load another file than the one TypeScript reads.
  * `paths` and `baseUrl` only describe what a bundler does, so a name that also resolves without
@@ -423,6 +468,7 @@ export function aliasProblem(
 ): string | undefined {
   const name = specifier.text;
   const direct = isBuiltin(name) ? 'a Node.js module' : withoutAliases(specifier, source, options, host);
+  if (direct === target && !aliasPaths(name, options).length && localImport(name, source, target, host)) return;
   if (direct)
     return direct === target ? ownPackage(name) : `Ambiguous import. Without paths and baseUrl, '${name}' is ${direct}`;
   const stem = target.replace(/\.\w+$/, '');

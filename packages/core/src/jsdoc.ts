@@ -1,3 +1,4 @@
+import { bindingsFrom, scopeOf } from './scopes.js';
 import { contains, stableModuleVar } from './var-scope.js';
 import { clauseSyntax } from './clause-syntax.js';
 import { callbackAlias, callbackTags } from './callback-contract.js';
@@ -28,7 +29,7 @@ import {
 } from './contract-expression.js';
 import ts from 'typescript';
 import { lemmaTag, commentReturnType } from './syntax.js';
-import { typescriptFile } from './extensions.js';
+import { typescriptFile, methodFile } from './extensions.js';
 import { declaredNames, entryDeclaration, nativeCall, snapshotCall } from './entry-value.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { isolate } from './isolated.js';
@@ -163,8 +164,12 @@ export function ignoredTags(source: ts.SourceFile): { offset: number; message: s
     // Only a tag that starts its line. Commented-out JSDoc in `//` lines has a `*` first.
     for (const match of text.slice(start, end).matchAll(/(?<=^(?:\/\/\s*|\/?[\s*]*))@(\w+)(?![\w-])/gm)) {
       const name = match[1]!;
-      // Other tools read near misses such as `// @require` in ordinary comments.
-      const tag = jsdoc ? intended(name, knownTags) : knownTags.find((t) => t === name);
+      // Userscript metadata uses @require in ordinary comments. Other near misses of
+      // preconditions and postconditions must not make an unchecked clause look proved.
+      const tag = jsdoc
+        ? intended(name, knownTags)
+        : (knownTags.find((t) => t === name) ??
+          (name === 'require' ? undefined : intended(name, ['requires', 'ensures'])));
       if (!tag || (jsdoc && name === tag)) continue;
       // A detached dependency note can start with @requires and a package name.
       // Keep reporting anything that parses as an expression or sits against a declaration.
@@ -415,8 +420,18 @@ function insertClauses(file: string, input: string, functions: readonly Contract
     }
     for (const tag of tags) {
       const kind = cls ? 'requires' : tag.tagName.text;
-      const raw = comment ? bodyClause(tag) : input.slice(tag.tagName.end, tag.end);
-      const value = comment ? raw.trim() : typeof tag.comment === 'string' ? tag.comment.trim() : '';
+      const after = input.slice(tag.tagName.end, tag.end);
+      // A declaration clause can continue on another line. Keep the start on the tag's line,
+      // and the width of each line break and decoration for the map back to the source.
+      const continued =
+        !method &&
+        !comment &&
+        (kind === 'requires' || kind === 'ensures') &&
+        typeof tag.comment === 'string' &&
+        /^[ \t]+\S/.test(after) &&
+        lineBreak.test(after.trim());
+      const raw = comment || continued ? bodyClause(tag) : after;
+      const value = comment || continued ? raw.trim() : typeof tag.comment === 'string' ? tag.comment.trim() : '';
       const assigned = kind === 'snapshot' ? (/^[A-Za-z_]\w*\s*=(?!=)\s*/.exec(value)?.[0] ?? '') : '';
       let clause = clauseSyntax(normalizeClause(value.slice(assigned.length)), tag);
       const leading = /^[ \t]+/.exec(raw)?.[0] ?? '';
@@ -449,7 +464,13 @@ function insertClauses(file: string, input: string, functions: readonly Contract
       const start = text.length;
       text += (assigned && 'const ' + assigned) + prefix + kind + '(';
       if (kind === 'ensures' && expr) {
-        // A parameter can hide the function itself.
+        // A parameter or a hoisted var can hide the function, even after the
+        // block around the original body moves lexical bindings out of the way.
+        const hidden =
+          !!fn &&
+          !!body &&
+          !method &&
+          bindingsFrom(name, fn, body).some((id) => ts.isVariableDeclaration(id.parent) && scopeOf(id) === fn);
         // Outside of a generic function its type parameters are unknown.
         const written = fn?.type ?? commentReturnType(node);
         const generic =
@@ -458,14 +479,14 @@ function insertClauses(file: string, input: string, functions: readonly Contract
         // constant can have a wider result than its function.
         const hasOverloads = !method && overloaded(node);
         const own = hasOverloads || (!method && !!fn && ts.isVariableDeclaration(fn.parent) && !!fn.parent.type);
-        const declared = (method || generic || own || params.has(name)) && written;
-        // Without a declared result an overload needs unknown in the marker. Lowering reads
+        const declared = (method || generic || own || hidden || params.has(name)) && written;
+        // An overload or a hidden name with no declared result needs unknown in the marker. Lowering reads
         // the inferred result of the implementation itself.
         let resultType = declared
           ? own && declared.kind === predicate
             ? 'boolean'
             : declared.getText()
-          : hasOverloads
+          : hasOverloads || hidden
             ? 'unknown'
             : 'ReturnType<typeof ' + name + '>';
         // The contract of an async function describes the value that its promise is fulfilled with, and that of an async
@@ -581,6 +602,61 @@ export function methodContracts(source: ts.SourceFile) {
 const tagColon = (source: ts.SourceFile, tag: ts.JSDocTag) =>
   /^[ \t]*:/.exec(source.text.slice(tag.tagName.end, tag.end));
 
+/** Attach a single-line clause between export and function without moving the function or its body. */
+export function exportClauses(source: ts.SourceFile) {
+  const { text } = source;
+  if (!/export[ \t]*\/\*\*/.test(text)) return;
+  let chars: string[] | undefined;
+  const width = 'export'.length;
+  const moved: { line: number; start: number; end: number }[] = [];
+  for (const fn of source.statements) {
+    if (
+      !ts.isFunctionDeclaration(fn) ||
+      !fn.body ||
+      fn.modifiers?.length !== 1 ||
+      fn.modifiers[0]!.kind !== ts.SyntaxKind.ExportKeyword
+    )
+      continue;
+    const start = fn.getStart();
+    const match =
+      /^export([ \t]*)(\/\*\*[ \t]*@(?:requires|ensures)\b[^@\r\n\u2028\u2029]*?\*\/)(?=\s+function\b)/i.exec(
+        text.slice(start, fn.end),
+      );
+    if (!match || match[2]!.slice(0, -2).includes('*/')) continue;
+    const end = start + match[0].length;
+    const position = source.getLineAndCharacterOfPosition(start);
+    moved.push({
+      line: position.line + 1,
+      start: position.character + 1,
+      end: position.character + 1 + match[0].length,
+    });
+    chars ??= text.split('');
+    // Keep the parameter and result types that TypeScript read from the preceding JSDoc.
+    const previous = ts.getLeadingCommentRanges(text, fn.pos)?.at(-1);
+    if (
+      previous &&
+      text.startsWith('/**', previous.pos) &&
+      /^\s*$/.test(text.slice(previous.end, start)) &&
+      ts.getJSDocTags(fn).some((t) => t.pos >= previous.pos)
+    ) {
+      chars.fill(' ', previous.end - 2, previous.end);
+      const comment = start + width + match[1]!.length;
+      chars.fill(' ', comment, comment + 3);
+    }
+    chars.copyWithin(start, start + width, end);
+    for (let i = 0; i < width; i++) chars[end - width + i] = 'export'[i]!;
+  }
+  if (!chars) return;
+  const back = <T extends Diagnostic>(d: T): T => {
+    if (d.file !== source.fileName && d.file !== methodFile(source.fileName)) return d;
+    const range = moved.find((r) => r.line === d.line && r.start <= d.column && d.column < r.end);
+    if (!range) return d;
+    const column = d.column < range.end - width ? d.column + width : range.start + d.column - (range.end - width);
+    return { ...d, column };
+  };
+  return { text: chars.join(''), back };
+}
+
 /** Report actual JSDoc tags once, even when TypeScript also attaches them to a child node. */
 export function tagWarnings(source: ts.SourceFile) {
   const warnings: (Diagnostic & { tag: string })[] = [];
@@ -618,11 +694,101 @@ export function tagWarnings(source: ts.SourceFile) {
 }
 
 /**
+ * Join a run of preconditions and postconditions to the JSDoc that TypeScript already
+ * sees. Only the last comment may supply types. Leave ambiguity to ignoredTags and
+ * the unbound-tag check. A line comment gains its terminator just before the newline.
+ */
+function attachedClauses(source: ts.SourceFile): string | undefined {
+  const { text } = source;
+  let chars: string[] | undefined;
+  for (const statement of source.statements) {
+    if (!(ts.isFunctionDeclaration(statement) && statement.body) && !boundArrow(statement)) continue;
+    const ranges = ts.getLeadingCommentRanges(text, statement.pos);
+    if (!ranges) continue;
+    const run: ts.CommentRange[] = [];
+    for (const range of ranges.toReversed()) {
+      const line = range.kind === ts.SyntaxKind.SingleLineCommentTrivia;
+      const doc = text.startsWith('/**', range.pos);
+      const content = text.slice(range.pos + (doc ? 3 : 2), range.end - (line ? 0 : 2));
+      const gap = text.slice(range.end, run.at(-1)?.pos ?? statement.getStart());
+      // A blank line detaches a note such as a script bundler's @requires directive.
+      if (!/^\s*$/.test(gap) || gap.split(lineBreak).length > 2) break;
+      if (!run.length && doc) {
+        if (!/^[\s*]*@/.test(content)) break;
+      } else {
+        if (!/^[\s*]*@(?:requires|ensures)\b[^@]*$/i.test(content) || content.includes('*/')) break;
+        if (!doc && !/^\s/.test(content)) break;
+      }
+      run.push(range);
+    }
+    if (!run.length || (run.length === 1 && text.startsWith('/**', run[0]!.pos))) continue;
+    chars ??= text.split('');
+    for (const range of run) {
+      const { pos, end } = range;
+      const line = range.kind === ts.SyntaxKind.SingleLineCommentTrivia;
+      if (range !== run.at(-1)) chars.fill(' ', pos, pos + (text.startsWith('/**', pos) ? 3 : 2));
+      else if (lineBreak.test(text[pos + 2]!)) chars[pos + 1] = '**';
+      else {
+        chars[pos + 1] = '*';
+        chars[pos + 2] = '*';
+      }
+      if (range !== run[0]) {
+        if (!line) chars.fill(' ', end - 2, end);
+      } else if (line) chars[end - 1] += '*/';
+    }
+  }
+  return chars?.join('');
+}
+
+/**
+ * A trailing contract comment can hide the types in the preceding JSDoc. Attach its
+ * clauses to that comment before normalizing the spelling. Never join two signatures.
+ */
+function typedClauses(source: ts.SourceFile): string | undefined {
+  const { text } = source;
+  let chars: string[] | undefined;
+  for (const statement of source.statements) {
+    if (!(ts.isFunctionDeclaration(statement) && statement.body) && !boundArrow(statement)) continue;
+    const ranges = ts.getLeadingCommentRanges(text, statement.pos);
+    if (!ranges || ranges.length < 2) continue;
+    const docs = (statement as ts.Statement & { jsDoc?: readonly ts.JSDoc[] }).jsDoc;
+    const last = ranges.at(-1)!;
+    let end = statement.getStart();
+    for (const range of ranges.toReversed()) {
+      if (!/^\s*$/.test(text.slice(range.end, end))) break;
+      const doc = docs?.find((d) => d.pos === range.pos);
+      if (doc?.tags?.length && doc.tags.every((t) => ts.isJSDocParameterTag(t) || ts.isJSDocReturnTag(t))) {
+        if (range === last) break;
+        chars ??= text.split('');
+        chars.fill(' ', range.end - 2, range.end);
+        for (const clause of ranges.filter((r) => r.pos > range.pos)) {
+          chars.fill(' ', clause.pos, clause.pos + (text.startsWith('/**', clause.pos) ? 3 : 2));
+          if (clause.kind === ts.SyntaxKind.SingleLineCommentTrivia) {
+            if (clause === last) chars[clause.end - 1] += '*/';
+          } else if (clause !== last) chars.fill(' ', clause.end - 2, clause.end);
+        }
+        break;
+      }
+      const line = range.kind === ts.SyntaxKind.SingleLineCommentTrivia;
+      const body = text.slice(range.pos + 2, range.end - (line ? 0 : 2));
+      if (!/^[\s*]*@(?:requires|ensures)\b[^@]*$/i.test(body) || body.includes('*/')) break;
+      end = range.pos;
+    }
+  }
+  return chars?.join('');
+}
+
+/**
  * Normalize only attached preconditions and postconditions. Keep the width of
  * each tag so type errors and counterexamples still point into the input.
  */
-export function contractSpelling(source: ts.SourceFile): string | undefined {
-  if (!/@(?:requires|ensures)\b/i.test(source.text)) return;
+export function contractSpelling(input: ts.SourceFile): string | undefined {
+  if (!/@(?:requires|ensures)\b/i.test(input.text)) return;
+  const typed = typedClauses(input);
+  const parse = (text: string) => ts.createSourceFile(input.fileName, text, ts.ScriptTarget.ES2022, true);
+  const signed = typed ? parse(typed) : input;
+  const attached = attachedClauses(signed);
+  const source = attached ? parse(attached) : signed;
   let chars: string[] | undefined;
   for (const statement of source.statements) {
     if (!(ts.isFunctionDeclaration(statement) && statement.body) && !boundArrow(statement)) continue;
@@ -637,7 +803,7 @@ export function contractSpelling(source: ts.SourceFile): string | undefined {
       if (colon) chars[word.end + colon[0].length - 1] = ' ';
     }
   }
-  return chars?.join('');
+  return chars?.join('') ?? attached ?? typed;
 }
 
 // The members of these objects do not use `this`.
@@ -659,6 +825,8 @@ function replacedNative(fn: ts.Node) {
 
 /** The name that `export default (x) => x` gets in the copy to prove. */
 export const defaultArrowName = 'vsArrow';
+/** The name given to a declaration such as `export default function () {}`. */
+export const defaultDeclarationName = 'vsDefault';
 
 /**
  * A function expression that neither uses its private name nor observes the
@@ -666,11 +834,12 @@ export const defaultArrowName = 'vsArrow';
  * Leave every body and contract at its original offset.
  */
 function boundExpressions(source: ts.SourceFile): string | undefined {
-  if (!(source.flags & ts.NodeFlags.JavaScriptFile)) return;
+  const js = !!(source.flags & ts.NodeFlags.JavaScriptFile);
   let chars: string[] | undefined;
   let defaultArrow = false;
   for (const statement of source.statements) {
     if (
+      js &&
       ts.isExportAssignment(statement) &&
       !statement.isExportEquals &&
       ts.isArrowFunction(statement.expression) &&
@@ -688,10 +857,46 @@ function boundExpressions(source: ts.SourceFile): string | undefined {
         defaultArrow = true;
       }
     }
+    if (
+      ts.isFunctionDeclaration(statement) &&
+      !statement.name &&
+      statement.body &&
+      !statement.asteriskToken &&
+      hasContractTag(statement) &&
+      !source.text.includes(defaultDeclarationName) &&
+      !/\\u/.test(source.text)
+    ) {
+      // The anonymous declaration is hoisted. Keep it a declaration and replace only
+      // the header up to the opening parenthesis, leaving the parameters in place.
+      const start = statement.getStart();
+      const header = source.text.slice(start, statement.parameters.pos - 1);
+      if (/^export[ \t]+default[ \t]+function[ \t]*$/.test(header)) {
+        chars ??= source.text.split('');
+        chars.splice(start, header.length, ...`function ${defaultDeclarationName}`.padEnd(header.length).split(''));
+        chars.push(`\n;export { ${defaultDeclarationName} as default };\n`);
+      }
+    }
     if (!ts.isVariableStatement(statement) || !hasContractTag(statement)) continue;
     const list = statement.declarationList;
     const [d] = list.declarations;
-    const native = d?.initializer && fallback(d.initializer);
+    if (!js && !(list.flags & ts.NodeFlags.Const)) continue;
+    // Only erase a repeated assertion. The binding still carries the same signature and
+    // TypeScript must now check the implementation against it without the cast.
+    if (!js && list.declarations.length === 1 && d?.type && d.initializer && ts.isAsExpression(d.initializer)) {
+      const cast = d.initializer;
+      let arrow = cast.expression;
+      while (ts.isParenthesizedExpression(arrow)) arrow = arrow.expression;
+      if (ts.isArrowFunction(arrow) && d.type.getText() === cast.type.getText()) {
+        const outside = source.text.slice(cast.getStart(), arrow.getStart()) + source.text.slice(arrow.end, cast.end);
+        if (outside.includes('/')) continue;
+        chars ??= source.text.split('');
+        for (let i = cast.getStart(); i < cast.end; i++) {
+          if ((i < arrow.getStart() || i >= arrow.end) && !/\s/.test(chars[i]!)) chars[i] = ' ';
+        }
+      }
+      continue;
+    }
+    const native = js && d?.initializer && fallback(d.initializer);
     const fn = native ? native.fn : d?.initializer;
     if (list.declarations.length !== 1 || !d || !ts.isIdentifier(d.name) || !fn || !ts.isFunctionExpression(fn))
       continue;
@@ -741,7 +946,12 @@ function boundExpressions(source: ts.SourceFile): string | undefined {
       if (line >= 0 && mark.length > line) continue;
       if (line >= 0) mark += between.slice(line).replace(/[^\r\n]/g, ' ');
     }
-    if (!/^function\s*(?:[a-zA-Z_$][\w$]*)?\s*\([\w$,\s]*\)\s*$/.test(header) || /[\r\n]/.test(header)) continue;
+    if (js && header.includes(':')) continue;
+    if (
+      !/^function\s*(?:[a-zA-Z_$][\w$]*)?\s*\([\w$,:\s]*\)\s*(?::\s*[\w$]+\s*)?$/.test(header) ||
+      /[\r\n]/.test(header)
+    )
+      continue;
     if (!(list.flags & ts.NodeFlags.BlockScoped) && !stableModuleVar(d)) continue;
     chars ??= source.text.split('');
     if (!(list.flags & ts.NodeFlags.BlockScoped)) chars.splice(list.getStart(), 3, 'l', 'e', 't');
@@ -766,7 +976,38 @@ export function annotate(
     ? ts.createSourceFile(file, givenInput, ts.ScriptTarget.ES2022, true)
     : undefined;
   const copies = source && copyObjectMethods(source);
-  if (!copies) return annotateText(file, givenInput, ...options);
+  if (!copies) {
+    const result = annotateText(file, givenInput, ...options);
+    const [, , , , projected, , methodSources] = options;
+    // Recover only at an attached function tag. Keep the implementation and its types in
+    // the program, but withhold its signature from proofs along with all its callers.
+    if (
+      !source ||
+      !result ||
+      !('message' in result) ||
+      result.others ||
+      result.file !== file ||
+      !methodSources ||
+      projected ||
+      !/^(?:Expected one expression |Unknown contract tag )/.test(result.message) ||
+      source.statements.length < 2 ||
+      !source.statements.every((s) => ts.isFunctionDeclaration(s) && s.body && s.name && !trustedBody(s))
+    )
+      return result;
+    const offset = source.getPositionOfLineAndCharacter(result.line - 1, result.column - 1);
+    for (const fn of source.statements) {
+      if (!ts.isFunctionDeclaration(fn) || !fn.name) continue;
+      const tag = ts.getJSDocTags(fn).find((t) => t.getStart() === offset);
+      if (!tag || !intended(tag.tagName.text, ['requires', 'ensures'])) continue;
+      // Keep the tag boundary so its text cannot extend a previous type or clause.
+      const masked =
+        givenInput.slice(0, offset + 1) + 'z'.repeat(tag.tagName.end - offset - 1) + givenInput.slice(tag.tagName.end);
+      const kept = annotateText(file, masked, ...options);
+      if (!kept || 'message' in kept) return result;
+      return { ...kept, invalidContract: { name: fn.name.text, problem: { ...result, file: methodFile(file) } } };
+    }
+    return result;
+  }
   const at = (offset: number) => {
     const { line, character } = source.getLineAndCharacterOfPosition(offset);
     return { line: line + 1, column: character + 1 };
@@ -780,9 +1021,19 @@ export function annotate(
     ...d,
     ...at(copies.origin(copied.getPositionOfLineAndCharacter(d.line - 1, d.column - 1))),
   });
+  return remapAnnotation(result, back);
+}
+
+export function remapAnnotation(
+  result: Parsed | Rejection,
+  back: <T extends Diagnostic>(d: T) => T,
+): Parsed | Rejection {
   if ('message' in result) return { ...back(result), ...(result.others && { others: result.others.map(back) }) };
   return {
     ...result,
+    ...(result.invalidContract && {
+      invalidContract: { ...result.invalidContract, problem: back(result.invalidContract.problem) },
+    }),
     ...(result.problems && { problems: result.problems.map(back) }),
     ...(result.labeled && { labeled: (d: ProofDiagnostic) => back(result.labeled!(d)) }),
     original: (d) => back(result.original(d)),

@@ -1,3 +1,4 @@
+import { tableOf } from './constant-tables.js';
 import { integerInRange } from './verified-es.js';
 import { integerDomain } from '@verifyscript/ir';
 import type { MethodSources, Misfit } from './method-source.js';
@@ -45,7 +46,7 @@ import {
   type Stored,
   wrapper,
 } from './module-writes.js';
-import { moduleSpecifier, namedNamespaces } from './module-scope.js';
+import { boundArrow, moduleSpecifier, namedNamespaces } from './module-scope.js';
 import { clauseNames, hasContractTag, trustedBody } from './contract-expression.js';
 import { constructorFieldType, declaredType, stringFields } from './string-tokens.js';
 import {
@@ -75,6 +76,7 @@ import {
   javascriptFile,
   ownModule,
   packageProblem,
+  packageScript,
   relativePath,
   sourceCandidates,
   typescriptFile,
@@ -690,15 +692,18 @@ function contradiction(file: ts.SourceFile, key: string) {
   return values.every(notNumber) ? values[0] : undefined;
 }
 
-// The module and exported name behind a named import from a relative file.
-function importedName(file: ts.SourceFile, name: string) {
+// Only constant reads can also use explicit package files.
+function importedName(file: ts.SourceFile, name: string, constants = false) {
   for (const node of file.statements) {
     if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
     const bindings = node.importClause?.namedBindings;
     const binding =
       bindings && ts.isNamedImports(bindings) ? bindings.elements.find((item) => item.name.text === name) : undefined;
     const isDefault = node.importClause?.name?.text === name;
-    const path = (binding ?? isDefault) && importedScript(file.fileName, node.moduleSpecifier.text);
+    const path =
+      (binding ?? isDefault) &&
+      (importedScript(file.fileName, node.moduleSpecifier.text) ??
+        (constants && packageScript(file.fileName, node.moduleSpecifier.text)));
     if (path) return { path, name: binding ? (binding.propertyName ?? binding.name).text : 'default' };
   }
 }
@@ -710,9 +715,10 @@ const declares = (s: ts.Statement, name: string) =>
     : (s as ts.DeclarationStatement).name?.text === name;
 
 // The declaration a name denotes only if the module never binds it again.
-export function stable<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(node: T): T {
-  if (node.name && foreignWrites(node.getSourceFile()).moduleBindings.has(node.name.text))
-    throw new Error(node.name.text + ' is assigned or declared again in this file, so its declaration may not run');
+export function stable<T extends ts.ClassDeclaration | ts.FunctionDeclaration | ts.VariableStatement>(node: T): T {
+  const name = ts.isVariableStatement(node) ? boundArrow(node)?.name : node.name;
+  if (name && foreignWrites(node.getSourceFile()).moduleBindings.has(name.text))
+    throw new Error(name.text + ' is assigned or declared again in this file, so its declaration may not run');
   return node;
 }
 
@@ -924,13 +930,13 @@ export class Methods {
     return this.files.values();
   }
 
-  private declaration<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(
+  private declaration<T extends ts.ClassDeclaration | ts.FunctionDeclaration | ts.VariableStatement>(
     { file, name }: ClassRef,
     match: (s: ts.Statement) => s is T,
     imports: readonly (ts.Statement | ts.JSDocImportTag)[] = file.statements,
     seen: readonly string[] = [],
   ): T | undefined {
-    const local = file.statements.filter(match).filter((c) => c.name?.text === name);
+    const local = file.statements.filter(match).filter((c) => declares(c, name));
     if (local.length === 1) return this.consulting === 'receiver' ? local[0]! : stable(local[0]!);
     for (const node of imports) {
       if (!(ts.isImportDeclaration(node) || ts.isJSDocImportTag(node)) || !ts.isStringLiteral(node.moduleSpecifier))
@@ -960,7 +966,7 @@ export class Methods {
    * The declaration that a module exports under a name, also through other modules. It is null if the name can mean
    * something else, and undefined if the module does not export it. `seen` stops at modules that lead back to each other.
    */
-  private exported<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(
+  private exported<T extends ts.ClassDeclaration | ts.FunctionDeclaration | ts.VariableStatement>(
     path: string,
     name: string,
     match: (s: ts.Statement) => s is T,
@@ -1012,6 +1018,48 @@ export class Methods {
     return found;
   }
 
+  /** An isolated function can copy the initializer of a frozen record with literal fields. */
+  importedObject(name: string, file: ts.SourceFile) {
+    const binding = importedName(file, name);
+    if (!binding) return;
+    const source = this.load(binding.path);
+    for (const statement of source.statements) {
+      if (
+        !ts.isVariableStatement(statement) ||
+        !statement.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ||
+        !(statement.declarationList.flags & ts.NodeFlags.Const)
+      )
+        continue;
+      for (const d of statement.declarationList.declarations) {
+        if (!ts.isIdentifier(d.name) || d.name.text !== binding.name || !d.initializer) continue;
+        if (ts.isRegularExpressionLiteral(d.initializer))
+          throw new Error(
+            'Other code can change the imported regular expression ' +
+              name +
+              '. Check all modules together with --closed-regex-imports when every consumer is known',
+          );
+        const table = tableOf(d);
+        if (
+          typeof table !== 'object' ||
+          table.kind !== 'object' ||
+          !table.frozen ||
+          !table.entries.every(
+            ({ value }) => ts.isNumericLiteral(value) || ts.isStringLiteralLike(value) || isBoolean(value),
+          )
+        )
+          return;
+        if (
+          [file, source].some((f) => moduleWrites(f).properties.has('freeze') || moduleWrites(f).globals.has('Object'))
+        )
+          return;
+        const text = d.initializer.getText();
+        const claim = constantClaim(d, text);
+        if (claim) throw new Error(claim);
+        return text;
+      }
+    }
+  }
+
   /** A direct import of an empty, stable subclass with the standard Error constructor. */
   importedError(id: ts.Identifier) {
     const file = id.getSourceFile();
@@ -1041,7 +1089,7 @@ export class Methods {
   /** The value of an imported constant. Set `at` for a name in a comment, to the node with the comment. */
   numericImport(id: ts.Identifier, at: ts.Node = id) {
     const file = at.getSourceFile();
-    const binding = importedName(file, id.text);
+    const binding = importedName(file, id.text, !this.checked?.generated);
     if (!binding) return;
     const method = ts.findAncestor(
       at,
@@ -1104,6 +1152,8 @@ export class Methods {
       const { flags } = stmt.declarationList;
       if (!(flags & ts.NodeFlags.Const) && (flags & ts.NodeFlags.BlockScoped || varProblem(decl)))
         throw new Error('Mutable numeric import ' + name);
+      // A call imports its arrow from the other projection.
+      if (!this.consulting && boundArrow(stmt)) return;
       const value =
         decl.initializer && ts.isIdentifier(decl.initializer)
           ? this.moduleNumber(source, decl.initializer.text, modules, aliases)
@@ -1262,6 +1312,12 @@ export class Methods {
     const cls = requireBinding ? this.declaration(type, ts.isClassDeclaration) : this.classDeclaration(type);
     if (!cls) throw new Error('Cannot resolve isolated method receiver type ' + type.name);
     return cls;
+  }
+
+  /** An arrow that the function checker can import from another projection. */
+  arrowHelper(type: ClassRef) {
+    const statement = this.declaration(type, ts.isVariableStatement);
+    if (statement && statement.declarationList.flags & ts.NodeFlags.Const) return boundArrow(statement);
   }
 
   /** A top-level function that a method calls. Its body is checked in each call, like that of a method. */
@@ -1495,20 +1551,27 @@ export class Methods {
       const parent = ts.isIdentifier(base)
         ? this.declaration({ file: cls.getSourceFile(), name: base.text }, ts.isClassDeclaration)
         : undefined;
+      const emitter =
+        ts.isSourceFile(cls.parent) &&
+        ts.isIdentifier(base) &&
+        this.checked?.generated?.get(resolve(cls.getSourceFile().fileName))?.emitterBases.get(base.text);
       // These constructors always return the receiver. Keep inherited state out of the
       // model and exclude collisions anywhere in the chain, including parameter fields.
       if (
         !parent &&
         ts.isIdentifier(base) &&
-        (base.text === 'Error' || base.text === 'EventTarget') &&
-        globalName({ file: cls.getSourceFile(), name: base.text }) &&
-        !hides(base, base.text)
+        (emitter ||
+          ((base.text === 'Error' || base.text === 'EventTarget') &&
+            globalName({ file: cls.getSourceFile(), name: base.text }) &&
+            !hides(base, base.text)))
       ) {
-        const reserved = new Set(
-          base.text === 'Error'
-            ? ['name', 'message', 'stack', 'cause', 'fileName', 'lineNumber', 'columnNumber', 'toString']
-            : ['addEventListener', 'removeEventListener', 'dispatchEvent'],
-        );
+        const reserved =
+          emitter ||
+          new Set(
+            base.text === 'Error'
+              ? ['name', 'message', 'stack', 'cause', 'fileName', 'lineNumber', 'columnNumber', 'toString']
+              : ['addEventListener', 'removeEventListener', 'dispatchEvent'],
+          );
         for (const child of seen)
           for (const member of child.members) {
             if (isStaticMember(member)) continue;
