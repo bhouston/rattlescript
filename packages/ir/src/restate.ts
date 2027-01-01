@@ -503,9 +503,8 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
     const kind = kindOf(t)!;
     if (kind === Op.Z3_OP_ITE) return hull([...values(1), ...values(2)]);
     if (kind === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) {
-      // Every rounding mode preserves both signed zeros and NaN.
-      const input = rangeOf(t.arg(1));
-      if (input.min === 0 && input.max === 0) return input;
+      // Every mode lies between the two directed roundings, also for signed zeros and infinities.
+      return hull(values(1).flatMap((x) => [Math.floor(x), Math.ceil(x)]));
     }
     if (kind === Op.Z3_OP_FPA_NEG) return hull(values(0).map((x) => -x));
     if (kind === Op.Z3_OP_FPA_ABS) return hull(values(0).map(Math.abs));
@@ -555,6 +554,7 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
   const places: Ordered['places'] = [];
   const int = ctx.Int.sort();
   const functions = new Map<string, ReturnType<typeof ctx.Function.fresh>>();
+  const bounds = new Set<bigint>();
   const calculations: [t: FP, place: Arith][] = [];
   const integers: [z: Arith, place: Arith][] = [];
   let found = false;
@@ -612,7 +612,8 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
     const z = abstract ? fp.promoted(t) : undefined;
     const result = (z ? call('integer', [visit(z)], int) : unknown(t)) as Arith;
     if (z) integers.push([z, result]);
-    else if (arithmetic.has(kindOf(t)!) && nearest(t)) calculations.push([t, result]);
+    else if (kindOf(t) === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL || (arithmetic.has(kindOf(t)!) && nearest(t)))
+      calculations.push([t, result]);
     return result;
   }
 
@@ -636,7 +637,10 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
       if (!isDouble(t)) return unknown(t);
       found = true;
       const value = fp.constant(t);
-      if (value !== undefined) return ctx.Int.val(placeOf(value));
+      if (value !== undefined) {
+        if (abstract && Number.isInteger(value) && value !== 0 && bounds.size < maxCompared) bounds.add(placeOf(value));
+        return ctx.Int.val(placeOf(value));
+      }
       switch (kind) {
         case Op.Z3_OP_UNINTERPRETED: {
           if (t.numArgs()) return unknown(t);
@@ -698,6 +702,25 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
     const result: Bool[] = [];
     for (const [t, z] of calculations) {
       if (isOpen(t)) continue;
+      if (kindOf(t) === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) {
+        const x = visit(t.arg(1)) as Arith;
+        // Every rounding mode preserves the sign (even of zero) and fixes integral values.
+        result.push(
+          isNumber(z).eq(isNumber(x)),
+          isNumber(x).implies(z.lt(0).eq(x.lt(0))),
+          plain(x).eq(0).implies(z.eq(x)),
+        );
+        for (const bound of bounds)
+          result.push(
+            isNumber(x).implies(
+              x
+                .le(bound)
+                .implies(z.le(bound))
+                .and(x.ge(bound).implies(z.ge(bound))),
+            ),
+          );
+        continue;
+      }
       const op = arithmetic.get(kindOf(t)!)!;
       const [x, y] = [visit(t.arg(1)) as Arith, visit(t.arg(op === 'sqrt' ? 1 : 2)) as Arith];
       result.push(...roundingFacts(op, z, x, y));

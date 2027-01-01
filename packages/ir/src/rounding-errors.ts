@@ -52,6 +52,7 @@ export function approximate(ctx: Context, formulas: Bool[]): Bool[] | undefined 
     }
     const value = ctx.FreshConst(ctx.Real.sort(), '#real') as unknown as Arith;
     facts.push(value.ge(real(min)), value.le(real(max)));
+    if (kind === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) rounded = true;
     const op = arithmetic.get(kind);
     if (!op || op === 'sqrt' || !nearest(t)) return value;
     const [x, y] = [of(1), of(2)];
