@@ -651,6 +651,25 @@ test('NaN classification of products agrees with IEEE multiplication', async () 
 });
 
 // The range of x is only wrong if it leaves out a value of x that some value of y allows.
+test('a finite guard restricts only its own branch and operand', () => {
+  const guard = x.isInf().or(x.isNaN()).not();
+  const outside = x.abs().gt(1e6);
+  const bounds = rangesOf(parts(outside.and(x.isNaN().not()).not()));
+  expect(bounds(x)).toEqual({ min: -1e6, max: 1e6, mayNaN: true });
+  const unrelated = rangesOf(parts(outside.and(y.isNaN().not()).not()));
+  expect(unrelated(x).max).toBe(Infinity);
+  const choose = (yes: FP, no: FP) => ctx.If(guard, yes, no) as FP;
+  expect(bounds(choose(x, float(0)))).toEqual({ min: -1e6, max: 1e6, mayNaN: false });
+  expect(bounds(choose(x, float(NaN))).mayNaN).toBe(true);
+  expect(bounds(choose(y, float(0))).mayNaN).toBe(true);
+  expect(bounds(choose(float(0), x)).mayNaN).toBe(true);
+  expect(rangesOf([])(choose(x, float(0)))).toEqual({
+    min: -Number.MAX_VALUE,
+    max: Number.MAX_VALUE,
+    mayNaN: false,
+  });
+});
+
 test('a range uses an implication only if the ranges decide its condition', () => {
   type Claim = [formula: Bool, holds: (a: number, b: number) => boolean];
   const not = ([formula, holds]: Claim): Claim => [formula.not(), (a, b) => !holds(a, b)];

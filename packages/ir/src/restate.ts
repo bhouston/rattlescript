@@ -424,6 +424,19 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
   }
   function compared([part, holds]: Part) {
     if (kindOf(part) === Op.Z3_OP_FPA_IS_ZERO && holds) add(part.arg(0), hull([-0, 0]));
+    // An ordered comparison of abs(x) already implies !isNaN(x). Under negation,
+    // the extra test from the engine must not hide the bound when NaN is possible.
+    if (!holds && kindOf(part) === Op.Z3_OP_AND && part.numArgs() === 2) {
+      const order = part.arg(0) as Bool;
+      if (comparisons.has(kindOf(order)!)) {
+        for (const value of order.children()) {
+          if (kindOf(value) === Op.Z3_OP_FPA_ABS && (value.arg(0) as FP).isNaN().not().eqIdentity(part.arg(1))) {
+            compared([order, false]);
+            return;
+          }
+        }
+      }
+    }
     // If the ranges exclude all cases but one, that one holds, such as the limits of a cosine for a finite angle.
     const left = casesOf([part, holds])?.filter((each) => !excluded(each));
     if (left?.length === 1) parts(...left[0]!).forEach(compared);
@@ -498,6 +511,12 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
       // Outside this range the integer may be unsafe. The converted value is never -0.
       const safe = Math.max(Math.abs(range.min), Math.abs(range.max)) < 2 ** 53;
       return safe ? { ...range, min: range.min || 0, mayNaN: false } : converted;
+    }
+    if (kindOf(t) === Op.Z3_OP_ITE && kindOf(t.arg(0)) === Op.Z3_OP_NOT) {
+      const yes = t.arg(1) as FP;
+      // corners includes the finite neighbours of both infinities. The fallback can still be NaN.
+      if (yes.isInf().or(yes.isNaN()).not().eqIdentity(t.arg(0)))
+        return hull([...corners(rangeOf(yes)).filter(Number.isFinite), ...corners(rangeOf(t.arg(2)))]);
     }
     const values = (i: number) => corners(rangeOf(t.arg(i)));
     const kind = kindOf(t)!;
