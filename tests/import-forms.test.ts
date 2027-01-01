@@ -39,6 +39,7 @@ const lib = fn('one', 1) + fn('two', 2);
 
 const forms: [string, string, string, Files][] = [
   ['a renamed import', "import { two as one } from './lib.js';", 'one()', {}],
+  ['a constant bound to an imported function', "import * as m from './lib.js'; export const two = m.two;", 'two()', {}],
   ['a namespace import', "import * as m from './lib.js';", 'm.two()', {}],
   [
     'a default import of a named function',
@@ -194,6 +195,37 @@ test.each(forms)('%s', async (_, imports, call, files) => {
   const wrong = await run(1);
   expect(wrong.messages).toEqual(['Postcondition failed']);
   expect(wrong.verified).not.toContain('f');
+});
+
+test('a namespace alias uses the imported function contract and rejects a mutable replacement', async () => {
+  const files = {
+    'main.js': `import * as vec from './vec.js';
+      export const dot = vec.dot;
+      /** @param {number} a
+       * @param {number} b
+       * @returns {number}
+       * @ensures Object.is(result, a * b) */
+      export function product(a,b) { return dot(a,b); }`,
+    'vec.js': `/** @param {number} a
+       * @param {number} b
+       * @returns {number}
+       * @ensures Object.is(result, a * b) */
+      export function dot(a,b) { return a * b; }`,
+  };
+  expect(await check(files)).toMatchObject({ verified: ['dot', 'product'], messages: [] });
+  const bad = project({ ...files, 'main.js': files['main.js'].replace('a * b', '1') });
+  expect((await verify([join(bad, 'main.js')])).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    line: 6,
+    counterexample: expect.anything(),
+  });
+  const changed = await check({
+    ...files,
+    'main.js': files['main.js'].replace('const dot', 'let dot') + '\ndot = () => 0;',
+  });
+  expect(changed.verified).not.toContain('product');
+  const reassigned = await check({ ...files, 'vec.js': files['vec.js'] + '\ndot = () => 0;' });
+  expect(reassigned.verified).not.toContain('product');
 });
 
 test('a namespace call passes and returns records, arrays and strings, and proves preconditions', async () => {

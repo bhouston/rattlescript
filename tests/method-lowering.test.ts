@@ -2519,6 +2519,16 @@ function receiver(v) { return this.x; }
 `;
   const source = (contract: string, body: string) =>
     point(contract.replaceAll('; ', '\n'), body, 'boolean') + helpers.replaceAll(' @', '\n * @');
+  test('a numeric helper retains its range beside a core API import', async () => {
+    const run = (value: number) =>
+      check(
+        "import { verify } from '@verifyscript/core';\n" +
+          source('@ensures result', `return next(${value}) === ${value + 1};`),
+        'Point.change',
+      );
+    expect(await run(254)).toBeUndefined();
+    expect((await run(255))?.message).toContain('uint8');
+  });
   test.each([
     ['its body', '@requires a.x > 3; @ensures this.x === 3', 'this.x = clamp(a.x, 2, 3); return true;'],
     [

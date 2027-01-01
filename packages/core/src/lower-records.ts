@@ -1744,7 +1744,31 @@ export function memberTest(lowering: Lowering, node: ts.Expression, scope: Scope
     if (index >= 0)
       return { sort: 'boolean', expr: { kind: 'var', name: path.name + '.@has' + index, loc: location(node) } };
   }
-  if (lowering.proofContext(mode) || mode.loopTest || mode.inCallback)
+  // A field may exist even if it reads as undefined. Keep that choice for this parameter and call.
+  const { fn } = lowering;
+  const choice =
+    ts.isBinaryExpression(node) &&
+    key &&
+    ts.isStringLiteralLike(key) &&
+    object &&
+    ts.isIdentifier(object) &&
+    !fn.heap &&
+    !fn.promise &&
+    !fn.spec &&
+    !fn.trusted &&
+    !path.index &&
+    !path.nil &&
+    !path.when &&
+    fn.records?.some((r) => r.name === path.name) &&
+    path.sort.some((f) => f.name === key!.text && f.optional && !f.array && typeof f.sort === 'string')
+      ? '#has:' + path.name + '.' + key.text
+      : undefined;
+  if (choice && mode.inContract && !mode.inCallback) {
+    const choices = (fn.presenceChoices ??= []);
+    if (!choices.includes(choice)) choices.push(choice);
+  }
+  const stable = choice && fn.presenceChoices?.includes(choice);
+  if ((!stable && lowering.proofContext(mode)) || mode.loopTest || mode.inCallback)
     fail(
       node,
       'A test whether an object has a member is unsupported in a contract, a loop condition or a callback. Compare the field with undefined',
@@ -1764,13 +1788,15 @@ export function memberTest(lowering: Lowering, node: ts.Expression, scope: Scope
   const text = ts.isStringLiteralLike(key!) ? key.text : undefined;
   const loc = location(node);
   const literal = (value: boolean | undefined): Expr => ({ kind: 'literal', value, loc });
-  const either: Expr = {
-    kind: 'external',
-    receiver: '',
-    spec: { name: '', params: [], fields: new Set(), float64: true, sort: 'boolean', requires: [], ensures: [] },
-    args: [],
-    loc,
-  };
+  const either: Expr = stable
+    ? { kind: 'var', name: choice, loc }
+    : {
+        kind: 'external',
+        receiver: '',
+        spec: { name: '', params: [], fields: new Set(), float64: true, sort: 'boolean', requires: [], ensures: [] },
+        args: [],
+        loc,
+      };
   const field = path.sort.find(({ name }) => name === text);
   let expr: Expr = either;
   // The object can inherit the field, for example a class from another one.

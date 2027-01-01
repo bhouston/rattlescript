@@ -332,3 +332,30 @@ test('an isolated caller uses a static method of a relative import', async () =>
   });
   expect((await run(main, error + '\nFailure.invariant = () => {};')).verified).toEqual([]);
 });
+
+test('a TypeScript caller reads a field of an imported static factory result', async () => {
+  const entry = `import {Index} from './index.js';
+    /** @ensures result === 0 */
+    export function start(): number { return Index.empty().size; }`;
+  const helper = `export class Index {
+    readonly size: number;
+    constructor(size: number) { this.size = size; }
+    /** @ensures Object.is(result.size, 0) */
+    static empty(): Index { return new Index(0); }
+  }`;
+  const run = (main: string, lib = helper) => {
+    const dir = mkdtempSync(join(root, 'factory-'));
+    const path = join(dir, 'entry.ts');
+    writeFileSync(path, main);
+    writeFileSync(join(dir, 'index.ts'), lib);
+    return verify([path]);
+  };
+  expect(await run(entry)).toMatchObject({ verified: expect.arrayContaining(['start']), diagnostics: [] });
+  expect((await run(entry.replace('=== 0', '=== 1'))).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: expect.anything(),
+  });
+  const changed = await run(entry + '\nIndex.empty = () => new Index(1);');
+  expect(changed.verified).not.toContain('start');
+  expect((await run(entry, helper.replace('new Index(0)', 'new Index(1)'))).verified).not.toContain('start');
+});

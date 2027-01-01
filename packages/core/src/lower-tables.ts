@@ -270,6 +270,11 @@ export function tableRead(
   }
   if (!table) return;
   const { kind, entries, at } = table;
+  if (table.scratchLength !== undefined) {
+    if (ts.isPropertyAccessExpression(node) && node.name.text === 'length')
+      return { sort: 'number', expr: literal(table.scratchLength) };
+    return fail(node, 'The elements of a module scratch array are unknown');
+  }
   if (node.questionDotToken || kind === 'Set' || kind === 'Map') misuse(at, table);
   const named = ts.isPropertyAccessExpression(node);
   const index = named ? node.name : node.argumentExpression;

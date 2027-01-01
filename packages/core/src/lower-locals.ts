@@ -55,6 +55,7 @@ import {
   ofRecord,
   recordLocal,
 } from './lower-records.js';
+import { constantTable } from './module-scope.js';
 import { defaultsPattern } from './lower-tables.js';
 import {
   chained,
@@ -597,6 +598,23 @@ export function assign(
   if (!assignment && !step) return;
   const left = target ?? (assignment ? assignment.left : step!.operand);
   if (!saved && assignment && ts.isExpressionStatement(node)) {
+    if (
+      ts.isElementAccessExpression(left) &&
+      ts.isNumericLiteral(left.argumentExpression) &&
+      assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    ) {
+      const table = constantTable(left.expression, checker, lowering.constants);
+      if (table?.scratchLength !== undefined) {
+        const index = Number(left.argumentExpression.text);
+        if (!Number.isInteger(index) || index < 0 || index >= table.scratchLength)
+          fail(left, 'A scratch array store needs an in-bounds index');
+        // The view never escapes and no proof can read its cells. Preserve
+        // evaluation of the right hand side, including calls and obligations.
+        const value = lowering.expression(assignment.right, scope, executable);
+        if (!numeric(value.sort)) fail(assignment.right, 'A numeric scratch array needs a number');
+        return [{ kind: 'const', name: lowering.freshCallbackBinding(), expr: value.expr, loc }];
+      }
+    }
     const call = unwrap(assignment.right);
     if (
       ts.isArrayLiteralExpression(left) &&
