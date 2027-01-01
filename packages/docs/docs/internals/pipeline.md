@@ -996,6 +996,8 @@ When a field names a type alias for a union of string literals, `classesAsJavaSc
 
 `compareUndefined` in `method-lowering.ts` keeps comparisons with `undefined` for values of sort `unknown`. A required argument can itself be `undefined`.
 
+For a standalone synchronous method with an optional parameter that can be a scalar or an array, `arrayUnion` supplies the kinds of the argument and its element sort. The array input is available only on paths that establish it is present. The method records `length` as a field that must stay stable.
+
 For a method result of type `Readonly<C>`, `annotated` in `method-lowering.ts` uses the reference to `C` if the global utility type and the class both resolve. The reference keeps its identity and aliases. The annotation gives no guarantee against writes through another reference.
 
 At a call to a synchronous method with a rest parameter, `call` lowers the fixed arguments first and packs the remaining scalar arguments as `elements` or, for a spread, with `joined`. `lowerCallable` gives the method one array input for that sequence. Override checks reject rest parameters because a subclass could pack the arguments differently.
