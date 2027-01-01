@@ -81,6 +81,8 @@ export interface ClassProjection {
   ) => { declaration: ts.Declaration; name: string; package: string } | undefined;
   origin: (offset: number) => number;
   source: ts.SourceFile;
+  /** Fields whose original type permits only objects and undefined. */
+  optionalObjects: ReadonlySet<string>;
   tagged: (offset: number, policy: Policy) => Shape | undefined;
 }
 
