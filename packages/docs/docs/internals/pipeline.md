@@ -783,9 +783,9 @@ For a function parameter or result that admits only `null`, `undefined` or both,
 
 **Fetch inputs.** The DOM pack supplies `Request.method`. For the `RequestInit` dictionary, `frontend.ts` keeps only the optional string field `method`. A literal `has` query on headers, form data or search parameters uses the same mechanism as `Element.matches`. The receiver, method and literal name identify one Boolean input. A call forwards that input, and a page change invalidates it.
 
-**Async input observations.** `opaqueAsyncInput` checks every use of an additional async parameter alongside scalar inputs. The signature records each allowed guard or awaited statement and excludes checked callers. `opaqueAsyncStatement` checks the argument before a callback and allows a throw or rejection. A signal test branches independently on each read. No state of the additional parameter is available for proofs.
-
 **Package interfaces in methods.** For a namespace-qualified interface or a generic interface from a declaration file, `packageRecord` in `ts-classes.ts` uses the resolved type of each required readonly field. Each distinct instantiation gets a structural class in the JavaScript copy. Literal types widen to the corresponding primitive. The original type stays in `ClassProjection.packageTypes` so `shapeOf` in `wrong-stores.ts` can check stores through other names. Accessors, methods and inherited interfaces are outside this projection.
+
+**Async input observations.** `opaqueAsyncInput` checks every use of an additional async parameter alongside scalar inputs. The signature records each allowed guard or awaited statement and excludes checked callers. `opaqueAsyncStatement` checks the argument before a callback and allows a throw or rejection. A signal test branches independently on each read. No state of the additional parameter is available for proofs.
 
 **Objects of a package without contracts.** `packageParameter` in `lower-objects.ts` accepts such a parameter as a library object without fields, if the function calls a method of it, itself or through a function that it passes the parameter to, and no other parameter is an object that the methods could change. A parameter without such a call is read as a record. `packageCall` lowers a call of a method to an external call that can throw and has no guarantees, with the declared type as its sort.
 
