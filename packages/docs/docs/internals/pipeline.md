@@ -103,7 +103,7 @@ For top-level preconditions and postconditions, `bodyClause` in `contract-expres
 
 ## 2. Type check
 
-`loadProgram` in [load-program.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/load-program.ts) gives the rewritten text to the TypeScript compiler API through a custom compiler host, in strict mode. A type error in a contract is therefore an ordinary TypeScript error.
+`loadProgram` in [load-program.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/load-program.ts) gives the rewritten text to the TypeScript compiler API through a custom compiler host, in strict mode. The host parses source as ES2022 or the newer language version supplied by TypeScript for the project. This lets a file use an ES2024 regular expression outside a proof even when the verifier cannot model the pattern. A type error in a contract is therefore an ordinary TypeScript error.
 
 When a JavaScript source starts with a Flow pragma and includes type annotations, `isolate` copies the named type aliases used in the projection. `annotate` inserts TypeScript result annotations and `load-program.ts` parses that projection as TypeScript. Keeping the original file name and mapping each alias as a separate piece preserves diagnostic positions.
 

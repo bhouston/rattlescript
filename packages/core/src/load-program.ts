@@ -457,8 +457,12 @@ function rewriteProgram(
   const projections = new Map<string, number>();
   host.getSourceFile = (givenPath, version, ...args) => {
     let path = givenPath;
-    // Syntax does not depend on the target of the project.
-    const format = { ...(version as ts.CreateSourceFileOptions), languageVersion: ts.ScriptTarget.ES2022 };
+    // Keep the ES2022 syntax baseline but allow newer syntax such as ES2024 Unicode sets.
+    const target = typeof version === 'number' ? version : version.languageVersion;
+    const format = {
+      ...(typeof version === 'number' ? {} : version),
+      languageVersion: Math.max(ts.ScriptTarget.ES2022, target),
+    };
     // TypeScript normalizes Windows paths to forward slashes. The roots and
     // virtual-source maps use node:path, so use one spelling at this boundary.
     path = resolve(path);
