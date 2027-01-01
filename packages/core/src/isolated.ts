@@ -53,7 +53,7 @@ import { pageObjects, timerFunctions } from './library.js';
 import { numberVariable, varProblem } from './var-scope.js';
 import { topLevel } from './untrusted.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
-import { commentReturnType, commentType } from './syntax.js';
+import { flowSyntax, commentReturnType, commentType } from './syntax.js';
 
 /** Text of the projection, and where it comes from. */
 type Piece = {
@@ -758,6 +758,37 @@ function lostTypes(source: ts.SourceFile, kept: ReadonlySet<ts.Node>, code: stri
 
 export const wordsOf = (text: string) => new Set(text.match(/[\w$]+/g));
 
+/** Projecting a local declaration may neither capture another use nor change how a free name resolves. */
+function checkLocalScope(outer: ts.FunctionDeclaration, local: ts.FunctionDeclaration) {
+  const source = outer.getSourceFile();
+  const key = local.name!.text;
+  const outside = source.text.slice(0, outer.pos) + '\n' + source.text.slice(outer.end);
+  if (
+    outside.includes(key) ||
+    namesOf(source)
+      .get(key)
+      ?.some(
+        (id) =>
+          id !== local.name &&
+          (id.pos < outer.pos || id.end > outer.end || !ts.isCallExpression(id.parent) || id.parent.expression !== id),
+      ) ||
+    bindingsOf(local.name!).length !== 1
+  )
+    fail(local, 'Expected a unique local function name used only in direct calls');
+  if (trustedBody(local)) fail(local, 'Expected an implementation for a local contract');
+  // Include the contract expressions and types, which are not children in the syntax tree.
+  const text = local.getFullText();
+  if (
+    text.includes('\\') ||
+    [...new Set(text.match(/[\p{ID_Start}$_][\p{ID_Continue}$\u200C\u200D]*/gu))].some((word) =>
+      bindingsFrom(word, local.parent, local).some(
+        (id) => id !== local.name && id.pos >= outer.pos && id.end <= outer.end,
+      ),
+    )
+  )
+    fail(local, 'A local function with an isolated contract cannot capture an enclosing binding');
+}
+
 function project(
   source: ts.SourceFile,
   unbound: Set<number>,
@@ -970,6 +1001,19 @@ function project(
     }
     if (arrow || ts.isFunctionDeclaration(statement)) {
       const tags = contracts(statement);
+      // A contract on a declaration directly inside an unchecked function can stand on its own.
+      if (!classesOnly && !tags.length && !wanted?.has(name!.text) && ts.isFunctionDeclaration(statement)) {
+        for (const local of statement.body?.statements ?? []) {
+          if (!ts.isFunctionDeclaration(local) || !local.name || !local.body || !hasContractTag(local)) continue;
+          if (!contracts(local).length) continue;
+          try {
+            checkLocalScope(statement, local);
+            functions.push({ statement: local, pieces: functionPieces(local) });
+          } catch (e) {
+            leaveOut(local, e);
+          }
+        }
+      }
       // The ordinary checker owns top-level functions in a class-only pass.
       if ((!tags.length && !wanted?.has(name!.text)) || (classesOnly && (!projectedCallers || trustedBody(statement))))
         continue;
@@ -1190,6 +1234,19 @@ function project(
     pieces.push({ origin: 0, text: "\nimport { assert as post$$assert } from '@verifyscript/core';\n" });
   // The functions share a lookup table, so it stays outside them.
   const words = new Set(pieces.flatMap(({ text }) => text.match(/\w+/g) ?? []));
+  if (flowSyntax(source)) {
+    const aliases = source.statements.filter(ts.isTypeAliasDeclaration);
+    const used = new Set<ts.TypeAliasDeclaration>();
+    const add = (references: Set<string>) => {
+      for (const alias of aliases) {
+        if (used.has(alias) || !references.has(alias.name.text)) continue;
+        used.add(alias);
+        add(wordsOf(alias.type.getText()));
+      }
+    };
+    add(words);
+    for (const alias of used) pieces.push({ origin: alias.getStart(), text: alias.getText() + '\n' });
+  }
   // A table needs the earlier ones that it spreads, so go backwards.
   const tables: Piece[] = [];
   for (const { declarationList } of source.statements.filter(ts.isVariableStatement).toReversed())
