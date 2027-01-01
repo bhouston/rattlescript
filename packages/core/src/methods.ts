@@ -4035,7 +4035,7 @@ export function misfitOf(
         isBoolean(node.parent.right) ||
         ts.isNumericLiteral(node.parent.right) ||
         ts.isStringLiteralLike(node.parent.right)));
-  if (!direct && !fixed) {
+  if (!direct) {
     if (ts.isForOfStatement(whole.parent)) add(whole.parent.expression);
     follow(value ?? whole);
   }
@@ -4064,7 +4064,8 @@ export function misfitOf(
       !(throws && misfit.argument && misfit.missing) &&
       !(alias && misfit.parameter) &&
       ((!misfit.argument && within(whole, misfit)) ||
-        [...(misfit.argument ? args : givers)].some((giver) => given(giver, misfit) && !reported(giver, misfit))),
+        (!(fixed && misfit.invalidated) &&
+          [...(misfit.argument ? args : givers)].some((giver) => given(giver, misfit) && !reported(giver, misfit)))),
   );
   return found && { ...found, passed: !within(whole, found) && [...args].some((giver) => given(giver, found)) };
 }
