@@ -152,12 +152,12 @@ interface Entry {
   value: Typed;
 }
 
-/** The result of `m.get(k)`, which is undefined for a missing key. Undefined if the values are objects. */
-export function entryValue({ present, value }: Entry): Typed | undefined {
+/** The result of `m.get(k)`, with the supplied fallback for a missing key. Undefined if the values are objects. */
+export function entryValue({ present, value }: Entry, fallback?: null): Typed | undefined {
   if (value.sort === 'object') return;
-  const sort = nullable(value.sort, { null: false, undefined: true });
+  const sort = nullable(value.sort, { null: fallback === null, undefined: fallback === undefined });
   const { loc } = present;
-  const [yes, no] = [value, nothing(undefined, loc)].map((of) => narrowTo(of, sort).expr) as [Expr, Expr];
+  const [yes, no] = [value, nothing(fallback, loc)].map((of) => narrowTo(of, sort).expr) as [Expr, Expr];
   return { sort, expr: { kind: 'conditional', test: present, yes, else: no, loc } };
 }
 
