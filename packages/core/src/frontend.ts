@@ -226,6 +226,7 @@ import {
   mapUses,
   claimAbout,
   recordValue,
+  there as recordPresent,
   relativePosition,
   refuseUnclaimed,
 } from './lower-records.js';
@@ -1742,44 +1743,8 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
       },
     ];
   }
-  // The structural ArrayLike type permits a missing index even when
-  // length is positive. An optional numeric result can represent either case.
-  if (
-    (fn.sort === 'number|undefined' || fn.sort === 'float64|undefined') &&
-    ts.isElementAccessExpression(value) &&
-    ts.isIdentifier(value.expression) &&
-    ts.isNumericLiteral(value.argumentExpression)
-  ) {
-    const { checker } = lowering;
-    const source = checker.getSymbolAtLocation(value.expression)?.valueDeclaration;
-    if (
-      source &&
-      ts.isParameter(source) &&
-      source.parent === lowering.declaration &&
-      source.type &&
-      ts.isTypeReferenceNode(source.type) &&
-      !source.questionToken &&
-      arrayLikeShape(source.type, checker, lowering.policy) &&
-      source.type.typeArguments?.[0]?.kind === ts.SyntaxKind.NumberKeyword
-    ) {
-      const sort = fn.sort === 'number|undefined' ? 'number' : 'float64';
-      const read: Typed = { sort, expr: { kind: 'apply', name: '#arrayLikeValue', sort, fresh: true, loc, args: [] } };
-      const test: Expr = { kind: 'apply', name: '#arrayLikePresent', sort: 'boolean', fresh: true, loc, args: [] };
-      return [
-        {
-          kind: 'return',
-          loc,
-          expr: {
-            kind: 'conditional',
-            loc,
-            test,
-            yes: convert(read, fn.sort, value),
-            else: convert(nothing(undefined, loc), fn.sort, value),
-          },
-        },
-      ];
-    }
-  }
+  const indexed = arrayLikeResult(lowering, value, scope, loc);
+  if (indexed) return [{ kind: 'return', loc, expr: indexed }];
   if (fn.fresh) refuseShared(lowering, value, scope);
   return [{ loc, kind: 'return', expr: lowering.expected(value, scope, executable, fn.sort) }];
 }
@@ -3535,6 +3500,71 @@ function trustedDeclaration(node: CheckedFunction, name: string): TrustedDeclara
   const statement = topLevel(node);
   const text = statement.getSourceFile().text.slice(statement.pos, node.body!.getStart()).trim();
   return { ...location(statement), name: declaredName(name), declaration: text };
+}
+
+// ArrayLike has two independent questions. The receiver must be present, but
+// a missing element can be returned as undefined or replaced by a default.
+function arrayLikeResult(lowering: Lowering, value: ts.Expression, scope: Scope, loc: Location): Expr | undefined {
+  const { checker, fn } = lowering;
+  const fallback =
+    ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken
+      ? value
+      : undefined;
+  const index = fallback?.left ?? value;
+  if (
+    !ts.isElementAccessExpression(index) ||
+    ts.isOptionalChain(index) ||
+    !ts.isNumericLiteral(index.argumentExpression)
+  )
+    return;
+  const receiver = ts.isNonNullExpression(index.expression) ? index.expression.expression : index.expression;
+  if (!ts.isIdentifier(receiver)) return;
+  const symbol = checker.getSymbolAtLocation(receiver);
+  const source = symbol?.valueDeclaration;
+  const path = symbol && lowering.recordParams.get(symbol);
+  if (!source || !ts.isParameter(source) || source.parent !== lowering.declaration || !source.type || !path) return;
+  const parts = ts.isUnionTypeNode(source.type) ? source.type.types : [source.type];
+  const types = parts.filter(
+    (t) => !(checker.getTypeFromTypeNode(t).flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined)),
+  );
+  const [type] = types;
+  if (
+    types.length !== 1 ||
+    !type ||
+    !ts.isTypeReferenceNode(type) ||
+    !arrayLikeShape(type, checker, lowering.policy) ||
+    type.typeArguments?.[0]?.kind !== ts.SyntaxKind.NumberKeyword
+  )
+    return;
+  if (!fallback && !sortParts(fn.sort).undefined)
+    fail(
+      index,
+      'ArrayLike can have a missing index even when length is positive. Return number | undefined or supply a fallback with ??',
+    );
+  const sort = lowering.policy.defaultSort;
+  const read: Typed = {
+    sort,
+    expr: { kind: 'apply', name: '#arrayLikeValue', sort, fresh: true, loc, args: [] },
+  };
+  const test: Expr = { kind: 'apply', name: '#arrayLikePresent', sort: 'boolean', fresh: true, loc, args: [] };
+  const result: Expr = {
+    kind: 'conditional',
+    loc,
+    test,
+    yes: convert(read, fn.sort, index),
+    else: fallback
+      ? lowering.expected(fallback.right, scope, executable, fn.sort)
+      : convert(nothing(undefined, loc), fn.sort, index),
+  };
+  return path.nil
+    ? checked(
+        lowering.freshCallbackBinding(),
+        result,
+        recordPresent(lowering, path, loc),
+        'The ArrayLike parameter can be missing',
+        loc,
+      )
+    : result;
 }
 
 // ArrayLike promises a numeric length, not array bounds, integer length or a value at any index.

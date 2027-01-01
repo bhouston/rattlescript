@@ -1336,5 +1336,5 @@ export function resolve(chars: string | (string | string[])[]): string[] {
     ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }),
   );
   expect(resolve([[]])).toStrictEqual([undefined]);
-  expect(await check(source)).toEqual({ verified: [], messages: [expect.stringContaining('found an array')] });
+  expect(await check(source)).toEqual({ verified: [], messages: [expect.stringMatching(/nested arrays.*empty rows/)] });
 });

@@ -91,6 +91,24 @@ import ts from 'typescript';
 import { clauseSyntax } from './clause-syntax.js';
 import { commentReturnType, commentType } from './syntax.js';
 
+// A Map subclass can declare unrelated members, but the built-in state and iterators
+// are not class fields. Computed names (including symbols) are excluded separately.
+const mapMembers = new Set([
+  'constructor',
+  'size',
+  'clear',
+  'delete',
+  'entries',
+  'forEach',
+  'get',
+  'has',
+  'keys',
+  'set',
+  'values',
+  'getOrInsert',
+  'getOrInsertComputed',
+]);
+
 // Dispatch in isolated mode is static. A class is identified by its declaration,
 // not by its spelling in the importing module. Never execute imported modules.
 // `generic` marks a type with arguments, such as `Readonly<Box>`. `field` is
@@ -1631,12 +1649,13 @@ export class Methods {
         !parent &&
         ts.isIdentifier(base) &&
         (emitter ||
-          ((base.text === 'Error' || base.text === 'EventTarget') &&
+          ((base.text === 'Error' || base.text === 'EventTarget' || base.text === 'Map') &&
             globalName({ file: cls.getSourceFile(), name: base.text }) &&
             !hides(base, base.text)))
       ) {
         const reserved =
           emitter ||
+          (base.text === 'Map' && mapMembers) ||
           new Set(
             base.text === 'Error'
               ? ['name', 'message', 'stack', 'cause', 'fileName', 'lineNumber', 'columnNumber', 'toString']
@@ -2893,7 +2912,22 @@ export class Methods {
               .match(/[\w$]+/g)
               ?.includes(base!.getText()) &&
             named.test(n.getText());
-          if (base && (named.test(base.getText()) || contains(node.getSourceFile(), gives))) return node;
+          if (base && (named.test(base.getText()) || contains(node.getSourceFile(), gives))) {
+            // A direct leaf with the default constructor keeps all the Map operations.
+            // Check the chain too, to rule out a hidden base and computed member names.
+            if (
+              name === 'Map' &&
+              ts.isIdentifier(base) &&
+              base.text === name &&
+              ts.isClassDeclaration(node) &&
+              ts.isSourceFile(node.parent) &&
+              node.name &&
+              !node.members.some(ts.isConstructorDeclaration) &&
+              this.known(() => [...this.chain(node)].length === 1 && !this.derived(node, () => true))
+            )
+              continue;
+            return node;
+          }
         }
       return ts.forEachChild(node, extendsIt);
     };
