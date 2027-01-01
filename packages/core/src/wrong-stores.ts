@@ -2689,6 +2689,12 @@ export function wrongStores(
         // A caller can pass a wider interface on to another one that no longer fits the class.
         if (!target || !cls || !widerStore(store, key, target)) continue;
         const through = typeAt(store.object, checker);
+        // A polymorphic `this` can hide the class from isClass. A private field on it
+        // belongs to that class and its relatives, already considered by mayHold.
+        if (store.object.kind === ts.SyntaxKind.ThisKeyword && checker.getBaseConstraintOfType(through)?.isClass()) {
+          const field = checker.getPropertyOfType(through, key)?.valueDeclaration;
+          if (field && ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Private) continue;
+        }
         if (through.isClass() || !maySame(through)(typeAt(cls, checker))) continue;
       }
       if (isApart.has(source) && !elsewhere!.holds(store.object, cls)) continue;
