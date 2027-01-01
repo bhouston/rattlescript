@@ -1552,7 +1552,7 @@ test('a parameter of a function that is passed is no new binding of a name of th
   expect(alias.messages).toContain('A mutable local array cannot be aliased');
 });
 
-test('an isolated check has no functions inside functions', async () => {
+test('an isolated function can call a local expression arrow', async () => {
   const source = `/**
      * @param {bigint} n
      * @returns {bigint}
@@ -1563,9 +1563,16 @@ test('an isolated check has no functions inside functions', async () => {
       const inc = (k) => k + 1n;
       return inc(n);
     }`;
-  const { verified, messages } = await check(source, 'js', true);
-  expect(verified).toEqual([]);
-  expect(messages).not.toBe('');
+  expect((await check(source, 'js', true)).verified).toEqual(['f']);
+  const wrong = source.replace('k + 1n', 'k + 2n');
+  expect((await check(wrong, 'js', true)).messages).toBe('Postcondition failed');
+  expect(run(wrong).f(0n)).toBe(2n);
+  const captured = source
+    .replace('k + 1n', 'k + step')
+    .replace('  /** @param {bigint} k */', '  const step=1n;\n      /** @param {bigint} k */');
+  expect((await check(captured, 'js', true)).verified).toEqual(['f']);
+  const writes = source.replace('k + 1n', '(n += k)');
+  expect((await check(writes, 'js', true)).verified).toEqual([]);
   const statements = await check(source.replace('(k) => k + 1n', '(k) => { const t = k + 1n; return t; }'), 'js', true);
   expect(statements.verified).toEqual([]);
   expect(statements.messages).toContain('checked with --isolated is unsupported');
