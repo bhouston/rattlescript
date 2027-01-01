@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
+import { expectProofPair } from './proof-pair.js';
 import { verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-method-records-'));
@@ -14,6 +15,33 @@ async function check(text: string, name = 'ts', isolated = false) {
   const { verified, diagnostics } = await verify([path], { isolated });
   return { verified, messages: diagnostics.map(({ message, line }) => `${line}: ${message}`) };
 }
+
+test('an isolated method reads the length of Array<Object> without assuming an element type', async () => {
+  const source = `export class Pool {
+  constructor() { this.size = 0; }
+  /** @param {Array<Object>} items
+   * @ensures count: this.size === items.length */
+  measure(items) { this.size = items.length; }
+}`;
+  const path = join(dir, 'pool.js');
+  const run = (text: string) => {
+    writeFileSync(path, text);
+    return verify([path], { isolated: true, numericMode: 'float64' });
+  };
+  expect(await run(source)).toMatchObject({ verified: ['Pool.measure'], diagnostics: [] });
+  expect((await run(source.replace('===', '!=='))).diagnostics).toMatchObject([
+    {
+      clause: 'count',
+      line: 4,
+      message: 'Postcondition failed',
+      counterexample: expect.any(Object),
+    },
+  ]);
+  for (const usage of ['items[0]', 'items.length = 0']) {
+    const rejected = await run(source.replace('this.size = items.length;', usage + ';'));
+    expect(rejected.diagnostics[0]?.message).toMatch(/Object is a built-in object/);
+  }
+});
 
 const head = `export interface Item { id: number; readonly price: number; readonly name?: string; readonly max: number | null }
 export class Cart {
@@ -258,6 +286,28 @@ test.each([
   200_000,
 );
 
+test('a method stores a dictionary by identity without reading an entry (#2958)', async () => {
+  const source = `export class Clip {
+    private duration = 0;
+    private target: Record<string, any> = {};
+    /** @ensures target: Object.is(this.duration, duration) && this.target === target */
+    to(target: Record<string, any>, duration: number): this {
+      this.target = target;
+      this.duration = duration;
+      return this;
+    }
+  }`;
+  await expectProofPair({
+    source,
+    name: 'Clip.to',
+    property: 'Object.is(this.duration, duration) && this.target === target',
+    replacement: 'this.target !== target',
+    witness: {},
+  });
+  const read = await check(source.replace('this.duration = duration;', 'this.duration = target.duration;'));
+  expect(read.messages).toContainEqual(expect.stringContaining('elements of the type any in target.duration'));
+});
+
 test('a second field or a parameter can be the same array', async () => {
   const { verified, messages } = await check(`${head}  more: Item[] = [];
   /** @requires this.items.length > 0
@@ -375,6 +425,33 @@ ${head}  /** @requires items.every(i => !Number.isNaN(i.price))
   expect(verified).toEqual(['Cart.sorted', 'Cart.byId']);
   expect(messages.join('\n')).toContain('Postcondition failed');
 }, 200_000);
+
+test('a getter forwards a scalar property of the same name on its record field', async () => {
+  const source = `export class Proxy2D {
+  /** @param {{ x: number }} target */
+  constructor(target) {
+    /** @type {{ x: number }} */
+    this.target = target;
+  }
+
+  /**
+   * The plain object has a field with the same name as this getter.
+   * @return {number}
+   * @ensures Object.is(result, this.target.x)
+   */
+  get x() {
+    return this.target.x;
+  }
+}
+`;
+  const run = (s: string) => check(s, 'js', true);
+  expect(await run(source)).toEqual({ verified: ['Proxy2D.get.x'], messages: [] });
+  const wrong = await run(source.replace('Object.is', '!Object.is'));
+  expect(wrong.messages.join()).toContain('Postcondition failed');
+  const other = await run(source + '\nclass Unstable { get x() { return Math.random(); } }');
+  expect(other.verified).toEqual([]);
+  expect(other.messages.join()).toMatch(/accessor/);
+});
 
 test('elements that can have a getter, and a field with a numeric type', async () => {
   const text = `${head}  /** @requires items.length > 0

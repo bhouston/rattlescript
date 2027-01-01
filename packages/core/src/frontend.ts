@@ -92,7 +92,7 @@ import {
 import { genericField, resultField, projectedIdentity, indexedProjection } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
-import { classCaller, scalarClassCaller } from './ts-classes.js';
+import { getterCaller, classCaller, scalarClassCaller } from './ts-classes.js';
 import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
 import { classStandIns, standInForClass } from './class-types.js';
 import {
@@ -214,6 +214,7 @@ import {
   type Lookup,
 } from './lower-collections.js';
 import {
+  arrayFieldTest,
   bindRecord,
   changedRecord,
   checkDefaults,
@@ -451,6 +452,7 @@ import { classChain, shapeStore } from './class-fields.js';
 import ts from 'typescript';
 import {
   hasContractTag,
+  isClause,
   invariantFirst,
   nothingGetsTo,
   readParts,
@@ -1257,6 +1259,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const tested = lowering.nullable
     ? (elementTest(lowering, node, mode) ??
       objectAnd(lowering, node, scope, mode) ??
+      arrayFieldTest(lowering, node, scope, mode) ??
       typeTest(lowering, node, scope, mode) ??
       dateValue(lowering, node, scope, mode))
     : asksTypeof(node)
@@ -2316,6 +2319,84 @@ function throwingStatement(lowering: Lowering, node: ts.Statement, scope: Scope)
   return { kind: 'throw', values: [value.expr], loc: location(node) };
 }
 
+/** A setter can run arbitrary code. Only a standalone function whose result
+ * and clauses observe primitive arguments alone may discard its effects. */
+function isolatedSetter(fn: ts.FunctionLikeDeclaration, checker: ts.TypeChecker) {
+  if (
+    !ts.isFunctionDeclaration(fn) ||
+    !fn.body ||
+    fn.asteriskToken ||
+    fn.parameters.length !== 2 ||
+    fn.parameters.some((p) => !ts.isIdentifier(p.name) || p.initializer || p.questionToken || p.dotDotDotToken)
+  )
+    return;
+  const [write, returned, more] = fn.body.statements.filter((s) => !isClause(s));
+  if (
+    !write ||
+    !returned ||
+    more ||
+    !ts.isExpressionStatement(write) ||
+    !ts.isReturnStatement(returned) ||
+    !returned.expression ||
+    !ts.isBinaryExpression(write.expression)
+  )
+    return;
+  const { left, right, operatorToken } = write.expression;
+  if (
+    operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !ts.isPropertyAccessExpression(left) ||
+    !ts.isIdentifier(left.expression) ||
+    !ts.isIdentifier(right)
+  )
+    return;
+  const receiver = checker.getSymbolAtLocation(left.expression)?.valueDeclaration;
+  const value = checker.getSymbolAtLocation(right)?.valueDeclaration;
+  if (
+    !receiver ||
+    !value ||
+    receiver === value ||
+    !ts.isParameter(receiver) ||
+    !ts.isParameter(value) ||
+    receiver.parent !== fn ||
+    value.parent !== fn ||
+    value.type?.kind !== ts.SyntaxKind.NumberKeyword
+  )
+    return;
+  if (
+    !checker
+      .getSymbolAtLocation(left.name)
+      ?.declarations?.some((d) => ts.isSetAccessorDeclaration(d) && ts.isInterfaceDeclaration(d.parent))
+  )
+    return;
+  // Neither the result nor a clause may call anything or read shared state.
+  const scalar = (expr: ts.Expression, result?: ts.ParameterDeclaration): boolean => {
+    if (ts.isIdentifier(expr)) {
+      const parameter = checker.getSymbolAtLocation(expr)?.valueDeclaration;
+      return parameter === value || (!!result && parameter === result);
+    }
+    if (ts.isParenthesizedExpression(expr)) return scalar(expr.expression, result);
+    if (ts.isBinaryExpression(expr))
+      return (
+        expr.operatorToken.kind < ts.SyntaxKind.FirstAssignment &&
+        scalar(expr.left, result) &&
+        scalar(expr.right, result)
+      );
+    return (
+      ts.isNumericLiteral(expr) || expr.kind === ts.SyntaxKind.TrueKeyword || expr.kind === ts.SyntaxKind.FalseKeyword
+    );
+  };
+  if (!scalar(returned.expression)) return;
+  for (const clause of fn.body.statements.filter(isClause)) {
+    if (!ts.isExpressionStatement(clause) || !ts.isCallExpression(clause.expression)) return;
+    const [arg] = clause.expression.arguments;
+    if (!arg) return;
+    if (ts.isArrowFunction(arg)) {
+      if (ts.isBlock(arg.body) || !scalar(arg.body, arg.parameters[0])) return;
+    } else if (!scalar(arg)) return;
+  }
+  return { receiver, write };
+}
+
 function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] {
   const { checker, returnsVoid, methods, unreachable } = lowering;
   const loc = location(node);
@@ -2323,7 +2404,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   if (end && end.pos < node.pos) return [];
   const thrownCall = throwingStatement(lowering, node, scope);
   if (thrownCall) return [thrownCall];
-  if (ts.isEmptyStatement(node)) return [];
+  if (ts.isEmptyStatement(node) || node === lowering.setterWrite) return [];
   if (claimsNever(node, checker)) {
     if (ts.isBlock(node.parent) || ts.isCaseOrDefaultClause(node.parent)) unreachable.set(node.parent, node);
     return [{ kind: 'assert', expr: { kind: 'literal', value: false, loc }, refinement: 'never', loc }];
@@ -4447,8 +4528,9 @@ export function lower(
         if (
           !external &&
           !isNative(file) &&
-          ts.isFunctionDeclaration(node) &&
-          (classCaller(node) || scalarClassCaller(node, checker))
+          (ts.isFunctionDeclaration(node)
+            ? classCaller(node) || scalarClassCaller(node, checker)
+            : getterCaller(topLevel(node)))
         ) {
           classes = true;
           unread.add(file);
@@ -4641,6 +4723,8 @@ export function lower(
         const setter =
           !projected && !external && !trusted && !isAsync(node) && !proofOnly(node) && constructorStore(node, checker);
         const lookup = !external && !trusted && !isAsync(node) && !proofOnly(node) && indexedProjection(node, checker);
+        const interfaceStore =
+          !external && !trusted && !isAsync(node) && !proofOnly(node) && isolatedSetter(node, checker);
         // Its parameters have no meaning, and its body never runs.
         for (const param of uncallable ? [] : node.parameters) {
           if (isDestructured(param)) {
@@ -4810,6 +4894,10 @@ export function lower(
           }
           if (!external && unreadParameter(param, checker)) {
             firstOrder(param, 'Function parameters');
+            continue;
+          }
+          if (interfaceStore && interfaceStore.receiver === param) {
+            firstOrder(param, 'Setter receivers');
             continue;
           }
           if (lookup && lookup.key === param) {
@@ -5533,7 +5621,7 @@ export function lower(
           fail(node, 'A trusted function cannot return an Error, because nothing shows that it is one');
         const fresh = !external && freshTag(node);
         if (fresh && !hasDate(result)) fail(fresh, '@fresh is supported only for a function that returns a Date');
-        const changing = !trusted && !uncallable && writes.signature(node, name, numericPolicy);
+        const changing = !interfaceStore && !trusted && !uncallable && writes.signature(node, name, numericPolicy);
         if (changing && identity?.maps.size)
           fail(node, 'Object map parameters require a function that does not change its arguments');
         const construction =
@@ -5564,6 +5652,7 @@ export function lower(
           returnsVoid,
           ...(uncallable && { uncallable }),
           ...(lookup && { indexedRead: lookup.read }),
+          ...(interfaceStore && { setterWrite: interfaceStore.write }),
           ...(opaqueAsync && { opaqueAsync }),
           ...(factory && { jsxFactory: factory }),
           ...(browserResult && { browserResult }),

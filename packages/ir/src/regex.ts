@@ -636,6 +636,18 @@ const padded = (branches: Branch[], multiline: boolean): Regex =>
     })),
   );
 
+/** A mandatory first ASCII character, even when the rest has several variable-length runs. */
+export function anchoredCharacter(literal: string): string | undefined {
+  const { branches, multiline } = parsed(literal);
+  const branch = branches[0];
+  if (multiline || branches.length !== 1 || !branch?.start) return;
+  const initial = branch.items.flatMap(flat)[0];
+  const part = initial?.kind === 'repeat' && initial.min > 0 ? initial.body : initial;
+  if (part?.kind !== 'units' || part.units.size !== 1) return;
+  const code = part.units.ranges[0]!.min;
+  if (code < 128) return String.fromCharCode(code);
+}
+
 /** Strings that surely match, and all that may match. Both are the same unless the pattern has a large Unicode property. */
 export function matchBounds(literal: string): { surely: Regex; maybe: Regex } {
   const pattern = parsed(literal);

@@ -12,6 +12,7 @@ import {
   bodyTags,
   clauseNames,
   listEnd,
+  literalAtSigns,
   confusedLimit,
   contractEdits,
   expressionExpected,
@@ -696,7 +697,7 @@ export function exportClauses(source: ts.SourceFile, path = source.fileName) {
     const line = range.kind === ts.SyntaxKind.SingleLineCommentTrivia;
     const at = range.pos + (text.startsWith('/**', range.pos) ? 3 : 2);
     const content = text.slice(at, range.end - (line ? 0 : 2));
-    if (!/^[\s*]*@(?:requires|ensures)\b[^@]*$/i.test(content) || content.includes('*/')) continue;
+    if (!conditionComment(content)) continue;
 
     // Use the space occupied by export for the opener. This keeps every clause
     // at its written offset, even in a compact comment or a multiline block.
@@ -739,6 +740,26 @@ export function exportClauses(source: ts.SourceFile, path = source.fileName) {
   return { text: chars.join(''), back };
 }
 
+// Include the storage, library and type tags read outside the contract parser.
+const spellingTags = new Set([
+  ...directives,
+  'scratch',
+  'fixed',
+  'fixedxyz',
+  'elements',
+  'range',
+  'encoding',
+  'intrinsic',
+  'float64',
+  'param',
+  'return',
+  'returns',
+  'type',
+  'typedef',
+  'property',
+  'import',
+]);
+
 /** Report actual JSDoc tags once, even when TypeScript also attaches them to a child node. */
 export function tagWarnings(source: ts.SourceFile) {
   const warnings: (Diagnostic & { tag: string })[] = [];
@@ -748,6 +769,7 @@ export function tagWarnings(source: ts.SourceFile) {
     for (const tag of ts.getJSDocTags(node)) {
       const name = tag.tagName.text;
       const lower = name.toLowerCase();
+      if (!spellingTags.has(lower)) continue;
       const colon = tagColon(source, tag);
       if (lower === name && !colon) continue;
       const start = tag.getStart(source);
@@ -775,15 +797,15 @@ export function tagWarnings(source: ts.SourceFile) {
   return warnings;
 }
 
-/** Keep an ordinary comment from introducing types, trust or any other directive.
- * A second clause must start its own line so that mentions in prose stay ambiguous. */
-function onlyClauses(text: string) {
-  if (text.includes('*/')) return false;
-  const lines = text.split(lineBreak);
-  return (
-    /^[\s*]*@(?:requires|ensures)\b/i.test(text) &&
-    lines.every((line) => !line.includes('@') || /^[\s*]*@(?:requires|ensures)\b[^@]*$/i.test(line))
-  );
+/** Check the comment as TypeScript would read it. Every directive must
+ * start its own line. An at sign within a string need not be a directive. */
+function conditionComment(text: string) {
+  if (text.includes('*/') || !/^[\s*]*@(?:requires|ensures)\b/i.test(text)) return false;
+  if (text.indexOf('@') === text.lastIndexOf('@')) return true;
+  const starts = new Set([...text.matchAll(/(?<=^[ \t*]*)@(?:requires|ensures)\b/gim)].map((match) => match.index + 3));
+  const source = ts.createSourceFile('condition.js', '/**' + text + '*/\nfunction f(){}', ts.ScriptTarget.ES2022, true);
+  const tags = ts.getJSDocTags(source.statements[0]!);
+  return tags.length > 0 && tags.length === starts.size && tags.every((tag) => starts.has(tag.getStart()));
 }
 
 /**
@@ -809,7 +831,7 @@ function attachedClauses(source: ts.SourceFile): string | undefined {
       if (!run.length && doc) {
         if (!/^[\s*]*@/.test(content)) break;
       } else {
-        if (!onlyClauses(content)) break;
+        if (!conditionComment(content)) break;
         if (!doc && !/^\s/.test(content)) break;
       }
       run.push(range);
@@ -872,8 +894,8 @@ function typedClauses(source: ts.SourceFile): string | undefined {
         break;
       }
       const line = range.kind === ts.SyntaxKind.SingleLineCommentTrivia;
-      const body = text.slice(range.pos + 2, range.end - (line ? 0 : 2));
-      if (!onlyClauses(body)) break;
+      const body = text.slice(range.pos + (text.startsWith('/**', range.pos) ? 3 : 2), range.end - (line ? 0 : 2));
+      if (!conditionComment(body)) break;
       end = range.pos;
     }
   }
@@ -1123,8 +1145,8 @@ export function annotate(
     // Keep rejected implementations and types visible but withhold their signatures from proofs.
     if (!source || !result || !('message' in result) || !methodSources || projected || source.statements.length < 2)
       return result;
-    const owners = new Map<number, { name: string; end: number }>();
-    for (const fn of source.statements) {
+    const owners = new Map<number, { name: string; end: number; trailing?: boolean; other?: string }>();
+    for (const [index, fn] of source.statements.entries()) {
       if (
         ts.isTypeAliasDeclaration(fn) ||
         ts.isInterfaceDeclaration(fn) ||
@@ -1153,17 +1175,29 @@ export function annotate(
         if (intended(tag.tagName.text, ['requires', 'ensures']))
           owners.set(tag.getStart(), { name: name.text, end: tag.tagName.end });
       }
-    }
-    // A rejected condition after the final declaration can only refer to that
-    // function. Record it for diagnostics without adding an assumption.
-    const last = source.statements.at(-1)!;
-    const lastName = ts.isFunctionDeclaration(last) ? last.name : boundArrow(last)?.name;
-    if (lastName)
-      for (const match of givenInput.slice(last.end).matchAll(/@(\w+)/g)) {
-        if (!intended(match[1]!, ['requires', 'ensures'])) continue;
-        const start = last.end + match.index;
-        owners.set(start, { name: lastName.text, end: start + match[0].length });
+      // A trailing condition belongs to the function that ends before it.
+      // With another function on the same line, withhold both proofs.
+      const next = source.statements[index + 1];
+      const ranges = next
+        ? (ts.getTrailingCommentRanges(givenInput, fn.end) ?? [])
+        : [{ pos: fn.end, end: givenInput.length }];
+      for (const range of ranges) {
+        const other =
+          next && !lineBreak.test(givenInput.slice(range.end, next.getStart()))
+            ? (ts.isFunctionDeclaration(next) ? next.name : boundArrow(next)?.name)?.text
+            : undefined;
+        for (const match of givenInput.slice(range.pos, range.end).matchAll(/@(\w+)/g)) {
+          if (!intended(match[1]!, ['requires', 'ensures'])) continue;
+          const start = range.pos + match.index;
+          owners.set(start, {
+            name: name.text,
+            end: start + match[0].length,
+            trailing: true,
+            ...(other && { other }),
+          });
+        }
       }
+    }
     const invalidContracts: NonNullable<Parsed['invalidContracts']> = [];
     const masked = givenInput.split('');
     let rejection = result;
@@ -1175,15 +1209,18 @@ export function annotate(
         if (problem.file !== file) return result;
         const offset = source.getPositionOfLineAndCharacter(problem.line - 1, problem.column - 1);
         const owner = owners.get(offset);
-        const recoverable =
-          offset >= last.end
-            ? /^(?:Expected a contract |Unknown contract tag |Contract tag @)/
-            : /^(?:Expected one expression |Unknown contract tag )/;
+        const recoverable = owner?.trailing
+          ? /^(?:Expected a contract |Unknown contract tag |Contract tag @)/
+          : /^(?:Expected one expression |Unknown contract tag )/;
         if (!owner || !recoverable.test(problem.message)) return result;
         owners.delete(offset);
         // Preserve the tag boundary so the text cannot extend a preceding type or clause.
         masked.fill('z', offset + 1, owner.end);
-        invalidContracts.push({ name: owner.name, problem: { ...problem, file: methodFile(file) } });
+        invalidContracts.push({
+          name: owner.name,
+          ...(owner.other && { other: owner.other }),
+          problem: { ...problem, file: methodFile(file) },
+        });
       }
       const kept = annotateText(file, masked.join(''), ...options);
       if (!kept) return result;
@@ -1215,7 +1252,7 @@ export function remapAnnotation(
   return {
     ...result,
     ...(result.invalidContracts && {
-      invalidContracts: result.invalidContracts.map(({ name, problem }) => ({ name, problem: back(problem) })),
+      invalidContracts: result.invalidContracts.map((item) => ({ ...item, problem: back(item.problem) })),
     }),
     ...(result.problems && { problems: result.problems.map(back) }),
     ...(result.labeled && { labeled: (d: ProofDiagnostic) => back(result.labeled!(d)) }),
@@ -1278,7 +1315,17 @@ function annotateText(
     // Reject malformed input before the projection can drop parser recovery nodes.
     const { parseDiagnostics } = source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] };
     const issue = parseDiagnostics[0];
-    if (issue) return diagnostic(issue.start ?? 0, ts.flattenDiagnosticMessageText(issue.messageText, '\n'));
+    if (issue) {
+      const at = issue.start ?? 0;
+      if (flowSyntax(source)) {
+        if (at > 0 && input.startsWith('{|', at - 1))
+          return diagnostic(at - 1, 'Flow exact object types ({| ... |}) are unsupported');
+        if (/^opaque\s+type\b/.test(input.slice(at)))
+          return diagnostic(at, 'Flow opaque type declarations are unsupported');
+        if (input.startsWith('%checks', at)) return diagnostic(at, 'Flow %checks predicates are unsupported');
+      }
+      return diagnostic(at, ts.flattenDiagnosticMessageText(issue.messageText, '\n'));
+    }
   }
   // Account for every marker, including detached JSDoc or tags on unsupported
   // declarations. TypeScript may otherwise leave such comments unattached.
@@ -1335,6 +1382,15 @@ function annotateText(
     node.getChildren(source).forEach(inspect);
   }
   inspect(source);
+  // An at sign in a quoted value can spell a directive without starting a tag.
+  // Remove only literal positions in an attached and syntactically valid clause.
+  for (const statement of source.statements) {
+    if (!(ts.isFunctionDeclaration(statement) && statement.body) && !boundArrow(statement)) continue;
+    for (const tag of contractOf(statement)) {
+      if (!markers.has(tag.tagName.text)) continue;
+      for (const at of literalAtSigns(tag)) unbound.delete(at);
+    }
+  }
   // The ordinary check of a file reports these.
   if (!classesOnly) trustedProblems(source, reject);
   const problem = bodyProblem(source);

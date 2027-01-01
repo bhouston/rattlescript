@@ -2,7 +2,7 @@ import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { builtIn, javascriptFile } from './extensions.js';
 import { hasContractTag } from './contract-expression.js';
-import { foreignWrites, isAccess, isNewObject, memberKey, wrapper, unwrap } from './module-writes.js';
+import { foreignWrites, namedWrites, isAccess, isNewObject, memberKey, wrapper, unwrap } from './module-writes.js';
 import { constantTable, resolveSymbol, valueSymbol, type Constants } from './module-scope.js';
 import { bindingOf } from './scopes.js';
 import { location, Unsupported } from './unsupported.js';
@@ -829,6 +829,21 @@ export function strayThis(member: ts.ClassElement): string | undefined {
     : undefined;
 }
 
+/** Direct replacements can change the result of Object.hasOwn on a fresh receiver. */
+export function hasOwnChanged(files: Iterable<ts.SourceFile>) {
+  for (const file of files) {
+    if (file.isDeclarationFile) continue;
+    try {
+      const writes = namedWrites(file);
+      if (writes.properties.has('hasOwn') || writes.bindings.has('Object')) return true;
+    } catch (error) {
+      if (error instanceof Unsupported) return true;
+      throw error;
+    }
+  }
+  return false;
+}
+
 /** A private counter initialized before any static code and written only by its own increment. */
 export function privateCounter({ cls, files, stored }: StaticScope, name: string) {
   if (!stored || !cls.name || javascriptFile.test(cls.getSourceFile().fileName) || decorated(cls)) return;
@@ -996,4 +1011,67 @@ export function staticValue(scope: StaticScope, key: string, inherited: boolean)
   const change = staticChange(scope, key, inherited);
   if (change) throw new Error(`The value of ${label} is unknown here, because ${change}`);
   return field.initializer.getText();
+}
+
+/** A private list with no access to the array itself. Readonly alone would still allow a push through an alias. */
+export function staticStrings(scope: StaticScope, key: string): string[] | undefined {
+  const { cls, files } = scope;
+  const field = cls.members.find((m) => isStaticMember(m) && m.name && memberKey(m.name) === key);
+  if (
+    !field ||
+    !ts.isPropertyDeclaration(field) ||
+    !field.initializer ||
+    !ts.isArrayLiteralExpression(field.initializer)
+  )
+    return;
+  const elements = [...field.initializer.elements];
+  const flags = ts.getCombinedModifierFlags(field);
+  if (
+    !(flags & ts.ModifierFlags.Private) ||
+    !(flags & ts.ModifierFlags.Readonly) ||
+    !elements.length ||
+    !elements.every(ts.isStringLiteral) ||
+    [cls, field].some(decorated) ||
+    cls.members.some(
+      (m) =>
+        isStaticMember(m) &&
+        m !== field &&
+        (!ts.isMethodDeclaration(m) || !ts.isIdentifier(m.name) || m.name.text === key || decorated(m)),
+    ) ||
+    staticChange(scope, key, true)
+  )
+    return;
+  const escape = (node: ts.Node): boolean => {
+    if (node === field || ts.isTypeNode(node)) return false;
+    if (ts.isIdentifier(node) && node.text === key) {
+      const read = node.parent;
+      if (
+        !ts.isPropertyAccessExpression(read) ||
+        read.name !== node ||
+        read.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+        ts.findAncestor(read, ts.isClassLike) !== cls
+      )
+        return true;
+      const use = read.parent;
+      if (ts.isSpreadElement(use) && ts.isArrayLiteralExpression(use.parent)) return false;
+      return !(
+        ts.isPropertyAccessExpression(use) &&
+        use.name.text === 'includes' &&
+        ts.isCallExpression(use.parent) &&
+        use.parent.expression === use
+      );
+    }
+    // A computed key or reflection can read a private TypeScript field at run time.
+    if (
+      (ts.isElementAccessExpression(node) && !ts.isNumericLiteral(node.argumentExpression)) ||
+      (ts.isStringLiteral(node) && node.text === key) ||
+      ts.isSpreadAssignment(node) ||
+      ts.isObjectBindingPattern(node) ||
+      (ts.isIdentifier(node) && ['Object', 'Reflect', 'eval', 'Function'].includes(node.text))
+    )
+      return true;
+    return ts.forEachChild(node, escape) === true;
+  };
+  if (files.some((file) => foreignWrites(file).properties.has('includes') || escape(file))) return;
+  return elements.map((e) => e.text);
 }

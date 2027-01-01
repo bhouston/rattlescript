@@ -202,7 +202,7 @@ const primitive = (type: ts.Type): boolean =>
       : !!(type.flags & primitives);
 
 /** An object of a class that a package declares. */
-function packageObject(type: ts.Type): Library | undefined {
+export function packageObject(type: ts.Type): Library | undefined {
   const symbol = type.flags & ts.TypeFlags.Object ? type.getSymbol() : undefined;
   const declarations = symbol?.declarations ?? [];
   const ofPackage = (d: ts.Declaration) => {
