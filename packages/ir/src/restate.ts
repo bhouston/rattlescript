@@ -703,6 +703,11 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
     terms.set(t.id(), result);
     return result;
   }
+  function unequalLiterals(part: Z3Expr): boolean {
+    if (kindOf(part) !== Op.Z3_OP_EQ) return false;
+    const [a, b] = [part.arg(0), part.arg(1)];
+    return ctx.isIntVal(a) && ctx.isIntVal(b) && a.value() !== b.value();
+  }
   function translate(t: Z3Expr): Z3Expr {
     if (ctx.isQuantifier(t)) {
       for (let i = 0; i < t.num_vars(); i++) if (!ctx.isIntSort(t.var_sort(i))) throw new Calculates();
@@ -727,6 +732,9 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
           return own;
         }
         case Op.Z3_OP_ITE:
+          // Avoid rounding facts for writes at indices that cannot match this read.
+          if (abstract && kindOf(t.arg(0)) === Op.Z3_OP_AND && t.arg(0).children().some(unequalLiterals))
+            return place(2);
           return ctx.If(visit(t.arg(0)) as Bool, place(1), place(2));
         case Op.Z3_OP_SELECT:
           if (t.numArgs() !== 2 || !ctx.isInt(t.arg(1))) throw new Calculates();

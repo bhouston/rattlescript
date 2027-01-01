@@ -511,8 +511,12 @@ describe('the order of float64 values', () => {
     const at = (array: typeof xs, index: Arith) => array.select(index) as FP;
     const sum = x.add(rm, y);
     const [first, last] = [at(changed(sum), j), at(changed(x), i)];
+    // Reading through a conditional write only skips arithmetic at a provably different index.
+    const read = (index: Arith) => ctx.If(index.eq(2).and(c), sum, x) as FP;
     const answers: [Bool[], string][] = [
       [[i.gt(j), first.eq(at(xs, j)).not()], 'unsat'],
+      [[c, read(ctx.Int.val(2)).eq(x).not()], 'sat'],
+      [[c, read(i).eq(x).not()], 'sat'],
       [[first.eq(at(xs, j)).not()], 'sat'],
       [[c, last.eq(x).not()], 'unsat'],
       [[last.eq(x).not()], 'sat'],
