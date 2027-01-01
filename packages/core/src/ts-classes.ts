@@ -632,6 +632,44 @@ function emitterBases(program: ts.SourceFile, checker: ts.TypeChecker) {
   return bases;
 }
 
+/** Propose lengths for private readonly views. Each must be proved at construction
+ * and preserved by every method, as for a written class invariant. */
+function viewInvariants(cls: ts.ClassDeclaration, checker: ts.TypeChecker) {
+  if (
+    !contractClass(cls) ||
+    cls.heritageClauses ||
+    cls.members.some(ts.isConstructorDeclaration) ||
+    ts.getJSDocTags(cls).some((tag) => tag.tagName.text === 'invariant') ||
+    cls.members.some((m) => !ts.isPropertyDeclaration(m) && !hasContractTag(m))
+  )
+    return [];
+  return cls.members.flatMap((m) => {
+    if (
+      !ts.isPropertyDeclaration(m) ||
+      isStaticMember(m) ||
+      !ts.isIdentifier(m.name) ||
+      !/^[A-Za-z_]\w*$/.test(m.name.text) ||
+      !m.modifiers?.some((mod) => mod.kind === ts.SyntaxKind.PrivateKeyword) ||
+      !m.modifiers.some((mod) => mod.kind === ts.SyntaxKind.ReadonlyKeyword)
+    )
+      return [];
+    const value = m.initializer;
+    if (
+      !value ||
+      !ts.isNewExpression(value) ||
+      !ts.isIdentifier(value.expression) ||
+      !viewNamed(value.expression.text) ||
+      value.arguments?.length !== 1 ||
+      !ts.isNumericLiteral(value.arguments[0]!)
+    )
+      return [];
+    const ctor = checker.getSymbolAtLocation(value.expression)?.valueDeclaration;
+    if (!ctor || !platformFile(ctor.getSourceFile())) return [];
+    const length = Number(value.arguments[0]!.text);
+    return Number.isSafeInteger(length) ? [{ name: m.name.text, length }] : [];
+  });
+}
+
 export function classesAsJavaScript(
   source: ts.SourceFile,
   // The same module as the type checker sees it.
@@ -641,6 +679,7 @@ export function classesAsJavaScript(
 ) {
   const problems = source.statements.filter(contractClass).flatMap((cls) => unsupportedMember(cls) ?? []);
   const classes = keptClasses(source);
+  const fixedViews = new Map<string, string[]>();
   const projected = new Set(
     source.statements.filter(ts.isFunctionDeclaration).flatMap((fn) => classCaller(fn)?.name ?? []),
   );
@@ -967,6 +1006,20 @@ export function classesAsJavaScript(
       edits.push({ start, end: start, text: 'constructor() {}\n' });
     }
     const scalar = scalarIn(checker.getTypeAtLocation(twin), checker);
+    const lengths = viewInvariants(twin, checker);
+    if (lengths.length && cls.name) {
+      fixedViews.set(
+        cls.name.text,
+        lengths.map(({ name }) => name),
+      );
+      document(
+        cls,
+        lengths.map(({ name, length }) => '@invariant this.' + name + '.length === ' + length),
+      );
+      // Lower the implicit constructor through the heap so it proves the lengths.
+      const start = cls.members.pos;
+      edits.push({ start, end: start, text: '\nconstructor() {}\n' });
+    }
     if (scalar) document(cls, ['@scalar ' + scalar]);
     for (const [i, clause] of (cls.heritageClauses ?? []).entries())
       if (clause.token === ts.SyntaxKind.ExtendsKeyword) typeSyntax(clause, twin.heritageClauses![i]!);
@@ -1209,6 +1262,7 @@ export function classesAsJavaScript(
   return {
     text: text + declarations,
     packageTypes,
+    fixedViews,
     emitterBases: emitterBases(program, checker),
     outputDefaults,
     problems,

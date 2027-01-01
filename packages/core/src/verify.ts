@@ -108,6 +108,8 @@ export interface Options {
   closedRegexImports?: boolean;
   /** Assume every consumer of exported readonly sets and maps is supplied and uses static ES imports. */
   closedCollectionImports?: boolean;
+  /** Assume all consumers of exported default helper objects are supplied and use static ES module imports. */
+  closedHelperImports?: boolean;
   /** Experimentally require evidence of understood stores for proofs that depend on fields. */
   strictStores?: boolean;
   /** A call selected for a checked summary during lowering. A retry can report the same site again. */
@@ -347,6 +349,7 @@ export function createVerificationSession() {
         inlineCalls: config.inlineCalls,
         closedRegexImports: config.closedRegexImports,
         closedCollectionImports: config.closedCollectionImports,
+        closedHelperImports: config.closedHelperImports,
         strictStores: config.strictStores,
         requireCertificates: config.requireCertificates,
         failFast: config.failFast,

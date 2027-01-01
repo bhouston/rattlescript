@@ -184,7 +184,7 @@ const featureDocs = {
   'Suggests pre- and postconditions': '/docs/cli-guide#suggest-a-contract',
   'Reads Zod and Effect 3 schemas': '/docs/contracts#zod-schemas',
   'Handwritten lemmas': '/docs/jsdoc#state-and-use-a-lemma',
-  'null and undefined': '/docs/supported/values#arrays-and-objects-that-can-be-missing',
+  'null and undefined': '/docs/supported/values#optional-dictionaries',
   throw: '/docs/supported/statements#functions-that-throw',
   'try, catch and finally': '/docs/supported/statements#try-catch-and-finally',
   'Arrays of objects': '/docs/supported/arrays#arrays-of-objects',
@@ -202,7 +202,7 @@ const featureLinks = {
   'Floating-point rounding': [
     ['Rounding near powers of two', '/docs/case-studies/threeify#rounding-near-powers-of-two'],
   ],
-  'null and undefined': [issue(2698, 'Optional dictionaries with arbitrary keys')],
+  'null and undefined': [issue(2698, 'Unguarded reads with arbitrary dictionary keys')],
   'Generic functions': [issue(2767, 'Mapped results and overlapping fields')],
   Classes: [issue(3110, 'Sharing partially initialized instances'), issue(3322, 'Early reads in imported classes')],
   'Proofs checked without the solver': [issue(503, 'Rounded arithmetic')],
