@@ -79,6 +79,29 @@ In a class with contracts, a method without one can store a constant in the rang
 
 TypeScript accepts `if (this.g !== null) { this.clear(); this.f = this.g; }`, although `clear` can set `this.g` to `null` again. VerifyScript rejects such a store if code that can change the field runs after its first use in the function. Copy the field to a constant, and check and store that: `const g = this.g; if (g !== null) { this.clear(); this.f = g; }`.
 
+The rule is stricter for a store in a field of type `number`. After `if (this.last !== null)`, the store `this.shown = this.last` has to follow without a call, an operator that converts a value, a read of another field or a loop in between, because each of these can run other code. A constant has no such restriction:
+
+```ts
+export class Meter {
+  private last: number | null = 0;
+  private shown: number = 0;
+
+  reset(): void {
+    this.last = null;
+  }
+
+  show(): void {
+    const last = this.last;
+    if (last !== null) this.shown = last;
+  }
+
+  /** @ensures typeof result === 'number' */
+  value(): number {
+    return this.shown;
+  }
+}
+```
+
 **Limits.**
 
 - Only a value that the function itself stores is found, and not one that it returns or passes on after such a call.
@@ -120,6 +143,16 @@ A literal or another value is accepted if no checked method relies on the class,
 - A value of type `any`, as from `JSON.parse`, `Reflect.construct` and a cast of a larger value, as in `other as { rate: Rate }`, are not found. See [what you still have to trust](../verification.md#what-you-still-have-to-trust).
 - For a very large type, VerifyScript looks only at the first 2000 pairs of members and at 100 levels, and it stops earlier if TypeScript has to make more than 200,000 types for it.
 - A default check looks at every file of the check, a project check also at [the other project files](../tsconfig.md#which-files-are-checked), and `--isolated` only at the checked file.
+
+## Object types that a string or a number fits
+
+TypeScript accepts a string for `{ length: number }` and a number for `{ toFixed(digits?: number): string }`. If a type has no required field, as `{ x?: number }` or `class Box {}`, a caller can pass any value to it through a variable of the type `{}`. VerifyScript does not take a value of such a type for an object:
+
+- The value cannot be a condition in a method, because `''` and `0` are false. Compare it with `null` or `undefined`, as in `this.box !== null`.
+- Two values cannot be compared with `===` in a method if the type accepts `NaN`, because `NaN` does not equal itself.
+- If a function passes the value as `unknown` or `object`, the proof does not know that `typeof` gives `'object'`.
+
+A required field that no string or number has, as in `{ kind: 'box'; x?: number }`, removes all three limits.
 
 ## Set a field before you read it
 

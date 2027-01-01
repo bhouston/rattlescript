@@ -580,7 +580,7 @@ export class P {
     ['src?: string | Src | boolean', { strictNullChecks: false }, false],
   ])('from a parameter that gets %s, with the options %o (#3108)', async (src, options, safe) => {
     const code = `interface Src { src?: string; data?: any }
-interface Step { action: string; data: any[] }
+interface Step { action: string; data: number[] }
 const toList = <T>(input: T | T[]): T[] => Array.isArray(input) ? input : [input];
 export class Loader {
   add(item: { ${src} }): void {
@@ -1454,4 +1454,63 @@ function walk(tree: Tree, item: Tree) {
   );
   // Resolving each access for every suffix would need more than 1,500 lookups.
   expect(fields).toHaveLength(7);
+});
+
+// The overload lets `add` put a P in a list of the type any[].
+const stored = (code: string, type = 'number') => `export class P {
+  x: ${type} = 1;
+  /** @ensures result === true */
+  ok(): boolean { return typeof this.x === 'number'; }
+}
+export class L {
+  data: any[] = [];
+  add(n: number, p?: P): void;
+  add(...args: [number]): void { this.data = args; }
+  size(): number { return this.data[1]; }
+  last(out: P, k: number): void { ${code} }
+}
+export function go(l: L, p: P): void { l.add(1, p); }`;
+test.each([
+  ["const x = this.data[1]; if (typeof x === 'number') out.x = x;", true],
+  ["const x: unknown = this.data[1]; if (typeof x !== 'number') throw new Error('x'); out.x = x;", true],
+  ["const x: unknown = this.data[1]; if ('number' !== typeof x || k > 2) return; out.x = x;", true],
+  ["const x = this.data[1]; out.x = typeof x === 'number' ? x : 0;", true],
+  ["const [, x] = this.data; if (k > 1 && typeof x === 'number') out.x = (x);", true],
+  // Without a test, or with one that does not cover the store.
+  ['out.x = this.data[1];', false],
+  ['const x = this.data[1]; out.x = x;', false],
+  ["const x = this.data[1]; if (typeof x === 'number') k = x; out.x = x;", false],
+  ["const x = this.data[1]; if (typeof x !== 'number' && k > 2) return; out.x = x;", false],
+  ["const x = this.data[1]; if (typeof x === 'number' || k > 2) out.x = x;", false],
+  ["const x = this.data[1]; if (typeof x !== 'string') out.x = x;", false],
+  ["const x = this.data[1]; out.x = typeof x === 'number' ? 0 : x;", false],
+  ["const x = this.data[1]; try { if (typeof x !== 'number') throw 1; } catch { k = 2; } out.x = x;", false],
+  ["const x = this.data[1]; const f = (): void => { out.x = x; }; if (typeof x !== 'number') return; f();", false],
+  // Another value than the tested one.
+  ["if (typeof this.data[1] === 'number') out.x = this.data[1];", false],
+  ["let x = this.data[1]; if (typeof x === 'number') { x = this.data[k]; out.x = x; }", false],
+  ["const f = (x: any): void => { if (typeof x === 'number') { x = this.size(); out.x = x; } }; f(1);", false],
+  ["const y = this.data[0]; const x = this.data[1]; if (typeof y === 'number') out.x = x;", false],
+  ["const x = this.data[1]; if (typeof x === 'number') { const x = this.data[1]; out.x = x; }", false],
+  ["const x = this.data[1]; out.x = typeof x === 'number' ? this.data[1] : 0;", false],
+])('a test of a constant with typeof before the store: %s (#3108)', async (code, valid) => {
+  expect((await check(stored(code), 'ts')).verified).toEqual(valid ? ['P.ok'] : []);
+});
+test('a test with typeof does not show a narrower type or a type behind a cast (#3108)', async () => {
+  const narrow = "const x: 1 | 2 = this.data[1]; if (typeof x === 'number') out.x = x;";
+  expect((await check(stored(narrow, '1 | 2'), 'ts')).verified).toEqual([]);
+  const text = "const x = this.data[0]; if (typeof x === 'string') out.x = x as any as number;";
+  expect((await check(stored(text), 'ts')).verified).toEqual([]);
+});
+test('a call through an overload gives the implementation a value of another type (#2077)', async () => {
+  const set = (value: string) => `export class N {
+  n = 0;
+  set(x: number | string): void;
+  set(x: number): void { this.n = x; }
+  /** @ensures result === true */
+  ok(): boolean { return typeof this.n === 'number'; }
+}
+export function go(v: N): void { v.set(${value}); }`;
+  expect((await check(set("'x'"), 'ts')).verified).toEqual([]);
+  expect((await check(set('2'), 'ts')).verified).toEqual(['N.ok']);
 });

@@ -857,7 +857,6 @@ test.each([
   // A key that is missing is not proved to be there.
   ['m: Keys', 'return isNull({ x: m.x });', 'm.x can be something other than null'],
   ['m: Record<string, string>', 'return long({ v: m.v }) > 0;', 'm.v can be undefined'],
-  ['m: Record<string, any>', 'return long({ v: m.v }) > 0;', 'Expected string, got a value that can have another type'],
   [
     'm: { [key: string]: any; v: any }',
     'return long(m) > 0;',
@@ -884,6 +883,15 @@ test('a cast in a literal invalidates the parameter of long and its caller', asy
     expect.stringContaining('The cast to string picks a part of a union without a test'),
     'Unverified callee long',
   ]);
+});
+
+test('a value of the type any in a literal invalidates the parameter of long and its caller', async () => {
+  const { verified, messages } = await check(
+    `${nested}export function f(m: Record<string, any>): boolean { return long({ v: m.v }) > 0; }`,
+  );
+  expect(verified).not.toContain('long');
+  expect(verified).not.toContain('f');
+  expect(messages[0]).toContain('The value comes from elements of the type any in m.v');
 });
 
 test('checked exports test these forms', async () => {

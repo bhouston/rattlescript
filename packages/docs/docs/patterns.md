@@ -238,6 +238,106 @@ export function countOf(item: Item): number {
 }
 ```
 
+## An element of an `any[]`
+
+TypeScript lets an element of the type `any` go into every field.
+
+```ts title="Does not verify"
+export interface Point {
+  x: number;
+}
+export function setLast(data: any[], out: Point): void {
+  out.x = data[data.length - 1];
+}
+/** @ensures typeof result === 'number' */
+export function left(point: Point): number {
+  return point.x;
+}
+```
+
+Read the element once into a constant and test that. `Number(data[0])` works too:
+
+```ts title="Verifies"
+export interface Point {
+  x: number;
+}
+export function setLast(data: any[], out: Point): void {
+  const last = data[data.length - 1];
+  if (typeof last === 'number') out.x = last;
+}
+/** @ensures typeof result === 'number' */
+export function left(point: Point): number {
+  return point.x;
+}
+```
+
+## A setter for every key
+
+A caller can use the union `'width' | 'name'` for `K`. Then TypeScript accepts a name as the `value` for `width`.
+
+```ts title="Does not verify"
+export interface Size {
+  width: number;
+  name: string;
+}
+export function put<K extends keyof Size>(size: Size, key: K, value: Size[K]): void {
+  size[key] = value;
+}
+/** @ensures typeof result === 'number' */
+export function widthOf(size: Size): number {
+  return size.width;
+}
+```
+
+Write a function for each field. A setter for every key verifies if all the fields have the same type:
+
+```ts title="Verifies"
+export interface Size {
+  width: number;
+  name: string;
+}
+export function setWidth(size: Size, width: number): void {
+  size.width = width;
+}
+/** @ensures typeof result === 'number' */
+export function widthOf(size: Size): number {
+  return size.width;
+}
+```
+
+## A dictionary as options
+
+TypeScript accepts a `Record<string, unknown>` for a type with only optional members, and does not compare their types.
+
+```ts title="Does not verify"
+export interface Options {
+  limit?: number;
+}
+/** @ensures typeof result === 'number' */
+export function limitOf(options: Options): number {
+  return options.limit ?? 10;
+}
+export function start(config: Record<string, unknown>): number {
+  return limitOf(config);
+}
+```
+
+Test the members that you need and put them in a new object:
+
+```ts title="Verifies"
+export interface Options {
+  limit?: number;
+}
+/** @ensures typeof result === 'number' */
+export function limitOf(options: Options): number {
+  return options.limit ?? 10;
+}
+export function start(config: Record<string, unknown>): number {
+  const limit = config.limit;
+  return limitOf(typeof limit === 'number' ? { limit } : {});
+}
+```
+
 ## A type guard that refuses values of its type
 
 `value is number` also says that the value is **not** a number if the guard returns `false`. That is wrong for `-1`, `0.5` and `NaN` here.
