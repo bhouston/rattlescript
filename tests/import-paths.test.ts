@@ -534,3 +534,62 @@ export function size(x: number): number { return Math.abs(Number.isFinite(x) ? x
   expect(report.verified).not.toContain('size');
   expect(report.messages.join()).toMatch(message);
 });
+
+test.each<[string, Files, object]>([
+  [
+    "import './button.css';",
+    { 'src/button.css': 'button { color: red; }', 'src/css.d.ts': 'declare module "*.css";' },
+    {},
+  ],
+  [
+    "import data from './data.json';\nexport const version = data.version;",
+    { 'src/data.json': '{"version":"1.2.3"}' },
+    { resolveJsonModule: true },
+  ],
+])('an unrelated proof can load %s', async (statement, files, options) => {
+  const run = (value: number, extra: Files = {}) =>
+    check({ ...files, ...extra, 'src/a.ts': statement + '\n' + id(1).replace('return 1', 'return ' + value) }, options);
+  expect(await run(1)).toMatchObject({ verified: ['id'], messages: [] });
+  expect((await run(2)).messages.join()).toContain('Postcondition failed');
+  const path = Object.keys(files)[0]!;
+  expect(
+    (await run(1, { 'package.json': JSON.stringify({ browser: { ['./' + path]: './evil.js' } }) })).verified,
+  ).toEqual([]);
+});
+
+test.each([
+  ['a truncated object', '{"version":"1.2.3",'],
+  ['an unquoted key', '{version:"1.2.3"}'],
+  ['a trailing comma', '{"version":"1.2.3",}'],
+  ['a script after the data', '{"version":"1.2.3"}; Math.abs = () => -1;'],
+])('rejects JSON with %s before checking dependent code', async (_, text) => {
+  for (const statement of [
+    "import './data.json';",
+    "import data from './data.json';",
+    "export { default as data } from './data.json';",
+  ]) {
+    const report = await check(
+      { 'src/a.ts': statement + '\n' + id(1), 'src/data.json': text },
+      { resolveJsonModule: true },
+    );
+    expect(report.verified).toEqual([]);
+    expect(report.messages).toContain("Cannot import './data.json' because it is not valid JSON");
+  }
+});
+
+test('valid JSON does not excuse a package alias that could run code', async () => {
+  const report = await check(
+    {
+      'src/a.ts': "import data from '#data';\nexport const version=data.version;\n" + id(1),
+      'src/data.json': '{"version":"1.0"}',
+      'src/other.js': replaces,
+      'package.json': JSON.stringify({
+        type: 'module',
+        imports: { '#data': { types: './src/data.json', default: './src/other.js' } },
+      }),
+    },
+    { resolveJsonModule: true },
+  );
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join()).toContain('this is the package being checked');
+});

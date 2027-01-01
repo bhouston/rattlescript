@@ -330,3 +330,44 @@ test('an indexed write updates only the fresh result', async () => {
     witness: { 'xs.length': '1' },
   });
 });
+
+const swap = `/** @ensures target: result.length === values.length */
+export function subject<T>(values: readonly T[]): T[] {
+  const result = values.slice();
+  if (result.length > 1) [result[0], result[1]] = [result[1], result[0]];
+  return result;
+}`;
+
+test('a swap in a local copy preserves the length for any element type', async () => {
+  await expectProofPair({
+    source: swap,
+    property: 'result.length === values.length',
+    replacement: 'result.length !== values.length',
+    witness: { 'values.length': expect.any(String) },
+  });
+});
+
+test('both array elements are read before either store', async () => {
+  const property = 'result[0] === 2n && result[1] === 1n';
+  await expectProofPair({
+    source: swap
+      .replace('<T>', '')
+      .replaceAll('T[]', 'bigint[]')
+      .replace(
+        '/** @ensures target: result.length === values.length',
+        '/** @requires values.length === 2 && values[0] === 1n && values[1] === 2n\n * @ensures target: ' + property,
+      ),
+    property,
+    replacement: 'result[1] === 2n',
+    witness: { 'values.length': '2' },
+  });
+});
+
+test('the first read of a swap must be in bounds', async () => {
+  expect((await check(swap.replace('> 1', '> 0'))).messages[0]).toMatch(/bounds/);
+});
+
+test('a swap cannot write through an alias of an input', async () => {
+  const alias = swap.replace('values: readonly T[]', 'values: T[]').replace('values.slice()', 'values');
+  expect((await check(alias)).verified).not.toContain('subject');
+});

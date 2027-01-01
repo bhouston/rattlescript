@@ -532,3 +532,115 @@ export function varProblem(d: ts.VariableDeclaration, checker?: ts.TypeChecker):
     return `Code before the top-level var ${name} could read it, when it is undefined. Move the var up, or declare it with const`;
   return undefined;
 }
+
+/** A module slot starts empty. Each store must take a parameter of the same plain record type directly. */
+export function moduleRecord(d: ts.Node | undefined, checker: ts.TypeChecker) {
+  if (
+    !d ||
+    !ts.isVariableDeclaration(d) ||
+    !ts.isIdentifier(d.name) ||
+    !ts.isVariableStatement(d.parent.parent) ||
+    !ts.isSourceFile(d.parent.parent.parent) ||
+    (d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Let ||
+    !emitted(d) ||
+    d.initializer ||
+    !d.type ||
+    !ts.isUnionTypeNode(d.type) ||
+    d.type.types.length !== 2 ||
+    !d.type.types.some((type) => type.kind === ts.SyntaxKind.UndefinedKeyword)
+  )
+    return;
+  const type = d.type.types.find(ts.isTypeReferenceNode);
+  if (!type || type.typeArguments || !ts.isIdentifier(type.typeName)) return;
+  const file = d.getSourceFile();
+  if (!isModule(file, checker) || isNative(file) || javascriptFile.test(file.fileName) || namesOf(file).has('eval'))
+    return;
+  const symbol = checker.getSymbolAtLocation(type.typeName);
+  const [shape, other] = symbol?.declarations ?? [];
+  if (
+    !shape ||
+    other ||
+    !ts.isInterfaceDeclaration(shape) ||
+    shape.parent !== file ||
+    shape.typeParameters ||
+    shape.heritageClauses ||
+    !shape.members.length ||
+    !shape.members.every(
+      (member) =>
+        ts.isPropertySignature(member) &&
+        !member.questionToken &&
+        member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword) &&
+        member.type?.kind === ts.SyntaxKind.StringKeyword,
+    )
+  )
+    return;
+  for (const use of uses(file, d.name, checker).filter(assigned)) {
+    const store = use.parent;
+    if (
+      !ts.isBinaryExpression(store) ||
+      store.left !== use ||
+      store.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !ts.isIdentifier(store.right) ||
+      !ts.isExpressionStatement(store.parent)
+    )
+      return;
+    const block = store.parent.parent;
+    if (
+      !ts.isBlock(block) ||
+      block.statements.length !== 1 ||
+      !ts.isFunctionDeclaration(block.parent) ||
+      block.parent.parent !== file ||
+      block.parent.parameters.length !== 1
+    )
+      return;
+    const param = block.parent.parameters[0]!;
+    if (
+      !param.type ||
+      !ts.isTypeReferenceNode(param.type) ||
+      param.type.typeArguments ||
+      checker.getSymbolAtLocation(param.type.typeName) !== symbol ||
+      param.initializer ||
+      param.questionToken ||
+      param.dotDotDotToken ||
+      checker.getSymbolAtLocation(store.right)?.valueDeclaration !== param
+    )
+      return;
+  }
+  return type;
+}
+
+// The parameter can still belong to another caller. Never infer that its fields retain their
+// values across reads, and never give the snapshot an identity to compare or pass on.
+export function snapshotReads(local: ts.Identifier, body: ts.Node, checker: ts.TypeChecker) {
+  const seen = new Set<string>();
+  for (const use of uses(body, local, checker)) {
+    for (let node: ts.Node = use; node !== body; node = node.parent)
+      if (
+        ts.isFunctionLike(node) ||
+        ts.isForStatement(node) ||
+        ts.isForInStatement(node) ||
+        ts.isForOfStatement(node) ||
+        ts.isWhileStatement(node) ||
+        ts.isDoStatement(node)
+      )
+        return false;
+    const parent = use.parent;
+    if (
+      ts.isBinaryExpression(parent) &&
+      (parent.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+        parent.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken)
+    ) {
+      const other = parent.left === use ? parent.right : parent.left;
+      if (ts.isIdentifier(other) && other.text === 'undefined') continue;
+    }
+    if (
+      !ts.isPropertyAccessExpression(parent) ||
+      parent.expression !== use ||
+      assigned(parent) ||
+      seen.has(parent.name.text)
+    )
+      return false;
+    seen.add(parent.name.text);
+  }
+  return true;
+}

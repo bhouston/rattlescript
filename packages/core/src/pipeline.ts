@@ -150,7 +150,7 @@ function connectedFiles(
       const target = specifier && checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
       if (!target || (!relativePath(specifier.text) && !aliased(target))) continue;
       // It describes a file that is not code, which `checkModule` tests.
-      if (assetDeclaration(target.fileName)) continue;
+      if (assetDeclaration(target.fileName) || target.flags & ts.NodeFlags.JsonFile) continue;
       yield {
         dependency: resolve(target.fileName),
         typesOnly: loadsNothing(node, verbatim),
@@ -347,11 +347,41 @@ function ownersOf(source: ts.SourceFile, position: number): ts.Statement[] | und
 const stopsLoading = ({ code }: ts.Diagnostic) =>
   code < 2000 || [2300, 2335, 2337, 2357, 2364, 2451, 2660, 18016].includes(code);
 
+// A module can test for a host global before loading its adapter. A missing name
+// under typeof gives 'undefined'. Reading the global itself still needs its types.
+function hostTest(source: ts.SourceFile, error: ts.Diagnostic) {
+  if (!javascriptFile.test(source.fileName) || !libraryName(error)) return false;
+  const id = namesOf(source)
+    .get(errorText(error))
+    ?.find((id) => id.getStart() === error.start);
+  if (!id || !ts.isTypeOfExpression(id.parent)) return false;
+  const test = id.parent.parent;
+  if (
+    !ts.isBinaryExpression(test) ||
+    test.left !== id.parent ||
+    ![ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(
+      test.operatorToken.kind,
+    ) ||
+    !ts.isStringLiteral(test.right) ||
+    test.right.text !== 'undefined'
+  )
+    return false;
+  const declaration = test.parent;
+  return (
+    ts.isVariableDeclaration(declaration) &&
+    declaration.initializer === test &&
+    ts.isVariableDeclarationList(declaration.parent) &&
+    !!(declaration.parent.flags & ts.NodeFlags.Const) &&
+    ts.isSourceFile(declaration.parent.parent.parent)
+  );
+}
+
 function typeErrors(program: ts.Program, source: ts.SourceFile) {
   return [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)].filter(
     (error) =>
       !(error.code === 8013 && inClause(source, error.start!)) &&
       !bareArray(source, error) &&
+      !hostTest(source, error) &&
       !(typeName(error) && inReplacedParam(source, error.start!)),
   );
 }
@@ -442,16 +472,29 @@ function checkTypes(
     }
     const before = diagnostics.length;
     if (uncheckedFile(source) >= 0) diagnostics.push(fileSuppression(source));
-    const ambiguous = source.statements.flatMap((node) => {
+    const importProblems = source.statements.flatMap((node) => {
       const specifier = moduleSpecifier(node);
       if (!specifier || loadsNothing(node, verbatim)) return [];
       const target = checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
-      if (relativePath(specifier.text) || !target || !implementation(target)) return [];
-      const message = aliasProblem(specifier, source, target.fileName, options, host);
+      if (!target) return [];
+      let message: string | undefined;
+      if (target.flags & ts.NodeFlags.JsonFile) {
+        // TypeScript also accepts JSON with comments or trailing commas and recovers from syntax errors.
+        // A data import must load before any function in the module can run.
+        try {
+          JSON.parse(target.text);
+        } catch {
+          message = `Cannot import '${specifier.text}' because it is not valid JSON`;
+        }
+      }
+      if (!message && !relativePath(specifier.text) && implementation(target)) {
+        message = aliasProblem(specifier, source, target.fileName, options, host);
+      }
+      if (!message) return [];
       const { line, character } = source.getLineAndCharacterOfPosition(specifier.getStart());
-      return message ? [{ file, line: line + 1, column: character + 1, message }] : [];
+      return [{ file, line: line + 1, column: character + 1, message }];
     });
-    diagnostics.push(...ambiguous);
+    diagnostics.push(...importProblems);
     if (native.has(file)) {
       const vts = file.slice(0, -3);
       const text = ts.sys.readFile(vts) ?? '';
@@ -1360,6 +1403,7 @@ function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked
       flat === false ||
       signature.nativeQueuePush ||
       signature.uncallable ||
+      signature.indexedRead ||
       [...needed.values()].some(({ objects }) => objects.size) ||
       !isScalar(fn.sort) ||
       fn.params.some(

@@ -1,6 +1,7 @@
+import { recordShape } from './records.js';
 import { marker } from './contract-expression.js';
 import ts from 'typescript';
-import { innerDeclaration } from './local-functions.js';
+import { inlineTuple, innerDeclaration } from './local-functions.js';
 import { aliased, arraySort, arrayType, declared, nilOf, primitive, refuseAny, scalarSort } from './declared-sorts.js';
 import type { ArraySort, Expr, Sort, Stmt } from '@verifyscript/ir';
 import {
@@ -8,6 +9,7 @@ import {
   isArray,
   isCollection,
   isGeneric,
+  isPair,
   isNullable,
   nullable,
   sortParts,
@@ -61,6 +63,7 @@ import {
   missingLocal,
   moveLocal,
   objectLocal,
+  objectNamed,
   unnamed,
 } from './record-results.js';
 import { patternLocal, splitLocal, splitPattern } from './lower-strings.js';
@@ -70,7 +73,7 @@ import { binary as scalarBinary, common, compoundOperator, numeric, truth, type 
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 import { moduleVariable } from './lower-math.js';
-import { assignedFirst, checkArrayBinding, localDeclaration } from './var-scope.js';
+import { assignedFirst, checkArrayBinding, localDeclaration, moduleRecord, snapshotReads } from './var-scope.js';
 import { parsedLocal } from './schema-parses.js';
 import { commentType } from './syntax.js';
 
@@ -102,6 +105,51 @@ function checkLocalRange(type: ts.TypeNode, checker: ts.TypeChecker, record?: St
       for (const field of node.members) if (ts.isPropertySignature(field) && field.type) visit(field.type, true);
   };
   visit(type, false);
+}
+
+// A copy keeps its own presence flag. A later read of the module slot can yield another record.
+function moduleSnapshot(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  if (
+    lowering.projected ||
+    !d.initializer ||
+    !ts.isIdentifier(d.initializer) ||
+    !ts.isIdentifier(d.name) ||
+    d.type ||
+    (d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const ||
+    d.parent.parent.parent !== lowering.declaration.body
+  )
+    return;
+  const { checker } = lowering;
+  const type = moduleRecord(checker.getSymbolAtLocation(d.initializer)?.valueDeclaration, checker);
+  if (!type) return;
+  if (!snapshotReads(d.name, d.parent.parent.parent, checker))
+    fail(d, 'A module record may change. Test for undefined and read each field once without passing the record on');
+  const sort = recordShape(type, checker, lowering.policy);
+  if (!sort || !sort.every((field) => field.sort === 'string')) return;
+  const name = '#snapshot' + d.pos;
+  const nil = 'boolean|undefined';
+  const loc = location(d);
+  const expr: Expr = {
+    kind: 'conditional',
+    test: { kind: 'apply', name: '#present', sort: 'boolean', args: [], fresh: true, loc },
+    yes: convert({ sort: 'boolean', expr: { kind: 'literal', value: true, loc } }, nil, d),
+    else: convert(nothing(undefined, loc), nil, d),
+    loc,
+  };
+  const made: Stmt[] = [{ kind: 'const', name, expr, loc }];
+  scope.set(name, nil);
+  for (const field of sort) {
+    const key = name + '.' + field.name;
+    scope.set(key, 'string');
+    made.push({
+      kind: 'const',
+      name: key,
+      loc,
+      expr: { kind: 'apply', name: '#moduleField', sort: 'string', args: [], fresh: true, loc },
+    });
+  }
+  bindPath(lowering, d.name, { name, sort, nil }, scope);
+  return made;
 }
 
 export function variables(lowering: Lowering, list: ts.VariableDeclarationList, scope: Scope, ghost: boolean): Stmt[] {
@@ -156,7 +204,8 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       !ghost &&
       (undefinedLocal(lowering, d, scope) ??
         (d.initializer &&
-          (parsedLocal(lowering, d, scope) ??
+          (moduleSnapshot(lowering, d, scope) ??
+            parsedLocal(lowering, d, scope) ??
             missingLocal(lowering, d, scope) ??
             mergedLocal(lowering, d, scope) ??
             objectLocal(lowering, d, scope) ??
@@ -170,6 +219,11 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (parts) return parts;
     if (!ghost && !note && flags === ts.NodeFlags.Const && ts.isArrayBindingPattern(d.name) && d.initializer) {
       const call = unwrap(d.initializer);
+      const tuple = ts.isCallExpression(call) && inlineTuple(lowering, call, scope);
+      if (tuple) {
+        bindPath(lowering, d.name, tuple.path, scope);
+        return tuple.made;
+      }
       const result = ts.isCallExpression(call) && lowering.signatureOf(call.expression)?.fn;
       if (result && result.arrayResult && !result.missing && !result.rows) {
         const before: Stmt[] = [];
@@ -447,7 +501,7 @@ export function assign(
   node: ts.Node,
   scope: Scope,
   saved?: Typed,
-  target?: ts.Identifier,
+  target?: ts.Identifier | ts.ElementAccessExpression,
 ): Stmt[] | undefined {
   const { checker, declaration, mixed, float64, mutable } = lowering;
   const loc = location(node);
@@ -470,6 +524,17 @@ export function assign(
     (ts.isPostfixUnaryExpression(update) || ts.isPrefixUnaryExpression(update)) && compoundOperator(update.operator)
       ? update
       : undefined;
+  // A direct store of an ordinary record parameter has no expression effects. Each subsequent
+  // read already allows every possible value, so no state is carried into another call.
+  if (
+    !target &&
+    !saved &&
+    !lowering.projected &&
+    assignment &&
+    ts.isIdentifier(assignment.left) &&
+    moduleRecord(checker.getSymbolAtLocation(assignment.left)?.valueDeclaration, checker)
+  )
+    return [];
   const ofModule =
     !target &&
     !ts.isIdentifier(unwrap(update)) &&
@@ -479,9 +544,38 @@ export function assign(
   if (!assignment && !step) return;
   const left = target ?? (assignment ? assignment.left : step!.operand);
   if (!saved && assignment && ts.isExpressionStatement(node)) {
+    const call = unwrap(assignment.right);
+    if (
+      ts.isArrayLiteralExpression(left) &&
+      assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isCallExpression(call)
+    ) {
+      const result = lowering.signatureOf(call.expression)?.fn.object;
+      if (result && !result.nil && isPair(result.sort) && !lowering.chains(call)) {
+        const name = lowering.freshCallbackBinding();
+        const { expr } = lowering.expression(call, scope, executable, { bind: name });
+        objectNamed(lowering, name, result, scope);
+        const made: Stmt[] = [{ kind: 'const', name, expr, loc: location(call) }];
+        for (const [i, item] of left.elements.entries()) {
+          if (ts.isOmittedExpression(item)) continue;
+          const field = result.sort.at(i);
+          if (!ts.isIdentifier(item) || !field || field.array || typeof field.sort !== 'string' || field.when)
+            return fail(item, 'Assign scalar tuple elements to plain local names');
+          const part: Typed = {
+            sort: field.sort,
+            expr: { kind: 'var', name: name + '.' + field.name, loc: location(item) },
+          };
+          const writes = assign(lowering, assignment, node, scope, part, item)!;
+          for (const write of writes) write.calls = true;
+          made.push(...writes);
+        }
+        return made;
+      }
+    }
     const pairs = lowering.literalStores(assignment);
     if (
       pairs?.every(({ target }) => {
+        if (ts.isElementAccessExpression(target)) return mutable.has(lowering.nameOf(target.expression));
         const decl = localDeclaration(target, checker);
         return (
           decl &&
@@ -562,7 +656,9 @@ export function assign(
       fail(update, 'Only r[i] = e is supported on a local array. Write r[i] = r[i] + e instead');
     const sort = scope.get(name) as ArraySort;
     const index = lowering.expected(left.argumentExpression, scope, executable, 'number');
-    const value = lowering.expected(assignment.right, scope, executable, elementSort(sort));
+    const value = saved
+      ? convert(saved, elementSort(sort), left)
+      : lowering.expected(assignment.right, scope, executable, elementSort(sort));
     noteElements(lowering, name, [value]);
     return [
       {
