@@ -443,6 +443,14 @@ export function lengthsRead(fn: ts.Node, checker: ts.TypeChecker): Set<string> {
   };
   const visit = (node: ts.Node): void => {
     if (ts.isPropertyAccessExpression(node) && node.name.text === 'length') nameField(node.expression);
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'flatMap'
+    ) {
+      const arrow = node.arguments[0];
+      if (arrow && ts.isArrowFunction(arrow) && !ts.isBlock(arrow.body)) nameField(arrow.body);
+    }
     const target = ts.isCallExpression(node) && called(node, checker);
     if (target && !seen.has(target)) {
       seen.add(target);

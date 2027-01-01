@@ -2838,6 +2838,23 @@ class Execution {
         },
       };
     }
+    if (e.chunkLength) {
+      const lengths = this.arrayValue({ ...e, method: 'map', sort: 'number[]' }, env, path);
+      const id = this.fresh++;
+      const length = ctx.Int.const('flatLength' + id);
+      const raw = (lengths.read(ctx.Int.val(0)) as Term).z as Arith;
+      const first = ctx.If(raw.ge(0).and(raw.le(maxLength)), raw, ctx.Int.val(0));
+      this.queries.push({
+        assume: ctx.And(
+          length.ge(0),
+          length.le(maxLength),
+          lengths.length.eq(0).implies(length.eq(0)),
+          lengths.length.eq(1).implies(length.eq(first)),
+          lengths.length.gt(0).implies(length.ge(first)),
+        ),
+      });
+      return freshArray(ctx, e.sort!, 'flatRows' + id, length);
+    }
     if (e.body.kind !== 'parts') throw new Unsupported(e.loc, 'Expected a flatMap chunk');
     // Each output is a substring of one source, without a complete separator. A
     // nonempty separator yields at least one part per input, even for the empty string.
@@ -7340,7 +7357,7 @@ const intrinsicCanThrow = (e: Expr): boolean =>
   (e.kind === 'join' && !!e.spreadArgs) ||
   (e.kind === 'math' && !!e.spread && e.spread.kind !== 'elements') ||
   (e.kind === 'string' && (e.method === 'encodeURIComponent' || e.method === 'decodeURIComponent')) ||
-  (e.kind === 'iterate' && e.method === 'flatMap' && e.body.kind === 'parts');
+  (e.kind === 'iterate' && e.method === 'flatMap' && (e.body.kind === 'parts' || !!e.chunkLength));
 
 // Projecting a float into integer arithmetic helps an upcoming conversion but can make
 // unrelated floating-point proofs (for instance, division by a schema field) much harder.
