@@ -194,9 +194,16 @@ test.each(['var', 'let'])('stable %s array bindings keep the length of their sou
   export function size(a) { ${keyword} keys = a.slice(); return keys.length; }`;
   expect(await check(source, 'js')).toEqual({ verified: ['size'], messages: [] });
   expect((await check(source.replace('a.length', 'a.length + 1'), 'js')).messages).toEqual(['Postcondition failed']);
-  expect((await check(source.replace('return keys', 'keys = []; return keys'), 'js')).messages).toEqual([
-    expect.stringContaining('never assigned again'),
-  ]);
+  const changed = source.replace('return keys', 'keys = []; return keys');
+  const report = await check(changed, 'js');
+  if (keyword === 'var') expect(report.messages).toEqual([expect.stringContaining('never assigned again')]);
+  else {
+    expect(report.messages).toEqual(['Postcondition failed']);
+    expect(await check(changed.replace('result === a.length', 'result === 0'), 'js')).toEqual({
+      verified: ['size'],
+      messages: [],
+    });
+  }
 });
 
 test('Object.hasOwn permits inherited and extra fields', async () => {

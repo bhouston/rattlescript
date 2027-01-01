@@ -94,7 +94,8 @@ test('checks two successive pushes and rejects a reordered suffix', async () => 
 test.each([
   ['this.items, this.capacity', 'this.items, this.items', 'Expected number, got object'],
   ['@requires validCapacity(capacity)', '@requires true', 'Conversion to int requires a safe integer'],
-  ['this.items = [];', 'this.init();', 'method Queue.init'],
+  ['this.items = [];', 'this.init();', '`capacity` can be read before the constructor sets it'],
+  ['this.capacity = capacity;', 'this.capacity = capacity;\n    this.init();', 'method Queue.init'],
   ['@requires true', '@numeric int\n   * @requires true', 'method Queue.clear'],
   ['clear() {', 'remove() {', 'Duplicate or potentially shadowed method'],
   ['appended(this.items, {value:a}, {value:b})', 'appended(this.items)', 'Unexpected arguments of appended'],

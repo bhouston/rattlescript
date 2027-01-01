@@ -309,6 +309,48 @@ test('regex membership agrees with RegExp.prototype.test on random and boundary 
   }
 }, 120_000);
 
+test('a fixed unit beside an unbounded run determines an anchored match at that end', async () => {
+  const report = await check(`
+    /**
+     * @requires /^[A-Z][A-Za-z]*$/.test(s)
+     * @ensures result.length === s.length
+     */
+    export function lowerFirst(s: string) {
+      return s.charAt(0).toLowerCase() + s.slice(1);
+    }
+    /** @ensures !result || (s.length >= 1 && s[s.length - 1] >= '1' && s[s.length - 1] <= '5') */
+    export function endsInDigit(s: string) {
+      return /^0*[1-5]$/.test(s);
+    }
+  `);
+  expect(report.messages).toEqual([]);
+  expect(report.verified).toHaveLength(2);
+});
+
+test('a fixed unit beside an unbounded run respects anchors, endpoints and non-ASCII case expansion', async () => {
+  const report = await check(`
+    /** @ensures !result || s[s.length - 1] <= '4' */
+    export function offByOne(s: string) {
+      return /^0*[1-5]$/.test(s);
+    }
+    /**
+     * @requires s === '5z'
+     * @ensures !result
+     */
+    export function openEnd(s: string) {
+      return /^0*[1-5]/.test(s);
+    }
+    /**
+     * @requires /^İ[a-z]*$/.test(s)
+     * @ensures result.length === s.length
+     */
+    export function expands(s: string) {
+      return s.charAt(0).toLowerCase() + s.slice(1);
+    }
+  `);
+  expect(report.messages).toEqual(Array(3).fill('Postcondition failed'));
+});
+
 test('regex tests are proved and refuted with JavaScript semantics', async () => {
   // Unanchored: any substring may match. Anchored: the whole string.
   expect(

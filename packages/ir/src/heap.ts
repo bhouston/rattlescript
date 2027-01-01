@@ -60,6 +60,8 @@ export class Heap {
   /** Entry objects by the first path that leads to them. */
   readonly objects: { name: string; value: ObjectTerm }[] = [];
   readonly null: ObjectTerm;
+  /** The first cell in the backing store of each sharing view. */
+  private readonly shared = new Map<number, Place>();
   /** The objects that are made while the method runs. */
   private readonly made: ObjectTerm[] = [];
   /** The objects of {@link some} and those that their fields lead to. No object made after `now` is one of them. */
@@ -138,10 +140,11 @@ export class Heap {
   }
 
   /** Make an object without any field. It is not one that is there at entry, whenever that one is first read. */
-  make(): ObjectTerm {
+  make(shared?: Place): ObjectTerm {
     if (!this.made.length) for (const object of this.there.values()) this.older(object);
     const object: ObjectTerm = { sort: 'object', z: this.host.ctx.BitVec.val(half + this.made.length, 32) };
     this.made.push(object);
+    if (shared) this.shared.set(this.id(object), shared);
     for (const { value, now } of this.calls.values()) if (now) this.host.assume(value.z.neq(object.z));
     return object;
   }
@@ -171,8 +174,17 @@ export class Heap {
     return difference(a, b, this.values);
   }
 
+  /** A conditional reference could select a sharing view on just one branch. */
+  knownStorage(view: ObjectTerm) {
+    return (
+      !this.shared.size || this.there.has(this.id(view)) || this.made.some((object) => object.z.eqIdentity(view.z))
+    );
+  }
+
   /** The element of a view at an index inside it. */
   element(view: ObjectTerm, index: Arith): Place {
+    const parent = this.shared.get(this.id(view));
+    if (parent) return this.element(parent, parent.index!.add(index));
     const value = this.difference(index, this.host.ctx.Int.val(0));
     return { ...view, index: value === undefined ? index : this.host.ctx.Int.val(value) };
   }
@@ -226,7 +238,7 @@ export class Heap {
     if (a.key?.sort === 'object' && b.key?.sort === 'object' && this.apart(a.key, b.key, distinct)) return true;
     if (!(a.index && b.index) && a.z.eqIdentity(b.z)) return false;
     if (a.index && b.index && a.z.eqIdentity(b.z)) return !!this.difference(a.index, b.index);
-    // Two views can be distinct objects with one buffer, but the method makes each view with a buffer of its own.
+    // Two views can be distinct objects with one buffer, but element() has already followed any shared view to its backing store.
     if (distinct.includes(a.index && b.index ? this.storage(a, b) : this.pair(a, b))) return true;
     const isMade = ({ z }: ObjectTerm) => this.made.some((object) => object.z.eqIdentity(z));
     const isThere = (object: ObjectTerm) => this.there.has(this.id(object));
@@ -311,16 +323,22 @@ export class Heap {
     const seen: { object: Place; value: FieldValue }[] = [];
     // A quantifier needs the elements as a function of the address. Other reads get constants, which are simpler.
     let elements: ((address: Arith) => Term) | undefined;
-    const address = (place: Place) => this.start(place).add(place.index!);
+    // For a dense array, pair an arbitrary integer index with the 32-bit
+    // owner. Even out-of-bounds keys in a masked read have distinct addresses.
+    const dense = field.name === '#dense element';
+    const address = (place: Place) =>
+      dense
+        ? (place.key!.z as Arith).mul(2 ** 32).add(host.ctx.BV2Int(place.z as BitVec<32>, false))
+        : this.start(place).add(place.index!);
     const link = ({ object, value }: (typeof seen)[number]) =>
       host.assume(host.same(value, elements!(address(object))));
     const read = (object: Place): FieldValue => {
       const known = seen.find((other) => this.same(other.object, object));
       if (known) return known.value;
-      if (object.index && isViewCells(field.name) && host.bound()) {
+      if ((dense ? object.key : object.index && isViewCells(field.name)) && host.bound()) {
         if (!elements) {
           elements = host.elements(field);
-          seen.forEach(link);
+          for (const entry of seen) if (!dense || entry.object.key) link(entry);
         }
         return elements(address(object));
       }
@@ -348,7 +366,7 @@ export class Heap {
         if (!this.apart(other.object, object, this.always))
           host.assume(this.equal(other.object, object).implies(host.same(other.value, value)));
       seen.push({ object, value });
-      if (elements) link({ object, value });
+      if (elements && (!dense || object.key)) link({ object, value });
       if (value.sort === 'object') {
         if (!field.nullable) host.assume(this.isNull(value).not());
         if (!shown && this.foreign && !this.there.has(this.id(object)))

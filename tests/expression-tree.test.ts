@@ -56,6 +56,7 @@ const nested: { [K in Expr['kind']]: Required<Omit<Extract<Expr, { kind: K }>, '
     indices: [{ name: 'i', value: c, at: 0 }],
     functions: { g: { params: [], body: call('d') } },
   },
+  rowCopy: { length: a, identity: b, sort: 'number[]' },
   elements: { values: [a, b], sort: 'number[]' },
   join: { arrays: [a, b], sort: 'number[]', spreadArgs: true },
   slice: { name: 'xs', from: a, to: b },
@@ -63,7 +64,7 @@ const nested: { [K in Expr['kind']]: Required<Omit<Extract<Expr, { kind: K }>, '
   joined: { array: a, separator: b, implicit: true },
   chunks: { name: 'xs', stride: a },
   pick: { name: 'xs', at: 'ys' },
-  sorted: { name: 'xs', descending: false, values: true },
+  sorted: { name: 'xs', descending: false, values: true, unordered: true },
   matchLengths: { operand: a, regex: '/a+/', floating: false },
   matches: { operand: a, regex: '/a+/' },
   parts: { operand: a, separator: b, regex: '/,/', limit: c },
@@ -95,6 +96,7 @@ const nested: { [K in Expr['kind']]: Required<Omit<Extract<Expr, { kind: K }>, '
     body: a,
     waits: true,
     same: true,
+    chunkLength: true,
     key: b,
     sort: 'number[]',
   },
@@ -106,7 +108,7 @@ const nested: { [K in Expr['kind']]: Required<Omit<Extract<Expr, { kind: K }>, '
   update: { name: 'm', method: 'set', key: a, value: b },
   null: {},
   test: { test: 'typeof', of: 'number', operand: a },
-  new: {},
+  new: { shared: { object: a, index: b } },
   field: { object: a, field: 'x', index: b, entry: false },
 };
 

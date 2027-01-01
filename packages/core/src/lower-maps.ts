@@ -69,7 +69,7 @@ const valueField = (key: Sort, value: Sort) => `#value ${key} ${value}`;
 export const isMapSlot = (name: string) => name === sizeField || name.startsWith('#has ') || name.startsWith('#value ');
 
 /** The size of any map. */
-function sizeOf(slot: MapSlot) {
+export function sizeOf(slot: MapSlot) {
   // No engine has a map with 2^32 entries.
   slot(sizeField, { sort: 'number', refinement: 'uint32' });
   return sizeField;

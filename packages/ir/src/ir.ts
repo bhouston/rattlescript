@@ -361,6 +361,8 @@ export type Expr = { loc: Location } & (
       body: Expr;
       /** `Promise.all` waits for the calls that a `map` starts. Only the guarantees of the function are known. */
       waits?: true;
+      /** A flatMap of an array field exposes each length, without the cells. */
+      chunkLength?: true;
       /** The `map` only reads the elements as another sort, so its value is the array `name` itself. */
       same?: true;
       /** The array has the keys of a Map, and the body tests whether the element is this key. */
@@ -393,6 +395,7 @@ export type Expr = { loc: Location } & (
   // Array-valued forms: an existing binding, a literal, a join or a slice.
   // With `of`, the keys, values or entry identities of a local Map or Set, in an unknown order.
   | { kind: 'array'; name: string; of?: 'key' | 'value' | 'identity' }
+  | { kind: 'rowCopy'; length: Expr; identity: Expr; sort: ArraySort }
   | { kind: 'elements'; values: Expr[]; sort: ArraySort }
   // The elements of several arrays of one sort in order, as in `[...xs, x]`.
   | { kind: 'join'; arrays: Expr[]; sort: ArraySort; spreadArgs?: true }
@@ -410,7 +413,7 @@ export type Expr = { loc: Location } & (
   // The positions of the elements of `name`, which are numbers, in the order of their values. Equal ones keep theirs.
   // If one is NaN, nothing is known about the order.
   // With `values`, the elements themselves.
-  | { kind: 'sorted'; name: string; descending: boolean; values?: true }
+  | { kind: 'sorted'; name: string; descending: boolean; values?: true; unordered?: true }
   // Array.from consumes a fresh matchAll iterator and maps each whole match to its length.
   | { kind: 'matchLengths'; operand: Expr; regex: string; floating: boolean }
   // The texts of all matches in a string, as `s.match(/a/g)` gives them. Without a match there are none.
@@ -444,8 +447,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'collection'; sort: CollectionSort }
   | { kind: 'update'; name: string; method: 'set' | 'add' | 'delete' | 'clear'; key?: Expr; value?: Expr }
   | { kind: 'null' }
-  // A new object without any field. Only the first argument of a call of a constructor is one.
-  | { kind: 'new' }
+  // A fresh object. A shared view has its own identity but addresses cells of its source.
+  | { kind: 'new'; shared?: { object: Expr; index: Expr } }
   // The value of a data field now, or at entry for a read inside old(...). With an index, an element of a view
   // or, for a field with `keys`, the value for a key.
   | { kind: 'field'; object: Expr; field: string; index?: Expr; entry?: boolean }
@@ -467,8 +470,9 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'size':
     case 'collection':
     case 'null':
-    case 'new':
       return e;
+    case 'new':
+      return e.shared ? { ...e, shared: { object: f(e.shared.object), index: f(e.shared.index) } } : e;
     case 'external':
       return { ...e, args: e.args.map((x) => f(x)), ...(e.date && { date: f(e.date) }) };
     case 'math':
@@ -488,6 +492,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
       ]);
       return { ...call, functions: Object.fromEntries(functions) };
     }
+    case 'rowCopy':
+      return { ...e, length: f(e.length), identity: f(e.identity) };
     case 'elements':
     case 'fresh':
     case 'push':
@@ -618,7 +624,7 @@ export type Stmt = {
   // For a direct scalar store through an object parameter, the owner temporary
   // always names that same parameter throughout a loop.
   // With a count, it writes that many elements of a view from the index on: the value, or what the elements of the
-  // view `from` were before.
+  // view `from` were before. Without either, each index gets an independent unknown element.
   // With `moved`, each element of an array from the index `from` on gets the one at `offset + index`, or at
   // `offset - index` if reversed. Without such an element it gets an unknown value.
   | {
@@ -631,6 +637,8 @@ export type Stmt = {
       count?: Expr;
       from?: { object: Expr; index: Expr };
       moved?: { from: Expr; offset: Expr; reversed?: true };
+      /** Reorder the first n elements. Each new value comes from an unknown index in the original range. */
+      reordered?: Expr;
     }
   | { kind: 'return' | 'assert'; expr: Expr; fields?: Expr[]; refinement?: string }
   | {
@@ -698,6 +706,7 @@ export function expressions(s: Stmt): Expr[] {
         s.count,
         s.from?.object,
         s.from?.index,
+        s.reordered,
         s.moved?.from,
         s.moved?.offset,
       ].filter((e) => e !== undefined);
@@ -780,6 +789,8 @@ export type Shape = {
   indexed?: true;
   /** An untagged object union has a member that permits omitting this field. */
   absentInMember?: true;
+  /** A function in a tuple result occupies one position with no readable fields. */
+  callback?: true;
   tag?: true;
   when?: When;
   cases?: { refinement: string; when: When }[];

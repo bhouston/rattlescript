@@ -133,8 +133,8 @@ export interface FloatTerm {
   time?: boolean;
   /** A clipped time plus an offset that vanishes under a sufficient condition. */
   unchangedTime?: { when: Bool; time: FP };
-  /** An enclosure of the value that holds whenever 0 <= unit && unit < 1, and also for unit === 1 if it is `closed`. */
-  scaledUnit?: { unit: FP; range: Binary64Range; closed?: boolean };
+  /** An enclosure of the value that holds whenever 0 <= unit && unit < 1, or over [0, closedLimit] if specified. */
+  scaledUnit?: { unit: FP; range: Binary64Range; closedLimit?: number; directShift?: boolean };
 }
 
 /**
@@ -543,18 +543,29 @@ export function scaleUnit(op: string, left: FloatTerm, right: FloatTerm): FloatT
   const b = constant(right.z);
   if (!apply || (a === undefined) === (b === undefined)) return;
   const term = a === undefined ? left : right;
+  // After shifting a nonnegative remainder, carry its range through later scaling and rounding.
+  const limit = (op === '+' || op === '-') && term.remainder ? constant(term.remainder.divisor) : undefined;
   const input =
     term.scaledUnit ??
+    (limit !== undefined && limit > 0 && Number.isFinite(limit)
+      ? { unit: term.z, range: hull([-0, limit]), closedLimit: limit }
+      : undefined) ??
     (op === '*' && !term.integer ? { unit: term.z, range: hull([-0, 1 - Number.EPSILON / 2]) } : undefined);
   if (!input) return;
   const results = corners(input.range).map((x) => (a === undefined ? apply(x, b!) : apply(a, x)));
-  return { ...input, range: hull(results) };
+  return { ...input, directShift: limit !== undefined, range: hull(results) };
 }
 
 // These functions are monotone, including the order of the two zeros.
 export function roundUnit(method: 'floor' | 'ceil' | 'trunc' | 'round' | 'sign', term: FloatTerm) {
   const { scaledUnit } = term;
-  return scaledUnit && { ...scaledUnit, range: hull(corners(scaledUnit.range).map((x) => Math[method](x))) };
+  return (
+    scaledUnit && {
+      ...scaledUnit,
+      directShift: false,
+      range: hull(corners(scaledUnit.range).map((x) => Math[method](x))),
+    }
+  );
 }
 
 // A safe integer product is exact. Rounding leaves it unchanged, and dividing by its nonzero scale
@@ -590,8 +601,9 @@ export function unchangedInteger(op: string, a: FloatTerm, b: FloatTerm): Bool |
 export function unitImplies(op: string, a: FloatTerm, b: FloatTerm): Bool | undefined {
   const [term, other] = a.scaledUnit ? [a, b] : [b, a];
   const bound = constant(other.z);
-  if (!term.scaledUnit || bound === undefined) return;
-  const { unit, range, closed } = term.scaledUnit;
+  // shiftedRemainder already gives tighter bounds for both signs before any further arithmetic.
+  if (!term.scaledUnit || term.scaledUnit.directShift || bound === undefined) return;
+  const { unit, range, closedLimit } = term.scaledUnit;
   const holds = (value: number) => {
     const [x, y] = term === a ? [value, bound] : [bound, value];
     return op === '<' ? x < y : op === '<=' ? x <= y : op === '>' ? x > y : op === '>=' && x >= y;
@@ -617,7 +629,7 @@ export function unitImplies(op: string, a: FloatTerm, b: FloatTerm): Bool | unde
   const sort = unit.ctx.Float.sort64();
   return unit.ctx.Float.val(0, sort)
     .le(unit)
-    .and(closed ? unit.le(1) : unit.lt(1));
+    .and(closedLimit === undefined ? unit.lt(1) : unit.le(closedLimit));
 }
 
 // Multiplying or dividing by 1 returns every binary64 value unchanged,
@@ -1040,7 +1052,7 @@ export function powerOfTwo(exponent: FloatTerm): FloatTerm {
     }),
     ...floating(power),
     // An exponent that is not positive gives such a power.
-    scaledUnit: { unit: power, range: hull([-0, 1]), closed: true },
+    scaledUnit: { unit: power, range: hull([-0, 1]), closedLimit: 1 },
     nonnegativeOrNaN: true,
     nanCondition: classify('isNaN', exponent),
   };

@@ -168,6 +168,7 @@ import {
   pagePresence,
   documentTest,
   elementTest,
+  hostResult,
   measuredField,
   selectorMatch,
   stopsTimer,
@@ -180,8 +181,10 @@ import {
   whole,
 } from './lower-objects.js';
 import { nodeClass, nodeImport, nodeObject } from './lower-node-classes.js';
+import { pathMember, pathValue } from './lower-path.js';
 import { counterCache } from './module-cache.js';
 import { forgetPage } from './page-state.js';
+import { utf8 } from './lower-utf8.js';
 import { matchRead, matchReads, matchValue, patternArgument, someValue } from './lower-matches.js';
 import { callbackReplacement, replacementLoops, stepReturn } from './lower-replacements.js';
 import { foundPart, matchTest, optionalRead, stringChain, text } from './lower-strings.js';
@@ -191,9 +194,13 @@ import { changed } from './field-types.js';
 import { isGlobal, namesOf } from './scopes.js';
 import {
   returnedCollection,
+  returnedSetIdentity,
+  inferredCollection,
   collectionRead,
   firstSetValue,
   collectionUpdate,
+  membershipMap,
+  mapStoreParameter,
   mapEntry,
   mapRead,
   type Lookup,
@@ -263,6 +270,7 @@ import {
   returnedArms,
   returnedMissing,
   returnedObject,
+  tupleMapCast,
   returnedRecords,
   returnsArray,
   sameElement,
@@ -346,7 +354,7 @@ import {
   moduleSpecifier,
 } from './module-scope.js';
 import { checkOverloads } from './overloads.js';
-import { ObjectWrites } from './object-writes.js';
+import { ObjectWrites, randomFill } from './object-writes.js';
 import { pageSignature, usesPage } from './page-globals.js';
 import { isEntryDeclaration, nativeCall, scalarSnapshot } from './entry-value.js';
 import {
@@ -572,6 +580,11 @@ function testsMissingIndex(lowering: Lowering, node: ts.Expression, scope: Scope
   if (ts.isConditionalExpression(parent))
     return parent.condition !== node && testsMissingIndex(lowering, parent, scope);
   if (ts.isTypeOfExpression(parent)) return true;
+  if (
+    parent === lowering.declaration ||
+    (ts.isReturnStatement(parent) && ts.findAncestor(parent, ts.isFunctionLike) === lowering.declaration)
+  )
+    return !lowering.methods && !lowering.fn.arrayResult && !!sortParts(lowering.fn.sort).undefined;
   if (
     !ts.isVariableDeclaration(parent) ||
     !ts.isIdentifier(parent.name) ||
@@ -954,6 +967,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (processRead) return processRead;
   const promiseObject = returnedPromise(lowering, node, scope, mode);
   if (promiseObject) return promiseObject;
+  const pathResult = pathValue(lowering, node, scope, mode);
+  if (pathResult) return pathResult;
   const ofModule = moduleVariable(lowering, node, scope, mode);
   if (ofModule) return ofModule;
   if (
@@ -1255,6 +1270,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (simple?.sort === 'unknown' && ts.isBinaryExpression(node) && node.operatorToken.getText() === '||')
     return narrowed(lowering, node, simple, mode);
   if (simple) return simple;
+  const encoded = utf8(lowering, node, scope, mode);
+  if (encoded) return encoded;
   const string = text(
     lowering,
     node,
@@ -1301,7 +1318,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       }
     }
   }
-  const ofPage = selectorMatch(lowering, node) ?? measuredField(lowering, node, mode);
+  const ofPage =
+    hostResult(lowering, node, scope, mode) ?? selectorMatch(lowering, node) ?? measuredField(lowering, node, mode);
   if (ofPage) return ofPage;
   const ofResult = resultField(lowering, node, scope, mode);
   if (ofResult) return ofResult;
@@ -1532,6 +1550,11 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       if (method === 'map' || method === 'flatMap' || method === 'filter' || method === 'slice')
         fail(node, 'Bind a ' + method + ' result directly to a const or return it');
       if (
+        method === 'reduce' ||
+        (method === 'reduceRight' && viewOf(checker.getTypeAtLocation(receiver)) === 'Uint8Array')
+      )
+        return reduce(lowering, node, scope, mode, bound, receiverSort);
+      if (
         method === 'at' &&
         lowering.nullable &&
         builtIn(lowering.checker.getResolvedSignature(node)?.declaration) &&
@@ -1543,7 +1566,6 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
           optionalIndex(lowering, node, bound, elementSort(receiverSort), scope, mode),
           mode,
         );
-      if (method === 'reduce') return reduce(lowering, node, scope, mode, bound, receiverSort);
       if (method === 'includes' || method === 'indexOf' || method === 'lastIndexOf')
         return search(lowering, node, scope, mode, bound, receiverSort, method);
       const { expr } = iterate(lowering, node, scope, mode, bound, receiverSort, method);
@@ -2849,6 +2871,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
         fail(parameter, 'Only a method can take a rest parameter in code that accesses the heap');
       lowering.introduce(id, params);
     }
+  if (signature.changedMap) lowering.collections.add(signature.changedMap);
   signature.captured?.(lowering, params);
   lowering.refine(fn.params);
   // The rules of a schema are requirements like those of a numeric type.
@@ -3229,7 +3252,11 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
           const param = arg.parameters.at(0);
           if (!param) {
             const result = lowering.freshCallbackBinding();
-            fn.ensures.push({ result, expr: lowering.expected(arg.body, params, contract, 'boolean') });
+            fn.ensures.push({
+              result,
+              ...(signature.changedMap && { exit: [signature.changedMap] }),
+              expr: lowering.expected(arg.body, params, contract, 'boolean'),
+            });
             continue;
           }
           // A generated clause declares its result out of sight, so it must not hide a parameter.
@@ -3250,7 +3277,10 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
             );
           else if (fn.missing) lowering.admit(result, fn.missing, inner);
           else if (fn.fields) bindRecord(lowering, parameterName(param), fn.fields);
-          if (fn.collectionResult === 'Set') lowering.setResults.add(checker.getSymbolAtLocation(param.name)!);
+          if (fn.collectionResult === 'Set') {
+            lowering.setResults.add(checker.getSymbolAtLocation(param.name)!);
+            returnedSetIdentity(lowering, arg.body, param.name);
+          }
           if (fn.recordResult)
             lowering.recordParams.set(checker.getSymbolAtLocation(param.name)!, {
               ...resultPath(result, fn.recordResult, param, inner),
@@ -3307,6 +3337,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
           if (methods?.result) methods.known.set(result, methods.result);
           fn.ensures.push({
             result,
+            ...(signature.changedMap && { exit: [signature.changedMap] }),
             expr: withSnapshots(
               arg.body,
               lowering.expected(
@@ -3988,6 +4019,26 @@ export function lower(
         if (!library.approves(use.module.text)) fail(node, 'The contracts of ' + use.module.text + ' are not approved');
         return;
       }
+      if (
+        !type &&
+        use.module.text === 'node:path' &&
+        (pathMember(node, checker) ||
+          (ts.isPropertyAccessExpression(node.parent) &&
+            node.parent.expression === node &&
+            pathMember(node.parent, checker)))
+      ) {
+        if (!library.approves(use.module.text)) fail(node, 'The contracts of node:path are not approved');
+        return;
+      }
+      if (
+        !type &&
+        use.module.text === 'node:crypto' &&
+        ts.isPropertyAccessExpression(node.parent) &&
+        randomFill(node.parent.parent, checker)
+      ) {
+        if (!library.approves(use.module.text)) fail(node, 'The contracts of node:crypto are not approved');
+        return;
+      }
       const from = use as LibraryUse;
       try {
         if (type) declaration = schemaTypeName(use.symbol, checker) ?? library.declaration(from, true);
@@ -4302,6 +4353,7 @@ export function lower(
         const objects: Libraries = new Map();
         const records: NonNullable<Fn['records']> = [];
         const params: Param[] = [];
+        let changedMap: string | undefined;
         const functions: NonNullable<Fn['functions']> = {};
         let callback: string | undefined;
         const callbackContract = callbacks.get(node.parameters[0]);
@@ -4342,7 +4394,22 @@ export function lower(
         // the same name that the project declares, even in a `.d.ts` file.
         const libraryOf = (type: ts.TypeNode | undefined) => {
           if (!type) return;
-          const view = viewOf(checker.getTypeFromTypeNode(type));
+          const actual = checker.getTypeFromTypeNode(type);
+          const symbol = actual.getSymbol();
+          if (
+            symbol?.name === 'ZonedDateTime' &&
+            symbol.declarations?.some(
+              (d) =>
+                builtIn(d) &&
+                ts.isInterfaceDeclaration(d) &&
+                ts.isModuleBlock(d.parent) &&
+                ts.isModuleDeclaration(d.parent.parent) &&
+                d.parent.parent.name.getText() === 'Temporal',
+            ) &&
+            !foreign(symbol.declarations, libs, checker)
+          )
+            return libs.get('TemporalZonedDateTime');
+          const view = viewOf(actual);
           if (view) return libs.get(view);
           // NodeListOf<T> refines the item type. Its length is still the NodeList input.
           if (
@@ -4393,7 +4460,7 @@ export function lower(
                     );
                   }) ||
                     array(resultType(node, checker)) ||
-                    !!pairShape(presentType(resultType(node, checker), checker), checker, float64Policy) ||
+                    !!pairShape(presentType(resultType(node, checker), checker), checker, float64Policy, true) ||
                     (forceMixed === 'results' &&
                       (givesArrays(node, checker) || givesNamedObject(node, checker) || infersLoops(node, checker)))))
               : forceMixed,
@@ -4758,13 +4825,29 @@ export function lower(
           }
           const keys = () => readKeys(param.name, checker);
           const part = library || dated || trusted ? undefined : schemaPart(type, checker, numericPolicy);
+          // RequestInit is a dictionary, so a missing method reads as undefined.
+          const requestOptions: Shape | undefined =
+            !external &&
+            !trusted &&
+            !isAsync(node) &&
+            !numericPolicy.changes &&
+            type &&
+            ts.isTypeReferenceNode(type) &&
+            ts.isIdentifier(type.typeName) &&
+            type.typeName.text === 'RequestInit' &&
+            checker.getSymbolAtLocation(type.typeName)?.declarations?.every((d) => builtIn(d)) &&
+            libs.has('Request') &&
+            packOf(libs.get('Request')!.file) === 'dom'
+              ? [{ name: 'method', sort: nullable('string', { null: false, undefined: true }), optional: true }]
+              : undefined;
           const ofSchema = typeof part?.sort === 'string' ? undefined : part?.sort;
           const shape =
             library || dated || isRegExp(given) || part?.array
               ? undefined
               : trusted
                 ? packageRecord(param, type, checker, numericPolicy)
-                : (ofSchema ??
+                : (requestOptions ??
+                  ofSchema ??
                   arrayLikeShape(type, checker, numericPolicy) ??
                   pairShape(type, checker, numericPolicy) ??
                   taggedShape(type, checker, numericPolicy, false, { ...reading(), opaqueArrays: true }, true) ??
@@ -4783,23 +4866,37 @@ export function lower(
           const array = missing ? presentType(type, checker) : type;
           const list = missing ? schemaPart(array, checker, numericPolicy) : part;
           const checked = !external && !trusted && !callback && !proofOnly(node);
+          const store =
+            checked &&
+            !isAsync(node) &&
+            !isGenerator(node) &&
+            !library &&
+            !shape &&
+            !missing &&
+            mapStoreParameter(param, checker, general);
+          if (store) {
+            changedMap = id;
+            params.push({ name: id, sort: store });
+            continue;
+          }
           const rangedInput = checked && !library && !shape ? rangedSet(array, checker, general) : undefined;
           const map =
             library || shape
               ? undefined
-              : mapShape(
+              : ((checked && array ? membershipMap(param, array, checker) : undefined) ??
+                mapShape(
                   array,
                   checker,
                   numericPolicy,
                   checked,
                   trusted ? undefined : (value) => valueShape(value, checker, numericPolicy),
-                );
+                ));
           const each = !library && !shape && !trusted && arrayType(array, checker)?.element;
           const sizes: Shape | undefined =
             each && (mapShape(each, checker, numericPolicy) || setSort(each, checker, numericPolicy))
               ? [{ name: 'size', sort: 'number', refinement: 'NonNegativeInteger' }]
               : checked
-                ? rowShape(array, checker, numericPolicy)
+                ? rowShape(array, checker, numericPolicy, false, !missing)
                 : undefined;
           const elements =
             library || shape
@@ -5083,8 +5180,12 @@ export function lower(
             : undefined;
         const buckets =
           !present && ts.isFunctionDeclaration(node) && node.body ? bucketShape(collectionType, checker) : undefined;
-        const mapResult = buckets ?? mapShape(collectionType, checker, numericPolicy);
-        const setResult = setSort(collectionType, checker, numericPolicy);
+        const inferred =
+          plain && !written && !external && !givesPromise(node)
+            ? inferredCollection(result, checker, numericPolicy)
+            : undefined;
+        const mapResult = buckets ?? inferred?.map ?? mapShape(collectionType, checker, numericPolicy);
+        const setResult = inferred?.set ?? setSort(collectionType, checker, numericPolicy);
         const collectionResult = mapResult ? 'Map' : setResult ? 'Set' : undefined;
         const missing = present && (list ?? collectionResult) && (nullable('boolean', nil) as Nullable);
         const readonlyResult = (type?: ts.TypeNode) =>
@@ -5172,7 +5273,7 @@ export function lower(
             : rows
               ? 'number[]'
               : plain && !written && !external && !givesPromise(node)
-                ? inferredArray(result, checker, numericPolicy)
+                ? (setResult ?? inferredArray(result, checker, numericPolicy))
                 : (setResult ?? arraySort(list ?? written, checker, numericPolicy, trusted ? undefined : 'parameter'));
         if (arrayResult && (proofOnly(node) || callback))
           fail(node, 'Array results require an executable first-order function');
@@ -5236,6 +5337,7 @@ export function lower(
           dynamicConstruction(node, checker);
         signatures.set(name, {
           declaration: node,
+          ...(changedMap && { changedMap }),
           ...(functionStrings(node, checker) && { readsFunctionFields: true }),
           ...(construction && { dynamicConstruction: construction }),
           policy: numericPolicy,
@@ -5378,7 +5480,13 @@ export function lower(
       const lost = script && !entry.fn.trusted && lostType(declaration);
       if (lost) fail(lost.node, lost.message);
       for (const part of readParts(declaration)) refuseFeatures(part, checker, !!entry.nativeQueuePush);
-      if (!projected && !entry.fn.trusted) checkClaims(declaration, checker, !entry.fn.spec, entry.filled?.cast);
+      if (!projected && !entry.fn.trusted)
+        checkClaims(
+          declaration,
+          checker,
+          !entry.fn.spec,
+          entry.filled?.cast ?? (entry.fn.object ? tupleMapCast(declaration, checker)?.cast : undefined),
+        );
       wider.set(entry.fn, inferNumbers(entry, environment));
     }, entry.declaration);
     underWay.delete(entry);

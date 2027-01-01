@@ -143,3 +143,11 @@ interface BroadcastChannel {
   /** @requires true */
   close(): void;
 }
+
+interface Request {
+  readonly method: string;
+}
+
+// A literal name in has() is modeled as a Boolean input.
+interface Headers {}
+interface FormData {}

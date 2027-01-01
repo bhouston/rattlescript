@@ -3,12 +3,14 @@
 // keyed by array identity and integer index. Only in-bounds keys can be read.
 import ts from 'typescript';
 import { isGeneric, type Expr, type HeapField, type Shape, type Sort, type Stmt } from '@verifyscript/ir';
+import { sortedNumbers } from './comparators.js';
 import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode } from './lowering.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 const item = '#dense element';
+export { item as denseElement };
 export const matrixRow = '#matrix row';
 // An array of records has no readable cells here, but an empty one could also
 // be passed as an array of scalars. Keep that restriction across callees.
@@ -99,9 +101,10 @@ export function readArray(
 }
 
 /** The method of an array that a call names, if a function can call it on an array parameter to change the array. */
-export function arrayChange(node: ts.Node): 'pop' | 'push' | 'reverse' | 'splice' | undefined {
+export function arrayChange(node: ts.Node): 'pop' | 'push' | 'reverse' | 'splice' | 'sort' | undefined {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
   const name = node.expression.name.text;
+  if (name === 'sort' && node.arguments.length && ts.isExpressionStatement(node.parent)) return name;
   return name === 'pop' || name === 'push' || name === 'reverse' || name === 'splice' ? name : undefined;
 }
 
@@ -133,6 +136,25 @@ export function moveElements(
     const length = size(array);
     const value = choose(op('>', length, zero), op('-', length, number(1, array)), zero);
     statements.push({ kind: 'write', object: array, field: 'length', value, loc });
+    return statements;
+  }
+  if (arrayChange(call) === 'sort') {
+    const comparator = call.arguments[0];
+    if (
+      sort !== 'float64' ||
+      !comparator ||
+      !ts.isArrowFunction(comparator) ||
+      comparator.parameters.some((p) => !ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken)
+    )
+      fail(call, 'Sort a numeric parameter with a pure comparison, as in xs.sort((a, b) => a - b)');
+    // Validate the comparator with the same checks as a sort on a copy.
+    sortedNumbers(
+      lowering,
+      call as Parameters<typeof sortedNumbers>[1],
+      '#sorted',
+      new Map(scope).set('#sorted', 'float64[]'),
+    );
+    statements.push({ kind: 'write', object: array, field: item, reordered: size(array), loc });
     return statements;
   }
   if (arrayChange(call) === 'reverse') {
@@ -180,6 +202,21 @@ export function moveElements(
   );
   statements.push({ kind: 'write', object: array, field: 'length', value: next, loc });
   return statements;
+}
+
+export function shortenArray(lowering: Lowering, scope: Scope, object: Expr, right: ts.Expression): Stmt[] {
+  const loc = location(right);
+  const owner = lowering.freshCallbackBinding();
+  const length = lowering.freshCallbackBinding();
+  const array: Expr = { kind: 'var', name: owner, loc };
+  const value: Expr = { kind: 'var', name: length, loc };
+  const expr = op('&&', op('>=', value, number(0, value)), op('<=', value, size(array)));
+  return [
+    { kind: 'const', name: owner, expr: object, loc },
+    { kind: 'const', name: length, expr: lowering.expected(right, scope, {}, 'number'), loc },
+    { kind: 'assert', expr, refinement: 'length between zero and the current array length', loc },
+    { kind: 'write', object: array, field: 'length', value, loc },
+  ];
 }
 
 // Evaluate literal properties in source order and give each literal its own identity.

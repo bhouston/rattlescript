@@ -1,5 +1,7 @@
+import { fillLoop } from './refused-features.js';
 import { checkArrayBinding } from './var-scope.js';
 import ts from 'typescript';
+import { builtIn } from './extensions.js';
 import { aliased, allKinds, arraySort, arrayType, isList, nilOf, scalarSort, type Policy } from './declared-sorts.js';
 import { canRunFirst } from './evaluation-order.js';
 import { isAccess, returnsOnly } from './module-writes.js';
@@ -14,6 +16,7 @@ import {
   identities,
   isArray,
   isGeneric,
+  isPair,
   newObject,
   nullable,
   presenceOf,
@@ -480,9 +483,15 @@ export function objectResult(
       : undefined;
   const single =
     tagged ??
-    pairShape(own, checker, policy) ??
+    pairShape(own, checker, policy, true) ??
     (nil.null ? presentRecordShape(own, checker, policy, reads) : undefined);
-  if (single) return { sort: single, ...(missing && { nil: nullable('boolean', nil) as Nullable }) };
+  if (single)
+    return {
+      sort: single,
+      ...(checker.isTupleType(checker.getNonNullableType(whole)) &&
+        single.some((f) => f.array) && { made: changeable(checker, checker.getNonNullableType(whole), single) }),
+      ...(missing && { nil: nullable('boolean', nil) as Nullable }),
+    };
   if (missing || !claimed || !arrayKeys(whole, checker).size || schemaElement(type, checker, policy)) return;
   const sort = recordShape(type, checker, policy, { ...reads, arrays: true });
   if (!sort || !inputsOf('', sort).some((input) => isArray(input.sort)) || givesElement(node, checker)) return;
@@ -646,9 +655,79 @@ export function objectLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
   ];
 }
 
+// A comment cast on Array.map is justified only by a checked, dense numeric tuple of the same length.
+export function tupleMapCast(node: ts.FunctionLikeDeclaration, checker: ts.TypeChecker) {
+  const body = node.body;
+  if (!body || !ts.isBlock(body) || !body.statements.length) return;
+  const statement = body.statements.at(-1)!;
+  const cast = ts.isReturnStatement(statement) && statement.expression;
+  if (!cast || !ts.isParenthesizedExpression(cast) || !ts.getJSDocTypeTag(cast)) return;
+  const call = cast.expression;
+  if (
+    !ts.isCallExpression(call) ||
+    call.questionDotToken ||
+    call.typeArguments ||
+    !ts.isPropertyAccessExpression(call.expression) ||
+    call.expression.questionDotToken ||
+    call.expression.name.text !== 'map' ||
+    !builtIn(checker.getResolvedSignature(call)?.declaration)
+  )
+    return;
+  const receiver = call.expression.expression;
+  if (!ts.isIdentifier(receiver)) return;
+  const declaration = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
+  if (!declaration || !ts.isParameter(declaration) || declaration.parent !== node) return;
+  const tuple = (type: ts.TypeNode | undefined) =>
+    type && ts.isTupleTypeNode(type) && type.elements.every((t) => t.kind === ts.SyntaxKind.NumberKeyword)
+      ? type.elements.length
+      : undefined;
+  const width = tuple(commentReturnType(node));
+  if (!width || tuple(commentType(declaration)) !== width || tuple(ts.getJSDocType(cast)) !== width) return;
+  const arrow = call.arguments[0];
+  if (
+    call.arguments.length !== 1 ||
+    !arrow ||
+    !ts.isArrowFunction(arrow) ||
+    arrow.modifiers ||
+    arrow.parameters.length !== 1 ||
+    ts.isBlock(arrow.body)
+  )
+    return;
+  const [param] = arrow.parameters;
+  if (!param || param.dotDotDotToken || param.initializer || !ts.isIdentifier(param.name) || commentType(param)) return;
+  const symbol = checker.getSymbolAtLocation(param.name);
+  if (symbol) return { cast, receiver, symbol, body: arrow.body };
+}
+
 /** Return an object, or null or undefined. */
 export function returnedObject(lowering: Lowering, value: ts.Expression, scope: Scope, object: ObjectResult): Stmt[] {
   const { checker } = lowering;
+  const mappedTuple = tupleMapCast(lowering.declaration, checker);
+  if (mappedTuple?.cast === value) {
+    const source = recordPath(lowering, mappedTuple.receiver, scope, executable);
+    if (!source || !isPair(source.sort) || source.nil || source.array || source.sort.length !== object.sort.length)
+      return fail(value, 'Expected a numeric tuple parameter of the result length');
+    const loc = location(value);
+    const fields = source.sort.map((cell, i) => {
+      const desired = object.sort[i]!.sort;
+      if ((cell.sort !== 'float64' && cell.sort !== 'number') || (desired !== 'float64' && desired !== 'number'))
+        return fail(value, 'Expected a numeric tuple');
+      const callbackLocals = new Map([
+        [mappedTuple.symbol, { sort: cell.sort, expr: read(source.name + '.' + cell.name, undefined, loc) } as const],
+      ]);
+      return convert(
+        lowering.expression(mappedTuple.body, scope, {
+          ...executable,
+          inCallback: true,
+          quantified: true,
+          callbackLocals,
+        }),
+        desired,
+        mappedTuple.body,
+      );
+    });
+    return [{ kind: 'return', expr: { kind: 'literal', value: true, loc }, fields, loc }];
+  }
   let given = value;
   while (ts.isParenthesizedExpression(given) || (ts.isAsExpression(given) && ts.isConstTypeReference(given.type)))
     given = given.expression;
@@ -1263,8 +1342,18 @@ function created(
     const path = mapped(lowering, mapCall, name, scope, naming, made, declared);
     return path && { path, made, checked: true };
   }
-  if (!['filter', 'slice', 'toSorted'].includes(method.text)) return;
-  const object = strip(expression);
+  if (!['filter', 'slice', 'toSorted', 'sort'].includes(method.text)) return;
+  let object = strip(expression);
+  // Sorting the fresh spread copy changes no named array.
+  if (method.text === 'sort') {
+    if (
+      !ts.isArrayLiteralExpression(object) ||
+      object.elements.length !== 1 ||
+      !ts.isSpreadElement(object.elements[0]!)
+    )
+      return;
+    object = strip(object.elements[0].expression);
+  }
   // An array without a name gets one.
   const source = created(lowering, object, hidden(lowering, 'part'), scope);
   const records = source?.path ?? (isPlainName(lowering, object) && recordPath(lowering, object, scope, executable));
@@ -1276,7 +1365,7 @@ function created(
   const choose = (all: string) =>
     method.text === 'slice'
       ? sliced(lowering, call, all, scope, executable)
-      : method.text === 'toSorted'
+      : method.text === 'toSorted' || method.text === 'sort'
         ? sortedPositions(lowering, call as Parameters<typeof sortedPositions>[1], records, scope)
         : iterate(lowering, call, scope, executable, all, 'number[]', 'filter', undefined, records).expr;
   const chosenOnes = picked(records, name, call, scope, lowering, choose, sort);
@@ -1413,8 +1502,30 @@ export function chained(lowering: Lowering, scope: Scope, before: Stmt[]): Namin
 }
 
 /** `kept.push(x)` for an array of objects. */
-export const recordPush = (lowering: Lowering, call: ts.CallExpression, scope: Scope) =>
-  pushObjects(lowering, call, scope, (before) => chained(lowering, scope, before));
+export function recordPush(lowering: Lowering, call: ts.CallExpression, scope: Scope) {
+  const callee = call.expression;
+  const value = call.arguments.length === 1 && strip(call.arguments[0]!);
+  if (
+    value &&
+    ts.isCallExpression(value) &&
+    ts.isPropertyAccessExpression(callee) &&
+    callee.name.text === 'push' &&
+    ts.isIdentifier(callee.expression) &&
+    (lowering.signatureOf(value.expression)?.fn.object || singleRecord(lowering, value)) &&
+    !lowering.parts.has(value)
+  ) {
+    const receiver = recordPath(lowering, callee.expression, scope, executable);
+    if (receiver?.array && lowering.mutable.has(receiver.name)) {
+      const bound = created(lowering, value, hidden(lowering, 'pushed'), scope);
+      if (bound && !bound.path.nil) {
+        lowering.parts.set(value, { name: bound.path.name, records: bound.path });
+        const writes = pushObjects(lowering, call, scope, (before) => chained(lowering, scope, before));
+        if (writes) return [...bound.made, ...writes];
+      }
+    }
+  }
+  return pushObjects(lowering, call, scope, (before) => chained(lowering, scope, before));
+}
 
 /**
  * Whether an expression makes an array, by a call of filter, slice, map or a function or by `[...s]`, or chooses one as
@@ -1631,6 +1742,60 @@ export function createdLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
   const symbol = ts.isIdentifier(d.name) ? checker.getSymbolAtLocation(d.name) : undefined;
   const changes = !!symbol && lowering.mutated.has(symbol) && ts.isArrayLiteralExpression(init);
   const name = named ? lowering.introduce(d.name as ts.Identifier, scope) : `#made${d.pos}`;
+  const fill = fillLoop(init, checker);
+  const declaredFill = fill && declaredObjects(lowering, d);
+  if (fill && declaredFill && symbol && ts.isIdentifier(d.name)) {
+    const visit = (node: ts.Node) => {
+      if (ts.isIdentifier(node) && checker.getSymbolAtLocation(node) === symbol) {
+        const target = node.parent;
+        if (
+          !ts.isElementAccessExpression(target) ||
+          target.expression !== node ||
+          !ts.isBinaryExpression(target.parent) ||
+          target.parent.left !== target ||
+          target.parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+          !ts.isIdentifier(target.argumentExpression)
+        )
+          fail(node, 'Write only indexed elements until the array is filled');
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(fill.loop);
+    const loc = location(init);
+    const capacity = lowering.freshCallbackBinding();
+    const value = lowering.expected(fill.capacity, scope, executable, 'number');
+    const size: Expr = { kind: 'var', name: capacity, loc };
+    const bound = (op: string, n: number): Expr => ({
+      kind: 'binary',
+      op,
+      left: size,
+      right: { kind: 'literal', value: n, loc },
+      loc,
+    });
+    const before: Stmt[] = [
+      { kind: 'const', name: capacity, expr: value, loc },
+      {
+        kind: 'assert',
+        expr: { kind: 'binary', op: '&&', left: bound('>=', 0), right: bound('<=', 4294967295), loc },
+        refinement: 'uint32',
+        loc,
+      },
+    ];
+    const empty = listed(
+      lowering,
+      [],
+      init,
+      name + 'first',
+      scope,
+      chained(lowering, scope, before),
+      before,
+      declaredFill,
+    );
+    const { path, made } = growing(lowering, empty, 0, name, d, scope);
+    bindPath(lowering, d.name, path, scope);
+    lowering.filling.set(fill.loop, { name: firstField(path).name, capacity });
+    return [...before, ...made];
+  }
   // The type of any other value can have fields that are unsupported here.
   const maps =
     ts.isCallExpression(init) && ts.isPropertyAccessExpression(init.expression) && init.expression.name.text === 'map';
@@ -1771,6 +1936,41 @@ function movingLocal(
 /** `best = ys[i]` for a let that `movingLocal` declares. Undefined for any other assignment. */
 export function moveLocal(lowering: Lowering, node: ts.BinaryExpression, scope: Scope): Stmt[] | undefined {
   const { left, right } = node;
+  if (lowering.filling.size && ts.isElementAccessExpression(left) && ts.isIdentifier(left.expression)) {
+    const path = recordPath(lowering, left.expression, scope, executable);
+    if (path?.array && [...lowering.filling.values()].some((fill) => fill.name === firstField(path).name)) {
+      const loc = location(node);
+      const index = lowering.expected(left.argumentExpression, scope, executable, 'number');
+      const d = lowering.checker.getSymbolAtLocation(left.expression)!.valueDeclaration as ts.VariableDeclaration;
+      const made: Stmt[] = [];
+      const row = listed(
+        lowering,
+        [right],
+        node,
+        hidden(lowering, 'row'),
+        scope,
+        chained(lowering, scope, made),
+        made,
+        declaredObjects(lowering, d),
+        path.name,
+      );
+      const source = fieldArrays(row.name, row.sort as Shape);
+      const stores = fieldArrays(path.name, path.sort as Shape).map(({ name }, i): Stmt => ({
+        kind: 'assign',
+        name,
+        expr: {
+          kind: 'store',
+          name,
+          index,
+          value: read(source[i]!.name, { kind: 'literal', value: 0, loc }, loc),
+          append: true,
+          loc,
+        },
+        loc,
+      }));
+      return [...made, ...stores];
+    }
+  }
   const symbol = ts.isIdentifier(left) ? lowering.checker.getSymbolAtLocation(left) : undefined;
   const name = symbol && lowering.nameOf(left);
   if (name && lowering.reboundArrays.has(name)) {
@@ -2185,7 +2385,7 @@ function isResult(node: ts.Identifier, checker: ts.TypeChecker): boolean {
   );
 }
 
-/** For `result === xs` or `result !== xs` in a postcondition: whether the function returns this parameter itself. */
+/** Strict identity of two array parameters, or of the result and a parameter in a postcondition. */
 export function returnsArray(
   lowering: Lowering,
   node: ts.BinaryExpression,
@@ -2194,29 +2394,28 @@ export function returnsArray(
 ): Typed | undefined {
   const { checker, declaration, fn } = lowering;
   const [left, right] = [strip(node.left), strip(node.right)];
+  if (node.operatorToken.getText().length < 3 || !ts.isIdentifier(left) || !ts.isIdentifier(right)) return;
+  const sides = [left, right];
+  if (!sides.every((side) => !lowering.isSet(side) && isArray(scope.get(lowering.nameOf(side))))) return;
+  const inputs = sides.filter((side) => !isResult(side, checker));
   if (
-    !mode.inContract ||
-    node.operatorToken.getText().length < 3 ||
-    !fn.arrayResult ||
-    fn.missing ||
-    fn.trusted ||
-    fn.promise
+    inputs.length !== 2 &&
+    (!mode.inContract || inputs.length !== 1 || !fn.arrayResult || fn.missing || fn.trusted || fn.promise)
   )
     return;
-  if (!ts.isIdentifier(left) || !ts.isIdentifier(right)) return;
-  const input = isResult(left, checker) ? right : isResult(right, checker) ? left : undefined;
-  const parameter = input && checker.getSymbolAtLocation(input)?.valueDeclaration;
-  if (
-    !parameter ||
-    !ts.isParameter(parameter) ||
-    parameter.parent !== declaration ||
-    parameter.initializer ||
-    parameter.dotDotDotToken ||
-    changedParameter(parameter) ||
-    lowering.missing(input) ||
-    ![left, right].every((side) => !lowering.isSet(side) && isArray(scope.get(lowering.nameOf(side))))
-  )
-    return;
+  for (const input of inputs) {
+    const parameter = checker.getSymbolAtLocation(input)?.valueDeclaration;
+    if (
+      !parameter ||
+      !ts.isParameter(parameter) ||
+      parameter.parent !== declaration ||
+      parameter.initializer ||
+      parameter.dotDotDotToken ||
+      changedParameter(parameter) ||
+      lowering.missing(input)
+    )
+      return;
+  }
   const loc = location(node);
   const [a, b] = [left, right].map((side): Expr => ({ kind: 'array', name: lowering.irName(side), loc }));
   return { sort: 'boolean', expr: { kind: 'binary', op: '===', left: a!, right: b!, loc } };

@@ -633,11 +633,11 @@ function libraryField(
     const own = lowering.guards.get(path)?.includes(name.replace(input, path));
     return own ? { kind: 'var', name: path + ' !== null', loc, ...checked } : { kind: 'literal', value: true, loc };
   }
-  const selector = /^(?:(.*?)\.)??matches\((".*")\)$/.exec(name.slice(input.length + 1));
+  const selector = /^(?:(.*?)\.)??(matches|has)\((".*")\)$/s.exec(name.slice(input.length + 1));
   if (selector) {
     let owner = path;
     for (const key of selector[1]?.split('.') ?? []) owner = nestedPath(lowering, owner, key, arg);
-    const match = matchInput(lowering, owner, JSON.parse(selector[2]!) as string);
+    const match = matchInput(lowering, owner, JSON.parse(selector[3]!) as string, selector[2]);
     lowering.fieldsRead.add(match);
     return { kind: 'var', name: match, loc, ...checked };
   }
@@ -789,6 +789,7 @@ export function functionCall(
   } else if (mode.inCallback) fail(node, 'Array callbacks can only call specification functions in contracts');
   else if ((mode.inContract && !mode.loopTest) || mode.quantified || fn.spec || fn.lemma)
     fail(node, 'Calls inside contracts are unsupported');
+  if (target.changedMap) fail(node, 'Calls to functions that change a Map parameter are unsupported');
   if (hasIdentityMap(target.fn)) fail(node, 'Calls to functions with object map parameters are unsupported');
   // A collection result may be the argument itself. Do not allow a caller to treat it as a fresh mutable array.
   if (target.fn.collectionResult)

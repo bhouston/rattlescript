@@ -118,7 +118,7 @@ test('isolated array functions keep index checks, and writes stay rejected', asy
    * @returns {number}
    * @ensures true
    */
-  export function mutable(xs) { xs.length = 0; return 0; }
+  export function mutable(xs) { xs.shift(); return 0; }
   export class Reader {
     /** @param {readonly number[]} xs
      * @returns {number}

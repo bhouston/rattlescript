@@ -395,7 +395,7 @@ export function f(x: any, y: any): ${result} { ${body} }`);
 
 test.each([
   ['x: readonly { readonly a: unknown }[]', 'x[0].a === 1', 'of the type unknown or any, or with only null'],
-  ['x: readonly unknown[][]', 'x.length > 0', 'Array parameters need elements that are scalars'],
+  ['x: readonly unknown[][]', 'x[0][0] === 1', 'only the length can be read'],
   ['x: ReadonlyMap<string, unknown>', 'x.size > 0', 'Map and Set keys and values of type unknown are unsupported'],
   ['x: unknown = 1', 'x === 1', 'A parameter of type unknown or any cannot have a default. Write x ?? value'],
 ])('rejects a parameter %s', async (parameter, body, message) => {
@@ -1559,4 +1559,26 @@ export function atMost(value, other) {
 });
 test('ordering a number and a text compares numbers', async () => {
   await verifies(orderOf('number | string', "a !== 2 || b !== '10' || result === '10'"), '.js');
+});
+
+test.each(['any[]', 'readonly any[]'])('proves a guard for %s if a project adds a member to arrays', async (type) => {
+  const program = (body: string) => `
+declare global { interface Array<T> { at(index: number): T | undefined } interface ReadonlyArray<T> { at(index: number): T | undefined } }
+/** @ensures true */
+export function f(v: unknown): v is ${type} { ${body} }`;
+  expect(await check(program('return Array.isArray(v);'))).toMatchObject({ verified: ['f'], messages: [] });
+  for (const body of ['return Array.isArray(v) && v.length > 0;', "return typeof v === 'object';"])
+    expect(await check(program(body))).toMatchObject({ verified: [], messages: [failed + 'v is ' + type] });
+  // Code of `o` runs in the conversion and can empty the array.
+  const caller = await check(`${program('return Array.isArray(v);')}
+/** @ensures result > 0 */
+export function size(x: unknown, o: any): number { if (!f(x) || x.length === 0) return 1; const n = +o; return x.length; }`);
+  expect(caller.verified).toEqual(['f']);
+});
+
+test('refuses a guard for a type of the project that has the name of an array', async () => {
+  const own =
+    'interface ReadonlyArray<T> { x: T }\n' +
+    guard(['(v: unknown)', 'v is ReadonlyArray<any>', 'return Array.isArray(v);']);
+  expect(await check('export {};\n' + own)).toMatchObject({ verified: [], messages: [unproved] });
 });

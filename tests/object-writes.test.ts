@@ -993,11 +993,21 @@ export function both(bag:Bag):void { bag.items.push(first(bag)); }`;
   expect(bag.items).toEqual(['first', 'last']);
 });
 
+test('clearing a nested array changes its length', async () => {
+  await expectProofPair({
+    source: `/** @ensures target: bag.xs.length === 0 */
+export function subject(bag:{xs:bigint[]}):void{bag.xs.length=0;}`,
+    property: 'bag.xs.length === 0',
+    replacement: 'bag.xs.length === old(bag.xs.length)',
+    witness: {},
+  });
+});
+
 test.each([
   ['bag.xs.push(1n);', 'Type invariant failed: uint32'],
   ['bag.xs[0] = 1n;', 'array index in bounds'],
   ['bag.xs.push(bag.xs[0]!);', 'Array index out of bounds'],
-  ['bag.xs.length = 0;', 'Write one element'],
+  ['bag.xs.length = 1;', 'length between zero and the current array length'],
 ])('checks bounds and capacity for %s', async (body, message) => {
   const report = await verify([
     save(`/** @ensures true */

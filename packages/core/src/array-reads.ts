@@ -81,7 +81,7 @@ export function lengthInput(param: ts.ParameterDeclaration, checker: ts.TypeChec
     const element = checker.getIndexTypeOfType(part, ts.IndexKind.Number);
     if (!element) return false;
     if (text && (element.isUnion() ? element.types : [element]).some((t) => checker.isArrayType(t))) return true;
-    if (scalarUnion(element)) return true;
+    if (scalarUnion(element) || element.getCallSignatures().length) return true;
     if (!(element.flags & ts.TypeFlags.Object) || checker.isArrayType(element)) return false;
     const props = element.getProperties();
     return type.isUnion() || (props.length > 0 && props.every((p) => anything(checker.getTypeOfSymbol(p))));

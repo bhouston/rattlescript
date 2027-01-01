@@ -459,7 +459,8 @@ function rewriteProgram(
         proposal !== undefined && path === inputs.proposed
           ? hideExamples(ts.createSourceFile(path, proposal, format, true), format)
           : read(path, format, ...args);
-      const moved = input && !input.isDeclarationFile && implementationFile(path) ? exportClauses(input) : undefined;
+      const moved =
+        input && !input.isDeclarationFile && implementationFile(path) ? exportClauses(input, path) : undefined;
       const loaded = moved ? ts.createSourceFile(path, moved.text, format, true) : input;
       if (loaded && definitions.includes(path)) {
         if (projectPacks.has(path)) return annotateDeclarations(packForChecker(loaded), format);

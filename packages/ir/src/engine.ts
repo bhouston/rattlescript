@@ -1293,6 +1293,7 @@ class Execution {
     });
     // An ordinary array has no backing buffer. Two accesses alias exactly when both keys and owners agree.
     if (cells) return { ...value, key: { sort: 'number', z: at } };
+    if (!this.heap!.knownStorage(value)) throw new Unsupported(index.loc, 'A shared view needs a known backing store');
     return this.heap!.element(value, at);
   }
 
@@ -1392,7 +1393,7 @@ class Execution {
         ];
       }
       // A position such as `i` in `test(xs[i], i)` stays an integer, because the solver cannot search for a binary64 one.
-      const { value } = given[i] as { value?: number };
+      const value = (given[i] as { value?: number } | undefined)?.value;
       const literal = Number.isSafeInteger(value) && ({ sort: 'number', z: this.ctx.Int.val(value!) } as const);
       const whole = arg.sort === 'float64' && !this.fractional.has(`${i} ${name}`) && (arg.integer ?? literal);
       const input = whole || arg;
@@ -1950,7 +1951,10 @@ class Execution {
   }
 
   /** The time value of `new Date(x)` for a literal or an integer. */
-  private clipped({ z, integer }: fp.FloatTerm): fp.Whole | undefined {
+  private clipped({ z, integer, whole }: fp.FloatTerm): fp.Whole | undefined {
+    // An exact integral shift of a date only needs the range check. TimeClip turns either zero into +0.
+    if (whole && whole.limit <= Number.MAX_SAFE_INTEGER)
+      return { valid: whole.valid.and(inRange(whole.z)), z: whole.z, limit: maxTime };
     const literal = fp.constant(z);
     const { Int, Bool } = this.ctx;
     if (literal === undefined) return integer && { valid: inRange(integer.z), z: integer.z, limit: maxTime };
@@ -2790,7 +2794,7 @@ class Execution {
     if (e.kind === 'array' || e.kind === 'call' || (e.kind === 'iterate' && e.same)) return given;
     const array = { ...given };
     // Each of these gives an array that nothing has yet. Parameters have no negative number.
-    if (e.kind === 'elements' || e.kind === 'join' || e.kind === 'slice')
+    if (e.kind === 'rowCopy' || e.kind === 'elements' || e.kind === 'join' || e.kind === 'slice')
       this.identities.set(array, this.ctx.Int.val(-1 - this.identities.size));
     return array;
   }
@@ -2885,6 +2889,23 @@ class Execution {
         },
       };
     }
+    if (e.chunkLength) {
+      const lengths = this.arrayValue({ ...e, method: 'map', sort: 'number[]' }, env, path);
+      const id = this.fresh++;
+      const length = ctx.Int.const('flatLength' + id);
+      const raw = (lengths.read(ctx.Int.val(0)) as Term).z as Arith;
+      const first = ctx.If(raw.ge(0).and(raw.le(maxLength)), raw, ctx.Int.val(0));
+      this.queries.push({
+        assume: ctx.And(
+          length.ge(0),
+          length.le(maxLength),
+          lengths.length.eq(0).implies(length.eq(0)),
+          lengths.length.eq(1).implies(length.eq(first)),
+          lengths.length.gt(0).implies(length.ge(first)),
+        ),
+      });
+      return freshArray(ctx, e.sort!, 'flatRows' + id, length);
+    }
     if (e.body.kind !== 'parts') throw new Unsupported(e.loc, 'Expected a flatMap chunk');
     // Each output is a substring of one source, without a complete separator. A
     // nonempty separator yields at least one part per input, even for the empty string.
@@ -2903,7 +2924,6 @@ class Execution {
       owner.ge(0),
       owner.lt(source.length),
       input.contains(part),
-      part.contains(separator).not(),
       input.contains(separator).not().implies(part.eq(input)),
     );
     this.queries.push({
@@ -2911,6 +2931,8 @@ class Execution {
         length.ge(ctx.If(source.length.le(maxLength), source.length, ctx.Int.val(maxLength))),
         length.le(maxLength),
         source.length.eq(0).implies(length.eq(0)),
+        // A proof about the separator alone needs no information about owner strings.
+        ctx.ForAll([at], inside.implies(part.contains(separator).not())),
         ctx.ForAll([at], inside.implies(facts)),
       ),
     });
@@ -3134,6 +3156,7 @@ class Execution {
       (e.kind === 'record' && !!e.elements) ||
       (e.kind === 'conditional' && this.isArrayExpr(e.yes)) ||
       e.kind === 'array' ||
+      e.kind === 'rowCopy' ||
       e.kind === 'elements' ||
       e.kind === 'join' ||
       e.kind === 'slice' ||
@@ -3246,7 +3269,7 @@ class Execution {
       }
       case 'sorted': {
         const array = this.array(e.name, env)!;
-        const { at, facts } = sorted(this.ctx, array, this.fresh++, e.descending);
+        const { at, facts } = sorted(this.ctx, array, this.fresh++, e.descending, e.unordered);
         this.queries.push({ assume: facts });
         if (e.values) return { length: array.length, sort: array.sort, read: (index) => array.read(at(index)) };
         return { length: array.length, sort: 'number', read: (index) => ({ sort: 'number', z: at(index) }) };
@@ -3317,6 +3340,18 @@ class Execution {
         const inside = index.ge(0).and(index.lt(ids.length));
         this.queries.push({ assume: this.ctx.ForAll([index], inside.implies(facts)) });
         return { length: ids.length, sort: e.sort, read };
+      }
+      case 'rowCopy': {
+        const length = this.expr(e.length, env, path).z as Arith;
+        const identity = this.expr(e.identity, env, path);
+        const sort = elementSort(e.sort);
+        // Use the same cell function as a direct read of rows[i][j].
+        return {
+          length,
+          sort,
+          read: (z) =>
+            this.apply({ kind: 'apply', name: '#cell', args: [], sort, loc: e.loc }, [identity, { sort: 'number', z }]),
+        };
       }
       case 'elements': {
         const sort = elementSort(e.sort);
@@ -4230,6 +4265,13 @@ class Execution {
         if (!this.heap) throw new Unsupported(loc, 'Expected a method');
         // ponytail: after a loop nothing would say which fields an object of an earlier iteration has.
         if (this.jumps.length) throw new Unsupported(loc, 'A new object in a loop is unsupported');
+        if (e.shared) {
+          const owner = this.object(e.shared.object, env, path);
+          const index = this.expr(e.shared.index, env, path).z as Arith;
+          const made = this.heap.make(this.heap.element(owner, index));
+          if (!this.heap.knownStorage(owner)) throw new Unsupported(loc, 'A shared view needs a known backing store');
+          return made;
+        }
         return this.heap.make();
       case 'field': {
         const object = this.place(e, env, path);
@@ -5614,6 +5656,7 @@ class Execution {
         return this.concat(z, path);
       }
       case 'array':
+      case 'rowCopy':
       case 'elements':
       case 'join':
       case 'slice':
@@ -6034,7 +6077,8 @@ class Execution {
         const object = this.place(stmt, env, path, count);
         const key = '.' + stmt.field;
         const from = stmt.from && this.place({ ...stmt.from, field: stmt.field }, env, path, count);
-        const value = stmt.value ? this.anyExpr(stmt.value, env, path) : this.heap!.arbitrary(field, []).read(object);
+        const unknown = !stmt.value && this.heap!.arbitrary(field, []);
+        const value = unknown ? unknown.read(object) : this.anyExpr(stmt.value!, env, path);
         path = this.step.returned ?? path;
         // Evaluating the value can call a method that writes this field.
         const map = env.get(key);
@@ -6051,6 +6095,22 @@ class Execution {
             this.refuse(this.heap!.among(object, [kept]), 'Cannot prove the preservation of ' + at, stmt.loc, path);
         if (map?.sort !== 'field' || !this.fits(value, field.sort))
           throw new Unsupported(stmt.loc, 'Incorrect write of ' + stmt.field);
+        if (stmt.reordered) {
+          // NaN can make the comparator inconsistent. Preserve only membership,
+          // allowing any permutation without assuming sortedness or stability.
+          const length = this.expr(stmt.reordered, env, path).z as Arith;
+          const int = this.ctx.Int.sort();
+          const order = this.ctx.Array.const('#order' + this.fresh++, int, int);
+          const zero = this.ctx.Int.val(0);
+          env.set(
+            key,
+            this.heap!.move(map, object, zero, (index) => {
+              const source = order.select(index) as Arith;
+              return this.ctx.If(source.ge(0).and(source.lt(length)), source, zero);
+            }),
+          );
+          continue;
+        }
         if (stmt.moved) {
           const { from, offset, reversed } = stmt.moved;
           const [first, z] = [from, offset].map((e) => this.expr(e, env, path).z as Arith) as [Arith, Arith];
@@ -6064,7 +6124,11 @@ class Execution {
         if (value.sort === 'object' && !field.nullable)
           this.notNull(value, 'The value can be null', stmt.value?.loc ?? stmt.loc, path);
         const values = (offset: Arith) =>
-          from ? map.read(this.heap!.element(from, from.index!.add(offset))) : (value as FieldValue);
+          from
+            ? map.read(this.heap!.element(from, from.index!.add(offset)))
+            : unknown
+              ? unknown.read(this.heap!.element(object, object.index!.add(offset)))
+              : (value as FieldValue);
         env.set(key, count ? this.heap!.fill(map, object, count, values) : this.heap!.write(map, object, value));
         // A typed array of another kind can share the buffer, except with a new one.
         for (const other of object.index && isViewCells(stmt.field) ? this.heap!.fields : [])
@@ -7559,7 +7623,7 @@ const intrinsicCanThrow = (e: Expr): boolean =>
   (e.kind === 'join' && !!e.spreadArgs) ||
   (e.kind === 'math' && !!e.spread && e.spread.kind !== 'elements') ||
   (e.kind === 'string' && (e.method === 'encodeURIComponent' || e.method === 'decodeURIComponent')) ||
-  (e.kind === 'iterate' && e.method === 'flatMap' && e.body.kind === 'parts');
+  (e.kind === 'iterate' && e.method === 'flatMap' && (e.body.kind === 'parts' || !!e.chunkLength));
 
 // Projecting a float into integer arithmetic helps an upcoming conversion but can make
 // unrelated floating-point proofs (for instance, division by a schema field) much harder.
