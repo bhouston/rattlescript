@@ -289,6 +289,8 @@ For a destructured field that defaults to an array in the same constant table, `
 
 A local constant object can be a table of literal rows when every use reads a cell directly. `localRows` also recognizes a literal string split into a row. A dynamic column lookup checks that its row key is present before selecting a value.
 
+For a local that selects a record from a table during `for...of`, the loop proposes a bound on the selected position and checks it at entry and on every back edge. For arithmetic of the form `offset + scale * count`, `rangeFacts` follows matching branches of the offset and scale. Under each guard it checks a rounded upper endpoint for a nonnegative safe integer count. The rounded operations are monotone on the guarded range.
+
 For dense arrays with the standard iterator, `arrayValue` in [lower-arrays.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-arrays.ts) translates `Array.from(xs)` to a full slice. With a mapper, it uses the same iteration as `xs.map`. Each index yields one element, and both operations allocate a fresh result. A `reverse()` on the fresh unmapped copy becomes a map from each position to the element at the opposite position.
 
 For a local `xs[Symbol.iterator]()`, `matchLocal` saves the remaining count, initially the parameter's length. `matchReads` saves whether the count is zero before each `next().done` and decrements a positive count. The iterator cannot escape, and the same checks as for `matchAll` reject a call that the statement might skip.
