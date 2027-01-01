@@ -439,6 +439,40 @@ test('a non-array branch stores the class member of a union', async () => {
     expect((await check(bad)).verified).toEqual([]);
 });
 
+test('a numeric dictionary entry in a base class preserves the Array.isArray guard (#3041)', async () => {
+  const code = `class Dispatcher {
+    constructor() {
+      /** @type {Object<string, float64>} */
+      this.counts = {};
+    }
+    /** @param {string} type */
+    start(type) { this.counts[type] = 1; }
+  }
+  class Attribute { constructor() { this.size = 0; } }
+  class Geometry extends Dispatcher {
+    constructor() {
+      super();
+      /** @type {?Attribute} */
+      this.index = null;
+    }
+    /** @param {Array<float64>|Attribute} index */
+    setIndex(index) {
+      if (Array.isArray(index)) this.index = null;
+      else this.index = index;
+    }
+    /** @return {?Attribute}
+     * @ensures target: result === this.index */
+    getIndex() { return this.index; }
+  }`;
+  expect(await check(code)).toEqual({ verified: ['Geometry.getIndex'], diagnostics: [] });
+  const bad = await check(code.replace('result === this.index', 'result !== this.index'));
+  expect(bad.diagnostics).toMatchObject([
+    { message: 'Postcondition failed', line: 22, clause: 'target', counterexample: expect.any(Object) },
+  ]);
+  const replacement = await check(code.replace('this.counts[type] = 1;', 'this.counts[type] = () => false;'));
+  expect(replacement.diagnostics).toMatchObject([{ message: expect.stringContaining('has another type') }]);
+});
+
 test('a dictionary field can be reset to a fresh empty object', async () => {
   const reset = geometry
     .replace('this.index = other.index;', 'this.attributes = {}; this.index = other.index;')
