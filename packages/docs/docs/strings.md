@@ -1,5 +1,7 @@
 # Strings
 
+VerifyScript checks string code as JavaScript runs it, in UTF-16 code units. This page lists the supported operations and what a proof knows about each result.
+
 ## Check a truncation
 
 Save this as `truncate.js`. It cuts a long label and marks it with an ellipsis.
@@ -28,7 +30,7 @@ Replace `width - 1` with `width` and the checker reports a label such as `"\ufff
 
 The `length` of a string counts UTF-16 code units, as in JavaScript, so a limit on `length` is not a limit on the characters that a reader sees. An emoji such as `"😀"` has length 2, and each half of it, a lone surrogate, is an ordinary value.
 
-String parameters, locals, results and literals work in TypeScript, JSDoc and `.vts` files, including contracts and bounded quantifiers over indices. Counterexamples print strings as JavaScript literals, with `\uXXXX` escapes for non-printable code units and surrogates. A `.vts` refinement can constrain a string, for example `type Name = string where nonEmpty;`. [Common functions](common-functions.md) has more string examples, such as masking a card number.
+Strings work in TypeScript, JSDoc and `.vts` files, also in contracts. Counterexamples print strings as JavaScript literals, with `\uXXXX` escapes for non-printable code units and surrogates. [Common functions](common-functions.md) has more string examples, such as masking a card number.
 
 ## Supported operations
 
@@ -77,13 +79,11 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 
 **Details**
 
-- The index of `charAt`, `charCodeAt` and `codePointAt` can be any number. JavaScript drops its fraction and takes `NaN` as 0. Other numeric arguments must be safe integers. A helper can calculate one in a `number` parameter or result, such as a position limited to `0..s.length`. Its contract must say when it returns its argument, for example `implies(low <= x && x <= high, result === x)`, and the caller must require `Number.isSafeInteger(x)`.
-- The separator of `split` is any string or a [regular expression](#split-with-a-regular-expression). A top-level `const` whose text VerifyScript can calculate, such as `'-' + '-'`, counts as a literal.
-- Iterate with an index `while` loop or a [counted `for` loop](vts/loops.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` [visits code points](#visit-each-character) instead of code units.
-- Other string methods report `String method X is unsupported`. One of these is `isWellFormed`. `x?.toString()` is rejected too.
-- Inside a quantifier or an array callback, these report `String method X is unsupported in a quantifier or an array callback`: `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `toLocaleLowerCase`, `toLocaleUpperCase`, `localeCompare`, `normalize`, `padStart`, `padEnd`, `repeat` with a count that is not a literal, and `replace`, `split` and `search` with a character class or quantifier in a regular expression.
-- A quantifier or an array callback can read only `s.split("text")[k]` from a split, with a string literal as the separator, a literal index and no limit.
-- Checked exports guard string parameters with `typeof x === "string"` and evaluate string preconditions at runtime.
+- Numeric arguments must be safe integers. Declare positions as `int`.
+- The separator of `split` is any string or a [regular expression](#split-with-a-regular-expression). The filler of `padStart` and `padEnd` must be a string literal of one code unit.
+- To visit code units, use an index in a `while` loop or a [counted `for` loop](vts/loops.md#loop-with-for-and-forof). `for...of` [visits code points](#visit-each-character) instead.
+- Other string methods report `String method X is unsupported`. These include `codePointAt` and `isWellFormed`. `x?.toString()` is rejected too.
+- Inside a quantifier or an array callback, fewer methods work. The others report `String method X is unsupported in a quantifier or an array callback`. These include `trim`, `toLowerCase`, `toUpperCase`, `localeCompare`, `normalize`, `padStart` and `padEnd`.
 
 ## Visit each character
 
@@ -101,10 +101,9 @@ export function indent(text: string): number {
 }
 ```
 
-- An element has one code unit, or two for a pair of surrogates such as `'😀'`. A surrogate without its other half is an element of its own. So the number of elements can be less than `text.length`.
+- An element has one code unit, or two for a pair of surrogates such as `'😀'`. So the number of elements can be less than `text.length`.
 - `[...text]` and `Array.from(text)` give the same elements as an array of strings.
-- The verifier knows that each element is a part of the text, that the text starts with the first and ends with the last, and that a text without surrogates has `text.length` elements. It does not know which element is at a later index. For that, read `text[i]` in a counted loop.
-- An array pattern as in `for (const [c] of text)`, a mapper in `Array.from(text, f)` and more than one element in the literal, as in `[...text, 'x']`, are unsupported.
+- The verifier knows that each element is a part of the text, but not which element is at a later index. For that, read `text[i]` in a counted loop.
 
 ## Guard a part that can be missing
 
@@ -120,9 +119,6 @@ export function copySearchParams(targetUrl: string, sourceUrl: string): string {
 ```
 
 Test for the missing part with a condition, `!`, `===` or `??`, or prove that it exists with `s.includes('?')`. Where code uses an unguarded part as a string, the checker reports `s.split('?')[1] can be undefined`.
-
-- A local without a type annotation can hold the missing part if later code tests the local.
-- A class method has no `undefined` values, so there the part must always exist.
 
 ## Split a constant into a lookup table
 
@@ -167,9 +163,9 @@ export function fileName(path: string): string {
 | `s.split('/').shift()`               | The first part.                                                                                  |
 
 - After `const p = s.split(',')`, a guard such as `p.length > 3` proves that `p[3]` exists.
-- `const [name, value = ''] = line.split('=')` reads the parts one by one. A name without a default can be `undefined`, except the first one. The pattern takes no `...rest`. Use `slice` for that.
+- `const [name, value = ''] = line.split('=')` reads the parts one by one. A name without a default can be `undefined`, except the first one.
 - An empty separator gives the code units, so `''.split('')` has no parts. A separator that is a parameter can be empty, so `s.split(separator)[0]` can be `undefined` unless the contract says `separator !== ''`.
-- `s.split(',', n)` keeps the first `n` parts. The limit is any number. JavaScript drops its fraction and takes it modulo 2<sup>32</sup>, so 0, 0.5, `NaN` and `Infinity` give no parts and -1 gives all of them. For a limit that is not a safe integer, VerifyScript knows only that there are at most `n` parts if `n` is not negative.
+- `s.split(',', n)` keeps the first `n` parts.
 
 ### Use the whole array
 
@@ -189,22 +185,7 @@ export function firstName(path: string): string {
 }
 ```
 
-An index, `length`, `join` and the searches of an array need no name for it, also in a contract:
-
-```ts
-/** @ensures result === path.split('.').includes('constructor') */
-export function isUnsafe(path: string): boolean {
-  const parts = path.split('.');
-  return parts.includes('constructor');
-}
-```
-
-For another use, give the array a name first, except in a checked call such as `count(text.split(' '))`, `for (const word of line.split(' '))`, a `return`, a spread and a chain that is returned or stored in a `const`, such as `return line.split(',').filter((part) => part !== '')`.
-
-Of a part at a variable index, VerifyScript knows that:
-
-- it occurs in the string, and has no match of the separator.
-- it is the same as the read with a literal index for the first three parts, and as the last part unless matches of the separator can overlap.
+Of a part at a variable index, VerifyScript knows that it occurs in the string and has no match of the separator.
 
 ### Take parts off with shift
 
@@ -222,8 +203,7 @@ export function splitPath(path: string): string[] {
 }
 ```
 
-- The value of `parts.shift()` is `undefined` if no part is left, and the array then stays empty. Handle that case, as in `parts.shift() ?? ''`.
-- To use the value, call `shift` where the statement always evaluates it first, as in `const first = parts.shift()` or `if (parts.shift() === '')`. In a class method, `shift` on a named split works only as a statement.
+- The value of `parts.shift()` is `undefined` if no part is left. Handle that case, as in `parts.shift() ?? ''`.
 - The array cannot get a second name, be stored in an object or be changed in a closure. Copy it with `[...parts]` or `parts.slice()`. No other method can change it.
 - A loop that calls `shift` needs an invariant and `@decreases parts.length`.
 
@@ -240,20 +220,19 @@ export function dirname(path: string): string {
 
 Leave out the test for `'/'`, as in `result === path.slice(0, path.lastIndexOf('/'))`, and the checker reports a path without one.
 
-This works without a `slice`, and for `slice(from, to)` with literal positions: `from` is 0 to 8, and `to` is 0 to 8 or -1. With -1, matches of the separator must not be able to overlap.
-`join` with another separator replaces each match, so `s.split('/').join('-')` is the same as `s.replaceAll('/', '-')`. The separator of the split must be a string literal that is not empty, and the array must be the whole split. The other separator can be any string, and a `$` in it has no special meaning. After `slice`, `map` or `filter`, or for a split with a limit or a regular expression, only the facts about [`join` of any array](vts/collections.md#search-copy-and-join-arrays) are known. After `slice` and `filter`, the text is also known to be no longer than the string if the other separator is not longer than each match of the first one.
+`join` with another separator replaces each match, so `s.split('/').join('-')` is the same as `s.replaceAll('/', '-')`. The separator of the split must be a string literal that is not empty.
+
+After `map` or `filter`, or for a split with a limit or a regular expression, only the facts about [`join` of any array](vts/collections.md#search-copy-and-join-arrays) are known.
 
 ### Limits of a split
 
-- The count of parts is exact for a string separator, and for a regular expression such as `/\r?\n/` whose matches consume exactly one occurrence of a single delimiter. Other regular expressions generally connect the length to only the first three matches.
-- For a literal string and one character set repeated one or more times, a direct expression such as `'a,b,c,d'.split(/[,]+/).length` computes the full count.
 - VerifyScript does not know how the parts add up to the string. A failed contract about parts beyond those above can show an impossible model.
-- If two matches of the separator can overlap, as those of `'aa'` in `'aaa'` can, VerifyScript knows of the last part only that it ends the string and has no match. The same holds for a separator that is a variable, and for a regular expression whose matches do not all end with a character that is a match by itself, such as `/,\s*/`.
-- The precondition of a function cannot search in a split, as in `s.split(',').includes('a')`, because VerifyScript finds no string that satisfies it.
+- If two matches of the separator can overlap, as those of `'aa'` in `'aaa'` can, VerifyScript knows of the last part only that it ends the string and has no match. The same holds for a separator that is a variable.
+- The precondition of a function cannot search in a split, as in `s.split(',').includes('a')`.
 
 ## Regular expressions
 
-`/pattern/flags.test(s)` is checked exactly when the receiver is a regular-expression literal, or a [constant](#name-a-regular-expression) that holds one, and the pattern is regular.
+`/pattern/flags.test(s)` is checked exactly when the receiver is a regular-expression literal, or a [constant](#name-a-regular-expression) that holds one, and the pattern is one of the supported ones below.
 
 ```ts
 export function joinSlug(a: string, b: string): string {
@@ -267,49 +246,39 @@ Import `requires` and `ensures` from `@verifyscript/core` to check this function
 
 As in JavaScript, the pattern matches UTF-16 code units, or code points with the `u` flag, and without anchors it succeeds if any substring matches, so `/[0-9]+/.test(s)` does not imply `/^[0-9]+$/.test(s)`.
 
-`test`, `match`, `search` and `replace` take every pattern listed below. `split` takes fewer, and the result of `replace` is [exact](#replace-and-split-with-a-regular-expression) for the same ones.
-
 **Supported patterns**
 
-- Literal characters, also `]`, `{` and `}` without a backslash, the escapes `\t \n \v \f \r \0 \xHH \uHHHH`, escaped syntax characters, `\d \D \w \W \s \S` and `.`, which excludes `\n`, `\r`, U+2028 and U+2029.
-- Character classes with ranges and negation. A negated class such as `[^a]` matches any other code unit, including a lone surrogate.
+- Literal characters, the escapes `\t \n \v \f \r \0 \xHH \uHHHH`, escaped syntax characters, `\d \D \w \W \s \S` and `.`.
+- Character classes with ranges and negation.
 - Groups `(...)`, `(?<name>...)` and `(?:...)`, and alternation.
 - The greedy or lazy quantifiers `*`, `+`, `?`, `{m}`, `{m,}` and `{m,n}` with counts up to 1000.
 - `^` and `$`, also inside groups, as in `/(^|,)a(,|$)/`.
 - Word boundaries `\b` and `\B`, as in `/\bimport\b/`.
-- Lookahead `(?=...)` and `(?!...)`. For example, `/^(?!00)[0-9]{2}$/` accepts two digits other than `00`.
-- Lookbehind `(?<=...)` and `(?<!...)`. At the start of the pattern it can hold any part without an assertion, and `^`, as in `/(?<=^|: )[a-z]+/`. After another part each alternative is a single character, a class or `^`.
-- A backreference such as `\1` to a group that can match at most 64 texts, as in `/^\d+([-:])\d+\1\d+$/`. The group must always be matched before the backreference, so `/(a)?\1/` is refused.
+- Lookahead `(?=...)` and `(?!...)`, as in `/^(?!00)[0-9]{2}$/`.
+- Lookbehind `(?<=...)` and `(?<!...)`, as in `/(?<=^|: )[a-z]+/`.
+- A backreference such as `\1` to a group that is always matched before it, as in `/^\d+([-:])\d+\1\d+$/`.
 
 **Supported flags**
 
 - `s`, so that `.` matches every code unit.
 - `m`, so that `^` and `$` also match next to a line terminator.
-- `i` uses UTF-16 case pairs, including `é` and `É`. Without `u`, `/k/i` does not match the Kelvin sign.
-- `u`, so that `.` and `[^a]` match a whole surrogate pair, and with the escapes `\u{...}` and `\p{...}`. Without the flag, `/^.$/` matches no emoji. A property has the characters that it has in the Node.js version that runs `vsc`. See [Unicode properties](#unicode-properties) for what is known of one such as `\p{L}`.
+- `i`, with UTF-16 case pairs, including `é` and `É`.
+- `u`, so that `.` and `[^a]` match a whole surrogate pair, and with the escapes `\u{...}` and `\p{...}`. See [Unicode properties](#unicode-properties).
 
 **Rejected**
 
 Everything else reports `Unsupported regular expression`:
 
 - The `g` and `y` flags on `test` of a literal or in a contract, because the answer depends on `lastIndex`. A constant with such a flag has [rules of its own](#patterns-with-a-lastindex). Also the `v` and `d` flags.
-- Modifiers such as `(?i:...)`, `\p{...}` without the `u` flag, `\cX`, octal escapes, an escape of a character that needs none, as in `\q`, and a range with a class at its end, as in `[\d-z]`.
+- Modifiers such as `(?i:...)`, `\p{...}` without the `u` flag, `\cX`, octal escapes and an escape of a character that needs none, as in `\q`.
 - An anchor, a word boundary, a lookahead or a lookbehind in a group that can repeat, as in `/(?:(?!--).)*/`.
-- With the `u` flag, a class with surrogates, such as `.` or `[^a]`, in a group that can repeat or in a lookbehind of several characters. Also a pattern that can match an empty string at a word boundary, a lookahead or a lookbehind, as in `/\B/u`, because Node.js can find such a match inside a surrogate pair.
 - A regular expression in a local variable, unless the code [only tests it](#choose-between-regular-expressions) or [runs `exec` with it in a loop](#read-all-matches), and the properties of a regular expression other than [`source`](#name-a-regular-expression).
 
 ### Unicode properties
 
-A property of few ranges of characters, such as `\p{ASCII}` or `\p{White_Space}`, is exact. For one with more than 16 ranges, such as `\p{L}`, a class that contains it is exact up to U+00FF. From there on, only its longest ranges surely match, such as the Chinese characters for `\p{L}`, and characters below its first or above its last one surely do not:
+A property of few ranges of characters, such as `\p{ASCII}` or `\p{White_Space}`, is exact. A property has the characters that it has in the Node.js version that runs `vsc`.
 
-```ts
-/** @ensures implies(result, name !== '' && !name.includes(' ')) && implies(name === 'été', result) */
-export function isWord(name: string): boolean {
-  return /^[\p{L}\p{N}]+$/u.test(name);
-}
-```
-
-For any other character both answers are possible, so a claim about it fails with a counterexample that can be impossible. The same test of the same text always has the same answer. Such a property is unsupported in a negative lookahead or lookbehind.
+A class with a property of more than 16 ranges, such as `\p{L}`, is exact up to U+00FF. Above that, the answer is known for some characters only. A claim about another character fails with a counterexample that can be impossible.
 
 ### Name a regular expression
 
@@ -326,15 +295,12 @@ export function isSlug(s: string): boolean {
 
 The constant stands for its literal in `slug.source`, `typeof slug`, `slug.test(s)`, `const m = slug.exec(s)`, `s.replace(slug, t)`, `s.replaceAll(slug, t)`, `s.split(slug)`, `s.search(slug)` and `s.match(slug)`.
 
-- Parentheses and type assertions around the literal or the name change nothing, as in `const slug = /^[a-z]+$/ as RegExp`.
-- A regular expression is an object that other code can change, so the file cannot export it or use it in any other way, and needs an `import` or `export` of its own.
-- The type of `s` in `s.search(slug)` can hide another object, as in `const s: string = liar` with `liar` of type `any`, whose method `search` changes the pattern. So if a file that the check reads has the name `compile`, `setPrototypeOf`, `__proto__`, `defineProperties` or a symbol such as `Symbol.replace`, or the text `'flags'`, the code has to show that `s` is a string. It does for a string literal, a template, a sum with `+`, a parameter with the type `string` of a function with a contract, a local variable that only gets such values, and the result of a method such as `trim` or `slice` on one of these.
-- To export it with arbitrary consumers, write `export const slug = Object.freeze(/^[a-z]+$/)`, without the `g` or `y` flag. Functions in other files can then use it, also under another name, through a re-export or as `m.slug`. `Object.freeze` does not stop the old method [`compile`](verification.md#changes-to-built-ins-prototypes-and-methods), so no file that the check reads can use `slug` in another way, such as `const other = slug` or `find(slug)`, pass on the module as a whole, load it with `import('./slug.js')` or use `eval`.
-- In an application where you control all consumers, `vsc check -p tsconfig.json --closed-regex-imports` lets you use `export const slug = /^[a-z]+$/` with a static named import such as `import { slug as segment } from './constants.js'`. The API option is `closedRegexImports: true`. This assumes every consumer is in the supplied program. A tsconfig alone makes no such promise. Do not use it when a plugin or external package can reach the pattern. Use only `segment.test(s)`, `segment.source` and `typeof segment`. Passing the mutable pattern to a string method could expose it to a custom receiver. The checker refuses re-exports, namespace imports of the exporting module, dynamic loading, escaping aliases, writes and stateful patterns. The assumption appears in `--assumptions` and `--evidence`.
-- The constant can hold `new RegExp(text, flags)`, if VerifyScript can calculate both texts. They can use string literals, templates, `+`, whole numbers in a text, `join` on a constant list, the `source` of another constant pattern, and earlier constants of the file with such a value, as in ``new RegExp(`^(?:${words.join('|')})$`)``.
-- An `--isolated` function can use a constant with a literal that the file does not export. The check trusts that `t.split(slug)` in other code of the file calls the method of a string, unless the file has one of the names above.
-- The `source` property keeps the pattern text and escapes without the delimiters or flags. The value of `typeof slug` is `"object"`.
-- A fresh `new RegExp(pattern, flags).test(s)` can use the same texts. The flags are optional. A fresh global expression starts at zero. A sticky expression must match at zero, and cannot also use multiline mode.
+- A regular expression is an object that other code can change. So the file cannot export the constant or use it in any other way, and the file needs an `import` or `export` of its own.
+- The constant can hold `new RegExp(text, flags)` if VerifyScript can calculate both texts from literals and earlier constants, as in ``new RegExp(`^(?:${words.join('|')})$`)``.
+- To export a pattern, write `export const slug = Object.freeze(/^[a-z]+$/)`, without the `g` or `y` flag. Functions in other files can then use it. `Object.freeze` does not stop the old method [`compile`](verification.md#changes-to-built-ins-prototypes-and-methods), so no file that the check reads can use `slug` in another way, such as `const other = slug` or `find(slug)`.
+- `vsc check -p tsconfig.json --closed-regex-imports` lets a file export a pattern that is not frozen, for a static named import such as `import { slug as segment } from './constants.js'`. The API option is `closedRegexImports: true`. This assumes that every consumer is in the checked program. Do not use it when a plugin or external package can reach the pattern. The assumption appears in `--assumptions` and `--evidence`.
+- If a file that the check reads has the name `compile`, `setPrototypeOf`, `__proto__`, `defineProperties`, a symbol such as `Symbol.replace` or the text `'flags'`, the code has to show that `s` in a call such as `s.search(slug)` is a string. A parameter with the type `string` of a function with a contract shows it.
+- An `--isolated` function can use a constant that the file does not export. The check then trusts that other code of the file passes the constant only to methods of strings, unless the file has one of the names above.
 
 ### Patterns with a lastIndex
 
@@ -350,8 +316,8 @@ export function wordAt(text: string, at: number): boolean {
 }
 ```
 
-- A match is only known to need one somewhere in the text. So the result is `false` if `/[a-z]+/` does not match `text`, and otherwise unknown. The parts of the result of `exec` are parts of the text.
-- After `word.lastIndex = 0`, the result is exact if the call is the first work of the next statement and its argument is a name or a string literal, as in `word.lastIndex = 0; return word.test(text)`. With the `y` flag the match starts at the start of the text.
+- After `word.lastIndex = 0`, the result is exact if the call is the first work of the next statement, as in `word.lastIndex = 0; return word.test(text)`.
+- After another assignment, the result is `false` if the pattern matches nowhere in the text, and otherwise unknown.
 - Code can only assign a number to `lastIndex`, in a statement of its own. A checked function cannot read it.
 - These calls are unsupported in contracts, callbacks and loop conditions.
 
@@ -368,10 +334,9 @@ export function isPostalCode(code: string, country: 'DE' | 'US'): boolean {
 }
 ```
 
-- The forms are `(strict ? re : other).test(s)`, `patterns[key].test(s)`, and a `const` in the function with one of these values, as in `const pattern = strict ? re : other`.
+- The forms are `(strict ? re : other).test(s)`, `patterns[key].test(s)`, and a `const` in the function with one of these values.
 - The key must be the name of a field. For a key of the type `string`, test `Object.hasOwn(patterns, key)` first.
-- Other code could change a pattern that it gets, also in a frozen object. So the file cannot export the object, and every use of it and of the `const` in the file must be a `test`, `key in patterns`, `Object.hasOwn(patterns, key)` or `Object.keys(patterns)`.
-- An `--isolated` function can use such constants too.
+- The file cannot export the object, and can use it only in a `test`, `key in patterns`, `Object.hasOwn(patterns, key)` or `Object.keys(patterns)`.
 
 ### Search and match
 
@@ -387,12 +352,9 @@ export function year(date: string): string {
 
 - Use the result as a condition, compare it with `null`, or read `match[0]`, `match[1]` or `match?.[1]`. A pattern such as `const [, year] = match` reads groups, too. The verifier proves that there is a match for each of them except `match?.[1]`.
 - Read a named group as `match.groups.year` or `match?.groups?.year`, or with `const { year } = match.groups`. In TypeScript, write `match.groups!`.
-- A group that takes part in each match is a string. A group that an alternative, a quantifier such as `?` or `*`, or a negative lookahead can leave out is a string or `undefined`, as in `/^(a)?b$/`. Write `match[1] ?? ''` for such a group.
-- The text of a group is exact if everything between it and `^`, and between it and `$`, has a fixed width. If only one side does, the group needs a fixed width too. So all groups of `/^(\d{4})-(\d{2})$/` are exact, and none of `/^(a+)(b+)$/`.
-- Every other group is only known to be a part of the text, if it takes part. That includes a group inside another one. A match without a fixed place is a part of the text.
-- `Number(match[1])` and `+match[1]` are `NaN` for a group that is `undefined`.
-- `index` and `length` are unsupported. With the `g` flag, `match` gives [the texts of all matches](#read-all-matches) without their groups.
-- A decimal digit after an optional sign suffices to rule out `NaN` for `parseInt(match[1], 10)`, as with `/^UTC([+-]\d{1,2})$/`.
+- A group that an alternative or a quantifier such as `?` can leave out is a string or `undefined`, as in `/^(a)?b$/`. Write `match[1] ?? ''` for such a group.
+- The text of a group is exact if everything between it and `^`, and between it and `$`, has a fixed width. So all groups of `/^(\d{4})-(\d{2})$/` are exact, and none of `/^(a+)(b+)$/`. Every other group is only known to be a part of the text.
+- `index` and `length` are unsupported.
 
 `s.search(/pattern/)` is the index of the first match in UTF-16 code units, or `-1`:
 
@@ -404,14 +366,13 @@ export function path(url: string): string {
 }
 ```
 
-- The index is exact for the patterns whose match [`replace`](#replace-and-split-with-a-regular-expression) knows exactly. For other patterns that `test` takes, such as `/a|b/`, it is exactly `-1` if there is no match, and otherwise only known to be from `0` to `s.length`.
-- Without a name for the result and without the `g` flag, `s.match(/pattern/)` is supported only where code asks whether there is a match: compared with `null`, or as a condition, as in `if (s.match(/a/))` and `!s.match(/a/)`.
-- A function can return the call, as in `return /[.!?]/.exec(s)` with the result type `RegExpExecArray | null`. The contract and a caller only know whether the result is `null`.
-- `search`, such a condition and a returned `exec` ignore the `g` flag. They need a regular expression as the argument, not a string.
+The index is exact for the patterns whose match [`replace`](#replace-and-split-with-a-regular-expression) knows exactly. For other patterns, such as `/a|b/`, it is exactly `-1` if there is no match, and otherwise only known to be from `0` to `s.length`.
+
+Without a name for the result, `s.match(/pattern/)` is supported where code asks whether there is a match, as in `if (s.match(/a/))`. A function can also return the call, as in `return /[.!?]/.exec(s)`. The contract and a caller then only know whether the result is `null`.
 
 ### Match a pattern from a caller
 
-A parameter, result or local of a top-level function can have the type `RegExp`, also beside `undefined`, `null` or scalars. A parameter or a result can also be a list of them, such as `RegExp[]`. The text and flags of a pattern are unknown, so a match is only known to be some part of the string:
+A parameter, result or local of a top-level function can have the type `RegExp`. The text and flags of the pattern are unknown, so a match is only known to be some part of the string:
 
 ```ts
 /** @ensures result === null || text.includes(result) */
@@ -421,15 +382,14 @@ export function firstMatch(text: string, pattern: RegExp): string | null {
 }
 ```
 
-- Store the result of `text.match(pattern)` or `pattern.exec(text)` in a `const`. Use it as a condition, compare it with `null`, or read `match[0]`, `match[1]` or `match?.[1]`. Each other element than the first is a part of the text or `undefined`, so write `match[1] ?? ''`. The `index` and `length` are unsupported.
-- `pattern.test(text)` is an unknown boolean. `text.replace(pattern, by)` and `text.replaceAll(pattern, by)` give an unknown string, which is not longer than `text` if `by` is `''`. A [function as the replacement](#replacement-functions) can take only the match. `text.search(pattern)` is an unknown whole number from -1 to `text.length`.
-- Two calls with the same pattern can have different answers, because a call with the `g` or `y` flag changes `lastIndex`. So these calls are unsupported in contracts and callbacks.
-- Each of these calls can throw, as with a frozen pattern that has the `g` flag.
-- `pattern.source` is an unknown text that is not empty, `pattern.flags` an unknown text, and `pattern.global` and the like unknown booleans. They stay the same for one pattern, also in contracts. Its `lastIndex`, and `split` and `matchAll` with it, are unsupported.
+- Store the result of `text.match(pattern)` or `pattern.exec(text)` in a `const` and read it as in [search and match](#search-and-match). Each element after the first is a part of the text or `undefined`.
+- `pattern.test(text)` is an unknown boolean, `text.replace(pattern, by)` an unknown string, which is not longer than `text` if `by` is `''`, and `text.search(pattern)` an unknown whole number from -1 to `text.length`.
+- Two calls with the same pattern can have different answers, because a call with the `g` or `y` flag changes `lastIndex`. So these calls are unsupported in contracts and callbacks. Each call can also throw.
+- `split` and `matchAll` with such a pattern, and its `lastIndex`, are unsupported.
 - The proof assumes that the pattern comes from a literal or `new RegExp`. An object of a class that extends `RegExp` can have an `exec` of its own.
 - A checked function can pass on its own pattern or a literal, as in `firstMatch(text, /a+/)`. It cannot pass a [top-level constant](#name-a-regular-expression).
 
-A pattern from `new RegExp` with a text that is not constant is just as unknown. The constructor can throw a `SyntaxError`:
+A pattern from `new RegExp` with a text that is not constant is as unknown, and the constructor can throw a `SyntaxError`:
 
 ```ts
 /** @ensures result.length <= text.length */
@@ -437,18 +397,6 @@ export function strip(text: string, letters: string): string {
   return text.replace(new RegExp(`[${letters}]+`, 'g'), '');
 }
 ```
-
-If `test` directly follows, a match shows that `text` includes the names of strings in the pattern. The contract has to say that no name has one of the characters `\ ^ $ . * + ? ( ) [ ] { } |`:
-
-```ts
-/** @requires /^[a-z]+$/.test(name)
- *  @ensures text.includes(name) || !result */
-export function mentions(text: string, name: string): boolean {
-  return new RegExp(`\\b${name}\\b`).test(text);
-}
-```
-
-This needs a name outside groups, sets and repetitions, in a pattern without `|` at the top level. With the `i` flag, a match only shows that `text` is at least as long as each name. The argument of `test` must be a name, a property or a string literal.
 
 ### Read all matches
 
@@ -472,11 +420,10 @@ export function names(text: string): string[] {
 }
 ```
 
-- There is a match exactly if `/pattern/.test(s)`. Each one is a part of the text that the pattern matches. The first three are exact for the patterns whose match [`replace`](#replace-and-split-with-a-regular-expression) knows exactly, without `^` and `$`.
-- The pattern can be each one that `test` takes, except one with a [large Unicode property](#unicode-properties). `matchAll` needs a literal in the call.
-- In the loop, read `m[0]`, the groups and the named groups as in [search and match](#search-and-match). The head can have a pattern, as in `for (const [whole, name] of ...)`. `m.index` is unsupported.
-- Copy the matches with `const all = [...s.matchAll(/pattern/g)]` or `Array.from`. Of the copy, code can read `all.length` and `all[i][0]`, and visit it with `for...of`. In `all[i][1]`, the group needs a fixed distance to the start or the end of the match.
-- The array of `match` cannot change. Copy it with `slice` first.
+- There is a match exactly if `/pattern/.test(s)`. Each one is a part of the text that the pattern matches.
+- In the loop, read `m[0]`, the groups and the named groups as in [search and match](#search-and-match). `m.index` is unsupported.
+- `matchAll` needs a literal in the call.
+- Copy the matches with `const all = [...s.matchAll(/pattern/g)]` or `Array.from`. The array of `match` cannot change. Copy it with `slice` first.
 
 A loop with `exec` visits the same matches:
 
@@ -495,13 +442,11 @@ export function words(text) {
 }
 ```
 
-- The pattern is a `const` in the same block as the loop. The loop is its only use, so each run starts at `lastIndex` 0.
-- The pattern cannot match the empty string. Such a match does not move `lastIndex`, so the loop would not end.
-- The loop does not assign the text. Only the body of the loop reads the match, outside nested functions.
+The pattern is a `const` in the same block as the loop, and the loop is its only use. The pattern cannot match the empty string, because the loop would not end.
 
 ### Read each match
 
-`const it = s.matchAll(/pattern/g)` gives an iterator. You can [collect match lengths](supported/arrays.md#collect-match-lengths) directly with `Array.from`. Each `it.next()` reads the next match, from left to right and without overlaps.
+`const it = s.matchAll(/pattern/g)` gives an iterator, and each `it.next()` reads the next match, from left to right and without overlaps.
 
 ```ts
 /** @ensures (result === 0) === !text.includes('`') */
@@ -512,13 +457,11 @@ export function firstRun(text: string): number {
 }
 ```
 
-The matches are exact, so a run that ``/`+/g`` finds is as long as it can be. After the last match, `done` stays true.
+- The pattern is a literal in the call, with the `g` flag, whose match [`replace`](#replace-and-split-with-a-regular-expression) knows exactly, without `^`, `$` or alternatives. It cannot match an empty string.
+- The iterator is a `const` that only `it.next()` uses. To loop over or spread the matches, use `s.matchAll(...)` directly [in the loop or the spread](#read-all-matches).
+- Of a result `m`, code can read `m.done`, `m.value[0]` and `m.value?.[0]`. Groups and `m.value.index` are unsupported.
 
-- The pattern is a literal in the call, with the `g` flag. It is one whose match [`replace`](#replace-and-split-with-a-regular-expression) knows exactly, without `^`, `$` or alternatives, and cannot match an empty string. Without the `g` flag, `matchAll` throws.
-- The iterator is a `const` that only `it.next()` uses, outside nested functions. Passing it, copying its name, spreading it and `for...of` over it are unsupported. Use `s.matchAll(...)` directly in the loop or the spread instead.
-- `it.next()` is the value of a `const`, a statement, or a part of a `return`, an assignment or the test of an `if` that always runs. It is unsupported in `try`, in an argument, in a loop test and to the right of `&&` or `||`.
-- Of a result `m`, code can read `m.done`, `m.value[0]` and `m.value?.[0]`. The verifier proves that there is a match for `m.value[0]`. Groups and `m.value.index` are unsupported.
-- A loop can read an iterator, but a contract cannot name the text that is left, so the loop needs a bound of its own, such as a counter.
+You can also [collect match lengths](supported/arrays.md#collect-match-lengths) with `Array.from`.
 
 ### Replace and split with a regular expression
 
@@ -536,20 +479,16 @@ export function fileName(path: string): string {
 }
 ```
 
-A match starts as far to the left as it can, and each quantifier takes as much as it can. VerifyScript knows the match exactly for patterns where the choice is clear:
+A match starts as far to the left as it can, and each quantifier takes as much as it can. The result is exact for patterns where that choice is clear:
 
-- Characters and classes, each with a greedy quantifier or none. A group with one alternative counts as its parts, as in `/(a)(ab)/`, if it has no quantifier of its own.
-- Without `$`, one optional part such as `\s*`, then a part of fixed length, then optional parts, as in `/\s*,\s*/`, `/\s+/` and `/\r?\n/`. The first optional part must not match the character after it. After `^`, all parts can be optional.
-- With `^`, a single variable-length part followed by a required delimiter outside its character class. The rest must have fixed length. For example, `name.replace(/^@[^/]+\//, '')` strips an npm scope up to and including the first slash.
-- With `$`, a single part as in `/\/+$/`, a fixed length as in `/\.js$/`, or a first part that no later part can match and that is one character or can repeat without a limit, as in `/\.[^.]*$/` and `/a+b+$/`. With both `^` and `$`, any sequence of parts.
-
-`split` takes these patterns without `^` and `$`, and [others](#split-with-a-regular-expression). For `replace`, the result is also exact for these forms:
-
-- Alternatives of which all but the last start with `^`, without the `g` flag, as in `/^0\.?0*|\./`. Each alternative is a pattern from the list above.
+- Characters and classes, each with a greedy quantifier or none, as in `/\s+/`, `/\r?\n/` and `/\s*,\s*/`.
+- A pattern anchored with `^` whose only part of variable length is followed by a delimiter outside its class, as in `name.replace(/^@[^/]+\//, '')`.
+- A pattern anchored with `$`, as in `/\/+$/`, `/\.js$/` and `/\.[^.]*$/`.
 - Single characters as alternatives, as in `/a|b/`, which is the same as `/[ab]/`.
-- With a string literal as the replacement, any pattern whose match and groups have a [known place](#search-and-match). The replacement can use `$1` to `$9`, `$<name>`, `$&` and `$$`. So `s.replace(/^"(.+)"$/, '$1')` removes the quotes around a text.
 
-`replace` takes every other pattern that [`test`](#regular-expressions) takes, such as `/ab|c/`, `/<.*?>/`, `/(^|&)a/`, `/^a/m` and `/a(?=b)/`. The result then has an unknown part of the string, which the pattern matches, replaced. [Some facts](#computed-replacements) are known of it:
+With a string literal as the replacement, the result is also exact for a pattern whose match and groups have a [known place](#search-and-match). The replacement can use `$1` to `$9`, `$<name>`, `$&` and `$$`. So `s.replace(/^"(.+)"$/, '$1')` removes the quotes around a text.
+
+`replace` takes every other pattern that [`test`](#regular-expressions) takes, such as `/ab|c/`, `/<.*?>/` and `/a(?=b)/`. The result then has an unknown part of the string, which the pattern matches, replaced. [Some facts](#computed-replacements) are known of it:
 
 ```ts
 /** @ensures pem.includes('-') || result === pem */
@@ -558,17 +497,10 @@ export function withoutHeader(pem: string): string {
 }
 ```
 
-For a pattern with a word boundary, a lookahead, a lookbehind, a backreference or an anchor between other parts, or with a class such as `[^a]` and the `u` flag, the length of a match counts as unknown.
+With the `g` flag, `replace` and `replaceAll` change every match. The result is exact for a pattern that matches a single text, as in `s.replace(/_/g, '-')`, and, with a string literal without `$`, for one alternative at the start and one at the end, as in `s.replace(/^\/+|\/+$/g, '')`. For other patterns it is an unknown string. If the replacement is a string literal, VerifyScript still knows:
 
-A `$&` or `$1` in the literal gives the text of the match or the group. The text is exact if the match is, and if the group and the parts before it have a fixed length, as in `s.replace(/([ab])(c)/, '$2$1')`.
-
-The `i`, `s` and `u` flags work as in `test`, but with `u` a class such as `[^a]` has no exact match.
-
-With the `g` flag, `replace` and `replaceAll` change every match. The result is exact for a pattern that matches a single text, as in `s.replace(/_/g, '-')`. With a string literal without `$`, it is also exact for one alternative at the start and one at the end, as in `s.replace(/^\/+|\/+$/g, '')`, if neither can match an empty string. For other patterns it is an unknown string, of which [some facts](#computed-replacements) are known. If the replacement is a string literal, there are more:
-
-- how the length can change, from the lengths of the replacement and of the shortest and longest match. `$&` and `$1` count with the length of the match or the group, so `s.replace(/[.*]/g, '\\$&')` is at least as long as `s`.
-- the whole result, if the string is a match of the shortest length. So `s.replace(/([A-Z]+)([A-Z][a-z])/g, '$1-$2')` is `'A-Bc'` for `'ABc'`.
-- which characters are left, if the literal has no `$` and the pattern matches each character of a class alone, as `/[<>]/` and `/a+|b|cd/` do. Those are the characters outside the class and those of the replacement. No alternative can match an empty string.
+- how the length can change, from the lengths of the replacement and of the shortest and longest match. So `s.replace(/[.*]/g, '\\$&')` is at least as long as `s`.
+- which characters are left, if the literal has no `$` and the pattern matches each character of a class alone, as `/[<>]/` and `/a+|b|cd/` do. Those are the characters outside the class and those of the replacement.
 
 ```ts
 /** @ensures /^[a-z0-9-]*$/.test(result) */
@@ -581,7 +513,7 @@ A contract that needs more, such as `!result.includes('--')` for this function, 
 
 ### Split with a regular expression
 
-`split` takes the patterns above that have no `^` or `$`, and also alternatives, lazy quantifiers and groups with a quantifier. No match can be empty. Word boundaries, lookaheads, lookbehinds, backreferences and, with the `u` flag, classes such as `[^a]` are unsupported, and a capturing group is unsupported because JavaScript adds its text to the parts. Write `(?:...)` instead. The `g` flag changes nothing.
+`split` takes the exact patterns above that have no `^` or `$`, and also alternatives, lazy quantifiers and groups with a quantifier. No match can be empty. Word boundaries, lookaheads, lookbehinds and backreferences are unsupported. A capturing group is unsupported because JavaScript adds its text to the parts. Write `(?:...)` instead.
 
 ```ts
 /** @ensures !result.includes('\n') && !result.includes('\r') && text.startsWith(result) */
@@ -607,8 +539,8 @@ export function wrapAnsi(open: string, close: string, text: string): string {
 The same holds for `replaceAll` with a pattern that is empty or not a string literal, and for a [regular expression with the `g` flag](#replace-and-split-with-a-regular-expression) that matches more than one text. VerifyScript then knows only that:
 
 - without a match, the result is the string itself. An empty pattern always has a match.
-- `replace` changes only the first match, and a replacement without `$` is put there as it is. The text before and after the match stays. For a pattern whose match is not known exactly, that match can be any part of the string that the pattern matches.
-- `replaceAll` does not make the string shorter if the pattern is a string and the replacement is at least as long and has no `$`, or if the replacement has the form `(match) => open + match + close`. `replace` with such a function adds at least the length of its other texts, and exactly that if it uses the match once.
+- `replace` changes only the first match, and a replacement without `$` is put there as it is. The text before and after the match stays.
+- `replaceAll` does not make the string shorter if the pattern is a string and the replacement is at least as long and has no `$`.
 - the same call gives the same result.
 
 A failed contract shows a solver model that may be impossible, because the text of the result is unknown.
@@ -628,33 +560,17 @@ export const formatLabel = (label: string) => label.replace(/[|\\]/g, spell);
 export const withoutA = (value: string) => value.replace(/a/g, (match) => match.toUpperCase());
 ```
 
-- The checker checks the body once, for a match and groups of which only what the pattern says is known. It checks preconditions of called functions there too.
-- The parameters are the match and the groups. A group that is not in every match can be `undefined`. The parameters after them, which are the index of the match and the whole string, are unsupported.
+- The checker checks the body once, for any match that the pattern allows.
+- The parameters are the match and the groups. A group that is not in every match can be `undefined`. The index of the match and the whole string are unsupported as parameters.
 - Without a match, the result is the string itself.
-- The result is exact for a pattern without the `g` flag whose match is exact, and for a pattern with a single text and a function that calls only methods of strings.
-- For another pattern with the `g` flag, the text is unknown, except that a match that is as short as it can be and covers the whole string gives the text of the function. If the function has the form `(match) => open + match + close`, the result is also at least as long as the string.
-- A function whose body has statements is unsupported inside a method. A contract, an assertion, the test of a loop, an array callback and an optional chain such as `s?.replace` take only the form `(match) => open + match + close`, or the same with one captured run between two delimiters, as in `text.replace(/&(\d+);/g, (match, digits) => '<' + digits + '>')`.
+- The result is exact for a pattern without the `g` flag whose match is exact, and for a pattern with a single text and a function that calls only methods of strings. Otherwise the text is unknown.
+- A contract, an assertion, the test of a loop and an array callback take only the form `(match) => open + match + close`.
 
-A function with a body in braces can change variables outside it. It then works like a loop with one step for each match:
-
-```ts
-/** @ensures result >= 0
- * @ensures path.includes('{') || result === 0 */
-export function countParts(path: string): number {
-  let count = 0;
-  path.replace(/\{\w+\}/g, (match) => {
-    count++;
-    return match;
-  });
-  return count;
-}
-```
-
-The number of matches is unknown, but at most one more than the length of the string. The checker looks for invariants as it does for a loop. After the call, the text of the result is known only if there is no match. Write such a function in the call, and let the call be what the statement evaluates first, outside `try`.
+A function with a body in braces can change variables outside it, as in a counter of matches. It then works like a loop with one step for each match, and the checker looks for invariants as it does for a loop. Write such a function in the call.
 
 ## Upper and lower case
 
-VerifyScript knows these facts about a result `r` of `s.toLowerCase()`, and the matching ones for `s.toUpperCase()`. For an ASCII string the result is exact.
+For an ASCII string, the result of `s.toLowerCase()` and `s.toUpperCase()` is exact.
 
 ```ts
 export function isYes(answer: string): boolean {
@@ -664,18 +580,17 @@ export function isYes(answer: string): boolean {
 }
 ```
 
-- Equal strings give equal results, and `r.toLowerCase() === r`.
-- `r` has no letter from `A` to `Z`. It is empty exactly when `s` is empty. It starts or ends with white space only if `s` does.
-- If `s` is ASCII, `r` is ASCII with the same length. If `s` also has no letter from `A` to `Z`, `r === s`.
-- If `s` is ASCII, these are exact: `r === 'literal'`, `includes`, `startsWith` and `endsWith` with a literal and no position, and `/pattern/.test(r)`.
-- A test such as `/^[0-9]{4}$/.test(s.toUpperCase())`, whose regular expression has no letters and nothing outside ASCII, says the same about `s` itself.
-- If `s.toLowerCase()` equals an ASCII literal, the input has at least as many UTF-16 code units as that literal, also when the input may have non-ASCII characters. This does not extend to `toUpperCase`.
+For any string, VerifyScript knows these facts about a result `r` of `s.toLowerCase()`, and the matching ones for `s.toUpperCase()`:
 
-For up to 16 non-ASCII literals of at most 200 code units, the verifier uses its runtime Unicode tables when the input equals that literal. The output can change length, as in `ß` mapping to `SS`. Other inputs retain the general facts above. The result is also exact for a constant and its characters, as in `LABEL.charAt(0).toUpperCase()` with a constant `LABEL`.
+- Equal strings give equal results, and `r.toLowerCase() === r`.
+- `r` has no letter from `A` to `Z`. It is empty exactly when `s` is empty.
+- A test such as `/^[0-9]{4}$/.test(s.toUpperCase())`, whose regular expression has no letters and nothing outside ASCII, says the same about `s` itself.
+
+Outside ASCII the output can change length, as in `ß` mapping to `SS`.
 
 ## Languages
 
-The language in `toLocaleLowerCase`, `toLocaleUpperCase` and `localeCompare` has to be a string literal or a constant, `undefined` or absent. The options of `localeCompare` have to be an object literal with constant values. A call that would throw a `RangeError`, for example for an invalid language, is an error.
+The language in `toLocaleLowerCase`, `toLocaleUpperCase` and `localeCompare` has to be a string literal or a constant, `undefined` or absent. The options of `localeCompare` have to be an object literal with constant values.
 
 ```ts
 /** @ensures implies(a === b, result === 0) */
@@ -684,20 +599,12 @@ export function byName(a: string, b: string): number {
 }
 ```
 
-- `s.toLocaleLowerCase('en-US')` is `s.toLowerCase()`, and `s.toLocaleUpperCase('en-US')` is `s.toUpperCase()`. The languages with rules of their own are Armenian, Azerbaijani, Dutch, Greek, Lithuanian and Turkish.
-- For one of these, and without a language, the result is empty exactly when `s` is empty. If `s` is ASCII, the result has the same length. If `s` also has no letters, the result is `s`.
+- `s.toLocaleLowerCase('en-US')` is `s.toLowerCase()`, and `s.toLocaleUpperCase('en-US')` is `s.toUpperCase()`. The languages with rules of their own are Armenian, Azerbaijani, Dutch, Greek, Lithuanian and Turkish. For these, less is known of the result.
 - `a.localeCompare(b)` is a whole number and never `NaN`. It is 0 if `a === b`, but it can be 0 for different strings too. `b.localeCompare(a)` with the same language and options has the opposite sign. The size of the number and the order of a language are unknown.
 
 ## Normal forms
 
-`s.normalize()` means `s.normalize('NFC')`. The other forms are `'NFD'`, `'NFKC'` and `'NFKD'`. The form must be a string literal or a constant that holds one, because any other text throws a `RangeError`.
-
-```ts
-/** @ensures text !== '' || result === '' */
-export function composed(text: string): string {
-  return text.normalize('NFC');
-}
-```
+`s.normalize()` means `s.normalize('NFC')`. The other forms are `'NFD'`, `'NFKC'` and `'NFKD'`. The form must be a string literal or a constant that holds one.
 
 VerifyScript knows these facts about a result `r`:
 
@@ -705,7 +612,7 @@ VerifyScript knows these facts about a result `r`:
 - `r` is empty exactly when `s` is empty.
 - If `s` is ASCII, `r === s`.
 
-The Unicode tables of the engine decide everything else. A normal form can be shorter or longer than `s`, and a string that is not ASCII can have an ASCII one.
+Nothing else is known. A normal form can be shorter or longer than `s`.
 
 ## Convert numbers to strings
 
@@ -721,14 +628,11 @@ export function label(n: int): string {
 
 - The result is the decimal digits with a leading `-` for negatives. `-0` prints as `"0"`, and a bigint has no `n` suffix.
 - `String(s)` of a string is `s`. A boolean converts to `"true"` or `"false"`.
-- `String(x)` and a template take a value that can be `null` or `undefined`, which has the text `"null"` or `"undefined"`.
-- A plain `number` may hold `0.5`, `1e21` or `NaN`, which print with fractions, exponents or letters. The text is exact for `NaN`, the infinities and a number that the program compares `n` with, as in `n === 1.5`. The text of any other number has 1 to 25 characters and agrees across calls on the same value. It starts with `-` exactly when the number is negative. Its first part in `String(n).split('.')` is a whole number with an exponent or without one, and `Number(String(n))` is `n`, or 0 for `-0`.
-- On an `int`, or a number that the program tests with `Number.isSafeInteger(n)`, `n.toString(radix)` prints exact digits in the given base. The radix must be a literal from 2 to 36. The same holds for a `bigint` within the safe integers, and a larger one has digits of the base that are not known. Letters are lowercase. For example, `(-31).toString(16)` is `"-1f"`. Different integers have different texts in the same base. NaN, the infinities and the minus sign are exact too. JavaScript leaves the digits of a fraction and of a number beyond the safe integers to the engine. So for any other number, the checker knows only that they are not empty, and the text of each safe integer that the program compares the number with. So a contract can say that `Math.random().toString(36)` is not empty.
-- `toString()` on an object or on a value that can be `null` or `undefined` is unsupported, because `null` and `undefined` have no methods. Check for them first.
-- `n.toFixed()` and `n.toFixed(digits)` produce a nonempty string, even for NaN or infinity. For constant inputs and precision the checker uses the host’s binary64 formatting, so it can prove `(1.25).toFixed(1) === "1.3"`. The text is also exact where the number and the precision each equal a constant. The constants come from the choices that a value has, as in `x.toFixed(short ? 0 : 1)`, and from comparisons with `===`, `!==`, `Object.is` or `switch` in the code and the contracts, as in `@requires x === 1.25`. The checker uses at most 8 constants for each. For other values, and inside quantifiers and array callbacks, the digits remain unspecified. The checker verifies that the precision is from 0 to 100 after truncating toward zero. An omitted precision or NaN means zero.
-- `n.toExponential(digits)` and `n.toPrecision(digits)` work in the same way. For a finite number, `toExponential` gives exactly one `e`, with a sign and digits after it, and a `-` in front exactly when the number is negative. The digits must be from 0 to 100 for `toExponential` and from 1 to 100 for `toPrecision`, so NaN is out of range for `toPrecision`. You can omit them. For NaN and the infinities the text is exact, and JavaScript does not look at the digits.
-- `Number(s)`, also written `+s`, is 0 if `s` is empty or has only white space. For a string that the function or its contract names, with at most 20 digits, it is the number that JavaScript reads. Any other string gives an unknown number, which can be NaN. Equal strings give the same number, and a string with the form of a decimal number does not give NaN.
-- `Number(s).toString()` and `String(Number(s))` print a number that JavaScript read from a string `s`. The text is exact for a constant `s` with at most 20 digits. For example, a contract can say that `Number(n.toPrecision(4)).toString()` is not empty.
+- A plain `number` may hold `0.5`, `1e21` or `NaN`. `String(n)` of such a number gives an unknown text that is not empty. Implicit conversion and `n.toString()` report `Number to string conversion requires a safe integer` unless the checker proves `Number.isSafeInteger(n)`.
+- `n.toString(radix)` of a safe integer prints exact digits. The radix must be a literal from 2 to 36. For example, `(-31).toString(16)` is `"-1f"`.
+- `toString()` on an object or on a value that can be `null` or `undefined` is unsupported. Check for null and undefined first.
+- `n.toFixed(digits)`, `n.toExponential(digits)` and `n.toPrecision(digits)` produce a nonempty string. The text is exact where the number and the digits are constants, as in `(1.25).toFixed(1) === "1.3"`. For other values the digits are unknown. The checker verifies that the digits are from 0 to 100, or from 1 to 100 for `toPrecision`.
+- `Number(s)`, also written `+s`, is 0 if `s` is empty or has only white space. For a constant string with at most 20 digits, it is the number that JavaScript reads. Any other string gives an unknown number, which can be NaN.
 
 ## Decode a URI component
 
@@ -736,20 +640,7 @@ export function label(n: int): string {
 
 ## Encode a URI component
 
-`encodeURIComponent(value)` accepts one string. The verifier knows that the result contains no raw query delimiters such as `&`, `=` or `#`, has at least the input length, and equals the input if every character can be left unescaped. The escape of a single ASCII character is exact:
-
-```js
-/**
- * @param {string} value
- * @returns {string}
- * @ensures implies(value === ' ', result === '+')
- */
-export function encode(value) {
-  return encodeURIComponent(value).replace(/%20/g, '+');
-}
-```
-
-For any other input the percent escapes are not computed. An unpaired surrogate can throw a `URIError`, so these guarantees apply on normal return. The callback of an array method can call it, as in `path.split('/').map((part) => encodeURIComponent(part)).join('/')`. There the verifier does not know that the result is at least as long as the input, nor the escape of a single character. Calls inside contracts are unsupported.
+`encodeURIComponent(value)` accepts one string. The verifier knows that the result contains no raw query delimiters such as `&`, `=` or `#`, has at least the input length, and equals the input if every character can be left unescaped. The escape of a single ASCII character is exact. For any other input the percent escapes are not computed. An unpaired surrogate can throw a `URIError`, so these guarantees apply on normal return. Calls inside contracts and callbacks are unsupported.
 
 ## Turn a value into JSON
 
@@ -766,10 +657,10 @@ export class Tally {
 }
 ```
 
-- **Strings:** the result has a quote at each end, and its length is from `x.length + 2` to `6 * x.length + 2`. A text without quotes, backslashes, control characters and surrogates stays as it is. Different texts give different results.
-- **Object literals:** write the object in the call, as in `JSON.stringify({ x: point.x, name })`. The result has each field in the order of the code. An object literal can contain another one.
+- **Strings:** the result has a quote at each end, and its length is from `x.length + 2` to `6 * x.length + 2`. A text without quotes, backslashes, control characters and surrogates stays as it is.
+- **Object literals:** write the object in the call, as in `JSON.stringify({ x: point.x, name })`. The result has each field in the order of the code.
 
-Other objects, arrays, bigints and values that can be `null` or `undefined` are unsupported, and so are a replacer and an indent. An object can have a `toJSON` method or more fields than its type, a bigint throws, and a field that is `undefined` is left out. Spreads, computed names, names that are whole numbers and `__proto__` are unsupported in the object literal.
+Other objects, arrays, bigints, values that can be `null` or `undefined`, a replacer and an indent are unsupported.
 
 ## The longest string
 
@@ -782,13 +673,11 @@ export function yellow(text: string): string {
 }
 ```
 
-The limit holds for every string that the code has: parameters, fields, elements, `Map` values and the results of operations and calls. Real engines stop below 2^31. `+`, templates, `repeat`, `padStart`, `padEnd`, `replace` and `replaceAll` throw a `RangeError` where the result would be longer. As after a [`throw`](supported/statements.md#functions-that-throw), the code that follows does not run, and postconditions hold whenever the function returns. The report does not say `May throw` for this.
+Real engines stop below 2^31. `+`, templates, `repeat`, `padStart`, `padEnd`, `replace` and `replaceAll` throw a `RangeError` where the result would be longer. As after a [`throw`](supported/statements.md#functions-that-throw), the code that follows does not run, and postconditions hold whenever the function returns. The report does not say `May throw` for this.
 
-- After code that reads `(s + s).length`, a proof can use that `s` has fewer than 2^31 characters. The limit is used only for strings whose length the code or a contract reads, and only if the proof fails without it.
-- If every permitted input makes a string that is too long, as in `'ab'.repeat(2 ** 40).length`, the check fails with `Every permitted input throws, so the postconditions say nothing`. If only some inputs do, the postconditions say nothing about those.
-- An array callback can use that `s.length + 10` is a safe integer, but nothing else from the limit, so `xs.every((x) => x.length < 2 ** 32)` cannot be proved.
-- A string that only a contract, an assertion, a lemma or a `ghost const` makes never exists at run time, so it has no limit. `@ensures s.repeat(100).length >= 0` says nothing about the length of `s`. Lemmas cannot use the limit for their parameters either.
-- A build erases assertions, so an assertion or a lemma cannot call a function whose proof uses the limit, itself or in a call. The same applies to a function that returns a spread of a parameter or the parts of a `split`, or passes them to another function, because JavaScript throws for an array that is too long as well. Store the result in a `const` and use that in the assertion:
+- If every permitted input makes a string that is too long, as in `'ab'.repeat(2 ** 40).length`, the check fails with `Every permitted input throws, so the postconditions say nothing`.
+- A string that only a contract, an assertion, a lemma or a `ghost const` makes never exists at run time, so it has no limit.
+- A build erases assertions, so an assertion or a lemma cannot call a function whose proof uses the limit. Store the result in a `const` and use that in the assertion:
 
 ```text
 Only code that runs can call label, which throws if a string or an array gets too long. An assertion can use a const with the result
@@ -796,10 +685,9 @@ Only code that runs can call label, which throws if a string or an array gets to
 
 ## Limits
 
-- The checker never treats an inconclusive answer as success. These can exceed the solver budget and report an inconclusive result:
-  - quantified string properties, and prefix facts about slices of concatenations, such as `label.startsWith(result.slice(0, -1))`. Restate them as equalities between slices where possible, as in [the truncation](#check-a-truncation).
-  - membership in a pattern mixed with other string operations, for example deriving `s.endsWith(".com")` from `/^[a-z]+@[a-z]+\.com$/.test(s)`.
-  - facts that mix the digits of a symbolic integer with other string operations. Bounding the sign helps: a length bound on `String(n)` proves or fails quickly for `n < 0`, but may be inconclusive across both signs.
-- Strings work in every numeric mode. Lengths and indices are safe integers, and in float64 mode they widen to binary64. A comparison of a length with an integer literal, with a sum of lengths and literals, as in `result.length === a.length + b.length + 2`, or with a difference of two of them, as in `a.length - 1`, stays an exact integer comparison.
-- Index arithmetic on binary64 parameters requires converting the result back to an integer, which is often inconclusive. In mixed mode, declare index parameters as `int`.
-- Each string that a parameter holds has at most 2<sup>53</sup> - 1 code units. About a string that the code makes, the checker knows this only where it uses [the limit](#the-longest-string). Actual engines throw at much smaller lengths. As with memory limits, that failure is outside the model.
+The checker never treats an inconclusive answer as success. These can exceed the solver budget and report an inconclusive result:
+
+- Quantified string properties, and prefix facts about slices of concatenations, such as `label.startsWith(result.slice(0, -1))`. Restate them as equalities between slices where possible, as in [the truncation](#check-a-truncation).
+- Membership in a pattern mixed with other string operations, for example deriving `s.endsWith(".com")` from `/^[a-z]+@[a-z]+\.com$/.test(s)`.
+- Facts that mix the digits of an unknown integer with other string operations. Bounding the sign helps.
+- Index arithmetic on plain `number` parameters. Declare index parameters as `int`.
