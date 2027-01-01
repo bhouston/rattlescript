@@ -3514,6 +3514,7 @@ class Execution {
       (e.kind === 'conditional' && this.isArrayExpr(e.yes)) ||
       e.kind === 'array' ||
       e.kind === 'filled' ||
+      e.kind === 'heapArray' ||
       e.kind === 'rowCopy' ||
       e.kind === 'elements' ||
       e.kind === 'join' ||
@@ -3711,6 +3712,17 @@ class Execution {
         const value = this.content(e.value, sort, env, path);
         return { length, sort, read: () => value };
       }
+      case 'heapArray': {
+        const object = this.object(e.object, env, path);
+        const sizes = this.fieldMap({ field: 'length' }, env)!;
+        const cells = this.fieldMap({ field: e.cells }, env)!;
+        this.refuse(this.heap!.unset(sizes, object), 'The array can have no length', e.loc, path);
+        return {
+          length: (sizes.read(object) as IntegerTerm).z,
+          sort: elementSort(e.sort),
+          read: (z) => cells.read({ ...object, key: { sort: 'number', z } }),
+        };
+      }
       case 'rowCopy': {
         const length = this.expr(e.length, env, path).z as Arith;
         const identity = this.expr(e.identity, env, path);
@@ -3897,7 +3909,11 @@ class Execution {
       const local = x.kind === 'var' ? env.get(x.name) : undefined;
       // An array that is missing has no elements, and a map gives elements that can be null or undefined another sort.
       const none =
-        x.kind === 'parts' || x.kind === 'elements' || x.kind === 'iterate' || x.kind === 'join'
+        x.kind === 'heapArray' ||
+        x.kind === 'parts' ||
+        x.kind === 'elements' ||
+        x.kind === 'iterate' ||
+        x.kind === 'join'
           ? this.arrayValue(x, env, path)
           : undefined;
       const value =
@@ -5953,6 +5969,7 @@ class Execution {
       }
       case 'array':
       case 'filled':
+      case 'heapArray':
       case 'rowCopy':
       case 'elements':
       case 'join':

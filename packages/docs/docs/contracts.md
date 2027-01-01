@@ -172,8 +172,9 @@ export function fits(value: Decimal, digits: number): boolean {
 
 VerifyScript trusts only the type of the result, and that the method does not run forever. Each call can give another value and can throw. Nothing says what a method changes, so these limits apply:
 
-- The methods and the function take only numbers, strings, booleans, bigints and more such objects. A method gives a scalar, `null` or nothing.
-- A function that calls a method cannot read the fields of the object.
+- The methods and the function take only numbers, strings, booleans, bigints and more such objects. A method can give a scalar, `null` or nothing.
+- A function that calls a method cannot read the fields of the receiver.
+- A method of a class such as `Node` can also give `Node | null` when the class has no type parameters or base class. Compare the call with `null` directly or save its result in a `const` just before the final `return`. For a saved result, all data fields must be required, readonly scalars. The return can test these fields and choose a value, as in `return first !== null && first.kind === kind ? first : null`. Another call could change those fields.
 - A chain such as `value.plus(1).precision()`, a parameter that can be `null` or `undefined`, async functions and class methods are unsupported.
 - A contract cannot call the methods.
 

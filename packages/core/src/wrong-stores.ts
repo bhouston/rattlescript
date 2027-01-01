@@ -48,6 +48,7 @@ import {
   memberKey,
   mentionsPrototype,
   namedWrites,
+  privateEntries,
   reflected,
   returnsOnly,
   unwrap,
@@ -3435,6 +3436,25 @@ export function wrongStores(
     const fromAny = (store: ts.Node, value: ts.Expression, from: readonly string[], isElement?: boolean) => {
       const place = ts.isObjectLiteralElementLike(store) ? undefined : typeAt(store, checker);
       if (place && place.flags & open) return;
+      // Copying into an opaque entry does not replace the Record field
+      // with the copied value. Keep checking the source on later typed reads.
+      if (
+        place &&
+        ts.isPropertyAccessExpression(store) &&
+        store.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        ts.isElementAccessExpression(store.parent) &&
+        store.parent.expression === store &&
+        checker.getIndexTypeOfType(place, ts.IndexKind.String)?.flags === ts.TypeFlags.Any
+      ) {
+        const owner = ts.findAncestor(store, ts.isFunctionLike);
+        if (
+          owner &&
+          ts.isMethodDeclaration(owner) &&
+          ts.isClassDeclaration(owner.parent) &&
+          privateEntries(owner.parent, owner.name.getText(), store.name.text) === ts.SyntaxKind.AnyKeyword
+        )
+          return;
+      }
       const item = place && memberType(checker.getNonNullableType(place), undefined);
       const isList = !from.length && !!item && !(item.flags & open) && hasAnyElements(typeAt(value, checker));
       // In `[p.x] = xs`, the field gets an element of the value.

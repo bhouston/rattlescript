@@ -1635,3 +1635,35 @@ declare module 'other' {
     }),
   ).toMatchObject({ verified: ['dir'], messages: [] });
 });
+
+test('a package method can return a nullable object with readonly data', async () => {
+  const source = `import type { Node } from 'acme';
+/** @ensures result === 0 || result === 1 */
+export function hasChild(node: Node): number {
+  return node.child(0) === null ? 0 : 1;
+}
+/** @ensures result === null || result.kind === kind */
+export function firstOf(node: Node, kind: string): Node | null {
+  const first = node.child(0);
+  return first !== null && first.kind === kind ? first : null;
+}`;
+  const run = (code: string, field = 'readonly kind: string') =>
+    check({
+      'acme/index.d.ts': 'export declare class Node { ' + field + '; child(index: number): Node | null; }',
+      'main.ts': code,
+    });
+  const report = await run(source);
+  expect(report.messages).toEqual([]);
+  expect(report.verified).toEqual(['hasChild', 'firstOf']);
+  const wrong = await run(
+    source.replace(' || result === 1', '').replace('result.kind === kind', 'result.kind !== kind'),
+  );
+  expect(wrong.messages).toEqual(['Postcondition failed', 'Postcondition failed']);
+  expect(wrong.diagnostics.map((d) => d.line)).toEqual([2, 6]);
+  const changed = await run(source.replace('first.kind === kind', 'first.child(0) !== null && first.kind === kind'));
+  expect(changed.messages).toEqual([expect.stringContaining('without another call')]);
+  const getter = await run(source, 'get kind(): string');
+  expect(getter.messages).toEqual([expect.stringContaining('kind is a getter or setter')]);
+  const mutable = await run(source, 'kind: string');
+  expect(mutable.messages).toEqual([expect.stringContaining('readonly scalar data fields')]);
+});

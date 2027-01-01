@@ -1,6 +1,6 @@
 import { bucketStep } from './bucket-results.js';
 import ts from 'typescript';
-import { frozenValue, iterationTable, tableOf } from './constant-tables.js';
+import { frozenValue, iterationTable } from './constant-tables.js';
 import type { Expr, Scalar, Sort, Stmt } from '@verifyscript/ir';
 import {
   arrayName,
@@ -627,8 +627,9 @@ function searchTable(lowering: Lowering, node: ts.ForOfStatement, binding: ts.Bi
   if (lowering.projected || !ts.isIdentifier(node.expression)) return;
   const d = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
   if (!d || !ts.isVariableDeclaration(d) || !constants.has(d)) return;
-  const table = tableOf(d);
-  const entries = typeof table === 'object' && iterationTable(d, table);
+  const table = constantTable(node.expression, checker, constants);
+  if (!table) return;
+  const entries = iterationTable(d, table);
   if (!entries) return;
   const body = ts.isBlock(node.statement) ? node.statement.statements : [node.statement];
   const first = body[0];
@@ -637,9 +638,28 @@ function searchTable(lowering: Lowering, node: ts.ForOfStatement, binding: ts.Bi
     !first ||
     !ts.isIfStatement(first) ||
     first.elseStatement ||
-    !ts.isReturnStatement(first.thenStatement)
+    !(
+      ts.isReturnStatement(first.thenStatement) ||
+      (entries.records &&
+        ts.isBlock(first.thenStatement) &&
+        first.thenStatement.statements.length === 1 &&
+        ts.isReturnStatement(first.thenStatement.statements[0]!))
+    )
   )
     fail(node, 'Search a list of functions or patterns with if (test) return value');
+  if (entries.records) {
+    const reads = entries.records.get(binding);
+    if (!reads) return;
+    return table.entries.flatMap(({ row }) => {
+      for (const read of reads) {
+        const field = row!.entries.findLast((e) => e.name === read.name.text)!;
+        lowering.updates.set(read, lowering.expression(field.value, new Map(), executable));
+      }
+      const made = lowering.statement(first, new Map(scope));
+      for (const read of reads) lowering.updates.delete(read);
+      return made;
+    });
+  }
   if (entries.functions) {
     const symbol = checker.getSymbolAtLocation(binding)!;
     return entries.functions.flatMap((fn) => {

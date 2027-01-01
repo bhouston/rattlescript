@@ -6,7 +6,15 @@ import { intersectionFields, jsdocFields } from './records.js';
 import { arrayType, scalarIn } from './declared-sorts.js';
 import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { hasContractTag, isClause, trustedBody } from './contract-expression.js';
-import { contractClass, isStaticMember, otherClass, plainClass } from './methods.js';
+import {
+  contractClass,
+  constantFieldName,
+  fieldMixin,
+  freshSymbol,
+  isStaticMember,
+  otherClass,
+  plainClass,
+} from './methods.js';
 import { memberKey, moduleWrites, returnsOnly, storing } from './module-writes.js';
 import { boundArrow, resolveSymbol, importsOne } from './module-scope.js';
 import { mayDerive } from './patches.js';
@@ -378,7 +386,12 @@ function context(
     if (!ts.isVariableStatement(s) || (s.declarationList.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
       continue;
     for (const d of s.declarationList.declarations) {
-      if (!ts.isIdentifier(d.name) || !d.initializer || !closed(d.initializer)) continue;
+      if (!ts.isIdentifier(d.name) || !d.initializer) continue;
+      if (freshSymbol(d.initializer)) {
+        text += 'const ' + d.name.getText() + ' = Symbol();\n';
+        continue;
+      }
+      if (!closed(d.initializer)) continue;
       if (d.type && d.type.kind !== ts.SyntaxKind.NumberKeyword) continue;
       text += 'const ' + d.name.getText() + ' = ' + d.initializer.getText() + ';\n';
     }
@@ -967,8 +980,15 @@ export function classesAsJavaScript(
     }
     if (scalar) document(cls, ['@scalar ' + scalar]);
     for (const [i, clause] of (cls.heritageClauses ?? []).entries())
-      if (clause.token === ts.SyntaxKind.ExtendsKeyword) typeSyntax(clause, twin.heritageClauses![i]!);
-      else remove(clause);
+      if (clause.token === ts.SyntaxKind.ExtendsKeyword) {
+        const base = clause.types[0]!.expression;
+        const mixin = fieldMixin(base, cls);
+        if (!mixin) typeSyntax(clause, twin.heritageClauses![i]!);
+        else {
+          edits.push({ start: base.getStart(), end: base.end, text: mixin.name });
+          edits.push({ start: cls.members.pos, end: cls.members.pos, text: mixin.fields });
+        }
+      } else remove(clause);
     for (const member of cls.members) {
       if (
         ts.isMethodDeclaration(member) &&
@@ -998,6 +1018,8 @@ export function classesAsJavaScript(
           ? member.initializer
           : undefined;
       if (ts.isPropertyDeclaration(member) && !arrow) {
+        const key = constantFieldName(member);
+        if (key) edits.push({ start: member.name.getStart(), end: member.name.end, text: key });
         const last = source.text[member.end - 1] === ';' ? member.end - 1 : member.end;
         const start = dropped ? (member.type ?? member.exclamationToken ?? member.name).end : last;
         // Without it, a field named `get` or `set` would join the next member.
