@@ -77,14 +77,13 @@ export function less(v: View): number { return v.level; }`);
     expect(report.messages).toEqual(['v.a can be undefined', 'Postcondition failed']);
   });
 
-  test('a method and a write are errors at the use', async () => {
+  test('a public field write is allowed while a method call is refused', async () => {
     const { verified, messages } = await check(`export class View { width = 1; area(): number { return 1; } }
 ${read()}export function area(v: View): number { return v.area(); }
 export function set(v: View): number { v.width = 2; return 1; }`);
-    expect(verified).toEqual(['width']);
+    expect(verified).toEqual(['width', 'set']);
     expect(messages).toEqual([
       expect.stringContaining('Unsupported top-level class'),
-      expect.stringContaining('View is a class, and only its methods can change an instance'),
       expect.stringContaining('v.area is a function of an object parameter'),
     ]);
   });
