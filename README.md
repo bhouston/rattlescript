@@ -7,11 +7,16 @@
   <a href="https://www.npmjs.com/package/verifyscript"><img src="https://img.shields.io/npm/v/verifyscript" alt="npm version"></a>
   <a href="https://www.npmjs.com/package/verifyscript"><img src="https://img.shields.io/npm/dw/verifyscript" alt="npm downloads"></a>
   <a href="https://github.com/bhouston/verifyscript/actions/workflows/main-ci.yml?query=branch%3Amain"><img src="https://github.com/bhouston/verifyscript/actions/workflows/main-ci.yml/badge.svg?branch=main&amp;event=push" alt="CI on main"></a>
-  <a href="https://verifyscript.org/"><img src="https://raw.githubusercontent.com/bhouston/verifyscript/verifyscript-badges/verified.svg" alt="Verified IR, core and CLI declarations"></a>
   <a href="https://github.com/bhouston/verifyscript/actions/workflows/coverage.yml"><img src="https://raw.githubusercontent.com/bhouston/verifyscript/verifyscript-badges/coverage.svg" alt="Test line coverage"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <a href="https://verifyscript.org/"><img src="https://img.shields.io/badge/docs-VerifyScript-blue" alt="Documentation"></a>
   <a href="https://discord.gg/vSYc5CfRWH"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
+</p>
+<p align="center">
+  <a href="CONTRIBUTING.md#self-verification"><img src="https://raw.githubusercontent.com/bhouston/verifyscript/verifyscript-badges/verified.svg" alt="Verified IR, core and CLI declarations"></a>
+  <a href="CONTRIBUTING.md#self-verification"><img src="https://raw.githubusercontent.com/bhouston/verifyscript/verifyscript-badges/core.svg" alt="Declarations verified with core proofs"></a>
+  <a href="CONTRIBUTING.md#self-verification"><img src="https://raw.githubusercontent.com/bhouston/verifyscript/verifyscript-badges/conditional.svg" alt="Declarations verified under assumptions"></a>
+  <a href="CONTRIBUTING.md#self-verification"><img src="https://raw.githubusercontent.com/bhouston/verifyscript/verifyscript-badges/strength.svg" alt="Share of verified contracts that are exact without repeating the body"></a>
 </p>
 <br/>
 
