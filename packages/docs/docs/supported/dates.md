@@ -91,8 +91,8 @@ export function startOfUTCDay(date: Date): number {
 
 **Limits.**
 
-- A second name for the local, a use in a nested function, a call to a trusted function and putting the date in another value are rejected. Pass `d.getTime()` instead.
-- A call that returns a `Date` can share the same object. Use it directly in a final `return read(d)` outside a block such as `try`.
+- A second name for the local, a use in a nested function and putting the date in another value are rejected. Pass `d.getTime()` instead.
+- A function returning a `Date` with `@fresh` can take a local date even after a setter. This includes trusted functions that neither retain nor change the argument. A call that returns a `Date` without this tag can share the same object. Use it directly in a final `return read(d)` outside a block such as `try`.
 - The result of a setter is unsupported. A function that returns the `Date` cannot change it in a `finally` block.
 - In a `try` block, a setter can reach the handler even with a literal argument, as in `e.setTime(8)`, because the proof covers a full stack, as with [other calls](statements.md#try-catch-and-finally). The date keeps its previous time on that path, and an abstract counterexample identifies the interrupted setter and line under `$throw`. A call such as `e.setTime(compute())` can also stop while evaluating the argument.
 - Only the range of the new time is known for a year or a month above one million in size, and for another argument above one billion.
