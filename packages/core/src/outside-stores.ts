@@ -267,7 +267,11 @@ export function outsideStores(
     return ts.isPropertyDeclaration(member) ? all && node === member : all || hasContractTag(member);
   };
   const known = (type: ts.Type) => !(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown));
-  const classOf = (type: ts.Type) => type.getSymbol()?.declarations?.find(ts.isClassLike);
+  const classes = new Map<ts.Type, ts.ClassLikeDeclaration | undefined>();
+  const classOf = (type: ts.Type) => {
+    if (!classes.has(type)) classes.set(type, type.getSymbol()?.declarations?.find(ts.isClassLike));
+    return classes.get(type);
+  };
   const related = (a: ts.ClassLikeDeclaration, b: ts.ClassLikeDeclaration) =>
     a === b || mayDerive(a, b, checker) || mayDerive(b, a, checker);
   const constraint = (type: ts.Type) => checker.getBaseConstraintOfType(type) ?? type;
@@ -615,7 +619,40 @@ export function outsideStores(
       return answer;
     };
   };
-  const overlapsGiven = remembered((type, other) => overlaps(type, other));
+  /**
+   * Takes the types of a list that fit another type out of the ones that are left. The answers are bits, because the
+   * same types of the conversions are compared with thousands of others.
+   */
+  const taking = (list: ts.Type[], compare: (type: ts.Type, other: ts.Type) => boolean) => {
+    const size = Math.ceil(list.length / 32);
+    const rows = new Map<ts.Type, { asked: Uint32Array; fits: Uint32Array }>();
+    const places = (word: number, bits: number) => {
+      const found: number[] = [];
+      for (let rest = bits; rest; rest &= rest - 1) found.push(word * 32 + 31 - Math.clz32(rest & -rest));
+      return found;
+    };
+    return () => {
+      const left = new Uint32Array(size).fill(~0);
+      if (list.length % 32) left[size - 1] = 2 ** (list.length % 32) - 1;
+      return (other: ts.Type): ts.Type[] => {
+        let row = rows.get(other);
+        if (!row) rows.set(other, (row = { asked: new Uint32Array(size), fits: new Uint32Array(size) }));
+        const { asked, fits: fitting } = row;
+        const taken: ts.Type[] = [];
+        for (let word = 0; word < size; word++) {
+          const bits = left[word]!;
+          for (const i of places(word, bits & ~asked[word]!))
+            if (compare(list[i]!, other)) fitting[word]! |= 1 << (i % 32);
+          asked[word]! |= bits;
+          for (const i of places(word, bits & fitting[word]!)) taken.push(list[i]!);
+          left[word]! &= ~fitting[word]!;
+        }
+        return taken;
+      };
+    };
+  };
+  let takingNamed: ReturnType<typeof taking> | undefined;
+  let takingShapes: ReturnType<typeof taking> | undefined;
   const seesGiven = remembered(sees);
   const disguises = new Map<ts.Type, Set<ts.Type>>();
   const namedDisguises = new Map<ts.Type, Set<ts.Type>>();
@@ -627,26 +664,24 @@ export function outsideStores(
     if (!others) {
       const found = (others = new Set([owner]));
       const { named, shapes } = conversions();
-      const [rest, open] = [new Set(named.keys()), new Set(namedOnly ? [] : shapes.keys())];
+      takingNamed ??= taking(
+        [...named.keys()],
+        (from, other) => names(from, other) || (dictionary(from) && dictionary(other) && sees(from, other)),
+      );
+      takingShapes ??= taking([...shapes.keys()], (from, other) => overlaps(from, other));
+      const [takeNamed, takeShapes] = [takingNamed(), takingShapes()];
       const add = (types: Set<ts.Type>) => {
         for (const to of [...types].flatMap(partsOf))
           if (!found.has(to) && (namedOnly || to.isIntersection() || !overlaps(to, owner))) found.add(to);
       };
       // An object can get a type in more than one step.
       for (const other of found) {
-        const any = dictionary(other);
-        for (const from of rest)
-          if ((names(from, other) || (any && dictionary(from) && sees(from, other))) && rest.delete(from))
-            add(named.get(from)!);
-        if (any) continue;
-        // All the others come from the conversions, which are the same for each owner.
-        const overlapping = other === owner ? overlaps : overlapsGiven;
-        for (const from of open) if (overlapping(from, other) && open.delete(from)) add(shapes.get(from)!);
+        for (const from of takeNamed(other)) add(named.get(from)!);
+        if (!namedOnly && !dictionary(other)) for (const from of takeShapes(other)) add(shapes.get(from)!);
       }
       cache.set(owner, others);
     }
-    for (const other of others)
-      if (namedOnly ? names(type, other) : (other === owner ? sees : seesGiven)(type, other)) return true;
+    for (const other of others) if ((namedOnly ? names : other === owner ? sees : seesGiven)(type, other)) return true;
     return false;
   }
 

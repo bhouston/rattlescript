@@ -511,6 +511,8 @@ export function copiedValues(
     return found;
   };
   const maxMemberDepth = 4;
+  /** The fewest expressions in a search that is worth sharing. */
+  const minHub = 500;
   /** How many members a path can read from a value of a type: none if the type shows that the first one is not there. */
   const memberDepth = (type: ts.Type, name: string, level = 0): number => {
     if (type.isUnion()) return Math.max(...type.types.map((part) => memberDepth(part, name, level)));
@@ -613,6 +615,13 @@ export function copiedValues(
     return !!initializer && value !== initializer && !modifies(value.parent);
   };
   const allows = (key: string | Keys, name: string) => (typeof key === 'string' ? key === name : key.includes(name));
+  const variables = new Map<ts.Node, ts.Declaration | undefined>();
+  /** The declaration that a name refers to. The searches ask for the same names again and again. */
+  const variableOf = (node: ts.Node) => {
+    if (!ts.isIdentifier(node)) return;
+    if (!variables.has(node)) variables.set(node, declarationOf(node, checker));
+    return variables.get(node);
+  };
   /** What a declaration gives the variable of a name, and what other code does. */
   const givenToVariable = <K extends Keys>(d: ts.Declaration, path: Path<K>, keys = true): Read<K>[] => {
     const own = (flows.get(d) ?? [])
@@ -700,7 +709,7 @@ export function copiedValues(
     }
     if (ts.isNewExpression(node)) return calledBy(node).library ? all(...(node.arguments ?? [])) : [];
     if (ts.isIdentifier(node)) {
-      const d = declarationOf(node, checker);
+      const d = variableOf(node);
       return d ? givenToVariable(d, path, keys) : [];
     }
     if (!isAccess(node)) return [];
@@ -807,13 +816,15 @@ export function copiedValues(
       : isOpen(type) || !!checker.getIndexInfosOfType(type).length || collection.test(type.symbol?.name);
   const rootsByNode = new Map<ts.Node, Set<ts.Node>>();
   /** The variables, the fields and the new objects that an expression can name. */
-  const rootsOf = (node: ts.Node) => {
+  const rootsOf = (expression: ts.Node) => {
+    // All the mentions of a variable name the same objects.
+    const node = variableOf(expression) ?? expression;
     const known = rootsByNode.get(node);
     if (known) return known;
     const found = new Set<ts.Node>();
-    for (const origin of ts.isExpression(node) ? findOrigins(node) : [node]) {
+    for (const origin of ts.isExpression(expression) ? findOrigins(expression) : [expression]) {
       const name = ts.isPropertyAccessExpression(origin) ? origin.name : origin;
-      const own = ts.isIdentifier(name) ? declarationOf(name, checker) : undefined;
+      const own = variableOf(name);
       found.add(own ?? (origin.kind === ts.SyntaxKind.ThisKeyword ? thisOf(origin) : origin));
     }
     rootsByNode.set(node, found);
@@ -832,16 +843,25 @@ export function copiedValues(
   };
   const objectOf = ({ object }: MemberStore) => (ts.isExpression(object) ? unwrap(object) : object);
   const sameTyped = new Map<ts.Type, Map<MemberStore[], number[]>>();
+  const typesOfStores = new Map<MemberStore[], Map<ts.Type, number[]>>();
   /** The stores of a list to an object of a type that can be the given one. Neither type is open. */
   const storesByType = (own: ts.Type, list: MemberStore[]) => {
     let lists = sameTyped.get(own);
     if (!lists) sameTyped.set(own, (lists = new Map()));
     let places = lists.get(list);
     if (!places) {
-      places = list.flatMap((store, i) => {
-        const other = limitOf(objectOf(store));
-        return !isOpen(other) && maySame(own, other) ? [i] : [];
-      });
+      let byType = typesOfStores.get(list);
+      if (!byType) {
+        typesOfStores.set(list, (byType = new Map()));
+        for (const [i, store] of list.entries()) {
+          const other = limitOf(objectOf(store));
+          if (isOpen(other)) continue;
+          const same = byType.get(other);
+          if (same) same.push(i);
+          else byType.set(other, [i]);
+        }
+      }
+      places = [...byType].flatMap(([other, same]) => (maySame(own, other) ? same : [])).sort((a, b) => a - b);
       lists.set(list, places);
     }
     return places;
@@ -932,54 +952,92 @@ export function copiedValues(
       spreads.some(({ expression }) => expression === read[0]) ? copiedRead(read[0] as ts.Expression) : read,
     );
   };
-  /** The expressions that give a value, on the way from its origin to a place. */
-  const findOrigins = (value: ts.Expression, aliased = false): ts.Expression[] => {
+  // Keep paths with different first names apart. A computed first key can cover
+  // several names, so check it too. An empty path covers every member.
+  type Visits = {
+    type: ts.Type;
+    named: Map<string, Path<Keys>[]>;
+    computed: Path<Keys>[];
+    prefixes?: Read<Keys>[];
+  };
+  const isCovered = ({ named, computed }: Visits, path: Path<Keys>) => {
+    const coversPath = (prefix: Path<Keys>) =>
+      prefix.length <= path.length && prefix.every((key, i) => covers(key, path[i]!));
+    const [first] = path;
+    return computed.some(coversPath) || (typeof first === 'string' && !!named.get(first)?.some(coversPath));
+  };
+  /** One search. `from` is the step that led to a read, and `hits` counts how often a value is found again. */
+  type Step = { node: ts.Node; isWhole: boolean; from: Step | undefined; leads?: true };
+  type Walk = { found: ts.Expression[]; whole: Set<ts.Node>; visited: Map<ts.Node, Visits>; hub?: Hub | undefined };
+  /**
+   * A search that others share. Values of type `any` connect thousands of expressions, and almost each search gets to
+   * all of them. An expression in `core` leads to the start of this search and the start leads to it, so both have the
+   * same origins.
+   */
+  type Hub = Walk & { start: ts.Expression; core: Set<ts.Node>; types?: Set<ts.Type> };
+  let hub: Hub | undefined;
+  let hubTries = 0;
+  const walkFrom = (value: ts.Expression, aliased: boolean, own?: Hub, hits?: Map<ts.Node, number>): Walk => {
     const found: ts.Expression[] = [];
     const whole = new Set<ts.Node>();
+    const expanded = new Set<ts.Node>();
     const searched: Searched = new Map();
-    // Keep paths with different first names apart. A computed first key can cover
-    // several names, so check it too. An empty path covers every member.
-    type Visits = {
-      type: ts.Type;
-      named: Map<string, Path<Keys>[]>;
-      computed: Path<Keys>[];
-      prefixes?: Read<Keys>[];
-    };
     const visited = new Map<ts.Node, Visits>();
-    let pending: Read<Keys>[] = [[value, []]];
+    const shared = aliased && !own ? hub : undefined;
+    const target = own ?? shared;
+    let joined: Hub | undefined;
+    // All the steps that lead to an expression in the core lead to the start of the hub.
+    const leadsToHub = (from: Step | undefined) => {
+      for (let step = from; step && target && !step.leads; step = step.from) {
+        step.leads = true;
+        if (step.isWhole && (own ? whole : target.whole).has(step.node)) target.core.add(step.node);
+      }
+    };
+    let pending: [read: Read<Keys>, from: Step | undefined][] = [[[value, []], undefined]];
     while (pending.length) {
       const reads = pending;
       pending = [];
-      for (const [given, path] of reads) {
+      for (const [[given, path], from] of reads) {
         if (path.length > maxMemberDepth) continue;
         const node = ts.isExpression(given) ? unwrap(given) : given;
-        if (whole.has(node)) continue;
         const first = path[0];
+        if (first === undefined && target?.core.has(node)) {
+          leadsToHub(from);
+          if (shared) joined = shared;
+        }
+        if (whole.has(node) || joined?.whole.has(node)) {
+          hits?.set(node, (hits.get(node) ?? 0) + 1);
+          continue;
+        }
+        const step: Step | undefined = target && { node, isWhole: first === undefined, from };
+        const add = (next: Read<Keys>[]) => {
+          for (const read of next) pending.push([read, step]);
+        };
         if (first === undefined) {
           whole.add(node);
           visited.delete(node);
           if (ts.isExpression(node)) found.push(node);
-          pending.push(
-            ...(aliased
-              ? [...wholeSources(node), ...putIn(node, path, searched)]
-              : sourcesOf<Keys>(node, path, grouped)),
-          );
+          // All the mentions of a variable get the same values, and many stores can give it one.
+          const variable = variableOf(node);
+          if (!variable || !expanded.has(variable))
+            add(aliased ? wholeSources(node) : sourcesOf<Keys>(node, path, grouped));
+          if (variable) expanded.add(variable);
+          if (aliased) add(putIn(node, path, searched));
           continue;
         }
 
+        const other = joined?.visited.get(node);
+        if (other && isCovered(other, path)) continue;
         let seen = visited.get(node);
         if (!seen) {
           seen = { type: typeOf(node), named: new Map(), computed: [] };
           visited.set(node, seen);
         }
-        const coversPath = (prefix: Path<Keys>) =>
-          prefix.length <= path.length && prefix.every((key, i) => covers(key, path[i]!));
-        if (seen.computed.some(coversPath)) continue;
+        if (isCovered(seen, path)) continue;
         let checked = path;
         if (typeof first === 'string') {
           if (path.length > depthOf(seen.type, first)) continue;
           const named = seen.named.get(first);
-          if (named?.some(coversPath)) continue;
           if (named) named.push(path);
           else seen.named.set(first, [path]);
         } else {
@@ -989,20 +1047,40 @@ export function copiedValues(
           if (keys.length !== first.length) checked = [keys, ...path.slice(1)];
         }
 
-        if (aliased) pending.push(...putIn(node, checked, searched));
+        if (aliased) add(putIn(node, checked, searched));
         // Literals and variable assignments consume path components. Other reads
         // only prepend names. Resolve those prefixes once per node and search.
         if (ts.isObjectLiteralExpression(node) || ts.isIdentifier(node)) {
-          pending.push(...sourcesOf<Keys>(node, checked, grouped));
+          add(sourcesOf<Keys>(node, checked, grouped));
           continue;
         }
         const prefixes = (seen.prefixes ??= sourcesOf<Keys>(node, [], grouped));
-        for (const [next, prefix] of prefixes)
-          if (prefix.length + checked.length <= maxMemberDepth)
-            pending.push([next, prefix.length ? [...prefix, ...checked] : checked]);
+        add(
+          prefixes
+            .filter(([, prefix]) => prefix.length + checked.length <= maxMemberDepth)
+            .map(([next, prefix]) => [next, prefix.length ? [...prefix, ...checked] : checked]),
+        );
       }
     }
-    return found;
+    return { found, whole, visited, hub: joined };
+  };
+  /** The expressions that give a value, on the way from its origin to a place. */
+  const findOrigins = (value: ts.Expression) => walkFrom(value, false).found;
+  /** The origins of a value, also through another name of an object. Searches can share a part. */
+  const aliasedOrigins = (value: ts.Expression): Walk => {
+    const hits = hub || hubTries > 2 ? undefined : new Map<ts.Node, number>();
+    const walk = walkFrom(value, true, undefined, hits);
+    if (!hits || walk.whole.size < minHub) return walk;
+    // Most searches get to the value without a known type that this one found most often.
+    hubTries++;
+    let start: ts.Expression | undefined;
+    for (const [node, n] of hits)
+      if (ts.isExpression(node) && isOpen(limitOf(node)) && n > (start ? hits.get(start)! : 0)) start = node;
+    if (!start) return walk;
+    const own: Hub = { start, core: new Set([start]), found: [], whole: new Set(), visited: new Map() };
+    Object.assign(own, walkFrom(start, true, own));
+    if (own.whole.size >= minHub) hub = own;
+    return walk;
   };
   files.forEach(collect);
   let countedRoots = -1;
@@ -1012,7 +1090,11 @@ export function copiedValues(
     countedRoots = count;
     rootsByNode.clear();
     storesByRoot.clear();
+    hub = undefined;
+    hubTries = 0;
   };
+  const typesOf = (found: ts.Expression[]) =>
+    new Set(found.flatMap((origin) => (isAny(origin) ? [] : partsOf(typeOf(origin)))));
   let before: number;
   // A function that a parameter holds is known only after the calls that pass it.
   do {
@@ -1034,9 +1116,9 @@ export function copiedValues(
           if (!members.has(key)) members.set(key, { declaration, name: symbol.name });
         }
       };
-      const types = new Set<ts.Type>();
-      for (const origin of findOrigins(receiver, true))
-        if (!isAny(origin)) for (const part of partsOf(typeOf(origin))) types.add(part);
+      const { found, hub: shared } = aliasedOrigins(receiver);
+      const own = typesOf(found);
+      const types = shared ? new Set([...own, ...(shared.types ??= typesOf(shared.found))]) : own;
       for (const type of types) {
         if (name !== undefined) addMember(checker.getPropertyOfType(type, name));
         else checker.getPropertiesOfType(type).forEach(addMember);
@@ -1046,11 +1128,15 @@ export function copiedValues(
   } while (count > before);
   forgetRoots();
 
-  const origins = new Map<ts.Expression, ts.Expression[]>();
-  const originsOf = (value: ts.Expression) => {
-    const found = origins.get(value) ?? findOrigins(value, true);
-    origins.set(value, found);
-    return found;
+  const origins = new Map<ts.Expression, Walk>();
+  /** Whether a test holds for an origin of a value, also through another name of an object. */
+  const someOrigin = (value: ts.Expression, test: (origin: ts.Expression) => boolean) => {
+    let walk = origins.get(value);
+    if (!walk) {
+      const { found, hub: shared } = aliasedOrigins(value);
+      origins.set(value, (walk = { found, whole: new Set(), visited: new Map(), hub: shared }));
+    }
+    return walk.found.some(test) || !!walk.hub?.found.some(test);
   };
 
   const isAnyType = (type: ts.Type | undefined) => !!type && !!(type.flags & ts.TypeFlags.Any);
@@ -1065,6 +1151,15 @@ export function copiedValues(
     });
   /** Whether a path of members, or an element before it, leads through elements of the type any. */
   const readsAnyElement = (type: ts.Type, path: readonly string[], isElement: boolean): boolean => {
+    let known = anyElementReads.get(type);
+    if (!known) anyElementReads.set(type, (known = new Map()));
+    const key = JSON.stringify([isElement, path]);
+    let reads = known.get(key);
+    if (reads === undefined) known.set(key, (reads = findsAnyElement(type, path, isElement)));
+    return reads;
+  };
+  const anyElementReads = new Map<ts.Type, Map<string, boolean>>();
+  const findsAnyElement = (type: ts.Type, path: readonly string[], isElement: boolean): boolean => {
     if (isElement && hasAnyElements(type)) return true;
     const [name, ...rest] = path;
     if (name === undefined) return false;
@@ -1273,5 +1368,5 @@ export function copiedValues(
       for (const id of visited) clean.add(id);
     };
   };
-  return { copied, originsOf, uncheckedElement, hasAnyElements };
+  return { copied, someOrigin, uncheckedElement, hasAnyElements };
 }

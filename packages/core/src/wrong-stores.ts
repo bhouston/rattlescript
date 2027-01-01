@@ -2589,26 +2589,18 @@ export function wrongStores(
           othersOf(initial).every((use) => use && ts.isExpressionStatement(outermost(use).parent))
         )
           return false;
-        return flows()
-          .originsOf(from)
-          .some((node) => {
-            if (node === from) return false;
-            // A fresh literal assigned directly to the wider type has no narrower alias yet.
-            const [target] = ts.isCallExpression(node) && reflected(node) === 'assign' ? node.arguments : [node];
-            const contextual = target && ts.isObjectLiteralExpression(target) && checker.getContextualType(node);
-            return contextual ? mayFitType(contextual, owner, true) : mayFit(node, owner, true);
-          });
+        return flows().someOrigin(from, (node) => {
+          if (node === from) return false;
+          // A fresh literal assigned directly to the wider type has no narrower alias yet.
+          const [target] = ts.isCallExpression(node) && reflected(node) === 'assign' ? node.arguments : [node];
+          const contextual = target && ts.isObjectLiteralExpression(target) && checker.getContextualType(node);
+          return contextual ? mayFitType(contextual, owner, true) : mayFit(node, owner, true);
+        });
       }
       const holds = (one: FieldChange['object']) => (cls ? mayHold(one, cls, subclasses, checker) : shape!.fits(one));
       if (holds(object) || (from !== object && holds(from))) return true;
       // A variable or a parameter of type `any` holds what the code gives it.
-      return (
-        !ts.isClassLike(from) &&
-        isAny(from) &&
-        flows()
-          .originsOf(from)
-          .some((one) => !isAny(one) && holds(one))
-      );
+      return !ts.isClassLike(from) && isAny(from) && flows().someOrigin(from, (one) => !isAny(one) && holds(one));
     };
     /** `Object.create(null) as T` has no members, so it counts as an object with a required one only if code reads it so. */
     const isUnread = (object: FieldChange['object']) => {
@@ -2650,9 +2642,7 @@ export function wrongStores(
       };
       if (fits(typeAt(origin(given), checker))) return true;
       // The code can have got the object under a type that says less.
-      return flows()
-        .originsOf(given)
-        .some((node) => mayBe(node) && fits(typeAt(node, checker)));
+      return flows().someOrigin(given, (node) => mayBe(node) && fits(typeAt(node, checker)));
     };
     /** Whether the type of a calculated key is a type parameter, such as `K extends keyof Size`. */
     const isOpen = ({ node }: FieldChange) =>
