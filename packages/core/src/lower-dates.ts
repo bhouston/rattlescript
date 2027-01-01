@@ -241,14 +241,22 @@ export function dateValue(lowering: Lowering, node: ts.Expression, scope: Scope,
     const name = lowering.freshCallbackBinding();
     const operand: Expr = { kind: 'var', name, loc };
     // Keep the number unchanged, including -0. Only a Date reads the clipped time value.
+    const date: Expr = { kind: 'test', test: 'instanceof', of: 'Date', operand, loc };
     const body: Expr = {
       kind: 'conditional',
       loc,
-      test: { kind: 'test', test: 'instanceof', of: 'Date', operand, loc },
+      test: date,
       yes: { kind: 'date', of: 'time', operand, loc },
       else: convertAny(operand, 'float64', true),
     };
-    return { sort: 'float64', expr: { kind: 'binding', name, value, body, loc } };
+    // A cast can hide a bigint. Unlike Number(x), unary plus throws for it.
+    const is = (of: string): Expr => ({ kind: 'test', test: 'typeof', of, operand, loc });
+    const primitive: Expr = { kind: 'binary', op: '||', left: is('number'), right: is('string'), loc };
+    const check = {
+      expr: { kind: 'binary', op: '||', left: date, right: primitive, loc } as Expr,
+      message: 'Unary plus requires a Date, a number or a string here',
+    };
+    return { sort: 'float64', expr: { kind: 'binding', name, value, body, check, loc } };
   }
   if (ts.isBinaryExpression(node) && /^[<>]=?$/.test(node.operatorToken.getText())) {
     const left = time(node.left);
