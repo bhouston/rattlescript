@@ -2149,3 +2149,38 @@ export const tiling = ${call ?? 'new Tiling(rect)'};`,
     if (!safe) expect(messages.join()).toContain('Field width');
   },
 );
+
+test('Object.assign on a dictionary only invalidates a nested field when the dictionary can receive it (#2740)', async () => {
+  const checkRoot = (comparison: string, change = '') =>
+    fieldProject({
+      'main.ts': `export function merge(target: Record<string, unknown>, extra: Record<string, unknown>): void {
+  Object.assign(target, extra);
+}
+interface Input { root: string; store?: { id: string; folder?: string } }
+/** @ensures fallback: input.store !== undefined || result ${comparison} input.root */
+export function editRoot(input: Input): string {
+  if (!input.store) return input.root;
+  const { id, folder } = input.store;
+  return folder ?? id;
+}
+${change}`,
+    });
+  expect((await checkRoot('===')).verified).toContain('editRoot');
+  const wrong = await checkRoot('!==');
+  expect(wrong.diagnostics).toContainEqual(
+    expect.objectContaining({
+      line: 5,
+      clause: 'fallback',
+      message: 'Postcondition failed',
+      counterexample: expect.anything(),
+    }),
+  );
+  const aliased = await checkRoot(
+    '===',
+    'export function change(input: Input) { if (input.store) merge(input.store, { id: 1 }); }',
+  );
+  expect(aliased.verified).not.toContain('editRoot');
+  expect(aliased.diagnostics.some((d) => d.message.includes('Field store.id is given a value of another type'))).toBe(
+    true,
+  );
+});
