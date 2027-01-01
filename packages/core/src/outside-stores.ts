@@ -362,18 +362,22 @@ export function outsideStores(
     // A conversion can have an optional union as its result. Only an object type remains on the left.
     // Every string literal presents the members of String to it, and likewise for numbers.
     if (strictNulls && owner.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) return false;
-    if (owner.flags === ts.TypeFlags.StringLiteral) owner = checker.getStringType();
-    if (owner.flags === ts.TypeFlags.NumberLiteral) owner = checker.getNumberType();
-    const [a, b] = [classOf(type), classOf(owner)];
+    const compared =
+      owner.flags === ts.TypeFlags.StringLiteral
+        ? checker.getStringType()
+        : owner.flags === ts.TypeFlags.NumberLiteral
+          ? checker.getNumberType()
+          : owner;
+    const [a, b] = [classOf(type), classOf(compared)];
     if (a && b) return related(a, b);
-    if (fits(type, owner)) return true;
+    if (fits(type, compared)) return true;
     // An interface can fit a generic class for some arguments, but no array or `Map` is an object of one.
-    const [cls, other] = a ? [a, owner] : [b, type];
+    const [cls, other] = a ? [a, compared] : [b, type];
     const container = checker.isArrayLikeType(other) || isCollection(other);
     if (cls && !container) return fitsClass(cls, other);
     if (cls?.typeParameters) return !!cls.heritageClauses;
     // `T[]` can be any array, and `Map<K, V>` any `Map`.
-    const [from, to] = [type, owner] as ts.TypeReference[];
+    const [from, to] = [type, compared] as ts.TypeReference[];
     if (!from!.target || from!.target !== to!.target) return false;
     const elements = checker.getTypeArguments(to!);
     return checker
