@@ -162,6 +162,7 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
+import { pathMember, pathValue } from './lower-path.js';
 import { counterCache } from './module-cache.js';
 import { forgetPage } from './page-state.js';
 import { matchRead, matchReads, patternArgument } from './lower-matches.js';
@@ -850,6 +851,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       sort: 'boolean',
       expr: { kind: 'apply', name: '#build.__DEV__', sort: 'boolean', args: [], fresh: true, loc: location(node) },
     };
+  const pathResult = pathValue(lowering, node, scope, mode);
+  if (pathResult) return pathResult;
   const ofModule = moduleVariable(lowering, node, scope, mode);
   if (ofModule) return ofModule;
   if (
@@ -3339,6 +3342,17 @@ export function lower(
     if (use.module && library) {
       if (use.name === '*' && use.node === node)
         fail(node, 'A namespace import can only be used to name its exports, as in m.f()');
+      if (
+        !type &&
+        use.module.text === 'node:path' &&
+        (pathMember(node, checker) ||
+          (ts.isPropertyAccessExpression(node.parent) &&
+            node.parent.expression === node &&
+            pathMember(node.parent, checker)))
+      ) {
+        if (!library.approves(use.module.text)) fail(node, 'The contracts of node:path are not approved');
+        return;
+      }
       const from = use as LibraryUse;
       try {
         if (type) declaration = schemaTypeName(use.symbol, checker) ?? library.declaration(from, true);
