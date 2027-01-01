@@ -48,6 +48,7 @@ interface Context {
   passed: ReturnType<typeof unsetNames>;
   /** If this is given, the search is for the copies of values of another type, and not for fields without a value. */
   wrong?: WrongField | undefined;
+  self?: { method: ts.FunctionLikeDeclaration; receiver: ts.ClassDeclaration } | undefined;
 }
 /** The name of any element of an array in a path of members. */
 export const element = '[]';
@@ -678,7 +679,7 @@ export function unsetField(
   { symbol, object }: { symbol: ts.Symbol | undefined; object: ts.Node | undefined },
   /** Where the code reads it. */
   read: ts.Node,
-  { checker, unset }: Context,
+  { checker, unset, self, passed }: Context,
 ): string | undefined {
   const field = symbol?.valueDeclaration;
   // A class can contain other objects with fields.
@@ -703,7 +704,24 @@ export function unsetField(
     object?.kind === ts.SyntaxKind.ThisKeyword &&
     ts.findAncestor(read, (n) => ts.isFunctionLike(n) && !ts.isArrowFunction(n));
   if (code && 'body' in code && setsField(code.body as ts.Block | undefined, symbol!.name, read)) return;
-  return unset(cls.getSourceFile().fileName, cls.name.text, symbol!.name, 'copy');
+  const problem = unset(cls.getSourceFile().fileName, cls.name.text, symbol!.name, 'copy');
+  if (!problem || !self || code !== self.method || !self.receiver.name || !ts.isSourceFile(self.receiver.parent))
+    return problem;
+  // A structurally compatible base or sibling can reach the same call.
+  // Use the receiver only if those objects cannot stand in for it.
+  const type = checker.getTypeAtLocation(self.receiver);
+  if (
+    checker.isTypeAssignableTo(checker.getTypeAtLocation(cls), type) ||
+    passed.derived.some(
+      (sibling) =>
+        sibling !== self.receiver &&
+        mayDerive(sibling, cls, checker) &&
+        !mayDerive(sibling, self.receiver, checker) &&
+        checker.isTypeAssignableTo(checker.getTypeAtLocation(sibling), type),
+    )
+  )
+    return problem;
+  return unset(self.receiver.parent.fileName, self.receiver.name.text, symbol!.name, 'copy');
 }
 
 // Elements of a fixed argument list, including a tuple written as `[x] as const`.
@@ -903,6 +921,7 @@ function unsetSource(
   /** The type of the place that gets the value. */
   target?: ts.Type,
   seen = new Set<ts.Node>(),
+  mayBeUnset = false,
 ): string | undefined {
   const { checker, passed } = context;
   // For `{ ...copy, size: 1 }`, the members of the whole object count, and not those of the copy.
@@ -927,7 +946,19 @@ function unsetSource(
     if (ts.isObjectLiteralExpression(read) || ts.isArrayLiteralExpression(read))
       for (const item of ts.isObjectLiteralExpression(read) ? contents(read) : read.elements) {
         const inside = ts.isSpreadElement(item) ? item.expression : item;
-        const nested = unsetSource(inside, context, checker.getContextualType(inside), seen);
+        const member = checker.getContextualType(inside);
+        // An optional slot can be absent. Its own required children cannot.
+        // Check a shared initializer again when another slot requires a value.
+        const key = ts.isPropertyAssignment(inside.parent) && memberKey(inside.parent.name);
+        const to = target && checker.getNonNullableType(target);
+        const slot = key && to && !to.isUnion() && to.getProperty(key);
+        const mayOmit =
+          !!slot &&
+          !!member &&
+          !(member.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) &&
+          allowsUnset(member, context) &&
+          allowsUnset(checker.getTypeOfSymbol(slot), context);
+        const nested = unsetSource(inside, context, member, mayOmit ? new Set(seen) : seen, mayOmit);
         if (nested) return nested;
       }
     if (context.wrong && ts.isNonNullExpression(read)) {
@@ -956,7 +987,7 @@ function unsetSource(
       (field &&
         (context.wrong
           ? wrongRead(read, arrays.has(read) ? [element] : [], context.wrong, checker)
-          : unsetField(field, read, context)));
+          : !mayBeUnset && unsetField(field, read, context)));
     if (found) return found;
   }
 }
@@ -1025,7 +1056,8 @@ export function unsetNames(
   const members = new Map<ts.Symbol | ts.Node, Map<string, string>>();
   const callbacks = new Map<ts.Symbol, Set<ts.FunctionLikeDeclaration>>();
   const overrides = new Map<string, ts.MethodDeclaration[]>();
-  for (const cls of files.flatMap(derivedClasses))
+  const derived = files.flatMap(derivedClasses);
+  for (const cls of derived)
     for (const method of cls.members) {
       if (!ts.isMethodDeclaration(method) || !method.body) continue;
       const name = memberKey(method.name);
@@ -1033,7 +1065,7 @@ export function unsetNames(
     }
   /** The declarations of what the code gives a value of the type `void`, which can be anything. */
   const voids = new Set<ts.Node>();
-  const known = { values: passed, members, callbacks, overrides, voids };
+  const known = { values: passed, members, callbacks, overrides, voids, derived };
   const context: Context = { checker, unset, passed: known, wrong };
   let memberCount = 0;
   const remember = (object: ts.Symbol | ts.Node, key: string, message: string) => {
@@ -1296,7 +1328,12 @@ function wrongResult(
   result: Result,
   context: Context,
   /** The functions on the way here, each with the overload of the call. */
-  seen: (Omit<Result, 'value'> & { fn: ts.Node; declared: ts.Node | undefined; branch?: ts.ReturnStatement })[] = [],
+  seen: (Omit<Result, 'value'> & {
+    fn: ts.Node;
+    declared: ts.Node | undefined;
+    branch?: ts.ReturnStatement;
+    receiver?: ts.ClassDeclaration | undefined;
+  })[] = [],
   dereferenced = false,
 ): string | undefined {
   const { value, defined: replaced, awaited } = result;
@@ -1330,21 +1367,36 @@ function wrongResult(
       }
     }
   }
-  return direct && wrongBody(direct);
+  if (!direct || context.wrong || !ts.isMethodDeclaration(direct.fn)) return direct && wrongBody(direct);
+  const access = ts.isCallExpression(value) ? value.expression : value;
+  const object = ts.isPropertyAccessExpression(access) && access.expression;
+  const cls =
+    object &&
+    (object.kind === ts.SyntaxKind.ThisKeyword || object.kind === ts.SyntaxKind.SuperKeyword
+      ? context.self?.receiver
+      : checker.getTypeAtLocation(object).symbol?.valueDeclaration);
+  return wrongBody(direct, cls && ts.isClassDeclaration(cls) ? cls : undefined);
 
-  function wrongBody({
-    fn,
-    declared,
-  }: {
-    fn: ts.FunctionLikeDeclaration;
-    declared: ts.SignatureDeclaration;
-  }): string | undefined {
+  function wrongBody(
+    {
+      fn,
+      declared,
+    }: {
+      fn: ts.FunctionLikeDeclaration;
+      declared: ts.SignatureDeclaration;
+    },
+    cls?: ts.ClassDeclaration,
+  ): string | undefined {
     if (!fn?.body || ('asteriskToken' in fn && fn.asteriskToken)) return;
     const signature = checker.getSignatureFromDeclaration(declared as ts.SignatureDeclaration);
     if (!signature) return;
     const awaits = !!(ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async);
     // `??` replaces no promise of an async function, whatever is in it.
     const defined = replaced && (!awaits || awaited);
+    const receiver =
+      cls && ts.isClassDeclaration(fn.parent) && cls !== fn.parent && mayDerive(cls, fn.parent, checker)
+        ? cls
+        : undefined;
     // A call with an empty or unknown key must still inspect the fallback, even after a literal call.
     const branch = declared !== fn && direct?.fn === fn ? guardedReturn(value, fn, checker) : undefined;
     if (
@@ -1354,11 +1406,13 @@ function wrongResult(
           s.declared === declared &&
           s.defined === defined &&
           s.awaited === awaited &&
-          s.branch === branch,
+          s.branch === branch &&
+          s.receiver === receiver,
       )
     )
       return;
-    seen.push({ fn, declared, defined, awaited, branch });
+    seen.push({ fn, declared, defined, awaited, branch, receiver });
+    const inside = { ...context, self: receiver ? { method: fn, receiver } : undefined };
     const typeOf = (type: ts.Type) => (awaits && checker.getAwaitedType(type)) || type;
     const target = typeOf(checker.getReturnTypeOfSignature(signature));
     // The type `() => void` takes any function, but the body of `function f(): void` cannot return a value.
@@ -1373,10 +1427,10 @@ function wrongResult(
       const plain = result && plainValue(result, target, checker);
       if (plain) return checker.typeToString(plain);
       if (result && (!defined || context.wrong) && !allowsUnset(target, context))
-        if (unsetSource(result, context, target) && !(declared === fn && returnsLiteralArgument(value, fn, checker)))
+        if (unsetSource(result, inside, target) && !(declared === fn && returnsLiteralArgument(value, fn, checker)))
           return 'undefined';
       for (const inner of result ? results(result, checker, { defined, awaited: awaits || awaited }) : []) {
-        const found = wrongResult(inner, context, seen);
+        const found = wrongResult(inner, inside, seen);
         if (found) return found;
       }
     };

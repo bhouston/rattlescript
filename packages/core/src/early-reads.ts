@@ -3080,6 +3080,28 @@ function walk(
       const after = set;
       set = before;
       assume(test!, false, self);
+      // If this direct test is false, the field is already truthy. Only
+      // retain that fact when the other branch certainly fills the field.
+      if (
+        self &&
+        ts.isIfStatement(node) &&
+        !no &&
+        ts.isPrefixUnaryExpression(node.expression) &&
+        node.expression.operator === ExclamationToken &&
+        ts.isPropertyAccessExpression(node.expression.operand)
+      ) {
+        const access = node.expression.operand;
+        const key = access.name.text;
+        if (
+          access.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          !isGetter(key) &&
+          !getters.has(key) &&
+          !setters.has(key) &&
+          !(key in Object.prototype) &&
+          after?.has(certainly(key))
+        )
+          set?.add(certainly(key));
+      }
       next(no);
       set = both(after, set);
       leaked ||= thenLeak;
