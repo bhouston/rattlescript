@@ -311,7 +311,7 @@ export default function Home() {
           <h2 id="case-studies">Bugs found in open-source projects</h2>
           <p>
             We used VerifyScript to check 67 open-source projects. We found{' '}
-            <strong>561 bugs affecting 847 functions and methods</strong> in 60 of them.
+            <strong>569 bugs affecting 855 functions and methods</strong> in 60 of them.
           </p>
           <ul className={`${styles.projects} ${styles.studies}`}>
             {siteConfig.customFields.studies.map(({ name, slug, bugs }) => (

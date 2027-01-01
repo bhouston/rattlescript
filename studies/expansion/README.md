@@ -21,6 +21,8 @@ node studies/expansion/compare.mjs "$name" "$target"
 
 For projects with a `proofs` list, the `verifyscript-contracts` branch contains the contracts. The manifest records the upstream repository, the original commit in `base`, the fork commit in `ref` and the CLI arguments. With an empty argument list, the job uses the `verify.config.js` of the fork. The job saves `study-results/fork.json`. It checks each file and function name against the list, requires a nontrivial postcondition and rejects diagnostics. Each function counts once. The Immer check erases TypeScript types with Node before checking the same function bodies in isolation.
 
+React, Understand-Anything and T3 Code run more than one check. The first uses `args`, and each entry in `moreArgs` runs another check. The runner saves the extra reports as `fork1.json`, `fork2.json` and so on. It combines the reports before checking the inventory. Keep the lists of verified functions disjoint, including any functions reached through imports. A separate TypeScript project can leave out writes from other callers, so document the assumptions on the study page.
+
 [The inventory](inventory.mjs) counts JavaScript and TypeScript function bodies in the production paths listed in `roots` on the fork. That includes methods, accessors, arrows, nested functions and callbacks. It excludes constructors, declarations without bodies and test files. The count includes any helpers extracted on the branch. The reports describe those changes and each proof's input assumptions. A proof of a helper leaves its callers and the rest of the library unchecked.
 
 The glMatrix job also checks the [output writes](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/verification/writes.mjs) on dense arrays. Its separate `writes.json` records checks of typed function bodies that omit the final return. These checks do not contribute to the verified function total.
@@ -33,8 +35,10 @@ A TypeScript type guard makes a claim about both branches. The following studies
 - gods-eye-view checks coordinate limits that the point type does not express.
 - excalidraw, hyperframes, Recordly and worldmonitor check for finite or bounded numbers, and Recharts rejects `NaN`. The type `number` also contains the rejected values.
 - deepseek-harness, hyperframes, TradingAgents and worldmonitor have record guards that exclude functions, and most of them exclude arrays too. TypeScript can give both the type `Record<string, unknown>`, through a type such as `{ length: number }`. The callers assert the record type on values that the original guard narrowed.
-- astryx excludes blank text, t3code accepts only some tag names and Understand-Anything requires a line range in ascending order.
+- astryx excludes blank text.
 - es-toolkit accepts some boxed primitives, excludes some numbers and checks both Blob and File. The weak collection predicates retain their type guards with the full `WeakKey` domain. The two type tests that expect a number after `isFinite` or `isSafeInteger` rely on the original annotations and do not type-check on this disposable copy.
+
+The t3code and Understand-Anything forks carry the boolean checks directly. The first accepts only some tag names and the second requires a line range in ascending order.
 
 ## Contracts on the original project
 
