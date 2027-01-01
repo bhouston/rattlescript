@@ -92,7 +92,7 @@ import {
 import { genericField, resultField, projectedIdentity, indexedProjection } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
-import { classCaller, scalarClassCaller } from './ts-classes.js';
+import { getterCaller, classCaller, scalarClassCaller } from './ts-classes.js';
 import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
 import { classStandIns, standInForClass } from './class-types.js';
 import {
@@ -112,6 +112,7 @@ import {
   baseOf,
   classesIn,
   derivedClasses,
+  freshWrapper,
   mayDerive,
   unseenBase,
   mayReplace,
@@ -4020,6 +4021,20 @@ export function lower(
       // The methods of a class do not matter to a function that reads its fields.
       for (const part of cls ? classFieldTypes(d, checker) : all) checkNames(part, seen);
     };
+    if (ts.isNewExpression(node.parent) && node.parent.expression === node) {
+      const cls = checker.getSymbolAtLocation(node)?.valueDeclaration;
+      if (cls && ts.isClassDeclaration(cls) && cls.parent === node.getSourceFile()) {
+        const key = freshWrapper(cls);
+        if (
+          key &&
+          [...sources, ...loaded, ...elsewhere].every((file) => {
+            const writes = foreignWrites(file);
+            return !writes.changesPrototype && !writes.accessors.has(key) && !writes.redefined.has(key);
+          })
+        )
+          return;
+      }
+    }
     const error = inheritedError(node, checker);
     if (error && files.has(error.getSourceFile())) {
       // Changing the class's prototype can replace the constructor that super calls.
@@ -4412,8 +4427,9 @@ export function lower(
         if (
           !external &&
           !isNative(file) &&
-          ts.isFunctionDeclaration(node) &&
-          (classCaller(node) || scalarClassCaller(node, checker))
+          (ts.isFunctionDeclaration(node)
+            ? classCaller(node) || scalarClassCaller(node, checker)
+            : getterCaller(topLevel(node)))
         ) {
           classes = true;
           unread.add(file);
@@ -4756,6 +4772,16 @@ export function lower(
               opaqueAsync = uses;
               continue;
             }
+          }
+          if (
+            !external &&
+            !trusted &&
+            param.type &&
+            ts.isConstructorTypeNode(param.type) &&
+            dynamicConstruction(node, checker)
+          ) {
+            params.push({ name: id, sort: 'unknown' });
+            continue;
           }
           if (!external && unreadParameter(param, checker)) {
             firstOrder(param, 'Function parameters');
@@ -5491,8 +5517,17 @@ export function lower(
           !givesPromise(node) &&
           !isGenerator(node) &&
           sort === 'unknown' &&
-          !!(result.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any)) &&
-          dynamicConstruction(node, checker, !!(result.flags & ts.TypeFlags.Unknown));
+          (!!(result.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any)) ||
+            (!fresh &&
+              isDate(result) &&
+              node.parameters[0]?.type &&
+              (ts.isConstructorTypeNode(node.parameters[0].type) ||
+                isDate(checker.getTypeAtLocation(node.parameters[0]))))) &&
+          dynamicConstruction(
+            node,
+            checker,
+            result.flags & ts.TypeFlags.Unknown ? 'unknown' : result.flags & ts.TypeFlags.Any ? 'any' : 'date',
+          );
         signatures.set(name, {
           declaration: node,
           ...(changedMap && { changedMap }),

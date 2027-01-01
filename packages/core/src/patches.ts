@@ -328,11 +328,87 @@ export function returnedBefore(use: ts.Identifier): ts.ClassLikeDeclaration | un
   return returned(own.body) ? own.parent : undefined;
 }
 
+/** A numeric wrapper can replace itself once by calling its own constructor with the flag cleared.
+ * Both paths give an instance with the same field. A subclass cannot rely on getting a subclass instance. */
+export function freshWrapper(cls: ts.ClassLikeDeclaration) {
+  if (
+    !ts.isClassDeclaration(cls) ||
+    !ts.isSourceFile(cls.parent) ||
+    !cls.name ||
+    cls.heritageClauses ||
+    decorated(cls) ||
+    assignable(cls)
+  )
+    return;
+  const ctor = constructorOf(cls);
+  if (
+    !ctor?.body ||
+    hasContractTag(ctor) ||
+    ctor.parameters.length !== 2 ||
+    ctor.parameters.some((p) => !ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken || decorated(p)) ||
+    cls.members.some((m) => m !== ctor && (!ts.isMethodDeclaration(m) || !ts.isIdentifier(m.name) || decorated(m)))
+  )
+    return;
+  const [input, flag] = ctor.parameters;
+  if (
+    (input!.type ?? ts.getJSDocType(input!))?.kind !== ts.SyntaxKind.NumberKeyword ||
+    (flag!.type ?? ts.getJSDocType(flag!))?.kind !== ts.SyntaxKind.BooleanKeyword
+  )
+    return;
+  const [store, branch, ...rest] = ctor.body.statements;
+  if (
+    !store ||
+    !ts.isExpressionStatement(store) ||
+    !branch ||
+    !ts.isIfStatement(branch) ||
+    rest.length ||
+    branch.elseStatement ||
+    !ts.isIdentifier(branch.expression) ||
+    bindingOf(branch.expression) !== flag!.name
+  )
+    return;
+  const write = store.expression;
+  if (
+    !ts.isBinaryExpression(write) ||
+    write.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !ts.isPropertyAccessExpression(write.left) ||
+    write.left.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+    !ts.isIdentifier(write.left.name) ||
+    !ts.isIdentifier(write.right) ||
+    bindingOf(write.right) !== input!.name
+  )
+    return;
+  if (ts.getJSDocType(store)?.kind !== ts.SyntaxKind.NumberKeyword) return;
+  const key = write.left.name.text;
+  if (key === '__proto__' || key === 'constructor' || cls.members.some((m) => m.name?.getText() === key)) return;
+  const arm = branch.thenStatement;
+  const line = ts.isBlock(arm) && arm.statements.length === 1 ? arm.statements[0]! : arm;
+  const value = ts.isReturnStatement(line) && line.expression;
+  if (
+    !value ||
+    !ts.isNewExpression(value) ||
+    !ts.isIdentifier(value.expression) ||
+    bindingOf(value.expression) !== cls.name ||
+    value.arguments?.length !== 2 ||
+    value.arguments[1]!.kind !== ts.SyntaxKind.FalseKeyword
+  )
+    return;
+  const arg = value.arguments[0]!;
+  if (
+    !ts.isPrefixUnaryExpression(arg) ||
+    arg.operator !== ts.SyntaxKind.MinusToken ||
+    !ts.isIdentifier(arg.operand) ||
+    bindingOf(arg.operand) !== input!.name
+  )
+    return;
+  return key;
+}
+
 /** Why the objects that `new` makes can be other ones than the class describes. */
 export function replaced(cls: ts.ClassLikeDeclaration, given = false): string | undefined {
   if (decorated(cls)) return `${nameOf(cls)} has a decorator, which can replace the class`;
   const body = constructorOf(cls)?.body;
-  if (body && returns(body, true) && !(given && returnsGiven(cls)))
+  if (body && returns(body, true) && !(given && (returnsGiven(cls) || freshWrapper(cls))))
     return `The constructor of ${nameOf(cls)} returns a value, which can be any object`;
 }
 
@@ -920,4 +996,67 @@ export function staticValue(scope: StaticScope, key: string, inherited: boolean)
   const change = staticChange(scope, key, inherited);
   if (change) throw new Error(`The value of ${label} is unknown here, because ${change}`);
   return field.initializer.getText();
+}
+
+/** A private list with no access to the array itself. Readonly alone would still allow a push through an alias. */
+export function staticStrings(scope: StaticScope, key: string): string[] | undefined {
+  const { cls, files } = scope;
+  const field = cls.members.find((m) => isStaticMember(m) && m.name && memberKey(m.name) === key);
+  if (
+    !field ||
+    !ts.isPropertyDeclaration(field) ||
+    !field.initializer ||
+    !ts.isArrayLiteralExpression(field.initializer)
+  )
+    return;
+  const elements = [...field.initializer.elements];
+  const flags = ts.getCombinedModifierFlags(field);
+  if (
+    !(flags & ts.ModifierFlags.Private) ||
+    !(flags & ts.ModifierFlags.Readonly) ||
+    !elements.length ||
+    !elements.every(ts.isStringLiteral) ||
+    [cls, field].some(decorated) ||
+    cls.members.some(
+      (m) =>
+        isStaticMember(m) &&
+        m !== field &&
+        (!ts.isMethodDeclaration(m) || !ts.isIdentifier(m.name) || m.name.text === key || decorated(m)),
+    ) ||
+    staticChange(scope, key, true)
+  )
+    return;
+  const escape = (node: ts.Node): boolean => {
+    if (node === field || ts.isTypeNode(node)) return false;
+    if (ts.isIdentifier(node) && node.text === key) {
+      const read = node.parent;
+      if (
+        !ts.isPropertyAccessExpression(read) ||
+        read.name !== node ||
+        read.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+        ts.findAncestor(read, ts.isClassLike) !== cls
+      )
+        return true;
+      const use = read.parent;
+      if (ts.isSpreadElement(use) && ts.isArrayLiteralExpression(use.parent)) return false;
+      return !(
+        ts.isPropertyAccessExpression(use) &&
+        use.name.text === 'includes' &&
+        ts.isCallExpression(use.parent) &&
+        use.parent.expression === use
+      );
+    }
+    // A computed key or reflection can read a private TypeScript field at run time.
+    if (
+      (ts.isElementAccessExpression(node) && !ts.isNumericLiteral(node.argumentExpression)) ||
+      (ts.isStringLiteral(node) && node.text === key) ||
+      ts.isSpreadAssignment(node) ||
+      ts.isObjectBindingPattern(node) ||
+      (ts.isIdentifier(node) && ['Object', 'Reflect', 'eval', 'Function'].includes(node.text))
+    )
+      return true;
+    return ts.forEachChild(node, escape) === true;
+  };
+  if (files.some((file) => foreignWrites(file).properties.has('includes') || escape(file))) return;
+  return elements.map((e) => e.text);
 }

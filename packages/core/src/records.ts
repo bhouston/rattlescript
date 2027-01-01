@@ -330,11 +330,12 @@ export function filledRecord(node: ts.SignatureDeclaration, checker: ts.TypeChec
   return { cast, fields, first, last, values };
 }
 
-/** Required scalar data properties of an inline JSDoc type.
+/** Scalar properties of an inline JSDoc type. Methods can also return optional fields.
  * A fresh literal cannot share mutable storage with its inputs. */
 export function jsdocFields(
   type: ts.TypeNode | undefined,
   numeric: Sort,
+  optional = false,
   checker?: ts.TypeChecker,
 ): Field[] | undefined {
   if (!type || !ts.isTypeLiteralNode(type) || !type.members.length) return;
@@ -345,7 +346,7 @@ export function jsdocFields(
       !ts.isPropertySignature(prop) ||
       !ts.isIdentifier(prop.name) ||
       !prop.type ||
-      prop.questionToken ||
+      (prop.questionToken && (!optional || prop.name.text in Object.prototype)) ||
       prop.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ReadonlyKeyword) ||
       prop.name.text === '__proto__' ||
       prop.name.text !== prop.name.getText() ||
@@ -366,7 +367,11 @@ export function jsdocFields(
                 ? 'bigint'
                 : undefined;
     if (!sort) return;
-    fields.push({ name: prop.name.text, sort });
+    fields.push(
+      prop.questionToken
+        ? { name: prop.name.text, sort: nullable(sort, { null: false, undefined: true }), optional: true }
+        : { name: prop.name.text, sort },
+    );
   }
   return fields;
 }
