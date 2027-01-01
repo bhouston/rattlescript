@@ -443,3 +443,30 @@ export function wide(counts: ReadonlyMap<string, int>): number { return byte(cou
     expect.stringContaining('Precondition failed calling byte'),
   ]);
 });
+
+test.each([
+  [
+    '<T>(values: ReadonlySet<T>): Set<T>',
+    'const out = new Set<T>(); for(const key of values) out.add(key); return out;',
+  ],
+  [
+    '<K>(values: ReadonlyMap<K, number>): Map<K, number>',
+    'const out = new Map<K, number>(); for (const [k, v] of values) out.set(k, v); return out;',
+  ],
+])('copy unconstrained keys %s', async (signature, body) => {
+  const code = `/** @ensures empty: values.size > 0 || result.size === 0 */
+export function copy${signature} { ${body} }`;
+  expect(await check(code)).toMatchObject({ verified: ['copy'], diagnostics: [] });
+  expect((await check(code.replace('===', '!=='))).diagnostics).toMatchObject([
+    { clause: 'empty', message: expect.stringMatching(/^Postcondition failed/), counterexample: expect.any(Object) },
+  ]);
+});
+
+test('a readonly map with any keys and values still has a size', async () => {
+  const code = `/** @ensures length: result === values.size */
+export function size(values: ReadonlyMap<any, any>): number { return values.size; }`;
+  expect(await check(code)).toMatchObject({ verified: ['size'], diagnostics: [] });
+  expect((await check(code.replace('===', '!=='))).diagnostics).toMatchObject([
+    { clause: 'length', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+});
