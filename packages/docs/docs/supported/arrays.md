@@ -147,7 +147,7 @@ export function firstX(ring: number[][]): number {
 **Limits.**
 
 - The function can only read the array and its rows.
-- A row cannot be returned, passed to a function or used with an array method such as `ring[0].every`. Read its elements by index.
+- Copy a row with `rows[0].slice()`. Use a literal or a named integer for the row index and prove it is in bounds. Returning or passing the original row and calling methods such as `ring[0].every` are unsupported.
 - A call cannot pass an array literal of arrays.
 - The numbers have the type `number` or `int`, not a range such as `uint8`, and no element can be `null` or `undefined`.
 - An array of arrays of arrays, such an array in a field, and one in a class method or a function that [changes an object](../vts/records.md#change-a-record) are unsupported.

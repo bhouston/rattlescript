@@ -18,6 +18,7 @@ import { builtIn } from './extensions.js';
 import { promiseAll, refuseStarted, startedMap } from './lower-await.js';
 import type { ArrayMethod, ArraySort, Expr, Fn, Scalar, Sort, Stmt } from '@verifyscript/ir';
 import {
+  identities,
   instantiateSort,
   arrayOf,
   children,
@@ -60,6 +61,7 @@ import {
   elementPath,
   firstField,
   objectKeys,
+  rowSort,
   recordPath,
   refuseUnclaimed,
   there,
@@ -1189,6 +1191,36 @@ export function arrayValue(
     ['map', 'flatMap', 'filter', 'slice', 'sort', 'toSorted'].includes(node.expression.name.text)
   ) {
     const method = node.expression.name.text;
+    const row = plainName(node.expression.expression);
+    if (
+      method === 'slice' &&
+      !node.arguments.length &&
+      !node.typeArguments &&
+      ts.isElementAccessExpression(row) &&
+      !ts.isOptionalChain(row) &&
+      ts.isIdentifier(row.expression)
+    ) {
+      const rows = recordPath(lowering, row.expression, scope, mode);
+      const cell = rows?.array && rowSort(rows.sort);
+      if (rows && cell && !rows.nil && !rows.when && !rows.index) {
+        const index = lowering.expected(row.argumentExpression, scope, mode, 'number');
+        if (index.kind !== 'literal' && !(index.kind === 'var' && !index.guard))
+          fail(row.argumentExpression, 'Bind the row index to a constant before copying a row');
+        const sort = arrayOf(cell);
+        const at = (name: string): Expr => ({ kind: 'index', name, index, loc });
+        if (target && target !== sort) fail(node, 'The copy must keep the row element type');
+        return {
+          sort,
+          expr: {
+            kind: 'rowCopy',
+            loc,
+            sort,
+            length: at(rows.name + '[].length'),
+            identity: at(identities(rows.name)),
+          },
+        };
+      }
+    }
     // The elements of filter and slice are those of the array before it.
     const from = method === 'map' || method === 'flatMap' ? undefined : target;
     const source = receiver(lowering, node.expression.expression, scope, mode, naming, from);
@@ -1322,7 +1354,9 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
     case 'external':
       return isArray(expr.spec.sort as Sort);
     default:
-      return ['elements', 'join', 'slice', 'matchLengths', 'parts', 'keys', 'pick', 'sorted'].includes(expr.kind);
+      return ['rowCopy', 'elements', 'join', 'slice', 'matchLengths', 'parts', 'keys', 'pick', 'sorted'].includes(
+        expr.kind,
+      );
   }
 }
 
