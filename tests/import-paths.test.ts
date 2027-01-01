@@ -78,6 +78,25 @@ test('.. means the index file of the parent folder', async () => {
 });
 
 // Every tool looks for a file first, so a folder with source code does not matter.
+test('the URL of the current module is an unknown string', async () => {
+  const run = (claim: string, extra = '') =>
+    check(
+      {
+        'src/a.ts': `${extra}
+/** @ensures ${claim} */
+export function isThisFile(url: string): boolean {
+  return url !== '' && import.meta.url === url;
+}`,
+      },
+      { lib: ['esnext', 'dom'] },
+    );
+  expect(await run("url !== '' || !result")).toMatchObject({ verified: ['isThisFile'], messages: [] });
+  expect((await run('!result')).messages.join()).toContain('Postcondition failed');
+  expect((await run('!result', 'export const meta = import.meta;')).messages.join()).toContain(
+    'module can change import.meta',
+  );
+});
+
 test('a source file wins over a folder of the same name, as in Node.js', async () => {
   const files = { 'src/a.ts': use('./b'), 'src/b.ts': id(1), 'src/b/index.ts': id(2) };
   const { dir, ...report } = await check(files, { module: 'nodenext', moduleResolution: 'nodenext' }, 'commonjs');
@@ -555,23 +574,4 @@ test.each<[string, Files, object]>([
   expect(
     (await run(1, { 'package.json': JSON.stringify({ browser: { ['./' + path]: './evil.js' } }) })).verified,
   ).toEqual([]);
-});
-
-test('the URL of the current module is an unknown string', async () => {
-  const run = (claim: string, extra = '') =>
-    check(
-      {
-        'src/a.ts': `${extra}
-/** @ensures ${claim} */
-export function isThisFile(url: string): boolean {
-  return url !== '' && import.meta.url === url;
-}`,
-      },
-      { lib: ['esnext', 'dom'] },
-    );
-  expect(await run("url !== '' || !result")).toMatchObject({ verified: ['isThisFile'], messages: [] });
-  expect((await run('!result')).messages.join()).toContain('Postcondition failed');
-  expect((await run('!result', 'export const meta = import.meta;')).messages.join()).toContain(
-    'module can change import.meta',
-  );
 });

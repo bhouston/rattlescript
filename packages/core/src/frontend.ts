@@ -2996,8 +2996,8 @@ export function lower(
         d &&
         sources.includes(d.getSourceFile()) &&
         isModuleValue(d) &&
-        !constants.has(d) &&
         !writeOnlyMap(node, checker) &&
+        !constants.has(d) &&
         numberVariable(d, checker) !== undefined
       )
         if (
