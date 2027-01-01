@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
+import { expectProofPair } from './proof-pair.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-number-text-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -61,6 +62,21 @@ test.each([false, true])('unary plus on a string is Number (isolated %s)', async
   expect(await plus('result === result')).toBe('Postcondition failed');
 });
 
+test.each([
+  [10, '99'],
+  [16, 'ff'],
+] as const)('parseInt of two code units in radix %i', async (radix, text) => {
+  const limit = Number.parseInt(text, radix);
+  const property = `Number.isNaN(result) || result <= ${limit}`;
+  await expectProofPair({
+    source: `/** @ensures target: ${property} */
+export function subject(text: string) { return parseInt(text.slice(0, 2), ${radix}); }`,
+    property,
+    replacement: `text !== '${text}' || result < ${limit}`,
+    witness: { text: JSON.stringify(text), $result: String(limit) },
+  });
+});
+
 const digits = 'implies(/^[0-9]{2}$/.test(text), Number.isInteger(result) && 0 <= result && result <= 99)';
 test.each([
   ['Number(text)', digits, 'subject'],
@@ -68,6 +84,11 @@ test.each([
   ['Number(text)', digits.replace('99', '98'), 'Postcondition failed'],
   ['parseInt(text, 10)', digits.replace('0 <=', '0 <'), 'Postcondition failed'],
   ['parseInt(text, 16)', digits, '!'],
+  ['Number.parseInt(text, 16)', 'implies(text.length <= 3, Number.isNaN(result) || result >= -4095)', 'subject'],
+  ['parseInt(text, 16)', "implies(text === '-f', Number.isNaN(result) || result >= 0)", 'Postcondition failed'],
+  ['parseInt(text, 16)', "implies(text === '', result <= 255)", 'Postcondition failed'],
+  ['parseInt(text, 16)', "implies(text === '100', Number.isNaN(result) || result <= 255)", 'Postcondition failed'],
+  ['parseInt(text, 16)', 'implies(/^[0-9a-f]{2}$/.test(text), 0 <= result && result <= 255)', 'subject'],
   ['parseInt(text, 10)', 'implies(/^[0-9]$/.test(text), result >= 0 && result <= 9)', 'subject'],
   // Only a minus sign gives a negative value or -0. It can also be in the exponent.
   ['Number(text)', "result >= 0 || Number.isNaN(result) || text.includes('-')", 'subject'],
