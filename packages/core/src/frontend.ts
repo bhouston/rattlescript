@@ -1367,6 +1367,63 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       `${node.expression.getText()} is a function of an object parameter, whose behavior is unknown. Call a checked function with the fields that it needs`,
     );
   }
+  // [x].flat() contains x itself on the scalar arm, or the elements
+  // of x on the array arm. Neither arm reads the other representation.
+  if (
+    !member &&
+    ts.isCallExpression(node) &&
+    !node.questionDotToken &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    !node.expression.questionDotToken &&
+    node.expression.name.text === 'includes' &&
+    node.arguments.length === 1 &&
+    ts.isIdentifier(node.arguments[0]!)
+  ) {
+    const flat = node.expression.expression;
+    if (
+      ts.isCallExpression(flat) &&
+      !flat.questionDotToken &&
+      !flat.arguments.length &&
+      ts.isPropertyAccessExpression(flat.expression) &&
+      !flat.expression.questionDotToken &&
+      flat.expression.name.text === 'flat' &&
+      ts.isArrayLiteralExpression(flat.expression.expression) &&
+      flat.expression.expression.elements.length === 1
+    ) {
+      const item = flat.expression.expression.elements[0]!;
+      if (ts.isIdentifier(item)) {
+        const own = lowering.nameOf(item);
+        const name = arrayIn(own);
+        if (
+          scope.get(name) === 'string[]' &&
+          lowering.optionalArrays.has(name) &&
+          scope.get(own) === 'unknown' &&
+          scope.get(lowering.irName(node.arguments[0]!)) === 'string'
+        ) {
+          const site = location(node);
+          const arg = lowering.expression(node.arguments[0]!, scope, mode);
+          const test = lowering.isThere(name, site);
+          const yes = lowering.where(name, () => search(lowering, node, scope, mode, name, 'string[]', 'includes'));
+          return {
+            sort: 'boolean',
+            expr: {
+              kind: 'conditional',
+              test,
+              yes: yes.expr,
+              else: {
+                kind: 'binary',
+                op: '===',
+                left: { kind: 'var', name: own, loc: site },
+                right: arg.expr,
+                loc: site,
+              },
+              loc: site,
+            },
+          };
+        }
+      }
+    }
+  }
   if (
     !member &&
     ts.isCallExpression(node) &&

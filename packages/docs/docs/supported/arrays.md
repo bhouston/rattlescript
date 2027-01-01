@@ -54,6 +54,10 @@ export function swap(xs, i, j) {
 
 `Object.is` handles `NaN` and distinguishes negative zero from positive zero. Replacing the final `saved` with `xs[i]` copies the same value into both positions and fails the check. The body can also be the statement `[xs[i], xs[j]] = [xs[j], xs[i]];`, which reads both values before it writes the first one. Such a pattern has only elements or fields on the left, and as many values on the right.
 
+For a parameter `names: string | string[]`, `[names].flat().includes(name)` tests equality on a single string and membership on an array.
+
+An array spread can select a fallback for an optional list with `??` or copy a fixed tuple field whose elements have the same scalar type.
+
 ## Spread into Math.min and Math.max
 
 In a function body, `Math.min` and `Math.max` accept one spread of a dense numeric array of any length, also between other arguments.
@@ -123,6 +127,8 @@ export function suffix(n: number): string {
 - The fallback is checked like any other expression, so its own reads need a valid index. In `xs[i] || xs[j] || other`, only `other` does.
 - In a class method, the index must always be in bounds.
 - The check assumes a dense array with no custom numeric properties outside its range or on its prototype.
+
+A private constant array of numeric pairs supports a column projection such as `zones.map(([, to]) => to)` when all uses select a column and no row can escape.
 
 ## Arrays of arrays
 
