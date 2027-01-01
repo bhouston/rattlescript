@@ -2240,3 +2240,32 @@ export const tiling = ${call ?? 'new Tiling(rect)'};`,
     if (!safe) expect(messages.join()).toContain('Field width');
   },
 );
+
+test.each([
+  ['export function inspect(o: Record<string, string[]>, k: string) { const list = o[k]; return list.length; }', true],
+  ['export function expose(r: Renderer) { const found: any = r.runners; return found; }', false],
+  [
+    'export function expose(r: Renderer, k: string) { const o: Record<string, Runners> = {runners:r.runners}; const found = o[k]; return found as any; }',
+    false,
+  ],
+  [
+    'export function expose(r: Renderer, k: string) { const o: Record<string, any> = r; const found = o[k]; return found; }',
+    false,
+  ],
+])('a runner dictionary and a texture object (#3108): %s', async (use, safe) => {
+  const result = await run({
+    'main.ts': `import './renderer.js';
+type Texture = { classId: number; format: number };
+/** @ensures result === true */
+export function claim(t: Texture): boolean { return typeof t.classId === 'number'; }`,
+    'renderer.ts': `class Runner { constructor(public name: string) {} }
+type Runners = { [key in "start"|"stop"]: Runner } & { [key: ({} & string) | ({} & symbol)]: Runner };
+export class Renderer {
+  readonly runners: Runners = Object.create(null) as Runners;
+  add(...keys: string[]) { keys.forEach(k => { this.runners[k] = new Runner(k); }); }
+  clear() { Object.values(this.runners).forEach(r => r.name = ""); }
+}
+${use}`,
+  });
+  expect(result.verified.includes('claim'), result.messages.join('\n')).toBe(safe);
+});
