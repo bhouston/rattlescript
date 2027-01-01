@@ -267,41 +267,38 @@ function independentCall(user: ts.ClassDeclaration, base: ts.ClassDeclaration, a
   const block = at.parent.parent.parent;
   if (!ts.isBlock(block)) return false;
   const method = block.parent;
-  if (!ts.isMethodDeclaration(method) || method.parent !== user || hasContractTag(method)) return false;
-  // Only direct stores of an argument followed by return this, without a helper call.
+  if (
+    !ts.isMethodDeclaration(method) ||
+    method.parent !== user ||
+    hasContractTag(method) ||
+    ts.getModifiers(method)?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword)
+  )
+    return false;
+  // A checked body can return the receiver or use its own data. A helper call on
+  // the receiver, an alias, or a getter could lead back to the discarded call.
+  const depends = (node: ts.Node): boolean => {
+    if (node.kind === ts.SyntaxKind.SuperKeyword) return true;
+    if (node.kind !== ts.SyntaxKind.ThisKeyword) return !!ts.forEachChild(node, depends);
+    const owner = node.parent;
+    if (ts.isReturnStatement(owner)) return false;
+    if (!ts.isPropertyAccessExpression(owner) || owner.expression !== node) return true;
+    if (ts.isCallExpression(owner.parent) && owner.parent.expression === owner) return true;
+    const declarations = checker.getSymbolAtLocation(owner.name)?.declarations;
+    return (
+      !declarations?.some(
+        (d) => ts.isPropertyDeclaration(d) || ts.findAncestor(d, ts.isConstructorDeclaration)?.parent === user,
+      ) ||
+      declarations.some(
+        (d) =>
+          ts.findAncestor(d, ts.isClassLike) !== user ||
+          !(ts.isPropertyDeclaration(d) || ts.isBinaryExpression(d) || ts.isPropertyAccessExpression(d)),
+      )
+    );
+  };
   const checked = user.members.filter(hasContractTag);
   return (
     checked.length > 0 &&
-    checked.every((member) => {
-      if (
-        !ts.isMethodDeclaration(member) ||
-        !member.body ||
-        member.parameters.length !== 1 ||
-        !ts.isIdentifier(member.parameters[0]!.name) ||
-        member.parameters[0]!.initializer ||
-        member.body.statements.length !== 2
-      )
-        return false;
-      const [store, ret] = member.body.statements;
-      if (
-        !store ||
-        !ret ||
-        !ts.isExpressionStatement(store) ||
-        !ts.isReturnStatement(ret) ||
-        ret.expression?.kind !== ts.SyntaxKind.ThisKeyword
-      )
-        return false;
-      const assignment = store.expression;
-      return (
-        ts.isBinaryExpression(assignment) &&
-        assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-        ts.isPropertyAccessExpression(assignment.left) &&
-        assignment.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
-        !checker.getSymbolAtLocation(assignment.left.name)?.declarations?.some(ts.isAccessor) &&
-        ts.isIdentifier(assignment.right) &&
-        assignment.right.text === member.parameters[0]!.name.text
-      );
-    })
+    checked.every((m) => (ts.isMethodDeclaration(m) || ts.isAccessor(m)) && !!m.body && !depends(m))
   );
 }
 
@@ -409,7 +406,7 @@ function rewriteProgram(
       const used = usedClasses(node, checker, files).members.find(({ cls, at }) => {
         if (!early.has(cls)) return false;
         // A method-only root has no initialization of its own. An early read on a sibling
-        // cannot supply this receiver to a discarded call outside the checked setters.
+        // cannot supply this receiver to a discarded call outside the checked methods.
         return !independentCall(node, cls, at, checker);
       });
       if (used) return [{ node, problem: early.get(used.cls)! }];

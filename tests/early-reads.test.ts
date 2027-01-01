@@ -1573,10 +1573,22 @@ test('an unused inherited call does not connect an isolated setter to an early r
   const run = (s: string) => check(s, { isolated: true });
   const ok = await run(source);
   expect(ok.verified, JSON.stringify(ok.diagnostics)).toEqual(['Group.setName']);
+  const read = await run(
+    source.replace(
+      'dispose() {',
+      `/** @returns {string}
+     * @ensures result === this.name */
+    read() { return this.name; }
+    dispose() {`,
+    ),
+  );
+  expect(read.verified.toSorted()).toEqual(['Group.read', 'Group.setName']);
   const wrong = await run(source.replace('this.name === name', 'this.name !== name'));
   expect(wrong.diagnostics.map((d) => d.message)).toContain('Postcondition failed');
   for (const bad of [
     source.replace('this.name = name;', 'this.dispatch(); this.name = name;'),
+    source.replace('this.name = name;', 'const self = this; self.dispose(); this.name = name;'),
+    source.replace('this.name = name;', 'super.dispatch(); this.name = name;'),
     source.replace("this.name = '';", "this.oops = this.name; this.name = '';"),
     source.replace('dispose() { this.dispatch(); }', 'dispose() { this.value = this.dispatch(); }'),
   ]) {
