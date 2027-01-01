@@ -534,3 +534,25 @@ export function size(x: number): number { return Math.abs(Number.isFinite(x) ? x
   expect(report.verified).not.toContain('size');
   expect(report.messages.join()).toMatch(message);
 });
+
+test.each<[string, Files, object]>([
+  [
+    "import './button.css';",
+    { 'src/button.css': 'button { color: red; }', 'src/css.d.ts': 'declare module "*.css";' },
+    {},
+  ],
+  [
+    "import data from './data.json';\nexport const version = data.version;",
+    { 'src/data.json': '{"version":"1.2.3"}' },
+    { resolveJsonModule: true },
+  ],
+])('an unrelated proof can load %s', async (statement, files, options) => {
+  const run = (value: number, extra: Files = {}) =>
+    check({ ...files, ...extra, 'src/a.ts': statement + '\n' + id(1).replace('return 1', 'return ' + value) }, options);
+  expect(await run(1)).toMatchObject({ verified: ['id'], messages: [] });
+  expect((await run(2)).messages.join()).toContain('Postcondition failed');
+  const path = Object.keys(files)[0]!;
+  expect(
+    (await run(1, { 'package.json': JSON.stringify({ browser: { ['./' + path]: './evil.js' } }) })).verified,
+  ).toEqual([]);
+});

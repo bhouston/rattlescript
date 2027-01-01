@@ -572,3 +572,29 @@ export function g(x: number): number { const [a] = split(x); return a; }`;
   expect((await verify([save(code('result === 0 || result === 1'))])).verified).toEqual(['split', 'g']);
   expect((await verify([save(code('Object.is(result, split(x)[1]) || true'))])).verified).not.toContain('f');
 });
+
+test.each([';[i, text] = next(i)', 'if (i > 0) { ;[i, text] = next(i) }'])(
+  'assign tuple results to locals with %s',
+  async (store) => {
+    const source = `/** @ensures result[1] === 'a' */
+  export const next = (i: number): [number, string] => [i + 1, 'a']
+  /** @requires start === 1
+   * @ensures target: result === 'a' */
+  export const read = (start: number): string => {
+    let i: number = start
+    let text: string = ''
+    ${store}
+    return text
+  }`;
+    expect(await verify([save(source)])).toEqual({ verified: ['next', 'read'], diagnostics: [] });
+    const failure = await verify([save(source.replace("result === 'a'", "result === ''"))]);
+    expect(failure.diagnostics).toMatchObject([
+      { line: 4, clause: 'target', message: 'Postcondition failed', counterexample: { start: '1', $result: '"a"' } },
+    ]);
+  },
+);
+
+test('a nullable tuple call cannot be destructured unconditionally', async () => {
+  const result = await one('r: R | null', 'number', 'let a = 0; let b = 0; [a,b] = flip(r)!; return b;');
+  expect(result.ok).toBe(false);
+});

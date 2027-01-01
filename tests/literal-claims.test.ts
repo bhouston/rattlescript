@@ -544,3 +544,29 @@ export function isSize(size: { readonly width: number | undefined }): size is Si
       .messages,
   ).toContain(returnBoolean);
 });
+
+test('checks a template guard contract without trusting the narrowing', async () => {
+  const code = `type Percent = \`\${number}%\`;
+/** @ensures short: implies(value.length < 2, !result) */
+export function isPercent(value: string): value is Percent {
+  return value.length > 1 && value.indexOf('%') === value.length - 1;
+}
+/** @ensures true */
+export function use(s: string): boolean { return isPercent(s); }`;
+  const good = await verify([fixture(code)]);
+  expect(good.verified).toEqual([]);
+  expect(good.diagnostics.map((d) => d.message)).toContain('Unverified callee isPercent');
+  expect(good.diagnostics).toContainEqual(
+    expect.objectContaining({ line: 4, message: expect.stringContaining('The written postconditions hold.') }),
+  );
+
+  const bad = await verify([fixture(code.replace('value.length < 2, !result', 'value.length === 0, result'))]);
+  expect(bad.verified).toEqual([]);
+  expect(bad.diagnostics).toContainEqual(
+    expect.objectContaining({
+      line: 3,
+      message: expect.stringContaining('Postcondition failed'),
+      counterexample: expect.objectContaining({ value: '""', $result: 'false' }),
+    }),
+  );
+});
