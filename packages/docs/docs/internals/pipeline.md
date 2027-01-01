@@ -331,6 +331,20 @@ For a `let` array initialized by a call or a literal and later reassigned, `lowe
 
 For a local array copy, `checkArrayBinding` checks assignments to the binding before lowering a `let` or `var` to an IR constant. A separate check handles element writes. `objectKeys` diagnoses the additional enumerability and key restrictions needed to count array indexes.
 
+`sorted` can expose only a permutation when the comparator is pure but the verifier has no ordering model. The engine relates each source index to one rank and vice versa. This covers string and bigint comparisons, pure comparator parameters and numeric blocks that normalize NaN. A direct numeric subtraction still uses the stable ordering model.
+
+A numeric key followed by `localeCompare` on two text fields uses only the permutation of source indices. Sorting may reorder equal numeric keys, so the verifier makes no stability or locale-order assumption for the pair.
+
+`created` in `record-results.ts` can sort a fresh spread copy of a record array. The sorted indices select the same source row for each field, leaving the original order intact.
+
+When `Array(n)` is filled with records, `createdLocal` creates one initially empty column per field and one for identity. During the fill loop, the allocation can appear only as an indexed store. The same index updates all columns. The loop must prove the initialized prefix reaches the allocated length before later reads.
+
+For a nested `some` that searches a string array in a record for a given text, `nestedSearch` reads the row length. An empty row cannot match. On a nonempty row, membership is an unconstrained predicate of the row position and text, since the column representation omits the strings.
+
+For `items.flatMap(item => item.tags)`, `lengthsRead` records the length of each array field. The engine models an empty or singleton source exactly for length. Otherwise the first row supplies a lower bound and the array limit supplies the upper bound. Output cells are arbitrary values of their element type.
+
+For `rows.push(makeRow())`, `recordPush` gives the checked result a name before projecting the row. An inner array literal in an inferred record has no scalar column. The verifier still evaluates its elements and checks their safety obligations.
+
 For a destructured field that defaults to an array in the same constant table, `defaultsPattern` can project just the length. It uses an arbitrary uint32 since another name may have changed the array. Scalar fields still select their individual defaults.
 
 A local constant object can be a table of literal rows when every use reads a cell directly. `localRows` also recognizes a literal string split into a row. A dynamic column lookup checks that its row key is present before selecting a value.

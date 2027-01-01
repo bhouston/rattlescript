@@ -361,6 +361,8 @@ export type Expr = { loc: Location } & (
       body: Expr;
       /** `Promise.all` waits for the calls that a `map` starts. Only the guarantees of the function are known. */
       waits?: true;
+      /** A flatMap of an array field exposes each length, without the cells. */
+      chunkLength?: true;
       /** The `map` only reads the elements as another sort, so its value is the array `name` itself. */
       same?: true;
       /** The array has the keys of a Map, and the body tests whether the element is this key. */
@@ -411,7 +413,7 @@ export type Expr = { loc: Location } & (
   // The positions of the elements of `name`, which are numbers, in the order of their values. Equal ones keep theirs.
   // If one is NaN, nothing is known about the order.
   // With `values`, the elements themselves.
-  | { kind: 'sorted'; name: string; descending: boolean; values?: true }
+  | { kind: 'sorted'; name: string; descending: boolean; values?: true; unordered?: true }
   // Array.from consumes a fresh matchAll iterator and maps each whole match to its length.
   | { kind: 'matchLengths'; operand: Expr; regex: string; floating: boolean }
   // The texts of all matches in a string, as `s.match(/a/g)` gives them. Without a match there are none.
