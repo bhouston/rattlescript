@@ -748,6 +748,17 @@ export function tagWarnings(source: ts.SourceFile) {
   return warnings;
 }
 
+/** Keep an ordinary comment from introducing types, trust or any other directive.
+ * A second clause must start its own line so that mentions in prose stay ambiguous. */
+function onlyClauses(text: string) {
+  if (text.includes('*/')) return false;
+  const lines = text.split(lineBreak);
+  return (
+    /^[\s*]*@(?:requires|ensures)\b/i.test(text) &&
+    lines.every((line) => !line.includes('@') || /^[\s*]*@(?:requires|ensures)\b[^@]*$/i.test(line))
+  );
+}
+
 /**
  * Join a run of preconditions and postconditions to the JSDoc that TypeScript already
  * sees. Only the last comment may supply types. Leave ambiguity to ignoredTags and
@@ -771,7 +782,7 @@ function attachedClauses(source: ts.SourceFile): string | undefined {
       if (!run.length && doc) {
         if (!/^[\s*]*@/.test(content)) break;
       } else {
-        if (!/^[\s*]*@(?:requires|ensures)\b[^@]*$/i.test(content) || content.includes('*/')) break;
+        if (!onlyClauses(content)) break;
         if (!doc && !/^\s/.test(content)) break;
       }
       run.push(range);
@@ -826,7 +837,7 @@ function typedClauses(source: ts.SourceFile): string | undefined {
       }
       const line = range.kind === ts.SyntaxKind.SingleLineCommentTrivia;
       const body = text.slice(range.pos + 2, range.end - (line ? 0 : 2));
-      if (!/^[\s*]*@(?:requires|ensures)\b[^@]*$/i.test(body) || body.includes('*/')) break;
+      if (!onlyClauses(body)) break;
       end = range.pos;
     }
   }
