@@ -2409,6 +2409,8 @@ test('the first helper can initialize an absent own property', async () => {
   const run = (text: string) => check(text, { isolated: true });
   const result = await run(source);
   expect(result.verified, JSON.stringify(result.diagnostics)).toContain('Base.good');
+  const full = await check(source);
+  expect(full.diagnostics.map((d) => d.message).join()).toContain('cast to number');
   for (const before of [
     'Object.assign(this,{x:undefined});',
     "Object.defineProperty(this,'x',{writable:true});",

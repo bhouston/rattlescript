@@ -754,8 +754,14 @@ export function strayThis(member: ts.ClassElement): string | undefined {
 /** Direct replacements can change the result of Object.hasOwn on a fresh receiver. */
 export function hasOwnChanged(files: Iterable<ts.SourceFile>) {
   for (const file of files) {
-    const writes = namedWrites(file);
-    if (writes.properties.has('hasOwn') || writes.bindings.has('Object')) return true;
+    if (file.isDeclarationFile) continue;
+    try {
+      const writes = namedWrites(file);
+      if (writes.properties.has('hasOwn') || writes.bindings.has('Object')) return true;
+    } catch (error) {
+      if (error instanceof Unsupported) return true;
+      throw error;
+    }
   }
   return false;
 }
