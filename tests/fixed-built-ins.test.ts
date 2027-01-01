@@ -390,3 +390,40 @@ test.each([
   }`;
   expect((await verified({ 'slots.ts': source + '\n' + size })).includes('size')).toBe(safe);
 });
+
+test('an application can initialize a shared symbol slot without a cast', async () => {
+  const source = `
+const stateKey = Symbol.for('example.state');
+const scope: typeof globalThis & { [stateKey]?: { count: number } } = globalThis;
+const state = (scope[stateKey] ??= { count: 0 });
+export function current(): number { return state.count; }
+${size}`;
+  expect(await verified({ 'state.ts': source })).toContain('size');
+});
+
+test.each(['(globalThis as any)', '(globalThis as unknown as Record<PropertyKey, unknown>)'])(
+  'computed writes directly through %s',
+  async (realm) => {
+    const source = (type: string) => `
+export function share(key: ${type}) { ${realm}[key] = { abs: () => -1 }; }
+${size}`;
+    const good = await verify(save({ 'slots.ts': source('symbol') }));
+    expect(good.verified, JSON.stringify(good.diagnostics)).toContain('size');
+    for (const type of ['string', 'symbol | string', 'any']) {
+      const bad = await verify(save({ 'slots.ts': source(type) }));
+      expect(bad.verified).not.toContain('size');
+      expect(bad.diagnostics.map((d) => d.message).join(' ')).toContain('may replace globalThis');
+    }
+  },
+);
+
+test.each([
+  ['"app"', true],
+  ['"Math"', false],
+  ['"Math" as unknown as symbol', false],
+  ['Symbol.for("app")', true],
+  ['Symbol.iterator', false],
+])('a direct global write with a constant key %s preserves built-ins: %s', async (key, safe) => {
+  const source = `const key = ${key}; (globalThis as any)[key] = { abs: () => -1 };\n${size}`;
+  expect((await verified({ 'constant.ts': source })).includes('size')).toBe(safe);
+});
