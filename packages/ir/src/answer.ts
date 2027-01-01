@@ -667,7 +667,10 @@ export class Answering {
           }
           const all = this.ctx.And(...premises, q.formula, ...problem.relaxFacts, ...limits.map(({ facts }) => facts));
           const tests = limits.flatMap(({ tests: each }) => each);
-          const relaxed = this.ctx.substitute(all, ...problem.relaxed, ...forms(tests));
+          // Resolve comparisons through safe integer projections before substituting the limits.
+          const original =
+            limits.length && problem.hasGuardedIntegers ? (restate(this.ctx, [all])?.formulas[0] ?? all) : all;
+          const relaxed = this.ctx.substitute(original, ...problem.relaxed, ...forms(tests));
           if ((await apart([relaxed as Bool])) === 'unsat') return 'unsat';
           const unit = new this.ctx.Solver();
           try {
