@@ -443,3 +443,16 @@ export function wide(counts: ReadonlyMap<string, int>): number { return byte(cou
     expect.stringContaining('Precondition failed calling byte'),
   ]);
 });
+
+test('lookup and membership of a readonly set in a map', async () => {
+  const code = `/** @ensures missing: tables.has(key) || !result
+ * @ensures result === (tables.get(key)?.has(name) === true) */
+export const hasName = (tables: ReadonlyMap<string, ReadonlySet<string>>, key: string, name: string) =>
+  tables.get(key)?.has(name) === true;`;
+  expect(await check(code)).toMatchObject({ verified: ['hasName'], diagnostics: [] });
+  for (const wrong of ['tables.has(key) || result', '!tables.has(key) || result', '!result']) {
+    expect((await check(code.replace('tables.has(key) || !result', wrong))).diagnostics).toMatchObject([
+      { clause: 'missing', message: 'Postcondition failed', counterexample: expect.any(Object) },
+    ]);
+  }
+});
