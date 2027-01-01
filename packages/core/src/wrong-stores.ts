@@ -2700,7 +2700,13 @@ export function wrongStores(
         // A caller can pass a wider interface on to another one that no longer fits the class.
         if (!target || !cls || !widerStore(store, key, target)) continue;
         const through = checker.getTypeAtLocation(store.object);
-        if (through.isClass() || !maySame(through)(checker.getTypeAtLocation(cls))) continue;
+        // TypeScript gives this a type parameter constrained to the class. mayHold already checked
+        // that class and its relatives. The parameter alone would match every class in maySame.
+        const receiver =
+          store.object.kind === ts.SyntaxKind.ThisKeyword
+            ? (checker.getBaseConstraintOfType(through) ?? through)
+            : through;
+        if (receiver.isClass() || !maySame(through)(checker.getTypeAtLocation(cls))) continue;
       }
       if (isApart.has(source) && !elsewhere!.holds(store.object, cls)) continue;
       if (!isExact(store.object)) continue;
