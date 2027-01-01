@@ -771,6 +771,8 @@ In the order proof, equal float64 values agree on `Number.isInteger`. Both zeros
 
 An array of float64 values with a changed element, or one that a condition chooses, becomes the array of the places with the same change or choice. So a read next to a changed element, such as `xs[0]` after `xs.push(a + b * i)`, depends only on the integers of the indexes.
 
+The bound `!(Math.abs(x) > k)` permits NaN. The order proof keeps this bound even when the engine includes a redundant check that `x` is a number in the comparison. In `Number.isFinite(x) ? x : other`, it excludes infinities and NaN from the first branch and includes the full range of the fallback. This can establish that a bounded angle stays finite after conversion to radians.
+
 The actual calculation is one of the possible functions, so an unsatisfiable query proves the goal. A part of the query without such a form is left out, which only adds models. This attempt never supplies a counterexample.
 
 **Rounded quotients.** Dividing a whole number by a positive finite number preserves its comparison with zero. Even the reciprocal of the largest binary64 value stays above zero. For `Math.round`, the real approximation matches the negative tie correction as well as the basic rounding instruction. It introduces an integer whose difference from the input is greater than -0.5 and at most 0.5.
