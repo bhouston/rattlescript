@@ -58,6 +58,7 @@ import {
   shortenArray,
   writeArray,
 } from './object-array-writes.js';
+import { resetStore, resetLoop, recordTest } from './record-resets.js';
 import { literal } from './store-identity.js';
 import { plainInstances } from './class-fields.js';
 import {
@@ -691,6 +692,7 @@ export function objectChangers(
           fromParameter(node.arguments[0], fn, checker)
         )
           return true;
+        if (resetStore(node, checker)?.parameter.parent === fn) return true;
         if (randomFill(node, checker) || indexedStore(fn, node, checker, projected)) return true;
         if (
           ts.isVariableDeclaration(node) &&
@@ -1696,6 +1698,20 @@ export class ObjectWrites {
       const scalar = view?.declared.sort ?? (reference as Reference).dense;
       if (!scalar) return;
       const key = view?.key ?? denseElement;
+      const records = (reference as Reference).records;
+      if (records)
+        return {
+          sort: 'boolean',
+          expr: recordTest(
+            lowering,
+            node,
+            scope,
+            mode,
+            owner,
+            records,
+            callee.name.text === 'every' ? 'forall' : 'exists',
+          ),
+        };
       const sort = arrayOf(scalar as Scalar);
       const { expr } = iterate(lowering, node, scope, mode, '#view', sort, callee.name.text);
       if (expr.kind !== 'iterate') return fail(node, 'Expected a callback');
@@ -2613,6 +2629,12 @@ export class ObjectWrites {
         }
       },
       statement: (lowering, node, scope) => {
+        const reset = resetStore(node, checker);
+        if (reset && reset.parameter.parent === lowering.declaration) {
+          const ref = known.get(lowering.irName(reset.array)) as Reference | undefined;
+          if (ref?.records)
+            return resetLoop(lowering, scope, reset, object(lowering, reset.array, scope, {}).value.expr, ref.records);
+        }
         const [first, ...others] = ts.isVariableStatement(node) ? node.declarationList.declarations : [];
         const changes = ts.isExpressionStatement(node) && change(lowering, unwrap(node.expression), scope);
         if (changes) return changes;
