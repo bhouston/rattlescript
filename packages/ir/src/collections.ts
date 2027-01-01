@@ -3,7 +3,7 @@ import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
 import { isValue, special } from './generics.js';
 import { freshNils, readNils, writeNils, type ArrayValue, type Nils } from './arrays.js';
-import { collectionParts, isNullable, sortParts, type CollectionSort, type Sort } from './ir.js';
+import { isGeneric, collectionParts, isNullable, sortParts, type CollectionSort, type Sort } from './ir.js';
 import { bool, lifted, minusZero, safe, type AnyTerm, type Term } from './terms.js';
 
 // A Map or Set: which normalized keys are present, their values and the size.
@@ -98,6 +98,7 @@ export function valueAt(ctx: Context, coll: Coll, key: unknown): AnyTerm {
 
 function plainValue(ctx: Context, coll: Coll, value: Sort, key: unknown): Term {
   const raw = coll.values!.select(key as Arith);
+  if (isGeneric(value)) return { sort: 'generic', type: value, z: raw as Arith };
   if (value === 'number') {
     const z = ctx.If(safe(raw as Arith), raw as Arith, ctx.Int.val(0));
     return { sort: 'number', z, negativeZero: z.eq(0).and(coll.signs!.select(key as Arith) as Bool) };

@@ -1327,7 +1327,12 @@ export function constant(
       unknown(d, 'Only top-level const declarations are supported');
     else if (!kind && varProblem(d, checker)) unknown(d, varProblem(d, checker)!);
     else if (lost) unknown(d, lost);
-    else if (kind === ts.NodeFlags.Const && !type && (symbolConstant(d, checker) || privateSegmenter(d, checker)))
+    else if (
+      kind === ts.NodeFlags.Const &&
+      ((symbolConstant(d, checker) &&
+        (!type || (ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.UniqueKeyword))) ||
+        (!type && privateSegmenter(d, checker)))
+    )
       constants.add(d);
     else if (regex) {
       const problem = regexProblem(d, regex, checker, running, closedImports);
