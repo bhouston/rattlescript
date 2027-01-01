@@ -1134,6 +1134,37 @@ export function arrayValue(
     if (!sort) return fail(node, 'Annotate the element type of an empty array literal');
     const converted = values.map((v, i) => convert(v, elementSort(sort), node.elements[i]!));
     result = { sort, expr: { kind: 'elements', loc, sort, values: converted } };
+  } else if (
+    ts.isCallExpression(node) &&
+    !ts.isOptionalChain(node) &&
+    !node.arguments.length &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === 'reverse' &&
+    isArrayFrom(node.expression.expression, lowering.checker)
+  ) {
+    // Array.from produces a fresh copy. Reading that copy in reverse order leaves no observable alias.
+    const copy = arrayValue(lowering, node.expression.expression, scope, mode, target, false, naming);
+    if (!copy || copy.expr.kind !== 'slice') fail(node, 'Expected Array.from(xs).reverse() without a mapper');
+    const { name } = copy.expr;
+    const position = lowering.freshCallbackBinding();
+    const length: Expr = { kind: 'length', name, loc };
+    const last: Expr = { kind: 'binary', op: '-', left: length, right: { kind: 'literal', value: 1, loc }, loc };
+    const index: Expr = { kind: 'binary', op: '-', left: last, right: { kind: 'var', name: position, loc }, loc };
+    const body: Expr = { kind: 'index', name, index, loc };
+    const { sort } = copy;
+    result = {
+      sort,
+      expr: {
+        kind: 'iterate',
+        method: 'map',
+        name,
+        sort,
+        position,
+        element: lowering.freshCallbackBinding(),
+        body,
+        loc,
+      },
+    };
   } else if (isArrayFrom(node, lowering.checker)) {
     const [input, mapper, extra] = node.arguments;
     if (!input || extra || node.typeArguments || node.arguments.some(ts.isSpreadElement))

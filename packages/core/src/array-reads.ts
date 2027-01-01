@@ -153,8 +153,28 @@ function hasRun(declaration: ts.VariableDeclaration, read: ts.Node): boolean {
   return ts.findAncestor(read, (node) => node === block || ts.isFunctionDeclaration(node)) === block;
 }
 
+// Use the declared type of a parameter, not a narrowing that an alias can invalidate.
+export function arrayIterator(node: ts.Expression, checker: ts.TypeChecker): ts.Identifier | undefined {
+  if (!ts.isElementAccessExpression(node) || ts.isOptionalChain(node) || !ts.isIdentifier(node.expression)) return;
+  const key = node.argumentExpression;
+  if (
+    !ts.isPropertyAccessExpression(key) ||
+    ts.isOptionalChain(key) ||
+    key.name.text !== 'iterator' ||
+    !platformGlobal(key.expression, checker) ||
+    key.expression.text !== 'Symbol'
+  )
+    return;
+  const owner = checker.getSymbolAtLocation(node.expression);
+  const d = owner?.valueDeclaration;
+  if (!d || !ts.isParameter(d) || d.questionToken || !checker.isArrayType(checker.getTypeOfSymbolAtLocation(owner, d)))
+    return;
+  return node.expression;
+}
+
 /** Whether an expression names a method that a built-in value always has, such as `xs.indexOf` or `Array.isArray`. */
 function builtInMethod(node: ts.Expression, checker: ts.TypeChecker): boolean {
+  if (arrayIterator(node, checker)) return true;
   if (!ts.isPropertyAccessExpression(node) || node.questionDotToken || !ts.isIdentifier(node.expression)) return false;
   const owner = checker.getSymbolAtLocation(node.expression);
   const declaration = owner?.valueDeclaration;
