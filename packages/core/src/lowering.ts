@@ -527,6 +527,8 @@ export class Lowering {
    * input, or one array and an index.
    */
   readonly recordParams = new Map<ts.Symbol, RecordPath>();
+  /** Projected keys of local maps observed only through has(). */
+  readonly recordIndexes = new Map<ts.Symbol, { name: string; sort: ArraySort }>();
   /** The value of each record that a call gives to a type parameter, by the name of the record. See `givenRecord`. */
   readonly codes = new Map<string, Expr>();
   /** The flags that must hold before a field of an object can be read. */
