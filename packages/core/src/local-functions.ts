@@ -16,7 +16,7 @@ import {
   sortParts,
 } from '@verifyscript/ir';
 import { constantFits, numericAnnotationName, typeFits } from './jsdoc-numeric.js';
-import { isAccess, reflected } from './module-writes.js';
+import { isAccess, pureParameters, reflected } from './module-writes.js';
 import { parameterType } from './signature-types.js';
 import { platformFile } from './library.js';
 import { givesPromise, resultAnnotation } from './lower-await.js';
@@ -1224,7 +1224,11 @@ export function functionArgument(
   const value = strip(arg);
   const param = ts.isIdentifier(value) ? checker.getSymbolAtLocation(value)?.valueDeclaration : undefined;
   const forwarded = param && ts.isParameter(param) && param.parent === declaration;
-  if (type.promise || type.void || type.params.some((sort) => (!forwarded && isArray(sort)) || isCollection(sort)))
+  if (
+    type.promise ||
+    (type.void && !pureParameters(to.parent).includes(parameter)) ||
+    type.params.some((sort) => (!forwarded && isArray(sort)) || isCollection(sort))
+  )
     fail(
       arg,
       `A call cannot pass a function for ${parameter}, because its type takes an array, a Set or a Map, or returns nothing`,
@@ -1232,7 +1236,11 @@ export function functionArgument(
   if (forwarded) {
     const name = param.name.getText();
     const own = caller.functions?.[name];
-    if (!own || JSON.stringify(own) !== JSON.stringify(type))
+    if (
+      !own ||
+      (type.void && !pureParameters(declaration).includes(name)) ||
+      JSON.stringify(own) !== JSON.stringify(type)
+    )
       fail(
         arg,
         `The parameter ${name} can only be passed on if the contract names it with @pure and its type is the type of the parameter ${parameter} of ${calleeOf(arg)}`,
@@ -1246,7 +1254,9 @@ export function functionArgument(
   if (lowering.projected) fail(arg, 'A function is passed only by a function at the top level of a module');
   const { fn, scope: outer } = passed(lowering, arg, scope);
   takesAll(lowering, arg, fn, type, to, callee);
-  const body = bodyOf(fn, outer === scope ? undefined : checker);
+  const empty = type.void && ts.isArrowFunction(fn) && ts.isBlock(fn.body) && !fn.body.statements.length;
+  if (empty) checkHead(fn);
+  const body = empty ? undefined : bodyOf(fn, outer === scope ? undefined : checker);
   if (fn.parameters.length > type.params.length)
     fail(arg, `The type of ${parameter} gives a function ${type.params.length} arguments, and this one takes more`);
   const inner = new Map(outer);
@@ -1260,6 +1270,9 @@ export function functionArgument(
     inner.set(name, sort as Sort);
     return { name, sort: sort as Sort };
   });
+  const loc = location(arg);
+  const discarded: Expr = { kind: 'literal', value: true, loc };
+  if (!body) return { params, body: discarded };
   onlyComputes(lowering, body, inner, new Set(params.map((p) => p.name)));
   const running = active(lowering);
   running.add(fn);
@@ -1267,7 +1280,11 @@ export function functionArgument(
     let value = lowering.expression(body, inner, { quantified: true, inCallback: true });
     // The check of a function of the module proves the type of its result.
     if (outer === scope) value = typedResult(lowering, fn, value);
-    const result = convert(value, type.sort, body);
+    // The application still evaluates the supplied expression and proves its safety
+    // for every argument, even though the callee never sees the result.
+    const result: Expr = type.void
+      ? { kind: 'binding', loc, name: lowering.freshCallbackBinding(), value: value.expr, body: discarded }
+      : convert(value, type.sort, body);
     return { params, body: moved(result, location(arg), arg) };
   } finally {
     running.delete(fn);

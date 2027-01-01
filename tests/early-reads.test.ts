@@ -726,6 +726,33 @@ export class P extends B {
   expect((await check(source('1'), { ext: 'ts' })).verified).toEqual(['P.get']);
 });
 
+test.each([true, false])(
+  'a platform resize observer waits until after initialization (isolated %s)',
+  async (isolated) => {
+    const source =
+      (isolated ? '' : '/// <reference lib="dom" />\n') +
+      js('this.y = 0; this.watcher = new ResizeObserver(() => { this.y = this.x; }); this.x = a;');
+    const run = (text: string) => check(text, { isolated });
+    const result = await run(source);
+    expect(result.verified, JSON.stringify(result.diagnostics)).toContain('C.read');
+    const shadow = `class ResizeObserver { constructor(/** @type {()=>void} */ callback){ callback(); } }\n`;
+    const wrong = await run(shadow + source);
+    expect(wrong.verified).not.toContain('C.read');
+    expect(wrong.diagnostics.map((d) => d.message).join()).toMatch(/read before/);
+    const global = await run('globalThis.ResizeObserver = class { constructor(f){ f(); } };\n' + source);
+    expect(global.verified).not.toContain('C.read');
+    expect(
+      (
+        await run(
+          source
+            .replace('return this.y;', 'return 1;')
+            .replace('result !== result || result <= 0 || result > 0', 'result === 0'),
+        )
+      ).verified,
+    ).not.toContain('C.read');
+  },
+);
+
 test('a timer that is cleared can be missing', async () => {
   const run = async (body: string) => {
     const { verified, diagnostics } = await check(js(`this.y = 0; ${body} this.x = a;`), { isolated: true });
@@ -1601,6 +1628,54 @@ test.each([
 ])('accepts %s', async (_, body, before = '') => {
   const report = await check(js(body, '/** @type {number} */\nx;\n/** @type {number} */\ny;', before));
   expect(report.verified, JSON.stringify(report.diagnostics)).toEqual(['C.read']);
+});
+
+test('an unused inherited call does not connect an isolated setter to an early read on a sibling', async () => {
+  const source = `class Events {
+    dispatch() { return 1; }
+  }
+  class Early extends Events {
+    constructor() { super(); this.copy = this.late; this.late = 1; }
+  }
+  export class Group extends Events {
+    constructor() {
+      super();
+      /** @type {string} */
+      this.name = '';
+    }
+    dispose() { this.dispatch(); }
+    /** @param {string} name
+     * @returns {Group}
+     * @ensures result === this
+     * @ensures this.name === name */
+    setName(name) { this.name = name; return this; }
+  }`;
+  const run = (s: string) => check(s, { isolated: true });
+  const ok = await run(source);
+  expect(ok.verified, JSON.stringify(ok.diagnostics)).toEqual(['Group.setName']);
+  const read = await run(
+    source.replace(
+      'dispose() {',
+      `/** @returns {string}
+     * @ensures result === this.name */
+    read() { return this.name; }
+    dispose() {`,
+    ),
+  );
+  expect(read.verified.toSorted()).toEqual(['Group.read', 'Group.setName']);
+  const wrong = await run(source.replace('this.name === name', 'this.name !== name'));
+  expect(wrong.diagnostics.map((d) => d.message)).toContain('Postcondition failed');
+  for (const bad of [
+    source.replace('this.name = name;', 'this.dispatch(); this.name = name;'),
+    source.replace('this.name = name;', 'const self = this; self.dispose(); this.name = name;'),
+    source.replace('this.name = name;', 'super.dispatch(); this.name = name;'),
+    source.replace("this.name = '';", "this.oops = this.name; this.name = '';"),
+    source.replace('dispose() { this.dispatch(); }', 'dispose() { this.value = this.dispatch(); }'),
+  ]) {
+    const result = await run(bad);
+    expect(result.verified).toEqual([]);
+    expect(result.diagnostics.map((d) => d.message).join()).toMatch(early);
+  }
 });
 
 test('a class that is refused because of another file has its problem there', async () => {

@@ -21,6 +21,19 @@ Top-level functions in the same module keep the ordinary checker and its feature
 - **A static field** can be [read](accessors.md#read-a-static-field) only if it starts as a number, a string or a boolean and never changes.
 - **`x!` proves nothing.** The index must be proved to be below the length, and an object that can be null must be proved to be there.
 
+## Arrow functions in instance fields
+
+A contract on a field can describe the arrow function that initializes it.
+
+```ts
+export class Counter {
+  /** @ensures same: Object.is(result, step) */
+  next = (step: number): number => step;
+}
+```
+
+The report names this function `Counter.next`. The proof covers the initializer. It cannot use `this`, `super`, private fields or captured bindings. A write that could replace the field in the file stops the check. The contract does not justify a later call through an arbitrary instance.
+
 ## Optional parameters
 
 A parameter of a method can be optional, as in `step?: number` or `@param {number} [step]`. The method and its contract can test it, as in `step ?? 1` or `@ensures step === undefined || result === step`. A default in the tag, as in `[step=1]`, is only a comment.
