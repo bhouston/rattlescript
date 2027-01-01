@@ -1500,6 +1500,62 @@ export function wrong(w: Widget, b: boolean): boolean { ${body} }`,
   });
 });
 
+test('a package class in a private field gives opaque numeric results', async () => {
+  const types = `export class Moment {
+  constructor();
+  get weekday(): number;
+  readonly year: number;
+  month(): number;
+}
+`;
+  const source = `import { Moment } from 'acme';
+
+export class Clock {
+  #date: Moment = new Moment();
+
+  /** @ensures !Number.isNaN(result) || result !== result */
+  year(): number {
+    return this.#date.year;
+  }
+
+  /** @ensures !Number.isNaN(result) || result !== result */
+  weekday(): number {
+    return this.#date.weekday;
+  }
+
+  /** @ensures !Number.isNaN(result) || result !== result */
+  month(): number {
+    return this.#date.month();
+  }
+}
+
+/** @ensures !Number.isNaN(result) || result !== result */
+export function monthOf(date: Moment): number {
+  return date.month();
+}
+`;
+  const run = (code: string, options: Options = {}, decl = types) =>
+    check({ 'acme/index.d.ts': decl, 'main.ts': code }, options);
+  const report = await run(source);
+  expect(report).toMatchObject({ verified: ['monthOf', 'Clock.year', 'Clock.weekday', 'Clock.month'], messages: [] });
+  const unrelated = source.replaceAll('!Number.isNaN(result) || result !== result', 'result === 2026');
+  expect((await run(unrelated)).verified).toEqual([]);
+  expect((await run(source, { approvedContracts: ['es'] })).verified).toEqual([]);
+  expect((await run(source, {}, types.replace('readonly year', 'year'))).verified).not.toContain('Clock.year');
+  expect(
+    (await run(source.replace('export class Clock {', 'export class Clock { leak(){return this.#date;}'))).verified,
+  ).toEqual(['monthOf']);
+  expect(
+    (
+      await run(
+        source
+          .replace('export class Clock {', 'export class Clock { count=0;')
+          .replaceAll('!Number.isNaN(result) || result !== result', 'Object.is(this.count,old(this.count))'),
+      )
+    ).verified,
+  ).toEqual([]);
+});
+
 test('a package interface can declare its fields in separate parts', async () => {
   const files = {
     'acme/index.d.ts':

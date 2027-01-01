@@ -71,6 +71,12 @@ export interface ClassProjection {
   outputDefaults: ReadonlySet<number>;
   emitterBases: ReadonlyMap<string, ReadonlySet<string>>;
   text: string;
+  packageField: (
+    cls: string,
+    key: string,
+    member: string,
+    call: boolean,
+  ) => { declaration: ts.Declaration; name: string; package: string } | undefined;
   origin: (offset: number) => number;
   source: ts.SourceFile;
   tagged: (offset: number, policy: Policy) => Shape | undefined;

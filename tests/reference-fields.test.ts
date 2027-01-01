@@ -623,3 +623,34 @@ test('a readonly class result retains the identity of the field', async () => {
   );
   expect((await check('/** @typedef {number} Readonly */\n' + source)).diagnostics.length).toBeGreaterThan(0);
 });
+
+test('a geometry can copy a dictionary by the enumerated string key', async () => {
+  const copy = geometry.replace('* @ensures this.index === other.index', '').replace(
+    'this.index = other.index;',
+    `
+ this.attributes={};
+ for(const name in other.attributes) {
+ this.attributes[name]=other.attributes[name];
+ }
+ `,
+  );
+  expect(await check(copy)).toMatchObject({
+    verified: ['Geometry.copy'],
+    diagnostics: [],
+    mayThrow: ['Geometry.copy'],
+  });
+  const clone = copy.replace(
+    'this.attributes[name]=other.attributes[name];',
+    'const a=other.attributes[name]; this.attributes[name]=a.clone();',
+  );
+  expect((await check(clone)).verified).toEqual(['Geometry.copy']);
+  for (const other of [
+    copy.replace('result === this', 'result !== this'),
+    copy.replace('this.attributes[name]', "this.attributes['different']"),
+    copy.replace('this.attributes[name]', "if(name==='skip')continue;this.attributes[name]"),
+    copy.replace('this.attributes={};', ''),
+    copy.replace('result === this', 'this.attributes.x === other.attributes.x'),
+    clone.replace('result === this', 'this.index === old(this.index)'),
+  ])
+    expect((await check(other)).verified, other).toEqual([]);
+});
