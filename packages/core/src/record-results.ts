@@ -134,14 +134,14 @@ import { parameterType, resultType } from './signature-types.js';
 import { canBe, elementsShape, taggedShape, withUnions } from './tagged-unions.js';
 import { primitive } from './class-types.js';
 import { frozenValue, unwrap } from './constant-tables.js';
-import { closed, namedConstant } from './module-scope.js';
+import { closed, namedConstant, valueSymbol } from './module-scope.js';
 import { fail, literalResult, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 import { globalMatch } from './lower-matches.js';
 import { parsed } from './schema-parses.js';
 import { isParse, schemaElement, unnamedParse } from './schemas.js';
 import { platformFile } from './library.js';
-import { isVoidZero } from './scopes.js';
+import { isVoidZero, namesOf } from './scopes.js';
 import { commentReturnType, commentType } from './syntax.js';
 
 type RecordResult = NonNullable<Fn['recordResult']>;
@@ -1763,6 +1763,71 @@ function checkEarly(early: Early[], given: ts.Expression, result: Expr[]) {
   }
 }
 
+// Scalar fields can be locals when no other name can observe the object.
+// A direct final return snapshots their last values.
+function privateLiteral(lowering: Lowering, d: ts.VariableDeclaration, symbol: ts.Symbol) {
+  if (
+    lowering.methods ||
+    d.type ||
+    commentType(d) ||
+    !(d.parent.flags & ts.NodeFlags.Const) ||
+    !ts.isIdentifier(d.name) ||
+    !ts.isObjectLiteralExpression(d.initializer!) ||
+    !d.initializer!.properties.every(
+      (p) => ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text !== '__proto__',
+    )
+  )
+    return false;
+  let changed = false;
+  for (const id of namesOf(d.getSourceFile()).get(d.name.text) ?? []) {
+    if (id === d.name || valueSymbol(id, lowering.checker) !== symbol) continue;
+    const use = id.parent;
+    if (
+      ts.isReturnStatement(use) &&
+      use.parent === lowering.declaration.body &&
+      ts.isBlock(use.parent) &&
+      use.parent.statements.at(-1) === use
+    )
+      continue;
+    if (
+      !ts.isPropertyAccessExpression(use) ||
+      use.expression !== id ||
+      use.questionDotToken ||
+      ts.findAncestor(id, ts.isFunctionLike) !== lowering.declaration
+    )
+      return false;
+    if (
+      ts.isBinaryExpression(use.parent) &&
+      use.parent.left === use &&
+      use.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    )
+      changed = true;
+  }
+  return changed;
+}
+
+export function localFieldStore(lowering: Lowering, assignment: ts.BinaryExpression, scope: Scope): Stmt[] | undefined {
+  const left = assignment.left;
+  if (
+    assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !ts.isPropertyAccessExpression(left) ||
+    !ts.isIdentifier(left.expression)
+  )
+    return;
+  const object = lowering.recordParams.get(lowering.checker.getSymbolAtLocation(left.expression)!);
+  if (!object?.localFields || typeof object.sort === 'string') return;
+  const field = object.sort.find((f) => f.name === left.name.text);
+  if (!field || typeof field.sort !== 'string') return;
+  return [
+    {
+      kind: 'assign',
+      name: object.name + '.' + field.name,
+      expr: lowering.expected(assignment.right, scope, executable, field.sort),
+      loc: location(assignment),
+    },
+  ];
+}
+
 /** A const for a new array of records or for the result of a call. */
 export function createdLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
   const pattern = ts.isObjectBindingPattern(d.name);
@@ -1834,7 +1899,8 @@ export function createdLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
     ts.isCallExpression(init) && ts.isPropertyAccessExpression(init.expression) && init.expression.name.text === 'map';
   const declared = maps || ts.isObjectLiteralExpression(init) || ts.isArrayLiteralExpression(init);
   // A later object has another number where this one has an integer. See `moveLocal`.
-  const widened = lowering.numbers.floats.has(d) && ts.isObjectLiteralExpression(init);
+  const privateFields = symbol && privateLiteral(lowering, d, symbol);
+  const widened = (privateFields || lowering.numbers.floats.has(d)) && ts.isObjectLiteralExpression(init);
   const value = created(
     lowering,
     init,
@@ -1892,6 +1958,33 @@ export function createdLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
     const { path, made } = growing(lowering, value.path, elements.length, name, d, scope);
     bindPath(lowering, d.name, path, scope);
     return [...value.made, ...made];
+  }
+  if (
+    privateFields &&
+    value.path.index &&
+    typeof value.path.sort !== 'string' &&
+    value.path.sort.every(
+      (f) =>
+        typeof f.sort === 'string' &&
+        ['string', 'number', 'float64', 'boolean'].includes(f.sort) &&
+        !f.refinement &&
+        !f.when,
+    )
+  ) {
+    const local = name + 'local';
+    const loc = location(d);
+    for (const field of value.path.sort) {
+      const key = local + '.' + field.name;
+      scope.set(key, field.sort as 'string' | 'number' | 'float64' | 'boolean');
+      value.made.push({
+        kind: 'let',
+        name: key,
+        expr: read(value.path.name + '.' + field.name, value.path.index, loc),
+        loc,
+      });
+    }
+    bindPath(lowering, d.name, { name: local, sort: value.path.sort, localFields: true }, scope);
+    return value.made;
   }
   if (named) lowering.recordParams.set(symbol!, value.path);
   else bindPath(lowering, d.name, value.path, scope);
