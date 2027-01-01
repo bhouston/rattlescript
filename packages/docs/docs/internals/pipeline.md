@@ -600,6 +600,8 @@ For a function with result type `any` that always returns an empty object litera
 
 **Tagged fields of classes.** The TypeScript projection in `pipeline.ts` retains the tagged union at the original field name, as it does for a parameter. `method-lowering.ts` tracks a nullable heap reference, checks each variant-specific read against the tag and protects the fields against writes through aliases. The projection preserves explicit type arguments from a built-in `Map` initializer so that membership tests need only the key type.
 
+For a fixed numeric tuple in an optional field, `lowerCallable` gives each constant index a separate heap slot. Each read must establish that the field is present. Writes are excluded because another name can refer to the same tuple.
+
 **Typed array parameters.** `libraryOf` uses `viewOf` to resolve the platform declaration through a type alias before looking up the contract pack. A project interface with the same name keeps its own fields.
 
 **Heap facts in quantifiers.** A path can include a completed `every` check when the next one reads an array. The engine walks the solver terms with `termsOf` to distinguish variables bound inside the earlier formula from free symbols for the current index or accumulator. If it finds a free callback symbol or reaches the traversal limit, it refuses to carry the fact out of the quantifier.
