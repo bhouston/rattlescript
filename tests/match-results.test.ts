@@ -315,3 +315,22 @@ export function subject(s: string): string { ${body} }`;
     witness: { s: '"ab"', $result: JSON.stringify(actual) },
   });
 });
+
+test('a method can use the required first character of an anchored capture', async () => {
+  const source = String.raw`export class Reader {
+  /** @ensures line.startsWith('#') || result === 0 */
+  level(line: string): number { const m = line.match(/^(#{1,6})\s+/); return m ? (m[1] ?? '').length : 0; }
+}`;
+  const result = await check(source);
+  expect(result.messages).toEqual([]);
+  expect(result.verified).toContain('Reader.level');
+});
+
+test.each(['/^#?a/', '/^#|a/', '/^#/m', '/^a/i'])(
+  'a match of %s does not require its first literal at the start',
+  async (pattern) => {
+    const initial = pattern.endsWith('i') ? 'a' : '#';
+    const result = await check(f(`return ${pattern}.test(s);`, 'boolean', `!result || s.startsWith('${initial}')`));
+    expect(result.messages.join()).toContain('Postcondition failed');
+  },
+);

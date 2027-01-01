@@ -67,8 +67,16 @@ import { wrongStores, type BrowserObject, type OtherMap, type SeenAs, type Wrong
 
 /** The JavaScript form of a TypeScript class module, with the original types of its tagged parameters. */
 export interface ClassProjection {
+  /** Optional outputs whose first assignment supplies a checked zero literal. */
+  outputDefaults: ReadonlySet<number>;
   emitterBases: ReadonlyMap<string, ReadonlySet<string>>;
   text: string;
+  packageField: (
+    cls: string,
+    key: string,
+    member: string,
+    call: boolean,
+  ) => { declaration: ts.Declaration; name: string; package: string } | undefined;
   origin: (offset: number) => number;
   source: ts.SourceFile;
   tagged: (offset: number, policy: Policy) => Shape | undefined;
@@ -493,6 +501,7 @@ function rewriteProgram(
     classes?.replacedNames,
     config.useFrames ? config : undefined,
     projected && !classes && inputs.others.length ? [...inputs.files, ...inputs.others] : undefined,
+    () => (written ??= sourceProgram(inputs.files, options, sourceHost)),
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);

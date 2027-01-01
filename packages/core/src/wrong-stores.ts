@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { builtIn, javascriptFile } from './extensions.js';
@@ -14,6 +15,7 @@ import {
   castType,
   changed,
   fieldChanges,
+  filteredKey,
   heldField,
   modifies,
   placesOf,
@@ -44,6 +46,7 @@ import {
   isPattern,
   literalKey,
   memberKey,
+  mentionsPrototype,
   namedWrites,
   reflected,
   returnsOnly,
@@ -57,6 +60,7 @@ import { bindingOf, isGlobal, namesOf } from './scopes.js';
 import { sharedArrays } from './shared-arrays.js';
 import { beforeGuard, finiteCast, testedCast, testedItem } from './tested-casts.js';
 import {
+  appendedCopies,
   element,
   heldArray,
   hiddenIn,
@@ -273,10 +277,55 @@ function guardedLookup(call: ts.CallExpression, fn: ts.FunctionDeclaration, targ
         );
 }
 
+/** A for-in copy can use only the literal's keys if nothing can add a member or expose the prototype. */
+function otherObjectKeys(loop: ts.ForInStatement, index: ts.Expression, key: string, checker: ts.TypeChecker) {
+  const binding = constantBinding(loop.expression, checker);
+  if (!binding || !ts.isIdentifier(binding.declaration.name)) return false;
+  const { name, initializer } = binding.declaration;
+  if (
+    !initializer ||
+    !ts.isObjectLiteralExpression(initializer) ||
+    !initializer.properties.every((p) => {
+      if (!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) return false;
+      const own = memberKey(p.name);
+      return own !== undefined && own !== key && own !== '__proto__';
+    })
+  )
+    return false;
+  const block = binding.list.parent.parent;
+  if (!ts.isBlock(block)) return false;
+  // One arm can install the object while the other copies its members.
+  const branch = ts.isBlock(loop.parent) ? loop.parent : loop;
+  const choice = branch.parent;
+  const other =
+    ts.isIfStatement(choice) &&
+    choice.parent === block &&
+    (choice.elseStatement === branch ? choice.thenStatement : choice.thenStatement === branch && choice.elseStatement);
+  if (!other && loop.parent !== block) return false;
+  for (const use of namesOf(loop.getSourceFile()).get(name.text) ?? []) {
+    if (use === name || use === loop.expression || use.pos < block.pos || use.end > block.end) continue;
+    if (other && other.pos <= use.pos && use.end <= other.end) continue;
+    const read = use.parent;
+    if (
+      !ts.isElementAccessExpression(read) ||
+      read.expression !== use ||
+      !ts.isIdentifier(read.argumentExpression) ||
+      !ts.isIdentifier(index) ||
+      bindingOf(read.argumentExpression) !== bindingOf(index) ||
+      !ts.isBinaryExpression(read.parent) ||
+      read.parent.right !== read ||
+      read.parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken
+    )
+      return false;
+  }
+  return true;
+}
+
 /** TypeScript widens the key in `for (const k of ['s'])` to string. */
-function otherLoopKeys(index: ts.Expression, key: string, checker: ts.TypeChecker) {
+function otherLoopKeys(index: ts.Expression, key: string, checker: ts.TypeChecker, exposedPrototype: () => boolean) {
   const loop = constantBinding(index, checker)?.list.parent;
   if (!loop) return false;
+  if (ts.isForInStatement(loop)) return otherObjectKeys(loop, index, key, checker) && !exposedPrototype();
   return (
     ts.isForOfStatement(loop) &&
     ts.isArrayLiteralExpression(loop.expression) &&
@@ -981,24 +1030,33 @@ export function wrongStores(
   };
   const isRight = (value: ts.Expression, target: ts.Type) =>
     testedCast(value, checker) && checker.isTypeAssignableTo(typeAt(value, checker), target);
-  // A reader need not call Number itself, so its own checks of built-ins do not protect the guard.
-  const keepsNumberTest = (file: ts.SourceFile, method: string) => {
+  // A reader need not call the tested method itself, so its own checks of built-ins do not protect the guard.
+  const keepsTest = (file: ts.SourceFile, method: string, owner = 'Number') => {
     try {
       const writes = namedWrites(file);
       return (
         !writes.text &&
         !writes.refused.size &&
-        !writes.globals.has('Number') &&
-        !writes.bindings.has('Number') &&
+        !writes.globals.has(owner) &&
+        !writes.bindings.has(owner) &&
         !writes.properties.has(method) &&
-        !writes.shadowing.some(({ node }) => ts.isIdentifier(node) && node.text === 'Number')
+        !writes.shadowing.some(({ node }) => ts.isIdentifier(node) && node.text === owner)
       );
     } catch (error) {
       if (error instanceof Unsupported) return false;
       throw error;
     }
   };
-  const intact = memo((method: string) => [...files, ...apart].every((file) => keepsNumberTest(file, method)));
+  const intact = memo((method: string) => [...files, ...apart].every((file) => keepsTest(file, method)));
+  let guardsIntact: boolean | undefined;
+  const keepsGuards = () =>
+    (guardsIntact ??= [...files, ...apart].every(
+      (file) =>
+        keepsTest(file, 'has', 'Set') &&
+        keepsTest(file, 'add', 'Set') &&
+        keepsTest(file, 'startsWith', 'String') &&
+        keepsTest(file, 'iterator', 'Array'),
+    ));
   const inElement = (path: ReadPath) => (path[0] === element ? path.slice(1) : path);
   /** The first parameter of the callback to `xs.forEach` takes its value from `xs`. */
   const callbackArray = (parameter: ts.Node | false | undefined) => {
@@ -1450,6 +1508,11 @@ export function wrongStores(
   };
   // A wrong member of a literal says nothing about its siblings or the object itself.
   const missing = new Map<ts.Node, Set<string>>();
+  // In a source checkout the annotation helpers compare Array.prototype methods by identity.
+  const helpers = fileURLToPath(new URL('./annotations', import.meta.url)).replaceAll('\\', '/') + '.ts';
+  let exposedPrototype: boolean | undefined;
+  const prototypeAccess = () =>
+    (exposedPrototype ??= [...files, ...apart].some((file) => file.fileName !== helpers && mentionsPrototype(file)));
   /** Whether a key can be any text, or this one in a call of the local function that has it as a parameter. */
   const canBe = (index: ts.Expression, key: string, seen = new Set<ts.Identifier>()): boolean => {
     const type = typeAt(index, checker);
@@ -1457,7 +1520,7 @@ export function wrongStores(
     const isAnyText = parts.some((part) =>
       (part.isIntersection() ? part.types : [part]).some(({ flags }) => flags & ts.TypeFlags.String),
     );
-    if (!isAnyText || otherLoopKeys(index, key, checker)) return false;
+    if (!isAnyText || otherLoopKeys(index, key, checker, prototypeAccess)) return false;
     // An explicit string annotation can widen a constant whose initializer names a single key.
     const initial = constantBinding(index, checker)?.declaration.initializer;
     if (!matchesKey(initial ?? index, key)) return false;
@@ -1856,6 +1919,111 @@ export function wrongStores(
   // The trace of copies asks about many fields, so what does not depend on the field is looked up once.
   let stores: Map<string | undefined, FieldChange[]> | undefined;
   const misfitsIn = memo(find);
+  // A namespace can call a reader with a computed key. A dynamic import can load any module.
+  const namespaces = memo((file: ts.SourceFile) => {
+    const loaded = new Set<ts.SourceFile>();
+    let unknown = false;
+    if (file.isDeclarationFile) return { loaded, unknown };
+    visitAll(file, (node) => {
+      if (node.kind === ts.SyntaxKind.ImportKeyword && ts.isCallExpression(node.parent)) {
+        const specifier = node.parent.arguments[0];
+        const source =
+          specifier && ts.isStringLiteralLike(specifier) && checker.getSymbolAtLocation(specifier)?.valueDeclaration;
+        if (source && ts.isSourceFile(source)) loaded.add(source);
+        else unknown = true;
+      } else if (ts.isIdentifier(node) && node.text === 'require') {
+        unknown = true;
+      } else if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+        const specifier = node.moduleSpecifier;
+        if (!specifier) return;
+        const bindings = ts.isImportDeclaration(node) && node.importClause?.namedBindings;
+        if (
+          bindings &&
+          ts.isNamedImports(bindings) &&
+          !bindings.elements.some((p) => p.propertyName && ts.isStringLiteral(p.propertyName))
+        )
+          return;
+        const source = checker.getSymbolAtLocation(specifier)?.valueDeclaration;
+        if (source && ts.isSourceFile(source)) loaded.add(source);
+        else if (ts.isStringLiteralLike(specifier) && specifier.text.startsWith('.')) unknown = true;
+      } else if (ts.isImportEqualsDeclaration(node)) unknown = true;
+    });
+    return { loaded, unknown };
+  });
+  // A fresh object in a returned dictionary cannot already be the argument of a reader.
+  // Keep the store if code can pass it on, replace the parameter or call the reader without making a fresh argument.
+  const entryParameter = memo((owner: ts.Type) => {
+    const type = owner.symbol?.declarations?.[0];
+    if (!type || !ts.isTypeLiteralNode(type) || !ts.isParameter(type.parent)) return false;
+    const parameter = type.parent;
+    const fn = parameter.parent;
+    const source = type.getSourceFile();
+    if (
+      !ts.isIdentifier(parameter.name) ||
+      parameter.initializer ||
+      parameter.dotDotDotToken ||
+      !ts.isFunctionDeclaration(fn) ||
+      fn.parameters.some((p) => ts.isIdentifier(p.name) && p.name.text === 'this') ||
+      !fn.name ||
+      fn.parent !== source ||
+      !ts.isExternalModule(source) ||
+      ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Default
+    )
+      return false;
+    for (const use of namesOf(source).get(parameter.name.text) ?? []) {
+      if (use === parameter.name || bindingOf(use) !== parameter.name) continue;
+      if (!ts.isPropertyAccessExpression(use.parent) || use.parent.expression !== use) return false;
+    }
+    const name = fn.name;
+    const position = fn.parameters.indexOf(parameter);
+    for (const file of [...files, ...apart]) {
+      for (const id of namesOf(file).get(name.text) ?? []) {
+        if (id === name || ts.isTypeQueryNode(id.parent)) continue;
+        const call = id.parent;
+        if (!ts.isCallExpression(call) || call.expression !== id || call.arguments.some(ts.isSpreadElement))
+          return false;
+        const argument = call.arguments[position];
+        if (
+          !argument ||
+          !ts.isObjectLiteralExpression(argument) ||
+          !argument.properties.every((p) => ts.isPropertyAssignment(p) && memberKey(p.name) !== '__proto__')
+        )
+          return false;
+      }
+      const { loaded, unknown } = namespaces(file);
+      if (unknown || loaded.has(source)) return false;
+    }
+    return true;
+  });
+  const dictionaryEntry = memo((call: ts.CallExpression) => {
+    const target = call.arguments[0];
+    if (!target || !ts.isObjectLiteralExpression(target) || target.properties.length) return false;
+    const callback = call.parent;
+    if (!ts.isArrowFunction(callback) || callback.body !== call) return false;
+    const map = callback.parent;
+    if (
+      !ts.isCallExpression(map) ||
+      !ts.isPropertyAccessExpression(map.expression) ||
+      map.expression.name.text !== 'map'
+    )
+      return false;
+    const method = checker.getResolvedSignature(map)?.declaration;
+    if (
+      !method ||
+      !platformFile(method.getSourceFile()) ||
+      !partsOf(typeAt(map.expression.expression, checker)).every((t) => checker.isArrayType(t))
+    )
+      return false;
+    const field = map.parent;
+    if (
+      !ts.isPropertyAssignment(field) ||
+      !ts.isObjectLiteralExpression(field.parent) ||
+      !ts.isReturnStatement(field.parent.parent)
+    )
+      return false;
+    const result = checker.getContextualType(field.parent);
+    return !!result && !result.getProperties().length && result.getStringIndexType()?.flags === ts.TypeFlags.Unknown;
+  });
   const localAssignments = memo((call: ts.CallExpression) => localAssignment(call, checker));
   const misfitAt = (store: FieldChange, asks: Parameters<typeof misfitOf>[2]) => {
     // `xs.splice(i, 1)` adds nothing.
@@ -2818,6 +2986,13 @@ export function wrongStores(
         (isCalculated(store.node.argumentExpression, store.node.expression, key) ||
           (!!indexType && canBe(store.node.argumentExpression, key)));
       if (!dynamic && !changes(store, key, checker)) continue;
+      if (
+        store.key === undefined &&
+        ts.isElementAccessExpression(store.node) &&
+        filteredKey(store.node, key) &&
+        keepsGuards()
+      )
+        continue;
       if (dynamic && (isUnread(store.object) || isPrivateTable(store.object))) continue;
       if (!mayBe(store.object, dynamic)) {
         // A caller can pass a wider interface on to another one that no longer fits the class.
@@ -2986,7 +3161,8 @@ export function wrongStores(
           ts.isCallExpression(node) &&
           reflected(node) === 'assign' &&
           node.arguments[0] === object &&
-          localAssignments(node)
+          (localAssignments(node) ||
+            (property.flags & ts.SymbolFlags.Optional && dictionaryEntry(node) && entryParameter(owner)))
         )
           continue;
         if (dynamic && cls && ts.isCallExpression(node) && reflected(node) === 'deleteProperty') {
@@ -3186,14 +3362,27 @@ export function wrongStores(
           if (all.some((one) => one.member === member)) continue;
           // Where a tested constant comes from does not matter.
           if (!from.length && isTested(value, checker)) continue;
+          const direct = from.length
+            ? undefined
+            : wrongCopy(choosesPart(value) ? unwrap(value) : value, {
+                ...context,
+                wrong: isElement ? (field, path) => wrong(field, path?.length ? path : [element]) : wrong,
+                passed: names,
+              });
+          const memberErrors =
+            direct &&
+            addedValues(store)?.includes(value) &&
+            appendedCopies(typeAt(store, checker), value, { ...context, passed: names });
+          if (memberErrors) {
+            for (const [key, message] of memberErrors) {
+              if (all.some((one) => one.member === key)) continue;
+              all.push({ member: key, message });
+              copies.set(store, all);
+              isNew = true;
+            }
+          }
           const message =
-            (from.length
-              ? undefined
-              : wrongCopy(choosesPart(value) ? unwrap(value) : value, {
-                  ...context,
-                  wrong: isElement ? (field, path) => wrong(field, path?.length ? path : [element]) : wrong,
-                  passed: names,
-                })) ??
+            (memberErrors ? undefined : direct) ??
             (objects.has(store) && !member ? undefined : copy(value, from, isElement)) ??
             fromAny(store, value, from, isElement);
           if (!message) continue;

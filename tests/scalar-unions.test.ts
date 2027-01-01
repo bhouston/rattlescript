@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
+import { expectProofPair } from './proof-pair.js';
 import { compile, verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-scalar-unions-'));
@@ -412,12 +413,19 @@ test('an invariant keeps the type of a local that a loop assigns', async () => {
   }
 });
 
-test('a class method cannot take one', async () => {
-  const { messages } = await check(`export class C {
-  /** @param {string | number} x\n * @returns {number}\n * @ensures result === 1 */
+test('a class method can take a string or number', async () => {
+  await expectProofPair({
+    source: `export class C {
+  /** @param {string | number} x
+   * @returns {number}
+   * @ensures target: result === 1 */
   m(x: string | number): number { return 1; }
-}`);
-  expect(messages).toEqual(['Expected a parameter with a supported JSDoc type']);
+}`,
+    name: 'C.m',
+    property: 'result === 1',
+    replacement: "typeof x === 'number'",
+    witness: {},
+  });
 });
 
 const mode = 'boolean | "class_only"';
@@ -1336,5 +1344,5 @@ export function resolve(chars: string | (string | string[])[]): string[] {
     ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }),
   );
   expect(resolve([[]])).toStrictEqual([undefined]);
-  expect(await check(source)).toEqual({ verified: [], messages: [expect.stringContaining('found an array')] });
+  expect(await check(source)).toEqual({ verified: [], messages: [expect.stringMatching(/nested arrays.*empty rows/)] });
 });

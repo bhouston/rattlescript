@@ -704,11 +704,15 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
   }
   // Even a helper with no reference to the new object can interrupt its construction.
   const throws = new Map<Body, { direct: boolean; notFound: boolean; calls: Body[] }>();
+  const noThrow = new Set<Body>();
+  const noUnknownOrThrow = new Set<Body>();
   /** Whether code has a `throw` that leaves it or, with `any`, runs a function that is not found. */
   function canThrow(from: Body[], any = false): boolean {
     if (!from.length) return false;
+    const safe = any ? noUnknownOrThrow : noThrow;
     const seen = new Set(from);
     for (const body of seen) {
+      if (safe.has(body)) continue;
       if (ts.isFunctionLike(body) && ts.getCombinedModifierFlags(body) & ts.ModifierFlags.Async) continue;
       let cached = throws.get(body);
       if (!cached) {
@@ -731,6 +735,8 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
       if (cached.direct || (any && cached.notFound)) return true;
       for (const call of cached.calls) seen.add(call);
     }
+    // Only after the whole graph passes is every member of a cycle known to be safe.
+    for (const body of seen) safe.add(body);
     return false;
   }
   return { step, reach, overrides, functions: callees, canThrow };

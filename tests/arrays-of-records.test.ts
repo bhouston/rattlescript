@@ -698,7 +698,11 @@ const changed = 'is changed here, but a checked function can only read it';
 const elements = 'Array parameters need elements that are scalars, or objects of an interface or object type';
 test.each([
   ['xs: { a: int }[]', 'xs[0].a = 1; return 1;', changed],
-  ['xs: { a: int }[]', 'for (const x of xs) x.a = 1; return 1;', changed],
+  [
+    'xs: { a: int }[]',
+    'for (const x of xs) x.a = 1; return 1;',
+    'Use records with required scalar fields without refinements',
+  ],
   ['xs: { a: int }[]', 'const x = xs[0]; x.a++; return 1;', changed],
   ['xs: Date[]', 'xs.reverse(); return xs.length;', changed],
   ['xs: { a: int }[]', 'xs[0] = xs[1]; return 1;', 'Use records with required scalar fields without refinements'],

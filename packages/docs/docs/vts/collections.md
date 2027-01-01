@@ -201,6 +201,25 @@ export function priceOf(items: readonly Item[], tag: string, limit: int): int {
 - A [function of a package](../contracts.md#contracts-of-packages) can take a `readonly` array of objects whose fields are all `readonly`.
 - A class method can [read such an array](../classes/fields.md#read-an-array-of-objects-in-a-method) in a parameter or in a field.
 
+## Make room to append
+
+A JavaScript array can hold at most 4294967295 elements. At that length, `xs[xs.length] = value` sets a property without increasing the length and `xs.push(value)` throws a `RangeError`. To prove that one append grows the array, require `xs.length < 4294967295`. When replacing an existing record with `words.splice(0, 1, { start })`, `words.length > 0` ensures that one element is removed to make room.
+
+If a loop appends one value for every record, bound the sum of the lengths before the loop.
+
+```ts
+type Item = { name: string };
+
+/**
+ * @requires errors.length + items.length <= 4294967295
+ * @ensures items.length === old(items.length)
+ * @ensures errors.length === old(errors.length) + items.length
+ */
+export function collect(items: Item[], errors: string[]): void {
+  for (const item of items) errors.push(item.name);
+}
+```
+
 ## Return an array
 
 A function can return `readonly number[]` or `number[]`, and the type decides what the caller can do with the result.
