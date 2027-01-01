@@ -133,6 +133,7 @@ function argumentsOf(
   parameters: readonly ts.ParameterDeclaration[],
   search: Search,
   match: Expr,
+  source: Expr,
 ): Typed[] {
   const { loc } = match;
   const groups = search.regex === undefined ? [] : groupPatterns(search.regex);
@@ -149,11 +150,12 @@ function argumentsOf(
     if (!i) return { sort: 'string', expr: match };
     const place = places[i];
     if (place) return { sort: 'string', expr: textAt(match, place) };
+    // Without a standalone group pattern, a lookaround can capture text outside the match.
     const { whole, always } = groups[i - 1]!;
     const ensures = [part(loc), ...(whole ? [test(whole, { kind: 'var', name: 'result', loc })] : [])];
     const value: Typed = {
       sort: 'string',
-      expr: someValue('String.replace', 'string', loc, { args: [match], ensures }),
+      expr: someValue('String.replace', 'string', loc, { args: [whole ? match : source], ensures }),
     };
     if (always) return value;
     // TypeScript lets the parameter have the type string, although a group without a part in the match is undefined.
@@ -239,7 +241,7 @@ export function callbackReplacement(
   const { all, regex } = wanted;
   const replace = (s: Typed, search: Search, one?: Expr): Typed => {
     const replaced = once(lowering, { sort: 'string', expr: matchIn(search, s.expr) }, (match) => {
-      const values = argumentsOf(lowering, parameters, search, match.expr);
+      const values = argumentsOf(lowering, parameters, search, match.expr, s.expr);
       const result = fn ? inline(lowering, node, fn, scope, mode, {}, values) : namedCall(given, signature!, values);
       const text: Typed = { sort: 'string', expr: convert(result, 'string', given) };
       return once(lowering, text, (value): Typed => {
@@ -371,7 +373,7 @@ function replacementLoop(
   const inner = new Map(scope);
   const body: Stmt[] = [{ kind: 'const', name: name('Match'), expr: matchIn(search, text), loc }];
   inner.set(name('Match'), 'string');
-  for (const [i, value] of argumentsOf(lowering, fn.parameters, search, ref('Match')).entries()) {
+  for (const [i, value] of argumentsOf(lowering, fn.parameters, search, ref('Match'), text).entries()) {
     const own = lowering.introduce(parameterName(fn.parameters[i]!, !!fn.parameters[i]!.questionToken), inner);
     inner.set(own, value.sort);
     body.push({ kind: 'const', name: own, expr: value.expr, loc });

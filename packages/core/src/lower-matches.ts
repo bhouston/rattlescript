@@ -157,6 +157,7 @@ function foundMatch(
   scope: Scope,
   nonempty?: Set<number>,
   groups?: Groups,
+  inMatch = false,
 ): Stmt[] {
   const { checker, firstMatches } = lowering;
   const loc = location(d);
@@ -189,9 +190,11 @@ function foundMatch(
     { kind: 'const', name: name + '#found', expr: found, loc },
     ...[...read].flatMap((index): Stmt[] => {
       const bounded = indexed.has(index) && !!nonempty?.has(Number(index));
+      const capture =
+        inMatch && groups?.assertions.has(Number(index)) ? someValue('String.match', 'string', loc, {}) : part;
       if (groups?.certain.has(Number(index)))
-        return [{ kind: 'const', name: name + '#part' + index, expr: bounded ? some : part, loc }];
-      const text: Stmt = { kind: 'const', name: name + '#part' + index, expr: part, loc };
+        return [{ kind: 'const', name: name + '#part' + index, expr: bounded ? some : capture, loc }];
+      const text: Stmt = { kind: 'const', name: name + '#part' + index, expr: capture, loc };
       const there = name + '#there' + index;
       // Indexing a capture needs a lower bound on its length. For other reads, a separate
       // presence flag keeps string comparisons out of unrelated loop invariant proofs.
@@ -1139,7 +1142,7 @@ export function visitedMatch(
   const found: Expr = { kind: 'literal', value: true, loc };
   return [
     { kind: 'const', name, expr: { kind: 'index', name: texts, index, loc }, loc },
-    ...foundMatch(lowering, d, name, found, places, scope, nonempty, groups),
+    ...foundMatch(lowering, d, name, found, places, scope, nonempty, groups, true),
     ...(ts.isIdentifier(d.name) ? [] : groupNames(lowering, d, { name, places, groups }, scope)),
   ];
 }

@@ -299,3 +299,19 @@ test('the facts about all matches hold for what Node.js finds', async () => {
   expect(verified).toEqual([]);
   expect(messages.filter((message) => !/^(?:Postcondition failed|Inconclusive)/.test(message))).toEqual([]);
 }, 240_000);
+
+test.each([
+  ["return s.replace(/a(?=(b))/, (m, b?: string) => b ?? '');", 'result.length <= 4', 'bb'],
+  ["return s.replace(/(?<=(a))b/, (m, a?: string) => a ?? '');", 'result.length <= 4', 'aa'],
+  ["for (const m of s.matchAll(/a(?=(b))/g)) { if (m[0] === 'a') return m[1]; } return '';", 'result.length >= 0', 'b'],
+] as const)('a capture in an assertion can be outside the match: %s', async (body, property, actual) => {
+  const source = `/** @requires s === 'ab'
+ * @ensures target: ${property} */
+export function subject(s: string): string { ${body} }`;
+  await expectProofPair({
+    source,
+    property,
+    replacement: `result !== '${actual}'`,
+    witness: { s: '"ab"', $result: JSON.stringify(actual) },
+  });
+});

@@ -926,11 +926,16 @@ export function groupPlaces(
 export interface Groups {
   /** Those that have a text in each match: no alternative, quantifier or negative lookahead can leave them out. */
   certain: Set<number>;
+  /** Groups inside lookahead or lookbehind can capture text outside the match. */
+  assertions: Set<number>;
   /** Those with a name. Groups in several alternatives can share one. */
   names: Map<string, number[]>;
 }
 export function groupFacts(literal: string): Groups {
   const certain = new Set<number>();
+  const assertions = new Set<number>();
+  const inAssertion = (node: AST.Node | null): boolean =>
+    !!node && (node.type === 'Assertion' || inAssertion(node.parent));
   const names = new Map<string, number[]>();
   const always = (node: AST.Node): boolean => {
     if (node.type === 'Quantifier' && !node.min) return false;
@@ -940,9 +945,10 @@ export function groupFacts(literal: string): Groups {
   };
   for (const [i, { name, parent }] of groupsOf(literal).groups.entries()) {
     if (always(parent)) certain.add(i + 1);
+    if (inAssertion(parent)) assertions.add(i + 1);
     if (name) names.set(name, [...(names.get(name) ?? []), i + 1]);
   }
-  return { certain, names };
+  return { certain, names, assertions };
 }
 
 /**
