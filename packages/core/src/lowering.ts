@@ -11,6 +11,7 @@ import type {
   Fn,
   Nullable,
   Param,
+  Groups,
   Place,
   Presence,
   Scalar,
@@ -48,6 +49,7 @@ import {
   nilOf,
   hasDate,
   isDate,
+  hasError,
   scalarUnion,
   primitive,
   refuseCastResult,
@@ -232,6 +234,8 @@ export interface ObjectForms {
   /** Both return undefined for the forms that a function has too. */
   expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed | undefined;
   statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined;
+  /** The write of a numeric field update used as an index. */
+  step?(lowering: Lowering, node: ts.PostfixUnaryExpression, scope: Scope): Stmt[] | undefined;
   /** For a call that changes a map and gives a value: the value, and the statements that run before it is read. */
   update?(lowering: Lowering, node: ts.CallExpression, scope: Scope): { value: Typed; statements: Stmt[] } | undefined;
   /** The fields that an object has where the method returns it, or undefined for anything else. */
@@ -251,6 +255,9 @@ export interface ObjectForms {
 export type PageChange = 'state' | 'page';
 
 export interface Signature {
+  /** A warning or error factory supplies an opaque call. */
+  notification?: boolean;
+  opaqueAsync?: Map<ts.Statement, ts.Expression | undefined>;
   /** The result can depend on data on the function itself, outside the arguments. */
   readsFunctionFields?: boolean;
   filled?: ReturnType<typeof filledRecord>;
@@ -515,9 +522,11 @@ export class Lowering {
   readonly patterns = new Map<ts.Symbol, { name: string; literals: ts.RegularExpressionLiteral[] }>();
   /**
    * The constants with the result of `s.match(pattern)`, by the local that has the whole input, with the places of the
-   * match and its groups that are known.
+   * match and its groups that are known, and what the pattern says of its groups.
    */
-  readonly firstMatches = new Map<ts.Symbol, { name: string; places: (Place | undefined)[]; required?: Set<number> }>();
+  readonly firstMatches = new Map<ts.Symbol, { name: string; places: (Place | undefined)[]; groups?: Groups }>();
+  /** The constants with all matches of `[...s.matchAll(/a/g)]`, by the local that has their texts, with the pattern. */
+  readonly matchLists = new Map<ts.Symbol, { name: string; regex: string }>();
   /** A let can receive another array, so its presence must be checked on every read. */
   readonly reboundArrays = new Set<string>();
   /** The arrays that can be null or undefined, with the sort of the input that says so. See `presenceOf`. */
@@ -1164,6 +1173,7 @@ export class Lowering {
       fail(node, 'A generic key can select a getter with unknown effects. Pass the lookup result as a parameter');
     if (signature?.fn.rowInputs && node) fail(node, 'Calls taking nested arrays are unsupported');
     if (signature?.fn.rows && node) fail(node, 'Calls returning nested arrays are unsupported');
+    if (signature?.opaqueAsync && node) fail(node, 'Checked code cannot call an async function with an opaque input');
     // A JSX presence flag cannot be exposed as a scalar to another function.
     if (signature?.browserResult && node) fail(node, 'Calls returning a browser object are unsupported');
     if (signature?.jsxFactory && node) fail(node, 'Calls to JSX components are unsupported');
@@ -1175,6 +1185,8 @@ export class Lowering {
         `${node.getText()} is an async generator. Read its values with for await (const item of ${node.getText()}(...))`,
       );
     if (signature?.fn.buckets && node) fail(node, 'Calls returning maps of arrays are unsupported');
+    if (signature?.notification && node)
+      fail(node, 'A warning or error factory can run arbitrary code. Checked code cannot call this function');
     if (signature?.dynamicConstruction && node)
       fail(node, 'A dynamic constructor can run arbitrary code. Checked code cannot call this function');
     if (signature?.fn.page && node)
@@ -1197,6 +1209,8 @@ export class Lowering {
     const parameter = this.declaration.parameters.find((p) => parameterType(p, this.checker) === type);
     const omitted = !!parameter && !parameter.initializer && nilOf(this.checker.getTypeAtLocation(parameter)).undefined;
     const nil = nilOf(known);
+    // TypeScript also accepts a plain object as an Error, so a parameter says nothing about the kind.
+    if (parameter && hasError(known)) return;
     const kinds = scalarUnion(known, { ...nil, undefined: nil.undefined || omitted }, true);
     // In a choice like string | T, parameterizedSort keeps T opaque even when its
     // constraint is Uint8Array. Only the concrete union carries the view invariant.

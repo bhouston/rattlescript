@@ -410,11 +410,9 @@ test.each([
   ['/(?<=.a)b/u', ': a set such as . or [^a] in a repeated group or a lookbehind with the u flag'],
   ['/\\B/u', ': an assertion in a pattern that can match an empty string, with the u flag'],
   ['/(😀)\\1/iu', ': a backreference to a surrogate pair with the i flag'],
-  ['/\\p{L}/u', ': a Unicode property of more than 16 ranges of characters'],
+  ['/^\\p{L}/u', ': a large Unicode property here'],
   ['/\\-/u', 'Unsupported regular expression'],
   ['/(?:(?!a).)*/', 'Unsupported regular expression /(?:(?!a).)*/: an assertion in a repeated group'],
-  ['/(?<x>a)/', 'Unsupported regular expression /(?<x>a)/: named groups and modifiers'],
-  ['/(?<x>a)$b/', 'Unsupported regular expression /(?<x>a)$b/: named groups and modifiers'],
   ['/\\p{L}/', 'Unsupported regular expression /\\p{L}/: the escape \\p'],
   ['/\\012/', 'Unsupported regular expression /\\012/: the escape \\0'],
   ['/\\u{41}/', 'Unsupported regular expression /\\u{41}/: the escape \\u{41}'],
@@ -431,12 +429,14 @@ test.each([
 });
 
 const matchForm =
-  'match is supported only with a regular expression literal, or a constant that holds one, where its result is compared with null or is a condition, as in s.match(/a/) !== null';
+  'match is supported only with a regular expression literal, or a constant that holds one. Name its result in a const, compare it with null or use it as a condition, as in s.match(/a/) !== null';
 const searchForm = 'search needs one argument, which is a regular expression literal or a constant that holds one';
 
 test('rejected patterns are reported at the literal', async () => {
-  const result = await check(`export function f(s: string): boolean { return /(?<n>a)b/.test(s) || /a/g.test(s); }`);
-  expect(result.messages).toEqual(['Unsupported regular expression /(?<n>a)b/: named groups and modifiers']);
+  const result = await check(
+    `export function f(s: string): boolean { return /(?:(?!a).)*b/.test(s) || /a/g.test(s); }`,
+  );
+  expect(result.messages).toEqual(['Unsupported regular expression /(?:(?!a).)*b/: an assertion in a repeated group']);
 });
 
 test.each([
@@ -445,7 +445,10 @@ test.each([
   ['Boolean(s.match(/a/))', matchForm],
   ["(s.match(/a/) || s) === 'b'", matchForm],
   ['s.match(/a/y) === null', 'Unsupported regular expression /a/y: the y flag makes test() stateful'],
-  ['s.match(/(?<n>a)b/) === null', 'Unsupported regular expression /(?<n>a)b/: named groups and modifiers'],
+  [
+    's.match(/(?:(?!a).)*b/) === null',
+    'Unsupported regular expression /(?:(?!a).)*b/: an assertion in a repeated group',
+  ],
   ["s.search('a.') === 0", searchForm],
   ['s.search(/a/y) === 0', 'Unsupported regular expression /a/y: the y flag makes test() stateful'],
   ['s.search(/(?:\\ba)*/) === 0', 'Unsupported regular expression /(?:\\ba)*/: an assertion in a repeated group'],
@@ -454,6 +457,26 @@ test.each([
 ])('rejects %s', async (expr, message) => {
   const result = await check(`export function f(s: string): boolean { return ${expr}; }`);
   expect(result.messages).toEqual([message]);
+});
+
+test('a large Unicode property has bounds, which the claims of a contract have to respect', async () => {
+  const claims = [
+    ["implies(result, s !== '')", "implies(result, s !== 'abc')"],
+    ["implies(s === 'été' || s === '日本', result)", "implies(s === '\\u0100', !result)"],
+    ["implies(s.includes(' '), !result)", "implies(s.includes(' '), result)"],
+    // A letter above U+00FF is only known to be possible.
+    ["implies(result, !s.startsWith('-'))", "implies(s === '\\u0101', result)"],
+  ];
+  const f = (claim: string, k: number) =>
+    `/** @ensures ${claim} */\nexport function f${k}(s: string): boolean { return /^[\\p{L}\\p{N}]+$/u.test(s); }\n`;
+  const report = await check(claims.flat().map(f).join(''));
+  expect(report.verified).toEqual(['f0', 'f2', 'f4', 'f6']);
+  expect(report.messages).toEqual(claims.map(() => 'Postcondition failed'));
+  expect(() => parseRegex('/(?!\\p{L})a/u')).toThrow('a large Unicode property in a negative lookahead or lookbehind');
+  // Less is known of a cased string, but nothing wrong.
+  const cased = await check(`/** @ensures implies(s === 'a', !result) */
+export function up(s: string): boolean { return /^\\p{Lu}+$/u.test(s.toUpperCase()); }`);
+  expect(cased.verified).toEqual([]);
 });
 
 test('checked exports evaluate regex preconditions at runtime', async () => {
