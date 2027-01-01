@@ -960,6 +960,9 @@ export function functionCall(
         },
       };
     }
+    // A checked numeric assertion leaves the literal unchanged.
+    if (ts.isAsExpression(init) && ts.isNumericLiteral(init.expression) && (sort === 'number' || sort === 'float64'))
+      return lowering.expected(init.expression, new Map(), mode, sort);
     // xs?.length ?? literal. The length is meaningful only on the
     // present branch, with the same presence flag as the actual argument.
     if (
@@ -1225,6 +1228,13 @@ export function functionCall(
             : [arrayValues(arg!, sortOf(own[0]!.sort) as ArraySort, input)];
       return missableArray(lowering, lowering.missing(arg!), nil, values, arg!);
     }
+    if (shape?.map && !arg && defaults[i] && ts.isNewExpression(defaults[i]!))
+      return fieldArrays(input, shape.sort as Shape).map(({ sort }): Expr => ({
+        kind: 'elements',
+        sort,
+        values: [],
+        loc,
+      }));
     if (shape?.map) return mapArgument(lowering, arg!, shape.sort as Shape, sortOf, scope);
     if (shape?.array) return records(arg!, shape.sort as Shape, i);
     if (lowering.nullable && arg && shape) {

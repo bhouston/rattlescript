@@ -286,6 +286,8 @@ A default can call a checked scalar helper on earlier parameters. `lowerBody` ch
 
 A string parameter can default to a module `let` initialized and reassigned only with string literals. `var-scope.ts` checks every write. The body sees the bound parameter and an omitted argument gets an independent arbitrary string at the call.
 
+A checked empty `new Map()` default supplies empty key and value columns. A destructured string array field can supply its own literal elements. A numeric literal asserted as a type parameter constrained to `number` retains its numeric value. When a numeric default replaces `undefined` in an `any` parameter, `lowerBody` adds a requirement excluding `undefined` from the bound value.
+
 A constructor call packs its trailing scalar arguments into a sequence. When the constructor stores a `readonly number[]` rest parameter in a field of the same type, `method-lowering.ts` allocates a fresh array and records the length of that sequence. The stored elements remain unknown. Storing the array more than once is unsupported.
 
 For a rest parameter of records, `lower-calls.ts` forms the same columns as an array parameter, including an identity column. Only literal data fields can be regrouped this way. A single named spread copies all columns and carries the argument-count exception on the first one. A rest parameter of readonly arrays uses the same representation with one length and one identity per row. Its arguments can be empty or a single named spread.

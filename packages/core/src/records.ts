@@ -1477,6 +1477,17 @@ export function patternShape(
     const symbol = checker.getSymbolAtLocation(name);
     const uses = namesOf(name.getSourceFile()).get(name.text) ?? [];
     if (field.array && !uses.some((use) => use !== name && valueSymbol(use, checker) === symbol)) return [];
+    if (
+      initializer &&
+      field.array &&
+      field.sort === 'string' &&
+      ts.isArrayLiteralExpression(initializer) &&
+      initializer.elements.every(ts.isStringLiteralLike) &&
+      (!field.nil || !isNullable(field.nil)) &&
+      !(key in Object.prototype)
+    ) {
+      return [{ name: field.name, sort: field.sort, array: true }];
+    }
     if (initializer && (field.array || typeof field.sort !== 'string'))
       unsupported(initializer, 'Only number, bigint, boolean and string fields can have a default');
     // An argument without the field would inherit it.

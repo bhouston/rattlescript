@@ -2087,6 +2087,15 @@ export function recordArgument(
         arg,
         `The declaration does not show whether the field ${name} has a default. Pass a value that is not undefined`,
       );
+    if (array && ts.isArrayLiteralExpression(initial))
+      return [
+        {
+          kind: 'elements',
+          values: initial.elements.map((value) => lowering.expected(value, new Map(), mode, 'string')),
+          sort: 'string[]',
+          loc: location(initial),
+        } as Expr,
+      ];
     return [lowering.expected(initial, new Map(), mode, sort as Sort)];
   });
 }
@@ -2502,7 +2511,8 @@ export function checkDefaults(lowering: Lowering, parameter: ts.ParameterDeclara
     if (test) checked.push({ kind: 'assert', loc, expr: test, refinement });
   };
   const visit = (pattern: ts.ObjectBindingPattern, fields: Shape) => {
-    for (const { name, sort, refinement } of fields) {
+    for (const { name, sort, refinement, array } of fields) {
+      if (array) continue;
       const element = pattern.elements.find((e) => propertyKey(e) === name);
       if (!element) continue;
       if (element.initializer)
