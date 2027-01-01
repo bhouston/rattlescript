@@ -1993,8 +1993,13 @@ export function wrongStores(
     const initial = d?.initializer && unwrap(d.initializer);
     if (!d || !initial || !ts.isObjectLiteralExpression(initial) || initial.properties.length !== 1) return false;
     const spread = initial.properties[0]!;
-    if (!ts.isSpreadAssignment(spread) || !(typeAt(spread.expression, checker).flags & ts.TypeFlags.TypeParameter))
-      return false;
+    if (!ts.isSpreadAssignment(spread)) return false;
+    // A wider constraint such as T extends object accepts ordinary class and interface
+    // instances. A local Record annotation alone says nothing about those inputs.
+    const input = typeAt(spread.expression, checker);
+    if (!input.isTypeParameter()) return false;
+    const entry = checker.getBaseConstraintOfType(input)?.getStringIndexType();
+    if (!entry || !(entry.flags & ts.TypeFlags.Unknown)) return false;
     if (!((typeAt(object, checker).getStringIndexType()?.flags ?? 0) & ts.TypeFlags.Unknown)) return false;
     const source = object.getSourceFile();
     const fn = ts.findAncestor(d, ts.isFunctionLike);
