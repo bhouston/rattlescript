@@ -817,12 +817,19 @@ export function copiedValues(
     return found;
   };
   const thisOf = (node: ts.Node) => ts.findAncestor(node, ts.isClassLike) ?? node;
+  const limits = new Map<ts.Node, ts.Type>();
+  // TypeScript makes a new type for some expressions on each call. Its cache of compared types then grows with each pair.
+  const limitOf = (node: ts.Node) => {
+    let type = limits.get(node);
+    if (!type) {
+      type = typeOf(node);
+      limits.set(node, (type = checker.getBaseConstraintOfType(type) ?? type));
+    }
+    return type;
+  };
   /** Whether two expressions can name the same object: by their types, or by the way of the object if a type is open. */
   const mayAlias = (node: ts.Node, object: MemberStore['object']) => {
-    const [own, other] = [node, object].map((one) => {
-      const type = typeOf(one);
-      return checker.getBaseConstraintOfType(type) ?? type;
-    }) as [ts.Type, ts.Type];
+    const [own, other] = [node, object].map(limitOf) as [ts.Type, ts.Type];
     if (!isOpen(own) && !isOpen(other)) return maySame(own, other);
     const roots = rootsOf(node);
     return [...rootsOf(object)].some((root) => roots.has(root));
