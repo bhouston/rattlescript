@@ -91,7 +91,7 @@ export interface FloatTerm {
   sum?: Sum;
   /** The value of sums and differences of safe integers, with each step rounded. Its size is at most `limit`. */
   rounded?: Rounded | undefined;
-  /** Exact integer sum or difference when both the operand and result are safe integers, or a power of two. */
+  /** An integer calculation that agrees with the float64 when the guard holds and the integer is safe. */
   guardedSum?: { guard: Bool; z: Arith };
   /** The value is a known integer on some paths, as a call returns it. See `sameInteger` in the engine. */
   partly?: boolean;

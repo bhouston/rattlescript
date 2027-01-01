@@ -4521,6 +4521,25 @@ class Execution {
           const quotient = e.op === '/' &&
             a.integer &&
             b.integer && { quotient: { dividend: a.integer, divisor: b.integer } };
+          if (result && e.op === '%' && a.integer && b.scaled && b.scaled.exponent < 0) {
+            // The scaled divisor is exact. When division leaves no fraction and both operands are
+            // nonnegative, integer mod agrees with the JavaScript remainder up to the sign of zero.
+            const dividend = a.integer.z;
+            const base = b.scaled.base.z;
+            const scale = 2n ** BigInt(-b.scaled.exponent);
+            const guard = dividend.ge(0).and(base.gt(0)).and(base.mod(scale).eq(0));
+            result.guardedSum = { guard, z: dividend.mod(base.div(scale)) };
+            result.partly = true;
+          }
+          if (result && e.op === '*' && (a.guardedSum || b.guardedSum)) {
+            const product = a.guardedSum ?? b.guardedSum!;
+            const scale = fp.constant(a.guardedSum ? b.z : a.z);
+            if (scale && Number.isSafeInteger(scale)) {
+              // No integer product outside the safe range can round to a safe integer.
+              result.guardedSum = { guard: product.guard.and(safe(product.z)), z: product.z.mul(scale) };
+              result.partly = true;
+            }
+          }
           if (result && (e.op === '*' || e.op === '/')) {
             const scaled =
               fp.scale(e.op, a, floatingLiteral(e.right), result) ??
