@@ -1935,6 +1935,21 @@ export function wrongStores(
   /** Whether code of the run reads the dictionary in a field, or a field with the same name, as an object that `fits`. */
   const readsAs = (dictionary: ts.Expression, fits: (node: ts.Expression) => boolean) =>
     readsOf((unwrap(dictionary) as ts.PropertyAccessExpression).name.text).some((read) => {
+      // A computed read such as lists[key] can get the dictionary from its owner or from a second
+      // object that holds the same dictionary. Keep the read if either comparison admits an alias.
+      if (ts.isElementAccessExpression(read) && literalKey(read.argumentExpression) === undefined) {
+        const base = (unwrap(dictionary) as ts.PropertyAccessExpression).expression;
+        const receiver = checker.getTypeAtLocation(read.expression);
+        const owner = checker.getTypeAtLocation(base);
+        if (
+          !isAny(read) &&
+          !isParameter(dictionary) &&
+          !isOpen(dictionary) &&
+          !mayFitType(checker.getTypeAtLocation(read), checker.getTypeAtLocation(dictionary), false) &&
+          !maySame(receiver)(checker.getBaseConstraintOfType(owner) ?? owner)
+        )
+          return false;
+      }
       const casts = [read];
       let node = read;
       while (wrapper(node.parent)) casts.push((node = node.parent as ts.Expression));
