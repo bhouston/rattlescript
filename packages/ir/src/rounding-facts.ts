@@ -72,6 +72,12 @@ export function roundingFacts(op: Operation, z: Arith, x: Arith, y: Arith): Bool
         s.lt(0).eq(p.lt(opposite)),
         s.gt(0).eq(p.gt(opposite)),
         z.eq(-1).eq(x.eq(-1).and(other.eq(-1))),
+        // Adding a zero changes at most the sign of a zero.
+        p.eq(0).implies(s.eq(q)),
+        q.eq(0).implies(s.eq(p)),
+        // The magnitude cannot exceed twice the larger magnitude. Doubling a normal
+        // value adds one to its exponent. For a subnormal the place increases less.
+        r.le((ctx.If(a.ge(b), a, b) as Arith).add(1n << 52n)),
         // A step up does not go down, and a step down does not go up.
         q.ge(0).implies(s.ge(p)),
         q.le(0).implies(s.le(p)),
