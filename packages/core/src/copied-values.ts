@@ -27,6 +27,8 @@ type Flow = Given & {
   index?: number | undefined;
   /** Whether the code copies only the members of the value, as `Object.assign` does. */
   members?: boolean;
+  /** Whether the value is only a key of a Map, which `get` and `values` never return. */
+  isKey?: boolean;
   why?: Why | undefined;
 };
 /** Why a field, or what a path of members reads from the object in it, can have a value of another type. */
@@ -64,6 +66,16 @@ export function givenTo(place: ts.Node, from: readonly string[] = []): Given[] {
 }
 
 const collection = /^(Weak)?(Map|Set)$/;
+
+/** The name of a method of a Map, if a declaration of the platform is one. */
+function methodOfMap(declared: ts.Node | undefined) {
+  if (!declared || !ts.isMethodSignature(declared) || !platformFile(declared.getSourceFile())) return;
+  const { parent } = declared;
+  // A ReadonlyMap is often an object of the program itself, which can return a key as a value.
+  return ts.isInterfaceDeclaration(parent) && /^(Weak)?Map$/.test(parent.name.text)
+    ? declared.name.getText()
+    : undefined;
+}
 
 /**
  * The variable at the start of an expression such as `q.a[0].b`, or the field with a Map or a Set, with the names of the
@@ -141,7 +153,7 @@ export function copiedValues(
     to: ts.Declaration | undefined,
     given: Given,
     at: readonly string[] = [],
-    more: Pick<Flow, 'index' | 'members' | 'why'> = {},
+    more: Pick<Flow, 'index' | 'members' | 'isKey' | 'why'> = {},
   ) => {
     const id = to && [idOf(to), idOf(given.value), given.from, '', at, '', more.index].join();
     if (!to || !id || seen.has(id)) return;
@@ -157,6 +169,31 @@ export function copiedValues(
       const name = hasBody(m) && m.name && memberKey(m.name as ts.PropertyName);
       if (name) overrides.set(name, [...(overrides.get(name) ?? []), m as Code]);
     }
+  /** Whether the program has an object that can stand for a Map with its own methods, which can return a key as a value. */
+  let hasOwnMap = false;
+  const isOwnMap = (node: ts.Node) => {
+    if (!ts.isClassLike(node) && !ts.isObjectLiteralExpression(node)) return false;
+    const members = checker.getPropertiesOfType(checker.getTypeAtLocation(node));
+    return (
+      // TypeScript asks for this member in each object of type Map or WeakMap.
+      members.some(({ name }) => name.startsWith('__@toStringTag')) &&
+      members.some((member) => ['get', 'set', 'values'].includes(member.name) && !declaredInPlatform(member))
+    );
+  };
+  /** The Map that a call of `get` or `values` reads, if it gives no key. */
+  // ponytail: the keys still count if the map has a second name, as in `const m = this.rows`.
+  const readMap = (node: ts.Node) => {
+    if (hasOwnMap || !ts.isCallExpression(node)) return;
+    const [map] = receiverOf(node);
+    if (!map || !['get', 'values'].includes(methodOfMap(calledBy(node).library) ?? '')) return;
+    const type = checker.getNonNullableType(checker.getTypeAtLocation(map));
+    // A union and a subclass have no type arguments of a Map.
+    if (!/^(Weak)?Map$/.test(type.symbol?.name) || !declaredInPlatform(type.symbol)) return;
+    const value = checker.getTypeArguments(type as ts.TypeReference)[1];
+    // For a value of an open type, the map and the key show that its type is not known.
+    const open = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter;
+    return value && !(value.flags & open) ? unwrap(map) : undefined;
+  };
   const isAny = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Any);
   /** A method and the ones of subclasses that replace it. */
   const withOverrides = (method: Code, name: string) => {
@@ -373,6 +410,7 @@ export function copiedValues(
       if (root) for (const value of values) add(root.d, value, root.at);
     }
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) calls.push(node);
+    hasOwnMap ||= isOwnMap(node);
   };
   const pass = (node: ts.CallExpression | ts.NewExpression) => {
     const args = [...(node.arguments ?? [])];
@@ -409,8 +447,10 @@ export function copiedValues(
     const target = first !== undefined ? receiver : copies ? args[0] : undefined;
     const to = target && rootOf(target, checker);
     if (to)
-      for (const arg of args.slice(first ?? 1))
-        add(to.d, { value: spreadOf(arg), from: [] }, to.at, { members: !!copies });
+      for (const [i, arg] of args.slice(first ?? 1).entries()) {
+        const isKey = !i && !ts.isSpreadElement(arg) && methodOfMap(library) === 'set';
+        add(to.d, { value: spreadOf(arg), from: [] }, to.at, { members: !!copies, isKey });
+      }
     // The functions that a method of an array gets run on its elements.
     const values = [...(receiver ? [receiver] : []), ...args.map(spreadOf).filter((arg) => !hasBody(unwrap(arg)))];
     for (const [i, arg] of args.entries()) {
@@ -562,8 +602,9 @@ export function copiedValues(
   };
   const allows = (key: string | Keys, name: string) => (typeof key === 'string' ? key === name : key.includes(name));
   /** What a declaration gives the variable of a name, and what other code does. */
-  const givenToVariable = <K extends Keys>(d: ts.Declaration, path: Path<K>): Read<K>[] => {
+  const givenToVariable = <K extends Keys>(d: ts.Declaration, path: Path<K>, keys = true): Read<K>[] => {
     const own = (flows.get(d) ?? [])
+      .filter(({ isKey }) => keys || !isKey)
       // A read of the whole object also reads the member.
       .filter(({ at }) => at.every((name, i) => i >= path.length || allows(path[i]!, name)))
       .map(({ at, value, from, why }): Read<K> => [value, [...from, ...path.slice(at.length)], why]);
@@ -588,11 +629,12 @@ export function copiedValues(
     const isNamed = name !== undefined && !inDictionary(typeOf(d.parent), name);
     return [...own, ...givenToVariable(d.parent.parent, isNamed ? [name, ...path] : path)];
   };
-  /** The places that a read can get its value from. */
+  /** The places that a read can get its value from. Without `keys`, the keys that code sets in a Map do not count. */
   const sourcesOf = <K extends Keys = never>(
     node: ts.Node,
     path: Path<K>,
     computed: (value: ts.Expression, path: Path<K>) => Read<K>[],
+    keys = true,
   ): Read<K>[] => {
     const all = (...values: ts.Expression[]) => values.map((value): Read<K> => [value, path]);
     if (ts.isAwaitExpression(node) || ts.isSpreadElement(node)) return all(node.expression);
@@ -647,7 +689,7 @@ export function copiedValues(
     if (ts.isNewExpression(node)) return calledBy(node).library ? all(...(node.arguments ?? [])) : [];
     if (ts.isIdentifier(node)) {
       const d = declarationOf(node, checker);
-      return d ? givenToVariable(d, path) : [];
+      return d ? givenToVariable(d, path, keys) : [];
     }
     if (!isAccess(node)) return [];
     const key = ts.isPropertyAccessExpression(node) ? node.name.text : literalKey(node.argumentExpression);
@@ -667,7 +709,7 @@ export function copiedValues(
     const added = symbol?.valueDeclaration ? (flows.get(symbol.valueDeclaration) ?? []) : [];
     return [
       [node.expression, [key, ...path]],
-      ...added.map(({ value, from }): Read<K> => [value, [...from, ...path]]),
+      ...added.filter(({ isKey }) => keys || !isKey).map(({ value, from }): Read<K> => [value, [...from, ...path]]),
       ...all(...(getters ?? []).flatMap(returned)),
     ];
   };
@@ -911,6 +953,10 @@ export function copiedValues(
     hasWrong: (name: string) => boolean,
   ) => {
     const harmless = new Set<ts.Node>();
+    const readsOf = (node: ts.Node, path: readonly string[]) => {
+      const map = readMap(node);
+      return sourcesOf(map ?? node, path, anyMember, !map);
+    };
     /** Whether a value can come from such a field, whatever the objects are. This is fast, and seldom true. */
     const canCopy = (value: ts.Expression, from: readonly string[]) => {
       if (from.some(hasWrong)) return true;
@@ -919,7 +965,7 @@ export function copiedValues(
         const node = ts.isExpression(given) ? unwrap(given) : given;
         if (harmless.has(node)) continue;
         if (ts.isExpression(node) && membersLost(node)) return true;
-        for (const [next, path, why] of sourcesOf(node, [], anyMember)) {
+        for (const [next, path, why] of readsOf(node, [])) {
           if (path.some(hasWrong) || why?.([], false)) return true;
           nodes.add(next);
         }
@@ -993,7 +1039,7 @@ export function copiedValues(
         const found = inObject(node, path, goal) ?? (ts.isExpression(node) && lost(node, path, isDefined));
         if (found) return found;
         const checked = ts.isIdentifier(node) && path.length <= 1 && checksOf(node)?.(path[0]);
-        for (const next of sourcesOf(node, path, anyMember)) {
+        for (const next of readsOf(node, path)) {
           const [source, inner, why] = next;
           const isReplaced = isDefined || !!checked || (!path.length && replacesMissing(node, source));
           const wrong = why?.(inner, isReplaced);
