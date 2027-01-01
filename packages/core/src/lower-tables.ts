@@ -6,7 +6,7 @@ import { nullable, sortParts, type Expr, type Shape, type Sort, type Stmt, isPai
 import { inline } from './local-functions.js';
 import type { Scope } from './loop-inference.js';
 import { sameValueZero } from './value-search.js';
-import { boundField, fieldOf, hasObject, readField, recordPath } from './lower-records.js';
+import { bindPath, onlyReadsLength, boundField, fieldOf, hasObject, readField, recordPath } from './lower-records.js';
 import { convert, executable, once, plainName, type Lowering, type Mode } from './lowering.js';
 import {
   namedConstant,
@@ -345,6 +345,55 @@ export function defaultsPattern(lowering: Lowering, d: ts.VariableDeclaration, s
     )
       return fail(element, namedFields);
     const part = fieldOf(path, boundField(path, path.sort as Shape, element, lowering.checker));
+    if (part.array && onlyReadsLength(element.name, d.parent.parent.parent, lowering.checker)) {
+      // A mutable default array may have changed since initialization.
+      // Its current length is a uint32, regardless of which array was selected.
+      const initial = element.initializer;
+      const key = fieldKey(element);
+      const entry = table.entries.findLast((e) => e.name === key);
+      if (
+        !initial ||
+        !ts.isPropertyAccessExpression(initial) ||
+        initial.questionDotToken ||
+        initial.name.text !== key ||
+        !ts.isIdentifier(initial.expression) ||
+        !ts.isIdentifier(choice.right) ||
+        lowering.checker.getSymbolAtLocation(initial.expression) !==
+          lowering.checker.getSymbolAtLocation(choice.right) ||
+        !entry ||
+        !ts.isArrayLiteralExpression(entry.value) ||
+        !lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(element.name))
+      )
+        fail(element, 'Use the same literal array field of the default table');
+      const loc = location(element);
+      const name = lowering.freshCallbackBinding();
+      bindPath(lowering, element.name, { name, sort: [{ name: 'length', sort: 'number' }] }, scope);
+      scope.set(name + '.length', 'number');
+      const result: Expr = { kind: 'var', name: 'result', loc };
+      const bound = (op: string, n: number): Expr => ({
+        kind: 'binary',
+        op,
+        left: result,
+        right: { kind: 'literal', value: n, loc },
+        loc,
+      });
+      const expr: Expr = {
+        kind: 'external',
+        receiver: '',
+        args: [],
+        loc,
+        spec: {
+          name: '',
+          fields: new Set(),
+          params: [],
+          float64: true,
+          sort: 'number',
+          requires: [],
+          ensures: [bound('>=', 0), bound('<=', 4294967295)],
+        },
+      };
+      return { kind: 'const', name: name + '.length', expr, loc };
+    }
     if (typeof part.sort !== 'string' || part.array)
       return fail(element, 'Only a number, bigint, boolean or string can be read from one of two objects');
     const loc = location(element);
