@@ -1549,6 +1549,34 @@ function errorStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
 /** Whether a function uses the time value of a Date. */
 const readsDate = (fn: Fn) => evaluates(fn, (e) => e.kind === 'date');
 
+/** A parameter can bind an empty built-in Map without evaluating entries. */
+function emptyMap(param: ts.ParameterDeclaration, checker: ts.TypeChecker): boolean {
+  const init = param.initializer;
+  return (
+    !!init &&
+    ts.isNewExpression(init) &&
+    !init.arguments?.length &&
+    ts.isIdentifier(init.expression) &&
+    init.expression.text === 'Map' &&
+    builtIn(checker.getSymbolAtLocation(init.expression)?.valueDeclaration)
+  );
+}
+
+/** The bound value has the full numeric sort of the constraint. A cast adds no refinement. */
+function literalCast(param: ts.ParameterDeclaration, checker: ts.TypeChecker): boolean {
+  const init = param.initializer;
+  return (
+    !param.type &&
+    !!init &&
+    ts.isAsExpression(init) &&
+    ts.isNumericLiteral(init.expression) &&
+    checker.getTypeFromTypeNode(init.type).getConstraint()?.flags === ts.TypeFlags.Number
+  );
+}
+
+const anyDefault = (p: ts.ParameterDeclaration) =>
+  p.type?.kind === ts.SyntaxKind.AnyKeyword && !!p.initializer && ts.isNumericLiteral(p.initializer);
+
 /** Refuse a clause that asks whether a parameter is undefined, although its default has replaced undefined. */
 function refuseReplaced(lowering: Lowering, node: ts.Node, scope: Scope): void {
   const { checker, declaration } = lowering;
@@ -1567,6 +1595,7 @@ function refuseReplaced(lowering: Lowering, node: ts.Node, scope: Scope): void {
       d &&
       (ts.isParameter(d) || ts.isBindingElement(d)) &&
       d.initializer &&
+      !(ts.isParameter(d) && anyDefault(d)) &&
       ts.findAncestor(d.parent, ts.isFunctionLike) === declaration
     )
       fail(
@@ -2095,6 +2124,18 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     if (isDestructured(parameter)) continue;
     const name = parameterName(parameter, true).text;
     const input = fn.params.find((p) => p.name === name);
+    // The unknown sort still contains undefined after a numeric default has replaced it.
+    if (!methods && input?.sort === 'unknown' && anyDefault(parameter)) {
+      const loc = location(parameter);
+      fn.requires.push({
+        kind: 'binary',
+        op: '!==',
+        left: { kind: 'var', name, loc },
+        right: { kind: 'literal', value: undefined, loc },
+        loc,
+      });
+      signature.preconditions++;
+    }
     const required = lowering.obligation(parameterType(parameter, checker), name, parameter, input?.sort);
     if (required) {
       fn.requires.push(required.expr);
@@ -2205,6 +2246,17 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     } else if (!methods && objectLiteralDefault(parameter)) {
       const shape = fn.records!.find((r) => r.name === parameterKey(parameter))!.sort as Shape;
       fn.body.push(...checkDefaults(lowering, parameter, shape));
+    } else if (
+      !methods &&
+      emptyMap(parameter, checker) &&
+      fn.records?.some((r) => r.name === parameter.name.getText() && r.map)
+    )
+      continue;
+    else if (!methods && literalCast(parameter, checker)) {
+      const sort = params.get(parameter.name.getText());
+      if (sort !== 'number' && sort !== 'float64')
+        fail(parameter, 'A numeric cast in a default needs a number parameter');
+      lowering.expected((parameter.initializer as ts.AsExpression).expression, new Map(), contract, sort);
     }
     // A default of a function that reads the parameters before it. A caller that leaves the argument out gives no value
     // that a requirement could restrict. So the checks of the default are a clause of their own, which comes before
@@ -3310,7 +3362,15 @@ export function lower(
                 ts.isObjectBindingPattern(e.name) ? elements(e.name) : (e.initializer ?? []),
               );
             for (const value of [...elements(name), ...(initializer ? [initializer] : [])])
-              if (!constantDefault(value)) fail(value, 'Defaults of a destructured parameter must be constant');
+              if (
+                !(
+                  ts.isBindingElement(value.parent) &&
+                  ts.isArrayLiteralExpression(value) &&
+                  value.elements.every(ts.isStringLiteralLike)
+                ) &&
+                !constantDefault(value)
+              )
+                fail(value, 'Defaults of a destructured parameter must be constant');
             const key = parameterKey(param);
             records.push({ name: key, sort: shape });
             for (const text of [key, ...boundNames(name).map((id) => id.text)]) {
@@ -3342,7 +3402,9 @@ export function lower(
             if (
               objectDefault
                 ? !constantDefault(objectDefault)
-                : !closed(param.initializer, checker, constants, true, earlier)
+                : !emptyMap(param, checker) &&
+                  !literalCast(param, checker) &&
+                  !closed(param.initializer, checker, constants, true, earlier)
             )
               fail(
                 param.initializer,
@@ -3561,6 +3623,8 @@ export function lower(
                 }) ??
                 taggedShape(type, checker, numericPolicy, true))
               : undefined;
+          if (emptyMap(param, checker) && (!map || !checked || missing))
+            fail(param, 'An empty Map default needs a required ReadonlyMap type');
           if (objectDefault && (!shape || trusted))
             fail(
               objectDefault,
@@ -3690,7 +3754,7 @@ export function lower(
             const own = integer ? 'number' : annotated;
             // The requirement of a union without undefined makes each call pass a value.
             const passed = !!union && !!type && !omitted && !nilOf(checker.getTypeFromTypeNode(type)).undefined;
-            if (own === 'unknown' && (param.initializer || external) && !passed) {
+            if (own === 'unknown' && (param.initializer || external) && !passed && (external || !anyDefault(param))) {
               const what = union ? 'A union of scalar types with undefined' : 'A parameter of type unknown or any';
               fail(
                 param,
