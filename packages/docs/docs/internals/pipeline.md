@@ -417,6 +417,8 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 **ISO text.** `dateValue` in `lower-dates.ts` passes the time of a locally constructed date to an external contract for [`toISOString`](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.toisostring). It checks that the time is not NaN before assuming a nonempty result. A parameter or a call result could be a subclass with a different method.
 
+**Calculated constants.** `closed` in `module-scope.ts` accepts the length of an earlier array in the same module after the checks for table writes and escapes. `constantText` converts a single numeric literal with the built-in `String.fromCharCode`. For a local helper with a single arithmetic return, `arithmeticCall` substitutes a literal argument and checks that each arithmetic step gives a safe integer. The verifier never executes the helper.
+
 **UTC timestamps.** For `Date.parse` in a module constant, `constantEpoch` checks that the global built-in receives a string literal that round-trips through `toISOString()`. The frontend lowers each read to the timestamp in milliseconds.
 
 **Symbol fields.** `symbolInputs` in `frontend.ts` takes a required inline record with scalar fields keyed by module symbol constants. It checks all uses against the declared keys and allows only direct reads. `symbolField` resolves each computed key in the type and the code to the earlier declaration in the same module. Each field becomes an independent scalar input under the usual stable data field assumption. Checked calls and checked exports reject these inputs because string property guards cannot check symbol identity.
