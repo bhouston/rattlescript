@@ -54,6 +54,8 @@ export function swap(xs, i, j) {
 
 `Object.is` handles `NaN` and distinguishes negative zero from positive zero. Replacing the final `saved` with `xs[i]` copies the same value into both positions and fails the check. The body can also be the statement `[xs[i], xs[j]] = [xs[j], xs[i]];`, which reads both values before it writes the first one. Such a pattern has only elements or fields on the left, and as many values on the right.
 
+An array spread can select a fallback for an optional list with `??` or copy a fixed tuple field whose elements have the same scalar type.
+
 ## Spread into Math.min and Math.max
 
 In a function body, `Math.min` and `Math.max` accept one spread of a dense numeric array of any length, also between other arguments.
