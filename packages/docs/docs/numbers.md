@@ -244,6 +244,7 @@ export function high(address) {
 | `BigInt(x)` | The exact integer, also beyond the safe range. It needs proof that the number `x` is an integer, or reports `BigInt(x) throws a RangeError unless x is an integer`. `-0` gives `0n`. |
 
 - The count of a shift must be a literal or a module constant from `0n` to `1024n`. `<<=` and `>>=` follow the same rules. `>>>` throws a `TypeError` for a `bigint` and is rejected.
+- `BigInt.asUintN(bits, x)` keeps the low bits of `x`. `BigInt.asIntN(bits, x)` reads them as signed two’s complement. Give a literal width from 0 to 1024. Both return `0n` at width zero.
 - JavaScript rounds `Number(x)` for a large `x`, and VerifyScript rejects it instead. Compare `x` with `9007199254740991n` and `-9007199254740991n` before the call.
 - For `BigInt(x)`, declare `x` as an `int` or test `Number.isInteger(x)`.
 - `Number(x)` of a number and `BigInt(x)` of a `bigint` give `x` itself, also for `NaN` and `-0`.
