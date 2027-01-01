@@ -668,7 +668,9 @@ function chosenField(
   mode: Mode,
 ): (Typed & Pick<RecordPath, 'indexed'>) | undefined {
   const { checker } = lowering;
-  if (!ts.isElementAccessExpression(node) || lowering.skips(node) || literalKey(node) !== undefined) return;
+  if (!ts.isElementAccessExpression(node) || literalKey(node) !== undefined) return;
+  const optional = lowering.skips(node);
+  if (optional && !ts.isIdentifier(node.expression)) return;
   const { argumentExpression: at } = node;
   const given = checker.getTypeAtLocation(at);
   const type = checker.getBaseConstraintOfType(given) ?? given;
@@ -677,7 +679,28 @@ function chosenField(
   const owner = recordPath(lowering, node.expression, scope, mode);
   if (!owner || owner.array || typeof owner.sort === 'string' || owner.sort[0]?.name === '0' || lowering.isMap(owner))
     return;
+  if (optional && owner.index) return;
   const names = members.every((t) => t.isStringLiteral()) && new Set(members.map((t) => t.value));
+  const known = owner.sort;
+  const inherited =
+    optional &&
+    names &&
+    [...names].find((key) => key in Object.prototype && !known.some((field) => field.name === key));
+  if (inherited)
+    fail(at, `Every object has a member ${inherited}. Declare it explicitly or exclude it from the key type`);
+  if (
+    optional &&
+    !names &&
+    !owner.sort.length &&
+    checker.getIndexTypeOfType(
+      checker.getNonNullableType(checker.getTypeAtLocation(node.expression)),
+      ts.IndexKind.String,
+    )
+  )
+    fail(
+      at,
+      'An unrestricted dictionary key can read an inherited property such as toString or __proto__. Narrow the key to a union of string literals before the optional read',
+    );
   const fields = owner.sort.filter(({ name }) => !names || names.has(name));
   const sorts = fields.map(({ sort, array }) => (typeof sort === 'string' && !array ? sort : undefined));
   // A field that an index signature gives is known only if code reads it by name.
@@ -710,6 +733,23 @@ function chosenField(
   const chosen = (path: { index?: Expr }) =>
     once(lowering, lowering.expression(at, scope, mode), ({ expr }) => ({ sort, expr: read(expr, path) }));
   const value = owner.index ? withIndex(lowering, owner, (index) => chosen({ index })) : chosen({});
+  if (optional && owner.nil) {
+    const { base, ...nil } = sortParts(sort);
+    const wanted = nullable(base, { ...nil, undefined: true });
+    const missing: Typed = { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } };
+    // Evaluating the key and checking its membership both depend on the receiver being present.
+    return {
+      sort: wanted,
+      expr: {
+        kind: 'conditional',
+        test: there(lowering, owner, loc),
+        yes: convert(value, wanted, node),
+        else: convert(missing, wanted, node),
+        loc,
+      },
+      ...(fields.some((f) => f.indexed) && { indexed: true as const }),
+    };
+  }
   return fields.some((f) => f.indexed) ? { ...value, indexed: true } : value;
 }
 
@@ -1049,6 +1089,40 @@ export function recordLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
   const fixed = (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
   // A let holds the position of an element, which an assignment replaces. See `elementAssign`.
   const stored = !fixed && !pattern && !!path.index && isElement(path);
+  // A let pattern takes copies. Changes to the locals must never write through to the tuple.
+  if (
+    d.parent.flags & ts.NodeFlags.Let &&
+    ts.isArrayBindingPattern(d.name) &&
+    !d.type &&
+    !ts.getJSDocType(d) &&
+    !path.index &&
+    !path.nil &&
+    !path.when &&
+    !path.optional &&
+    !path.array &&
+    isPair(path.sort)
+  ) {
+    const made: Stmt[] = [];
+    for (const [i, item] of d.name.elements.entries()) {
+      if (ts.isOmittedExpression(item)) continue;
+      const field = path.sort.at(i);
+      if (
+        !field ||
+        field.array ||
+        typeof field.sort !== 'string' ||
+        field.refinement ||
+        !ts.isIdentifier(item.name) ||
+        item.initializer ||
+        item.dotDotDotToken
+      )
+        return fail(item, 'Use plain names for the scalar elements of a tuple in a let pattern');
+      const name = lowering.introduce(item.name, scope, true);
+      const loc = location(item);
+      scope.set(name, field.sort);
+      made.push({ kind: 'let', name, expr: readField(lowering, fieldOf(path, field), loc), loc, calls: true });
+    }
+    return made;
+  }
   if (!fixed && !stored)
     fail(
       d,

@@ -109,6 +109,21 @@ export function packageProblem(name: string, from: string): string | undefined {
 export const ownPackage = (name: string) =>
   `Cannot import '${name}': this is the package being checked. Import it by its relative path, so that it is checked`;
 
+/** A literal package subpath to JavaScript with no choice of runtime files. */
+export function packageScript(from: string, name: string): string | undefined {
+  const match = /^((?:@[\w.-]+\/)?[\w-][\w.-]*)\/([\w.-]+\.m?js)$/.exec(name);
+  if (!match || packageProblem(name, from)) return;
+  const folder = ts.findConfigFile(dirname(from), (path) => ts.sys.directoryExists(path), 'node_modules/' + match[1]);
+  if (!folder) return;
+  const manifest = resolve(folder, 'package.json');
+  const text = ts.sys.readFile(manifest);
+  if (!text) return;
+  const { config, error } = ts.parseConfigFileTextToJson(manifest, text);
+  if (error || config?.name !== match[1] || config.type !== 'module' || config.exports !== undefined) return;
+  const path = resolve(folder, match[2]!);
+  if (ts.sys.fileExists(path) && !mapped(path)) return path;
+}
+
 /** The scripts that an import such as `./c.js?x` in the file `from` can load. TypeScript finds no file for it. */
 export function urlScripts(name: string, from: string, options: ts.CompilerOptions): string[] {
   const [, ...paths] = urlPaths(name);

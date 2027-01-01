@@ -189,6 +189,21 @@ function countdown(guard: Extract<Expr, { kind: 'binary' }>, scope: Scope, body:
 // about an array that the loop fills are apart, so that they never displace others.
 const maxCandidates = 24;
 
+// Even with written loop invariants, propose bounds for values coerced to uint32.
+export function unsignedStores(body: Stmt[]) {
+  const unsigned = new Set<string>();
+  for (const item of statements(body))
+    if (
+      item.kind === 'assign' &&
+      item.expr.kind === 'binary' &&
+      item.expr.op === '>>>' &&
+      item.expr.right.kind === 'literal' &&
+      item.expr.right.value === 0
+    )
+      unsigned.add(item.name);
+  return unsigned;
+}
+
 export function guess(
   index: string,
   sort: 'number' | 'bigint',
@@ -213,20 +228,12 @@ export function guess(
   const ref = (name: string): Expr => ({ kind: 'var', name, loc });
   const i = ref(index);
   const modified = new Set<string>();
-  const unsigned = new Set<string>();
+  const unsigned = unsignedStores(body);
   const words = new Set<string>();
   const masks = new Map<string, Set<number>>();
   const bounded: { name: string; lower?: number; upper?: number }[] = [];
   for (const item of statements(body)) {
     if (item.kind === 'assign' && item.name !== index && scope.has(item.name)) modified.add(item.name);
-    if (
-      item.kind === 'assign' &&
-      item.expr.kind === 'binary' &&
-      item.expr.op === '>>>' &&
-      item.expr.right.kind === 'literal' &&
-      item.expr.right.value === 0
-    )
-      unsigned.add(item.name);
     if (item.kind === 'assign' && scope.get(item.name) === 'number' && isWord(item.expr)) words.add(item.name);
     if (
       item.kind === 'assign' &&

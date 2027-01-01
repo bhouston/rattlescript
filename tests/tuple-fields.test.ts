@@ -192,3 +192,31 @@ export function f(x: number, rs: readonly Range[]): number { ${body} }`);
   expect(verified).toEqual(rowFunctions);
   expect(messages.join('\n')).toContain(message);
 });
+
+test.each([false, true])('let copies the values of a tuple, isolated %s', async (isolated) => {
+  const source = `/**
+  * @param {[number, number]} angles
+  * @returns {number}
+  * @requires angles[0] >= 0
+  * @ensures target: result >= 0
+  */
+  export function first(angles) {
+    let [a, b] = angles;
+    if (b > 0) a = 0;
+    return a;
+  }`;
+  expect(await run(source, '.js', isolated)).toEqual({ verified: ['first'], messages: [] });
+  const file = save(source.replace('result >= 0', 'result > 0'), '.js');
+  expect((await verify([file], { isolated })).diagnostics).toMatchObject([
+    { line: 5, clause: 'target', message: 'Postcondition failed', counterexample: { $result: '0' } },
+  ]);
+});
+
+test('let patterns on tuples refuse defaults', async () => {
+  expect(
+    (
+      await run(`/** @ensures true */
+  export function first(pair: [number,number]) { let [a = 1] = pair; return a; }`)
+    ).messages[0],
+  ).toMatch(/plain names/);
+});

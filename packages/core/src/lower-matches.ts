@@ -1,3 +1,4 @@
+import { checkArrayBinding } from './var-scope.js';
 import ts from 'typescript';
 import { unwrap } from './constant-tables.js';
 import { arrayIterator } from './array-reads.js';
@@ -615,7 +616,8 @@ export function matchLocal(lowering: Lowering, d: ts.VariableDeclaration, scope:
   const first = firstMatch(lowering, d, value, scope);
   if (first) return first;
   const isConst = (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
-  const known = isConst && ts.isIdentifier(d.name) && matchCall(lowering, value);
+  const known = ts.isIdentifier(d.name) && matchCall(lowering, value);
+  if (known) checkArrayBinding(d);
   if (known && known.stateful) return matchFrom(lowering, d, known.regex, known.text, scope);
   if (known) {
     const { regex, text } = known;

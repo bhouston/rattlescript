@@ -21,6 +21,15 @@ const typeTags = new Set([
   ts.SyntaxKind.JSDocOverloadTag,
 ]);
 
+const closed = (n: ts.Expression): boolean =>
+  ts.isNumericLiteral(n) ||
+  (ts.isParenthesizedExpression(n) && closed(n.expression)) ||
+  (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.MinusToken && closed(n.operand)) ||
+  (ts.isBinaryExpression(n) &&
+    ['+', '-', '*', '/'].includes(n.operatorToken.getText()) &&
+    closed(n.left) &&
+    closed(n.right));
+
 /** A closed return expression is safe to evaluate at a call that omits an argument.
  * Never use a function's body in place of a trusted contract or skip a precondition. */
 function helperDefault(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
@@ -53,14 +62,6 @@ function helperDefault(param: ts.ParameterDeclaration, checker: ts.TypeChecker) 
     return;
   const statement = fn.body.statements[0]!;
   if (!ts.isReturnStatement(statement) || !statement.expression) return;
-  const closed = (n: ts.Expression): boolean =>
-    ts.isNumericLiteral(n) ||
-    (ts.isParenthesizedExpression(n) && closed(n.expression)) ||
-    (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.MinusToken && closed(n.operand)) ||
-    (ts.isBinaryExpression(n) &&
-      ['+', '-', '*', '/'].includes(n.operatorToken.getText()) &&
-      closed(n.left) &&
-      closed(n.right));
   return closed(statement.expression) ? statement.expression : undefined;
 }
 
@@ -321,6 +322,16 @@ function context(
       declare(s.name!);
     else if (ts.isModuleDeclaration(s) && ts.isIdentifier(s.name) && !(s.flags & ts.NodeFlags.GlobalAugmentation))
       named(s.name.text, checker.getSymbolAtLocation(s.name)?.valueDeclaration);
+  }
+  // A closed arithmetic initializer has no names to resolve in the projection.
+  for (const s of source.statements) {
+    if (!ts.isVariableStatement(s) || (s.declarationList.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
+      continue;
+    for (const d of s.declarationList.declarations) {
+      if (!ts.isIdentifier(d.name) || !d.initializer || !closed(d.initializer)) continue;
+      if (d.type && d.type.kind !== ts.SyntaxKind.NumberKeyword) continue;
+      text += 'const ' + d.name.getText() + ' = ' + d.initializer.getText() + ';\n';
+    }
   }
   // The ordinary pass checks the functions of the file, and calls link to them.
   for (const s of source.statements) {
