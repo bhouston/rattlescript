@@ -567,7 +567,7 @@ export function split(p: Point, flag: boolean) {
 );
 
 test.each([
-  ['intersects(line.extent())', true],
+  ['intersects(line.extent())', true, 'const', '==='],
   ['intersects(line.extent())', true, 'const', '!=='],
   ['intersects(line?.extent())', false],
   ['intersects?.(line.extent())', false],
