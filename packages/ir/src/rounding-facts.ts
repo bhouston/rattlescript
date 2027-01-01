@@ -36,6 +36,18 @@ export const rootOfSquare = (z: Arith, sum: Arith, square: Arith, x: Arith): Boo
     .and(sum.ge(square))
     .implies(z.ge(size(x)));
 
+/**
+ * A nonzero rounded sum or difference involving an operand of magnitude at least 2^-458
+ * has magnitude at least 2^-511. Even the gap below 2^-458 is that large. A smaller
+ * result would require a distinct binary64 value strictly inside an adjacent gap.
+ */
+export function squareFactorGap(x: Arith, a: Arith, b: Arith): Bool {
+  const threshold = 0x2350000000000000n;
+  return isNumber(x)
+    .and(size(a).ge(threshold).or(size(b).ge(threshold)))
+    .implies(size(x).eq(0).or(size(x).ge(leastFactor)));
+}
+
 /** True facts about `z = x op y`, or about `z = Math.sqrt(x)`. */
 export function roundingFacts(op: Operation, z: Arith, x: Arith, y: Arith): Bool[] {
   const { ctx } = z;
