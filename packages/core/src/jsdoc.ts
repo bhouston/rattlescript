@@ -1025,10 +1025,11 @@ export function annotate(
         (ts.isImportDeclaration(fn) && fn.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword)
       )
         continue;
-      if (!ts.isFunctionDeclaration(fn) || !fn.body || !fn.name || trustedBody(fn)) return result;
+      const name = ts.isFunctionDeclaration(fn) ? fn.body && fn.name : boundArrow(fn)?.name;
+      if (!name || trustedBody(fn)) return result;
       for (const tag of ts.getJSDocTags(fn)) {
         if (intended(tag.tagName.text, ['requires', 'ensures']))
-          owners.set(tag.getStart(), { name: fn.name.text, end: tag.tagName.end });
+          owners.set(tag.getStart(), { name: name.text, end: tag.tagName.end });
       }
     }
     const invalidContracts: NonNullable<Parsed['invalidContracts']> = [];
