@@ -2277,9 +2277,10 @@ function lowerWith(
       )
         fail(param, 'A method rest parameter needs a synchronous method without overrides and an array of scalars');
     }
+    if (guarded) params.push({ name: '#own', sort: 'boolean' }, { name: '#ownValue', sort: plainSort });
+
     const stored = records.filter(({ name }) => name.startsWith('this.'));
     params.push(...stored.flatMap(arrayInputs), ...scalarArrays);
-    if (guarded) params.push({ name: '#own', sort: 'boolean' }, { name: '#ownValue', sort: plainSort });
     // An array is a sequence of integer length, and its index is an integer.
     const hasArrays = !!arrayResult || params.some(({ sort }) => isArray(sort) || isCollection(sort));
     found.numeric ||= policy.mixed || hasArrays;
@@ -4484,9 +4485,8 @@ function lowerWith(
       mode: Mode,
       use: Use,
     ): Typed | undefined {
-      const { condition = false } = use;
-      const loc = location(node);
       if (guarded) {
+        const at = location(node);
         const matches = (target?: ts.Expression, key?: ts.Expression) =>
           !!target &&
           ts.isPropertyAccessExpression(target) &&
@@ -4495,7 +4495,7 @@ function lowerWith(
           !!key &&
           ts.isIdentifier(key) &&
           checker.getSymbolAtLocation(key)?.valueDeclaration === declaration.parameters[0];
-        const own: Expr = { kind: 'var', name: '#own', loc };
+        const own: Expr = { kind: 'var', name: '#own', loc: at };
         if (
           ts.isCallExpression(node) &&
           !ts.isOptionalChain(node) &&
@@ -4515,14 +4515,16 @@ function lowerWith(
             sort: plainSort,
             expr: withCheck(
               '#ownRead' + temporaries++,
-              { kind: 'var', name: '#ownValue', loc },
+              { kind: 'var', name: '#ownValue', loc: at },
               own,
               'Check Object.hasOwn before reading a numeric entry',
-              loc,
+              at,
             ),
           };
         }
       }
+      const { condition = false } = use;
+      const loc = location(node);
       // A membership query does not need a layout for the dictionary's values.
       if (
         ts.isCallExpression(node) &&
