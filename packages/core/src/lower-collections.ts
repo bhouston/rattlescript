@@ -1,7 +1,7 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
-import { allKinds, annotatedCollection, collectionSort } from './declared-sorts.js';
-import type { Expr, Scalar, Shape, Sort, Stmt } from '@verifyscript/ir';
+import { allKinds, annotatedCollection, collectionSort, knownSort } from './declared-sorts.js';
+import type { CollectionSort, Expr, Scalar, Shape, Sort, Stmt } from '@verifyscript/ir';
 import {
   elementSort,
   arrayOf,
@@ -33,7 +33,42 @@ import { checked } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';
 import { commentType } from './syntax.js';
 
-// `const m = new Map<K, V>()` or `new Set<K>()`: an empty local that only this function can see.
+function storedArgument(
+  lowering: Lowering,
+  scope: Scope,
+  name: string,
+  at: ts.Expression,
+  sort: Sort,
+  i: number,
+): Expr {
+  let value = lowering.expected(at, scope, executable, sort);
+  const loc = location(at);
+  for (const refinement of new Set(lowering.collectionRanges.get(name)?.map((parts) => parts[i]))) {
+    if (!refinement) continue;
+    const slot = lowering.freshCallbackBinding();
+    const expr = numericRefinement(refinement, slot, loc, false, sort);
+    if (expr)
+      value = {
+        kind: 'binding',
+        name: slot,
+        value,
+        check: { expr, refinement },
+        body: { kind: 'var', name: slot, loc },
+        loc,
+      };
+  }
+  return value;
+}
+
+function inferredSet(checker: ts.TypeChecker, init: ts.NewExpression, policy: Lowering['policy']) {
+  const [type] = checker.getTypeArguments(checker.getTypeAtLocation(init) as ts.TypeReference);
+  const sort = type && knownSort(type);
+  if (sort !== 'bigint' && sort !== 'boolean' && sort !== 'string' && sort !== 'float64') return;
+  const key = sort === 'float64' ? policy.defaultSort : sort;
+  return { sort: `Set<${key}>` as CollectionSort, ranges: [] };
+}
+
+// A private local collection. A literal initializer adds its elements in source order.
 export function newCollection(
   lowering: Lowering,
   d: ts.VariableDeclaration,
@@ -47,20 +82,35 @@ export function newCollection(
   const global = builtIn(checker.getSymbolAtLocation(init.expression)?.declarations?.[0]);
   if ((constructor !== 'Map' && constructor !== 'Set') || !global) return;
   const declaredType = annotatedCollection(d.type ?? commentType(d), checker, policy, true);
+  const list = constructor === 'Set' && init.arguments?.length === 1 && init.arguments[0]!;
+  const elements = list && ts.isArrayLiteralExpression(list) ? list.elements : undefined;
+  const inferred = elements && !init.typeArguments && !declaredType && inferredSet(checker, init, policy);
   const collection =
-    init.typeArguments || !declaredType
+    inferred ||
+    (init.typeArguments || !declaredType
       ? collectionSort(init.expression, init.typeArguments, checker, policy, true)!
-      : declaredType;
+      : declaredType);
   if (declaredType && declaredType.sort !== collection.sort) fail(d, 'Mismatched Map or Set type arguments');
-  if (init.arguments?.length) fail(init, 'Create an empty Map or Set and add entries with set or add');
-  scope.set(name, collection.sort);
-  collections.add(name);
+  if (elements?.some((item) => ts.isOmittedExpression(item) || ts.isSpreadElement(item)))
+    fail(init, 'List each Set element explicitly, without holes or spreads');
+  if (init.arguments?.length && !elements) fail(init, 'Create an empty Map or Set and add entries with set or add');
   lowering.collectionRanges.set(name, [
     collection.ranges,
     ...(declaredType && declaredType !== collection ? [declaredType.ranges] : []),
   ]);
   const kind = d.parent.flags & ts.NodeFlags.Const ? 'const' : 'let';
-  return [{ loc: location(d), kind, name, expr: { kind: 'collection', loc: location(init), sort: collection.sort } }];
+  const statements: Stmt[] = [
+    { loc: location(d), kind, name, expr: { kind: 'collection', loc: location(init), sort: collection.sort } },
+  ];
+  const { key } = collectionParts(collection.sort);
+  for (const item of elements ?? []) {
+    const loc = location(item);
+    const input = storedArgument(lowering, scope, name, item, key, 0);
+    statements.push({ kind: 'assign', name, loc, expr: { kind: 'update', loc, name, method: 'add', key: input } });
+  }
+  scope.set(name, collection.sort);
+  collections.add(name);
+  return statements;
 }
 
 /** Whether the value of `other` can be of another type than the values of a Map. */
@@ -173,26 +223,10 @@ export function collectionUpdate(lowering: Lowering, call: ts.CallExpression, sc
   const [k, v] = call.arguments;
   // A delete only looks up its key. A set or add checks both annotations, even
   // on replacement, and evaluates each argument once in its original position.
-  const argument = (at: ts.Expression, sort: Sort, i: number): Expr => {
-    let value = lowering.expected(at, scope, executable, sort);
-    if (method === 'delete') return value;
-    const loc = location(at);
-    for (const refinement of new Set(lowering.collectionRanges.get(name)?.map((parts) => parts[i]))) {
-      if (!refinement) continue;
-      const slot = lowering.freshCallbackBinding();
-      const expr = numericRefinement(refinement, slot, loc, false, sort);
-      if (expr)
-        value = {
-          kind: 'binding',
-          name: slot,
-          value,
-          check: { expr, refinement },
-          body: { kind: 'var', name: slot, loc },
-          loc,
-        };
-    }
-    return value;
-  };
+  const argument = (at: ts.Expression, sort: Sort, i: number): Expr =>
+    method === 'delete'
+      ? lowering.expected(at, scope, executable, sort)
+      : storedArgument(lowering, scope, name, at, sort, i);
   const loc = location(call);
   const expr: Expr = {
     kind: 'update',

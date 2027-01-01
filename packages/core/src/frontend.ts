@@ -164,7 +164,7 @@ import {
 import { counterCache } from './module-cache.js';
 import { forgetPage } from './page-state.js';
 import { matchRead, matchReads, patternArgument } from './lower-matches.js';
-import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
+import { foundPart, matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { dictionaryPresence, lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
 import { mathConstant } from './numeric-limits.js';
 import { changed } from './field-types.js';
@@ -1051,7 +1051,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     )
       return always(differs);
     const [side, other] = missing(node.right) ? [node.left, node.right] : [node.right, node.left];
-    const element = missing(other) && hasElement(lowering, side, scope, mode);
+    const element =
+      missing(other) && (foundPart(lowering, side, scope, mode) ?? hasElement(lowering, side, scope, mode));
     if (element) {
       // The element is undefined, which equals null only with `==`.
       if (other.kind === ts.SyntaxKind.NullKeyword && node.operatorToken.getText().length === 3) return always(differs);
