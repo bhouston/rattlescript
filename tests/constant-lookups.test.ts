@@ -954,3 +954,29 @@ test.each(["subject('int8');", 'const alias = tags;', "tags['__proto__'] = false
     expect(report.messages.join()).toMatch(/can change it/);
   },
 );
+
+const closing = `
+/** @ensures target: implies(open === '[', result === ']') */
+export function closing(open: string): string {
+  const closes: Record<string, string> = { '[': ']', '(': ')' };
+  return Object.hasOwn(closes, open) ? closes[open] ?? '' : '';
+}`;
+test('local string tables retain their literal values behind an own-key guard', async () => {
+  await expectProofPair({
+    source: closing,
+    name: 'closing',
+    property: "implies(open === '[', result === ']')",
+    replacement: "implies(open === '[', result === ')')",
+    witness: { open: '"["' },
+  });
+});
+test('local string tables can have inherited keys', async () => {
+  const unsafe = closing.replace("Object.hasOwn(closes, open) ? closes[open] ?? '' : ''", "closes[open] ?? ''");
+  expect((await check(unsafe)).messages.join()).toMatch(/Object\.prototype/);
+});
+test.each(["closes['['] = ')';", "const copy = closes; copy['['] = ')';", "delete (closes['[']);"])(
+  'a local table can change via %s',
+  async (change) => {
+    expect((await check(closing.replace('return Object', change + ' return Object'))).verified).toEqual([]);
+  },
+);

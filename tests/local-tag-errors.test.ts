@@ -113,6 +113,60 @@ export function good(): Answer {return true;}`,
   ]);
 });
 
+test.each(['ts', 'js', 'isolated'])('malformed clauses on arrows stay local in %s', async (mode) => {
+  const code = `/** @returns {boolean}
+ * @ensures result */
+export const valid = () => true;
+/** @returns {boolean}
+ * @ensures result
+ * @ensure false */
+export const bad = () => true;
+/** @returns {boolean}
+ * @ensures result */
+export function caller(){return bad();}
+/** @returns {boolean}
+ * @ensures result */
+export const indirect = () => caller();`;
+  for (const text of [code, code.replace('@ensure false', '@ensures result ===')]) {
+    const report = await check(text, mode);
+    expect(report.verified).toEqual(['valid']);
+    expect(report.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          line: 6,
+          column: 4,
+          message: expect.stringMatching(/Unknown contract tag|Expected one expression/),
+        }),
+        expect.objectContaining({ message: 'Unverified callee bad' }),
+        expect.objectContaining({ message: 'Unverified callee caller' }),
+      ]),
+    );
+  }
+});
+
+test.each(['ts', 'js', 'isolated'])('literal constants do not stop local recovery in %s', async (mode) => {
+  const code = `const good = true, bad = false;
+/** @returns {boolean}
+ * @ensures result */
+export function first(){return good;}
+/** @returns {boolean}
+ * @ensures result === */
+export function last(){return bad;}
+/** @returns {boolean}
+ * @ensures result */
+export function caller(){return last();}`;
+  const report = await check(code, mode);
+  expect(report.verified).toEqual(['first']);
+  expect(report.diagnostics).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ line: 6, column: 4, message: expect.stringContaining('Expected one expression') }),
+      expect.objectContaining({
+        message: mode === 'isolated' ? expect.stringContaining('last has no contract') : 'Unverified callee last',
+      }),
+    ]),
+  );
+});
+
 test.each(['ts', 'js', 'isolated'])('ordinary typos fail their function and its callers in %s', async (mode) => {
   const code = `/** @returns {boolean}
  * @ensures result */

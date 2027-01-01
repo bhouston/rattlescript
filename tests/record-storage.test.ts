@@ -1369,6 +1369,14 @@ test('the emitted JavaScript gives what the contract says', async () => {
   expect(result[2]).toBe(a);
 }, 200_000);
 
+test('a private literal reads the new id after a direct write', async () => {
+  const body = 'const o = { id: 1, price: 1 }; o.id = 4; return o.id;';
+  await runCases(head, [
+    { name: 'rightId', params: '', result: 'int', body, ensures: 'r === 4' },
+    { name: 'wrongId', params: '', result: 'int', body, ensures: 'r === 1', breaks: '[]' },
+  ]);
+});
+
 test.each([
   // Another name for an array that changes.
   [
@@ -1377,8 +1385,7 @@ test.each([
   ],
   ['const r: Item[] = []; const q = same(r); r.push(xs[0]); return q.length;', 'Pass a copy made with slice'],
   ['const r: Item[] = []; const q = c ? r : r.slice(); r.push(xs[0]); return q.length;', 'cannot get another name'],
-  // Changes of a new object.
-  ['const o = { id: 1, price: 1 }; o.id = 4; return o.id;', 'Make a new object'],
+  // Changes to objects inside an array.
   ['const r = [{ id: 1, price: 1 }]; r[0].id = 2; return r[0].id;', 'Make a new object'],
   ['const r = [{ id: 1, price: 1 }]; r.push(xs[0]); r.pop(); return r.length;', 'pop'],
   // Objects whose fields are not plain values, and arrays with other elements.
