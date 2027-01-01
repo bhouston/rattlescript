@@ -21,7 +21,14 @@ import {
 } from './library.js';
 import { checkerOptions, platformPacks, redeclarations, resolveImports } from './project.js';
 import { annotateDeclarations } from './library-imports.js';
-import { declarationFile, implementationFile, javascriptFile, sourceOfMethod, urlScripts } from './extensions.js';
+import {
+  declarationFile,
+  implementationFile,
+  javascriptFile,
+  sourceOfMethod,
+  typescriptFile,
+  urlScripts,
+} from './extensions.js';
 import { moduleSpecifier } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { checkedImport, nativeSources } from './proof-imports.js';
@@ -468,7 +475,14 @@ function rewriteProgram(
       // Read the same clauses for shadowing checks and for proof generation.
       const normalized = loaded && !loaded.isDeclarationFile && implementationFile(path) && contractSpelling(loaded);
       const original = normalized ? ts.createSourceFile(path, normalized, format, true) : loaded;
-      if (!projected && original && implementationFile(path) && original.statements.some(ts.isClassDeclaration))
+      if (
+        !projected &&
+        original &&
+        implementationFile(path) &&
+        (original.statements.some(ts.isClassDeclaration) ||
+          (typescriptFile.test(path) &&
+            original.statements.some((s) => ts.isFunctionDeclaration(s) && hasContractTag(s))))
+      )
         classFiles.set(path, original);
       if (original?.isDeclarationFile && !platformFile(original)) return annotateDeclarations(original, format);
       if (!original || original.isDeclarationFile || !implementationFile(path)) return original;

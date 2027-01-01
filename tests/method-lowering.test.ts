@@ -2519,6 +2519,16 @@ function receiver(v) { return this.x; }
 `;
   const source = (contract: string, body: string) =>
     point(contract.replaceAll('; ', '\n'), body, 'boolean') + helpers.replaceAll(' @', '\n * @');
+  test('a numeric helper retains its range beside a core API import', async () => {
+    const run = (value: number) =>
+      check(
+        "import { verify } from '@verifyscript/core';\n" +
+          source('@ensures result', `return next(${value}) === ${value + 1};`),
+        'Point.change',
+      );
+    expect(await run(254)).toBeUndefined();
+    expect((await run(255))?.message).toContain('uint8');
+  });
   test.each([
     ['its body', '@requires a.x > 3; @ensures this.x === 3', 'this.x = clamp(a.x, 2, 3); return true;'],
     [
@@ -2827,7 +2837,7 @@ describe('a chained assignment', () => {
     ['a local on the right', 'let n = 1; this.count = n = 2; return true;', 'Expected a field'],
     ['a compound update on the right', 'this.count = o.count += 2; return true;', 'Unsupported'],
     ['a compound update on the left', 'this.count += o.count = 2; return true;', 'Unsupported'],
-    ['a sign before a boolean', 'this.count = +true; return true;', 'Unsupported unary operation'],
+    ['a minus before a boolean', 'this.count = -true; return true;', 'Unsupported unary operation'],
   ])('stays unsupported: %s', async (_, body, message) => {
     await expect(check(source('@ensures true', body), 'Cart.run')).rejects.toThrow(message);
   });

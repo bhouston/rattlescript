@@ -4335,6 +4335,15 @@ class Execution {
         if (a.sort === 'float64' || b.sort === 'float64') {
           if (a.sort !== 'float64' || b.sort !== 'float64') throw new Unsupported(loc, 'Expected two floats');
           if (e.op === '**') {
+            const literalBase = floatingLiteral(e.left);
+            if (literalBase !== undefined && Number.isFinite(literalBase) && literalBase > 1 && literalBase !== 2) {
+              this.fresh++;
+              return fp.literalPower(literalBase, b);
+            }
+            if (floatingLiteral(e.right) === 3 && floatingLiteral(e.left) !== 2) {
+              this.fresh++;
+              return fp.cube(a);
+            }
             const square = floatingLiteral(e.right) === 2;
             if (!square && floatingLiteral(e.left) !== 2)
               throw new Unsupported(loc, 'Unsupported floating-point operation **');
@@ -4932,9 +4941,9 @@ class Execution {
             if (this.heap) this.hasExpensiveMath = true;
             return fp.sqrt(terms[0]);
           }
-          if (fp.trigArity(e.method)) {
+          if (fp.abstractMathArity(e.method)) {
             this.fresh++;
-            return fp.trig(this.ctx, e.method, args);
+            return fp.abstractMath(this.ctx, e.method, args);
           }
           if (e.method === 'fround' && terms[0].binary32) return terms[0];
           const { choices } = terms[0];
@@ -5941,7 +5950,9 @@ class Execution {
       if (stmt.kind === 'yield') {
         // The function gives a value on a path of its own, here or later. So one path has one value, as for a return.
         const given = this.ctx.Bool.const('yield' + this.fresh++);
-        this.yielded.push({ path: path.and(given), result: value, env: new Map(env), loc: stmt.loc });
+        const fields = stmt.fields && this.inOrder(stmt.fields, (x) => this.anyExpr(x, env, path));
+        path = this.step.returned ?? path;
+        this.yielded.push({ path: path.and(given), result: value, fields, env: new Map(env), loc: stmt.loc });
         path = path.and(given.not());
         continue;
       }
@@ -6089,19 +6100,19 @@ class Execution {
       if (value?.sort === 'float64') return fp.sqrt(value);
     }
     const method = spec.name.slice('Math.'.length);
-    const abstractTrig =
+    const abstractMath =
       spec.name.startsWith('Math.') &&
       spec.sort === 'float64' &&
       spec.params.length > 0 &&
-      spec.params.length === fp.trigArity(method) &&
+      spec.params.length === fp.abstractMathArity(method) &&
       spec.params.every((p) => p.sort === 'float64');
-    if (abstractTrig) this.hasExpensiveMath = true;
+    if (abstractMath) this.hasExpensiveMath = true;
     const time = call.date && (this.expr(call.date, caller, path) as fp.FloatTerm);
     const invalid = time && fp.classify('isNaN', time);
     const result = invalid
       ? this.getter(call, time, invalid)
-      : abstractTrig
-        ? fp.trig(
+      : abstractMath
+        ? fp.abstractMath(
             this.ctx,
             method,
             spec.params.map((p) => (env.get(p.name) as fp.FloatTerm).z),
@@ -6126,7 +6137,7 @@ class Execution {
       });
     if (
       this.options.smallAngleTrigImplementation &&
-      abstractTrig &&
+      abstractMath &&
       (method === 'sin' || method === 'cos') &&
       result.sort === 'float64'
     ) {
@@ -6321,6 +6332,7 @@ class Execution {
     const previous = this.measures.get(group);
     if (args.length !== fn.params.length) throw new Unsupported(loc, 'Incorrect argument count');
     const env: Env = new Map();
+    for (const name of fn.presenceChoices ?? []) env.set(name, this.symbol('boolean', '#has' + this.fresh++));
     fn.params.forEach(({ name, sort }, i) => {
       const arg = args[i]!;
       if (isArray(sort)) return;
