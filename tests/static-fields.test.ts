@@ -251,3 +251,29 @@ test('an entry write in an opaque static registry cannot replace the method (#29
   ])
     expect((await run(other)).verified).not.toContain('Space.register');
 });
+
+test('a static method and an instance method of one name have independent proofs', async () => {
+  const source = `export class Headers {
+    size = 0;
+    /** @param {number} more
+     * @returns {number}
+     * @ensures Object.is(result, this.size + more) */
+    concat(more) { return this.size + more; }
+
+    /** @param {number} first
+     * @param {number} second
+     * @returns {number}
+     * @ensures Object.is(result, first + second) */
+    static concat(first, second) { return first + second; }
+  }`;
+  const run = (s: string) => check(s, {}, 'js');
+  expect(await run(source)).toEqual({ verified: ['Headers.prototype.concat', 'Headers.concat'], messages: [] });
+  for (const [expression, other] of [
+    ['this.size + more', 'Headers.concat'],
+    ['first + second', 'Headers.prototype.concat'],
+  ] as const) {
+    const failed = await run(source.replace('Object.is(result, ' + expression, '!Object.is(result, ' + expression));
+    expect(failed.verified).toEqual([other]);
+    expect(failed.messages).toEqual(['Postcondition failed']);
+  }
+});
