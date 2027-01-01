@@ -189,7 +189,7 @@ import {
 import { nodeClass, nodeImport, nodeObject } from './lower-node-classes.js';
 import { socketImport } from './lower-socket.js';
 import { pathMember, pathValue } from './lower-path.js';
-import { counterCache } from './module-cache.js';
+import { counterCache, moduleReset } from './module-cache.js';
 import { forgetPage } from './page-state.js';
 import { utf8 } from './lower-utf8.js';
 import { matchRead, matchReads, matchValue, patternArgument, someValue } from './lower-matches.js';
@@ -3221,7 +3221,11 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   // Each @requires with the number of requirements before it.
   const clauses: [number, ts.Expression][] = [];
   const cache = !fn.trusted && !methods ? counterCache(declaration, checker) : undefined;
+  const reset = !fn.trusted && !methods && !lowering.projected ? moduleReset(declaration, checker) : undefined;
+  for (const [read, literal] of reset?.reads ?? [])
+    lowering.updates.set(read, lowering.expression(literal, locals, executable));
   for (const node of implementation.statements) {
+    if (reset?.writes.has(node)) continue;
     if (cache && node === cache.test) {
       const value = moduleVariable(lowering, cache.step, locals, executable);
       if (!value || value.sort !== fn.sort) fail(cache.step, 'A module counter needs a float64 result');
@@ -4054,6 +4058,7 @@ export function lower(
           !parse &&
           !namesType(node) &&
           counterCache(ts.findAncestor(node, ts.isFunctionDeclaration) ?? node, checker)?.d !== d &&
+          (projected || moduleReset(ts.findAncestor(node, ts.isFunctionDeclaration) ?? node, checker)?.d !== d) &&
           (projected || !usesPage(node, checker))
         )
           fail(node, moduleValue(node.text, d, false, checker, constants, running, closedRegexImports));
@@ -5466,13 +5471,17 @@ export function lower(
           !givesPromise(node) &&
           !isGenerator(node) &&
           sort === 'unknown' &&
-          (!!(result.flags & ts.TypeFlags.Unknown) ||
+          (!!(result.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any)) ||
             (!fresh &&
               isDate(result) &&
               node.parameters[0]?.type &&
               (ts.isConstructorTypeNode(node.parameters[0].type) ||
                 isDate(checker.getTypeAtLocation(node.parameters[0]))))) &&
-          dynamicConstruction(node, checker);
+          dynamicConstruction(
+            node,
+            checker,
+            result.flags & ts.TypeFlags.Unknown ? 'unknown' : result.flags & ts.TypeFlags.Any ? 'any' : 'date',
+          );
         signatures.set(name, {
           declaration: node,
           ...(changedMap && { changedMap }),

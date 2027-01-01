@@ -90,3 +90,39 @@ test('a cast of date.constructor cannot promise Date or preserve fractional mill
     .replace('value: number): Date', 'value: number): unknown');
   expect((await check(opaque, '.ts')).verified).toEqual(['same']);
 });
+
+const spread = `/**
+ * @param {any} options
+ * @returns {any}
+ * @ensures copied: typeof result === 'object' && result !== null
+ */
+export function copy(options) {
+  return { ...options };
+}
+`;
+test('a terminal spread of any returns a non-callable object or throws', async () => {
+  expect(await check(spread)).toMatchObject({ verified: ['copy'], diagnostics: [], mayThrow: ['copy'] });
+  expect((await check(spread.replace("=== 'object'", "=== 'function'"))).diagnostics).toMatchObject([
+    { line: 4, clause: 'copied', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+});
+test.each([
+  spread.replace('result !== null', 'result !== options'),
+  spread.replace('...options', '...options, x: options.x'),
+  spread.replace('...options', '...options.data'),
+])('rejects observable effects in a spread %#', async (body) => {
+  expect((await check(body)).verified).toEqual([]);
+});
+test('a checked caller cannot ignore the effects of a spread', async () => {
+  const report = await check(
+    spread +
+      `
+/** @param {any} value
+ * @returns {any}
+ * @ensures result !== undefined
+ */
+export function other(value){return copy(value);}`,
+  );
+  expect(report.verified).toEqual(['copy']);
+  expect(report.diagnostics[0]?.message).toMatch(/object spread/);
+});
