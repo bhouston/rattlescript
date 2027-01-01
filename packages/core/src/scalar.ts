@@ -466,15 +466,19 @@ export function binary(
   loc: Location,
   operator: string,
   leftNode: ts.Expression,
-  a: Typed,
+  first: Typed,
   rightNode: ts.Expression,
-  b: Typed,
+  second: Typed,
   float64: boolean,
   mixed: boolean,
   fail: (node: ts.Node, message: string) => never,
   exactDivision = false,
   requires?: Expr[],
 ): Typed {
+  const operand = (value: Typed) =>
+    operator === '-' && value.sort === 'boolean' ? word(digit(value), float64 && !mixed) : value;
+  const a = operand(first);
+  const b = operand(second);
   if (/^[<>]=?$/.test(operator) && (a.sort === 'unknown' || b.sort === 'unknown')) {
     // A typeof precondition can already have selected a conversion for one name.
     // Keep its proof obligation when comparing it with an unrefined operand.
@@ -569,10 +573,6 @@ export function binary(
   }
   if (/^[<>]=?$/.test(op) && a.sort === 'boolean' && b.sort === 'boolean')
     return { sort: 'boolean', expr: { loc, kind: 'binary', op, left: digit(a), right: digit(b) } };
-  if (op === '-') {
-    if (a.sort === 'boolean') a = word(digit(a), float64 && !mixed);
-    if (b.sort === 'boolean') b = word(digit(b), float64 && !mixed);
-  }
   if (op === '+' && (a.sort === 'string') !== (b.sort === 'string')) {
     const left = toText(a, leftNode, fail);
     return { sort: 'string', expr: { loc, kind: 'binary', op, left, right: toText(b, rightNode, fail) } };
