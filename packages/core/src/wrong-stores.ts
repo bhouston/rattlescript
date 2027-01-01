@@ -305,12 +305,25 @@ function isTested(value: ts.Expression, checker: ts.TypeChecker): boolean {
   return !!kind && ts.isIdentifier(value) && testedKind(value) === kind;
 }
 
-/** The text of a key such as `'on' + 'click'`. */
-function textOf(given: ts.Expression): string | undefined {
+/** Match only fixed text. A numeric operand of `+` might take part in addition before concatenation. */
+function matchesKey(given: ts.Expression, name: string): boolean {
   const key = unwrap(given);
-  if (!ts.isBinaryExpression(key) || key.operatorToken.kind !== ts.SyntaxKind.PlusToken) return literalKey(key);
-  const [left, right] = [textOf(key.left), textOf(key.right)];
-  return left === undefined || right === undefined ? undefined : left + right;
+  const literal = literalKey(key);
+  if (literal !== undefined) return literal === name;
+  if (ts.isTemplateExpression(key)) {
+    const prefix = key.head.text;
+    const suffix = key.templateSpans.at(-1)!.literal.text;
+    return name.length >= prefix.length + suffix.length && name.startsWith(prefix) && name.endsWith(suffix);
+  }
+  if (ts.isBinaryExpression(key) && key.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const left = unwrap(key.left);
+    const right = unwrap(key.right);
+    if (ts.isStringLiteralLike(left))
+      return name.startsWith(left.text) && matchesKey(right, name.slice(left.text.length));
+    if (ts.isStringLiteralLike(right))
+      return name.endsWith(right.text) && matchesKey(left, name.slice(0, name.length - right.text.length));
+  }
+  return true;
 }
 
 /** A private dictionary builder cannot change an existing record. Check
@@ -1385,9 +1398,7 @@ export function wrongStores(
     if (!isAnyText || otherLoopKeys(index, key, checker)) return false;
     // An explicit string annotation can widen a constant whose initializer names a single key.
     const initial = constantBinding(index, checker)?.declaration.initializer;
-    if (initial && ts.isStringLiteralLike(initial)) return initial.text === key;
-    const text = textOf(index);
-    if (text !== undefined) return text === key;
+    if (!matchesKey(initial ?? index, key)) return false;
     const name = ts.isIdentifier(index) ? bindingOf(index) : undefined;
     if (!name) return true;
     if (seen.has(name)) return false;
