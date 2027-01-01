@@ -6,7 +6,7 @@ import { intersectionFields, jsdocFields } from './records.js';
 import { arrayType, scalarIn } from './declared-sorts.js';
 import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { hasContractTag, trustedBody } from './contract-expression.js';
-import { contractClass, constantFieldName, isStaticMember, otherClass, plainClass } from './methods.js';
+import { contractClass, constantFieldName, freshSymbol, isStaticMember, otherClass, plainClass } from './methods.js';
 import { memberKey, moduleWrites, returnsOnly, storing } from './module-writes.js';
 import { boundArrow, resolveSymbol, importsOne } from './module-scope.js';
 import { mayDerive } from './patches.js';
@@ -331,7 +331,12 @@ function context(
     if (!ts.isVariableStatement(s) || (s.declarationList.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
       continue;
     for (const d of s.declarationList.declarations) {
-      if (!ts.isIdentifier(d.name) || !d.initializer || !closed(d.initializer)) continue;
+      if (!ts.isIdentifier(d.name) || !d.initializer) continue;
+      if (freshSymbol(d.initializer)) {
+        text += 'const ' + d.name.getText() + ' = Symbol();\n';
+        continue;
+      }
+      if (!closed(d.initializer)) continue;
       if (d.type && d.type.kind !== ts.SyntaxKind.NumberKeyword) continue;
       text += 'const ' + d.name.getText() + ' = ' + d.initializer.getText() + ';\n';
     }

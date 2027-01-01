@@ -182,3 +182,20 @@ test('a computed field can be named by a literal constant', async () => {
   for (const bad of ["'size'", "'getSize'", "'constructor'", "'json'.trim()"])
     expect((await run(source.replace("'json'", bad))).verified).toEqual([]);
 });
+test('a constant symbol method and its ordinary sibling can both be checked', async () => {
+  const source = `const start: unique symbol = Symbol('start');
+  export class Service {
+    private open: boolean = false;
+    /** @ensures this.open */
+    [start](): void { this.open = true; }
+    /** @ensures result === this.open */
+    isOpen(): boolean { return this.open; }
+  }`;
+  const result = await check(source, false, 'ts');
+  expect(result.diagnostics).toEqual([]);
+  expect(result.verified).toHaveLength(2);
+  expect((await check(source.replace('= true;', '= false;'), false, 'ts')).diagnostics.length).toBeGreaterThan(0);
+  expect(
+    (await check(source.replace('const start: unique symbol', 'let start'), false, 'ts')).diagnostics.length,
+  ).toBeGreaterThan(0);
+});
