@@ -1713,6 +1713,53 @@ function fieldProject(files: Record<string, string>) {
   return verify(project.files, { compilerOptions: project.compilerOptions });
 }
 
+test('a fresh object made for a list of schema branches cannot change another optional field (#3421)', async () => {
+  const read = `/** @ensures numeric: result === undefined || typeof result === 'number' */
+export function readCreatedAt(entry: { createdAt?: number }): number | undefined {
+  return entry.createdAt;
+}`;
+  const schema = `export function expand(schema: Record<string, unknown>): Record<string, unknown> {
+  const { type, ...rest } = schema;
+  const types = Array.isArray(type) ? [...type] : [type];
+  const branch = Object.fromEntries(Object.entries(rest));
+  return { anyOf: types.map((entry) => Object.assign({}, branch, { type: entry })) };
+}`;
+  const check = (use = '', reader = read) =>
+    fieldProject({
+      'main.ts': reader + "\nimport './use.js';\nimport './schema.js';",
+      'schema.ts': schema,
+      'use.ts': use,
+    });
+  const safe = await check();
+  expect(safe.verified, JSON.stringify(safe.diagnostics)).toContain('readCreatedAt');
+  expect((await check('', read + '\nreadCreatedAt({ createdAt: 1 });')).verified).toContain('readCreatedAt');
+  const negative = await check(
+    '',
+    read.replace("result === undefined || typeof result === 'number'", 'result !== undefined'),
+  );
+  expect(negative.diagnostics).toContainEqual(
+    expect.objectContaining({
+      line: 1,
+      clause: 'numeric',
+      message: 'Postcondition failed',
+      counterexample: expect.anything(),
+    }),
+  );
+  for (const [imports, invoke] of [
+    ["import { readCreatedAt } from './main.js';", 'readCreatedAt'],
+    ["import * as readers from './main.js';", "readers['readCreatedAt']"],
+    ['', "(await import('./main.js'))['readCreatedAt']"],
+  ]) {
+    const bad = await check(`${imports}
+import { expand } from './schema.js';
+export async function change() { return ${invoke}((expand({ createdAt: 'bad' }).anyOf as any)[0]); }`);
+    expect(bad.verified, invoke + JSON.stringify(bad.diagnostics)).not.toContain('readCreatedAt');
+    expect(bad.diagnostics.some((d) => d.message.includes('Field createdAt is given a value of another type'))).toBe(
+      true,
+    );
+  }
+});
+
 test.each(["''", '42', '42 as unknown as string'])(
   'checks a write of %s to an instantiated generic field (#2291)',
   async (value) => {
