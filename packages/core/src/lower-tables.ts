@@ -100,6 +100,12 @@ export function tableRead(
   mode: Mode,
   pattern?: PatternValue,
 ): Typed | undefined {
+  if (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    lowering.functions.has(node.expression)
+  )
+    return;
   const { checker } = lowering;
   const loc = location(node);
   const literal = (value: string | number | boolean | null | undefined): Expr => ({ kind: 'literal', loc, value });

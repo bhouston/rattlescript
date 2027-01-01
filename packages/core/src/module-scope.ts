@@ -621,6 +621,64 @@ function otherUse(
   }
 }
 
+/** The functions in a private or frozen object literal. No helper may obtain the receiver through this. */
+export function helperObject(
+  d: ts.Declaration,
+  checker: ts.TypeChecker,
+  names: ReadonlyMap<ts.Declaration, string>,
+): Map<string, string> | undefined {
+  const file = d.getSourceFile();
+  if ((!ts.isExportAssignment(d) && !isModule(file, checker)) || isNative(file) || namesOf(file).has('eval')) return;
+  const init = ts.isVariableDeclaration(d)
+    ? d.initializer
+    : ts.isExportAssignment(d) && !d.isExportEquals
+      ? d.expression
+      : undefined;
+  const value = init && frozenValue(init);
+  if (!value || !ts.isObjectLiteralExpression(value.node) || !value.node.properties.length) return;
+  const fields = new Map<string, string>();
+  for (const field of value.node.properties) {
+    if (
+      !ts.isShorthandPropertyAssignment(field) ||
+      field.objectAssignmentInitializer ||
+      field.name.text === '__proto__' ||
+      fields.has(field.name.text)
+    )
+      return;
+    const helper = checker.getShorthandAssignmentValueSymbol(field)?.valueDeclaration;
+    if (!helper || helper.getSourceFile() !== file || !names.has(helper)) return;
+    if (!ts.isFunctionDeclaration(helper) && !(inertArrowBinding(helper) && helper.parent.flags & ts.NodeFlags.Const))
+      return;
+    if (contains(helper, (node) => node.kind === ts.SyntaxKind.ThisKeyword)) return;
+    fields.set(field.name.text, names.get(helper)!);
+  }
+  if (ts.isExportAssignment(d)) return value.frozen ? fields : undefined;
+  if (
+    !ts.isVariableDeclaration(d) ||
+    !ts.isIdentifier(d.name) ||
+    !(ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const) ||
+    !ts.isVariableStatement(d.parent.parent) ||
+    d.parent.parent.parent !== file
+  )
+    return;
+  if (value.frozen) return fields;
+  if (ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export) return;
+  // An alias, re-export or write anywhere in the file can replace a function before a checked call.
+  for (const id of namesOf(file).get(d.name.text) ?? []) {
+    if (id === d.name || !bindingsOf(id).includes(d.name)) continue;
+    const use = id.parent;
+    if (
+      !ts.isPropertyAccessExpression(use) ||
+      use.expression !== id ||
+      !fields.has(use.name.text) ||
+      !ts.isCallExpression(use.parent) ||
+      use.parent.expression !== use
+    )
+      return;
+  }
+  return fields;
+}
+
 /** Why a function cannot use a name from the top level of a file that is no checked function or constant. */
 export function moduleValue(
   name: string,

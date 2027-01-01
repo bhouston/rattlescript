@@ -285,6 +285,7 @@ import {
   declarations,
   functionBinding,
   functionNames,
+  helperObject,
   implementation,
   importUse,
   inexactPower,
@@ -2900,6 +2901,25 @@ export function lower(
         // The declaration of a name in a pattern does not have its value.
         if (!ts.isSourceFile(d) && !d.getSourceFile().isDeclarationFile) noTypeError(topLevel(d) as ts.Declaration);
     const type = ts.isPartOfTypeNode(use?.node ?? node);
+    const field = node.parent;
+    if (
+      !projected &&
+      !type &&
+      ts.isPropertyAccessExpression(field) &&
+      field.expression === node &&
+      !field.questionDotToken &&
+      ts.isCallExpression(field.parent) &&
+      field.parent.expression === field &&
+      !field.parent.questionDotToken
+    ) {
+      const receiver = (use ? use.symbol : resolveSymbol(node, checker))?.valueDeclaration;
+      const target =
+        receiver && files.has(receiver.getSourceFile()) && helperObject(receiver, checker, names)?.get(field.name.text);
+      if (target) {
+        names.set(field, target);
+        return;
+      }
+    }
     if (!use) {
       const symbol = resolveSymbol(node, checker);
       if (type) return symbol?.declarations?.forEach(typeOf);
@@ -3059,6 +3079,7 @@ export function lower(
             return;
           }
         }
+        if (!projected && ts.isExportAssignment(node) && helperObject(node, checker, names)) return;
         // `export default f` only names a declaration or an import of this file. A global could be a getter.
         if (
           ts.isExportAssignment(node) &&
