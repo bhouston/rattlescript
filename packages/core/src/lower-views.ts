@@ -62,8 +62,15 @@ export function element(slot: Slot, view: ViewName) {
   return { key, declared };
 }
 
-/** Statements that make a view with a buffer of its own. All its elements are zero. */
-export function newView(name: string, view: ViewName, length: Expr, loc: Expr['loc'], slot: Slot): Stmt[] {
+/** Statements that make a view with a new zeroed buffer or sharing an existing buffer. */
+export function newView(
+  name: string,
+  view: ViewName,
+  length: Expr,
+  loc: Expr['loc'],
+  slot: Slot,
+  shared?: { object: Expr; index: Expr },
+): Stmt[] {
   const { key, declared } = element(slot, view);
   const object: Expr = { kind: 'var', name, loc };
   const zero: Expr = { kind: 'literal', value: 0, floating: declared.sort !== 'number', loc };
@@ -71,10 +78,10 @@ export function newView(name: string, view: ViewName, length: Expr, loc: Expr['l
   return [
     { kind: 'const', name: size.name, expr: length, loc },
     { kind: 'assert', expr: binary('>=', size, { ...zero, floating: false }), refinement: viewLength.refinement, loc },
-    { kind: 'const', name, expr: { kind: 'new', loc }, loc },
+    { kind: 'const', name, expr: { kind: 'new', loc, ...(shared && { shared }) }, loc },
     { kind: 'write', object, field: 'length', value: size, loc },
     // Without an index, this writes every element.
-    { kind: 'write', object, field: key, value: zero, loc },
+    ...(shared ? [] : [{ kind: 'write' as const, object, field: key, value: zero, loc }]),
   ];
 }
 
