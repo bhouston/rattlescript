@@ -1550,6 +1550,13 @@ export function wrongStores(
           ? { message: `${value!.getText()} has the type any` }
           : (same?.parts ?? [access]).map((type) => mismatchAt(type, target, from)).find((found) => found);
       if (!problem) continue;
+      if (
+        value &&
+        literal.properties.length === 1 &&
+        typeAt(index, checker).isTypeParameter() &&
+        isolatedResult(literal)
+      )
+        continue;
       const object = access.flags & ts.TypeFlags.IndexedAccess ? (access as ts.IndexedAccessType) : undefined;
       const isSame = object?.indexType === typeAt(index, checker);
       const union = keyUnion(index, isSame ? object?.objectType : undefined, key, target, (one) =>
@@ -1818,6 +1825,68 @@ export function wrongStores(
     ));
   const elsewhere = apart.length ? outsideStores(files, checker, generated, apart) : undefined;
   const outside = outsideStores(files, checker, generated, undefined, elsewhere);
+  /** The only escape of a fresh result is a direct return from an unreferenced generic builder.
+   * An explicit return type could supply a reader with that type even without a call in this file. */
+  const isolatedResult = memo((result: ts.Expression) => {
+    const ret = result.parent;
+    if (!ts.isReturnStatement(ret) || !ts.isBlock(ret.parent)) return false;
+    const fn = ret.parent.parent;
+    const source = result.getSourceFile();
+    if (
+      !ts.isFunctionDeclaration(fn) ||
+      !fn.name ||
+      !fn.typeParameters ||
+      fn.type ||
+      fn.parent !== source ||
+      !ts.isExternalModule(source) ||
+      fn.asteriskToken ||
+      ts.getCombinedModifierFlags(fn) & (ts.ModifierFlags.Default | ts.ModifierFlags.Async) ||
+      contractTag.test(source.text.slice(fn.pos, fn.getStart()))
+    )
+      return false;
+    const names = namesOf(source);
+    return !names.has('eval') && names.get(fn.name.text)?.length === 1 && !importedFiles().has(source);
+  });
+  /** A key union cannot put one member's value in another when Record<K, V> uses the same V for every K.
+   * The empty object must stay local until the return. In particular, a record assertion on an input is no allocation. */
+  const isolatedRecord = memo((node: ts.ElementAccessExpression) => {
+    const receiver = node.expression;
+    const d = constantBinding(receiver, checker)?.declaration;
+    const initial = d?.initializer && unwrap(d.initializer);
+    if (
+      !d ||
+      !initial ||
+      !ts.isIdentifier(d.name) ||
+      !ts.isObjectLiteralExpression(initial) ||
+      initial.properties.length ||
+      !assignedTo(node) ||
+      !ts.isExpressionStatement(node.parent.parent)
+    )
+      return false;
+    const type = typeAt(receiver, checker);
+    const index = typeAt(node.argumentExpression, checker);
+    if (
+      type.aliasSymbol?.name !== 'Record' ||
+      !type.aliasSymbol.declarations?.every((decl) => platformFile(decl.getSourceFile())) ||
+      !index.isTypeParameter() ||
+      type.aliasTypeArguments?.[0] !== index ||
+      !type.aliasTypeArguments[1] ||
+      hasTypeParameter(type.aliasTypeArguments[1], checker)
+    )
+      return false;
+    let returned = false;
+    for (const use of namesOf(node.getSourceFile()).get(d.name.text) ?? []) {
+      if (use === d.name || use === receiver) continue;
+      if (
+        !isolatedResult(use) ||
+        use.parent.parent !== d.parent.parent.parent ||
+        ts.findAncestor(node, ts.isFunctionLike) !== use.parent.parent.parent
+      )
+        return false;
+      returned = true;
+    }
+    return returned;
+  });
   /** A spread makes a new object even when TypeScript gives it the type of the generic argument.
    * A write to the copy cannot reach any caller if only the function itself uses its result. */
   const isolatedCopy = memo((object: FieldChange['object']) => {
@@ -1857,8 +1926,15 @@ export function wrongStores(
   function importedFiles() {
     if (imported) return imported;
     const found = new Set<ts.SourceFile>();
+    let unknown = false;
     for (const file of [...files, ...apart])
       visitAll(file, (node) => {
+        if (!file.isDeclarationFile && ts.isIdentifier(node) && node.text === 'require') unknown = true;
+        if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+          const specifier = node.arguments[0];
+          if (!specifier || !ts.isStringLiteralLike(specifier) || !checker.getSymbolAtLocation(specifier))
+            unknown = true;
+        }
         if (!ts.isStringLiteralLike(node)) return;
         const parent = node.parent;
         if (!(
@@ -1870,6 +1946,7 @@ export function wrongStores(
           return;
         for (const d of checker.getSymbolAtLocation(node)?.declarations ?? []) if (ts.isSourceFile(d)) found.add(d);
       });
+    if (unknown) for (const file of [...files, ...apart]) found.add(file);
     imported = found;
     return found;
   }
@@ -2739,6 +2816,7 @@ export function wrongStores(
         (isCalculated(store.node.argumentExpression, store.node.expression, key) ||
           (!!indexType && canBe(store.node.argumentExpression, key)));
       if (!dynamic && !changes(store, key, checker)) continue;
+      if (store.key === undefined && ts.isElementAccessExpression(store.node) && isolatedRecord(store.node)) continue;
       if (dynamic && (isUnread(store.object) || isPrivateTable(store.object) || isolatedCopy(store.object))) continue;
       if (!mayBe(store.object, dynamic)) {
         // A caller can pass a wider interface on to another one that no longer fits the class.
