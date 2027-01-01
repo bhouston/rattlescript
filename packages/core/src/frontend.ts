@@ -162,6 +162,7 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
+import { socketImport } from './lower-socket.js';
 import { counterCache } from './module-cache.js';
 import { forgetPage } from './page-state.js';
 import { matchRead, matchReads, patternArgument } from './lower-matches.js';
@@ -3339,6 +3340,10 @@ export function lower(
     if (use.module && library) {
       if (use.name === '*' && use.node === node)
         fail(node, 'A namespace import can only be used to name its exports, as in m.f()');
+      if (!type && use.module.text === 'node:net' && socketImport(node, checker)) {
+        if (!library.approves(use.module.text)) fail(node, 'The contracts of node:net are not approved');
+        return;
+      }
       const from = use as LibraryUse;
       try {
         if (type) declaration = schemaTypeName(use.symbol, checker) ?? library.declaration(from, true);
