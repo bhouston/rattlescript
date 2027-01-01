@@ -1,6 +1,14 @@
 import ts from 'typescript';
 import { contextField, contextValue } from './callback-context.js';
-import { hasIdentityMap, declared, holdsAny, knownSort, primitive, scalarAnnotation } from './declared-sorts.js';
+import {
+  arrayType,
+  hasIdentityMap,
+  declared,
+  holdsAny,
+  knownSort,
+  primitive,
+  scalarAnnotation,
+} from './declared-sorts.js';
 import {
   type ArraySort,
   type Expr,
@@ -65,6 +73,7 @@ import {
   unbound,
 } from './lower-records.js';
 import { overloadResult } from './overloads.js';
+import { parameterType } from './signature-types.js';
 import { literalRows } from './record-storage.js';
 import { handedOver, isCallable, pickedLocals, unreadParameter } from './read-keys.js';
 import { valueSymbol, type CheckedFunction } from './module-scope.js';
@@ -664,6 +673,54 @@ function refuseKept(lowering: Lowering, node: ts.CallExpression, target: Signatu
     );
 }
 
+/** The escapes whose value TypeScript gives. The tag gets undefined as the text for an escape that JavaScript has not. */
+const escapes = /\\(?:[bfnrtv\\'"`$\n]|0(?!\d)|x[\da-f]{2}|u[\da-f]{4})/gi;
+
+/** The texts between the values of a tagged template, as the array that the tag gets. */
+function templateTexts({ template }: ts.TaggedTemplateExpression): Expr {
+  const parts = ts.isTemplateExpression(template)
+    ? [template.head, ...template.templateSpans.map((span) => span.literal)]
+    : [template];
+  const values = parts.map((part): Expr => {
+    if (part.getText().replace(escapes, '').includes('\\'))
+      fail(part, 'This escape in a tagged template is unsupported');
+    return { kind: 'literal', value: part.text, loc: location(part) };
+  });
+  return { kind: 'elements', sort: 'string[]', values, loc: location(template) };
+}
+
+/** A template with a function of the project as its tag, which is a call with the texts and then the values. */
+export function taggedCall(
+  lowering: Lowering,
+  node: ts.TaggedTemplateExpression,
+  scope: Scope,
+  mode: Mode,
+  use: Use,
+): Typed {
+  const target = ts.isIdentifier(node.tag) ? lowering.signatureOf(node.tag) : undefined;
+  if (!target) return fail(node.tag, 'The tag of a template has to be the name of a function that is checked');
+  const { fn, declaration, objects } = target;
+  const [texts] = declaration.parameters;
+  const type = texts && !texts.dotDotDotToken && !texts.initializer && parameterType(texts, lowering.checker);
+  const input = texts && fn.params.find((p) => p.name === parameterKey(texts));
+  // JavaScript freezes the array.
+  if (!type || input?.sort !== 'string[]' || !arrayType(type, lowering.checker)?.readonly)
+    return fail(node.tag, 'The first parameter of the tag of a template has to be a TemplateStringsArray');
+  const last = declaration.parameters.at(-1)!;
+  const scalars = ({ name, sort }: Param) =>
+    name === input.name ||
+    (last.dotDotDotToken && name === parameterKey(last)) ||
+    !(isArray(sort) || isCollection(sort));
+  if (objects.size || fn.records || fn.functions || fn.callback || !fn.params.every(scalars))
+    return fail(node.tag, 'The tag of a template can take only its texts and scalars');
+  const values = ts.isTemplateExpression(node.template)
+    ? node.template.templateSpans.map(({ expression }) => expression)
+    : [];
+  // The checker of TypeScript still finds the template in it.
+  const call = Object.assign(Object.create(node), { expression: node.tag, arguments: [node.template, ...values] });
+  return functionCall(lowering, call as ts.CallExpression, scope, mode, use);
+}
+
 // A call by name: a proof operation, the callback parameter or a verified function.
 export function functionCall(
   lowering: Lowering,
@@ -896,6 +953,7 @@ export function functionCall(
     // An array of records for a type parameter. See `givenRecords`.
     const given = lowered.get(arg);
     if (given && `${given.sort}[]` === sort) return given.expr;
+    if (ts.isTaggedTemplateExpression(arg.parent) && arg.parent.template === arg) return templateTexts(arg.parent);
     const own = arrayArgument(lowering, arg, scope);
     const wide = own !== sort && isArray(own) && widened(lowering, arg, lowering.nameOf(arg), own, sort);
     if (own !== sort && !wide)

@@ -132,6 +132,40 @@ test.each([
   expect(messages).toContain(message);
 });
 
+const textOf = (body: string, ensures: string) =>
+  check(`/** @pure g\n * @ensures ${ensures} */\nexport function f(g: () => number)${body}\n`);
+
+test.each([
+  ['String', ': string { return String(g); }', 'result.length >= 0'],
+  ['a template', ': string { return `<${g}>`; }', "result.startsWith('<')"],
+  ['a stored text', ': boolean { const text = String(g); return text === text; }', 'result'],
+  ['a local of its name', ": string { { const g = 'a'; return String(g); } }", "result === 'a'"],
+])('gives an unknown text for a function in %s', async (_, body, ensures) => {
+  expect(await textOf(body, ensures)).toEqual({ verified: ['f'], messages: '' });
+});
+
+test.each([
+  ['a known text', ': string { return String(g); }', "result !== ''", 'Postcondition failed'],
+  ['equal texts', ': boolean { return String(g) === String(g); }', 'result', 'Postcondition failed'],
+  [
+    'no error',
+    ': boolean { try { const text = String(g); return text === text; } catch { return false; } }',
+    'result',
+    'Postcondition failed',
+  ],
+  [
+    'its text in a contract',
+    ': string { return String(g); }',
+    'result === String(g)',
+    'only be used in code that runs',
+  ],
+  ['its value', ': boolean { return g === g; }', 'result', 'g is a function. It can only be called'],
+])('refuses %s for a function', async (_, body, ensures, message) => {
+  const { verified, messages } = await textOf(body, ensures);
+  expect(verified).toEqual([]);
+  expect(messages).toContain(message);
+});
+
 test('checks what a call passes to a function that takes a function', async () => {
   const source = (argument: string) => `/** @pure g
  * @ensures result === g(1) */

@@ -666,7 +666,9 @@ export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | u
     return;
   // `Array` alone in a comment.
   if (checker.isArrayType(given)) return;
-  if (ts.isInterfaceDeclaration(declaration)) return interfaceMembers(type, given, symbol, [type], checker);
+  if (ts.isInterfaceDeclaration(declaration))
+    // `TemplateStringsArray` is an interface for an array.
+    return arrayType(type, checker) ? undefined : interfaceMembers(type, given, symbol, [type], checker);
   if (ts.isClassDeclaration(declaration))
     return type.typeArguments ? undefined : classMembers(type, declaration, checker);
   // An alias that only leads back to itself has the flag of any. TypeScript does not report one in a package.
