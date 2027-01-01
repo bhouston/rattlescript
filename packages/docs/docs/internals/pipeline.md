@@ -981,6 +981,8 @@ For `vsc build`, `analyze` continues only if there are no diagnostics:
 
 **Static registry values.** For a method returning a spread of a new Set of `Object.values` of its own static dictionary, `registryValues` checks the class binding, static declaration, element type and global names. The return creates a fresh array with an arbitrary unsigned length. The field initializer does not imply an empty registry on later calls.
 
+**Static registry stores.** `registryWrite` in `methods.ts` recognizes a standalone static method that adds a parameter of its class to an initially empty registry and returns the string key. It rules out a replacement of the registry, subclasses, accessors and other computed writes. The entry remains opaque. `store` in `method-lowering.ts` does not expose a heap change to a caller, so this form is unavailable in expanded calls.
+
 **Accessor contracts.** `lowerMethod` checks static getters and setters without a receiver and rejects `this` and `super` there. A checked instance getter can return early after a comparison of plain fields, constants and literals. Executable reads of that getter rely on its separately checked contract, including the proof of each return path.
 
 **Boolean fields.** For an unannotated instance field initialized to `true` or `false`, `initialTypeNode` in `methods.ts` infers `boolean` if every store it finds gives a boolean literal. The usual checks for conflicting declarations and stores still apply.
