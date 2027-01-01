@@ -4387,14 +4387,16 @@ function lowerWith(
       if (!op && ts.isPropertyAccessExpression(left)) {
         const resized = left.name.text === 'length' && resize(lowering, left, [right], scope);
         if (resized) return resized;
-        if (
-          assignment &&
-          left.expression.kind === ts.SyntaxKind.ThisKeyword &&
-          self.object?.type &&
-          isMethod &&
-          ts.isMethodDeclaration(method)
-        ) {
-          const setter = methods.setter(self.object.type, left.name.text);
+        if (assignment && isMethod && ts.isMethodDeclaration(method)) {
+          const receiver = left.expression;
+          const object =
+            receiver.kind === ts.SyntaxKind.ThisKeyword
+              ? self.object
+              : ts.isIdentifier(receiver) &&
+                  declaration.parameters.some((p) => checker.getSymbolAtLocation(receiver)?.valueDeclaration === p)
+                ? objects.get(lowering.irName(receiver))
+                : undefined;
+          const setter = object?.type && methods.setter(object.type, left.name.text);
           if (setter) {
             const { expr } = call(lowering, node, scope, {}, true, setter);
             return [{ kind: 'const', name: '#call' + temporaries++, expr, loc: location(node) }];
