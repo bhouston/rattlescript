@@ -30,13 +30,13 @@ if (report.diagnostics.length) process.exitCode = 1;
 | `trusted`           | The names of the functions with [`@trusted`](contracts.md#trust-a-function-of-your-own), if there are any. |
 | `mayThrow`          | The names in `verified` whose code can throw. Their postconditions hold whenever they return.              |
 
-A failed check can have a `counterexample`, which maps each name to its value as a string. `abstract: true` marks a model that may describe a state the program never reaches, so reproduce such an input in JavaScript before you treat it as a bug. [Diagnostics](diagnostics.md) explains each kind of result.
+A failed check can have a `counterexample`, which maps each name to its value as a string. `abstract: true` marks a model that may describe a state the program never reaches, so reproduce such an input before you treat it as a bug. [Diagnostics](diagnostics.md) explains each kind of result.
 
 The file names on this page are from the [example gallery](https://github.com/bhouston/verifyscript/blob/main/examples/README.md). The `vsc` commands need the [CLI](tutorial.md#1-install).
 
 ## Test command sequences
 
-Use `findCommandCounterexample` to test a stateful implementation against a simple model. The example below has a faulty withdrawal. It debits the model and leaves the real account unchanged. Save it as `account.mjs` and run `node account.mjs`.
+`findCommandCounterexample` runs random command sequences on a stateful implementation and a simple model, and reports a sequence after which they differ. It is a test, not a proof. In the example below, a withdrawal debits the model and leaves the real account unchanged. Save it as `account.mjs` and run `node account.mjs`.
 
 ```js
 import { findCommandCounterexample, replayCommands } from '@verifyscript/core';
@@ -65,11 +65,11 @@ console.log(findCommandCounterexample(account));
 console.log(replayCommands(account, ['deposit', 'withdraw']));
 ```
 
-The default seed of 114 finds `['deposit', 'withdraw']`. Replay reports `{ status: 'diverged', step: 2 }`. Add `real.balance--` after `model.balance--` and replay the same trace. Both balances now return to zero and the status is `matched`. Replaying only `withdraw` reports `illegal` at step 1 without calling it.
+The search finds `['deposit', 'withdraw']`, and replay reports `{ status: 'diverged', step: 2 }`. With `real.balance--` added, the same trace gives `matched`.
 
-The search tries up to 100 runs of at most 16 commands each, then tries up to 100 deletions to shorten the shortest failure it found. Each attempt starts from `setup()` and checks command preconditions again. Save the returned `trace` for replay. The first mismatch ends that run. Step numbers start at 1. An `undefined` result means no generated run found a mismatch. A bounded test cannot prove that every sequence works.
-
-These helpers execute trusted synchronous callbacks in your process. Create fresh state in `setup`, keep `enabled` and `matches` free of side effects and keep commands deterministic. Exceptions propagate to the caller.
+- The search tries up to 100 runs of at most 16 commands each, then shortens the failure it found. An `undefined` result means that no run found a mismatch, which does not prove that every sequence works.
+- Each run starts from `setup()`, so create fresh state there. Keep `enabled` and `matches` free of side effects and the commands deterministic.
+- The callbacks run in your process, and their exceptions reach the caller.
 
 ## Load a project
 
@@ -96,7 +96,7 @@ const { outputs, diagnostics } = await compile(['pixel.vts']);
 
 ## Check which guarantees were proved
 
-A function with no postconditions can pass the built-in checks, such as index bounds and safe arithmetic, without establishing its intended result. `requirePostconditions` makes that an error, and `onSummary` collects what each verified function states.
+A function without postconditions can pass the built-in checks, such as index bounds, and still return a wrong result. `requirePostconditions` makes a missing postcondition an error, and `onSummary` collects what each verified function states.
 
 ```ts
 import { verify, type ContractSummary } from '@verifyscript/core';
@@ -111,24 +111,9 @@ console.log(summaries, report.diagnostics);
 
 The CLI equivalents are `vsc check --require-postconditions discount.js` and the `summaries` array of `check --json`, which is in the order of `verified`.
 
-Each summary has the `file`, `line` and `column` of the function or method in your source.
+Each summary has the location of the function, the number of explicit preconditions and postconditions, the return refinements, the status of the built-in checks and the numeric mode.
 
-**What a summary counts**
-
-- The explicit preconditions and postconditions, as source clauses, even when several return paths create separate proof obligations.
-- Return refinements and the status of the built-in checks, separately. Parameter refinements do not count as preconditions.
-- The numeric policy (`numericMode`) and the meaning of plain `number` after per-function annotations (`defaultNumber`).
-- Reused proofs get a summary too.
-
-**What `requirePostconditions` requires**
-
-- At least one explicit postcondition other than literal `true` on every checked executable function that returns a value, including private and imported helpers. A return refinement alone does not qualify.
-- Void functions, specification functions and lemmas are exempt.
-- A missing guarantee is a diagnostic with exit code 1, and `build` emits nothing.
-- In isolated mode a JavaScript file with a leading `// @flow` or `/* @flow */` comment can use ordinary parameter types, return types and local type aliases shared by Flow and TypeScript. VerifyScript checks these annotations with TypeScript. Flow-specific syntax and Flow's own type checking are outside this support.
-
-- In isolated mode the policy applies to the selected projections and counts the original JSDoc tags, including guarantees about writes. Unannotated methods outside that selection remain unchecked.
-- It tests only that a clause is present. Other tautologies and incomplete specifications still pass.
+`requirePostconditions` requires at least one postcondition other than literal `true` on every checked function that returns a value, including private and imported helpers. Void functions, specification functions and lemmas are exempt. It tests only that a clause is present, so a weak contract still passes. Use [`--review`](ai-agents.md#review-the-contract) to see how much a contract rules out.
 
 ## Limit the solver
 
@@ -139,15 +124,9 @@ Every solver attempt has two limits. Reaching either one can make a check inconc
 | `queryResourceLimit` | 8,000,000, or 12,000,000 in isolated mode | Z3 resource units              | No                     |
 | `queryTimeoutMs`     | 60,000                                    | Milliseconds of processor time | Only on its speed      |
 
-Use `queryResourceLimit`, or `--query-resource-limit` on `check` and `build`, to give a hard query more work, or to fail faster. Z3 counts a resource unit for each internal step, so the same function with the same options stops at the same point on every machine. `onQuery` and `vsc check --trace-solver` report `resources`, `resourceLimit` and `timeoutMs` for each attempt.
+Use `queryResourceLimit`, or `--query-resource-limit` on `check` and `build`, to give a hard query more work or to fail faster. Z3 counts a resource unit for each internal step, so the same function with the same options stops at the same point on every machine. `onQuery` and `vsc check --trace-solver` report the resources that each attempt used.
 
-**Details**
-
-- `queryResourceLimit` applies to the main attempt at each query. Sampling, retries and the [search for a simple counterexample](diagnostics.md#read-a-model) have fixed limits. The count for a query can change with another Z3 version.
-- `queryTimeoutMs` applies to every attempt. It counts the processor time of the whole process, so other programs do not use it up. In a browser it is time on the clock.
-- Some steps of Z3 look at neither limit. The checker stops the solver if an attempt runs past the time limit by half of it, but at least five seconds, or after ten times the limit on the clock. That function is inconclusive, with `The solver did not stop at its time limit`.
-- The solver runs out of memory at 1 GB. That function is inconclusive, and counterexamples found before that point are reported without the search for simpler values.
-- In both cases the other functions are still checked.
+The solver also stops when it runs out of memory at 1 GB. That function is inconclusive, and the other functions are still checked.
 
 ## Caching and evidence
 
@@ -173,9 +152,7 @@ The report adds three fields to `verified` and `diagnostics`:
 | `reused`       | The number of successful proofs carried forward.                              |
 | `declarations` | The declaration files that the check read, so that a watcher can follow them. |
 
-Functions blocked by a frontend error or a failed dependency count as neither checked nor reused.
-
-Each call rereads the sources and contract packs, checks types and rebuilds the verification input. A successful proof from the previous completed call is reused when the settings, the lowered function (including locations and library assumptions) and all its dependencies match. An edit to a callee can therefore trigger a fresh proof of its callers even if its contract is the same, and so can moving code to a new line. The session keeps this data in memory and discards failed results.
+A proof is reused when the settings, the function, its location and all its dependencies are unchanged. An edit to a callee can therefore cause a fresh proof of its callers. The session keeps its data in memory and discards failed results.
 
 ### Inspect proof evidence and restrict trusted contracts
 
@@ -186,17 +163,11 @@ vsc check --evidence --require-certificates clamp.vts
 vsc build --types node --approved-contracts es,node buffer.vts
 ```
 
-**Goals.** Each verified function has an `evidence` entry with its proof inputs and ordered `goals`. A goal gives the source location, the `violation` ruled out, the query result and the proof method. For clamp, each precondition has a `sat` witness from the solver, and each postcondition has an `unsat` result for its violation, marked `checked-linear-certificate` when certificate checking succeeds and `solver` otherwise. Several paths can generate goals at the same location. Failed functions are in the diagnostics and have no evidence entry.
+Each verified function has an `evidence` entry with its ordered `goals`. A goal gives the source location, the `violation` that was ruled out, the query result and the proof method: `checked-linear-certificate` when [certificate checking](#require-checked-certificates) succeeds and `solver` otherwise. Failed functions are in the diagnostics and have no evidence entry.
 
-**Support.** For an `unsat` goal, `support.used` lists the groups of assumptions that suffice to prove it: external return contracts, receiver field bounds, abstract reads, the growth contract and callee summaries. One goal can depend on `Meter.sample` while another in the same function needs only the lower bound on `m.capacity`.
+For each goal that was ruled out, `support.used` lists the groups of assumptions that suffice to prove it, such as external contracts, field bounds and callee summaries. If `support.minimal` is true, the proof needs every group in the list. An empty list does not mean that the proof is free of trusted code: the function's `trusted` declarations and `callees` still list everything it depends on.
 
-- The audit removes one group at a time and asks a separate solver whether the violation remains impossible, also for certified proofs.
-- If `support.minimal` is true, removing any remaining group admits a violation. Other sufficient sets may exist. If a query is inconclusive or the audit reaches its limits, the remaining set is conservative.
-- Witnesses have no support report.
-- An empty list does not mean that the proof is free of trusted code. Entry requirements, path conditions and the semantics of primitives such as byte decoding stay fixed, and the function's `trusted` declarations and `callees` still list its transitive dependencies.
-- A method's preconditions are obligations of the caller. Its declared guarantees remain trusted even when the caller's goals have certificates.
-
-**Approved contracts.** Set `approvedContracts` to a list of pack names, package names, `.d.ts` paths or paths of files with trusted functions, as with [`--approved-contracts`](contracts.md#limit-what-is-trusted). `approvedContracts: []` rejects all of them.
+Set `approvedContracts` to a list of pack names, package names, `.d.ts` paths or paths of files with trusted functions, as with [`--approved-contracts`](contracts.md#limit-what-is-trusted). `approvedContracts: []` rejects all of them.
 
 ### Save and replay a linear proof
 
@@ -210,11 +181,10 @@ const saved = JSON.stringify(proof);
 const report = await replayLinearProof(files, JSON.parse(saved));
 ```
 
-`generateLinearProof` returns a complete versioned proof only if every check succeeds. It records the ordered goals, the original formulas and, for each branch, nonnegative decimal weights or the steps of a derivation. `replayLinearProof` rebuilds the obligations from the current files and options, compares every premise and goal, and checks the weights or steps against the rebuilt inequalities. It skips the witness search and the solver checks for unsatisfiability. Z3 still checks that the preconditions can hold and supplies the expression representation.
+`generateLinearProof` returns a proof only if every check succeeds. `replayLinearProof` rebuilds the obligations from the current files and options and checks the recorded steps against them, without asking the solver to rule out each violation again. Z3 still checks that the preconditions can hold.
 
-- Use the same resolved file paths, source order and numeric settings. A change to one premise can invalidate the recording even if the new theorem is true.
-- Missing, extra, unsupported and invalid steps produce diagnostics.
-- The recording includes absolute file paths and symbolic formulas, so review it before you share it.
+- Use the same file paths, source order and numeric settings. A change to one premise can invalidate the recording even if the new theorem is true.
+- The recording includes absolute file paths and formulas, so review it before you share it.
 
 ### Require checked certificates
 
@@ -222,35 +192,15 @@ const report = await replayLinearProof(files, JSON.parse(saved));
 const report = await verify(['clamp.vts'], { requireCertificates: true });
 ```
 
-With this option of `verify` and `compile`, a proof counts only if a separate checker confirms it with exact `bigint` arithmetic. If a proof has no certificate, verification fails with `The solver rules out "Postcondition failed", but this proof has no certificate that the independent checker can check`, and compilation emits nothing. Valid properties can fail this check.
+With this option of `verify` and `compile`, a proof counts only if a separate checker confirms it with exact `bigint` arithmetic. A proof without a certificate fails with `The solver rules out "Postcondition failed", but this proof has no certificate that the independent checker can check`, and compilation emits nothing. Valid properties can fail this check.
 
-Inspired by [formver-ts](https://github.com/n3m6/formver-ts), VerifyScript splits Boolean combinations of integer comparisons into cases and writes each case as a list of inequalities between polynomials with integer coefficients. Bounded Fourier–Motzkin elimination then looks for a certificate of one of two kinds:
+The checker covers integer arithmetic: sums, differences, products, `/` and `%`, string lengths and the order of floating-point values. These proofs get no certificate:
 
-- **Weights.** A nonnegative weighted sum of the inequalities of the case is a negative constant.
-- **Derivation.** A list of steps, each of which adds one inequality that follows from two earlier ones, ends in a negative constant. A step either adds the two with nonnegative scales, divides the sum by the common divisor of its coefficients and rounds the constant down, or multiplies the two. The first proves facts about divisibility, such as `2n * a !== 1n`. The second proves facts about the sign and size of a product, such as `a * b <= 100n` for `a` and `b` from 0 to 10.
-
-The checker reads the following from a formula. It refuses a formula with anything else in the position of an integer.
-
-| In the formula                                              | What the checker knows                                                                            |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Sums, differences and products of integers                  | The polynomial, up to degree 4. So `a * b` and `b * a` are the same, and a square is not negative |
-| `/` and `%` of integers                                     | The dividend is the divisor times the quotient plus the remainder, and the range of the remainder |
-| The length of a string                                      | It is not negative, and the length of `a + b` is the sum of the two lengths                       |
-| An element of an array or the result of an unknown function | One unknown integer for each distinct term. Equal indices are not known to give equal elements    |
-| Floating-point order and zero tests                         | An integer rank and a separate NaN flag. The two zeros have the same rank                         |
-| Any other Boolean predicate                                 | One unknown truth value for each distinct term                                                    |
-
-**Floating-point ranks.** Negating a value negates its rank. An absolute value bounds its input and its negation, and a square is nonnegative if its input is not NaN. A square is not known to be strictly positive, because a positive input can underflow to zero. Ranks describe order only: they do not encode the value of a rounded sum or product, and `Object.is` still distinguishes the two zeros.
-
-**Quantified premises.** A universal premise over a single integer can supply array bounds: `forall(0, xs.length, k => xs[k] >= 0n)` and `0 <= i && i < xs.length` let the checker certify `xs[i] >= 0n`. The premise must index an array with the bound variable. The checker tries up to four distinct integer indices that occur in array reads outside quantifiers, or zero if there are none, to check that the body is supported. Replay reconstructs those instances and keeps the range guard on each.
-
-**Proofs without a certificate**
-
-- A proof that needs general quantifier reasoning, general rounded arithmetic, bit operations, the content of a string, or two equal indices to give the same element.
+- A proof that needs general quantifier reasoning, rounded arithmetic, bit operations, the content of a string, or two equal indices to give the same element.
 - A proof that needs a case split that the formula does not contain, such as `a * a >= a`.
 - A proof with more cases or longer sums than the search budget allows.
 
-**What is still trusted.** The frontend, symbolic execution, the construction and inspection of Z3 expressions, the translation into inequalities, and Z3's satisfiability checks for preconditions. When a proof uses [the length limit](strings.md#the-longest-string) of a string or array, the recording marks its steps with `limited: true`, and verification and replay also trust Z3 to check that some input can reach a normal return. The emitted program is not certified.
+**What is still trusted.** The translation of your code into formulas, the translation of the formulas into inequalities, and Z3's check that the preconditions can hold. When a proof uses [the length limit](strings.md#the-longest-string) of a string or array, verification and replay also trust Z3 to check that some input can reach a normal return. The emitted program is not certified. [How replay works](internals/index.md#replay-a-proof) describes the certificates.
 
 ## Typed memory
 
@@ -258,7 +208,7 @@ These contracts and classes are for code that writes numbers into typed arrays w
 
 ### Strided writes in isolated JavaScript
 
-Run `vsc check --isolated strided-write.js` or use `verify` with `{ isolated: true }`. The [example](https://github.com/bhouston/verifyscript/blob/main/examples/isolated/strided-write.js) writes three coordinates into an arbitrary row. The checker also accepts the [original setXYZ bodies](https://github.com/bhouston/verifyscript/blob/main/tests/strided-store.test.ts) from both Three.js attribute classes under replacement contracts.
+Run `vsc check --isolated strided-write.js` or use `verify` with `{ isolated: true }`. The [example](https://github.com/bhouston/verifyscript/blob/main/examples/isolated/strided-write.js) writes three coordinates into a row of a strided array.
 
 | Clause                                                                     | Meaning                                                                                                                                              |
 | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -269,18 +219,15 @@ Run `vsc check --isolated strided-write.js` or use `verify` with `{ isolated: tr
 | `@requires sharedFloat64(this.saved, this.array, 4)`                       | The saved view starts four elements after the array origin.                                                                                          |
 | `@requires disjointStorage(this.array, this.saved)`                        | The two views share no cells. Without it they may overlap in either direction.                                                                       |
 
-**Details**
-
-- The width in `stridedFloat64` is a positive literal that must fit in the stride after the offset. The offset can be a sum of fields, literals and integer parameters, so `stridedFloat64(this.array, this.stride, this.offset + component, 1, index)` with `@ensures writesRow(this.array, value)` specifies a single-component store such as `setComponent(index, component, value)`.
-- Without `completeRow`, the writes still have to prove their bounds. An impossible layout, or `completeRow` on an empty view, fails the precondition consistency check.
-- `writesRow` compares as `Object.is` does. Every index must be inside the view, each address calculation is checked for safe integer arithmetic, and field permissions still apply. The evidence report has the original range clauses under `permissions.ranges`.
-- A precondition `@requires this.flag === false` names a guard field: a branch `if (this.flag) ...` without `else` is dead and its statements are not checked. For example, `@requires this.normalized === false` excludes a normalization branch. A guard field cannot also be the view or a layout field.
+- The width in `stridedFloat64` is a positive literal that must fit in the stride after the offset.
+- Without `completeRow`, each write still has to prove its bounds.
+- `writesRow` compares as `Object.is` does.
 - A method that calls another one with these clauses must state the views in its own contract.
 - The model excludes resizable or detached buffers, concurrent modification and user-defined property access.
 
 ### Typed views
 
-For executable comparisons, `new TypedStore('Float32', 64).view(4, 8)` creates an eight-element view at byte offset four. Use the same store object for shared storage.
+For comparisons at run time, `TypedStore` models a fixed-size typed buffer. `new TypedStore('Float32', 64).view(4, 8)` creates an eight-element view at byte offset four. Views of one store share its storage.
 
 - `get(index)` and `put(index, value, normalized?)` read and write a scalar.
 - `subarray(begin, end)` shares storage, `slice(begin, end)` copies, and `set(source, offset)` snapshots the source.

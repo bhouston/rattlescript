@@ -20,7 +20,7 @@ Start with `vsc check` to verify contracts. Select a command below for its optio
 
 ## Set project defaults
 
-Put shared options in [`verify.config.ts` or `verify.config.js`](config.md) and run `vsc`. Command-line options override those defaults. The table above describes execution of source files. The CLI also executes any discovered config and its imports. Use `--no-config` to skip that step.
+Put shared options in [`verify.config.ts` or `verify.config.js`](config.md) and run `vsc`. Command-line options override those defaults. The CLI runs the config file and its imports as code. Use `--no-config` to skip it.
 
 ## Check contracts
 
@@ -44,13 +44,13 @@ vsc check search.js
 
 ### Follow a check
 
-In a terminal, `vsc check` rewrites one line with the current function. Finished results stay visible. A green ✓ means the proof passed, a red ✗ means the function could not be verified, and warnings appear in orange or yellow. The final report includes source locations and counterexamples. A diagnostic can also mean that verification stopped before a proof began.
+In a terminal, `vsc check` shows the current function on one line and keeps the finished results. A green ✓ means the proof passed and a red ✗ means the function could not be verified. The final report has the source locations and counterexamples.
 
-For an append-only log without colors or cursor movement, use `vsc check --reporter plain`. The default reporter does this automatically in CI or when either output stream is redirected. Set `NO_COLOR=1` to keep the live line without colors. Structured output, solver tracing, watch, review, coverage, test generation and loop proof commands keep their own output formats.
+`vsc check --reporter plain` prints an append-only log without colors or cursor movement. This is the default in CI and when the output is redirected. Set `NO_COLOR=1` to keep the live line without colors.
 
 ### Name files with globs
 
-`check`, `build`, `replay`, `suggest` and `vsc test` accept globs in place of file names. Put them in quotes, so that the shell does not expand them in its own way:
+`check`, `build`, `replay`, `suggest` and `vsc test` accept globs in place of file names. Put them in quotes, so that the shell does not expand them:
 
 ```sh
 vsc check 'src/**/*.ts'
@@ -59,7 +59,6 @@ vsc check --isolated 'src/**/*.{js,mjs}'
 
 - `**` matches folders at any depth. It leaves out `node_modules`, unless the pattern names that folder.
 - A glob matches only JavaScript, TypeScript and `.vts` files, so `'src/**'` works too.
-- A path that exists is read as it is written, so `app/[id]/page.ts` needs no escapes.
 - A glob that matches no source file is an error, with exit code 2.
 - `cmd.exe` on Windows does not remove single quotes. Use double quotes there, and `\"src/**/*.ts\"` in a `package.json` script.
 
@@ -75,7 +74,7 @@ vsc build samples.vts
 
 - The files go to `build/` by default. Use `--outDir` for another folder.
 - Without files, `build` takes the `.vts` files of the nearest `tsconfig.json`.
-- **If any check fails, `build` writes nothing for that run.** Files from an earlier build stay on disk, so a `build/` folder can hold output that is older than the source. Look at the exit code before you use the output.
+- **If any check fails, `build` writes nothing.** Files from an earlier build stay on disk, so look at the exit code before you use the output.
 
 See [VerifyScript modules](vts.md).
 
@@ -117,7 +116,7 @@ export function next(x: bigint): bigint {
 
 Run `vsc replay next.ts`. The checker reports the failed `grows` clause at zero. Replay checks the preconditions, calls `next(0n)` once and reports `confirmed  result = 0n`.
 
-**Use `vsc replay` only on trusted code.** It loads source modules and their dependencies with your user permissions. A separate Node process limits the time per replay and gives each call fresh module state, but does not sandbox the code.
+**Use `vsc replay` only on trusted code.** It loads your modules and their dependencies with your user permissions, in a separate Node process that is not a sandbox.
 
 | Outcome               | Meaning                                                              |
 | --------------------- | -------------------------------------------------------------------- |
@@ -129,24 +128,12 @@ Run `vsc replay next.ts`. The checker reports the failed `grows` clause at zero.
 | `error`               | A loading error, a missing name or a failure evaluating the contract |
 | `timeout`             | The child exceeded `--timeout` (default 5000 milliseconds)           |
 
-Details:
-
-- Replay supports synchronous named JavaScript or TypeScript function exports with predicates the checker can reconstruct. Arguments can include scalars and one dense array of up to eight scalars or plain records with required scalar fields. TypeScript must run under Node's built-in type stripping.
-- `--isolated` checks the file as `vsc check --isolated` does, and so also a CommonJS file. Its function must be the export itself, as in `module.exports = next`, or a property of it, as in `module.exports = { next }` or `exports.next = next`. If the file assigns that export again, replay skips it with `reassigned-export`. If the loaded module exports a function with another text, the outcome is `error`.
-- With `--isolated`, replay also calls a method of a class that its file exports by name. The receiver, and each parameter with the type of the class, is an object with the number fields of the counterexample, and 0 in the fields that the counterexample leaves out. A method that calls another function or throws is skipped with `unsupported-isolated-method`.
-- For an array of records such as `{ price: number }[]`, replay uses model values directly and preserves repeated references when the function compares elements by identity. It checks supported preconditions, including array lengths, indexed fields and simple `every` and `some` tests.
-- Replay skips a partial array with `incomplete-model`. It skips multiple input arrays with `unknown-aliasing` because the model cannot tell whether they share a reference. Unsupported predicates or preconditions also produce a skip.
-- An abstract model can supply concrete input values even if its intermediate state is unreachable.
-- `--json` adds a `replays` array. Each entry's `diagnostic` is a zero-based index into `diagnostics`. Results use text to preserve values such as `0n`, `NaN` and `-0`.
+- Replay supports synchronous named function exports. The arguments can be scalars and one dense array of up to eight scalars or plain records with scalar fields. TypeScript must run under Node's built-in type stripping.
+- With `--isolated`, replay checks the file as `vsc check --isolated` does. It also accepts a CommonJS export and a method of an exported class.
+- A case that replay cannot run is `skipped` with a reason, such as `incomplete-model` for a partial array or `unknown-aliasing` for several input arrays.
+- After it confirms a failure on an array, replay tries up to 48 smaller inputs, each in a fresh Node process, so your module can load many times. A `Reduced` line shows a call that you can copy into a test. It may not be the smallest example.
+- `--json` adds a `replays` array. Each entry's `diagnostic` is a zero-based index into `diagnostics`, and `shrink` has the reduced call.
 - A verifier diagnostic gives exit code 1 for every replay outcome.
-
-### Smaller replay examples
-
-After confirming a failure on a supported array, `vsc replay` automatically tries deleting chunks and simplifying individual elements or record fields. Each candidate runs in a fresh Node process. The command may load your module and run its side effects repeatedly. It tries at most 48 additional calls within the diagnostic's `--timeout` budget.
-
-A reduced example must still satisfy the preconditions and fail the same clause. A timeout, exception or different outcome leaves the last confirmed example intact. The reducer keeps record fields and shared references. It may stop before finding the smallest example.
-
-When a reduction succeeds, the `Reduced` line shows a JavaScript call you can copy into a test that imports the function. In JSON, the replay's `shrink` object includes the original and reduced calls, the reduced result and the number of attempts. The original diagnostic and replay result stay unchanged.
 
 ## Check a package with TLA-ts
 
@@ -154,15 +141,13 @@ Use [TLA-ts generation](exports/tla-ts.md) to check a published export on a fini
 
 ## Numeric counterexamples
 
-With `vsc check`, simple single-return float64 arithmetic contracts get boundary inputs automatically. If the solver is inconclusive, the checker can also try a reproducible sample of inputs. It checks candidates against the original proof obligation without executing your code. Missing a counterexample proves nothing.
+For simple float64 contracts, `vsc check` also tries boundary inputs and, if the solver is inconclusive, a reproducible sample of inputs. It tests them against the proof obligation without running your code. A search that finds no counterexample proves nothing.
 
 For custom generators, shrinking and runtime properties, see [fast-check](comparisons/fast-check.md) and the [Three.js numeric tests](https://github.com/bhouston/three.js/blob/proofscript-math/verification/tests/numeric-properties.test.mjs).
 
 ## Explore aliases
 
-`vsc explore-aliases` imports a JavaScript fixture and runs it in Node. **Use it only with code you trust.** It prints a JSON report, exits with 1 on failure and can save failures with `--gen-tests`.
-
-`vsc explore-aliases` calls your function again and again, each time with two of its objects made the same object. This finds code that reads an input after it has written to the output.
+`vsc explore-aliases` calls a function from a JavaScript fixture again and again in Node, each time with two of its objects made the same object. This finds code that reads an input after it has written to the output. **Use it only with code you trust.** It prints a JSON report, exits with 1 on failure and can save failures with `--gen-tests`.
 
 ```sh
 vsc explore-aliases fixture.mjs --budget 64 --gen-tests regression.mjs
@@ -181,7 +166,7 @@ The Three.js study has a complete fixture in [`box3-aliases.mjs`](https://github
 
 ## Crash reports
 
-A crash is a bug in VerifyScript, not a failed check or a wrong option. `vsc` then prints the error and asks you to [report it](https://github.com/bhouston/verifyscript/issues). It can also send a report to the maintainers through [Sentry](https://sentry.io). **This is off unless you turn it on**:
+A crash is a bug in VerifyScript. `vsc` prints the error and asks you to [report it](https://github.com/bhouston/verifyscript/issues). It can also send a report to the maintainers through [Sentry](https://sentry.io). **This is off unless you turn it on**:
 
 ```sh
 export VERIFYSCRIPT_CRASH_REPORTS=1
