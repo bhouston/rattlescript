@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { recordPath, firstField, rowSort } from './lower-records.js';
 import { arrayValue } from './lower-arrays.js';
 import { contract, executable, type Lowering } from './lowering.js';
 import type { Scope } from './loop-inference.js';
@@ -70,6 +71,45 @@ const refuseRows = (n: ts.Node): never =>
 
 /** The return of an array literal of rows, such as `[]` or `[[x], xs.slice(1)]`. */
 export function returnedRows(lowering: Lowering, value: ts.Expression, scope: Scope, rows: ArraySort): Stmt[] {
+  // Copying every row preserves the vector of lengths. The new arrays
+  // never expose the input rows themselves to a caller.
+  if (
+    ts.isCallExpression(value) &&
+    !value.questionDotToken &&
+    value.arguments.length === 1 &&
+    ts.isPropertyAccessExpression(value.expression) &&
+    !value.expression.questionDotToken &&
+    value.expression.name.text === 'map' &&
+    ts.isIdentifier(value.expression.expression)
+  ) {
+    const [callback] = value.arguments;
+    const source = recordPath(lowering, value.expression.expression, scope, executable);
+    if (
+      source?.array &&
+      !source.nil &&
+      rowSort(source.sort) === elementSort(rows) &&
+      callback &&
+      ts.isArrowFunction(callback) &&
+      !callback.modifiers?.length &&
+      callback.parameters.length === 1 &&
+      ts.isArrayLiteralExpression(callback.body) &&
+      callback.body.elements.length === 1
+    ) {
+      const param = callback.parameters[0]!;
+      const item = callback.body.elements[0]!;
+      if (
+        !param.initializer &&
+        !param.dotDotDotToken &&
+        ts.isIdentifier(param.name) &&
+        ts.isSpreadElement(item) &&
+        ts.isIdentifier(item.expression) &&
+        lowering.checker.getSymbolAtLocation(item.expression)?.valueDeclaration === param
+      ) {
+        const at = location(value);
+        return [{ kind: 'return', expr: { kind: 'slice', name: firstField(source).name, loc: at }, loc: at }];
+      }
+    }
+  }
   if (!ts.isArrayLiteralExpression(value)) return refuseRows(value);
   const loc = location(value);
   const values = value.elements.map((row) => {
@@ -83,7 +123,11 @@ export function returnedRows(lowering: Lowering, value: ts.Expression, scope: Sc
 /** Any statements can stand before the return of a literal, or before the declaration and the loop that build the rows. */
 export function rowBody(lowering: Lowering, scope: Scope, body: readonly ts.Statement[], rows: ArraySort): Stmt[] {
   const last = body.at(-1)!;
-  const literal = !ts.isReturnStatement(last) || !last.expression || ts.isArrayLiteralExpression(last.expression);
+  const literal =
+    !ts.isReturnStatement(last) ||
+    !last.expression ||
+    ts.isArrayLiteralExpression(last.expression) ||
+    ts.isCallExpression(last.expression);
   if (literal) return body.flatMap((s) => lowering.statement(s, scope));
   return [
     ...body.slice(0, -3).flatMap((s) => lowering.statement(s, scope)),

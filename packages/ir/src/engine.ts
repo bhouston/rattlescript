@@ -1132,10 +1132,10 @@ class Execution {
         ctx: this.ctx,
         symbol: (sort, name) => {
           if (sort === 'float32') return fp.singleInput(this.ctx, name);
-          if (!isNullable(sort) && sort !== 'unknown') return this.symbol(this.termSort(sort), name);
+          if (!isMixed(sort)) return this.symbol(this.termSort(sort), name);
           const { term, domain } = this.arbitrary(sort, name);
           this.queries.push({ assume: domain });
-          return term as NullableTerm | UnknownTerm;
+          return term as NullableTerm | UnknownTerm | GenericTerm;
         },
         same: (a, b) => {
           // Only values that `arbitrary` made are compared, which have every part. One object gives one of each.
@@ -6056,9 +6056,6 @@ class Execution {
             this.refuse(this.heap!.among(object, [kept]), 'Cannot prove the preservation of ' + at, stmt.loc, path);
         if (map?.sort !== 'field' || !this.fits(value, field.sort))
           throw new Unsupported(stmt.loc, 'Incorrect write of ' + stmt.field);
-        // Every read relies on the declared type, and the lowering compares only the classes of a write.
-        if (value.sort === 'object' && !field.nullable)
-          this.notNull(value, 'The value can be null', stmt.value!.loc, path);
         if (stmt.moved) {
           const { from, offset, reversed } = stmt.moved;
           const [first, z] = [from, offset].map((e) => this.expr(e, env, path).z as Arith) as [Arith, Arith];
@@ -6068,6 +6065,9 @@ class Execution {
           );
           continue;
         }
+        // Every read relies on the declared type, and the lowering compares only the classes of a write.
+        if (value.sort === 'object' && !field.nullable)
+          this.notNull(value, 'The value can be null', stmt.value?.loc ?? stmt.loc, path);
         const values = (offset: Arith) =>
           from ? map.read(this.heap!.element(from, from.index!.add(offset))) : (value as FieldValue);
         env.set(key, count ? this.heap!.fill(map, object, count, values) : this.heap!.write(map, object, value));
