@@ -3884,6 +3884,7 @@ export function misfitOf(
     scalar,
     checking,
     mayCall,
+    direct,
   }: {
     value?: ts.Expression;
     /** The field of the store. */
@@ -3894,6 +3895,8 @@ export function misfitOf(
     checking?: ts.Node;
     /** Whether an object can be one of a class. */
     mayCall?: (object: ts.Expression, owner: ts.ClassDeclaration) => boolean;
+    /** Whether only the statement of the store counts, and not the code that gives its variables their values. */
+    direct?: boolean;
   } = {},
 ) {
   if (!misfits.length) return;
@@ -3932,8 +3935,10 @@ export function misfitOf(
     );
   };
   const within = (range: ts.Node, { start, end }: Misfit) => range.getStart() <= start && end <= range.end;
-  if (ts.isForOfStatement(whole.parent)) add(whole.parent.expression);
-  follow(value ?? whole);
+  if (!direct) {
+    if (ts.isForOfStatement(whole.parent)) add(whole.parent.expression);
+    follow(value ?? whole);
+  }
   const given = (giver: ts.Node, misfit: Misfit): boolean =>
     within(giver, misfit) &&
     !ts.isFunctionLike(giver) &&
