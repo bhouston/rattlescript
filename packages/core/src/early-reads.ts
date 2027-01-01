@@ -232,6 +232,90 @@ function waits(node: ts.Node): boolean {
   return isAwait(ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.EqualsToken ? e.right : e);
 }
 
+/** Own enumerable defaults copied to data fields before the options object can escape. */
+function copiedDefaults(loop: ts.ForInStatement, cls: ts.ClassLikeDeclaration, checker: ts.TypeChecker): string[] {
+  const ctor = constructorOf(cls);
+  const body = ctor?.body;
+  const first = body?.statements[0];
+  if (
+    !body ||
+    loop !== body.statements[1] ||
+    !first ||
+    !ts.isVariableStatement(first) ||
+    cls.heritageClauses ||
+    ctor.parameters.some((p) => !!p.initializer || !ts.isIdentifier(p.name)) ||
+    cls.members.some((m) => ts.isPropertyDeclaration(m) && m.initializer)
+  )
+    return [];
+  const list = first.declarationList;
+  const local = list.declarations[0];
+  const init = loop.initializer;
+  if (
+    !(list.flags & ts.NodeFlags.Const) ||
+    list.declarations.length !== 1 ||
+    !local ||
+    !local.initializer ||
+    !ts.isObjectLiteralExpression(local.initializer) ||
+    !ts.isIdentifier(local.name) ||
+    !ts.isVariableDeclarationList(init) ||
+    !(init.flags & ts.NodeFlags.Const) ||
+    init.declarations.length !== 1
+  )
+    return [];
+  const key = init.declarations[0]!;
+  const stmt =
+    ts.isBlock(loop.statement) && loop.statement.statements.length === 1
+      ? loop.statement.statements[0]!
+      : loop.statement;
+  if (
+    !ts.isIdentifier(key.name) ||
+    key.initializer ||
+    !ts.isExpressionStatement(stmt) ||
+    !ts.isBinaryExpression(stmt.expression)
+  )
+    return [];
+  const { left, right, operatorToken } = stmt.expression;
+  const isLocal = (node: ts.Expression, decl: ts.VariableDeclaration) =>
+    ts.isIdentifier(node) && checker.getSymbolAtLocation(node)?.valueDeclaration === decl;
+  if (
+    operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !isLocal(loop.expression, local) ||
+    !ts.isElementAccessExpression(left) ||
+    left.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+    !isLocal(left.argumentExpression, key) ||
+    !ts.isElementAccessExpression(right) ||
+    !isLocal(right.expression, local) ||
+    !isLocal(right.argumentExpression, key)
+  )
+    return [];
+  const keys: string[] = [];
+  let bare = false;
+  for (const p of local.initializer.properties) {
+    if (!ts.isPropertyAssignment(p) || !ts.isIdentifier(p.name)) return [];
+    const name = p.name.text;
+    if (name === '__proto__' && p.initializer.kind === ts.SyntaxKind.NullKeyword) {
+      bare = true;
+      continue;
+    }
+    if (
+      !ts.isNumericLiteral(p.initializer) ||
+      !cls.members.some(
+        (m) =>
+          ts.isPropertyDeclaration(m) &&
+          !isStaticMember(m) &&
+          ts.isIdentifier(m.name) &&
+          m.name.text === name &&
+          !m.modifiers?.length &&
+          checker.getTypeAtLocation(m).flags === ts.TypeFlags.Number,
+      )
+    )
+      return [];
+    keys.push(p.name.text);
+  }
+  // An inherited enumerable key could trigger a setter during iteration.
+  return bare ? keys : [];
+}
+
 /** A literal initial value and bound can settle the first test without simulating the loop. */
 function enters(node: ts.ForStatement, checker: ts.TypeChecker): boolean {
   const { initializer, condition } = node;
@@ -3111,6 +3195,12 @@ function walk(
           },
           ts.isWhileStatement(node) && node.expression.kind === ts.SyntaxKind.TrueKeyword,
         );
+        if (self && ts.isForInStatement(node))
+          for (const key of copiedDefaults(node, cls, checker)) {
+            set?.add(key);
+            set?.add(certainly(key));
+            replaced.add(key);
+          }
       }
     } else if (ts.isSwitchStatement(node)) {
       next(node.expression);
