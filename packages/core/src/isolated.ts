@@ -64,7 +64,7 @@ type Piece = {
   /** A constant of the module, which every function sees. */
   shared?: boolean;
   /** The helper that this import takes from another file. */
-  helper?: ts.FunctionDeclaration;
+  helper?: ts.Identifier;
 };
 type ErrorAt = (offset: number, message: string) => Diagnostic;
 
@@ -344,7 +344,7 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
       parts.push({ origin: at.getStart(), text: 'class ' + name + ' extends Error {}\n' });
       continue;
     }
-    const value = methods.numericImport(id, at);
+    const value = methods.importedObject(name, at.getSourceFile()) ?? methods.numericImport(id, at);
     if (value !== undefined) parts.push({ origin: at.getStart(), text: 'const ' + name + ' = ' + value + ';\n' });
   }
   return parts.map((part) => ({ ...part, shared: true }));
@@ -405,6 +405,18 @@ function objectFunctions(source: ts.SourceFile, known: Methods) {
     for (const type of [...fn.parameters.map((p) => commentType(p)), commentReturnType(fn)]) if (type) signature(type);
     if (trusted) continue;
     function visit(node: ts.Node) {
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+        const owner = node.expression.expression;
+        const binding = ts.isIdentifier(owner) && bindingOf(owner)?.parent;
+        if (binding && importsOne(binding) && classes.has(owner.getText())) {
+          try {
+            known.resolve({ file: source, name: owner.getText() }, true);
+            stateful.add(fn);
+          } catch {
+            // An imported constant can also have methods.
+          }
+        }
+      }
       if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && ts.isIdentifier(node.expression)) {
         const target = bindingOf(node.expression)?.parent;
         // A throw needs only the inherited constructor, checked by inheritedError.
@@ -833,20 +845,25 @@ function project(
    */
   function contractImport(name: ts.Identifier): Pick<Piece, 'text' | 'helper'> | undefined {
     if (!/^\w+$/.test(name.text) || !localImport(ts.findAncestor(name, ts.isImportDeclaration)!)) return;
-    let helper: ts.FunctionDeclaration;
+    let helper: ts.Identifier | undefined;
+    let fn: CheckedFunction;
     try {
-      helper = helpers.helper({ file: source, name: name.text });
+      const type = { file: source, name: name.text };
+      const arrow = helpers.arrowHelper(type);
+      fn = arrow?.fn ?? helpers.helper(type);
+      helper = arrow?.name ?? fn.name;
     } catch {
       return;
     }
+    if (!helper) return;
     const { fileName } = helper.getSourceFile();
-    if (!helper.name || !/^\w+$/.test(helper.name.text) || !methodSources.canImport(fileName, source.fileName)) return;
+    if (!/^\w+$/.test(helper.text) || !methodSources.canImport(fileName, source.fileName)) return;
     // The function checker reads the types of a parameter from its declaration only.
-    if (!helper.parameters.every((p) => p.initializer ?? p.dotDotDotToken ?? commentType(p))) return;
-    if (objectFunctions(helper.getSourceFile(), direct).stateful.has(helper)) return;
+    if (!fn.parameters.every((p) => p.initializer ?? p.dotDotDotToken ?? commentType(p))) return;
+    if (ts.isFunctionDeclaration(fn) && objectFunctions(helper.getSourceFile(), direct).stateful.has(fn)) return;
     const path = relative(dirname(source.fileName), fileName).replaceAll('\\', '/');
     const specifier = JSON.stringify(path.startsWith('../') ? path : './' + path);
-    return { helper, text: `import { ${exportedAs(helper.name.text)} as ${name.text} } from ${specifier};\n` };
+    return { helper, text: `import { ${exportedAs(helper.text)} as ${name.text} } from ${specifier};\n` };
   }
   let replacesText = false;
   let textOnlyExec: boolean | undefined;
@@ -913,8 +930,10 @@ function project(
   const wanted = classesOnly ? undefined : methodSources.wanted.get(resolve(source.fileName));
   // A file that only such a call leads to is checked for these functions alone.
   const only = wanted && methodSources.onlyWanted(source.fileName) ? new Set<ts.Node>() : undefined;
+  const functionName = (statement: ts.Statement) =>
+    ts.isFunctionDeclaration(statement) ? statement.name?.text : boundArrow(statement)?.name.text;
   for (const statement of only ? source.statements : [])
-    if (ts.isFunctionDeclaration(statement) && wanted!.has(statement.name?.text ?? '')) only!.add(statement);
+    if (wanted!.has(functionName(statement) ?? '')) only!.add(statement);
   for (const statement of only ?? []) for (const name of calledNames(statement).keys()) only!.add(topLevel(name));
   /** Functions that the function checker may read instead of the method checker, and what to do if it cannot. */
   const candidates: { statement: ts.FunctionDeclaration; pieces: Piece[]; otherwise: () => void }[] = [];
@@ -1109,9 +1128,9 @@ function project(
   );
   const kept = functions.flatMap((fn) => (isLeft(fn.statement) ? [] : fn.pieces));
   for (const { helper } of kept)
-    if (helper) methodSources.want(helper.getSourceFile().fileName, helper.name!.text, source.fileName);
+    if (helper) methodSources.want(helper.getSourceFile().fileName, helper.text, source.fileName);
   for (const { statement } of functions) {
-    const name = ts.isFunctionDeclaration(statement) && !isLeft(statement) && statement.name?.text;
+    const name = !isLeft(statement) && functionName(statement);
     if (name && wanted?.has(name))
       kept.push({ origin: statement.getStart(), text: `export { ${name} as ${exportedAs(name)} };\n` });
   }
@@ -1234,7 +1253,7 @@ function project(
   // The projection leaves out a `const screen = ...` that it cannot copy, which must not become the screen of the page.
   if (!classesOnly) {
     const names = namesOf(ts.createSourceFile(source.fileName, parsed.text, ts.ScriptTarget.ES2022, true));
-    for (const name of [...pageObjects, ...timerFunctions]) {
+    for (const name of [...pageObjects, ...timerFunctions, '__DEV__']) {
       const isUse = (id: ts.Identifier) => !(ts.isPropertyAccessExpression(id.parent) && id.parent.name === id);
       if (!names.get(name)?.some((id) => isUse(id) && isGlobal(id))) continue;
       const own = namesOf(source)
@@ -1243,7 +1262,9 @@ function project(
       if (own)
         return error(
           own.getStart(),
-          `Isolated mode leaves out the declaration of ${name}. Rename it, because a page has ${timerFunctions.includes(name) ? 'a function' : 'an object'} of this name`,
+          name === '__DEV__'
+            ? 'Isolated mode leaves out this declaration of __DEV__. Rename it to distinguish it from the build flag'
+            : `Isolated mode leaves out the declaration of ${name}. Rename it, because a page has ${timerFunctions.includes(name) ? 'a function' : 'an object'} of this name`,
         );
       methodSources.page.add(name);
     }

@@ -321,3 +321,26 @@ test('a caller of a contract can throw an imported error', async () => {
   files['main.js'] = main.replace('if (xs.length === 0)', 'if (xs.length === 1)');
   expect((await check(files)).verified).toEqual(['first']);
 });
+
+test('an isolated caller imports an arrow through its checked binding', async () => {
+  const files = {
+    'helper.js': `/** @param {number} a
+      * @returns {number}
+      * @ensures Object.is(result, a * 2) */
+      export const twice = a => a * 2;`,
+    'main.js': `import { twice as scale } from './helper.js';
+      /** @param {number} a
+       * @returns {number}
+       * @ensures Object.is(result, a * 2) */
+      export function viaArrow(a) { return scale(a); }`,
+  };
+  expect(await check(files)).toMatchObject({ verified: ['twice', 'viaArrow'], diagnostics: [] });
+  const bad = await check({ ...files, 'main.js': files['main.js'].replace('a * 2', '3') });
+  expect(bad.diagnostics[0]).toMatchObject({
+    message: expect.stringContaining('Postcondition failed'),
+    line: 4,
+    counterexample: expect.anything(),
+  });
+  files['helper.js'] = files['helper.js'].replace('const twice', 'let twice') + '\ntwice = a => 0;';
+  expect((await check(files)).verified).not.toContain('viaArrow');
+});

@@ -3096,6 +3096,7 @@ class Execution {
       e.kind === 'matchLengths' ||
       e.kind === 'parts' ||
       (e.kind === 'external' && isArray(e.spec.sort as Sort)) ||
+      e.kind === 'segments' ||
       e.kind === 'keys' ||
       (e.kind === 'iterate' && (e.method === 'map' || e.method === 'flatMap' || e.method === 'filter')) ||
       (e.kind === 'call' && !!this.functions.find((f) => f.name === e.name)?.arrayResult)
@@ -3201,6 +3202,13 @@ class Execution {
         this.queries.push({ assume: facts });
         if (e.values) return { length: array.length, sort: array.sort, read: (index) => array.read(at(index)) };
         return { length: array.length, sort: 'number', read: (index) => ({ sort: 'number', z: at(index) }) };
+      }
+      case 'segments': {
+        this.expr(e.operand, env, path);
+        const name = 'segments' + this.fresh++;
+        const length = this.ctx.Int.const('length ' + name);
+        this.queries.push({ assume: length.ge(0).and(length.le(maxLength)) });
+        return freshArray(this.ctx, 'unknown[]', name, length);
       }
       case 'keys': {
         if (e.valuesOf)
@@ -5398,6 +5406,7 @@ class Execution {
       case 'sorted':
       case 'matchLengths':
       case 'parts':
+      case 'segments':
       case 'keys':
         throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
       case 'size':
@@ -6537,6 +6546,19 @@ class Execution {
           leak.loc,
           leak.path,
         );
+    // An explicit false guarantee asks us to prove that there is no normal return.
+    // Keep every check in the throw expression and check the fallthrough path as usual.
+    const guarantee = fn.ensures.length === 1 && fn.ensures[0]!.expr;
+    const noReturn =
+      fn.noReturn &&
+      fn.void &&
+      !exits.length &&
+      throws &&
+      guarantee &&
+      guarantee.kind === 'literal' &&
+      guarantee.value === false;
+    if (noReturn)
+      exits.push({ loc, env: inner, path: fallthrough, result: { sort: 'boolean', z: this.ctx.Bool.val(true) } });
     if (!exits.length)
       throw new Unsupported(loc, throws ? 'Every path throws, so there is no result to check' : 'Missing return');
     this.queries.push({ loc, message: 'Missing return', formula: fallthrough });
@@ -6577,7 +6599,7 @@ class Execution {
     for (const exit of exits) for (const term of [exit.result, ...(exit.fields ?? [])]) this.stored(term, exit.path);
     path = this.ctx.Or(...exits.map((exit) => exit.path));
     // A conversion can always return as well, and the solver can be slow with the text of a value of any type.
-    if (!call && this.throwing.has(fn.name) && !this.limited && fn.ensures.length)
+    if (!call && !noReturn && this.throwing.has(fn.name) && !this.limited && fn.ensures.length)
       this.queries.push({
         loc,
         message: fn.generator
@@ -7763,6 +7785,23 @@ async function solveAlone(
         return answer;
       };
       simplify = undefined;
+      // An unsupported guard has no proof to cache or replay. Check its own
+      // clauses in isolation, without ever admitting it as a dependency.
+      const guard = members.find((fn) => fn.unprovedPredicate);
+      if (guard?.unprovedPredicate) {
+        const { loc, message } = guard.unprovedPredicate;
+        if (
+          members.length !== 1 ||
+          guard.expanded ||
+          tape ||
+          !guard.ensures.some((post) => !post.refinement && !post.message)
+        )
+          throw new Unsupported(loc, message);
+        const problem = await check();
+        if (problem) report.diagnostics.push(await simplest(problem));
+        else report.diagnostics.push({ ...loc, message: 'The written postconditions hold. ' + message });
+        continue;
+      }
       const { diagnostic, proof } = pass
         ? await pass.prove(members, inputs, check, versions)
         : { diagnostic: await check(), proof: undefined };
