@@ -515,13 +515,13 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
     const kind = kindOf(t)!;
     if (kind === Op.Z3_OP_ITE) return hull([...values(1), ...values(2)]);
     if (kind === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) {
+      const toInteger = integral.get(kindOf(t.arg(0))!);
+      if (toInteger) return hull(values(1).map(toInteger));
       // Every mode lies between the two directed roundings, also for signed zeros and infinities.
       return hull(values(1).flatMap((x) => [Math.floor(x), Math.ceil(x)]));
     }
     if (kind === Op.Z3_OP_FPA_NEG) return hull(values(0).map((x) => -x));
     if (kind === Op.Z3_OP_FPA_ABS) return hull(values(0).map(Math.abs));
-    const toInteger = kind === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL && integral.get(kindOf(t.arg(0))!);
-    if (toInteger) return hull(values(1).map(toInteger));
     const op = arithmetic.get(kind);
     if (!op || !nearest(t)) return anything;
     if (op === 'sqrt') return hull(values(1).map(Math.sqrt));
