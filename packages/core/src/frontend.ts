@@ -73,7 +73,7 @@ import {
 import { callbackContracts } from './callback-contract.js';
 import { genericStep } from './callback-context.js';
 import { calledParameter, functionText, functionType, parameterCall, refuseFunction } from './function-parameters.js';
-import { genericField, resultField, projectedIdentity } from './generic-fields.js';
+import { genericField, resultField, projectedIdentity, indexedProjection } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
 import { classCaller } from './ts-classes.js';
@@ -3280,10 +3280,11 @@ export function lower(
         let callback: string | undefined;
         const callbackContract = callbacks.get(node.parameters[0]);
         const callbackContext = ts.isFunctionDeclaration(node) ? genericStep(node, checker) : undefined;
+        const throwing = !external && !trusted && !proofOnly(node) && throwingHelper(node, checker);
         const uncallable =
           !external &&
           !proofOnly(node) &&
-          ((throwingHelper(node) && !contracted(node, checker)) || node.parameters.some((p) => takesNever(p, checker)));
+          ((throwing && !contracted(node, checker)) || node.parameters.some((p) => takesNever(p, checker)));
         if (uncallable && contracted(node, checker))
           fail(
             node,
@@ -3388,6 +3389,7 @@ export function lower(
               fail(name, what + ' cannot be assigned. Store the new value in a local');
           });
         };
+        const lookup = !external && !trusted && !isAsync(node) && !proofOnly(node) && indexedProjection(node, checker);
         // Its parameters have no meaning, and its body never runs.
         for (const param of uncallable ? [] : node.parameters) {
           if (isDestructured(param)) {
@@ -3487,6 +3489,11 @@ export function lower(
             firstOrder(param, 'Function parameters');
             continue;
           }
+          if (lookup && lookup.key === param) {
+            firstOrder(param, 'Generic lookup keys');
+            params.push({ name: id, sort: 'unknown', refinement: 'number|string|symbol' });
+            continue;
+          }
           if (!external && !trusted && dictionaryPresence(param, checker)) {
             firstOrder(param, 'Dictionary unions');
             params.push({ name: id, sort: 'unknown' });
@@ -3549,7 +3556,14 @@ export function lower(
           const dated = hasDate(given);
           if (dated && external)
             fail(param, 'it takes a Date, and its declaration does not show that it leaves the Date unchanged');
-          if (!external && !trusted && !isAsync(node) && numericPolicy.mixed && lengthInput(param, checker)) {
+          const length = !external && !trusted && !isAsync(node) && numericPolicy.mixed && lengthInput(param, checker);
+          if (length) {
+            if (length === 'string|Array') {
+              firstOrder(param, 'Parameters that can be a string or an array');
+              fixed(param, 'A parameter that can be a string or an array');
+              params.push({ name: id, sort: 'unknown', refinement: length });
+              continue;
+            }
             const sort: Shape = [];
             records.push({ name: id, sort, array: true });
             params.push(...arrayInputs(id, { sort }));
@@ -3820,7 +3834,7 @@ export function lower(
           for (const part of readParts(node)) checkNames(part);
           return;
         }
-        const returnsVoid = uncallable || (result.flags & ts.TypeFlags.Void) !== 0;
+        const returnsVoid = uncallable || throwing || (result.flags & ts.TypeFlags.Void) !== 0;
         const lemma = isLemma(node);
         if (trusted && proofOnly(node) && !lemma) fail(node, 'A specification cannot have @trusted');
         if (lemma && trusted) fail(node, 'A lemma cannot have @trusted. Only its proof makes it true');
@@ -4017,7 +4031,7 @@ export function lower(
               ? 'number'
               : returnsVoid || fields
                 ? (object?.nil ?? 'boolean')
-                : sentinel || scalarOrArray
+                : sentinel || scalarOrArray || lookup
                   ? 'unknown'
                   : projection
                     ? scalarSort(checker.getTypeFromTypeNode(projection), node, projection, checker, numericPolicy)
@@ -4034,6 +4048,7 @@ export function lower(
           ...(filled && { filled }),
           returnsVoid,
           ...(uncallable && { uncallable }),
+          ...(lookup && { indexedRead: lookup.read }),
           ...(factory && { jsxFactory: factory }),
           ...(scalarOrArray && { scalarOrArray }),
           ...(trusted && { trusted }),
@@ -4067,6 +4082,7 @@ export function lower(
             ...(ranged.length && { inline: true }),
             lemma,
             ...(returnsVoid && !lemma && { void: true }),
+            ...(throwing && !uncallable && { noReturn: true }),
             ...(trusted && { trusted: true }),
             ...((isAsync(node) || givesPromise(node)) && { promise: true as const }),
             ...(isGenerator(node) && { generator: true as const }),

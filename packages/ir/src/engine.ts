@@ -6539,6 +6539,19 @@ class Execution {
           leak.loc,
           leak.path,
         );
+    // An explicit false guarantee asks us to prove that there is no normal return.
+    // Keep every check in the throw expression and check the fallthrough path as usual.
+    const guarantee = fn.ensures.length === 1 && fn.ensures[0]!.expr;
+    const noReturn =
+      fn.noReturn &&
+      fn.void &&
+      !exits.length &&
+      throws &&
+      guarantee &&
+      guarantee.kind === 'literal' &&
+      guarantee.value === false;
+    if (noReturn)
+      exits.push({ loc, env: inner, path: fallthrough, result: { sort: 'boolean', z: this.ctx.Bool.val(true) } });
     if (!exits.length)
       throw new Unsupported(loc, throws ? 'Every path throws, so there is no result to check' : 'Missing return');
     this.queries.push({ loc, message: 'Missing return', formula: fallthrough });
@@ -6579,7 +6592,7 @@ class Execution {
     for (const exit of exits) for (const term of [exit.result, ...(exit.fields ?? [])]) this.stored(term, exit.path);
     path = this.ctx.Or(...exits.map((exit) => exit.path));
     // A conversion can always return as well, and the solver can be slow with the text of a value of any type.
-    if (!call && this.throwing.has(fn.name) && !this.limited && fn.ensures.length)
+    if (!call && !noReturn && this.throwing.has(fn.name) && !this.limited && fn.ensures.length)
       this.queries.push({
         loc,
         message: fn.generator

@@ -1327,3 +1327,17 @@ export function flatten(a) {
     [],
   );
 });
+
+test('a nested array can be empty when a loop reads its first string', async () => {
+  const source = `/** @ensures empty: implies(chars.length === 0, result.length === 0) */
+export function resolve(chars: string | (string | string[])[]): string[] {
+  const out: string[] = [];
+  for (const c of chars) out.push(typeof c === 'string' ? c : c[0]);
+  return out;
+}`;
+  const { resolve } = await load(
+    ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }),
+  );
+  expect(resolve([[]])).toStrictEqual([undefined]);
+  expect(await check(source)).toEqual({ verified: [], messages: [expect.stringContaining('found an array')] });
+});
