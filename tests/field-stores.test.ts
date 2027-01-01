@@ -1990,6 +1990,43 @@ test.each([
   expect(r.messages.join()).toMatch(ok ? /^$/ : /^Field width/);
 });
 
+// A getter can give a call another receiver, but the call still deletes a member or stores null (#3380).
+test('a delete does not store the value used to look up the receiver', async () => {
+  const result = await run({
+    'main.ts': `
+type Props = Record<string, any>;
+/** @ensures stylesheet: implies(result, props.rel === "stylesheet") */
+export function stylesheet(props: Props): boolean {
+  return props.rel === 'stylesheet' && 'precedence' in props;
+}
+const map = new Map<object, Record<string, number>>();
+function remove(container: object, key: string) {
+  const bindings = map.get(container);
+  if (bindings) delete bindings[key];
+}
+export function update(child: { e?: object }) {
+  if (child.e) { const el = child.e; remove(el, "rel"); }
+}`,
+  });
+  expect(result.verified, result.messages.join(' ')).toContain('stylesheet');
+});
+
+test.each([true, false])('a null store through a tested receiver requires a nullable field: %s', async (nullable) => {
+  const result = await run({
+    'main.ts': `
+export class Block {
+  n: number${nullable ? ' | null' : ''} = 0;
+  /** @ensures result === true */
+  ok(): boolean { return ${nullable ? 'this.n === null || ' : ''}typeof this.n === 'number'; }
+}
+function release(block: Block) { block.n = null; }
+export function change(source: { block?: Block }) {
+  if (source.block) release(source.block);
+}`,
+  });
+  expect(result.verified.includes('Block.ok'), result.messages.join(' ')).toBe(nullable);
+});
+
 test('repeated writes compare receiver types once without hiding a mismatched value (#3133)', () => {
   const file = join(dir, 'receivers.ts');
   writeFileSync(
@@ -2308,4 +2345,13 @@ export class Renderer {
 ${use}`,
   });
   expect(result.verified.includes('claim'), result.messages.join('\n')).toBe(safe);
+});
+
+test('a writer with a postcondition cannot store a string in a public number field', async () => {
+  const { verified, messages } = await run({
+    'main.ts': `${typed}/** @ensures p.x === 1 */
+export function store(p: Point): void { p.x = 'a' as any; }`,
+  });
+  expect(verified).toEqual(['Point.second']);
+  expect(messages).toEqual(expect.arrayContaining(inLine('\\d+ of main\\.ts')));
 });
