@@ -1578,8 +1578,18 @@ function fieldsOnPath(read: ts.PropertyAccessExpression): Set<string> | undefine
 }
 
 /** A property signature can stand for a getter, even when it is not written as one. */
-function mayRunGetter(node: ts.Node, checker: ts.TypeChecker): boolean {
+function mayRunGetter(node: ts.Node, checker: ts.TypeChecker, before?: ts.Node): boolean {
   if (!isAccess(node)) return false;
+  // Evaluating the destination of a simple assignment reads no getter. The setter runs after the right side.
+  const { parent } = node;
+  if (
+    before &&
+    parent.end >= before.end &&
+    ts.isBinaryExpression(parent) &&
+    parent.left === node &&
+    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+  )
+    return false;
   const key = accessKey(node)?.text;
   if (key === undefined) return false;
   const field = checker.getPropertyOfType(checker.getTypeAtLocation(node.expression), key);
@@ -1624,7 +1634,7 @@ function undoing(read: ts.PropertyAccessExpression | ts.Identifier, checker: ts.
     if (same && node !== read) used = true;
     else if (used && node.end <= loop) {
       if (field && field !== read && changed(field)) return field;
-      if (mayRunGetter(node, checker)) return node;
+      if (mayRunGetter(node, checker, read)) return node;
       if (runsCode(node, checker) && (!names || mayChange(node, names, checker))) return node;
     }
   };

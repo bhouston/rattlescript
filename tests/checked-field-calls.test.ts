@@ -14,7 +14,7 @@ async function read(lines: string, helpers: string, top = '') {
   writeFileSync(
     store!,
     `${top}
-export interface Stack { current: number | null; other: number; label: string }
+export class Stack { current: number | null = null; other = 0; label = ''; }
 export interface Frame { shot: number }
 export const kept: Stack[] = [];
 ${helpers}
@@ -31,6 +31,7 @@ export function shotOf(frame: Frame): number { return frame.shot; }`,
   const { verified, diagnostics } = await verify([store!, reader!]);
   return { verified, messages: diagnostics.map((d) => d.message) };
 }
+// Use declared class fields above to isolate call effects. A property signature could itself hide a getter.
 const push = 'frame.shot = stack.current;';
 
 test.each([
