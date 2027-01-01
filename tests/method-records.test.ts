@@ -460,6 +460,13 @@ test('a private dictionary lookup preserves the entry, including inherited value
     'inherited property',
   );
   expect((await check(source.replace('private offsets', 'offsets'))).verified).toEqual([]);
+  for (const post of [
+    'result!==undefined',
+    'this.offsets[name]!==undefined',
+    'result!==null',
+    'typeof result==="number"',
+  ])
+    expect((await check(source.replace('Object.is(result, this.offsets[name])', post))).verified, post).toEqual([]);
 });
 
 test('an entry write does not change a separate numeric field', async () => {
