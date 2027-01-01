@@ -1630,6 +1630,40 @@ test('a passed function reads scalar inputs of a captured record', async () => {
   expect(run(wrong).add({ step: 2n }, 3n)).toBe(5n);
 });
 
+const property = `/**
+ * @param {number} s
+ * @returns {number}
+ * @ensures same: Object.is(result, s)
+ */
+export function custom(s) {
+  /** @param {number} t */
+  function by(t) { return t * s; }
+  by.scale = s;
+  return by.scale;
+}`;
+
+test('a private function holds a scalar field', async () => {
+  const good = await check(property, 'js');
+  expect(good.diagnostics).toEqual([]);
+  expect(good.verified).toEqual(['custom']);
+  const bad = await check(property.replace('Object.is', '!Object.is'), 'js');
+  expect(bad.verified).toEqual([]);
+  expect(bad.diagnostics).toMatchObject([
+    { line: 4, clause: 'same', message: 'Postcondition failed', counterexample: { s: expect.any(String) } },
+  ]);
+  expect(run(property).custom(-0)).toBe(-0);
+});
+
+test.each([
+  ['by.scale = s; by.scale = 0;', 'once'],
+  ['if (s) by.scale = s;', 'used before being assigned'],
+  ['by.scale = s; const alias = by;', 'escape'],
+])('refuses a local function field with %s', async (code, reason) => {
+  const bad = await check(property.replace('by.scale = s;', code), 'js');
+  expect(bad.verified).toEqual([]);
+  expect(bad.messages).toContain(reason);
+});
+
 test('a passed function rounds fractions and preserves negative zero', async () => {
   const code = `/** @pure g
  * @ensures Object.is(result, g(x)) */
