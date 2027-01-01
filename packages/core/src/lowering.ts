@@ -639,14 +639,16 @@ export class Lowering {
     const method =
       ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) ? node.expression : undefined;
     const shifts = method?.name.text === 'shift';
+    const left = ts.isBinaryExpression(node) && plainName(node.left);
     const target =
-      method && (shifts || method.name.text === 'push')
+      method && (shifts || method.name.text === 'push' || method.name.text === 'pop')
         ? method.expression
         : ts.isBinaryExpression(node) &&
             node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
             node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
-            ts.isElementAccessExpression(node.left)
-          ? node.left.expression
+            left &&
+            ts.isElementAccessExpression(left)
+          ? left.expression
           : undefined;
     const binding = target && ts.isIdentifier(target) && this.checker.getSymbolAtLocation(target);
     const inPlace = method?.name.text === 'sort' && ts.isIdentifier(method.expression) && method.expression;
@@ -823,16 +825,22 @@ export class Lowering {
   /** The same as `fieldArray` for a look at what the field is. */
   fieldPath(given: ts.Expression): RecordPath | undefined {
     const node = plainName(given);
-    if (!ts.isPropertyAccessExpression(node)) return;
+    if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
     const pathOf = (at: ts.Expression): RecordPath | undefined => {
       if (ts.isParenthesizedExpression(at) || ts.isNonNullExpression(at)) return pathOf(at.expression);
       const part = this.parts.get(at);
       if (part) return part.records;
       if (ts.isIdentifier(at)) return this.recordParams.get(this.checker.getSymbolAtLocation(at)!);
-      if (!ts.isPropertyAccessExpression(at) || at.questionDotToken) return;
+      if ((!ts.isPropertyAccessExpression(at) && !ts.isElementAccessExpression(at)) || at.questionDotToken) return;
+      const key = ts.isPropertyAccessExpression(at)
+        ? at.name.text
+        : ts.isNumericLiteral(at.argumentExpression)
+          ? at.argumentExpression.text
+          : undefined;
+      if (key === undefined) return;
       const object = pathOf(at.expression);
       if (!object || typeof object.sort === 'string' || object.array) return;
-      const field = object.sort.find(({ name }) => name === at.name.text);
+      const field = object.sort.find(({ name }) => name === key);
       const { state = object.name, nil } = object;
       const own = field?.when && { ...field.when, tag: object.name + '.' + field.when.tag };
       const when = own ?? (nil ? whenObject(state, nil, object.kinds) : object.when);

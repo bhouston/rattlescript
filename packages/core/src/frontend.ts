@@ -182,7 +182,7 @@ import { counterCache } from './module-cache.js';
 import { forgetPage } from './page-state.js';
 import { matchRead, matchReads, matchValue, patternArgument, someValue } from './lower-matches.js';
 import { callbackReplacement, replacementLoops, stepReturn } from './lower-replacements.js';
-import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
+import { foundPart, matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { dictionaryPresence, lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
 import { mathConstant } from './numeric-limits.js';
 import { changed } from './field-types.js';
@@ -190,6 +190,7 @@ import { isGlobal, namesOf } from './scopes.js';
 import {
   returnedCollection,
   collectionRead,
+  firstSetValue,
   collectionUpdate,
   mapEntry,
   mapRead,
@@ -259,6 +260,7 @@ import {
   returnedArms,
   returnedMissing,
   returnedObject,
+  tupleMapCast,
   returnedRecords,
   returnsArray,
   sameElement,
@@ -376,6 +378,7 @@ import { constantType, parameterType, resultType, returnType } from './signature
 import { isLemma, isNative, proofOnly, refinement, commentReturnType, commentType } from './syntax.js';
 import { builtIn, javascriptFile, relativePath } from './extensions.js';
 import { libraryTypes, packOf, platformFile, platformGlobal, type Libraries } from './library.js';
+import { processBinding, processValue, emptyTick } from './lower-process.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { packageGuard, importProblem } from './library-imports.js';
 import type { LibraryImport, LibraryImports, LibraryUse } from './library-imports.js';
@@ -565,6 +568,11 @@ function testsMissingIndex(lowering: Lowering, node: ts.Expression, scope: Scope
   if (ts.isConditionalExpression(parent))
     return parent.condition !== node && testsMissingIndex(lowering, parent, scope);
   if (ts.isTypeOfExpression(parent)) return true;
+  if (
+    parent === lowering.declaration ||
+    (ts.isReturnStatement(parent) && ts.findAncestor(parent, ts.isFunctionLike) === lowering.declaration)
+  )
+    return !lowering.methods && !lowering.fn.arrayResult && !!sortParts(lowering.fn.sort).undefined;
   if (
     !ts.isVariableDeclaration(parent) ||
     !ts.isIdentifier(parent.name) ||
@@ -807,6 +815,66 @@ function nativeProbe(node: ts.Expression): Typed | undefined {
   return { sort: 'boolean', expr: { kind: 'apply', name, sort: 'boolean', args: [], loc: location(node) } };
 }
 
+// Each formatter can throw for an invalid locale. On normal return, no locale-specific text is assumed.
+function intlFormat(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (!ts.isCallExpression(node) || node.questionDotToken || !ts.isPropertyAccessExpression(node.expression)) return;
+  const { expression: receiver, name, questionDotToken } = node.expression;
+  if (name.text !== 'format' || questionDotToken || !ts.isNewExpression(receiver)) return;
+  const ctor = receiver.expression;
+  const { checker } = lowering;
+  if (
+    !ts.isPropertyAccessExpression(ctor) ||
+    !['NumberFormat', 'DateTimeFormat'].includes(ctor.name.text) ||
+    !platformGlobal(ctor.expression, checker) ||
+    ctor.expression.text !== 'Intl' ||
+    scope.has('Intl') ||
+    !builtIn(checker.getSymbolAtLocation(ctor.name)?.valueDeclaration) ||
+    !builtIn(checker.getSymbolAtLocation(name)?.valueDeclaration)
+  )
+    return;
+  const method = 'Intl.' + ctor.name.text + '.format';
+  if (lowering.proofContext(mode) || mode.quantified)
+    return fail(node, method + ' is supported only in executable code');
+  if (
+    receiver.arguments?.length !== 1 ||
+    node.arguments.length !== 1 ||
+    receiver.arguments.some(ts.isSpreadElement) ||
+    node.arguments.some(ts.isSpreadElement)
+  )
+    return fail(node, 'Expected new Intl.' + ctor.name.text + '(locale).format(value)');
+  const locale = lowering.expected(receiver.arguments[0]!, scope, mode, 'string');
+  const sort = lowering.float64 || lowering.mixed ? 'float64' : 'number';
+  const value = lowering.expected(node.arguments[0]!, scope, mode, sort);
+  const loc = location(node);
+  return {
+    sort: 'string',
+    expr: {
+      kind: 'external',
+      receiver: 'Intl',
+      loc,
+      args: [locale, value],
+      spec: {
+        name: method,
+        params: [
+          { name: 'locale', sort: 'string' },
+          { name: 'value', sort },
+        ],
+        fields: new Set(),
+        float64: sort === 'float64',
+        sort: 'string',
+        requires: [],
+        ensures: [],
+        throws: true,
+        declaration: {
+          name: method,
+          ...loc,
+          declaration: 'Formatting a number with a locale returns a string if it returns normally.',
+        },
+      },
+    },
+  };
+}
+
 // The host can omit Intl or individual constructors. Evaluate only a guarded
 // presence test, so the right side cannot throw when Intl is absent.
 function intlProbe(lowering: Lowering, node: ts.Expression, scope: Scope): Typed | undefined {
@@ -883,6 +951,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       sort: 'boolean',
       expr: { kind: 'apply', name: '#build.__DEV__', sort: 'boolean', args: [], fresh: true, loc: location(node) },
     };
+  const processRead = processValue(lowering, node, mode);
+  if (processRead) return processRead;
   const ofModule = moduleVariable(lowering, node, scope, mode);
   if (ofModule) return ofModule;
   if (
@@ -930,6 +1000,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const asked = optionalArray(lowering, node, scope, mode, use);
   if (asked) return asked;
   const own =
+    intlFormat(lowering, node, scope, mode) ??
     intlProbe(lowering, node, scope) ??
     moduleUrl(node, lowering) ??
     nativeProbe(node) ??
@@ -1126,7 +1197,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     )
       return always(differs);
     const [side, other] = missing(node.right) ? [node.left, node.right] : [node.right, node.left];
-    const element = missing(other) && hasElement(lowering, side, scope, mode);
+    const element =
+      missing(other) && (foundPart(lowering, side, scope, mode) ?? hasElement(lowering, side, scope, mode));
     if (element) {
       // The element is undefined, which equals null only with `==`.
       if (other.kind === ts.SyntaxKind.NullKeyword && node.operatorToken.getText().length === 3) return always(differs);
@@ -1228,6 +1300,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (ofResult) return ofResult;
   const kept = count(lowering, node, scope, mode);
   if (kept) return kept;
+  const first = firstSetValue(lowering, node, scope);
+  if (first) return first;
   const ofMap = mapRead(lowering, node, scope, mode);
   if (ofMap) return ofMap;
   const field = recordValue(lowering, node, scope, mode);
@@ -1451,6 +1525,11 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       if (method === 'map' || method === 'flatMap' || method === 'filter' || method === 'slice')
         fail(node, 'Bind a ' + method + ' result directly to a const or return it');
       if (
+        method === 'reduce' ||
+        (method === 'reduceRight' && viewOf(checker.getTypeAtLocation(receiver)) === 'Uint8Array')
+      )
+        return reduce(lowering, node, scope, mode, bound, receiverSort);
+      if (
         method === 'at' &&
         lowering.nullable &&
         builtIn(lowering.checker.getResolvedSignature(node)?.declaration) &&
@@ -1462,7 +1541,6 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
           optionalIndex(lowering, node, bound, elementSort(receiverSort), scope, mode),
           mode,
         );
-      if (method === 'reduce') return reduce(lowering, node, scope, mode, bound, receiverSort);
       if (method === 'includes' || method === 'indexOf' || method === 'lastIndexOf')
         return search(lowering, node, scope, mode, bound, receiverSort, method);
       const { expr } = iterate(lowering, node, scope, mode, bound, receiverSort, method);
@@ -1980,6 +2058,45 @@ function errorStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   return evaluated(message ? messageParts(lowering, message, scope) : [{ kind: 'literal', value: true, loc }]);
 }
 
+/** A private controller starts with a live signal. Only direct reads keep it private. */
+function privateController(lowering: Lowering, list: ts.VariableDeclarationList): boolean {
+  const { checker, declaration, libs } = lowering;
+  const [d, ...others] = list.declarations;
+  const init = d?.initializer;
+  if (
+    !d ||
+    !ts.isIdentifier(d.name) ||
+    others.length ||
+    !(list.flags & ts.NodeFlags.Const) ||
+    !init ||
+    !ts.isNewExpression(init) ||
+    init.arguments?.length ||
+    !platformGlobal(init.expression, checker) ||
+    init.expression.text !== 'AbortController' ||
+    !libs.has('AbortSignal') ||
+    packOf(libs.get('AbortSignal')!.file) !== 'dom'
+  )
+    return false;
+  const used = mention(declaration, d.name, checker, (id) => {
+    if (id === d.name) return false;
+    const signal = id.parent;
+    const read = signal.parent;
+    if (
+      !ts.isPropertyAccessExpression(signal) ||
+      signal.expression !== id ||
+      signal.name.text !== 'signal' ||
+      !ts.isPropertyAccessExpression(read) ||
+      read.expression !== signal ||
+      read.name.text !== 'aborted'
+    )
+      return true;
+    lowering.updates.set(read, { sort: 'boolean', expr: { kind: 'literal', value: false, loc: location(read) } });
+    return false;
+  });
+  if (used) fail(used, 'A new AbortController supports only direct reads of its signal.aborted');
+  return true;
+}
+
 /** Whether a function uses the time value of a Date. */
 const readsDate = (fn: Fn) => evaluates(fn, (e) => e.kind === 'date');
 
@@ -2100,7 +2217,10 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
   // The result is the array itself, so it would change with it.
   if (last && (fn.arrayResult ?? fn.recordResult?.array ?? holdsArray(fn)))
     for (const s of statements(last))
-      if (methods || (s.kind === 'assign' && (lowering.mutable.has(s.name) || ['push', 'store'].includes(s.expr.kind))))
+      if (
+        methods ||
+        (s.kind === 'assign' && (lowering.mutable.has(s.name) || ['push', 'store', 'truncate'].includes(s.expr.kind)))
+      )
         fail(finallyBlock, 'A finally block cannot write to an array in a function that returns one');
   return {
     loc: location(node),
@@ -2244,6 +2364,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     const ghost = proofOnly(node);
     if (ghost && (!ts.isBlock(node.parent) || node.declarationList.declarations.length !== 1))
       fail(node, 'Expected a single ghost const inside a block');
+    if (!ghost && privateController(lowering, node.declarationList)) return [];
     return variables(lowering, node.declarationList, scope, ghost);
   }
   const update = ts.isExpressionStatement(node) ? node.expression : undefined;
@@ -2350,6 +2471,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
         },
       ];
     }
+    if (emptyTick(lowering, call)) return [];
     if (
       ts.isPropertyAccessExpression(access) &&
       ts.isIdentifier(access.expression) &&
@@ -3355,6 +3477,11 @@ function inferredArray(result: ts.Type, checker: ts.TypeChecker, policy: Policy)
 function infersLoops(fn: ts.SignatureDeclaration, checker: ts.TypeChecker) {
   const visit = (node: ts.Node): boolean => {
     if (ts.isFunctionLike(node)) return false;
+    // Ordered collection parameters need integer positions for iteration.
+    if (ts.isForOfStatement(node) && ts.isIdentifier(node.expression)) {
+      const source = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+      if (source && ts.isParameter(source) && collectionParameter(parameterType(source, checker), checker)) return true;
+    }
     if (ts.isIterationStatement(node, false) && !ts.isForOfStatement(node)) {
       const lines = ts.isBlock(node.statement) ? node.statement.statements : [];
       const measured = lines.some(
@@ -3839,6 +3966,16 @@ export function lower(
     if (use.module && library) {
       if (use.name === '*' && use.node === node)
         fail(node, 'A namespace import can only be used to name its exports, as in m.f()');
+      if (
+        !type &&
+        processBinding(node, checker) &&
+        ts.isPropertyAccessExpression(node.parent) &&
+        node.parent.expression === node &&
+        ['platform', 'cwd', 'nextTick'].includes(node.parent.name.text)
+      ) {
+        if (!library.approves(use.module.text)) fail(node, 'The contracts of node:process are not approved');
+        return;
+      }
       const from = use as LibraryUse;
       try {
         if (type) declaration = schemaTypeName(use.symbol, checker) ?? library.declaration(from, true);
@@ -4237,7 +4374,7 @@ export function lower(
                     );
                   }) ||
                     array(resultType(node, checker)) ||
-                    !!pairShape(presentType(resultType(node, checker), checker), checker, float64Policy) ||
+                    !!pairShape(presentType(resultType(node, checker), checker), checker, float64Policy, true) ||
                     (forceMixed === 'results' &&
                       (givesArrays(node, checker) || givesNamedObject(node, checker) || infersLoops(node, checker)))))
               : forceMixed,
@@ -4381,11 +4518,12 @@ export function lower(
             (callbackContext || callbacks.has(param) || increasingCallback(param.type, checker, !!callbackContext))
           )
             fail(param, onlyScalars);
-          if (identity?.maps.has(param)) {
+          const mapValue = identity?.maps.get(param);
+          if (mapValue) {
             firstOrder(param, 'Object maps');
             const sort: Shape = [
               { name: 'key', sort: identitySort },
-              { name: 'value', sort: identitySort },
+              { name: 'value', sort: mapValue === 'number' ? numericPolicy.defaultSort : mapValue },
             ];
             records.push({ name: id, sort, array: true, map: true });
             params.push(...arrayInputs(id, { sort }));
@@ -4640,7 +4778,7 @@ export function lower(
             each && (mapShape(each, checker, numericPolicy) || setSort(each, checker, numericPolicy))
               ? [{ name: 'size', sort: 'number', refinement: 'NonNegativeInteger' }]
               : checked
-                ? rowShape(array, checker, numericPolicy)
+                ? rowShape(array, checker, numericPolicy, false, !missing)
                 : undefined;
           const elements =
             library || shape
@@ -5212,7 +5350,13 @@ export function lower(
       const lost = script && !entry.fn.trusted && lostType(declaration);
       if (lost) fail(lost.node, lost.message);
       for (const part of readParts(declaration)) refuseFeatures(part, checker, !!entry.nativeQueuePush);
-      if (!projected && !entry.fn.trusted) checkClaims(declaration, checker, !entry.fn.spec, entry.filled?.cast);
+      if (!projected && !entry.fn.trusted)
+        checkClaims(
+          declaration,
+          checker,
+          !entry.fn.spec,
+          entry.filled?.cast ?? (entry.fn.object ? tupleMapCast(declaration, checker)?.cast : undefined),
+        );
       wider.set(entry.fn, inferNumbers(entry, environment));
     }, entry.declaration);
     underWay.delete(entry);

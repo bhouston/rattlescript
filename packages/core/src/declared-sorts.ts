@@ -1538,10 +1538,10 @@ export function hasIdentityMap(fn: Fn) {
   return fn.params.some((p) => p.sort === arrayOf(identitySort));
 }
 
-/** Object-to-object maps in a first-order function. Use the same domain for
- * entries, other parameters and the result, independent of record shape. */
+/** Object keys in a first-order function. All object identities share one domain.
+ * Plain scalar values keep their own sort, regardless of the key type. */
 export function identityMaps(node: CheckedFunction, checker: ts.TypeChecker) {
-  const maps = new Set<ts.ParameterDeclaration>();
+  const maps = new Map<ts.ParameterDeclaration, Sort>();
   const identities = new Set<ts.Type>();
   for (const param of node.parameters) {
     const type = parameterType(param, checker);
@@ -1554,17 +1554,21 @@ export function identityMaps(node: CheckedFunction, checker: ts.TypeChecker) {
     )
       continue;
     const parts = type.typeArguments.map((t) => checker.getTypeFromTypeNode(t));
-    if (
-      !parts.every(
-        (t) =>
-          t.flags & ts.TypeFlags.NonPrimitive ||
-          (t.flags & ts.TypeFlags.Object &&
-            !admitsNumber(t, checker) &&
-            !checker.isArrayType(t) &&
-            t.getProperties().every((p) => p.declarations?.every(ts.isPropertySignature))),
-      )
-    )
-      continue;
+    const object = (t: ts.Type) =>
+      t.flags & ts.TypeFlags.NonPrimitive ||
+      (t.flags & ts.TypeFlags.Object &&
+        !admitsNumber(t, checker) &&
+        !checker.isArrayType(t) &&
+        t.getProperties().every((p) => p.declarations?.every(ts.isPropertySignature)));
+    const [key, value] = parts;
+    if (!object(key!)) continue;
+    const scalar = [
+      ts.SyntaxKind.StringKeyword,
+      ts.SyntaxKind.NumberKeyword,
+      ts.SyntaxKind.BooleanKeyword,
+      ts.SyntaxKind.BigIntKeyword,
+    ].includes(type.typeArguments[1]!.kind);
+    if (!scalar && !object(value!)) continue;
     if (param.initializer || checker.isOptionalParameter(param) || node.typeParameters || !node.body)
       fail(param, 'An object map needs a required parameter in a non-generic function');
     const binding = checker.getSymbolAtLocation(param.name);
@@ -1583,8 +1587,9 @@ export function identityMaps(node: CheckedFunction, checker: ts.TypeChecker) {
       ts.forEachChild(use, check);
     }
     check(node.body);
-    maps.add(param);
-    for (const part of parts) identities.add(part);
+    maps.set(param, scalar ? primitive(value!, param) : identitySort);
+    identities.add(key!);
+    if (!scalar) identities.add(value!);
   }
   return maps.size ? { maps, identities } : undefined;
 }

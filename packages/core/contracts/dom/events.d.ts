@@ -379,3 +379,7 @@ interface TransitionEvent {
   /** @requires true */
   stopImmediatePropagation(): void;
 }
+
+interface AbortSignal {
+  readonly aborted: boolean;
+}
