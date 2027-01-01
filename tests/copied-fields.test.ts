@@ -78,6 +78,33 @@ function read(items: List) {
   expect(index).toHaveBeenCalledTimes(1);
 });
 
+test('an accessor descriptor has no value to trace as a data member (#3148)', () => {
+  const file = join(directory, 'descriptor.ts');
+  writeFileSync(
+    file,
+    `
+function read(items: Record<string, { get: () => number }>, key: string, replacement: { get: () => number }) {
+  Object.defineProperties(items, { [key]: { get: () => 42 } });
+  items.x = replacement;
+  return items.x;
+}`,
+  );
+  const program = ts.createProgram([file], { strict: true, types: [], target: ts.ScriptTarget.ES2022 });
+  const source = program.getSourceFile(file)!;
+  const graph = copiedValues(
+    [source],
+    program.getTypeChecker(),
+    () => '',
+    () => undefined,
+    () => true,
+  );
+  const fn = source.statements[0] as ts.FunctionDeclaration;
+  const result = fn.body!.statements.at(-1) as ts.ReturnStatement;
+  const origins = originsOf(graph, result.expression!).map((node) => node.getText());
+  expect(origins).toContain('replacement');
+  expect(origins).toContain('{ get: () => 42 }');
+});
+
 describe('a copy of a field with a value of another type', () => {
   test.each([
     ['receiver', 'r = r.next();'],
