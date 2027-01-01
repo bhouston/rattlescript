@@ -130,7 +130,7 @@ describe('a call through super', () => {
 
   test.each([
     ['a method that no base class has', 'return super.other();', 'Expected a unique instance method'],
-    ['a getter', 'return super.size;', 'Reading super.size is unsupported. Move the code to a method'],
+    ['a missing getter', 'return super.other;', 'Reading super.other is unsupported. Move the code to a method'],
     ['a call of a getter', 'return super.size();', 'Expected a unique instance method'],
     ['a store', 'super.n = 3; return 1;', 'Assignment only supported'],
     ['a name in brackets', "return super['kind']();", 'Unsupported expression'],
@@ -316,4 +316,49 @@ export class User {
     expect(verified).toEqual([]);
     expect(diagnostics[0]?.message).toContain('Expected the declared class');
   });
+});
+
+test('super reads the base getter with the current receiver', async () => {
+  const source = `export class Clock {
+  constructor() {
+    /** @type {number} */
+    this._speed = 1;
+  }
+
+  /**
+   * @return {number}
+   * @ensures Object.is(result, this._speed)
+   */
+  get speed() {
+    return this._speed;
+  }
+}
+
+export class Timer extends Clock {
+  /**
+   * @return {number}
+   * @ensures Object.is(result, this._speed)
+   */
+  get speed() {
+    return super.speed;
+  }
+}`;
+  const run = (body: string) => check({ 'timer.js': body });
+  const right = await run(source);
+  expect(right.diagnostics).toEqual([]);
+  expect(right.verified).toContain('Timer.get.speed');
+  const wrong = await run(source.replace('return super.speed;', 'return super.speed + 1;'));
+  expect(wrong.diagnostics[0]?.message).toMatch(/Postcondition failed/);
+  expect(wrong.verified).not.toContain('Timer.get.speed');
+});
+
+test('super expands the field read but keeps preconditions and replacement checks', async () => {
+  const use = derived(method({ ensures: 'Object.is(result, this.n)', body: 'return super.size;' }));
+  const run = (text: string) => check({ 'a.js': text + use });
+  expect((await run(base)).verified).toContain('Derived.m');
+  const guarded = await run(base.replace('get size()', '/** @requires this.n > 0 */\n  get size()'));
+  expect(guarded.verified).not.toContain('Derived.m');
+  expect(guarded.diagnostics[0]?.message).toMatch(/cannot be expanded/);
+  const patched = await run(base + 'Object.defineProperty(Base.prototype, "size", {value: -1});\n');
+  expect(patched.verified).not.toContain('Derived.m');
 });
