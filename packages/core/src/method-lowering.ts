@@ -150,7 +150,17 @@ import { memberKey, moduleWrites, wrapper } from './module-writes.js';
 import { builtinUse, privateCounter, staticChange, staticValue } from './patches.js';
 import { arrayArgument, instantiation } from './lower-calls.js';
 import { recordResult, objectResult, resultFields } from './record-results.js';
-import { reading, recordShape, jsdocFields, maybeOf, members, presentType } from './records.js';
+import {
+  reading,
+  recordShape,
+  jsdocFields,
+  maybeOf,
+  members,
+  presentType,
+  patternInputs,
+  patternShape,
+  parameterKey,
+} from './records.js';
 import { isGlobal, isVoidZero } from './scopes.js';
 import { notNumber, nullableDomain, unreadable, unreadableResult, type NullableDomain } from './null-guard.js';
 import { isNotification, notification, notificationTag } from './notifications.js';
@@ -1901,6 +1911,7 @@ function lowerWith(
     // The copy of a TypeScript class has other declarations.
     const instances = !sources.generated?.has(resolve(file.fileName));
     for (const [i, param] of method.parameters.entries()) {
+      if (ts.isObjectBindingPattern(param.name)) continue;
       const form = sources.generated?.get(resolve(file.fileName));
       const tagged = form?.tagged(form.origin(param.name.getStart()), policy);
       if (tagged) {
@@ -2207,6 +2218,35 @@ function lowerWith(
     const promises: NonNullable<Fn['functions']> = {};
     const kept: Body['kept'] = new Set();
     for (const [i, param] of method.parameters.entries()) {
+      const copy = declaration.parameters[i]!;
+      if (ts.isObjectBindingPattern(copy.name)) {
+        if (
+          expanded ||
+          part ||
+          trusted ||
+          isAsync(method) ||
+          !ts.isMethodDeclaration(method) ||
+          param.initializer ||
+          param.dotDotDotToken ||
+          param.questionToken ||
+          canBeOmitted(param) ||
+          nullableDomain(commentType(param)) ||
+          copy.name.elements.some((e) => e.initializer ?? !ts.isIdentifier(e.name))
+        )
+          fail(param, 'Use a required object pattern without defaults in a standalone synchronous method');
+        const shape = patternShape(copy.name, commentType(copy), checker, policy);
+        if (shape.length !== copy.name.elements.length) fail(param, 'Bind only scalar fields in a method parameter');
+        for (const field of shape) {
+          if (field.array || typeof field.sort !== 'string' || isArray(field.sort) || isCollection(field.sort))
+            fail(param, 'Bind only scalar fields in a method parameter');
+          methods.checkRecordField(field.name, param);
+        }
+        const key = parameterKey(copy);
+        // The last records are the arrays stored in fields. Keep parameter records before them.
+        records.unshift({ name: key, sort: shape });
+        params.push(...patternInputs(copy.name, shape, key));
+        continue;
+      }
       const promise = promiseType(declaration.parameters[i]!, checker, policy);
       if (promise) {
         if (expanded) fail(param, 'A method cannot pass a promise to a method or function. Await it first');
