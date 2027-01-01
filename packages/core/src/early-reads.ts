@@ -95,7 +95,7 @@ function lineage(cls: ts.ClassLikeDeclaration, checker: ts.TypeChecker) {
     const base: ts.Expression | undefined = at.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)
       ?.types[0]?.expression;
     // The mixin only defines literal fields and cannot expose the receiver.
-    const mixin = base && ts.isClassDeclaration(at) && fieldMixin(base, at);
+    const mixin: false | ReturnType<typeof fieldMixin> = base && ts.isClassDeclaration(at) && fieldMixin(base, at);
     if (mixin) {
       at = mixin.parent;
       continue;

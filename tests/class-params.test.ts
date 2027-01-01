@@ -437,7 +437,7 @@ test('a generated base can intercept reads of a readonly literal field', async (
     };
   }
   class Reading extends makeBase() {
-    readonly value: 1 = 1;
+    readonly value = 1 as const;
   }
   const reading = new Reading();
   expect(Object.getOwnPropertyDescriptor(reading, 'value')?.value).toBe(1);
