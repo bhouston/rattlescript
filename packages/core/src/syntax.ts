@@ -47,9 +47,14 @@ export function proofOnly(node: ts.Node): boolean {
 }
 /** A Flow pragma on an isolated JavaScript module with explicit type syntax. */
 export function flowSyntax(source: ts.SourceFile) {
-  const pragma = ts
-    .getLeadingCommentRanges(source.text, 0)
-    ?.some(({ pos, end }) => /^\/[/*]\s*@flow\b/.test(source.text.slice(pos, end)));
+  const pragma = ts.getLeadingCommentRanges(source.text, 0)?.some(({ pos, end, kind }) => {
+    const block = kind === ts.SyntaxKind.MultiLineCommentTrivia;
+    const comment = source.text.slice(pos + 2, block ? end - 2 : end);
+    // Documentation can show a pragma as an example. Only a standalone
+    // header line before an example or code fence selects the typed projection.
+    const header = block ? comment.split(/@example\b|```|~~~/, 1)[0]! : comment;
+    return /^[ \t]*\*?[ \t]*@flow(?:[ \t]+(?:strict(?:-local)?|weak))?[ \t]*$/m.test(header);
+  });
   return (
     !!pragma &&
     source.statements.some(
@@ -64,7 +69,7 @@ export interface Parsed {
   imports?: string[];
   isolatedTags?: Map<string, ts.JSDocTag[]>;
   /** Malformed contracts whose implementations remain available for type checking alone. */
-  invalidContracts?: { name: string; problem: Diagnostic }[];
+  invalidContracts?: { name: string; other?: string; problem: Diagnostic }[];
   /** Names that the file imports, if the rewritten text leaves its imports out. */
   imported?: ReadonlySet<string>;
   /** Functions that the contracts of files read outside the program call by name. */

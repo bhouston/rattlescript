@@ -213,3 +213,25 @@ export class Timer {
   const wrong = await check({ 'a.js': source.replace('step = 11', 'step = 9') });
   expect(wrong.messages).toEqual(['Postcondition failed']);
 });
+
+test('an output default can use the implicit constructor with a field initializer', async () => {
+  const code = `export class Point {
+    /** @type {number} */
+    x = 0;
+    /** @param {number} factor
+     * @param {Point} [out]
+     * @returns {Point}
+     * @ensures result === out
+     */
+    scale(factor, out = new Point()) {
+      out.x = this.x * factor;
+      return out;
+    }
+  }`;
+  expect(await check({ 'a.js': code })).toEqual({ verified: ['Point.scale'], messages: [] });
+  const wrong = code.replace('result === out', 'result !== this');
+  expect((await check({ 'a.js': wrong })).messages).toEqual(['Postcondition failed']);
+  expect((await check({ 'a.js': code.replace('x = 0;', 'x = Math.random();') })).messages).toContain(
+    'Unsupported parameter default',
+  );
+});

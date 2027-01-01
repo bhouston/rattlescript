@@ -35,6 +35,25 @@ export function scaled(view: View, factor: number): number {
 }
 ```
 
+Why use `Object.is` here? With `new View(0)` and `factor = Infinity`, the product is `NaN`. A postcondition using `===` would fail even though the function returns exactly that product. The same problem occurs when a function simply returns a numeric field.
+
+```ts
+export class Box {
+  readonly value: number;
+
+  constructor(value: number) {
+    this.value = value;
+  }
+}
+
+/** @ensures Object.is(result, box.value) */
+export function read(box: Box): number {
+  return box.value;
+}
+```
+
+For `new Box(NaN)`, `Object.is` considers the two values equal. It also distinguishes `-0` from `+0`. If the contract requires strict equality, add a precondition such as `@requires !Number.isNaN(box.value)`.
+
 The function reads the value that a field has when it is called. Two parameters can be the same instance. The fields of base classes and object patterns such as `{ width }: View` work too.
 
 The object is assumed to be complete, so that its constructor has set each field. A class of a declaration file is trusted to have the fields that it declares.
@@ -50,7 +69,7 @@ Functions cannot create an instance, return one or call its methods. With `--iso
 
 ## Change an instance in a function
 
-A function can write to the fields of an instance, as to those of an [object of an interface](../vts/records.md#change-a-record), if the class only holds data:
+A function can write to the fields of an instance, as to those of an [object of an interface](../vts/records.md#change-a-record), when its instance fields are public data.
 
 ```ts
 // node.ts
@@ -66,4 +85,4 @@ export function cleanNode(node: GridNode): void {
 }
 ```
 
-Such a class has public fields and maybe a constructor. It has no method, accessor, private field, type parameter or `@invariant`, and takes no part in inheritance. An instance of any other class is changed only by its methods, because a write from outside could break what they rely on. A function cannot change a field with a narrower numeric type, such as `uint8`.
+Such a class can have a constructor. When the class also has public methods, use a function declaration with an explicit postcondition for the write. It has no accessor, private or protected member, type parameter or `@invariant`, and takes no part in inheritance. An instance of any other class is changed only by its methods, because a write from outside could break what they rely on. A function cannot change a field with a narrower numeric type, such as `uint8`.

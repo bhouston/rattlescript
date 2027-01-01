@@ -65,7 +65,7 @@ import { implementation, resolveSymbol, valueSymbol, type CheckedFunction, type 
 import { canBe, checked, onlyIf, present, wherePresent } from './tagged-unions.js';
 import { isAccess, unwrap } from './module-writes.js';
 import { type filledRecord, bindings, parameterKey, presentType } from './records.js';
-import { booleanOrLiterals, listedValues } from './string-tokens.js';
+import { booleanOrLiterals, numberOrString, listedValues } from './string-tokens.js';
 import { convert as convertScalar, truth, type ObjectType, type Typed } from './scalar.js';
 import { parameterType } from './signature-types.js';
 import { refinement } from './syntax.js';
@@ -207,7 +207,9 @@ export type DestructuredParameter = ts.ParameterDeclaration & { name: ts.Binding
 
 /** Whether a parameter of a function is an object or tuple pattern. */
 export const isDestructured = (param: ts.ParameterDeclaration): param is DestructuredParameter =>
-  !ts.isIdentifier(param.name) && ts.isFunctionLike(param.parent) && !ts.isClassElement(param.parent);
+  !ts.isIdentifier(param.name) &&
+  ts.isFunctionLike(param.parent) &&
+  (!ts.isClassElement(param.parent) || (ts.isMethodDeclaration(param.parent) && ts.isObjectBindingPattern(param.name)));
 
 /** The name of a parameter. One of a function can have a default, be optional or be a rest parameter. */
 export function parameterName(param: ts.ParameterDeclaration, defaults = false) {
@@ -280,6 +282,8 @@ export interface Signature {
   uncallable?: true;
   /** A lookup that can run a getter with unknown effects. Its result can be checked only in isolation. */
   indexedRead?: ts.ElementAccessExpression;
+  /** An interface setter whose effects cannot be exposed to a caller. */
+  setterWrite?: ts.ExpressionStatement;
   // Set for a function of a package, whose declaration has a contract and no code, and for one with `@trusted`.
   trusted?: TrustedDeclaration;
   preconditions: number;
@@ -453,6 +457,7 @@ export class Lowering {
   readonly elementsMade = new Set<ts.Symbol>();
   readonly scalarOrArray?: Signature['scalarOrArray'];
   readonly indexedRead?: ts.ElementAccessExpression;
+  readonly setterWrite?: ts.ExpressionStatement;
   readonly signatures: Environment['signatures'];
   readonly checker: ts.TypeChecker;
   readonly libs: Libraries;
@@ -620,6 +625,7 @@ export class Lowering {
       browserResult: this.browserResult,
       scalarOrArray: this.scalarOrArray,
       indexedRead: this.indexedRead,
+      setterWrite: this.setterWrite,
       declaration: this.declaration,
       methods: this.methods,
       fn: this.fn,
@@ -1194,6 +1200,8 @@ export class Lowering {
     if (signature && node && providerCall(signature.declaration, this.checker))
       fail(node, 'A replaceable module function can change shared state. Check its wrapper separately');
     if (signature && node) refuseCastResult(node, signature.declaration, this.checker);
+    if (signature?.setterWrite && node)
+      fail(node, 'An interface setter can change shared state. Check its wrapper separately');
     if (signature?.indexedRead && node)
       fail(node, 'A generic key can select a getter with unknown effects. Pass the lookup result as a parameter');
     if (signature?.fn.rowInputs && node) fail(node, 'Calls taking nested arrays are unsupported');
@@ -1315,6 +1323,7 @@ export class Lowering {
         ? ((sort === 'unknown' && type && isDate(this.checker.getTypeFromTypeNode(type)) ? 'Date' : undefined) ??
           listedValues(type) ??
           booleanOrLiterals(type) ??
+          (sort === 'unknown' && ts.isParameter(at) ? numberOrString(type) : undefined) ??
           (sort === 'string[]' &&
           array?.readonly &&
           ts.isTypeOperatorNode(array.element) &&
