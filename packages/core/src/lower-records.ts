@@ -1642,14 +1642,75 @@ function effects(lowering: Lowering, value: ts.Expression, scope: Scope, mode: M
   return [lowering.expression(value, scope, mode).expr];
 }
 
+/** An entry count can include keys absent from the declared fields. Use a fresh array length even after a truthiness filter. */
+export function countedEntries(node: ts.Expression, checker: ts.TypeChecker) {
+  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'length' || ts.isOptionalChain(node)) return;
+  let entries = node.expression;
+  const call = counted(node);
+  if (call && call.expression.name.text === 'filter') {
+    const [callback] = call.arguments;
+    if (
+      !callback ||
+      call.arguments.length !== 1 ||
+      !ts.isArrowFunction(callback) ||
+      callback.modifiers?.length ||
+      callback.parameters.length !== 1 ||
+      !ts.isIdentifier(callback.body)
+    )
+      return;
+    const param = callback.parameters[0]!;
+    if (
+      param.initializer ||
+      param.dotDotDotToken ||
+      !ts.isArrayBindingPattern(param.name) ||
+      param.name.elements.length !== 2 ||
+      !ts.isOmittedExpression(param.name.elements[0]!)
+    )
+      return;
+    const item = param.name.elements[1]!;
+    if (
+      !ts.isBindingElement(item) ||
+      item.initializer ||
+      item.dotDotDotToken ||
+      !ts.isIdentifier(item.name) ||
+      callback.body.text !== item.name.text
+    )
+      return;
+    entries = call.expression.expression;
+  }
+  if (
+    !ts.isCallExpression(entries) ||
+    !ts.isPropertyAccessExpression(entries.expression) ||
+    entries.expression.name.text !== 'entries' ||
+    !platformGlobal(entries.expression.expression, checker) ||
+    entries.expression.expression.text !== 'Object'
+  )
+    return;
+  return entries;
+}
+export function entryCount(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  const entries = countedEntries(node, lowering.checker);
+  if (!entries) return;
+  const keys = objectKeys(lowering, entries, scope, mode, true);
+  if (keys) return { sort: 'number', expr: { kind: 'count', array: keys.expr, loc: location(node) } };
+}
+
 /** Whether the call makes an array of keys. A for-of loop can also bind the corresponding unknown values. */
 export function isObjectKeys(node: ts.Expression, checker: ts.TypeChecker): boolean {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return false;
   const { expression: object, name } = node.expression;
-  if (!['keys', 'values', 'entries'].includes(name.text) || !ts.isIdentifier(object) || object.text !== 'Object')
+  if (
+    !['keys', 'getOwnPropertyNames', 'values', 'entries'].includes(name.text) ||
+    !ts.isIdentifier(object) ||
+    object.text !== 'Object'
+  )
     return false;
   if (!platformGlobal(object, checker)) return false;
-  if (name.text !== 'keys' && !(ts.isForOfStatement(node.parent) && node.parent.expression === node))
+  if (
+    name.text !== 'keys' &&
+    name.text !== 'getOwnPropertyNames' &&
+    !(ts.isForOfStatement(node.parent) && node.parent.expression === node)
+  )
     fail(
       node,
       `Object.${name.text} is unsupported here. Iterate over it directly with for...of, and check the type of each value`,
@@ -1665,10 +1726,10 @@ export function keysAlias(lowering: Lowering, node: ts.CallExpression) {
 }
 
 /** The array of `Object.keys(o)` for an object that a parameter leads to. */
-export function objectKeys(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode) {
+export function objectKeys(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, countEntries = false) {
   if (!ts.isCallExpression(node)) return;
   const alias = keysAlias(lowering, node);
-  if (!alias && !isObjectKeys(node, lowering.checker)) return;
+  if (!countEntries && !alias && !isObjectKeys(node, lowering.checker)) return;
   if (lowering.proofContext(mode) || mode.loopTest || mode.inCallback)
     fail(
       node,
@@ -1678,7 +1739,10 @@ export function objectKeys(lowering: Lowering, node: ts.Expression, scope: Scope
   const object = node.arguments.length === 1 && !ts.isOptionalChain(node) && node.arguments[0];
   const keys = (checks: Expr[]) => ({ sort: 'string[]' as const, expr: { kind: 'keys', checks, loc } satisfies Expr });
   const sort = object && ts.isIdentifier(object) ? scope.get(lowering.irName(object)) : undefined;
-  const keysOnly = alias || (ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'keys');
+  const keysOnly =
+    alias ||
+    (ts.isPropertyAccessExpression(node.expression) &&
+      ['keys', 'getOwnPropertyNames'].includes(node.expression.name.text));
   if (isArray(sort) && keysOnly)
     fail(
       node,
@@ -1710,7 +1774,7 @@ export function objectKeys(lowering: Lowering, node: ts.Expression, scope: Scope
       node,
       'Object.keys needs an object whose type lists its fields or has an index signature: a parameter, a field of one, an element of an array or a value of a type parameter that extends object. The keys of an array and of a value of any other type are unsupported',
     );
-  if (ts.isPropertyAccessExpression(node.expression) && node.expression.name.text !== 'keys') {
+  if (!keysOnly) {
     const type = lowering.checker.getNonNullableType(lowering.checker.getTypeAtLocation(object));
     for (const arm of type.isUnion() ? type.types : [type])
       if (arm.getProperties().some((field) => !plain(field)))
@@ -1727,7 +1791,16 @@ export function memberTest(lowering: Lowering, node: ts.Expression, scope: Scope
   const { checker } = lowering;
   let object: ts.Expression | undefined;
   let key: ts.Expression | undefined;
-  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword)
+  const own =
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === 'hasOwn' &&
+    platformGlobal(node.expression.expression, checker) &&
+    node.expression.expression.text === 'Object' &&
+    node.arguments.length === 2 &&
+    !ts.isOptionalChain(node);
+  if (own) [object, key] = [strip(node.arguments[0]!), strip(node.arguments[1]!)];
+  else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword)
     [key, object] = [strip(node.left), strip(node.right)];
   else if (
     ts.isCallExpression(node) &&
@@ -1783,7 +1856,9 @@ export function memberTest(lowering: Lowering, node: ts.Expression, scope: Scope
       'TypeScript accepts a scalar such as a string for this type, so a member of an object cannot be tested',
     );
   const variable =
-    ts.isBinaryExpression(node) && ts.isIdentifier(key!) ? lowering.expected(key!, scope, mode, 'string') : undefined;
+    (own || ts.isBinaryExpression(node)) && ts.isIdentifier(key!)
+      ? lowering.expected(key!, scope, mode, 'string')
+      : undefined;
   if (!variable && !ts.isStringLiteralLike(key!))
     return fail(key!, 'Name the member with a text, as in "min" in options');
   const text = ts.isStringLiteralLike(key!) ? key.text : undefined;
@@ -1812,11 +1887,15 @@ export function memberTest(lowering: Lowering, node: ts.Expression, scope: Scope
           : literal(false);
     expr = { kind: 'conditional', test: missing, yes: either, else: literal(true), loc };
   }
+  // A static method evaluates its receiver argument before the key.
+  if (own && variable)
+    expr = { kind: 'binding', name: lowering.freshCallbackBinding(), value: variable, body: expr, loc };
   // Both throw without an object.
   for (const value of path.index ? [existing(path, loc)] : reached(lowering, path, loc))
     expr = { kind: 'binding', name: lowering.freshCallbackBinding(), value, body: expr, loc };
   // Evaluate a variable key before the receiver. It can name an inherited or undeclared field.
-  if (variable) expr = { kind: 'binding', name: lowering.freshCallbackBinding(), value: variable, body: expr, loc };
+  if (!own && variable)
+    expr = { kind: 'binding', name: lowering.freshCallbackBinding(), value: variable, body: expr, loc };
   return { sort: 'boolean', expr };
 }
 
