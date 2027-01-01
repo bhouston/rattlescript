@@ -101,7 +101,7 @@ The invariant describes the accumulator before the element at index `i` is visit
 
 ## Search, copy and join arrays
 
-`includes`, `indexOf`, `lastIndexOf`, `slice`, `join` and spread work on arrays of scalars without changing the original array.
+`includes`, `indexOf`, `lastIndexOf`, `slice`, `join` and spread work on arrays of scalars without changing the original array. For two named arrays of the same scalar type, `a.concat(b)` makes the same copy as `[...a, ...b]`.
 
 ```ts
 export function replaceAt(xs: readonly int[], i: int, x: int): readonly int[]
