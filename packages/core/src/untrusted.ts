@@ -891,6 +891,48 @@ function unusedFieldTypes(cls: ts.ClassDeclaration): Set<ts.Node> {
   return unused;
 }
 
+// Only the method proof can ignore an unused parameter. Its public signature still
+// carries all dependencies for callers. Contracts are still text at this stage.
+function unusedParameterTypes(cls: ts.ClassDeclaration, unused: Set<ts.Node>, checker: ts.TypeChecker) {
+  if (cls.heritageClauses || cls.typeParameters || ts.getDecorators(cls)?.length) return;
+  for (const member of cls.members) {
+    if (!ts.isMethodDeclaration(member) || !member.body || !hasContractTag(member) || ts.getDecorators(member)?.length)
+      continue;
+    const candidates = new Map<string, ts.TypeNode>();
+    for (const parameter of member.parameters) {
+      if (
+        ts.isIdentifier(parameter.name) &&
+        parameter.type &&
+        ts.isTypeReferenceNode(parameter.type) &&
+        !parameter.type.typeArguments &&
+        // A class can carry a suppressed error in executable code. Keep that dependency.
+        !!((checker.getTypeAtLocation(parameter.type).getSymbol()?.flags ?? 0) & ts.SymbolFlags.Interface) &&
+        !checker.getTypeAtLocation(parameter.type).isClass() &&
+        !parameter.initializer &&
+        !parameter.dotDotDotToken &&
+        !ts.getDecorators(parameter)?.length
+      )
+        candidates.set(parameter.name.text, parameter.type);
+    }
+    if (!candidates.size) continue;
+    visitAll(member, (node) => {
+      if (
+        ts.isIdentifier(node) &&
+        !(ts.isParameter(node.parent) && node.parent.parent === member && node.parent.name === node)
+      ) {
+        if (node.text === 'arguments') candidates.clear();
+        else candidates.delete(node.text);
+      }
+      if (ts.isJSDoc(node)) {
+        const text = node.getText();
+        if (text.includes('\\') || text.includes('arguments')) candidates.clear();
+        for (const name of candidates.keys()) if (text.includes(name)) candidates.delete(name);
+      }
+    });
+    for (const type of candidates.values()) visitAll(type, (node) => unused.add(node));
+  }
+}
+
 // Reads of parameters and locals cannot invoke an accessor.
 function localValue(node: ts.Expression, locals: Set<string>): boolean {
   if (ts.isParenthesizedExpression(node)) return localValue(node.expression, locals);
@@ -2064,6 +2106,7 @@ export function untrustedStatements(
     // The class checker follows types to the code of other classes, also from contracts, which are still comments here.
     const follows = ts.isClassDeclaration(user) && hasContractTag(user);
     const unused = follows ? unusedFieldTypes(user) : undefined;
+    if (follows && unused) unusedParameterTypes(user, unused, checker);
     const members = new Map<object | string, Part>([
       [user, user],
       [own.value, own.value],
