@@ -145,6 +145,24 @@ Strict stores tracks fresh local objects by default. For example, in a function 
 
 The check is off by default. It adds no runtime guards and considers only the program that you give it. The other assumptions above still apply.
 
+### What strict stores cost in a paired check
+
+The [strict stores experiment](https://github.com/bhouston/verifyscript/actions/runs/52889197013) checked the same contracted source in 59 projects with the option off and on. The default check proved 4,429 declarations and the strict check proved 3,229. Strict checking lost 1,200 proofs (27.1%) and gained none. Among methods and accessors, it retained 74 of 863 proofs. A lost proof means that the checker could no longer establish a claim. It does not show that the claim is false.
+
+| First reported reason | All lost proofs | Of which methods or accessors |
+| --- | ---: | ---: |
+| Nonliteral store | 585 | 396 |
+| Indirect field | 198 | 186 |
+| Call with an untracked receiver or argument | 156 | 116 |
+| Nested record | 132 | 0 |
+| Field without a literal initializer | 97 | 72 |
+| No matching diagnostic | 22 | 19 |
+| Untracked expression | 7 | 0 |
+| Conflicting literal types | 3 | 0 |
+| **Total** | **1,200** | **789** |
+
+The [project results](https://github.com/bhouston/verifyscript/pull/2470) count each file and qualified name with a nontrivial postcondition once per project. The last column uses qualified method and accessor names, ignoring file suffixes used to distinguish duplicates. A proof can have several blockers. The table associates each loss with its first matching diagnostic in the run's `strict-stores.json` report. The separate Three.js workflow was outside the comparison. These numbers describe the linked run. To measure another set of projects, see [Measuring the effect of strict stores](https://github.com/bhouston/verifyscript/blob/main/studies/expansion/README.md#measuring-the-effect-of-strict-stores).
+
 ## Explore aliases at runtime
 
 `vsc explore-aliases` calls a function with pairs of its objects made the same object. It imports and executes the fixture in Node, so run it only on **trusted code**.
