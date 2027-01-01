@@ -37,10 +37,14 @@ export function matchTest(s: Seq, literal: string, assume: Assume): Bool {
   const within = (regex: Regex) => ctx.InRe(s, regexTerm(ctx, regex));
   if (surely === maybe) {
     const test = within(maybe);
-    const prefix = anchoredCharacter(literal);
-    if (prefix !== undefined) assume(test.implies(ctx.String.val(prefix).prefixOf(s)));
-    // For a fixed unit beside an unbounded run, expose its position without asking the solver to unfold the run.
     const match = exactMatch(literal);
+    // Exact matches already expose their runs. Redundant prefix facts can make
+    // replacement proofs exhaust the solver's budget.
+    if (!match) {
+      const prefix = anchoredCharacter(literal);
+      if (prefix !== undefined) assume(test.implies(ctx.String.val(prefix).prefixOf(s)));
+    }
+    // For a fixed unit beside an unbounded run, expose its position without asking the solver to unfold the run.
     if (match?.start && match.end && match.runs.length === 2) {
       const first = match.runs[0]!;
       const last = match.runs[1]!;
