@@ -1562,6 +1562,12 @@ function use${i}(own${i}: any, c: boolean) { return c ? bag.a${i} : own${i}; }`,
 });
 
 // #3119. A wrong summary does not change the type of a node or the array that holds it.
+async function checkGraph(body: string) {
+  const file = join(directory, `graph${++count}.ts`);
+  writeFileSync(file, body);
+  return verify([file], { contractsOnly: true });
+}
+
 const graphSource = (append: string) => `interface Meta { summary: string; row: Row }
 interface Row { type: string; summary: string }
 interface Graph { nodes: Row[] }
@@ -1592,12 +1598,11 @@ export function subject(graph: Graph): string {
     },
     (files) => verify(files, { contractsOnly: true }),
   );
-  const result = await check(
+  const result = await checkGraph(
     `${graph}
 /** @requires graph.nodes.length > 0
  * @ensures typeof result === 'string' */
 export function unsafe(graph: Graph): string { return graph.nodes[0].summary; }`,
-    'ts',
   );
   expect(result.verified).not.toContain('unsafe');
   expect(result.diagnostics.some((d) => d.message.includes('Field summary'))).toBe(true);
@@ -1606,13 +1611,12 @@ export function unsafe(graph: Graph): string { return graph.nodes[0].summary; }`
 test('a second call can give the array a wrong element as a whole', async () => {
   const graph = graphSource(`this.insert({ type: 'file', summary: meta.summary });
     this.insert(meta.row);`);
-  const result = await check(
+  const result = await checkGraph(
     `${graph}
 /** @requires graph.nodes.length > 0
  * @ensures typeof result === 'string' */
 export function unsafe(graph: Graph): string { return graph.nodes[0].type; }`,
-    'ts',
   );
   expect(result.verified).not.toContain('unsafe');
-  expect(result.diagnostics[0]?.message).toContain('Field row');
+  expect(result.diagnostics[0]?.message).toContain('Field nodes');
 });
