@@ -130,7 +130,7 @@ export interface FloatTerm {
   /** A clipped time plus an offset that vanishes under a sufficient condition. */
   unchangedTime?: { when: Bool; time: FP };
   /** An enclosure of the value that holds whenever 0 <= unit && unit < 1, or over [0, closedLimit] if specified. */
-  scaledUnit?: { unit: FP; range: Binary64Range; closedLimit?: number };
+  scaledUnit?: { unit: FP; range: Binary64Range; closedLimit?: number; directShift?: boolean };
 }
 
 /**
@@ -549,13 +549,19 @@ export function scaleUnit(op: string, left: FloatTerm, right: FloatTerm): FloatT
     (op === '*' && !term.integer ? { unit: term.z, range: hull([-0, 1 - Number.EPSILON / 2]) } : undefined);
   if (!input) return;
   const results = corners(input.range).map((x) => (a === undefined ? apply(x, b!) : apply(a, x)));
-  return { ...input, range: hull(results) };
+  return { ...input, directShift: limit !== undefined, range: hull(results) };
 }
 
 // These functions are monotone, including the order of the two zeros.
 export function roundUnit(method: 'floor' | 'ceil' | 'trunc' | 'round' | 'sign', term: FloatTerm) {
   const { scaledUnit } = term;
-  return scaledUnit && { ...scaledUnit, range: hull(corners(scaledUnit.range).map((x) => Math[method](x))) };
+  return (
+    scaledUnit && {
+      ...scaledUnit,
+      directShift: false,
+      range: hull(corners(scaledUnit.range).map((x) => Math[method](x))),
+    }
+  );
 }
 
 // Adding either signed zero preserves strict equality with an integer. A
@@ -572,7 +578,8 @@ export function unchangedInteger(op: string, a: FloatTerm, b: FloatTerm): Bool |
 export function unitImplies(op: string, a: FloatTerm, b: FloatTerm): Bool | undefined {
   const [term, other] = a.scaledUnit ? [a, b] : [b, a];
   const bound = constant(other.z);
-  if (!term.scaledUnit || bound === undefined) return;
+  // shiftedRemainder already gives tighter bounds for both signs before any further arithmetic.
+  if (!term.scaledUnit || term.scaledUnit.directShift || bound === undefined) return;
   const { unit, range, closedLimit } = term.scaledUnit;
   const holds = (value: number) => {
     const [x, y] = term === a ? [value, bound] : [bound, value];
