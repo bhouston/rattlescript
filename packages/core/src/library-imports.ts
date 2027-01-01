@@ -414,7 +414,14 @@ export function libraryImports(
     const source = found.getSourceFile();
     if (!source.isDeclarationFile)
       reject('it resolves to source code, not to a declaration file' + relativePath, found);
+    // A separate contract describes the supported calls, without merging an overload into Node's declarations.
+    const modeled =
+      others.length &&
+      ts.isFunctionDeclaration(found) &&
+      others.every((d) => d.parent === found.parent && (ts.isFunctionDeclaration(d) || ts.isModuleDeclaration(d))) &&
+      packed(found);
     if (
+      !modeled &&
       others.length &&
       ts.isFunctionDeclaration(found) &&
       [found, ...others].every((d) => ts.isFunctionDeclaration(d) && !documented(d))
@@ -425,7 +432,7 @@ export function libraryImports(
     const merged =
       ts.isInterfaceDeclaration(found) &&
       others.every((d) => ts.isInterfaceDeclaration(d) && d.parent === found.parent);
-    if (others.length && !merged)
+    if (others.length && !merged && !modeled)
       reject('it has several declarations. Only interface declarations in the same scope can be combined', found);
     const [resolved] = host.resolveModuleNameLiterals!([literal], from.fileName, undefined, options, from, undefined);
     const target = resolved?.resolvedModule?.resolvedFileName;
@@ -448,7 +455,7 @@ export function libraryImports(
     return found;
   }
 
-  /** The contract that a pack has for a function of @types/node. */
+  /** A bundled contract or an explicit project declaration for a function of @types/node. */
   function packed(node: ts.Declaration): ts.Declaration | undefined {
     const module = ts.findAncestor(node, ambient);
     if (!module || !ts.isFunctionDeclaration(node) || !node.name || !platformFile(node.getSourceFile())) return;
@@ -457,7 +464,22 @@ export function libraryImports(
       .getTypeChecker()
       .getAmbientModules()
       .find((other) => other.name === name);
-    return found?.exports?.get(node.name.escapedText)?.declarations?.find((d) => packFile(d.getSourceFile()));
+    const declarations = found?.exports?.get(node.name.escapedText)?.declarations;
+    const bundled = declarations?.find((d) => packFile(d.getSourceFile()));
+    if (bundled) return bundled;
+    if (declarations?.length !== 1) return;
+    const contract = declarations[0]!;
+    const source = contract.getSourceFile();
+    if (
+      !source.isDeclarationFile ||
+      ts.isExternalModule(source) ||
+      !program.getRootFileNames().includes(source.fileName) ||
+      !own(source.fileName) ||
+      !ts.isFunctionDeclaration(contract) ||
+      !documented(contract)
+    )
+      return;
+    return contract;
   }
 
   /** A function with a readable contract. */

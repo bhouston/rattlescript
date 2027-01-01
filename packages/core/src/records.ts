@@ -180,7 +180,7 @@ function fieldType(
 
 /** A named result of a trusted call can use the same scalar fields as a literal result.
  * No inherited or merged fields, and no type substitution that could change their refinements. */
-function namedResult(type: ts.TypeNode, checker: ts.TypeChecker) {
+export function namedResult(type: ts.TypeNode, checker: ts.TypeChecker) {
   if (!ts.isTypeReferenceNode(type) || type.typeArguments) return;
   let symbol = checker.getSymbolAtLocation(type.typeName);
   if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
@@ -291,12 +291,12 @@ export function recordFields(
   checker: ts.TypeChecker,
   numeric: Sort,
   fail: Fail,
-  trusted = false,
+  readNamed = false,
 ): Field[] | undefined {
   if (!type) return;
   const tagged = ts.isUnionTypeNode(type);
   const arms = tagged ? type.types : [type];
-  const named = trusted && !tagged ? namedResult(type, checker) : undefined;
+  const named = readNamed && !tagged ? namedResult(type, checker) : undefined;
   if (!named && !arms.some(ts.isTypeLiteralNode)) return;
   // An element of an array, or none. See `recordResult`.
   if (tagged && arms.some((arm) => arm.kind === ts.SyntaxKind.UndefinedKeyword)) return;
