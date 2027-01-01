@@ -24,6 +24,8 @@ export async function balance(p: Promise<bigint>): Promise<bigint> {
 
 In a JavaScript file, declare the types with `@param {Promise<bigint>} p` and `@returns {Promise<bigint>}`. A top-level `const balance = async (p: Promise<bigint>): Promise<bigint> => ...` is checked in the same way, also with [a type on the constant](functions.md#arrow-functions-with-a-type-on-the-constant).
 
+- A standalone async function with scalar parameters may take one additional input. It can test an `AbortSignal` with `if (signal.aborted)`, call a parameter of type `(name: string) => Promise<void>` with `await wait(name);`, or leave a `string | Uint8Array` parameter unused. A signal can give different answers and a callback can reject. Other checked functions cannot call a function using this support.
+
 - `await p` gives any value of the type of the promise. Each `await` gives a value of its own, also two of the same parameter. Await once and keep the value in a `const`.
 - A rejected promise throws at the `await`. A `try` around it reaches its `catch` and `finally`, and the function is listed as one that [may throw](statements.md#functions-that-throw).
 - `await f(x)` is a call. The caller must meet the `@requires` of the async function `f` and learns its `@ensures` about the value. If `f` can throw, so can the `await`. `f` can also be a function with `@trusted` or of a package that [gives a promise](../contracts.md#a-function-that-gives-a-promise).

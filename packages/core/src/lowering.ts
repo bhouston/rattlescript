@@ -241,6 +241,7 @@ export type PageChange = 'state' | 'page';
 export interface Signature {
   /** A warning or error factory supplies an opaque call. */
   notification?: boolean;
+  opaqueAsync?: Map<ts.Statement, ts.Expression | undefined>;
   /** The global queue to which a strict function only appends its native arguments object. */
   nativeQueuePush?: string;
   /** Present only when the result is an opaque JSX element or null. */
@@ -1124,6 +1125,7 @@ export class Lowering {
       fail(node, 'A generic key can select a getter with unknown effects. Pass the lookup result as a parameter');
     if (signature?.fn.rowInputs && node) fail(node, 'Calls taking nested arrays are unsupported');
     if (signature?.fn.rows && node) fail(node, 'Calls returning nested arrays are unsupported');
+    if (signature?.opaqueAsync && node) fail(node, 'Checked code cannot call an async function with an opaque input');
     // A JSX presence flag cannot be exposed as a scalar to another function.
     if (signature?.jsxFactory && node) fail(node, 'Calls to JSX components are unsupported');
     if (signature?.fn.generator && node && !(ts.isCallExpression(node.parent) && this.started.has(node.parent)))

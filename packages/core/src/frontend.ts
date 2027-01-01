@@ -380,6 +380,8 @@ import {
   isAsync,
   isGenerator,
   promiseAll,
+  opaqueAsyncInput,
+  opaqueAsyncStatement,
   promiseType,
   resultAnnotation,
 } from './lower-await.js';
@@ -1753,7 +1755,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     if (ts.isBlock(node.parent) || ts.isCaseOrDefaultClause(node.parent)) unreachable.set(node.parent, node);
     return [{ kind: 'assert', expr: { kind: 'literal', value: false, loc }, refinement: 'never', loc }];
   }
-  const own = methods?.statement(lowering, node, scope);
+  const own = methods?.statement(lowering, node, scope) ?? opaqueAsyncStatement(lowering, node, scope, executable);
   if (own) return own;
   if (ts.isWhileStatement(node)) return whileLoop(lowering, node, scope);
   if (ts.isDoStatement(node)) return doLoop(lowering, node, scope);
@@ -3486,6 +3488,7 @@ export function lower(
         );
         const ranged = general.floating ? rangedParameters(node, checker) : [];
         const numericPolicy: Policy = ranged.length ? { ...general, mixed: true, defaultSort: 'number' } : general;
+        let opaqueAsync: ReturnType<typeof opaqueAsyncInput>;
         const rowInputs: string[] = [];
         const taken = new Set<string>();
         const firstOrder = (at: ts.Node, what: string) => {
@@ -3606,6 +3609,14 @@ export function lower(
               );
             callback = id;
             continue;
+          }
+          if (!external && !trusted && isAsync(node)) {
+            const uses = opaqueAsyncInput(param, checker);
+            if (uses) {
+              firstOrder(param, 'Async inputs');
+              opaqueAsync = uses;
+              continue;
+            }
           }
           if (!external && unreadParameter(param, checker)) {
             firstOrder(param, 'Function parameters');
@@ -4175,6 +4186,7 @@ export function lower(
           returnsVoid,
           ...(uncallable && { uncallable }),
           ...(lookup && { indexedRead: lookup.read }),
+          ...(opaqueAsync && { opaqueAsync }),
           ...(factory && { jsxFactory: factory }),
           ...(scalarOrArray && { scalarOrArray }),
           ...(trusted && { trusted }),
