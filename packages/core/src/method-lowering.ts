@@ -1414,7 +1414,7 @@ function lowerWith(
       const guarded = !annotation && object.object?.path === 'this' && views?.guarded.has(path);
       if (methods.checkContainer(cls, key, declared.view, guarded)) views!.mixed.add(path);
     }
-    if (declared.map) methods.checkMap(cls, key, declared.map.name);
+    if (declared.map) methods.checkBuiltinField(cls, key, declared.map.name);
     return declared.array ? { ...declared, field: { owner: cls, key } } : declared;
   }
 
@@ -3813,6 +3813,30 @@ function lowerWith(
         (!ts.isBinaryExpression(node) && node.typeArguments)
       )
         fail(node, 'Unsupported call of ' + name);
+      if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(callee) &&
+        callee.name.text === 'getTime' &&
+        !callee.questionDotToken &&
+        !node.arguments.length &&
+        ts.isPropertyAccessExpression(callee.expression) &&
+        callee.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        !callee.expression.questionDotToken
+      ) {
+        const receiver = callee.expression;
+        const owner = self.object?.type;
+        const annotation = owner && methods.fieldTypeNode(owner, receiver.name.text);
+        const declared = namedType(annotation);
+        if (owner && declared && globalName(declared) === 'Date') {
+          methods.checkBuiltinField(owner, receiver.name.text, 'Date');
+          const date = lowering.expression(receiver, scope, mode);
+          if (date.sort !== 'object') fail(receiver, 'Expected a Date field');
+          // The internal time value may be NaN. Repeated reads use the same heap cell.
+          const time = { sort: 'float64' } as const;
+          const slot = field('#date.time', time, node);
+          return load(date, slot, time, location(node), mode.entry);
+        }
+      }
       if (mode.loopTest && !mode.quantified)
         fail(
           node,

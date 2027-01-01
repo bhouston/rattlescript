@@ -2855,8 +2855,8 @@ export class Methods {
     return mixed;
   }
 
-  /** Refuse a field for a built-in map if it can hold an object of a class that extends it, or another object. */
-  checkMap(type: ClassRef, key: string, name: string) {
+  /** Refuse a field for a built-in type if it can hold an object of a class that extends it, or another object. */
+  checkBuiltinField(type: ClassRef, key: string, name: string) {
     const cls = this.classDeclaration(type)!;
     const values = [...this.chain(cls)].flatMap((c) => storedValues(c, key)).flatMap(results);
     const other = values.map(containerOf).find((found) => found && found !== name);
