@@ -5513,15 +5513,6 @@ class Execution {
         const test = predicate(body, e.body.loc);
         if (e.method === 'every') return bool(this.forAll(index, range, array.length.le(0), test));
         if (e.method === 'some') return bool(this.ctx.Exists([index], range.and(test)));
-        // The first match may differ at each enclosing index. Do not assume
-        // facts about a free bound variable outside the callback.
-        if (this.bounds.length && e.method.endsWith('Index')) {
-          const int = this.ctx.Int.sort();
-          const z = this.ctx.Function.declare('#nestedIndex' + this.fresh++, ...this.bounds.map(() => int), int).call(
-            ...this.bounds,
-          ) as Arith;
-          return { sort: 'number', z };
-        }
         const found = this.ctx.Int.const('found' + this.fresh++);
         const last = e.method.startsWith('findLast');
         this.queries.push({ assume: firstMatch(this.ctx, { array, index, range }, test, found, last) });
