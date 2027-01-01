@@ -83,6 +83,7 @@ export function approximate(ctx: Context, formulas: Bool[]): Bool[] | undefined 
       ? ctx.ToReal(ctx.FreshConst(ctx.Int.sort(), '#whole') as Arith)
       : ctx.FreshConst(ctx.Real.sort(), '#real')) as unknown as Arith;
     facts.push(value.ge(real(min)), value.le(real(max)));
+    if (kind === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) rounded = true;
     const op = arithmetic.get(kind);
     if (kind === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) {
       const [mode, x] = [integral.get(kindOf(t.arg(0))!), of(1)];
