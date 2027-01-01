@@ -3369,3 +3369,63 @@ export class C extends B {
     expect(await verified(body, members, before, set)).toBe(true);
   });
 });
+
+test('the first helper can initialize an absent own property', async () => {
+  const source = `/** @param {{x?: number}} o @returns {number} */
+ function pick(o) { if (!Object.hasOwn(o, 'x')) o.x = 1; return /** @type {number} */ (o.x); }
+ export class Base {
+   constructor() {
+     /** @type {number} */
+     this.y = pick(this);
+     /** @type {number} */
+     this.x = 1;
+   }
+   /** @returns {boolean} @ensures result === true */
+   good() { return typeof this.y === 'number'; }
+ }`;
+  const run = (text: string) => check(text, { isolated: true });
+  const result = await run(source);
+  expect(result.verified, JSON.stringify(result.diagnostics)).toContain('Base.good');
+  for (const before of [
+    'Object.assign(this,{x:undefined});',
+    "Object.defineProperty(this,'x',{writable:true});",
+    "Reflect.defineProperty(this,'x',{value:undefined});",
+    'Object.defineProperties(this,{x:{writable:true}});',
+    '/** @type {any} */ (this).x = undefined;',
+  ])
+    expect((await run(source.replace('constructor() {', 'constructor() {' + before))).verified, before).not.toContain(
+      'Base.good',
+    );
+  expect((await run(source.replace('constructor() {', 'x; constructor() {'))).verified).not.toContain('Base.good');
+});
+
+test('a default can fall back to a missing option without establishing the option', async () => {
+  const source = `function getDefaultOptions(cls) { return cls.defaultOptions; }
+ /** @param {{options?: object}} obj */
+ function setOptions(obj) {
+  if (!Object.hasOwn(obj, 'options')) {
+    const defaults = getDefaultOptions(obj.constructor) ?? obj.options;
+    obj.options = defaults ? Object.create(defaults) : {};
+  }
+  return obj.options;
+ }
+ export class Base {
+   constructor() {
+     setOptions(this);
+     /** @type {object} */
+     this.options = {};
+   }
+   /** @returns {number} @ensures result === 1 */
+   good() { return 1; }
+ }`;
+  const run = (text: string) => check(text, { isolated: true });
+  const result = await run(source);
+  expect(result.verified, JSON.stringify(result.diagnostics)).toContain('Base.good');
+  const child = source
+    .replace('export class Base {', 'class Root {} export class Base extends Root {')
+    .replace('constructor() {', 'constructor() { super();');
+  expect((await run(child)).verified).toContain('Base.good');
+  const bad = await run(source.replace('Object.create(defaults)', 'obj.options'));
+  expect(bad.verified).not.toContain('Base.good');
+  expect(bad.diagnostics.map((d) => d.message).join()).toMatch(early);
+});
