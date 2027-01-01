@@ -11,9 +11,7 @@ sidebar_label: ies-tools
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|   10 |                11 |                 8 |              5 |     7 |         1 |      17 |
-
-17 study proofs have no matching result in the review run.
+|   14 |                24 |                 8 |              5 |    19 |         6 |       0 |
 
 ## Run it yourself
 
