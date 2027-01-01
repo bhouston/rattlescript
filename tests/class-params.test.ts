@@ -77,14 +77,14 @@ export function less(v: View): number { return v.level; }`);
     expect(report.messages).toEqual(['v.a can be undefined', 'Postcondition failed']);
   });
 
-  test('a method and a write are errors at the use', async () => {
+  test('a public field write is allowed while a method call is refused', async () => {
     const { verified, messages } = await check(`export class View { width = 1; area(): number { return 1; } }
 ${read()}export function area(v: View): number { return v.area(); }
+/** @ensures v.width === 2 */
 export function set(v: View): number { v.width = 2; return 1; }`);
-    expect(verified).toEqual(['width']);
+    expect(verified).toEqual(['width', 'set']);
     expect(messages).toEqual([
       expect.stringContaining('Unsupported top-level class'),
-      expect.stringContaining('View is a class, and only its methods can change an instance'),
       expect.stringContaining('v.area is a function of an object parameter'),
     ]);
   });
@@ -342,6 +342,46 @@ export declare function size(b: Box): number;`,
   });
   expect(verified).toEqual([]);
   expect(messages.join('\n')).toContain('it can change the field b.width');
+});
+
+test('a function can call the checked method of a local class parameter', async () => {
+  const source = `export class Counter {
+    count = 0;
+    /** @ensures Object.is(this.count, n) */
+    set(n: number): void { this.count = n; }
+  }
+  /** @ensures result === 1 */
+  export function start(counter: Counter): number {
+    counter.set(1);
+    return 1;
+  }`;
+  expect(await check(source)).toMatchObject({ verified: ['Counter.set', 'start'], messages: [] });
+  const read = source.replace('return 1;', 'return counter.count;');
+  expect(await check(read)).toMatchObject({ verified: ['Counter.set', 'start'], messages: [] });
+  expect(await check(read.replace('counter.set(1)', 'counter.set(2)'))).toMatchObject({
+    verified: ['Counter.set'],
+    messages: ['Postcondition failed'],
+  });
+  const guarded = source.replace('/** @ensures Object', '/** @requires n > 1\n     * @ensures Object');
+  expect((await check(guarded)).messages).toEqual([expect.stringMatching(/Precondition failed/)]);
+  const changed = read + '\nclass Other extends Counter { set(): void {this.count = 2;} }';
+  expect((await check(changed)).verified).not.toContain('start');
+});
+
+test('readonly parameter properties initialize data on a class argument', async () => {
+  const source = `export class Box { constructor(readonly value: number) {} }
+    /** @ensures Object.is(result, box.value) */
+    export function read(box: Box): number { return box.value; }`;
+  expect(await check(source)).toMatchObject({ verified: ['read'], messages: [] });
+  const bad = source.replace('Object.is(result, box.value)', 'result === box.value');
+  expect((await check(bad)).messages).toEqual(['Postcondition failed']);
+  expect((await check(source + '\nfunction make() { return new Box(3); }')).verified).toContain('read');
+  const unsafe = source + '\nexport const broken = new Box("s" as any);';
+  const checkType = await check(unsafe.replace('Object.is(result, box.value)', 'typeof result === "number"'));
+  expect(checkType.verified).not.toContain('read');
+  expect(checkType.messages.join()).toContain('Cannot check the arguments');
+  const child = source + '\nclass Child extends Box {constructor() {super("bad" as any);} }';
+  expect((await check(child)).verified).not.toContain('read');
 });
 
 test('a TypeScript method with the result type this', async () => {

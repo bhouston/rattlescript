@@ -320,3 +320,27 @@ test('rejects an indexed write through a scalar receiver', async () => {
   const report = await check('i[0]=1;', widths + '\n * @ensures result === this');
   expect(report.diagnostics[0]?.message).toContain('Index assignment is supported only on a local array');
 });
+
+test('a constructor installs a fresh array of numeric literals', async () => {
+  const create = (claim: string) => {
+    const path = join(directory, `case${++index}.js`);
+    writeFileSync(
+      path,
+      `export class Matrix {
+      constructor() {
+        /** @type {Array<float64>} */
+        this.elements = [1, 0, 0, 1];
+      }
+      /** @return {Matrix} @ensures ${claim} */
+      clone() { return new Matrix(); }
+    }`,
+    );
+    return verify([path], { isolated: true, numericMode: 'float64' });
+  };
+  const result = await create('result !== this && result.elements.length === 4');
+  expect(result.diagnostics).toEqual([]);
+  expect(result.verified).toContain('Matrix.clone');
+  expect((await create('result.elements.length === 0')).diagnostics).toMatchObject([
+    { message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+});
