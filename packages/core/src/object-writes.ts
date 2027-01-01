@@ -457,6 +457,14 @@ export function objectChangers(
         )
           return true;
         if (indexedStore(fn, node, checker, projected)) return true;
+        if (
+          ts.isVariableDeclaration(node) &&
+          ts.isVariableDeclarationList(node.parent) &&
+          node.parent.flags & ts.NodeFlags.Let &&
+          node.initializer &&
+          viewOf(checker.getTypeAtLocation(node.initializer))
+        )
+          return true;
         const target = written(node);
         // A typed array can share its elements with every other one, and a new one has an identity.
         if (ts.isExpression(node) && newViewOf(node, checker)) return true;
@@ -1615,8 +1623,27 @@ export class ObjectWrites {
         some(target, (n) => ts.isExpression(n) && refers(lowering, n, scope))
       )
         fail(target, 'Write each field of the object separately, as in a.x = v');
-      if (ts.isIdentifier(target) && scope.get(lowering.irName(target)) === 'object')
+      if (ts.isIdentifier(target) && scope.get(lowering.irName(target)) === 'object') {
+        const name = lowering.irName(target);
+        const view = (known.get(name) as Reference | undefined)?.view;
+        const declared = checker.getSymbolAtLocation(target)?.valueDeclaration;
+        if (
+          view &&
+          !part &&
+          !returning &&
+          ts.isBinaryExpression(update) &&
+          update.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          declared &&
+          ts.isVariableDeclaration(declared) &&
+          ts.isVariableDeclarationList(declared.parent) &&
+          declared.parent.flags & ts.NodeFlags.Let
+        ) {
+          const { value } = object(lowering, update.right, scope, {});
+          if ((value.object as Reference).view !== view) fail(update.right, `Assign another ${view} to ${name}`);
+          return [{ kind: 'assign', name, expr: value.expr, loc: location(update) }];
+        }
         fail(target, `${target.text} names an object that can change, so it cannot be assigned. Declare a const`);
+      }
       if (!ts.isPropertyAccessExpression(target) && !ts.isElementAccessExpression(target)) return;
       if (!refers(lowering, target.expression, scope)) return;
       const loc = location(part?.value ?? update);
@@ -1878,8 +1905,15 @@ export class ObjectWrites {
         }
         if (ts.isVariableStatement(node) && !(node.declarationList.flags & ts.NodeFlags.Const))
           for (const { initializer } of node.declarationList.declarations)
-            if (initializer && isReference(lowering, initializer, scope))
+            if (initializer && isReference(lowering, initializer, scope)) {
+              if (
+                node.declarationList.flags & ts.NodeFlags.Let &&
+                ts.isIdentifier(initializer) &&
+                (known.get(lowering.irName(initializer)) as Reference | undefined)?.view
+              )
+                continue;
               fail(initializer, 'A name for an object that can change must be const');
+            }
         if (ts.isReturnStatement(node) && node.expression && !lowering.returnsVoid && !isAsync(lowering.declaration)) {
           const assignment = unwrap(node.expression);
           if (lowering.fn.sort === 'object') {
