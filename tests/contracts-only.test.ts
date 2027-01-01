@@ -855,8 +855,20 @@ test('vsc check leaves functions without a contract out of a project, unless --a
   expect(JSON.parse(run('--json').stdout)).toMatchObject({ verified: ['one'], withoutContract: 1 });
   for (const args of [['--all'], ['a.ts'], ['--require-postconditions']])
     expect(run(...args)).toMatchObject({ status: 1, stderr: contains('generator must yield') });
+  expect(JSON.parse(run('--contracts-only', '--json', 'a.ts').stdout)).toMatchObject({
+    verified: ['one'],
+    withoutContract: 1,
+  });
+  for (const option of ['--all', '--isolated', '--require-postconditions']) {
+    expect(run('--contracts-only', option, 'a.ts')).toMatchObject({ status: 2, stderr: contains('contracts-only') });
+  }
   writeFileSync(join(cwd, 'a.ts'), broken);
   expect(run()).toMatchObject({ status: 2, stdout: '', stderr: contains('No file with contracts') });
+  writeFileSync(
+    join(cwd, 'a.ts'),
+    one.replace('return 1;', 'return helper();') + 'function helper():number{return 2;}',
+  );
+  expect(run('--contracts-only', '*.ts')).toMatchObject({ status: 1, stderr: contains('Postcondition failed') });
 }, 60000);
 
 const other = (member: string, base = '') => `${small}export class Other ${base}{

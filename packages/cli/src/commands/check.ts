@@ -93,6 +93,11 @@ export const command = defineCommand({
         describe: 'Assume all consumers of exported default helper objects use static imports in this project',
       },
       isolated: { type: 'boolean', describe: 'Check only annotated JavaScript functions and instance methods' },
+      'contracts-only': {
+        type: 'boolean',
+        conflicts: ['all', 'isolated', 'require-postconditions'],
+        describe: 'Check contracts and their proof dependencies even when selecting files or globs',
+      },
       all: {
         type: 'boolean',
         describe:
@@ -224,7 +229,8 @@ export const command = defineCommand({
     options.closedHelperImports = args.closedHelperImports;
     options.inverseTrigImplementation = args.inverseTrigImplementation;
     // A strict policy about contracts is a policy about the functions without one.
-    options.contractsOnly = !args.files.length && !args.all && !args.isolated && !args.requirePostconditions;
+    options.contractsOnly =
+      (!args.files.length || !!args.contractsOnly) && !args.all && !args.isolated && !args.requirePostconditions;
     options.warnNumberTypes = args.warnNumberTypes;
     if (args.traceSolver)
       options.onQuery = (timing) => console.error(JSON.stringify({ argv: process.argv.slice(2), ...timing }));
