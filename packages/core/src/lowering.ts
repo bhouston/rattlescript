@@ -58,7 +58,7 @@ import type { Scope } from './loop-inference.js';
 import { implementation, resolveSymbol, valueSymbol, type CheckedFunction, type Constants } from './module-scope.js';
 import { canBe, checked, onlyIf, present, wherePresent } from './tagged-unions.js';
 import { isAccess } from './module-writes.js';
-import { bindings, parameterKey, presentType } from './records.js';
+import { type filledRecord, bindings, parameterKey, presentType } from './records.js';
 import { booleanOrLiterals, listedValues } from './string-tokens.js';
 import { convert as convertScalar, truth, type ObjectType, type Typed } from './scalar.js';
 import { parameterType } from './signature-types.js';
@@ -239,6 +239,7 @@ export interface ObjectForms {
 export type PageChange = 'state' | 'page';
 
 export interface Signature {
+  filled?: ReturnType<typeof filledRecord>;
   /** The global queue to which a strict function only appends its native arguments object. */
   nativeQueuePush?: string;
   /** Present only when the result is an opaque JSX element or null. */

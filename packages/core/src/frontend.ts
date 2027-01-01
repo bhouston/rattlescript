@@ -60,6 +60,7 @@ import {
   readsFieldArray,
   inferredFields,
   jsdocFields,
+  filledRecord,
   recordFields,
   presentType,
   recordShape,
@@ -2469,6 +2470,17 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     inPrologue = false;
     // The rest of the body is trusted, or only checks the types in the tags of a package.
     if (fn.trusted || methods?.instead) break;
+    if (fn.fields && ts.isVariableStatement(node)) {
+      const filled = signature.filled;
+      if (filled?.first === node) {
+        const loc = location(filled.last);
+        const fields = fn.fields.map(({ name, sort }) =>
+          lowering.expected(filled.values.get(name)!, locals, executable, sort),
+        );
+        fn.body.push({ kind: 'return', expr: { kind: 'literal', value: true, loc }, fields, loc });
+        break;
+      }
+    }
     if (fn.rows) {
       fn.body.push(
         ...rowBody(lowering, locals, implementation.statements.slice(implementation.statements.indexOf(node)), fn.rows),
@@ -3862,6 +3874,10 @@ export function lower(
                 (projected || readonlyResult(commentReturnType(node)))
               ? jsdocFields(commentReturnType(node), numericPolicy.defaultSort)
               : undefined;
+        const filled =
+          plain && !external && !object && !missing && !identityResult
+            ? filledRecord(node, checker, numericPolicy.defaultSort)
+            : undefined;
         const fields =
           identityResult || factory || uncallable
             ? undefined
@@ -3869,7 +3885,8 @@ export function lower(
               ? resultFields(object)
               : missing
                 ? [{ name: presenceOf(''), sort: missing }]
-                : (freshFields ??
+                : (filled?.fields ??
+                  freshFields ??
                   recordFields(
                     identified || opaque ? undefined : inline && written,
                     checker,
@@ -3902,6 +3919,7 @@ export function lower(
         const returnTag =
           !identityResult &&
           !freshFields &&
+          !filled &&
           !inline &&
           !arrayResult &&
           !recordsResult &&
@@ -3930,6 +3948,7 @@ export function lower(
         signatures.set(name, {
           declaration: node,
           policy: numericPolicy,
+          ...(filled && { filled }),
           returnsVoid,
           ...(uncallable && { uncallable }),
           ...(factory && { jsxFactory: factory }),
@@ -4065,7 +4084,7 @@ export function lower(
       const lost = script && !entry.fn.trusted && lostType(declaration);
       if (lost) fail(lost.node, lost.message);
       for (const part of readParts(declaration)) refuseFeatures(part, checker, !!entry.nativeQueuePush);
-      if (!projected && !entry.fn.trusted) checkClaims(declaration, checker, !entry.fn.spec);
+      if (!projected && !entry.fn.trusted) checkClaims(declaration, checker, !entry.fn.spec, entry.filled?.cast);
       wider.set(entry.fn, inferNumbers(entry, environment));
     }, entry.declaration);
     underWay.delete(entry);

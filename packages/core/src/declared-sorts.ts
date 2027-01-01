@@ -597,7 +597,12 @@ function claimsMore(claimed: ts.Type, given: ts.Type | undefined): boolean {
  * A package function could rely on it. The solver proves the claim that a value is not null or undefined.
  * `proves` says whether `predicateClaims` states the predicate of this function, which the solver then proves.
  */
-export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeChecker, proves = false) {
+export function checkClaims(
+  node: ts.FunctionLikeDeclaration,
+  checker: ts.TypeChecker,
+  proves = false,
+  filled?: ts.ParenthesizedExpression,
+) {
   const unproved = 'The checker cannot prove that the value has this type';
   const visit = (child: ts.Node) => {
     if (ts.isFunctionLike(child)) {
@@ -631,7 +636,7 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
         !(type.flags & ts.TypeFlags.Any) &&
         (given === type || !holdsAny(given, checker)) &&
         checker.isTypeAssignableTo(given, type);
-      if (!known && !plain(type, anything(given)))
+      if (!known && !plain(type, anything(given)) && filled !== child)
         fail(child, unproved + '. Test the value instead, as in n === 0 || n === 1');
     }
     ts.forEachChild(child, visit);
