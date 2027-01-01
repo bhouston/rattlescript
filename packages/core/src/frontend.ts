@@ -177,6 +177,7 @@ import {
   collectionRead,
   collectionUpdate,
   membershipMap,
+  mapStoreParameter,
   mapEntry,
   mapRead,
   type Lookup,
@@ -2343,6 +2344,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
         fail(parameter, 'Only a method can take a rest parameter in code that accesses the heap');
       lowering.introduce(id, params);
     }
+  if (signature.changedMap) lowering.collections.add(signature.changedMap);
   signature.captured?.(lowering, params);
   lowering.refine(fn.params);
   // The rules of a schema are requirements like those of a numeric type.
@@ -2711,7 +2713,11 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
           const param = arg.parameters.at(0);
           if (!param) {
             const result = lowering.freshCallbackBinding();
-            fn.ensures.push({ result, expr: lowering.expected(arg.body, params, contract, 'boolean') });
+            fn.ensures.push({
+              result,
+              ...(signature.changedMap && { exit: [signature.changedMap] }),
+              expr: lowering.expected(arg.body, params, contract, 'boolean'),
+            });
             continue;
           }
           // A generated clause declares its result out of sight, so it must not hide a parameter.
@@ -2792,6 +2798,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
           if (methods?.result) methods.known.set(result, methods.result);
           fn.ensures.push({
             result,
+            ...(signature.changedMap && { exit: [signature.changedMap] }),
             expr: withSnapshots(
               arg.body,
               lowering.expected(
@@ -3654,6 +3661,7 @@ export function lower(
         const objects: Libraries = new Map();
         const records: NonNullable<Fn['records']> = [];
         const params: Param[] = [];
+        let changedMap: string | undefined;
         const functions: NonNullable<Fn['functions']> = {};
         let callback: string | undefined;
         const callbackContract = callbacks.get(node.parameters[0]);
@@ -4048,6 +4056,19 @@ export function lower(
           const array = missing ? presentType(type, checker) : type;
           const list = missing ? schemaPart(array, checker, numericPolicy) : part;
           const checked = !external && !trusted && !callback && !proofOnly(node);
+          const store =
+            checked &&
+            !isAsync(node) &&
+            !isGenerator(node) &&
+            !library &&
+            !shape &&
+            !missing &&
+            mapStoreParameter(param, checker, general);
+          if (store) {
+            changedMap = id;
+            params.push({ name: id, sort: store });
+            continue;
+          }
           const rangedInput = checked && !library && !shape ? rangedSet(array, checker, general) : undefined;
           const map =
             library || shape
@@ -4481,6 +4502,7 @@ export function lower(
           dynamicConstruction(node, checker);
         signatures.set(name, {
           declaration: node,
+          ...(changedMap && { changedMap }),
           ...(functionStrings(node, checker) && { readsFunctionFields: true }),
           ...(construction && { dynamicConstruction: construction }),
           policy: numericPolicy,

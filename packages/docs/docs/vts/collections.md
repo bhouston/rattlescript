@@ -358,6 +358,17 @@ Write `return true` in the loop and the checker reports a set with a value that 
 - A function can pass its own local `Set`, and change it after the call. The order of its values is then unknown.
 - A parameter of a class method, and every parameter in `--isolated` mode, supports only `size` and `has`.
 
+### Change a Map parameter
+
+A synchronous top-level function that returns void can update a required Map of scalars with a direct `set` statement. Its other parameters must be required primitives. The postcondition reads the entries at exit, including on an early return. Calls to such functions in checked code and runtime argument checks with `--checked-exports` are unsupported.
+
+```ts
+/** @ensures map.has(key) */
+export function addCount(map: Map<string, number>, key: string): void {
+  map.set(key, (map.get(key) ?? 0) + 1);
+}
+```
+
 ### Read a Map parameter
 
 The entries of a `Map<K, V>` or `ReadonlyMap<K, V>` parameter work in the same way: `for (const [key, value] of map)` visits them, and `[...map]` stands for them in insertion order.
@@ -380,7 +391,7 @@ Leave out the test in the loop and the checker reports a map with an entry that 
 
 **Limits.**
 
-- The rules of a [`Set` parameter](#read-a-set-parameter) apply, with `map.set(k, v)` rejected and `get` also available to a class method and in `--isolated` mode.
+- The rules of a [`Set` parameter](#read-a-set-parameter) apply, with `map.set(k, v)` rejected except for the [single writable input](#change-a-map-parameter) and `get` also available to a class method and in `--isolated` mode.
 - The keys differ from each other by SameValueZero, and none of them is `-0`. The values can be equal.
 - A callback can use `map.get(k)`, as in `[...a].every(([k, v]) => b.get(k) === v)`.
 - Name the key and the value where an entry is visited, or read `[...map][i][0]` and `[...map][i][1]`. An entry itself has no name, and two entries cannot be compared, because each visit makes a new array.

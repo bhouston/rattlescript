@@ -333,6 +333,51 @@ export function returnedSetIdentity(lowering: Lowering, post: ts.Expression, res
   visit(post);
 }
 
+/** Only one input can carry object identity. A caller would have to forget
+ * the old contents, so this signature cannot yet be used at a call. */
+export function mapStoreParameter(param: ts.ParameterDeclaration, checker: ts.TypeChecker, policy: Lowering['policy']) {
+  const fn = param.parent;
+  if (
+    (!ts.isFunctionDeclaration(fn) && !ts.isArrowFunction(fn)) ||
+    !fn.body ||
+    !ts.isBlock(fn.body) ||
+    !(checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(fn)!).flags & ts.TypeFlags.Void) ||
+    !ts.isIdentifier(param.name) ||
+    !param.type ||
+    !ts.isTypeReferenceNode(param.type) ||
+    param.type.typeName.getText() !== 'Map' ||
+    fn.parameters.some(
+      (p) =>
+        !!p.initializer ||
+        !!p.questionToken ||
+        !!p.dotDotDotToken ||
+        !ts.isIdentifier(p.name) ||
+        (p !== param &&
+          (!p.type ||
+            ![
+              ts.SyntaxKind.StringKeyword,
+              ts.SyntaxKind.NumberKeyword,
+              ts.SyntaxKind.BooleanKeyword,
+              ts.SyntaxKind.BigIntKeyword,
+            ].includes(p.type.kind))),
+    )
+  )
+    return;
+  const name = checker.getSymbolAtLocation(param.name);
+  const store = fn.body.statements.some((s) => {
+    if (!ts.isExpressionStatement(s) || !ts.isCallExpression(s.expression)) return false;
+    const call = s.expression.expression;
+    return (
+      ts.isPropertyAccessExpression(call) &&
+      call.name.text === 'set' &&
+      ts.isIdentifier(call.expression) &&
+      checker.getSymbolAtLocation(call.expression) === name
+    );
+  });
+  if (!store) return;
+  return annotatedCollection(param.type, checker, policy)?.sort;
+}
+
 // `const m = new Map<K, V>()` or `new Set<K>()`: an empty local that only this function can see.
 export function newCollection(
   lowering: Lowering,
@@ -557,7 +602,7 @@ export function collectionUpdate(lowering: Lowering, call: ts.CallExpression, sc
   const arity = { set: 2, add: 1, delete: 1, clear: 0 }[method];
   // Reports iteration and other unsupported methods with a specific message.
   if (arity === undefined) collectionRead(lowering, call, scope, executable);
-  // TypeScript rejects mutation of a readonly parameter, so only locals remain.
+  // Only local collections and the single writable Map parameter can change.
   if (arity === undefined || !collections.has(name) || (method === 'set' && !value) || (method === 'add' && value))
     return;
   if (call.questionDotToken || callee.questionDotToken || call.arguments.length !== arity)

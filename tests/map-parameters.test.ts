@@ -456,3 +456,30 @@ export const hasName = (tables: ReadonlyMap<string, ReadonlySet<string>>, key: s
     ]);
   }
 });
+test('a sole mutable map parameter has its updated entries at exit', async () => {
+  const code = `/** @ensures set: map.has(key) */
+export const addCount = (map: Map<string, number>, key: string) => {
+  map.set(key, (map.get(key) ?? 0) + 1);
+};`;
+  expect(await check(code)).toMatchObject({ verified: ['addCount'], diagnostics: [] });
+  for (const wrong of [
+    code.replace('set: map.has', 'set: !map.has'),
+    code.replace('  map.set', '  if(!key) return; map.set'),
+  ]) {
+    expect((await check(wrong)).diagnostics).toMatchObject([
+      { clause: 'set', message: 'Postcondition failed', counterexample: expect.any(Object) },
+    ]);
+  }
+  const caller =
+    code +
+    `
+/** @ensures result === 0 */
+export function caller(key:string):number {
+  const values = new Map<string,number>();
+  addCount(values,key);
+  return values.size;
+}`;
+  expect((await check(caller)).diagnostics[0]?.message).toContain('change a Map parameter');
+  const aliased = code.replace('key: string', 'key: string, other: ReadonlyMap<string, number>');
+  expect((await check(aliased)).diagnostics[0]?.message).toContain('cannot be changed or aliased');
+});

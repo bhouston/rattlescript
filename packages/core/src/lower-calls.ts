@@ -785,6 +785,7 @@ export function functionCall(
   } else if (mode.inCallback) fail(node, 'Array callbacks can only call specification functions in contracts');
   else if ((mode.inContract && !mode.loopTest) || mode.quantified || fn.spec || fn.lemma)
     fail(node, 'Calls inside contracts are unsupported');
+  if (target.changedMap) fail(node, 'Calls to functions that change a Map parameter are unsupported');
   if (hasIdentityMap(target.fn)) fail(node, 'Calls to functions with object map parameters are unsupported');
   if (target.fn.records && collectionFields(target.fn.records))
     fail(
