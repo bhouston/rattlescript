@@ -128,7 +128,7 @@ Run `vsc replay next.ts`. The checker reports the failed `grows` clause at zero.
 | `error`               | A loading error, a missing name or a failure evaluating the contract |
 | `timeout`             | The child exceeded `--timeout` (default 5000 milliseconds)           |
 
-- Replay supports synchronous named function exports. The arguments can be scalars and one dense array of up to eight scalars or plain records with scalar fields. TypeScript must run under Node's built-in type stripping.
+- Replay supports synchronous named function exports and named declarations such as `export default function label(s)`. The arguments can be scalars and one dense array of up to eight scalars or plain records with scalar fields. TypeScript must run under Node's built-in type stripping.
 - With `--isolated`, replay checks the file as `vsc check --isolated` does. It also accepts a CommonJS export and a method of an exported class.
 - A case that replay cannot run is `skipped` with a reason, such as `incomplete-model` for a partial array or `unknown-aliasing` for several input arrays.
 - After it confirms a failure on an array, replay tries up to 48 smaller inputs, each in a fresh Node process, so your module can load many times. A `Reduced` line shows a call that you can copy into a test. It may not be the smallest example.
