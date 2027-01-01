@@ -70,6 +70,7 @@ const yes = [
   ['/-[a-z]/.test(s) || result === s', "return s.replace(/-(?=[a-z])/g, '');"],
   ['result.length <= s.length', "return s.replace(/-(?=[a-z])/g, '');"],
   [`/^["']/.test(s) || result === s`, String.raw`return s.replace(/^(["'])(.+)\1$/, '$2');`],
+  ["s !== 'ba' || result === 'ba2'", "const n = s.length; return s.replaceAll('a', (m) => m + n);"],
   // A pattern whose match is not known exactly.
   ['s.startsWith(result)', "return s.replace(/(?:ab|c)+$/, '');"],
   ["result === s || result.endsWith('-')", "return s.replace(/a+[ab]c$/, '-');"],
@@ -92,6 +93,7 @@ const yes = [
   // The groups of a pattern with the u flag.
   ["!s.startsWith('ab') || result.startsWith('ba')", "return s.replace(/([ab])([ab])/u, '$2$1');"],
   ['result === s || result.length >= s.length', String.raw`return s.replace(/(\u{61})(b+)/gu, '$2$1$1');`],
+  ['/^[a-z0-9]*$/.test(s) ? result === s : true', String.raw`return s.replace(/[^\p{L}\p{N}]+/gu, '-');`],
   // The same call gives the same text.
   ['result === s.replaceAll(t, v)', 'return s.replaceAll(t, v);'],
   ['result === s.replaceAll(/a/g, (x) => t + x + v)', 'return s.replaceAll(/a/g, (m) => t + (m + v));'],
@@ -148,6 +150,7 @@ const wrong = [
   [`!result.includes('"')`, String.raw`return s.replace(/(?<!\\)"/g, '');`],
   ['result === s', "return s.replace(/[^a]/gu, '-');"],
   ['result.length <= s.length', String.raw`return s.replace(/(\u{61})(b+)/gu, '$2$1$1');`],
+  ['result === s', String.raw`return s.replace(/\p{L}+/gu, '-');`],
 ] as const;
 test('rejects contracts that some replacement breaks, and marks the counterexample', async () => {
   const report = await check(wrong.map(print).join(''));
@@ -203,16 +206,108 @@ test.each([
   await expectProofPair({ source, property, replacement, witness });
 });
 
-const form = 'A function as the replacement is supported only as (match) => open + match + close';
+// The replacement is a function, also one that changes something outside it.
+const spell = `const spell = (character: string) => (character === '|' ? 'bar' : 'backslash');\n`;
 test.each([
-  ["return s.replaceAll('a', () => v);", form],
-  ["return s.replaceAll('a', (m) => m.trim());", form],
-  ["return s.replaceAll('a', (m) => { return m; });", form],
-  ["return s.replaceAll('a', function (m) { return m; });", form],
-  ["return s.replaceAll('a', (m, k: number) => m + v);", form],
-  ["return s.replaceAll('a', (...m) => v + m);", form],
-  ["return s.replaceAll('a', (m = v) => v + m);", form],
-  ["const n = s.length; return s.replaceAll('a', (m) => m + n);", 'Expected string, got'],
+  // #2445
+  [
+    'return s.replace(/a(b+)/g, (_match, group: string) => group);',
+    "s.includes('a') || result === s",
+    'result === s',
+    {},
+  ],
+  [
+    'return s.replace(/a(b+)/, (_match, group: string) => group);',
+    "s !== 'xabb' || result === 'xbb'",
+    "s !== 'xabb' || result === 'xb'",
+    { s: '"xabb"', $result: '"xbb"' },
+  ],
+  // #2565
+  [
+    String.raw`return s.replace(/[|\\]/g, spell);`,
+    "s !== '' || result === ''",
+    "s !== '|' || result !== 'bar'",
+    { s: '"|"', $result: '"bar"' },
+  ],
+  // #2731
+  ["return s.replace(new RegExp('/:' + s), () => '');", "implies(s === '', result === '')", 'result === s', {}],
+  ["return s.replace(new RegExp('a' + s, 'g'), (m) => m + '!');", 'true', 'result === s', {}],
+  // #2468
+  ['return s.replace(/a/g, (c) => c.toUpperCase());', "!result.includes('a')", "!result.includes('A')", {}],
+  // A `$` in the text of a function is an ordinary character.
+  [
+    "return s.replaceAll('a', () => '$&');",
+    "s !== 'aa' || result === '$&$&'",
+    "s !== 'aa' || result === 'aa'",
+    { s: '"aa"', $result: '"$&$&"' },
+  ],
+  // A group that is not in the match.
+  [
+    "return s.replace(/a(b)?/, (_m, b?: string) => { if (b === undefined) return 'none'; return b; });",
+    "s.includes('a') || result === s",
+    "result !== 'none'",
+    {},
+  ],
+  // The function runs only if there is a match, and once without the g flag.
+  [
+    'let n = 0; s.replace(/a/, (m) => { n++; return m; }); return String(n);',
+    "result === (s.includes('a') ? '1' : '0')",
+    "result === '1'",
+    {},
+  ],
+  [
+    'let last = s; s.replace(/a+/g, (m) => { last = m; return m; }); return last;',
+    "s.includes('a') || result === s",
+    'result === s',
+    {},
+  ],
+  [
+    'let n = 0; const r = s.replace(/a+/g, (m) => { if (m.length > 2) return m; n = 1; return m; }); return n === 0 ? s : r;',
+    "s.includes('a') || result === s",
+    "result !== ''",
+    {},
+  ],
+] as const)('proves and refutes %s', async (body, property, replacement, witness) => {
+  const source = `${body.includes('spell') ? spell : ''}/** @ensures target: ${property} */\nexport function subject(s: string): string { ${body} }\n`;
+  await expectProofPair({ source, property, replacement, witness });
+});
+
+test('counts the matches', async () => {
+  const source = String.raw`/** @ensures target: result >= 0 */
+export const subject = (path: string): number => {
+  let n = 0
+  path.replace(/\{\w+\}/g, (match) => { n++; return match })
+  return n
+}
+`;
+  await expectProofPair({ source, property: 'result >= 0', replacement: 'result <= 1', witness: {} });
+  // Each match is a step, so the bound holds only without the g flag.
+  const once = source.replace('/g,', '/,').replace('result >= 0', 'result <= 1');
+  await expectProofPair({ source: once, property: 'result <= 1', replacement: 'result <= 0', witness: {} });
+});
+
+const changes = 'A replacement function that changes something outside it has to be written in the call';
+test.each([
+  [
+    "return s.replaceAll('a', (m, k: number) => m + v);",
+    'A replacement function can take only the match and the groups',
+  ],
+  ["return s.replaceAll('a', (...m) => v + m);", 'Only simple required parameters'],
+  ["return s.replaceAll('a', (m = v) => v + m);", 'Only simple required parameters'],
+  ['return s.replace(/a(b)?/g, (_m, b: string) => b.trim());', 'This group may be undefined'],
+  ["const r = t === '' ? s.replace(/a/g, (m) => { v = m; return m; }) : v; return r;", changes],
+  [
+    'let n = 0; const f = (m: string) => { n++; return m; }; return s.replace(/a/g, f);',
+    'A function inside a function cannot assign',
+  ],
+  [
+    'let n = 0; const r = s.replace(/a/g, (m) => (n++, m)); return r + n;',
+    'A function inside a function cannot assign',
+  ],
+  [
+    'let n = 0; const r = s.replace(/a/g, (m) => { while (true) { n++; return m; } }); return r;',
+    'A return inside a loop or a switch',
+  ],
   ["const r = s.replaceAll('a', (m) => m + later); const later = ''; return r;", "unsupported variable 'later'"],
   ['return s.replaceAll(/a|(?:b\\b)*/g, v);', 'an assertion in a repeated group'],
   ['return s.replaceAll(/a+/, v);', 'replaceAll throws a TypeError without the g flag'],
@@ -220,6 +315,23 @@ test.each([
   const report = await check(print(['true', body]));
   expect(report.verified).toEqual([]);
   expect(report.messages.join('\n')).toContain(message);
+});
+
+test('needs a measure for a replacement function that calls itself', async () => {
+  const report = await check('export function f(s: string): string { return s.replace(/a/, f); }');
+  expect(report).toMatchObject({ verified: [], messages: ['Recursive call to f requires decreases'] });
+});
+
+test('takes only the form with the whole match in a contract', async () => {
+  const report = await check(print(["result === s.replaceAll('a', (m) => m.trim())", 'return s;']));
+  expect(report.messages.join('\n')).toContain('supported only as (match) => open + match + close');
+});
+
+test('checks the precondition of a function that gets the match', async () => {
+  const report = await check(
+    `/** @requires s.length > 1 */\nfunction long(s: string): string { return s; }\n${print(['true', 'return s.replace(/a+/g, long);'])}`,
+  );
+  expect(report).toMatchObject({ verified: ['long'], messages: ['Precondition failed calling long'] });
 });
 
 test('keeps the g flag in a runtime check', async () => {
@@ -377,3 +489,29 @@ export function lines(s: string, keep: boolean): readonly string[] {
   expect(removedUnit('/\\r\\n?/', '\r')).toBeUndefined();
   expect(removedUnit('/^\\r\\n?/', '\n')).toBeUndefined();
 });
+test('never proves another text than Node.js gives for a replacement function', async () => {
+  const calls = [
+    "s.replace(/a/g, (m) => m + '$&')",
+    "s.replace(/a+/g, (m) => m.trim() + '<')",
+    "s.replace(/a|bb/g, (m) => (m === 'a' ? '' : m))",
+    "s.replace(/a(b*)/, (_, b: string) => b + '-')",
+    "s.replace(/(a)|b/, (_, a?: string) => a ?? 'none')",
+    "s.replace(/x*/g, () => '-')",
+    's.replace(/^b/g, (m) => m + m)',
+    "s.replaceAll('ab', (m) => m.slice(1))",
+    "s.replaceAll('', (m) => m + '-')",
+    "s.replace(new RegExp(t, 'g'), (m) => m.slice(1))",
+  ];
+  const lines = calls.flatMap((call, k) =>
+    ['', 'a', 'ab', 'bb', 'aabb', 'abab'].map((s, n) => {
+      const code = call.replaceAll(/\??: string/g, '');
+      // oxlint-disable-next-line no-new-func
+      const value = new Function('s', 't', `return ${code};`)(s, 'b') as string;
+      return `/** @requires s === ${JSON.stringify(s)} && t === 'b'\n * @ensures result !== ${JSON.stringify(value)} */\nexport function f${k}_${n}(s: string, t: string): string { return ${call}; }`;
+    }),
+  );
+  const report = await check(lines.join('\n'));
+  expect(report.verified).toEqual([]);
+  expect(report.messages).toHaveLength(lines.length);
+  expect(new Set(report.messages)).toEqual(new Set(['Postcondition failed']));
+}, 300_000);

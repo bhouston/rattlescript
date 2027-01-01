@@ -125,6 +125,8 @@ Each summary has the `file`, `line` and `column` of the function or method in yo
 - At least one explicit postcondition other than literal `true` on every checked executable function that returns a value, including private and imported helpers. A return refinement alone does not qualify.
 - Void functions, specification functions and lemmas are exempt.
 - A missing guarantee is a diagnostic with exit code 1, and `build` emits nothing.
+- In isolated mode a JavaScript file with a leading `// @flow` or `/* @flow */` comment can use ordinary parameter types, return types and local type aliases shared by Flow and TypeScript. VerifyScript checks these annotations with TypeScript. Flow-specific syntax and Flow's own type checking are outside this support.
+
 - In isolated mode the policy applies to the selected projections and counts the original JSDoc tags, including guarantees about writes. Unannotated methods outside that selection remain unchecked.
 - It tests only that a clause is present. Other tautologies and incomplete specifications still pass.
 

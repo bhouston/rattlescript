@@ -24,6 +24,8 @@ export async function balance(p: Promise<bigint>): Promise<bigint> {
 
 In a JavaScript file, declare the types with `@param {Promise<bigint>} p` and `@returns {Promise<bigint>}`. A top-level `const balance = async (p: Promise<bigint>): Promise<bigint> => ...` is checked in the same way, also with [a type on the constant](functions.md#arrow-functions-with-a-type-on-the-constant).
 
+- A standalone async function with scalar parameters may take one additional input. It can test an `AbortSignal` with `if (signal.aborted)`, call a parameter of type `(name: string) => Promise<void>` with `await wait(name);`, or leave a `string | Uint8Array` parameter unused. A signal can give different answers and a callback can reject. Other checked functions cannot call a function using this support.
+
 - `await p` gives any value of the type of the promise. Each `await` gives a value of its own, also two of the same parameter. Await once and keep the value in a `const`.
 - A rejected promise throws at the `await`. A `try` around it reaches its `catch` and `finally`, and the function is listed as one that [may throw](statements.md#functions-that-throw).
 - `await f(x)` is a call. The caller must meet the `@requires` of the async function `f` and learns its `@ensures` about the value. If `f` can throw, so can the `await`. `f` can also be a function with `@trusted` or of a package that [gives a promise](../contracts.md#a-function-that-gives-a-promise).
@@ -68,6 +70,8 @@ This checks the consumer alone. Calls to a function taking an iterator and a nes
 
 ## Async generators
 
+A synchronous TypeScript `function*` with an explicit `Generator<T>` result checks each yield in the same way. A loop still needs to terminate. For example, `for (let i = 0; i < n; i++) yield i;` needs an upper bound on `n` that keeps the increment safe.
+
 A top-level `async function*` can supply such a loop. Its `@ensures` describes each value that it yields, and `result` is that value. The loop calls it directly and learns the guarantee about each value.
 
 ```ts
@@ -103,10 +107,10 @@ export async function sum(): Promise<bigint> {
 
 **Limits.**
 
-- The result type is `AsyncGenerator<T>`, `AsyncIterableIterator<T>` or `AsyncIterable<T>`, where `T` is `number`, `bigint`, `boolean` or `string`. A parameter can only be a number, a bigint, a boolean or a string. So the body of `parseSseStream` in [axios-eventsource](../case-studies/axios-eventsource.md), which reads a stream, is unsupported.
+- The result type is `AsyncGenerator<T>`, `AsyncIterableIterator<T>` or `AsyncIterable<T>`, where `T` is `number`, `bigint`, `boolean`, `string` or a record of these types. Yield each record as a fresh literal in field order. A parameter can only be a number, a bigint, a boolean or a string. So the body of `parseSseStream` in [axios-eventsource](../case-studies/axios-eventsource.md), which reads a stream, is unsupported.
 - `yield x;` is a statement of its own. The value of a `yield`, `yield*` and `return x` are rejected.
-- Only `for await (const x of steps(...))` can call a generator. A generator in a local, as an argument or in a method of a class is rejected, and so is a call of `next`.
-- Generators without `async`, inside a function, in a class, with `@trusted` or with type parameters are rejected.
+- Only `for await (const x of steps(...))` can call a generator, and only for an async generator of scalars. A generator in a local, as an argument or in a method of a class is rejected, and so is a call of `next`.
+- Generators inside a function, in a class, with `@trusted` or with type parameters are rejected.
 
 ## Promise.all
 

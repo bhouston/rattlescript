@@ -211,7 +211,7 @@ test('an impossible value of a power is no failure', async () => {
 
 test('other powers stay unsupported', async () => {
   for (const [body, numericMode] of [
-    ['3 ** x', 'mixed'],
+    ['1 ** x', 'mixed'],
     ['2 ** -1075', 'mixed'],
     ['2 ** 1024', 'mixed'],
     ['(-2) ** x', 'mixed'],
@@ -229,4 +229,48 @@ test('a spread argument and another Math are no power of two', async () => {
     '/** @ensures result === 8 */\nexport function f(Math: { pow(a: number, b: number): number }): number { return Math.pow(2, 3); }',
   ])
     expect((await check(source)).verified).toEqual([]);
+});
+
+test('a loop can join four groups of seven bits', async () => {
+  expect(
+    await check(`/**
+ * @requires digits.length <= 4
+ * @ensures range: result >= 0 && result <= 268435455
+ */
+export function join(digits: Uint8Array): number {
+  let value = 0;
+  let shift = 0;
+  /** @invariant Number.isInteger(i) && i >= 0 && i <= digits.length && shift === 7 * i && Number.isSafeInteger(value) && value >= 0 && value < 2 ** shift */
+  for (let i = 0; i < digits.length; i++) {
+    value += (digits[i]! & 0x7f) * 2 ** shift;
+    shift += 7;
+  }
+  return value;
+}
+`),
+  ).toEqual({ verified: ['join'], messages: [] });
+});
+
+test('adding a shifted digit uses the next power as a strict upper bound', async () => {
+  await expectProofPair({
+    source: `import type { int } from '@verifyscript/core';
+/** @requires shift === 7 && digit === 127 && value === 127 && Number.isSafeInteger(value) && value < 2 ** shift
+ * @ensures target: Number.isSafeInteger(result) && result < 2 ** (shift + 7) */
+export function subject(value: number, digit: int, shift: int): number {
+  return value + (digit & 127) * 2 ** shift;
+}`,
+    property: 'Number.isSafeInteger(result) && result < 2 ** (shift + 7)',
+    replacement: 'result < 16383',
+    witness: { shift: '7', digit: '127', value: '127' },
+  });
+});
+
+test('a product outside the safe range can lose a unit before a subtraction', async () => {
+  const source = `/** @requires n === 52
+ * @ensures result === 0 */
+export function lost(n: int): number {
+  return (1 + 2 * 2 ** n) - 2 * 2 ** n;
+}`;
+  expect(await check(source)).toEqual({ verified: ['lost'], messages: [] });
+  expect((await check(source.replace('result === 0', 'result === 1'))).messages).toEqual(['Postcondition failed']);
 });

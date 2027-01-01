@@ -95,7 +95,7 @@ const isCalculated = (node: Access): node is ts.ElementAccessExpression =>
 const sameElements =
   'An index that is not a literal needs an array with a fixed length whose elements all have one scalar type';
 
-const isAt = (index: Expr, place: number): Expr => ({
+const isAt = (index: Expr, place: number | string): Expr => ({
   kind: 'binary',
   op: '===',
   left: index,
@@ -1205,7 +1205,7 @@ export class ObjectWrites {
       return { value, shape };
     };
 
-    /** The element of an array with a fixed length at an index that is not a literal. All elements need one sort. */
+    /** A computed read of a fixed tuple or record. Prove the key belongs to the shape before selecting a field. */
     const elementAt = (
       lowering: Lowering,
       node: Access,
@@ -1216,7 +1216,11 @@ export class ObjectWrites {
     ): Typed => {
       const loc = location(node);
       const [object, at] = [lowering.freshCallbackBinding(), lowering.freshCallbackBinding()];
+      const names = shape.map((field) => field.name);
+      const tuple = isPair(shape);
+      const matches = (i: number) => isAt({ kind: 'var', name: at, loc }, tuple ? i : names[i]!);
       const fields = shape.map(({ name }) => this.field(shape, name, node));
+      if (!fields.length) fail(node, 'Expected at least one field for a computed read');
       const { sort } = fields[0]!;
       if (fields.some((field) => !!field.shape || field.sort !== sort)) fail(node, sameElements);
       const body = shape
@@ -1229,14 +1233,16 @@ export class ObjectWrites {
         }))
         .reduceRight((rest, yes, i) => ({
           kind: 'conditional',
-          test: isAt({ kind: 'var', name: at, loc }, i),
+          test: matches(i),
           yes,
           else: rest,
           loc,
         }));
       const check = {
-        expr: within({ kind: 'var', name: at, loc }, shape.length),
-        message: 'Array index out of bounds',
+        expr: shape
+          .map((_, i) => matches(i))
+          .reduce((left, right): Expr => ({ kind: 'binary', op: '||', left, right, loc })),
+        message: tuple ? 'Array index out of bounds' : 'The key must name a field of the object',
       };
       const inner: Expr = { kind: 'binding', name: at, value: index, check, body, loc };
       return { sort, expr: { kind: 'binding', name: object, value: owner, body: inner, loc } };
@@ -1265,6 +1271,10 @@ export class ObjectWrites {
         return elementAt(lowering, node, value.expr, shape, index, mode.entry);
       }
       if (view) return readView(lowering, node, scope, mode, value.expr, view);
+      if (isCalculated(node)) {
+        const key = lowering.expected(node.argumentExpression, scope, mode, 'string');
+        return elementAt(lowering, node, value.expr, shape, key, mode.entry);
+      }
       const key = keyOf(node);
       if (isPair(shape) && key === 'length')
         return { sort: 'number', expr: { kind: 'literal', value: shape.length, loc: location(node) } };
