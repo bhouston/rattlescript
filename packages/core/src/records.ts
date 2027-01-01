@@ -1280,14 +1280,19 @@ function scalarField(
  * The fields 0, 1, … of an array with a fixed length, such as `readonly [number, number]`. Undefined for any other type.
  * No other object has a field with such a name.
  */
-export function pairShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
+export function pairShape(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  result = false,
+): Shape | undefined {
   if (!type) return;
   if (
     ts.isParenthesizedTypeNode(type) ||
     (ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword)
   )
-    return pairShape(type.type, checker, policy);
-  if (!ts.isTupleTypeNode(type)) return pairShape(aliased(type, checker), checker, policy);
+    return pairShape(type.type, checker, policy, result);
+  if (!ts.isTupleTypeNode(type)) return pairShape(aliased(type, checker), checker, policy, result);
   if (!type.elements.length) unsupported(type, 'An array that is always empty is unsupported');
   return type.elements.map((element, i) => {
     const named = ts.isNamedTupleMember(element);
@@ -1306,6 +1311,8 @@ export function pairShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker
     const numericType = numericAnnotationName(value, checker);
     const sort = numericSort(numericType);
     if (sort) return { name, sort: admit(sort), ...refined(numericType) };
+    if (result && ts.isFunctionTypeNode(own) && !policy.method && !policy.changes)
+      return { name, sort: [], callback: true };
     return scalarField(name, own, {}, { written: value, names, admit }, checker, policy);
   });
 }
