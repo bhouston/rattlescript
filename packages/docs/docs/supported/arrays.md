@@ -390,9 +390,9 @@ A typed array read or write can advance a cursor field, as in `this.bytes[this.p
 **Limits.**
 
 - A read from a `Uint8Array` parameter needs a proof that the index is in bounds. The exceptions are the same as for an array of numbers, such as `!bytes[0]` and `bytes[0] || 0`.
-- A function can read `length`, use `every`, `some` and `for...of` on a `Uint8Array` parameter, and pass it to a checked function with such a parameter. A read gives an integer from 0 to 255.
+- A function can read `length` and elements and use `every`, `some` and `for...of` on numeric typed array parameters. A `Float32Array` or `Float64Array` read can give `NaN`. A `Uint8Array` read gives an integer from 0 to 255. A function can pass bytes to a checked function with a `Uint8Array` parameter, including in safe-integer mode.
 - The type can also be `Uint8Array | readonly number[]`, which allows the same reads. Tests such as `Array.isArray` and `instanceof` are unsupported there.
-- `at`, `includes`, `indexOf`, `byteLength` and `byteOffset` use the contracts of the [es pack](../contracts.md). A function with one of these cannot use `every` or `some`, or pass the array on.
+- `at`, `includes`, `indexOf`, `byteLength` and `byteOffset` use the contracts of the [es pack](../contracts.md). For `Uint8Array`, `Int8Array` and `Uint8ClampedArray`, `byteLength` equals `length`. A function with one of these operations cannot use `every` or `some`, or pass the array on.
 - A function can write to an element, make an array with `new Uint8Array(length)`, and return one, also of the other kinds of numbers. A write needs a proof that the index is in bounds, and converts the number as at run time.
 - `bytes.fill(value, start, end)` and `bytes.set(source, offset)` work as statements. `bytes.slice(start, end)` and `new Uint8Array(source)` need a `const` or a `return`. A source is an array literal or a typed array of the same kind.
 - VerifyScript rejects a Node.js `Buffer` argument for a `Uint8Array` parameter even though TypeScript allows it. `Buffer.slice` shares the original memory, while `Uint8Array.slice` copies it. `Buffer.fill` can throw for positions that `Uint8Array.fill` adjusts to fit.

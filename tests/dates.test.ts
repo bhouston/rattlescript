@@ -36,6 +36,29 @@ const before = 'return +new Date(d) < +new Date(e);';
 const both = 'd: DateArg<Date> & {}, e: DateArg<Date> & {}';
 
 // Each contract with a wrong one for the same code.
+test('omitted duration fields leave a date unchanged', async () => {
+  const source = `interface Duration {
+  hours?: number;
+  minutes?: number;
+  seconds?: number;
+}
+
+/** @ensures implies(duration.hours === undefined && duration.minutes === undefined && duration.seconds === undefined, Number.isNaN(+date) || +result === +date) */
+export function add(date: Date, duration: Duration): Date {
+  const { hours = 0, minutes = 0, seconds = 0 } = duration;
+  const minutesToAdd = minutes + hours * 60;
+  const secondsToAdd = seconds + minutesToAdd * 60;
+  return new Date(+date + secondsToAdd * 1000);
+}
+`;
+  expect(await check(source)).toEqual({ verified: ['add'], messages: [] });
+  const wrong = source.replace('+result === +date', '+result !== +date');
+  const result = await verify(save({ 'offset.ts': wrong }));
+  expect(result.diagnostics).toMatchObject([
+    { message: 'Postcondition failed', line: 7, counterexample: { 'duration.seconds': 'undefined' } },
+  ]);
+});
+
 test.each([
   ['d: Date', 'return +d;', 'Object.is(result, d.getTime())', 'result === d.getTime()'],
   ['d: Date', 'return d.valueOf();', 'Object.is(result, +d) && !Object.is(result, -0)', 'result >= 0'],
@@ -54,6 +77,12 @@ test.each([
     'return d instanceof Date ? d.getTime() : d;',
     "typeof d !== 'number' || Object.is(result, d)",
     "typeof d === 'number' || result > 0",
+  ],
+  [
+    'd: Date | number | string',
+    'return +d;',
+    "(typeof d !== 'number' || Object.is(result, d)) && (!(d instanceof Date) || Object.is(result, d.getTime()))",
+    "typeof d !== 'number' || result === d",
   ],
   ['d: Date', 'const e: Date | string = d; return +e;', 'Object.is(result, +d)', 'result !== +d'],
   ['d: unknown', 'return d instanceof Date ? +d : 0;', '!!d || result === 0', 'result === 0'],
@@ -853,3 +882,11 @@ export function subject(): number { return epoch; }`);
     expect(result.messages.join(' ')).toContain('whose value is unknown');
   },
 );
+
+test('a cast cannot hide a bigint from unary plus on a Date union', async () => {
+  const result = await check(`/** @requires typeof x === 'bigint'
+ * @ensures true */
+export function fromAny(x:any):number {return +(x as number|string|Date);}`);
+  expect(result.verified).toEqual([]);
+  expect(result.messages).toContain('Unary plus requires a Date, a number or a string here');
+});
