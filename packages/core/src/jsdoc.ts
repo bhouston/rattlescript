@@ -818,15 +818,54 @@ function typedClauses(source: ts.SourceFile): string | undefined {
   return chars?.join('');
 }
 
+/** Turn adjacent line comments into a block when a logical operator explicitly
+ * continues a condition. The existing block reader checks attachment and syntax. */
+function continuedLines(source: ts.SourceFile) {
+  const { text } = source;
+  if (!/\/\/[ \t]*@(?:requires|ensures)\b/i.test(text)) return;
+  let chars: string[] | undefined;
+  for (const statement of source.statements) {
+    if (!(ts.isFunctionDeclaration(statement) && statement.body) && !boundArrow(statement)) continue;
+    const ranges = ts.getLeadingCommentRanges(text, statement.pos) ?? [];
+    for (const [index, first] of ranges.entries()) {
+      if (first.kind !== ts.SyntaxKind.SingleLineCommentTrivia) continue;
+      const head = text.slice(first.pos + 2, first.end);
+      if (!/^[ \t]+@(?:requires|ensures)\b[^@]+$/i.test(head) || head.includes('*/')) continue;
+      let end = first.end;
+      for (let i = index + 1; i < ranges.length; i++) {
+        const next = ranges[i]!;
+        if (
+          next.kind !== ts.SyntaxKind.SingleLineCommentTrivia ||
+          !/^(?:\r\n|\n)[ \t]*$/.test(text.slice(end, next.pos))
+        )
+          break;
+        const body = text.slice(next.pos + 2, next.end);
+        if (!body.trim() || /^\s*\*/.test(body) || /@|\*\//.test(body)) break;
+        if (!/(?:&&|\|\|)\s*$/.test(text.slice(first.pos, end)) && !/^\s*(?:&&|\|\|)/.test(body)) break;
+        chars ??= text.split('');
+        chars.fill(' ', next.pos, next.pos + 2);
+        end = next.end;
+      }
+      if (chars && end !== first.end) {
+        chars[first.pos + 1] = '*';
+        chars[end - 1] += '*/';
+      }
+    }
+  }
+  return chars?.join('');
+}
+
 /**
  * Normalize only attached preconditions and postconditions. Keep the width of
  * each tag so type errors and counterexamples still point into the input.
  */
 export function contractSpelling(input: ts.SourceFile): string | undefined {
   if (!/@(?:requires|ensures)\b/i.test(input.text)) return;
-  const typed = typedClauses(input);
+  const continued = continuedLines(input);
   const parse = (text: string) => ts.createSourceFile(input.fileName, text, ts.ScriptTarget.ES2022, true);
-  const signed = typed ? parse(typed) : input;
+  const blocks = continued ? parse(continued) : input;
+  const typed = typedClauses(blocks);
+  const signed = typed ? parse(typed) : blocks;
   const attached = attachedClauses(signed);
   const source = attached ? parse(attached) : signed;
   let chars: string[] | undefined;
@@ -843,7 +882,7 @@ export function contractSpelling(input: ts.SourceFile): string | undefined {
       if (colon) chars[word.end + colon[0].length - 1] = ' ';
     }
   }
-  return chars?.join('') ?? attached ?? typed;
+  return chars?.join('') ?? attached ?? typed ?? continued;
 }
 
 // The members of these objects do not use `this`.

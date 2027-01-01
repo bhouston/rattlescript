@@ -61,6 +61,8 @@ export function clamp(x, low, high) {
 }
 ```
 
+In `jsdoc.ts`, `continuedLines` joins consecutive line comments where a trailing or leading `&&` or `||` continues a precondition or postcondition. It preserves the expression positions and leaves new tags separate.
+
 For top-level preconditions and postconditions, `bodyClause` in `contract-expression.ts` blanks line breaks and leading comment stars without changing expression offsets. A break inside a literal still fails the expression check. The real insertion is on one line, the original comment stays in place, and an import of the markers is appended to the file. The result carries an `original` function that maps a position in the rewritten text back to the user's file and restores the label `inRange`.
 
 **Constant functions.** In JavaScript and TypeScript, `boundExpressions` rewrites a simple function expression as an arrow if it cannot observe the change of receiver, arguments or private name. For `const f: F = ((x) => x) as F`, it blanks out the repeated cast so TypeScript checks the arrow against the binding type. Both rewrites preserve the positions of the body and its contracts.
