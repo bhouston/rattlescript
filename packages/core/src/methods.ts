@@ -292,6 +292,18 @@ export const plainClass = (node: ts.Node): node is ts.ClassDeclaration =>
 export function uncheckedPart(cls: ts.ClassDeclaration) {
   if (ts.getDecorators(cls)) return 'has a decorator';
   for (const m of cls.members) {
+    // A string index of unknown adds no runtime state or typed fields.
+    // Keep references to indexed receivers out of method bodies and contracts.
+    if (
+      ts.isIndexSignatureDeclaration(m) &&
+      m.type.kind === ts.SyntaxKind.UnknownKeyword &&
+      m.parameters[0]?.type?.kind === ts.SyntaxKind.StringKeyword &&
+      !m.modifiers?.length &&
+      !hasContractTag(m) &&
+      !contains(cls, (node) => node.kind === ts.SyntaxKind.ThisKeyword) &&
+      ![cls, ...cls.members].some((member) => ts.getJSDocTags(member).some((tag) => /\bthis\b/.test(tag.getText())))
+    )
+      continue;
     if (ts.isClassStaticBlockDeclaration(m)) return 'has a static block';
     if (ts.isIndexSignatureDeclaration(m)) return 'has an index signature';
     if (m.name && ts.isComputedPropertyName(m.name) && !registrySymbol(m.name))
@@ -2408,7 +2420,7 @@ export class Methods {
     if (wrong) throw new Error(wrong);
     this.checkMember(cls, member, cls, true);
     for (const { computed } of this.writers([cls]))
-      if (computed.some((target) => !freshObject(target)))
+      if (computed.some((target) => !freshObject(target) && this.registryWrite(member)?.left.expression !== target))
         throw new Error(label + ' may be replaced by a computed write');
     return member;
   }
@@ -2425,6 +2437,83 @@ export class Methods {
   statics(type: ClassRef): StaticScope {
     const cls = stable(this.resolve(type));
     return this.checked?.statics ? this.checked.statics(cls) : { cls, files: this.program() };
+  }
+
+  /** A static method stores one instance in an initially empty registry.
+   * Its key and value are plain parameters. No code can replace the registry
+   * or supply a different one through an override. */
+  registryWrite(method: ts.MethodDeclaration) {
+    const cls = method.parent;
+    if (
+      !ts.isClassDeclaration(cls) ||
+      !cls.name ||
+      !isStaticMember(method) ||
+      !method.body ||
+      cls.members.some(ts.isAccessor)
+    )
+      return;
+    const [first, last, moreStatements] = method.body.statements;
+    if (
+      !first ||
+      !last ||
+      moreStatements ||
+      !ts.isExpressionStatement(first) ||
+      !ts.isReturnStatement(last) ||
+      !last.expression ||
+      !ts.isIdentifier(last.expression)
+    )
+      return;
+    const write = first.expression;
+    if (
+      !ts.isBinaryExpression(write) ||
+      write.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !ts.isElementAccessExpression(write.left) ||
+      !ts.isIdentifier(write.right)
+    )
+      return;
+    const entry = write.left;
+    const target = entry.expression;
+    if (
+      !ts.isPropertyAccessExpression(target) ||
+      target.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+      !ts.isIdentifier(entry.argumentExpression) ||
+      last.expression.text !== entry.argumentExpression.text
+    )
+      return;
+    const key = target.name.text;
+    const [field, ...more] = cls.members.filter((m) => isStaticMember(m) && m.name && couldBe(m.name, key));
+    if (
+      !field ||
+      more.length ||
+      cls.members.find(isStaticMember) !== field ||
+      !ts.isPropertyDeclaration(field) ||
+      !field.initializer ||
+      !ts.isObjectLiteralExpression(field.initializer) ||
+      field.initializer.properties.length ||
+      ts.getDecorators(field)?.length ||
+      cls.heritageClauses ||
+      [...this.subclasses(cls, () => true)].length
+    )
+      return;
+    const type = commentType(field);
+    const index = enclosingParameter(entry.argumentExpression);
+    const value = enclosingParameter(write.right);
+    if (
+      !type ||
+      !ts.isTypeReferenceNode(type) ||
+      type.typeName.getText() !== 'Record' ||
+      type.typeArguments?.length !== 2 ||
+      type.typeArguments[0]!.kind !== ts.SyntaxKind.StringKeyword ||
+      type.typeArguments[1]!.getText() !== cls.name.text ||
+      !index ||
+      commentType(index)?.kind !== ts.SyntaxKind.StringKeyword ||
+      !value ||
+      commentType(value)?.getText() !== cls.name.text
+    )
+      return;
+    for (const writes of this.writers([cls]))
+      if (writes.properties.has(key) || writes.changesPrototype || writes.unnamed.some((t) => t !== target)) return;
+    return { left: entry, write };
   }
 
   /** Only a direct assignment on a known class can call a setter. */
@@ -3176,11 +3265,27 @@ export class Methods {
       reassigned(name)
     )
       return false;
+    // A plain write of a numeric literal into a dictionary field cannot
+    // install a replacement predicate. Even if another receiver supplies
+    // Array itself, calling the number would throw before reaching the store.
+    const numericEntry = (target: ts.Expression) => {
+      if (!ts.isPropertyAccessExpression(target) || target.expression.kind !== ts.SyntaxKind.ThisKeyword) return false;
+      const entry = target.parent;
+      const write = entry.parent;
+      return (
+        ts.isElementAccessExpression(entry) &&
+        entry.expression === target &&
+        ts.isBinaryExpression(write) &&
+        write.left === entry &&
+        write.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isNumericLiteral(write.right)
+      );
+    };
     for (const file of this.filesOf(cls)) {
       const writes = moduleWrites(file);
       if (
         writes.properties.has('isArray') ||
-        writes.computed.length ||
+        writes.computed.some((target) => !numericEntry(target)) ||
         writes.bindings.has('Array') ||
         writes.globals.has('Array')
       )

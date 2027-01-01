@@ -422,6 +422,40 @@ class Geometry {
   copy(other) { this.index = other.index; return this; }
 }`;
 
+test('a numeric dictionary entry in a base class preserves the Array.isArray guard (#3041)', async () => {
+  const code = `class Dispatcher {
+    constructor() {
+      /** @type {Object<string, float64>} */
+      this.counts = {};
+    }
+    /** @param {string} type */
+    start(type) { this.counts[type] = 1; }
+  }
+  class Attribute { constructor() { this.size = 0; } }
+  class Geometry extends Dispatcher {
+    constructor() {
+      super();
+      /** @type {?Attribute} */
+      this.index = null;
+    }
+    /** @param {Array<float64>|Attribute} index */
+    setIndex(index) {
+      if (Array.isArray(index)) this.index = null;
+      else this.index = index;
+    }
+    /** @return {?Attribute}
+     * @ensures target: result === this.index */
+    getIndex() { return this.index; }
+  }`;
+  expect(await check(code)).toEqual({ verified: ['Geometry.getIndex'], diagnostics: [] });
+  const bad = await check(code.replace('result === this.index', 'result !== this.index'));
+  expect(bad.diagnostics).toMatchObject([
+    { message: 'Postcondition failed', line: 22, clause: 'target', counterexample: expect.any(Object) },
+  ]);
+  const replacement = await check(code.replace('this.counts[type] = 1;', 'this.counts[type] = () => false;'));
+  expect(replacement.diagnostics).toMatchObject([{ message: expect.stringContaining('has another type') }]);
+});
+
 test('a non-array branch stores the class member of a union', async () => {
   expect(await check(geometry)).toEqual({ verified: ['Geometry.copy'], diagnostics: [] });
   for (const bad of [
@@ -500,6 +534,27 @@ test('a derived geometry sees the replacement made by its base class', async () 
   expect(tested.diagnostics).toEqual([]);
   expect(tested.verified).toContain('Derived.copy');
   expect((await check(source.replace('super.copy(source);', ''))).verified).not.toContain('Derived.copy');
+});
+
+test('a write to a class parameter calls its setter on that instance (#3055)', async () => {
+  const code = `export class Vector {
+    constructor() { this.z = 0; }
+    get width() { return this.z; }
+    set width(value) { this.z = value; }
+  }
+  export class Target {
+    constructor() { this.size = 0; }
+    /** @param {Vector} target
+     * @ensures targetValue: Object.is(target.z, this.size) */
+    getSize(target) { target.width = this.size; }
+  }`;
+  expect(await check(code)).toEqual({ verified: ['Target.getSize'], diagnostics: [] });
+  const wrong = await check(code.replace('Object.is', '!Object.is'));
+  expect(wrong.diagnostics).toMatchObject([
+    { line: 9, clause: 'targetValue', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  const override = await check(code + '\nclass Child extends Vector { set width(value) { this.z = 0; } }');
+  expect(override.diagnostics).toMatchObject([{ message: expect.stringContaining('Vector.width is overridden') }]);
 });
 
 test('a nested void call preserves all six input coordinates unless a source aliases an earlier destination', async () => {

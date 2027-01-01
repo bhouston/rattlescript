@@ -922,6 +922,16 @@ function lowerWith(
       return rest.length === 1 && node.types.length === 2 ? orNull(declaredType(rest[0])) : undefined;
     }
     const type = namedType(node);
+    // The dictionary can be stored by identity. It declares no readable fields.
+    if (
+      type &&
+      globalName(type) === 'Record' &&
+      ts.isTypeReferenceNode(node) &&
+      node.typeArguments?.length === 2 &&
+      node.typeArguments[0]!.kind === ts.SyntaxKind.StringKeyword &&
+      node.typeArguments[1]!.kind === ts.SyntaxKind.AnyKeyword
+    )
+      return { sort: 'object', known: true, type: { file: node.getSourceFile(), name: '<object>', record: new Map() } };
     const elements = type?.element;
     if (elements && !elements.element && !elements.generic && methods.classDeclaration(elements))
       return { sort: 'object', array: true, elements, known: true };
@@ -5269,6 +5279,16 @@ function lowerWith(
       const operator = assignment ? node.operatorToken.kind : node.operator;
       const op = compoundOperator(operator);
       if (!op && operator !== ts.SyntaxKind.EqualsToken) return;
+      // Static registry contents are opaque. Only a standalone method can
+      // write the registry, so no caller can assume that it stays unchanged.
+      if (
+        !expanded &&
+        !part &&
+        ts.isMethodDeclaration(method) &&
+        ts.isElementAccessExpression(left) &&
+        methods.registryWrite(method)?.write.getText() === node.getText()
+      )
+        return [];
       if (!op && ts.isPropertyAccessExpression(left) && isEmptyArray(right)) {
         const stored = storedArrays.get(left);
         const sort = stored && scope.get(stored.name);
@@ -5292,14 +5312,16 @@ function lowerWith(
       if (!op && ts.isPropertyAccessExpression(left)) {
         const resized = left.name.text === 'length' && resize(lowering, left, [right], scope);
         if (resized) return resized;
-        if (
-          assignment &&
-          left.expression.kind === ts.SyntaxKind.ThisKeyword &&
-          self.object?.type &&
-          isMethod &&
-          ts.isMethodDeclaration(method)
-        ) {
-          const setter = methods.setter(self.object.type, left.name.text);
+        if (assignment && isMethod && ts.isMethodDeclaration(method)) {
+          const receiver = left.expression;
+          const object =
+            receiver.kind === ts.SyntaxKind.ThisKeyword
+              ? self.object
+              : ts.isIdentifier(receiver) &&
+                  declaration.parameters.some((p) => checker.getSymbolAtLocation(receiver)?.valueDeclaration === p)
+                ? objects.get(lowering.irName(receiver))
+                : undefined;
+          const setter = object?.type && methods.setter(object.type, left.name.text);
           if (setter) {
             const { expr } = call(lowering, node, scope, {}, true, setter);
             return [{ kind: 'const', name: '#call' + temporaries++, expr, loc: location(node) }];

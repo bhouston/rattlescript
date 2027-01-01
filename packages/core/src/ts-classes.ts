@@ -870,6 +870,10 @@ export function classesAsJavaScript(
         remove(member);
         continue;
       }
+      if (ts.isIndexSignatureDeclaration(member)) {
+        remove(member);
+        continue;
+      }
       modifiers(member);
       // The value of a static field is code of the module, which `context` restates.
       const dropped = ts.isPropertyDeclaration(member) && isStaticMember(member) && member.initializer;

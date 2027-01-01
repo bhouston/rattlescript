@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
+import { expectProofPair } from './proof-pair.js';
 import { type Options, verifyWithAssumptions, verifyWithTests } from '../packages/core/src/verify.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'verifyscript-routing-'));
@@ -543,6 +544,28 @@ test('the error checks of a contract are known in a method, unless the file has 
     'c.ts': own + 'function withinAbsolute(a: number, b: number, c: number) { return true; }',
   });
   expect(shadowed.verified).toEqual([]);
+});
+
+test('a method independent of its receiver can coexist with a string index (#2196)', async () => {
+  const source = `export class Context {
+    [name: string]: unknown
+    /** @ensures target: result === (name === 'webgl') */
+    hasExtension(name: string): boolean { return name === 'webgl'; }
+  }`;
+  await expectProofPair({
+    source,
+    name: 'Context.hasExtension',
+    property: "result === (name === 'webgl')",
+    replacement: "result !== (name === 'webgl')",
+    witness: {},
+  });
+  for (const other of [
+    source.replace("return name === 'webgl'", 'return this[name] === true'),
+    source.replace('target: result', 'target: this[name] === result'),
+  ]) {
+    const report = await check({ 'indexed.ts': other });
+    expect(report.messages).toContainEqual(expect.stringContaining('has an index signature'));
+  }
 });
 
 test('preconditions use earlier scalar snapshots both at entry and at calls', async () => {

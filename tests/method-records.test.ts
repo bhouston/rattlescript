@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
+import { expectProofPair } from './proof-pair.js';
 import { verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-method-records-'));
@@ -284,6 +285,28 @@ test.each([
   },
   200_000,
 );
+
+test('a method stores a dictionary by identity without reading an entry (#2958)', async () => {
+  const source = `export class Clip {
+    private duration = 0;
+    private target: Record<string, any> = {};
+    /** @ensures target: Object.is(this.duration, duration) && this.target === target */
+    to(target: Record<string, any>, duration: number): this {
+      this.target = target;
+      this.duration = duration;
+      return this;
+    }
+  }`;
+  await expectProofPair({
+    source,
+    name: 'Clip.to',
+    property: 'Object.is(this.duration, duration) && this.target === target',
+    replacement: 'this.target !== target',
+    witness: {},
+  });
+  const read = await check(source.replace('this.duration = duration;', 'this.duration = target.duration;'));
+  expect(read.messages).toContainEqual(expect.stringContaining('elements of the type any in target.duration'));
+});
 
 test('a second field or a parameter can be the same array', async () => {
   const { verified, messages } = await check(`${head}  more: Item[] = [];
