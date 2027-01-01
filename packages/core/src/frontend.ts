@@ -296,6 +296,7 @@ import {
   constructedValue,
   asksTypeof,
   known,
+  markerClass,
   messageOf,
   typeTest,
   unknownRead,
@@ -3969,6 +3970,7 @@ export function lower(
       // The methods of a class do not matter to a function that reads its fields.
       for (const part of cls ? classFieldTypes(d, checker) : all) checkNames(part, seen);
     };
+    if (markerClass(node, checker)) return;
     const error = inheritedError(node, checker);
     if (error && files.has(error.getSourceFile())) {
       // Changing the class's prototype can replace the constructor that super calls.
