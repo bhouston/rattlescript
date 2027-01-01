@@ -144,7 +144,7 @@ import {
 import { setsField, structural } from './class-fields.js';
 import { constant, importsOne, type Constants } from './module-scope.js';
 import { memberKey, moduleWrites, wrapper } from './module-writes.js';
-import { builtinUse, staticChange, staticValue } from './patches.js';
+import { builtinUse, privateCounter, staticChange, staticValue } from './patches.js';
 import { arrayArgument, instantiation } from './lower-calls.js';
 import { recordResult } from './record-results.js';
 import { jsdocFields, maybeOf, members, presentType } from './records.js';
@@ -4777,8 +4777,24 @@ function lowerWith(
       return statements;
     }
 
+    const counter =
+      fn.sort === 'float64' &&
+      ts.isMethodDeclaration(method) &&
+      isStaticMember(method) &&
+      ts.isIdentifier(method.name) &&
+      method.body &&
+      [1, 3].includes(method.body.statements.length) &&
+      privateCounter(methods.statics(type), method.name.text);
+
     function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined {
       const loc = location(node);
+      if (counter && node.parent === declaration.body) {
+        if (!ts.isReturnStatement(node)) return [];
+        fn.standaloneEffect = 'increments a private static field';
+        const name = '#' + counter;
+        if (!fn.params.some((p) => p.name === name)) fn.params.push({ name, sort: 'float64' });
+        return [{ kind: 'return', expr: { kind: 'var', name, loc }, loc }];
+      }
       const keeping = kept.size && keptStore(node);
       if (keeping && kept.has(keeping.value.text)) {
         const { name } = keeping.target;
