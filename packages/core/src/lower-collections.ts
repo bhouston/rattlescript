@@ -1,6 +1,6 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
-import { allKinds, annotatedCollection, collectionSort } from './declared-sorts.js';
+import { stringSetIdentity, allKinds, annotatedCollection, collectionSort } from './declared-sorts.js';
 import type { Expr, Scalar, Shape, Sort, Stmt } from '@verifyscript/ir';
 import {
   elementSort,
@@ -134,11 +134,63 @@ export function mapEntry(
   );
 }
 
+/** An opaque set has a fixed membership relation. The inner argument runs
+ * only on a hit, just as with an optional property access. */
+function nestedMembership(
+  lowering: Lowering,
+  node: ts.CallExpression,
+  member: ts.PropertyAccessExpression,
+  scope: Scope,
+  mode: Mode,
+) {
+  const get = member.expression;
+  if (
+    !member.questionDotToken ||
+    node.questionDotToken ||
+    member.name.text !== 'has' ||
+    !ts.isCallExpression(get) ||
+    !ts.isPropertyAccessExpression(get.expression) ||
+    get.expression.name.text !== 'get' ||
+    get.questionDotToken ||
+    get.expression.questionDotToken
+  )
+    return;
+  const map = lowering.mapOf(get.expression.expression);
+  if (!map || (map.sort as Shape)[1]?.sort !== stringSetIdentity) return;
+  if (node.arguments.length !== 1 || ts.isSpreadElement(node.arguments[0]!))
+    fail(node, 'Expected has(name) with one string argument');
+  const loc = location(node);
+  const [key, value] = leaves(map.name + '[]', map.sort as Shape);
+  return lookup(
+    lowering,
+    node,
+    scope,
+    mode,
+    { kind: 'plain' },
+    'boolean',
+    () => search(lowering, get, scope, mode, key!.name, arrayOf(key!.sort as Scalar), 'position', true),
+    (index) => ({
+      present: inside({ name: map.name + '[]', sort: map.sort, index }, loc),
+      value: {
+        kind: 'apply',
+        sort: 'boolean',
+        name: '#stringSetHas',
+        args: [read(value!.name, index, loc), lowering.expected(node.arguments[0]!, scope, mode, 'string')],
+        loc,
+      },
+    }),
+  );
+}
+
 /** `m.size` or `m.has(k)` of a Map parameter. Any other use of its name has a message. */
 export function mapRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   if (lowering.mapOf(node)) return fail(node, mapUses);
   const callee = ts.isCallExpression(node) ? node.expression : node;
   if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
+  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(callee)) {
+    const nested = nestedMembership(lowering, node, callee, scope, mode);
+    if (nested) return nested;
+  }
   const map = lowering.mapOf(callee.expression);
   if (!map) return;
   const { name, sort } = firstField(map);
