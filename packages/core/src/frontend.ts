@@ -1598,6 +1598,66 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
     );
     return [{ loc, kind: 'return', expr: { kind: 'literal', loc, value: true }, fields }];
   }
+  if (
+    fn.sort === 'unknown' &&
+    ts.isCallExpression(value) &&
+    !ts.isOptionalChain(value) &&
+    !value.arguments.length &&
+    ts.isPropertyAccessExpression(value.expression) &&
+    value.expression.name.text === 'values' &&
+    ts.isIdentifier(value.expression.expression) &&
+    lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(value.expression.expression)) &&
+    builtIn(lowering.checker.getResolvedSignature(value)?.declaration) &&
+    isArray(scope.get(lowering.irName(value.expression.expression)))
+  ) {
+    // A values iterator can keep the input alive. Its contents are opaque,
+    // and no claim about consuming the iterator follows from construction.
+    return [
+      {
+        kind: 'return',
+        loc,
+        expr: { kind: 'apply', name: '#iteratorObject', args: [], sort: 'unknown', fresh: true, loc },
+      },
+    ];
+  }
+  // The structural ArrayLike type permits a missing index even when
+  // length is positive. An optional numeric result can represent either case.
+  if (
+    (fn.sort === 'number|undefined' || fn.sort === 'float64|undefined') &&
+    ts.isElementAccessExpression(value) &&
+    ts.isIdentifier(value.expression) &&
+    ts.isNumericLiteral(value.argumentExpression)
+  ) {
+    const { checker } = lowering;
+    const source = checker.getSymbolAtLocation(value.expression)?.valueDeclaration;
+    if (
+      source &&
+      ts.isParameter(source) &&
+      source.parent === lowering.declaration &&
+      source.type &&
+      ts.isTypeReferenceNode(source.type) &&
+      !source.questionToken &&
+      arrayLikeShape(source.type, checker, lowering.policy) &&
+      source.type.typeArguments?.[0]?.kind === ts.SyntaxKind.NumberKeyword
+    ) {
+      const sort = fn.sort === 'number|undefined' ? 'number' : 'float64';
+      const read: Typed = { sort, expr: { kind: 'apply', name: '#arrayLikeValue', sort, fresh: true, loc, args: [] } };
+      const test: Expr = { kind: 'apply', name: '#arrayLikePresent', sort: 'boolean', fresh: true, loc, args: [] };
+      return [
+        {
+          kind: 'return',
+          loc,
+          expr: {
+            kind: 'conditional',
+            loc,
+            test,
+            yes: convert(read, fn.sort, value),
+            else: convert(nothing(undefined, loc), fn.sort, value),
+          },
+        },
+      ];
+    }
+  }
   if (fn.fresh) refuseShared(lowering, value, scope);
   return [{ loc, kind: 'return', expr: lowering.expected(value, scope, executable, fn.sort) }];
 }
@@ -4271,6 +4331,15 @@ export function lower(
           const id = parameterName(param, true).text;
           if (param.dotDotDotToken) {
             firstOrder(param, 'Rest parameters');
+            // Rest collects the supplied iterators into a dense list. It does
+            // not advance them. Keep each iterator opaque.
+            const listType = checker.getTypeAtLocation(param);
+            const item =
+              checker.isArrayType(listType) && checker.getIndexTypeOfType(listType, ts.IndexKind.Number)?.getSymbol();
+            if (!external && !trusted && item && item.name === 'Iterator' && builtIn(item.declarations?.[0])) {
+              params.push({ name: id, sort: 'unknown[]' });
+              continue;
+            }
             const rows =
               !external &&
               ts.isFunctionDeclaration(node) &&
@@ -4449,6 +4518,23 @@ export function lower(
           if (!external && !trusted && !param.initializer && !param.dotDotDotToken && opaquePlatformInput(given)) {
             params.push({ name: id, sort: 'unknown' });
             continue;
+          }
+          if (!trusted && !external && type && ts.isUnionTypeNode(type) && !param.initializer && !param.questionToken) {
+            const alternatives = type.types.filter(
+              (t) => !(checker.getTypeFromTypeNode(t).flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined)),
+            );
+            if (alternatives.length > 1 && alternatives.every((t) => arrayLikeShape(t, checker, numericPolicy))) {
+              firstOrder(param, 'ArrayLike unions');
+              const shape = arrayLikeShape(alternatives[0], checker, numericPolicy)!;
+              const nil = nilOf(given);
+              const record = {
+                sort: shape,
+                ...((nil.null || nil.undefined) && { nil: nullable('boolean', nil) as Nullable }),
+              };
+              records.push({ name: id, ...record });
+              params.push(...objectLeaves(id, record));
+              continue;
+            }
           }
           const union = scalarUnion(given, undefined, true);
           if ((external || trusted) && union?.split('|').includes('Function'))
@@ -4781,8 +4867,16 @@ export function lower(
           !external &&
           resultSymbol?.name === 'PropertyDescriptor' &&
           resultSymbol.declarations?.every(builtIn);
+        const iteratorResult =
+          plain &&
+          !external &&
+          !trusted &&
+          !givesPromise(node) &&
+          result.getSymbol()?.name === 'IteratorObject' &&
+          builtIn(result.getSymbol()?.declarations?.[0]);
         const whole =
           descriptor ||
+          iteratorResult ||
           sentinel ||
           !!projection ||
           identityResult ||
@@ -4965,7 +5059,7 @@ export function lower(
               ? 'number'
               : returnsVoid || fields
                 ? (object?.nil ?? 'boolean')
-                : descriptor || sentinel || scalarOrArray || lookup
+                : descriptor || iteratorResult || sentinel || scalarOrArray || lookup
                   ? 'unknown'
                   : projection
                     ? scalarSort(checker.getTypeFromTypeNode(projection), node, projection, checker, numericPolicy)
