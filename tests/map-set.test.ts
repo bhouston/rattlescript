@@ -647,6 +647,10 @@ export function hasUnsafeKeySegment(path: string): boolean {
       counterexample: { path: expect.any(String) },
     },
   ]);
-  const changed = source.replace('return path', 'unsafe.clear(); return path');
-  expect((await messages(changed, 'ts'))[0]).toMatch(/split/);
+  const changed = source
+    .replace('@ensures', "@requires path === 'prototype'\n * @ensures")
+    .replace('return path', 'unsafe.clear(); return path');
+  expect((await check(changed, 'ts')).diagnostics).toMatchObject([
+    { clause: 'parts', line: 2, message: 'Postcondition failed', counterexample: { path: '"prototype"' } },
+  ]);
 });
