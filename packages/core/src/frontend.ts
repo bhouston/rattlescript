@@ -4164,7 +4164,9 @@ export function lower(
   let text: Unsupported | undefined;
   const assigned = new Map<string, ts.Node>();
   const written = new Map<ts.SourceFile, Unsupported | ModuleWrites>();
-  const script = sources.some((file) => !isModule(file, checker));
+  // Even a fully lowered script can replace a built-in just by declaring a global function.
+  const scripts = sources.filter((file) => !isModule(file, checker));
+  const script = scripts.length > 0;
   // The bodies that a report lists as trusted. A function that was rejected is code like any other.
   const trustedCode = new Set<ts.Node>([
     ...trustedElsewhere,
@@ -4175,7 +4177,9 @@ export function lower(
         )),
   ]);
   // The names of the functions are only looked at if a file was rejected, so any of them can have such code.
-  for (const file of projected ? [] : new Set([...(statementsOnly ? sources : unread), ...loaded, ...elsewhere]))
+  for (const file of projected
+    ? []
+    : new Set([...(statementsOnly ? sources : unread), ...scripts, ...loaded, ...elsewhere]))
     try {
       if (elsewhere.has(file)) readable(file);
       assignments(file, (id) => {

@@ -1032,6 +1032,14 @@ export function set(this: any, x: any) { this.Math = x; }
     expect(verified.includes('abs')).toBe(verifies);
   });
 
+  test('a fully lowered script can shadow a built-in', async () => {
+    const { verified } = await all({
+      's.ts': 'function Math() {}',
+      'b.ts': `import './s.js';\n${abs}`,
+    });
+    expect(verified).not.toContain('abs');
+  });
+
   test.each([
     ['function Math() {}', []],
     ['var Math = { abs: () => -7 };', []],
