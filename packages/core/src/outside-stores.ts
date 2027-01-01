@@ -276,26 +276,36 @@ export function outsideStores(
     a === b || mayDerive(a, b, checker) || mayDerive(b, a, checker);
   const constraint = (type: ts.Type) => checker.getBaseConstraintOfType(type) ?? type;
   const typeOf = (node: ts.Node) => constraint(typeAt(node, checker));
-  const memberNames = new Map<ts.Type, { all: Set<string>; required: string[] }>();
+  type Tag = { name: string; value: string | number };
+  const memberNames = new Map<ts.Type, { all: Map<string, ts.Symbol>; required: ts.Symbol[]; tags?: Tag[] }>();
   const namesIn = (type: ts.Type) => {
     let names = memberNames.get(type);
     if (!names) {
       const members = type.getProperties();
       const required = members.filter((p) => !(p.flags & ts.SymbolFlags.Optional) && !(p.name in Object.prototype));
-      names = { all: new Set(members.map((p) => p.name)), required: required.map((p) => p.name) };
+      names = { all: new Map(members.map((p) => [p.name, p])), required };
       memberNames.set(type, names);
     }
     return names;
   };
   /**
-   * Whether a plain object type has no member of a name that another one requires, so that it cannot be assigned to it.
+   * Whether a plain object type lacks a required member or gives it a different literal tag.
    * TypeScript keeps each answer, which is too much for all the pairs of a large project.
    */
   const lacks = (from: ts.Type, to: ts.Type) => {
     if (!(from.flags & to.flags & ts.TypeFlags.Object) || from.getCallSignatures().length) return false;
     if (from.getConstructSignatures().length || openMapped(from)) return false;
     const { all } = namesIn(from);
-    return namesIn(to).required.some((name) => !all.has(name));
+    const target = namesIn(to);
+    if (target.required.some(({ name }) => !all.has(name))) return true;
+    target.tags ??= target.required.flatMap((member) => {
+      const type = checker.getTypeOfSymbol(member);
+      return type.isStringLiteral() || type.isNumberLiteral() ? [{ name: member.name, value: type.value }] : [];
+    });
+    return target.tags.some(({ name, value }) => {
+      const type = checker.getTypeOfSymbol(all.get(name)!);
+      return (type.isStringLiteral() || type.isNumberLiteral()) && value !== type.value;
+    });
   };
   const assignable = (from: ts.Type, to: ts.Type) => !lacks(from, to) && checker.isTypeAssignableTo(from, to);
   const fits = (a: ts.Type, b: ts.Type) => assignable(a, b) || assignable(b, a);
@@ -601,7 +611,7 @@ export function outsideStores(
     if (!dictionary(other)) return overlaps(type, other);
     if (type.isUnion()) return type.types.some((t) => sees(t, other));
     if (type.isIntersection()) return type.types.every((t) => sees(t, other));
-    if (checker.isTypeAssignableTo(other, type)) return true;
+    if (assignable(other, type)) return true;
     // `Record<string, T>` can be any dictionary with values that fit `T`.
     const [value, own] = [type.getStringIndexType(), other.getStringIndexType()];
     const limit = value && partsOf(value).find(({ flags }) => flags & ts.TypeFlags.Instantiable);
