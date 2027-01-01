@@ -50,6 +50,10 @@ In a comment, write `@ensures n > 0`.
 
 - A guarantee of a function without a result cannot mention `result`.
 
+## Fill a record before returning it
+
+In a JavaScript function, you can start a result with `const env = /** @type {Environment} */ ({});` when `Environment` is the declared return type. Assign each required scalar field once from a parameter of its type, as in `env.la = la;`, and end with `return env;`. Keep the assignments together. Reading a field, copying the object or calling a function before returning it is unsupported here.
+
 ## Parameter defaults
 
 A default is a constant expression, which can read the parameters before it. In a function that [changes an object](../vts/records.md#change-a-record), use a scalar literal such as `distance: number = 0`.
