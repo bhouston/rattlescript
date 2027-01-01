@@ -667,13 +667,19 @@ export class Answering {
           }
           const all = this.ctx.And(...premises, q.formula, ...problem.relaxFacts, ...limits.map(({ facts }) => facts));
           const tests = limits.flatMap(({ tests: each }) => each);
-          const relaxed = this.ctx.substitute(all, ...problem.relaxed, ...forms(tests));
-          if ((await apart([relaxed as Bool])) === 'unsat') return 'unsat';
+          // A guard can compare the integer projection while a bound compares the original float.
+          // Restate both together before replacing the comparisons by their integer forms.
+          const original =
+            problem.hasGuardedIntegers && (limits.length || problem.relaxFacts.length)
+              ? (restate(this.ctx, [all])?.formulas[0] ?? all)
+              : all;
+          const relaxed = this.ctx.substitute(original, ...problem.relaxed, ...forms(tests)) as Bool;
+          if ((await apart([relaxed])) === 'unsat') return 'unsat';
           const unit = new this.ctx.Solver();
           try {
             const steps = problem.relaxFacts.length ? resourceLimits.quotient : resourceLimits.unit;
             limitSolver(unit, steps, timeoutMs);
-            unit.add(relaxed as Bool);
+            unit.add(relaxed);
             const outcome = await attempt('boolean', steps, () => unit.check(), unit);
             if (outcome === 'unsat') return outcome;
             const model = outcome === 'sat' && limits.length && !tape ? modelOf(unit) : undefined;
@@ -924,17 +930,15 @@ export class Answering {
           if (goals || q.coverage) await record(q);
           continue;
         }
+        const expensive = (facts: Bool[]) =>
+          rootInCall(facts) ||
+          (problem.hasExpensiveMath && facts.some((f) => f.sexpr().includes('fp.roundToIntegral')));
         const earlier = [...solver.assertions()];
-        // Saving assertions with push() can already expand a square root inside a call.
+        // Saving assertions with push() can already expand a square root or rounding inside a call.
         // Add those assumptions inside the scope of the goal instead. This lets the
         // order proof and concrete samples run before the solver needs the circuit.
         const deferAssumptions =
-          !tape &&
-          !q.expectSat &&
-          !q.library &&
-          !requireCertificates &&
-          problem.hasExpensiveMath &&
-          rootInCall(earlier);
+          !tape && !q.expectSat && !q.library && !requireCertificates && problem.hasExpensiveMath && expensive(earlier);
         if (deferAssumptions) {
           solver.reset();
           limitSolver(solver, budget, timeoutMs);
@@ -1124,7 +1128,7 @@ export class Answering {
                 return order === 'unknown' ? weaker(approximate(ctx, copies), 'restated') : order;
               });
         // The circuit of a square root in a call can use all the memory, even in the first steps. So the easier forms come first.
-        const early = easier && rootInCall(facts);
+        const early = easier && expensive(facts);
         if (status === 'unknown' && early) status = await rounded();
         if (status === 'unknown' && early) {
           status = await restated(facts);

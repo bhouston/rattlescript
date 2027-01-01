@@ -281,6 +281,20 @@ JavaScript's [Number type](https://tc39.es/ecma262/#sec-ecmascript-language-type
 
 The selected default applies to imported functions too. With `--isolated`, `--mixed` checks only functions, and reports each class with contracts as unsupported. All modes emit ordinary JavaScript.
 
+### Choose a rounding method
+
+A string union can select `floor`, `ceil`, `round` or `trunc`. VerifyScript checks that the key selects one of the listed methods. For a negative fraction between -1 and 0, rounding up produces negative zero.
+
+```ts
+/** @requires -1 < x && x < 0
+ * @ensures method === 'ceil' ? Object.is(result, -0) : result === -1 */
+export function roundNegative(method: 'floor' | 'ceil', x: number): number {
+  return Math[method](x);
+}
+```
+
+Replacing `-0` with `0` in the postcondition fails for `roundNegative('ceil', -0.5)`. Both zeros compare equal with `===`. Use `Object.is` when the sign matters.
+
 ### Supported operations
 
 - `+`, `-`, `*`, `/`, comparisons, numeric `Object.is`, `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger`, `Math.abs`, `Math.sign`, and nonempty `Math.min` and `Math.max`.

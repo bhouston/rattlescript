@@ -712,3 +712,18 @@ export function subject(a: number[], b: number[], view: Uint16Array): void {
     witness: { 'alias.a.b': 'true', 'b.length': '4' },
   });
 });
+
+test.each(['Uint8Array', 'Int8Array', 'Uint8ClampedArray'])('%s byte length guards an element read', async (type) => {
+  await expectProofPair({
+    source: `/** @ensures target: result === data.length */
+    export function subject(data: ${type}): number {return data.byteLength;}
+    /** @ensures implies(result, data.length >= 2) */
+    export function startsWithTwo(data: ${type}): boolean {
+      if(data.byteLength < 2) return false;
+      return data[0] === 1 && data[1] === 2;
+    }`,
+    property: 'result === data.length',
+    replacement: 'result > data.length',
+    witness: {},
+  });
+});

@@ -88,7 +88,7 @@ Start at `lower` near the end of `frontend.ts`. It calls `lowerBody` for each fu
 | `page-state`                     | What a function forgets after it changes a library object                            |
 | `lower-matches`                  | Matches, their groups and loops, and iterators of arrays and `matchAll`              |
 | `lower-replacements`             | The functions that `replace` and `replaceAll` call for each match                    |
-| `lower-dates`                    | `Date`                                                                               |
+| `lower-dates`                    | Dates and unary plus on unions of dates, numbers and strings                         |
 | `lower-calls`                    | Calls                                                                                |
 | `lower-await`                    | Async functions and generators. A promise parameter is a function in the IR          |
 | `lower-unknown`                  | `typeof`, `instanceof` and casts                                                     |
