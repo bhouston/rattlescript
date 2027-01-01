@@ -421,3 +421,25 @@ test('a function passes a literal to a method of a generic class', async () => {
   const changed = read + "\nclass Other extends Grid<'line'|'text'> { mark(): void {this.marks = 2;} }";
   expect((await check(changed)).verified).not.toContain('start');
 });
+
+test('a generated base can intercept reads of a readonly literal field', async () => {
+  const { verified, messages } = await check(`declare function makeBase(): new () => object
+  class Reading extends makeBase() { readonly value: 1 = 1 }
+  /** @ensures result === 1 */
+  export function read(reading: Reading) { return reading.value }`);
+  expect(verified).toEqual([]);
+  expect(messages[0]).toContain('makeBase(). Its constructor can return a Proxy');
+  function makeBase(): new () => object {
+    return class {
+      constructor() {
+        return new Proxy(this, { get: () => 2 });
+      }
+    };
+  }
+  class Reading extends makeBase() {
+    readonly value: 1 = 1;
+  }
+  const reading = new Reading();
+  expect(Object.getOwnPropertyDescriptor(reading, 'value')?.value).toBe(1);
+  expect(reading.value).toBe(2);
+});
