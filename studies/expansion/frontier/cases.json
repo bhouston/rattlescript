@@ -1,0 +1,587 @@
+{
+  "react": {
+    "ref": "5fa7b13dd07f25a1643711078a16f135421854c1",
+    "cases": [
+      {
+        "file": "compiler/packages/babel-plugin-react-compiler/src/HIR/HIR.ts",
+        "name": "isSubPathIgnoringOptionals",
+        "line": 1704,
+        "claim": "!result || subpath.length <= path.length",
+        "holdout": true
+      },
+      {
+        "file": "compiler/packages/babel-plugin-react-compiler/src/HIR/visitors.ts",
+        "name": "mapCallArguments",
+        "line": 669,
+        "claim": "result.length === args.length"
+      },
+      {
+        "file": "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Program.ts",
+        "name": "isConfigError",
+        "line": 152,
+        "claim": "err !== null || !result"
+      },
+      {
+        "file": "compiler/packages/babel-plugin-react-compiler/src/HIR/HIR.ts",
+        "name": "areEqualPaths",
+        "line": 1682,
+        "claim": "!result || a.length === b.length",
+        "holdout": true
+      },
+      {
+        "file": "compiler/packages/babel-plugin-react-compiler/src/HIR/HIR.ts",
+        "name": "isSubPath",
+        "line": 1691,
+        "claim": "subpath.length !== 0 || result",
+        "holdout": true
+      },
+      {
+        "file": "packages/eslint-plugin-react-hooks/src/shared/ReactCompiler.ts",
+        "name": "primaryLocation",
+        "line": 31,
+        "claim": "result !== undefined"
+      },
+      {
+        "file": "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Imports.ts",
+        "name": "isNonNamespacedImport",
+        "line": 332,
+        "claim": "!result || importDeclPath.node.importKind !== 'type'"
+      },
+      {
+        "file": "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Program.ts",
+        "name": "findDirectiveDisablingMemoization",
+        "line": 71,
+        "claim": "directives.length !== 0 || result === null"
+      },
+      {
+        "file": "compiler/packages/babel-plugin-react-compiler/src/Validation/ValidatePreservedManualMemoization.ts",
+        "name": "merge",
+        "line": 135,
+        "claim": "result >= a"
+      },
+      {
+        "file": "packages/react-server/src/ReactFlightServer.js",
+        "name": "fromHex",
+        "line": 8659,
+        "claim": "str !== 'ff' || result === 255"
+      },
+      {
+        "file": "packages/react-server/src/ReactFlightServer.js",
+        "name": "serializeByValueID",
+        "line": 4036,
+        "claim": "result.startsWith('$')"
+      },
+      {
+        "file": "compiler/packages/babel-plugin-react-compiler/src/HIR/HIR.ts",
+        "name": "isStatementBlockKind",
+        "line": 336,
+        "claim": "!result || kind === 'block' || kind === 'catch'",
+        "holdout": true
+      },
+      {
+        "file": "packages/react-client/src/ReactFlightClient.js",
+        "name": "getServerComponentTaskName",
+        "line": 1608,
+        "claim": "result.length >= 3",
+        "holdout": true
+      },
+      {
+        "file": "packages/react-dom-bindings/src/events/plugins/ChangeEventPlugin.js",
+        "name": "getTargetInstForChangeEvent",
+        "line": 124,
+        "claim": "domEventName === 'change' || result === undefined"
+      },
+      {
+        "file": "packages/react-server/src/ReactFlightServer.js",
+        "name": "getHints",
+        "line": 2174,
+        "claim": "result === request.hints"
+      },
+      {
+        "file": "packages/react-server/src/ReactFlightServer.js",
+        "name": "getCache",
+        "line": 2178,
+        "claim": "result === request.cache"
+      },
+      {
+        "file": "packages/react-server/src/ReactFizzServer.js",
+        "name": "getFormState",
+        "line": 6868,
+        "claim": "result === request.formState"
+      },
+      {
+        "file": "packages/react-dom-bindings/src/client/inputValueTracking.js",
+        "name": "getTracker",
+        "line": 38,
+        "claim": "result === node._valueTracker"
+      },
+      {
+        "file": "packages/react-server/src/ReactFizzServer.js",
+        "name": "getRenderState",
+        "line": 6878,
+        "claim": "result === request.renderState"
+      },
+      {
+        "file": "packages/react-reconciler/src/ReactFiberLane.js",
+        "name": "getHighestPriorityPendingLanes",
+        "line": 623,
+        "claim": "root.pendingLanes !== 0 || result === 0",
+        "holdout": true
+      },
+      {
+        "file": "packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js",
+        "name": "getFirstHydratableChild",
+        "line": 4530,
+        "claim": "parentInstance.firstChild !== null || result === null"
+      },
+      {
+        "file": "compiler/packages/babel-plugin-react-compiler/src/HIR/FindContextIdentifiers.ts",
+        "name": "nonNull",
+        "line": 225,
+        "claim": "t.node !== null || !result"
+      },
+      {
+        "file": "packages/eslint-plugin-react-hooks/src/code-path-analysis/code-path-analyzer.js",
+        "name": "isCaseNode",
+        "line": 30,
+        "claim": "node.test !== null || !result"
+      },
+      {
+        "file": "packages/react-server/src/forks/ReactFlightServerConfig.markup.js",
+        "name": "isClientReference",
+        "line": 60,
+        "claim": "reference.$$typeof !== undefined || !result",
+        "holdout": true
+      },
+      {
+        "file": "packages/react-server/src/forks/ReactFlightServerConfig.markup.js",
+        "name": "isServerReference",
+        "line": 64,
+        "claim": "reference.$$typeof !== undefined || !result",
+        "holdout": true
+      },
+      {
+        "file": "packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js",
+        "name": "isFormStateMarkerMatching",
+        "line": 4490,
+        "claim": "markerInstance.data !== 'F' || !result"
+      },
+      {
+        "file": "packages/react-server/src/ReactFlightServerTemporaryReferences.js",
+        "name": "isOpaqueTemporaryReference",
+        "line": 24,
+        "claim": "reference.$$typeof !== undefined || !result",
+        "holdout": true
+      },
+      {
+        "file": "compiler/packages/babel-plugin-react-compiler/src/TypeInference/InferTypes.ts",
+        "name": "equation",
+        "line": 111,
+        "claim": "result.left === left && result.right === right"
+      },
+      {
+        "file": "packages/react-server/src/forks/ReactFlightServerConfig.custom.js",
+        "name": "getChildFormatContext",
+        "line": 44,
+        "claim": "result === parentContext"
+      },
+      {
+        "file": "compiler/packages/babel-plugin-react-compiler/src/Utils/Stack.ts",
+        "name": "create",
+        "line": 37,
+        "claim": "result !== null",
+        "holdout": true
+      }
+    ]
+  },
+  "Understand-Anything": {
+    "ref": "e531ced54617dee01c6a1c215054dd18fd371af8",
+    "cases": [
+      {
+        "file": "understand-anything-plugin/packages/core/src/plugins/extractors/dart-extractor.ts",
+        "name": "findConstructorSignature",
+        "line": 25,
+        "claim": "node.namedChildren.length !== 0 || result === undefined",
+        "holdout": true
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/plugins/parsers/sql-parser.ts",
+        "name": "normalizeName",
+        "line": 30,
+        "claim": "raw.length !== 0 || result.length === 0"
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/plugins/extractors/dart-extractor.ts",
+        "name": "constructorName",
+        "line": 207,
+        "claim": "result === null || result.length > 0",
+        "holdout": true
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/ignore-generator.ts",
+        "name": "isCoveredByDefaults",
+        "line": 236,
+        "claim": "pattern !== 'node_modules' || result"
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/plugins/parsers/dockerfile-parser.ts",
+        "name": "extractStages",
+        "line": 80,
+        "claim": "result.length <= lines.length",
+        "holdout": true
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/plugins/extractors/ruby-dependencies.ts",
+        "name": "constant",
+        "line": 37,
+        "claim": "node.type !== 'constant' || result === node.text"
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/plugins/extractors/kotlin-ast.ts",
+        "name": "kotlinDeclarationName",
+        "line": 20,
+        "claim": "node.type !== 'companion_object' || result !== null"
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/plugins/extractors/kotlin-ast.ts",
+        "name": "kotlinReceiver",
+        "line": 26,
+        "claim": "result !== undefined"
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/containers.ts",
+        "name": "getContainerBasis",
+        "line": 29,
+        "claim": "result.nodes.length <= nodes.length"
+      },
+      {
+        "file": "understand-anything-plugin/packages/dashboard/src/utils/filters.ts",
+        "name": "filterEdges",
+        "line": 57,
+        "claim": "result.length <= edges.length"
+      },
+      {
+        "file": "understand-anything-plugin/packages/dashboard/src/utils/layout.ts",
+        "name": "nodesToElkInput",
+        "line": 86,
+        "claim": "result.edges.length === edges.length",
+        "holdout": true
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/plugins/extractors/java-extractor.ts",
+        "name": "extractScopedIdentifierPath",
+        "line": 68,
+        "claim": "result === node.text"
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/staleness.ts",
+        "name": "parseScalar",
+        "line": 119,
+        "claim": "result.trim() === result"
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/staleness.ts",
+        "name": "uniqueSortedPaths",
+        "line": 132,
+        "claim": "pathGroups.length !== 0 || result.length === 0"
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/staleness.ts",
+        "name": "parseNulDelimitedPaths",
+        "line": 123,
+        "claim": "output.length !== 0 || result.length === 0"
+      },
+      {
+        "file": "understand-anything-plugin/packages/dashboard/src/utils/filters.ts",
+        "name": "getEdgeCategory",
+        "line": 95,
+        "claim": "edgeType !== '' || result === null"
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/plugins/extractors/swift-extractor.ts",
+        "name": "isExported",
+        "line": 86,
+        "claim": "!result || parentExported"
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/plugins/parsers/graphql-parser.ts",
+        "name": "lineRange",
+        "line": 13,
+        "claim": "result.length === 2"
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/plugins/extractors/swift-extractor.ts",
+        "name": "lineRange",
+        "line": 8,
+        "claim": "result[0] === node.startPosition.row + 1"
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/plugins/parsers/block-grammars.ts",
+        "name": "blockLineRange",
+        "line": 42,
+        "claim": "result[1] === node.endPosition.row + 1",
+        "holdout": true
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/plugins/extractors/dart-extractor.ts",
+        "name": "extractFunctionName",
+        "line": 46,
+        "claim": "result !== undefined",
+        "holdout": true
+      },
+      {
+        "file": "understand-anything-plugin/src/graph-cache.ts",
+        "name": "revision",
+        "line": 7,
+        "claim": "result.includes(':')",
+        "holdout": true
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/plugins/parsers/yaml-parser.ts",
+        "name": "scalarText",
+        "line": 12,
+        "claim": "node.value !== null || result === undefined",
+        "holdout": true
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/plugins/extractors/csharp-extractor.ts",
+        "name": "extractNamespaceName",
+        "line": 104,
+        "claim": "result !== undefined"
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/plugins/extractors/kotlin-ast.ts",
+        "name": "kotlinIdentifier",
+        "line": 5,
+        "claim": "result === null || node.type === 'identifier'"
+      },
+      {
+        "file": "understand-anything-plugin/src/analysis-status.ts",
+        "name": "analysisWarning",
+        "line": 23,
+        "claim": "graph.analysis?.status !== 'complete' || result === ''",
+        "holdout": true
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/plugins/symbol-ast.ts",
+        "name": "classExpression",
+        "line": 38,
+        "claim": "!result || node.type === 'class'",
+        "holdout": true
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/plugins/symbol-scopes.ts",
+        "name": "namedScope",
+        "line": 12,
+        "claim": "name === null || name === '' || result.kind === 'class'"
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/staleness.ts",
+        "name": "unknownReason",
+        "line": 153,
+        "claim": "result === fallback || result === 'git-command-timeout'"
+      },
+      {
+        "file": "understand-anything-plugin/packages/core/src/plugins/discovery.ts",
+        "name": "serializePluginConfig",
+        "line": 66,
+        "claim": "result.length > 0"
+      }
+    ]
+  },
+  "t3code": {
+    "ref": "96c7d196e00351efce1be0141e97c15586d1c8c7",
+    "cases": [
+      {
+        "file": "packages/shared/src/model.ts",
+        "name": "cloneSelections",
+        "line": 561,
+        "claim": "result.length === selections.length",
+        "holdout": true
+      },
+      {
+        "file": "packages/shared/src/git.ts",
+        "name": "canonicalRepositoryPath",
+        "line": 186,
+        "claim": "path.length !== 0 || result.length === 0"
+      },
+      {
+        "file": "packages/shared/src/orchestrationV2PendingBackgroundWork.ts",
+        "name": "backgroundWorkNeedsUserAction",
+        "line": 102,
+        "claim": "tasks.length !== 0 || !result",
+        "holdout": true
+      },
+      {
+        "file": "packages/shared/src/readAloud.ts",
+        "name": "readAloudBlockFrom",
+        "line": 1187,
+        "claim": "result === undefined || result.sourceEnd > from",
+        "holdout": true
+      },
+      {
+        "file": "packages/shared/src/readAloud.ts",
+        "name": "splitReadAloudText",
+        "line": 729,
+        "claim": "text.length !== 0 || result.length === 0",
+        "holdout": true
+      },
+      {
+        "file": "packages/shared/src/codexArtifactTemplates.ts",
+        "name": "isCodexArtifactTemplateKind",
+        "line": 47,
+        "claim": "value !== 'document' || result"
+      },
+      {
+        "file": "packages/shared/src/projectScripts.ts",
+        "name": "setupProjectScript",
+        "line": 61,
+        "claim": "scripts.length !== 0 || result === null"
+      },
+      {
+        "file": "packages/shared/src/codexMarkdownDirectives.ts",
+        "name": "textContent",
+        "line": 152,
+        "claim": "node.value == null || result === node.value",
+        "holdout": true
+      },
+      {
+        "file": "packages/shared/src/projectScripts.ts",
+        "name": "settleProjectScript",
+        "line": 65,
+        "claim": "result === null || result.runOnSettle === true"
+      },
+      {
+        "file": "packages/shared/src/thirdPartyLicenses.ts",
+        "name": "findThirdPartyLicenseEntry",
+        "line": 142,
+        "claim": "entries.length !== 0 || result === undefined"
+      },
+      {
+        "file": "packages/shared/src/codexArtifactTemplates.ts",
+        "name": "isCodexArtifactTemplateGalleryKind",
+        "line": 51,
+        "claim": "!result || value === 'imagegen' || value === 'product-design'"
+      },
+      {
+        "file": "packages/shared/src/mobileTheme.ts",
+        "name": "findCustomMobileTheme",
+        "line": 78,
+        "claim": "customThemes.length !== 0 || result === undefined"
+      },
+      {
+        "file": "packages/shared/src/model.ts",
+        "name": "cloneSelection",
+        "line": 192,
+        "claim": "result !== selection",
+        "holdout": true
+      },
+      {
+        "file": "packages/shared/src/markdownLeadingWhitespace.ts",
+        "name": "withValue",
+        "line": 209,
+        "claim": "result.value === value"
+      },
+      {
+        "file": "packages/shared/src/textDirection.ts",
+        "name": "hasRightToLeftLetter",
+        "line": 32,
+        "claim": "text.length !== 0 || !result"
+      },
+      {
+        "file": "packages/shared/src/shell.ts",
+        "name": "resolvePathEnvironmentVariable",
+        "line": 812,
+        "claim": "result !== undefined"
+      },
+      {
+        "file": "packages/shared/src/projectMonogram.ts",
+        "name": "splitGlyphs",
+        "line": 66,
+        "claim": "value.length !== 0 || result.length === 0"
+      },
+      {
+        "file": "packages/shared/src/Array.ts",
+        "name": "copySorted",
+        "line": 1,
+        "claim": "result.length === values.length"
+      },
+      {
+        "file": "packages/shared/src/themeFile.ts",
+        "name": "isReservedThemeId",
+        "line": 93,
+        "claim": "themeId !== 'system' || result"
+      },
+      {
+        "file": "packages/shared/src/shell.ts",
+        "name": "readEnvPath",
+        "line": 808,
+        "claim": "env.PATH == null || result === env.PATH"
+      },
+      {
+        "file": "packages/shared/src/composerTrigger.ts",
+        "name": "isCurrencyAmountQuery",
+        "line": 125,
+        "claim": "query.length !== 0 || !result"
+      },
+      {
+        "file": "packages/shared/src/paletteSearch.ts",
+        "name": "stripCombiningAccents",
+        "line": 194,
+        "claim": "result.length <= word.length"
+      },
+      {
+        "file": "packages/shared/src/path.ts",
+        "name": "fileDisplayName",
+        "line": 234,
+        "claim": "path.length !== 0 || result.length === 0"
+      },
+      {
+        "file": "packages/shared/src/themeFile.ts",
+        "name": "isThemeAppearance",
+        "line": 44,
+        "claim": "value !== 'dark' || result"
+      },
+      {
+        "file": "packages/shared/src/htmlRender.ts",
+        "name": "readHtmlRenderContentHeight",
+        "line": 336,
+        "claim": "data !== null || result === undefined",
+        "holdout": true
+      },
+      {
+        "file": "packages/shared/src/inlineSkills.ts",
+        "name": "formatProviderSkillDisplayName",
+        "line": 6,
+        "claim": "result.length > 0 || skill.name.length === 0",
+        "holdout": true
+      },
+      {
+        "file": "packages/shared/src/pullRequestComposerTrigger.ts",
+        "name": "foldPullRequestCompletionSearch",
+        "line": 139,
+        "claim": "!result.includes('ς')",
+        "holdout": true
+      },
+      {
+        "file": "packages/shared/src/relayAuth.ts",
+        "name": "relayClerkTokenOptions",
+        "line": 84,
+        "claim": "result.skipCache === true",
+        "holdout": true
+      },
+      {
+        "file": "packages/shared/src/relayUrl.ts",
+        "name": "isSecureRelayUrl",
+        "line": 20,
+        "claim": "value !== '' || !result"
+      },
+      {
+        "file": "packages/shared/src/threadSearch.ts",
+        "name": "countThreadSearchOccurrences",
+        "line": 157,
+        "claim": "result >= 0"
+      }
+    ]
+  }
+}
