@@ -7,6 +7,12 @@ sidebar_label: nodemon
 
 [nodemon](https://github.com/remy/nodemon) restarts programs when files change. We extracted fourteen helpers from argument parsing, extension selection, watcher rules and process launch. We also checked the function that compares the types of two settings. We verified **15 of 200 functions and methods** on the study branch.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 15 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                15 |                12 |              0 |     3 |         0 |       0 |
+
 ## Run it yourself
 
 ```sh

@@ -7,6 +7,12 @@ sidebar_label: fastify-file-router
 
 [fastify-file-router](https://github.com/bhouston/fastify-file-router) registers Fastify routes from files and directories, so a file’s location determines the URL of its handler. We verified contracts on **9 of 30 functions** and found that the router could serve excluded files and change a file name.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 9 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    7 |                 2 |                 3 |              1 |     2 |         3 |       0 |
+
 ## Run it yourself
 
 ```sh

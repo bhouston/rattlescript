@@ -7,6 +7,12 @@ sidebar_label: cron-parser
 
 [cron-parser](https://github.com/harrisiirak/cron-parser) reads cron expressions and calculates when they run, with time zones and daylight saving time. We verified contracts on **52 of 234 functions and methods** and found that some hash seeds make a valid expression fail, that a hashed weekday is a Sunday twice as often as any other day, and that setting the current weekday moves a Sunday by a week.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 52 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   21 |                31 |                19 |              1 |    20 |        12 |       0 |
+
 ## Run it yourself
 
 ```sh

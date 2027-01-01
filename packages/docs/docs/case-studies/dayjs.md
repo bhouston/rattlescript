@@ -7,6 +7,12 @@ sidebar_label: Day.js
 
 [Day.js](https://github.com/iamkun/dayjs) implements date, time and duration operations. We verified contracts on **97 of 523 functions and methods**.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 97 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                97 |                53 |              7 |    36 |         1 |       0 |
+
 ## Run it yourself
 
 ```sh

@@ -7,6 +7,14 @@ sidebar_label: tanstack-router-ga4
 
 [tanstack-router-ga4](https://github.com/bhouston/tanstack-router-ga4) connects TanStack Router to Google Analytics 4 and sends a page view when a visitor navigates to a different pathname. We verified contracts on **5 of 11 functions** and found that page views could reach a previous analytics stream.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 5 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    4 |                 0 |                 3 |              0 |     1 |         0 |       1 |
+
+One study proof has no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

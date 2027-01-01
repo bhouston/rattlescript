@@ -7,6 +7,12 @@ sidebar_label: axios-eventsource
 
 [axios-eventsource](https://github.com/bhouston/axios-eventsource) reconnects an HTTP client when a stream of server-sent events ends, tracking the last event ID and the wait before each reconnect. We verified contracts on **7 of 30 functions** and found that reconnect delays, event IDs, abort listeners and authentication were mishandled.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 7 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    3 |                 4 |                 4 |              0 |     3 |         0 |       0 |
+
 ## Run it yourself
 
 ```sh

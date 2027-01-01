@@ -7,6 +7,12 @@ sidebar_label: Pretext
 
 [Pretext](https://github.com/chenglou/pretext) calculates how a browser wraps a text into lines, and how high the text is, without a layout by the browser. We verified contracts on **68 of 228 functions and methods** and found that text with emoji measures too wide if the font size is written as `calc(24px / 2)` or `12PX`.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 68 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   31 |                37 |                17 |              3 |    44 |         4 |       0 |
+
 ## Run it yourself
 
 ```sh

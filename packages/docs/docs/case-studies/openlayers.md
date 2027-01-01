@@ -7,6 +7,14 @@ sidebar_label: OpenLayers
 
 [OpenLayers](https://github.com/openlayers/openlayers) shows interactive maps on web pages and reads many geographic file formats. We verified contracts on **406 of 4,186 functions and methods** and found eleven bugs. For example, the interior point of a polygon can lie outside it, simplifying a polygon with heights can give only `NaN`, and the distance to a circle is measured to its center.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 406 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |               345 |                 6 |              8 |    63 |       268 |      61 |
+
+61 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

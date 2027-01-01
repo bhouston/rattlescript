@@ -7,6 +7,14 @@ sidebar_label: T3 Code
 
 [T3 Code](https://github.com/pingdotgg/t3code) is a graphical interface for AI coding agents, such as Codex and Claude Code. We verified contracts on **259 of 4,185 functions and methods** in its shared package and found three bugs. One removes accents from Greek words even though the function promises to change only Latin letters.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 259 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|  152 |                70 |                25 |              9 |   174 |        14 |      37 |
+
+37 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

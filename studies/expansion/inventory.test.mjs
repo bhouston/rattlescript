@@ -52,17 +52,18 @@ test('resolves virtual TypeScript filenames only for inventoried sources', () =>
   expect(() => checkInventory(cwd, fixture, { ...report, summaries: [other] })).toThrow(/outside production/);
 });
 
+const docs = join(import.meta.dirname, '../../packages/docs');
+const studyPage = (slug) => readFileSync(join(docs, 'docs/case-studies', slug + '.md'), 'utf8');
+
 test('fork manifests, reports, index and homepage agree', () => {
   const projects = JSON.parse(readFileSync(join(import.meta.dirname, 'projects.json'), 'utf8'));
-  const docs = join(import.meta.dirname, '../../packages/docs');
-  const page = (slug) => readFileSync(join(docs, 'docs/case-studies', slug + '.md'), 'utf8');
-  const index = page('index');
+  const index = studyPage('index');
   const checked = [];
   // Adds up the bug tables on the pages that a part of the index lists.
   const count = (text) => {
     const total = { projects: 0, buggy: 0, bugs: 0, functions: 0 };
     for (const [row, slug] of text.matchAll(/^\| \[.+?\]\((.+?)\.md\).*$/gm)) {
-      const body = page(slug);
+      const body = studyPage(slug);
       const [, section = ''] = body.split(/^## Bugs found$/m);
       const affected = Array.from(section.split(/^## /m)[0].matchAll(/^\| \*\*.* \| (.+?) *\|$/gm), (bug) => bug[1]);
       const functions = new Set(affected.join().match(/`[^`]+`/g)).size;
@@ -106,5 +107,35 @@ test('fork manifests, reports, index and homepage agree', () => {
     expect(text).toContain(
       `${forks.bugs} bugs affecting ${forks.functions} functions and methods in ${forks.buggy} of them`,
     );
+  }
+});
+
+const rows = (text) =>
+  text
+    .split('\n')
+    .filter((line) => line.startsWith('|'))
+    .map((line) =>
+      line
+        .slice(1, -1)
+        .trim()
+        .split(/ +\| +/),
+    );
+
+test('each study breaks down the same proofs by level and strength on its page and in the index', () => {
+  const [projects, reviews] = studyPage('index').split('## Proof levels and contract strength');
+  const entries = [...projects.matchAll(/^\| \[(.+?)\]\((.+?)\.md\)/gm)];
+  const counts = rows(reviews).slice(2);
+  expect(counts).toHaveLength(entries.length);
+  for (const [index, [, name, slug]] of entries.entries()) {
+    const body = studyPage(slug);
+    const total = Number(body.match(/\*\*(\d+) of /)[1]);
+    const [title, ...values] = counts[index];
+    expect(title).toBe(name);
+    expect(rows(body.split('## Run it yourself')[0]).at(-1), slug).toEqual(values);
+    expect(values, slug).toHaveLength(7);
+    for (const value of values) expect(value, slug).toMatch(/^\d+$/);
+    const [core, conditional, independent, repeated, loose, undecided, missing] = values.map(Number);
+    expect(core + conditional + missing, slug).toBe(total);
+    expect(independent + repeated + loose + undecided + missing, slug).toBe(total);
   }
 });

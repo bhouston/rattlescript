@@ -7,6 +7,14 @@ sidebar_label: pi
 
 [pi](https://github.com/earendil-works/pi) is an AI coding agent for the terminal. We verified contracts on **191 of 2,004 functions and methods** in five of its folders and found that the edit tool refuses text that is unique in a file, that panels of equal weight get very different sizes, and that inline formulas join a number and a fraction.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 191 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|  104 |                75 |                15 |              5 |   111 |        48 |      12 |
+
+12 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

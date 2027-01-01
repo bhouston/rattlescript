@@ -7,6 +7,12 @@ sidebar_label: Axios
 
 [Axios](https://github.com/axios/axios) is an HTTP client for browsers and Node.js. We verified contracts on **43 of 599 functions and methods**.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 43 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                43 |                12 |              3 |    28 |         0 |       0 |
+
 ## Run it yourself
 
 ```sh

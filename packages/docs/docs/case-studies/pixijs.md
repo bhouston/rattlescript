@@ -7,6 +7,14 @@ sidebar_label: PixiJS
 
 [PixiJS](https://github.com/pixijs/pixijs) is a 2D rendering library for the web that uses shapes such as rectangles to describe the space objects occupy. We verified contracts on **105 of 2,763 functions and methods** and found that a matrix multiplied by itself comes out wrong and that a dot in a query string can make the resolver choose the wrong file.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 105 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   21 |                 8 |                 9 |              3 |    13 |         4 |      76 |
+
+76 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

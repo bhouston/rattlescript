@@ -7,6 +7,14 @@ sidebar_label: Chart.js
 
 [Chart.js](https://github.com/chartjs/Chart.js) draws charts on a canvas. We verified contracts on **187 of 1,507 functions and methods** and found that hidden slices move to other data, that the hover mode `index` misses points on a reversed axis, and that areas in horizontal charts fill to the wrong side.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 187 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   72 |               110 |                25 |             12 |   145 |         0 |       5 |
+
+5 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

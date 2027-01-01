@@ -7,6 +7,14 @@ sidebar_label: Recharts
 
 [Recharts](https://github.com/recharts/recharts) lets React developers build charts from components, with layout helpers that turn chart data into screen coordinates. We verified contracts on **202 of 1,167 functions and methods** and found that interpolation can miss its endpoint.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 202 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   77 |                30 |                34 |             35 |    33 |         5 |      95 |
+
+95 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

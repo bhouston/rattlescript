@@ -7,6 +7,14 @@ sidebar_label: Astryx
 
 [Astryx](https://github.com/meta/astryx) is a design system with React components, charts and a Markdown renderer. We verified contracts on **188 of 2,470 functions and methods** in the code for charts, dates, tables, Markdown and similar calculations. We found 11 bugs. For example, while a Markdown text streams in, everything after `a[0]` disappears from the line, and a list item that starts with `*` shows an extra star at its end.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 188 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   67 |                96 |                19 |              5 |   126 |        13 |      25 |
+
+25 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

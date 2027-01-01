@@ -7,6 +7,12 @@ sidebar_label: zstdify
 
 [zstdify](https://github.com/bhouston/zstdify) compresses and decompresses data with Zstandard in JavaScript and can train a dictionary from examples. We verified contracts on **11 of 172 functions** and found that a 64-byte dictionary limit returned 256 bytes.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 11 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    5 |                 6 |                 6 |              0 |     4 |         1 |       0 |
+
 ## Run it yourself
 
 ```sh

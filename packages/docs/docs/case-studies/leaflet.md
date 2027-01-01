@@ -7,6 +7,12 @@ sidebar_label: Leaflet
 
 [Leaflet](https://github.com/Leaflet/Leaflet) is a library for interactive maps. We verified contracts on **67 of 946 functions and methods** and found that moving the map with a duration of 0 still animates it, and that three unusual inputs give wrong results.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 67 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                67 |                17 |              1 |    46 |         3 |       0 |
+
 ## Run it yourself
 
 ```sh

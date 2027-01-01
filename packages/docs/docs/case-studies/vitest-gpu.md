@@ -7,6 +7,14 @@ sidebar_label: vitest-gpu
 
 [vitest-gpu](https://github.com/bhouston/vitest-gpu) runs WebGL and WebGPU tests in Node.js with Vitest and can compare rendered pixels with a reference image. We verified contracts on **6 of 24 functions and accessors** and found no bugs.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 6 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    2 |                 3 |                 2 |              0 |     0 |         3 |       1 |
+
+One study proof has no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

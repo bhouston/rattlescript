@@ -7,6 +7,14 @@ sidebar_label: Luxon
 
 [Luxon](https://github.com/moment/luxon) is a library for dates, times, durations and time zones in JavaScript. We verified contracts on **74 of 586 functions and methods** and found that `DateTime.utc` changes the options of its caller, that relative times lose a hundredth, and that normalized durations can mix signs.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 74 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                67 |                15 |              3 |    24 |        25 |       7 |
+
+7 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

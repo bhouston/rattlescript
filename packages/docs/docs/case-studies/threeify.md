@@ -7,6 +7,12 @@ sidebar_label: Threeify
 
 [Threeify](https://github.com/bhouston/threeify) provides TypeScript math and rendering tools for 3D graphics. We verified contracts on **8 of 16 functions and methods** in the scalar math and number formatting code. A single small number can turn into two values when the library reads its own output.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 8 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                 8 |                 3 |              0 |     5 |         0 |       0 |
+
 ## Run it yourself
 
 ```sh

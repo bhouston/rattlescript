@@ -7,6 +7,12 @@ sidebar_label: Matter.js
 
 [Matter.js](https://github.com/liabru/matter-js) is a 2D physics engine for the web. We verified contracts on **76 of 359 functions and methods** and found that moving a composite leaves its nested composites behind, that a body with a time scale of 0 gets the position `NaN`, and that nine more inputs give wrong results.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 76 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                76 |                20 |              2 |    28 |        26 |       0 |
+
 ## Run it yourself
 
 ```sh

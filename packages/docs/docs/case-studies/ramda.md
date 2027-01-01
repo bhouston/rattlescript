@@ -7,6 +7,12 @@ sidebar_label: Ramda
 
 [Ramda](https://github.com/ramda/ramda) provides curried functions for working with collections and values. We verified contracts on **72 of 606 functions and methods**.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 72 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                72 |                33 |             15 |    17 |         7 |       0 |
+
 ## Run it yourself
 
 ```sh

@@ -7,6 +7,12 @@ sidebar_label: es-toolkit
 
 [es-toolkit](https://github.com/toss/es-toolkit) provides typed JavaScript utilities for collections, objects and strings. We verified contracts on **178 of 643 functions and methods** and found that `pullAt` can delete the wrong property when it gets a string index.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 178 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|  132 |                46 |                32 |             38 |    88 |        20 |       0 |
+
 ## Run it yourself
 
 ```sh

@@ -7,6 +7,14 @@ sidebar_label: Understand-Anything
 
 [Understand-Anything](https://github.com/KnowifyLab/Understand-Anything) turns a codebase into a graph of its files, functions and concepts, and shows it in a dashboard. We verified contracts on **112 of 1,125 functions and methods** in the core package, the helpers of the dashboard and the source of the plugin. We found 56 bugs. For example, steps of two flows that have the same name become one step in the graph.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 112 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   75 |                22 |                20 |              3 |    51 |        23 |      15 |
+
+15 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

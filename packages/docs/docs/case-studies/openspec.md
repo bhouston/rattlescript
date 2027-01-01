@@ -7,6 +7,14 @@ sidebar_label: OpenSpec
 
 [OpenSpec](https://github.com/Fission-AI/OpenSpec) keeps the specifications of a program as Markdown files, and coding agents propose changes to them. We verified contracts on **141 of 646 functions and methods** in the parsing, validation and generation code. We found 6 bugs. For example, `openspec archive` reports success for a change but keeps a requirement that the change removes.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 141 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   93 |                39 |                15 |              0 |    73 |        44 |       9 |
+
+9 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

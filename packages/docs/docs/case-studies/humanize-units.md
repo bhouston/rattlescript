@@ -7,6 +7,12 @@ sidebar_label: humanize-units
 
 [humanize-units](https://github.com/bhouston/humanize-units) formats numbers with a unit chosen from a table of thresholds, so 1,500 with kilometres at 1,000 and metres at 1 becomes `1.5km`. We verified contracts on **2 of 5 functions**, `selectUnit` and `scaleValue`, and found that conversions lost signs, used linear scales for areas and volumes, and put two prefixes on kilograms.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 2 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                 2 |                 2 |              0 |     0 |         0 |       0 |
+
 ## Run it yourself
 
 ```sh

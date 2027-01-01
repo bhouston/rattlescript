@@ -7,6 +7,14 @@ sidebar_label: React
 
 [React](https://github.com/react/react) is a library for user interfaces. We verified contracts on **298 of 5,778 functions and methods** and found six bugs. For example, a custom composition event can throw before React calls the input handler. React also misses a nesting warning for a `<caption>` outside a table, where hydration fails.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 298 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |               293 |                39 |             76 |   135 |        43 |       5 |
+
+5 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh
