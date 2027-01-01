@@ -3566,11 +3566,19 @@ function lowerWith(
       if (!declared) {
         const value = lowering.expression(right, scope, {});
         if (value.sort !== 'object') fail(right, 'Expected null or an object for the nullable field ' + name);
+        // A required object parameter has a non-null heap reference. Unresolved names can include null.
+        const input = value.expr.kind === 'var' && value.expr.name;
+        const presentInput =
+          value.object?.known &&
+          !value.object.unsure &&
+          input &&
+          params.some((p) => p.name === input && p.sort === 'object' && !p.nullable);
         return [
           { kind: 'const', name: owner.name, expr: object, loc },
           { kind: 'const', name: '#given' + id, expr: value.expr, loc },
-          // A type that is not known here can have null in it.
-          { kind: 'write', object: owner, field, loc },
+          presentInput
+            ? mark(owner, { kind: 'literal', value: 2n, loc })
+            : { kind: 'write', object: owner, field, loc },
         ];
       }
       const place = { object: owner, key: field.replace('.kind', ''), declared, id };
