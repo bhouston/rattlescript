@@ -934,6 +934,28 @@ export function other(n: number): number { return n; }`;
   expect(hidden.diagnostics.map((d) => d.message).join('\n')).toMatch(/suppressions are unsupported/);
 });
 
+test.each([
+  ['__proto__:null, y:1', 'this[k]=options[k]', 'verified'],
+  ['__proto__:null, x:2, y:1', '{this[k]=options[k]}', 'verified'],
+  ['__proto__:null, y:1', 'this[k]=options[k]', 'Postcondition failed', 'result === 2'],
+  ['__proto__:null, x:1', 'this[k]=options[k]', 'can be undefined'],
+  ['__proto__:null, y:1', 'if(a) this[k]=options[k]', 'can be undefined'],
+  ['__proto__:null, y:1', 'this[k]=options[a]', 'can be undefined'],
+  ['__proto__:null, y:undefined', 'this[k]=options[k]', 'can be undefined'],
+  ['__proto__:null, get y(){return 1}', 'this[k]=options[k]', 'can be undefined'],
+  ['y:1', 'this[k]=options[k]', 'can be undefined'],
+] as const)('computed options {%s} copied with %s (%s)', async (fields, store, outcome, post?: string) => {
+  const source = js(
+    `const options={${fields}}; for(const k in options) ${store};`,
+    '/** @type {number} */\n  y;\n  /** @type {number} */\n  x;',
+  );
+  const report = await check(post ? source.replace('result !== result || result <= 0 || result > 0', post) : source, {
+    isolated: true,
+  });
+  if (outcome === 'verified') expect(report).toEqual({ verified: ['C.read'], diagnostics: [] });
+  else expect(report.diagnostics.map((d) => d.message).join()).toContain(outcome);
+});
+
 const unset = /^y can be undefined in a new /;
 const number = '@ensures result !== result || result <= 0 || result > 0';
 const jsReads = (constructor: string, members = '', after = '') => `export class C {
