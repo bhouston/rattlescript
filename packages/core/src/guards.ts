@@ -118,6 +118,7 @@ function predicate(e: Expr): string | undefined {
       const value = predicate(e.operand);
       if (!value) return;
       if (e.test === 'typeof') return `(typeof ${value} === ${JSON.stringify(e.of)})`;
+      if (e.test === 'isView') return `globalThis.ArrayBuffer.isView(${value})`;
       return e.test === 'isArray' ? `globalThis.Array.isArray(${value})` : `(${value} instanceof globalThis.${e.of})`;
     }
     case 'lengthOf': {

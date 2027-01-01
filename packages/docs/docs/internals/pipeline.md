@@ -471,6 +471,8 @@ For a function with result type `any` that always returns an empty object litera
 
 **Type names in templates.** `typeTest` in `lower-unknown.ts` binds the operand of `typeof` once and selects the text with the same tag tests as a comparison. Objects and `null` both give `'object'`.
 
+**Buffer view tests.** `typeTest` recognizes the platform call `ArrayBuffer.isView(value)` and emits an `isView` test. For an unknown input, `classTest` gives each object identity a stable answer. It returns false for primitives and functions. A positive test gives no extra information about element types or lengths. Runtime guards and regression tests emit the platform call.
+
 **Generic type tests.** `tested` in `lower-unknown.ts` gives `typeof` and `Array.isArray` the unknown view of a generic value. The engine uses `anyValue` in `terms.ts` so repeated tests preserve the same tag and identity. A narrowed array length uses `lengthOf`. A relational comparison between generic operands in `scalar.ts` emits a checked conversion to string for each operand. Both obligations must hold where the comparison runs.
 
 For a function parameter or result that admits only `null`, `undefined` or both, `scalarSort` uses a nullable sort without a scalar part. In `Execution.arbitrary` exactly one missing-value flag must hold. A disallowed flag is always false. The checker keeps `void` separate because a callback typed as returning `void` can return a value.
