@@ -153,6 +153,7 @@ import {
   globalRead,
   pagePresence,
   documentTest,
+  elementTest,
   measuredField,
   selectorMatch,
   stopsTimer,
@@ -1107,7 +1108,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       };
   }
   const tested = lowering.nullable
-    ? (objectAnd(lowering, node, scope, mode) ??
+    ? (elementTest(lowering, node, mode) ??
+      objectAnd(lowering, node, scope, mode) ??
       typeTest(lowering, node, scope, mode) ??
       dateValue(lowering, node, scope, mode))
     : asksTypeof(node)
@@ -3718,6 +3720,16 @@ export function lower(
           if (!type) return;
           const view = viewOf(checker.getTypeFromTypeNode(type));
           if (view) return libs.get(view);
+          // NodeListOf<T> refines the item type. Its length is still the NodeList input.
+          if (
+            ts.isTypeReferenceNode(type) &&
+            ts.isIdentifier(type.typeName) &&
+            type.typeName.text === 'NodeListOf' &&
+            checker.getSymbolAtLocation(type.typeName)?.declarations?.every((d) => builtIn(d)) &&
+            libs.has('NodeList') &&
+            packOf(libs.get('NodeList')!.file) === 'dom'
+          )
+            return libs.get('NodeList');
           return ts.isTypeReferenceNode(type) &&
             ts.isIdentifier(type.typeName) &&
             !type.typeArguments &&
