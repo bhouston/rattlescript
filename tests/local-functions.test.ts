@@ -246,6 +246,13 @@ const cases: Case[] = [
     [],
   ],
   [
+    'a local function with statements captures scalar record fields',
+    'f(options: { readonly step: bigint; readonly add: boolean }, x: bigint): bigint { const move = (value: bigint): bigint => { const d = options.step; return options.add ? value + d : value - d; }; return move(x); }',
+    'result === (options.add ? x + options.step : x - options.step)',
+    'result === x',
+    [{ step: 2n, add: true }, 1n],
+  ],
+  [
     'a function with statements that calls another one',
     `f(): bigint {
       const inc = (k: bigint): bigint => { const t = k + 1n; return t; };
@@ -1762,4 +1769,14 @@ test('an omitted tuple element keeps the checks of the local function', async ()
     return end;
   }`;
   expect((await check(code)).messages).toMatch(/bounds/);
+});
+
+test('a local function with statements refuses a nested record capture', async () => {
+  const result = await check(`/** @ensures true */
+  export function f(o: {readonly more:{readonly x:bigint}}):bigint {
+    const g = (): bigint => { const value = o.more.x; return value; };
+    return g();
+  }`);
+  expect(result.verified).not.toContain('f');
+  expect(result.messages).toContain('Capture only a required record');
 });

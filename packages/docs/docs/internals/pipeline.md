@@ -570,6 +570,8 @@ For a function with result type `any` that always returns an empty object litera
 
 **Callbacks in arrays.** `lengthInput` checks every use of an array of functions before representing only its length. For a tuple result, `pairShape` marks each callback as a position with no readable fields. `recordArgument` accepts an inline arrow there and `recordPath` refuses to read it.
 
+**Captured scalar records.** For a required record parameter with plain scalar fields, `expand` in `local-functions.ts` passes the field values into the expanded call as separate arguments. The inner scope associates their paths with the original TypeScript symbol. Nested records and fields needing presence checks are excluded.
+
 **Tuple maps in JavaScript.** `tupleMapCast` permits the return cast only for a built-in map over a numeric tuple parameter with matching input, cast and result lengths. `returnedObject` binds the arrow parameter separately to each position and checks the result of each expression.
 
 **A tuple from a local function.** `inlineTuple` in `local-functions.ts` checks a call without arguments that returns one tuple literal. It evaluates all the elements at the call site, even positions that the caller skips. The caller binds its pattern to the resulting scalar fields.
