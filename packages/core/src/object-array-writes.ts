@@ -207,7 +207,12 @@ export function writeArray(
     before.push({ kind: 'assert', expr: op('===', key, length), refinement: 'unchanged array length', loc });
   const overwrite = !append && key;
   const test = overwrite ? inside(overwrite, length) : op('<=', next, number(0xffffffff, length));
-  before.push({ kind: 'assert', expr: test, refinement: overwrite ? 'array index in bounds' : 'uint32', loc });
+  const refinement = overwrite
+    ? 'array index in bounds'
+    : append
+      ? 'uint32. To append at the length, prove that the array length is less than 4294967295'
+      : 'uint32';
+  before.push({ kind: 'assert', expr: test, refinement, loc });
   values.forEach((value, i) => {
     const index = key ?? (i ? op('+', length, number(i, length)) : length);
     before.push({ kind: 'write', object: array, field: item, index, value, loc });
