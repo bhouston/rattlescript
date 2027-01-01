@@ -667,13 +667,13 @@ export class Answering {
           }
           const all = this.ctx.And(...premises, q.formula, ...problem.relaxFacts, ...limits.map(({ facts }) => facts));
           const tests = limits.flatMap(({ tests: each }) => each);
-          const substituted = this.ctx.substitute(all, ...problem.relaxed, ...forms(tests)) as Bool;
           // A guard can compare the integer projection while a bound compares the original float.
-          // Restate both together so a proof can use the same comparison on both sides.
-          const relaxed =
-            problem.hasGuardedIntegers && problem.relaxFacts.length && !limits.length
-              ? (restate(this.ctx, [substituted])?.formulas[0] ?? substituted)
-              : substituted;
+          // Restate both together before replacing the comparisons by their integer forms.
+          const original =
+            problem.hasGuardedIntegers && (limits.length || problem.relaxFacts.length)
+              ? (restate(this.ctx, [all])?.formulas[0] ?? all)
+              : all;
+          const relaxed = this.ctx.substitute(original, ...problem.relaxed, ...forms(tests)) as Bool;
           if ((await apart([relaxed])) === 'unsat') return 'unsat';
           const unit = new this.ctx.Solver();
           try {
