@@ -1533,6 +1533,64 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
   ];
 }
 
+// A deleting splice on a fresh local. Compute the range before changing the
+// receiver. The removed slice and both retained slices read the old cells.
+export function spliceLocal(
+  lowering: Lowering,
+  call: ts.CallExpression,
+  scope: Scope,
+  removed?: string,
+): Stmt[] | undefined {
+  const method = call.expression;
+  if (
+    !ts.isPropertyAccessExpression(method) ||
+    method.name.text !== 'splice' ||
+    !ts.isIdentifier(method.expression) ||
+    ts.isOptionalChain(call)
+  )
+    return;
+  const name = lowering.irName(method.expression);
+  const sort = scope.get(name);
+  if (!lowering.mutable.has(name) || !isArray(sort) || lowering.objects.has(name)) return;
+  const [start, count] = call.arguments;
+  if (!start || call.arguments.length > 2 || call.arguments.some(ts.isSpreadElement))
+    fail(call, 'On a local array, use splice(start) or splice(start, count) to remove elements');
+  const loc = location(call);
+  const before: Stmt[] = [];
+  const save = (expr: Expr): Expr => {
+    const key = lowering.freshCallbackBinding();
+    before.push({ kind: 'const', name: key, expr, loc });
+    return { kind: 'var', name: key, loc };
+  };
+  const binary = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc });
+  const zero: Expr = { kind: 'literal', value: 0, loc };
+  const length: Expr = { kind: 'length', name, loc };
+  // Slice already clamps a negative start relative to the end.
+  const from = save(lowering.expected(start, scope, executable, 'number'));
+  const wanted = count && save(lowering.expected(count, scope, executable, 'number'));
+  const rest = save({ kind: 'count', array: { kind: 'slice', name, from, loc }, loc });
+  const first = save(binary('-', length, rest));
+  const amount: Expr = wanted
+    ? {
+        kind: 'conditional',
+        test: binary('<', wanted, zero),
+        yes: zero,
+        loc,
+        else: { kind: 'conditional', test: binary('<', wanted, rest), yes: wanted, else: rest, loc },
+      }
+    : rest;
+  const end = save(binary('+', first, amount));
+  if (removed) {
+    scope.set(removed, sort);
+    before.push({ kind: 'const', name: removed, expr: { kind: 'slice', name, from: first, to: end, loc }, loc });
+  }
+  const arrays: Expr[] = [
+    { kind: 'slice', name, to: first, loc },
+    { kind: 'slice', name, from: end, loc },
+  ];
+  return [...before, { kind: 'assign', name, expr: { kind: 'join', arrays, sort, loc }, loc }];
+}
+
 // `r.push(a, b)` on a mutable local lowers to an assignment of its next state.
 export function push(lowering: Lowering, call: ts.CallExpression, scope: Scope): Stmt[] | undefined {
   const { objects, mutable } = lowering;
@@ -1542,6 +1600,8 @@ export function push(lowering: Lowering, call: ts.CallExpression, scope: Scope):
   const name = ts.isIdentifier(receiver) ? lowering.irName(receiver) : '';
   if (objects.has(name)) return;
   if (callee.name.text !== 'push') {
+    const splice = spliceLocal(lowering, call, scope);
+    if (splice) return splice;
     const change = shift(lowering, call, scope);
     if (change) return change.rest;
     if (callee.name.text === 'pop' && mutable.has(name) && !ts.isOptionalChain(call) && !call.arguments.length) {
