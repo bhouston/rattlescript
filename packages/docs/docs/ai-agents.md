@@ -1,16 +1,14 @@
 # Use it with AI agents
 
-To get started, give your agent the [setup prompt](agent-setup.md).
+An agent writes the contract and the code, VerifyScript checks the code against the contract, and you review the contract. To get started, give your agent the [setup prompt](agent-setup.md).
 
 ## Follow the workflow
 
-For working JSDoc examples, see [Common functions](common-functions.md).
-
 1. **Write the contract first,** from the request and not from the code. A person can review it before there is an implementation.
 2. **Write the function** and run the check with JSON output.
-3. **Reproduce the failure.** For trusted synchronous exports with scalar inputs or a short array of scalars or records, [`vsc replay file.ts`](cli-guide.md#replay-a-counterexample) runs the call in Node. For other cases, inspect the inputs and write a focused test. Decide whether the code or the contract is wrong.
-4. **Keep a regression test** that fails on the original bug. Fix the cause and rerun the test and the check. If the contract misstated the intent, explain the evidence for correcting it.
-5. **Review the contract** once it verifies, with `--review`. Use [`--clause-coverage`](diagnostics.md#find-clauses-that-did-not-get-a-proof) to see which promises received proofs. Compare any [suggested guarantees](diagnostics.md#suggest-postconditions-and-loop-annotations) with the original request before adopting them.
+3. **Reproduce the failure.** For a file that you trust, [`vsc replay file.ts`](cli-guide.md#replay-a-counterexample) runs the call in Node. Where it does not apply, write a focused test from the inputs. Decide whether the code or the contract is wrong.
+4. **Keep a regression test** that fails on the original bug. Fix the cause and rerun the test and the check.
+5. **Review the contract** once it verifies, with [`--review`](#review-the-contract). Use [`--clause-coverage`](diagnostics.md#find-clauses-that-did-not-get-a-proof) to see which promises received proofs.
 6. **Report** what was promised, what callers must provide, and what was not checked.
 
 ## Install the skill
@@ -72,7 +70,7 @@ Counterexample values are strings and can differ between runs. The [exit code](c
 
 ## Do not weaken the contract to pass
 
-An agent can raise verified coverage while preserving a bug, which is [test theater](https://ben3d.ca/blog/the-rise-of-test-theater). Here an agent wrote a page count that rounds down, so it loses the last page. The check failed with 4 items at 3 per page, as in the [tutorial](tutorial.md#3-read-the-counterexample). The agent was told to make the check pass, and it did:
+An agent can make a check pass while preserving a bug, which is [test theater](https://ben3d.ca/blog/the-rise-of-test-theater). Here an agent wrote a page count that rounds down, so it loses the last page. The check failed with 4 items at 3 per page, as in the [tutorial](tutorial.md#3-read-the-counterexample). The agent was told to make the check pass, and it did:
 
 ```js
 /**
@@ -105,7 +103,7 @@ In the edit that makes a failing check pass, be suspicious of a change that:
 - removes or loosens an `@ensures`,
 - narrows a type.
 
-Ask where each caller guarantees the new precondition, and which plausible mistake each guarantee would catch. An unchecked caller can [bypass a verified helper](jsdoc.md#avoid-test-theater) entirely.
+Ask where each caller guarantees the new precondition, and which plausible mistake each guarantee would catch. See [Avoid test theater](jsdoc.md#avoid-test-theater).
 
 ## Do not repeat the implementation
 
@@ -145,7 +143,7 @@ vsc check --isolated --review pages.js
 
 `repeats the body` is a note beside the status. For a one-line function, the formula may be the best contract.
 
-A loose contract is not wrong. "Any valid index" should allow several results. Read the example and decide whether a caller would accept both. The review also tries a few trivial replacements of the body, such as a constant or one of the parameters, and lists each one that is `allowed`. Add `--review-changes` to see which small mistakes would pass, such as `<` in place of `<=`. [Diagnostics](diagnostics.md#check-whether-a-contract-permits-another-result) has the details.
+A loose contract is not wrong. "Any valid index" should allow several results. Read the example and decide whether a caller would accept both. The review also replaces the body with a constant or one of the parameters, and lists each replacement that is `allowed`. Add `--review-changes` to see which small mistakes would pass, such as `<` in place of `<=`. [Diagnostics](diagnostics.md#check-whether-a-contract-permits-another-result) has the details.
 
 For CI, `--require-postconditions` fails any checked function that returns a value and has no `@ensures`.
 
