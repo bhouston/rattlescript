@@ -728,6 +728,16 @@ export function tagWarnings(source: ts.SourceFile) {
   return warnings;
 }
 
+/** Check the comment as TypeScript would read it. An at sign in an
+ * address or string literal need not introduce another JSDoc directive. */
+function conditionComment(text: string) {
+  if (text.includes('*/') || !/^[\s*]*@(?:requires|ensures)\b/i.test(text)) return false;
+  if (text.indexOf('@') === text.lastIndexOf('@')) return true;
+  const source = ts.createSourceFile('condition.js', '/**' + text + '*/\nfunction f(){}', ts.ScriptTarget.ES2022, true);
+  const tags = ts.getJSDocTags(source.statements[0]!);
+  return tags.length === 1 && /^(?:requires|ensures)$/i.test(tags[0]!.tagName.text);
+}
+
 /**
  * Join a run of preconditions and postconditions to the JSDoc that TypeScript already
  * sees. Only the last comment may supply types. Leave ambiguity to ignoredTags and
@@ -751,7 +761,7 @@ function attachedClauses(source: ts.SourceFile): string | undefined {
       if (!run.length && doc) {
         if (!/^[\s*]*@/.test(content)) break;
       } else {
-        if (!/^[\s*]*@(?:requires|ensures)\b[^@]*$/i.test(content) || content.includes('*/')) break;
+        if (!conditionComment(content)) break;
         if (!doc && !/^\s/.test(content)) break;
       }
       run.push(range);
@@ -806,7 +816,7 @@ function typedClauses(source: ts.SourceFile): string | undefined {
       }
       const line = range.kind === ts.SyntaxKind.SingleLineCommentTrivia;
       const body = text.slice(range.pos + 2, range.end - (line ? 0 : 2));
-      if (!/^[\s*]*@(?:requires|ensures)\b[^@]*$/i.test(body) || body.includes('*/')) break;
+      if (!conditionComment(body)) break;
       end = range.pos;
     }
   }
