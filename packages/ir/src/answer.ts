@@ -734,11 +734,7 @@ export class Answering {
             return structured;
           }
           const values = random ? undefined : numericSample(fn);
-          const candidates = random
-            ? boundedSamples(fn, q.loc, problem.functions)
-            : values
-              ? [{ row: values, result: undefined }]
-              : [];
+          const candidates = random ? boundedSamples(fn, q.loc, problem.functions) : values ? [values] : [];
           for (const { row, result } of candidates) {
             const facts = [...solver.assertions(), q.formula];
             const chosen: [Z3Expr, Z3Expr][] = [];
