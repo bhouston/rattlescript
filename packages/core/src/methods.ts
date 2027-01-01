@@ -91,6 +91,24 @@ import ts from 'typescript';
 import { clauseSyntax } from './clause-syntax.js';
 import { commentReturnType, commentType } from './syntax.js';
 
+// A Map subclass can declare unrelated members, but the built-in state and iterators
+// are not class fields. Computed names (including symbols) are excluded separately.
+const mapMembers = new Set([
+  'constructor',
+  'size',
+  'clear',
+  'delete',
+  'entries',
+  'forEach',
+  'get',
+  'has',
+  'keys',
+  'set',
+  'values',
+  'getOrInsert',
+  'getOrInsertComputed',
+]);
+
 // Dispatch in isolated mode is static. A class is identified by its declaration,
 // not by its spelling in the importing module. Never execute imported modules.
 // `generic` marks a type with arguments, such as `Readonly<Box>`. `field` is
@@ -1494,6 +1512,7 @@ export class Methods {
       inherited &&
       (this.derived(cls, () => true) ||
         cls.members.some((m) => m.name && couldBe(m.name, key)) ||
+        this.projectSubclass(cls) ||
         [...this.writers(this.chain(cls))].some(({ properties }) => properties.has(key)))
     )
       throw new Error('Cannot tell which class ' + type.name + '.' + key + ' is');
@@ -1537,11 +1556,13 @@ export class Methods {
 
   /** Whether `new C()` does nothing but give its fields literals and the defaults of its parameters. */
   private storesOnly(type: ClassRef) {
-    const creator = this.creator(type, false) as ts.ConstructorDeclaration;
+    const cls = this.resolve(type, true);
+    if (hasBase(cls)) return false;
+    const creator = cls.members.some(ts.isConstructorDeclaration) ? this.creator(type, false) : undefined;
     const plain = (p: ts.ParameterDeclaration) =>
       scalarDefault(p) || (!!p.initializer && ts.isNumericLiteral(p.initializer));
-    if (hasContractTag(creator) || !creator.parameters.every(plain)) return false;
-    const params = new Set(creator.parameters.map(({ name }) => name.getText()));
+    if (creator && (hasContractTag(creator) || !creator.parameters.every(plain))) return false;
+    const params = new Set(creator?.parameters.map(({ name }) => name.getText()));
     // A parameter, or its value as a number in `Number(x)`.
     const given = (node: ts.Expression): boolean =>
       ts.isIdentifier(node)
@@ -1575,12 +1596,13 @@ export class Methods {
     };
     const idle = (member: ts.ClassElement) =>
       !ts.isPropertyDeclaration(member) || isStaticMember(member) || !member.initializer || simple(member.initializer);
-    return creator.body!.statements.every(stores) && creator.parent.members.every(idle);
+    return (!creator || creator.body!.statements.every(stores)) && cls.members.every(idle);
   }
 
   /** Whether `new C()` of a `freshDefault` gives the field a value. */
   givesField(type: ClassRef, key: string) {
-    const creator = this.creator(type, false) as ts.ConstructorDeclaration;
+    const cls = this.resolve(type, true);
+    const creator = cls.members.find(ts.isConstructorDeclaration);
     const given = (member: ts.ClassElement) =>
       ts.isPropertyDeclaration(member) &&
       !isStaticMember(member) &&
@@ -1588,7 +1610,7 @@ export class Methods {
       member.name.getText() === key;
     const stored = (statement: ts.Statement) =>
       ((statement as ts.ExpressionStatement).expression as ts.BinaryExpression).left.getText() === 'this.' + key;
-    return creator.parent.members.some(given) || creator.body!.statements.some(stored);
+    return cls.members.some(given) || !!creator?.body?.statements.some(stored);
   }
 
   // The classes an instance is built from, most derived first. The whole chain
@@ -1627,12 +1649,13 @@ export class Methods {
         !parent &&
         ts.isIdentifier(base) &&
         (emitter ||
-          ((base.text === 'Error' || base.text === 'EventTarget') &&
+          ((base.text === 'Error' || base.text === 'EventTarget' || base.text === 'Map') &&
             globalName({ file: cls.getSourceFile(), name: base.text }) &&
             !hides(base, base.text)))
       ) {
         const reserved =
           emitter ||
+          (base.text === 'Map' && mapMembers) ||
           new Set(
             base.text === 'Error'
               ? ['name', 'message', 'stack', 'cause', 'fileName', 'lineNumber', 'columnNumber', 'toString']
@@ -2299,6 +2322,14 @@ export class Methods {
     return member;
   }
 
+  /** In project mode the JavaScript projection can omit subclasses from other files. */
+  private projectSubclass(cls: ts.ClassDeclaration) {
+    const scope = this.checked?.statics?.(cls);
+    return scope?.files.some((file) =>
+      derivedClasses(file).some((other) => other !== scope.cls && (scope.derives?.(other) ?? true)),
+    );
+  }
+
   /** What can change the static members of a class. */
   statics(type: ClassRef): StaticScope {
     const cls = stable(this.resolve(type));
@@ -2316,6 +2347,15 @@ export class Methods {
     this.checkMember(cls, setter);
     if (reserved(setter)) throw new Error(`${reservedNames} in a setter`);
     return setter;
+  }
+
+  /** Super starts at the parent of the declaring class, even on a more derived receiver. */
+  baseGetter(user: ts.ClassDeclaration, key: string) {
+    const [, base] = this.chain(user);
+    if (!base?.name) return;
+    const getter = this.accessor({ file: base.getSourceFile(), name: base.name.text }, key, true);
+    if (getter) this.checkMember(getter.parent as ts.ClassDeclaration, getter, base, true);
+    return getter;
   }
 
   // What reading or writing `key` on an instance of `type` does. Plain data
@@ -2872,7 +2912,22 @@ export class Methods {
               .match(/[\w$]+/g)
               ?.includes(base!.getText()) &&
             named.test(n.getText());
-          if (base && (named.test(base.getText()) || contains(node.getSourceFile(), gives))) return node;
+          if (base && (named.test(base.getText()) || contains(node.getSourceFile(), gives))) {
+            // A direct leaf with the default constructor keeps all the Map operations.
+            // Check the chain too, to rule out a hidden base and computed member names.
+            if (
+              name === 'Map' &&
+              ts.isIdentifier(base) &&
+              base.text === name &&
+              ts.isClassDeclaration(node) &&
+              ts.isSourceFile(node.parent) &&
+              node.name &&
+              !node.members.some(ts.isConstructorDeclaration) &&
+              this.known(() => [...this.chain(node)].length === 1 && !this.derived(node, () => true))
+            )
+              continue;
+            return node;
+          }
         }
       return ts.forEachChild(node, extendsIt);
     };
@@ -3116,6 +3171,13 @@ export class Methods {
         if (member && field?.key !== key) continue;
         const first = misfitOf(node, misfits, { key: member ? undefined : key, scalar, checking, mayCall });
         if (!first || this.mayHold(field?.object ?? object, cls) !== true) continue;
+        if (
+          !member &&
+          first.missing &&
+          clearedEntry(cls, checking, key, node) &&
+          ![...this.chain(cls)].some((base) => classInvariants(base).length)
+        )
+          continue;
         if (!member && first.passed) {
           const read = fieldRead(cls, checking, key);
           if (read === 'cleared') continue;
@@ -3869,6 +3931,61 @@ function normalizesNull(node: ts.Node, declared: ts.TypeNode | undefined): boole
   );
 }
 
+/** A missing value inside a dictionary entry cannot affect a method that
+ * replaces the whole dictionary and resets counters to numeric literals. */
+function clearedEntry(cls: ts.ClassDeclaration, member: ts.ClassElement | undefined, key: string, node: ts.Node) {
+  if (
+    !member ||
+    !ts.isMethodDeclaration(member) ||
+    !member.body ||
+    isStaticMember(member) ||
+    member.parameters.length ||
+    !ts.isClassDeclaration(member.parent) ||
+    member.parent.name?.text !== cls.name?.text ||
+    !ts.isPropertyAccessExpression(node) ||
+    node.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+    !ts.isElementAccessExpression(node.parent) ||
+    node.parent.expression !== node ||
+    !ts.isBinaryExpression(node.parent.parent) ||
+    node.parent.parent.left !== node.parent ||
+    node.parent.parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken
+  )
+    return false;
+  let cleared = false;
+  const counters = new Set<string>();
+  for (const line of member.body.statements) {
+    if (!ts.isExpressionStatement(line) || !ts.isBinaryExpression(line.expression)) return false;
+    const { left, operatorToken, right } = line.expression;
+    if (
+      operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !ts.isPropertyAccessExpression(left) ||
+      left.expression.kind !== ts.SyntaxKind.ThisKeyword
+    )
+      return false;
+    if (left.name.text === key) {
+      if (!ts.isObjectLiteralExpression(right) || right.properties.length) return false;
+      cleared = true;
+    } else if (ts.isNumericLiteral(right)) counters.add(left.name.text);
+    else return false;
+  }
+  const tags = ts.getJSDocTags(member).filter((t) => !['private', 'protected', 'public'].includes(t.tagName.text));
+  const reads = (n: ts.Node): boolean =>
+    ts.isCallExpression(n) ||
+    ts.isElementAccessExpression(n) ||
+    (ts.isPropertyAccessExpression(n)
+      ? n.expression.kind !== ts.SyntaxKind.ThisKeyword || !counters.has(n.name.text)
+      : n.kind === ts.SyntaxKind.ThisKeyword || !!ts.forEachChild(n, reads));
+  return (
+    cleared &&
+    tags.length > 0 &&
+    tags.every((tag) => {
+      if (tag.tagName.text !== 'ensures' || typeof tag.comment !== 'string') return false;
+      const { source, diagnostics } = clauseSyntax(tag.comment, tag);
+      return !diagnostics.length && !reads(source);
+    })
+  );
+}
+
 /** A method that only clears fields observes their new values. A length getter
  * observes the array itself, but none of its elements. A comparison with null
  * only needs to distinguish null from all other values. Check the contracts too. */
@@ -4092,6 +4209,17 @@ export function misfitOf(
     );
   };
   const within = (range: ts.Node, { start, end }: Misfit) => range.getStart() <= start && end <= range.end;
+  // The receiver and key decide where a delete or a literal assignment takes effect. Neither
+  // supplies the stored value. Still check the operation itself against the field's declared type.
+  const fixed =
+    ts.isDeleteExpression(node.parent) ||
+    (ts.isBinaryExpression(node.parent) &&
+      node.parent.left === node &&
+      node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      (node.parent.right.kind === ts.SyntaxKind.NullKeyword ||
+        isBoolean(node.parent.right) ||
+        ts.isNumericLiteral(node.parent.right) ||
+        ts.isStringLiteralLike(node.parent.right)));
   if (!direct) {
     if (ts.isForOfStatement(whole.parent)) add(whole.parent.expression);
     follow(value ?? whole);
@@ -4130,7 +4258,8 @@ export function misfitOf(
       !(throws && misfit.argument && misfit.missing) &&
       !(alias && misfit.parameter) &&
       ((!misfit.argument && within(whole, misfit)) ||
-        [...(misfit.argument ? args : givers)].some((giver) => given(giver, misfit) && !reported(giver, misfit))),
+        (!(fixed && misfit.invalidated) &&
+          [...(misfit.argument ? args : givers)].some((giver) => given(giver, misfit) && !reported(giver, misfit)))),
   );
   return found && { ...found, passed: !within(whole, found) && [...args].some((giver) => given(giver, found)) };
 }

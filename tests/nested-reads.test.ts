@@ -293,3 +293,45 @@ test.each([
 ])('verifies a nested read when the module stores %s', async (_, source) => {
   expect(await check(source, plain)).toEqual({ verified: ['Outer.total'], diagnostics: [] });
 });
+
+test('a getter can select a numeric value by a field test', async () => {
+  const source = `export class Type {
+  /** @param {string} type */
+  constructor(type) {
+    this.type = type;
+  }
+
+  get scale() {
+    if (this.type === 'percentage') {
+      return 100;
+    }
+    return 1;
+  }
+
+  /**
+   * @returns {number}
+   * @ensures result >= 1
+   */
+  double() {
+    return this.scale * 2;
+  }
+}
+`;
+  const right = await check(source);
+  expect(right.diagnostics).toEqual([]);
+  expect(right.verified).toContain('Type.double');
+  for (const wrong of ['result === 2', 'result === 200']) {
+    const failed = await check(source.replace('result >= 1', wrong));
+    expect(failed.diagnostics[0]?.message).toMatch(/Postcondition failed/);
+    expect(failed.diagnostics[0]?.counterexample).toBeDefined();
+    expect(failed.verified).not.toContain('Type.double');
+  }
+});
+
+test('a conditional getter with a write cannot be treated as a pure read', async () => {
+  const { diagnostics, verified } = await check(
+    inner('get count() { if (this._n === 2) { this._n = 1; return 2; } return 0; }') + outer('Inner'),
+  );
+  expect(verified).toEqual([]);
+  expect(diagnostics[0]?.message).toContain(notSingle);
+});

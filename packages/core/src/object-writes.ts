@@ -42,10 +42,11 @@ import {
   parameterSort,
   readonlyCollection,
   scalarSort,
+  scalarIn,
   type Policy,
 } from './declared-sorts.js';
 import { unionMembers } from './field-types.js';
-import { checked } from './tagged-unions.js';
+import { checked, taggedShape } from './tagged-unions.js';
 import { iterate, literalArgument } from './lower-arrays.js';
 import {
   arrayChange,
@@ -74,6 +75,7 @@ import {
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile, platformGlobal } from './library.js';
 import { parameterType } from './signature-types.js';
+import { isObjectKeys } from './lower-records.js';
 import { pairShape, reading, recordShape, refuseKey } from './records.js';
 import { binary, compoundOperator, numeric, type ObjectType, type Typed } from './scalar.js';
 import { arrowBinding, declarations, functionBinding, inertArrowBinding, resolveSymbol } from './module-scope.js';
@@ -147,7 +149,13 @@ const writtenKey = '#dictionary written';
 /** A plain string dictionary has no fixed fields. Do not infer a value type from an
  * arbitrary index signature or assume that an uninitialized key exists. */
 function dictionary(param: ts.ParameterDeclaration, checker: ts.TypeChecker): Sort | undefined {
-  const type = parameterType(param, checker);
+  const annotation = parameterType(param, checker);
+  const alias =
+    annotation &&
+    ts.isTypeReferenceNode(annotation) &&
+    !annotation.typeArguments &&
+    checker.getSymbolAtLocation(annotation.typeName)?.declarations?.[0];
+  const type = alias && ts.isTypeAliasDeclaration(alias) && !alias.typeParameters ? alias.type : annotation;
   if (
     !type ||
     !ts.isTypeReferenceNode(type) ||
@@ -341,6 +349,7 @@ function fromParameter(node: ts.Expression, fn: Callable, checker: ts.TypeChecke
     return (
       declaration.parent === fn &&
       (isObject(checker.getTypeAtLocation(declaration), checker) ||
+        recordUnion(checker.getTypeAtLocation(declaration), checker) ||
         (fn.typeParameters && writerConstraint(fn, checker)?.receiver === declaration) ||
         (isAsync(fn) && checker.isArrayType(checker.getTypeAtLocation(declaration))))
     );
@@ -368,6 +377,46 @@ function calleeOf(node: ts.Node, checker: ts.TypeChecker): Callable | undefined 
   return found?.length === 1 ? found[0] : undefined;
 }
 
+// A direct comparison needs heap identities even when the function never writes.
+function comparesRecords(node: ts.Node, fn: Callable, checker: ts.TypeChecker) {
+  if (
+    !ts.isBinaryExpression(node) ||
+    (node.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken &&
+      node.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken)
+  )
+    return false;
+  // Object keys in a Map already have an identity in the collection model.
+  if (
+    fn.parameters.some((p) => {
+      const annotation = parameterType(p, checker);
+      return (
+        annotation &&
+        ts.isTypeReferenceNode(annotation) &&
+        ['Map', 'WeakMap', 'ReadonlyMap'].includes(annotation.typeName.getText())
+      );
+    })
+  )
+    return false;
+  return [node.left, node.right].every((value) => {
+    if (!ts.isIdentifier(value)) return false;
+    const parameter = checker.getSymbolAtLocation(value)?.valueDeclaration;
+    if (!parameter || !ts.isParameter(parameter) || parameter.parent !== fn) return false;
+    const type = checker.getTypeAtLocation(parameter);
+    if (dictionary(parameter, checker) === 'unknown') return true;
+    // Keep method-bearing types and opaque callbacks on their existing path.
+    // Only a plain data record contributes shared fields to the heap here.
+    return (
+      !checker.isTupleType(type) &&
+      isObject(type, checker) &&
+      !scalarIn(type, checker) &&
+      type.getProperties().every((field) => {
+        const member = field.valueDeclaration;
+        return !!member && ts.isPropertySignature(member) && !checker.getTypeOfSymbol(field).getCallSignatures().length;
+      })
+    );
+  });
+}
+
 /** Whether a value of the type is an object that a function could change through a field, or a tuple with such elements. */
 function isObject(type: ts.Type, checker: ts.TypeChecker): boolean {
   if (checker.isTupleType(type)) return true;
@@ -380,6 +429,10 @@ function isObject(type: ts.Type, checker: ts.TypeChecker): boolean {
     // A Date, a Map or another object of a library has a state that its fields do not show.
     !type.getProperties().some((p) => p.declarations?.some((d) => d.getSourceFile().isDeclarationFile))
   );
+}
+
+function recordUnion(type: ts.Type, checker: ts.TypeChecker): type is ts.UnionType {
+  return type.isUnion() && type.types.every((t) => isObject(t, checker) && !checker.isTupleType(t));
 }
 
 /** A direct field uses the heap so a write can also affect a view reached by another path. */
@@ -697,6 +750,7 @@ export function objectChangers(
           fromParameter(node.arguments[0], fn, checker)
         )
           return true;
+        if (comparesRecords(node, fn, checker)) return true;
         if (randomFill(node, checker) || indexedStore(fn, node, checker, projected)) return true;
         if (
           ts.isVariableDeclaration(node) &&
@@ -1076,6 +1130,25 @@ export class ObjectWrites {
           ? members.find((part) => typeof part !== 'string')
           : undefined;
       const record = present ? checker.getTypeFromTypeNode(present) : type;
+      if (recordUnion(record, checker) && declared && !present) {
+        if (expanded || async || node.parameters.length !== 1 || schemaPart(declared, checker, policy))
+          fail(param, 'Change a union in a synchronous function with one parameter and no call expansion');
+        for (const member of record.types) this.refuseClass(param, member);
+        // A write to a tag could invalidate every other field. Keep only
+        // required scalar fields with the same unrestricted type in each arm.
+        const fields = taggedShape(declared, checker, { ...policy, changes: true });
+        const shape = fields?.filter(
+          (field) =>
+            typeof field.sort === 'string' &&
+            scalars.has(field.sort) &&
+            Object.keys(field).every((key) => key === 'name' || key === 'sort'),
+        );
+        if (!shape?.length) fail(param, 'Change a required scalar field shared by every member of the union');
+        this.oneType(param, shape);
+        known.set(id, { shape, path: id } as Reference);
+        params.push({ name: id, sort: 'object' });
+        continue;
+      }
       if (isObject(record, checker)) {
         const annotation = present ?? declared;
         if (schemaPart(annotation, checker, policy))
@@ -1467,7 +1540,19 @@ export class ObjectWrites {
     if (
       type.symbol &&
       type.symbol.flags & ts.SymbolFlags.Class &&
-      !plainInstances(type.symbol.valueDeclaration, this.checker)
+      !plainInstances(
+        type.symbol.valueDeclaration,
+        this.checker,
+        ts.isParameter(at) &&
+          ts.isFunctionDeclaration(at.parent) &&
+          !!at.parent.body?.statements.some(
+            (s) =>
+              ts.isExpressionStatement(s) &&
+              ts.isCallExpression(s.expression) &&
+              generated(s.expression) &&
+              marker(this.checker, s.expression) === 'ensures',
+          ),
+      )
     )
       fail(
         at,
@@ -2528,6 +2613,29 @@ export class ObjectWrites {
       nullable: true,
       refers,
       expression: (lowering, node, scope, mode) => {
+        if (
+          ts.isPropertyAccessExpression(node) &&
+          node.name.text === 'length' &&
+          ts.isCallExpression(node.expression) &&
+          isObjectKeys(node.expression, checker) &&
+          ts.isPropertyAccessExpression(node.expression.expression) &&
+          node.expression.expression.name.text === 'keys' &&
+          !lowering.proofContext(mode) &&
+          !mode.inCallback &&
+          !mode.loopTest
+        ) {
+          const [arg] = node.expression.arguments;
+          if (
+            arg &&
+            ts.isIdentifier(arg) &&
+            node.expression.arguments.length === 1 &&
+            (known.get(lowering.irName(arg)) as Reference | undefined)?.dictionary
+          ) {
+            const loc = location(node);
+            const value = lowering.expression(arg, scope, mode);
+            return { sort: 'number', expr: { kind: 'count', array: { kind: 'keys', checks: [value.expr], loc }, loc } };
+          }
+        }
         if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
           const found = optionalReference(lowering, node.operand, scope);
           if (found) return { sort: 'boolean', expr: found.compare('===') };

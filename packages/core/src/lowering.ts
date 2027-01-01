@@ -207,7 +207,9 @@ export type DestructuredParameter = ts.ParameterDeclaration & { name: ts.Binding
 
 /** Whether a parameter of a function is an object or tuple pattern. */
 export const isDestructured = (param: ts.ParameterDeclaration): param is DestructuredParameter =>
-  !ts.isIdentifier(param.name) && ts.isFunctionLike(param.parent) && !ts.isClassElement(param.parent);
+  !ts.isIdentifier(param.name) &&
+  ts.isFunctionLike(param.parent) &&
+  (!ts.isClassElement(param.parent) || (ts.isMethodDeclaration(param.parent) && ts.isObjectBindingPattern(param.name)));
 
 /** The name of a parameter. One of a function can have a default, be optional or be a rest parameter. */
 export function parameterName(param: ts.ParameterDeclaration, defaults = false) {
@@ -326,6 +328,8 @@ export function declaredFunction(symbol: ts.Symbol | undefined, functions: Map<t
 
 /** A record parameter or a part of one. In an array of records, `index` says which element it belongs to. */
 export interface RecordPath {
+  /** A private object literal whose scalar fields are mutable locals. */
+  localFields?: true;
   /** A fresh literal result for which only membership tests are available. */
   literalKeys?: string[];
   name: string;

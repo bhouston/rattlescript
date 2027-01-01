@@ -37,6 +37,8 @@ export interface Misfit {
   start: number;
   end: number;
   message: string;
+  /** Code can invalidate the test that narrowed this value. */
+  invalidated?: boolean;
   /** The value of an assignment fits if it is not null, or if it is one of the literals of the type. */
   provable: boolean;
   /** The value of an assignment is a parameter with several types, such as an optional one, and one of them fits. */
@@ -149,6 +151,7 @@ export function misfitsOf(
         end: store.end,
         message: message + (change ? change + 'Copy it to a constant and check that' : ''),
         provable: nullable,
+        ...(by && { invalidated: true }),
         ...(argument && { argument }),
         ...(missing && { missing }),
         ...(unaffected && { unaffected }),
