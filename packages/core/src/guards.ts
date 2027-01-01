@@ -121,6 +121,7 @@ function predicate(e: Expr): string | undefined {
       const value = predicate(e.operand);
       if (!value) return;
       if (e.test === 'typeof') return `(typeof ${value} === ${JSON.stringify(e.of)})`;
+      if (e.test === 'isView') return `globalThis.ArrayBuffer.isView(${value})`;
       return e.test === 'isArray' ? `globalThis.Array.isArray(${value})` : `(${value} instanceof globalThis.${e.of})`;
     }
     case 'lengthOf': {
@@ -625,7 +626,9 @@ export function guardExports(
     if (
       fn.params.some(
         (p) =>
-          (p.range ?? isCollection(p.sort)) || (p.name.includes('.') && !fn.records?.some((r) => r.name === root(p))),
+          p.typed ||
+          (p.range ?? isCollection(p.sort)) ||
+          (p.name.includes('.') && !fn.records?.some((r) => r.name === root(p))),
       ) ||
       known.size !== inputs.length ||
       inputs.some((input) => !known.has(input))

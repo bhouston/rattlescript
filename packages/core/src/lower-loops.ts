@@ -851,6 +851,22 @@ function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, 
     ];
   };
   const made = loop(lowering, node, inner, test, head, [next], true);
+  // A record projection appends exactly one scalar per visited row. The
+  // inferred equality must hold on entry and on every back edge.
+  if (records && lowering.fn.heap && lowering.fn.records?.some((entry) => entry.name === records.name)) {
+    const output = lowering.fn.params.find((param) => param.arrayKind === 'ordinary');
+    const statement = made.find((stmt) => stmt.kind === 'while');
+    if (output && statement) {
+      const length: Expr = { kind: 'field', field: 'length', object: { kind: 'var', name: output.name, loc }, loc };
+      statement.invariants.push({
+        kind: 'binary',
+        op: '===',
+        left: length,
+        right: { kind: 'binary', op: '+', left: { ...length, entry: true }, right: counter, loc },
+        loc,
+      });
+    }
+  }
   if (local && [...allStatements(made)].some((s) => s.kind === 'assign' && s.name === local.name))
     fail(
       node.expression,

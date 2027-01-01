@@ -38,7 +38,7 @@ import { unsupportedMethod } from './array-reads.js';
 import { sortedNumbers } from './comparators.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
-import { unwrap, frozenValue } from './constant-tables.js';
+import { unwrap, frozenValue, projectedColumn, projectedPairs } from './constant-tables.js';
 import { namedConstant, resolveSymbol, valueSymbol } from './module-scope.js';
 import {
   convert,
@@ -57,10 +57,15 @@ import {
 } from './lowering.js';
 import {
   bindPath,
+  behindOptional,
+  optionalPath,
+  checkFields,
   convertedArray,
   counted,
   elementPath,
   firstField,
+  fieldOf,
+  readField,
   objectKeys,
   recordPath,
   refuseUnclaimed,
@@ -201,7 +206,33 @@ function callbackBody(
         const outer = scope.get(d.name.text);
         if (projected && scope.has('#' + d.name.text) && (!outer || isArray(outer) || isCollection(outer)))
           return fail(d, 'Shadowing is supported only for scalar locals in isolated mode');
-        let value = lowering.expression(d.initializer, scope, { ...inner, callbackLocals: env });
+        const init = d.initializer;
+        const here = { ...inner, callbackLocals: env };
+        if (
+          !d.type &&
+          !commentType(d) &&
+          ts.isCallExpression(init) &&
+          ts.isPropertyAccessExpression(init.expression) &&
+          init.expression.name.text === 'get' &&
+          lowering.mapNamed(init.expression.expression)
+        ) {
+          const path = optionalPath(lowering, init, scope, here);
+          if (path?.optional && path.index && typeof path.sort !== 'string') {
+            // Keep both the lookup position and its presence flag inside the
+            // callback, even when no later read needs the object.
+            checkFields(checker, init, checker.getTypeAtLocation(d.name));
+            const { optional, ...known } = path;
+            const before = behindOptional(lowering, d, known, optional, scope);
+            const nextValue = bind(index + 1, env);
+            let expr = nextValue.expr;
+            for (const step of before.toReversed()) {
+              if (step.kind !== 'const') return fail(d, 'A callback can read only an immutable Map');
+              expr = { kind: 'binding', name: step.name, loc: step.loc, value: step.expr, body: expr };
+            }
+            return { sort: nextValue.sort, expr };
+          }
+        }
+        let value = lowering.expression(init, scope, here);
         const annotation = d.type ?? commentType(d);
         if (annotation) {
           if (
@@ -886,6 +917,41 @@ export function joined(
   /** The array of a spread. The spread copies the elements that a local array has now, so it creates no alias. */
   const spreadOf = (node: ts.Expression): { sort: ArraySort; expr: Expr } => {
     const choice = plainName(node);
+    if (
+      ts.isBinaryExpression(choice) &&
+      choice.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+      ts.isIdentifier(choice.left)
+    ) {
+      const name = lowering.missing(choice.left);
+      if (name) {
+        const loc = location(choice);
+        const test = lowering.isThere(name, loc);
+        const yes = lowering.where(name, () => spreadOf(choice.left));
+        const no = spreadOf(choice.right);
+        if (yes.sort !== no.sort) fail(choice, 'Use the same element type for an array and its fallback');
+        return { sort: yes.sort, expr: { kind: 'conditional', loc, test, yes: yes.expr, else: no.expr } };
+      }
+    }
+    if (
+      ts.isPropertyAccessExpression(choice) &&
+      !choice.questionDotToken &&
+      ts.isIdentifier(choice.expression) &&
+      lowering.checker.isTupleType(lowering.checker.getTypeAtLocation(choice))
+    ) {
+      const path = recordPath(lowering, choice, scope, mode);
+      if (path && !path.array && !path.index && !path.nil && !path.claimable && typeof path.sort !== 'string') {
+        const fields = path.sort;
+        const sort = fields[0]?.sort;
+        if (
+          (sort === 'number' || sort === 'float64' || sort === 'string' || sort === 'boolean' || sort === 'bigint') &&
+          fields.every((f, i) => !f.array && f.name === String(i) && f.sort === sort)
+        ) {
+          const loc = location(choice);
+          const values = fields.map((f) => readField(lowering, fieldOf(path, f), loc));
+          return { sort: arrayOf(sort), expr: { kind: 'elements', loc, values, sort: arrayOf(sort) } };
+        }
+      }
+    }
     if (ts.isConditionalExpression(choice)) {
       const test = lowering.condition(choice.condition, scope, mode);
       const [yes, no] = [choice.whenTrue, choice.whenFalse].map((arm) => {
@@ -1015,6 +1081,45 @@ export function count(lowering: Lowering, node: ts.Expression, scope: Scope, mod
   return { sort: 'number', expr: { kind: 'count', array, loc: location(node) } };
 }
 
+export function reversedText(lowering: Lowering, node: ts.Node): ts.Expression | undefined {
+  if (
+    !ts.isCallExpression(node) ||
+    !ts.isPropertyAccessExpression(node.expression) ||
+    node.expression.name.text !== 'join' ||
+    ts.isOptionalChain(node) ||
+    node.arguments.length !== 1
+  )
+    return;
+  const object = node.expression.expression;
+  const [separator] = node.arguments;
+  // Iterating a string groups surrogate pairs. Reversing this fresh
+  // array and joining without a separator is one operation on code points.
+  if (
+    separator &&
+    ts.isStringLiteralLike(separator) &&
+    separator.text === '' &&
+    ts.isCallExpression(object) &&
+    !ts.isOptionalChain(object) &&
+    !object.arguments.length &&
+    ts.isPropertyAccessExpression(object.expression) &&
+    object.expression.name.text === 'reverse' &&
+    isArrayFrom(object.expression.expression, lowering.checker) &&
+    builtIn(lowering.checker.getResolvedSignature(object)?.declaration) &&
+    builtIn(lowering.checker.getResolvedSignature(node)?.declaration)
+  ) {
+    const from = object.expression.expression;
+    const [input] = from.arguments;
+    if (
+      input &&
+      from.arguments.length === 1 &&
+      !ts.isSpreadElement(input) &&
+      stringType(lowering.checker.getTypeAtLocation(input))
+    ) {
+      return input;
+    }
+  }
+}
+
 /** `xs.join(separator)` for an array of strings. */
 export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
@@ -1024,6 +1129,11 @@ export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   if (ts.isOptionalChain(node) || node.typeArguments || extra || (separator && ts.isSpreadElement(separator)))
     fail(node, 'Expected join(separator) with at most one argument');
   const loc = location(node);
+  const input = reversedText(lowering, node);
+  if (input) {
+    const text = lowering.expected(input, scope, mode, 'string');
+    return { sort: 'string', expr: { kind: 'string', method: 'reverseCodePoints', args: [text], loc } };
+  }
   const array = joinable(lowering, object, node, scope, mode, joinForm);
   if (!array) return withoutName(object, mode);
   if (elementSort(array.sort) !== 'string') fail(node, joinForm);
@@ -1140,6 +1250,57 @@ export function isArrayFrom(
   );
 }
 
+/** Both spread and Array.from visit a fresh Set in insertion order.
+ * For these scalar types SameValueZero is strict equality, and storing
+ * an element does not change its representation. */
+function uniqueArray(
+  lowering: Lowering,
+  node: ts.Expression,
+  scope: Scope,
+): { sort: ArraySort; expr: Expr } | undefined {
+  const { checker } = lowering;
+  const spread = ts.isArrayLiteralExpression(node) && node.elements.length === 1 && node.elements[0]!;
+  const set =
+    spread && ts.isSpreadElement(spread)
+      ? spread.expression
+      : isArrayFrom(node, checker) && !node.typeArguments && node.arguments.length === 1 && node.arguments[0];
+  if (
+    !set ||
+    !ts.isNewExpression(set) ||
+    !ts.isIdentifier(set.expression) ||
+    set.expression.text !== 'Set' ||
+    !builtIn(checker.getSymbolAtLocation(set.expression)?.valueDeclaration) ||
+    set.typeArguments ||
+    set.arguments?.length !== 1
+  )
+    return;
+  const input = set.arguments[0]!;
+  if (!ts.isIdentifier(input) || lowering.isSet(input)) return;
+  const name = lowering.irName(input);
+  const sort = scope.get(name);
+  if (sort !== 'string[]' && sort !== 'bigint[]' && sort !== 'boolean[]') return;
+  const loc = location(node);
+  const element = lowering.freshCallbackBinding();
+  const position = lowering.freshCallbackBinding();
+  const prior = lowering.freshCallbackBinding();
+  const body: Expr = {
+    kind: 'quantifier',
+    op: 'forall',
+    name: prior,
+    loc,
+    lower: { kind: 'literal', value: 0, loc },
+    upper: { kind: 'var', name: position, loc },
+    body: {
+      kind: 'binary',
+      op: '!==',
+      loc,
+      left: { kind: 'index', name, index: { kind: 'var', name: prior, loc }, loc },
+      right: { kind: 'var', name: element, loc },
+    },
+  };
+  return { sort, expr: { kind: 'iterate', method: 'filter', name, sort, element, position, body, loc } };
+}
+
 /** The string `s` in `[...s]` and `Array.from(s)`. */
 export function iteratedText({ checker }: Lowering, given: ts.Expression): ts.Expression | undefined {
   const node = unwrap(given);
@@ -1180,7 +1341,9 @@ export function arrayValue(
   const call = ts.isAwaitExpression(node) ? node.expression : node;
   const callee = ts.isCallExpression(call) ? lowering.signatureOf(call.expression) : undefined;
   const text = iteratedText(lowering, node);
-  if (callee) {
+  const unique = uniqueArray(lowering, node, scope);
+  if (unique) result = unique;
+  else if (callee) {
     const sort = callee.fn.arrayResult;
     if (!sort) return;
     const { expr } = lowering.expression(node, scope, mode, { array: true });
@@ -1305,6 +1468,18 @@ export function arrayValue(
     ['map', 'flatMap', 'filter', 'slice', 'sort', 'toSorted'].includes(node.expression.name.text)
   ) {
     const method = node.expression.name.text;
+    const owner = node.expression.expression;
+    if (method === 'map' && ts.isIdentifier(owner) && target && (target === 'number[]' || target === 'float64[]')) {
+      const column = projectedColumn(owner);
+      const d = column !== undefined && namedConstant(owner, lowering.checker, lowering.constants);
+      const pairs = d && projectedPairs(d);
+      if (pairs && column !== undefined) {
+        const values = pairs.map((row) =>
+          lowering.expected(row.elements[column]!, new Map(), mode, elementSort(target)),
+        );
+        return { sort: target, expr: { kind: 'elements', sort: target, values, loc } };
+      }
+    }
     // The elements of filter and slice are those of the array before it.
     const from = method === 'map' || method === 'flatMap' ? undefined : target;
     const source = receiver(lowering, node.expression.expression, scope, mode, naming, from);
