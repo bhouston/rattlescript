@@ -999,34 +999,46 @@ export function annotate(
   if (!copies) {
     const result = annotateText(file, givenInput, ...options);
     const [, , , , projected, , methodSources] = options;
-    // Recover only at an attached function tag. Keep the implementation and its types in
-    // the program, but withhold its signature from proofs along with all its callers.
-    if (
-      !source ||
-      !result ||
-      !('message' in result) ||
-      result.others ||
-      result.file !== file ||
-      !methodSources ||
-      projected ||
-      !/^(?:Expected one expression |Unknown contract tag )/.test(result.message) ||
-      source.statements.length < 2 ||
-      !source.statements.every((s) => ts.isFunctionDeclaration(s) && s.body && s.name && !trustedBody(s))
-    )
+    // Keep rejected implementations and types visible but withhold their signatures from proofs.
+    if (!source || !result || !('message' in result) || !methodSources || projected || source.statements.length < 2)
       return result;
-    const offset = source.getPositionOfLineAndCharacter(result.line - 1, result.column - 1);
+    const owners = new Map<number, { name: string; end: number }>();
     for (const fn of source.statements) {
-      if (!ts.isFunctionDeclaration(fn) || !fn.name) continue;
-      const tag = ts.getJSDocTags(fn).find((t) => t.getStart() === offset);
-      if (!tag || !intended(tag.tagName.text, ['requires', 'ensures'])) continue;
-      // Keep the tag boundary so its text cannot extend a previous type or clause.
-      const masked =
-        givenInput.slice(0, offset + 1) + 'z'.repeat(tag.tagName.end - offset - 1) + givenInput.slice(tag.tagName.end);
-      const kept = annotateText(file, masked, ...options);
-      if (!kept || 'message' in kept) return result;
-      return { ...kept, invalidContract: { name: fn.name.text, problem: { ...result, file: methodFile(file) } } };
+      if (
+        ts.isTypeAliasDeclaration(fn) ||
+        ts.isInterfaceDeclaration(fn) ||
+        (ts.isImportDeclaration(fn) && fn.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword)
+      )
+        continue;
+      if (!ts.isFunctionDeclaration(fn) || !fn.body || !fn.name || trustedBody(fn)) return result;
+      for (const tag of ts.getJSDocTags(fn)) {
+        if (intended(tag.tagName.text, ['requires', 'ensures']))
+          owners.set(tag.getStart(), { name: fn.name.text, end: tag.tagName.end });
+      }
     }
-    return result;
+    const invalidContracts: NonNullable<Parsed['invalidContracts']> = [];
+    const masked = givenInput.split('');
+    let rejection = result;
+    // Parsing an expression can stop at the first bad tag. Each retry consumes at least one
+    // previously unseen tag. Leave unrelated errors and ambiguous attachments to the file check.
+    for (;;) {
+      const { others, ...first } = rejection;
+      for (const problem of [first, ...(others ?? [])]) {
+        if (problem.file !== file || !/^(?:Expected one expression |Unknown contract tag )/.test(problem.message))
+          return result;
+        const offset = source.getPositionOfLineAndCharacter(problem.line - 1, problem.column - 1);
+        const owner = owners.get(offset);
+        if (!owner) return result;
+        owners.delete(offset);
+        // Preserve the tag boundary so the text cannot extend a preceding type or clause.
+        masked.fill('z', offset + 1, owner.end);
+        invalidContracts.push({ name: owner.name, problem: { ...problem, file: methodFile(file) } });
+      }
+      const kept = annotateText(file, masked.join(''), ...options);
+      if (!kept) return result;
+      if (!('message' in kept)) return { ...kept, invalidContracts };
+      rejection = kept;
+    }
   }
   const at = (offset: number) => {
     const { line, character } = source.getLineAndCharacterOfPosition(offset);
@@ -1051,8 +1063,8 @@ export function remapAnnotation(
   if ('message' in result) return { ...back(result), ...(result.others && { others: result.others.map(back) }) };
   return {
     ...result,
-    ...(result.invalidContract && {
-      invalidContract: { ...result.invalidContract, problem: back(result.invalidContract.problem) },
+    ...(result.invalidContracts && {
+      invalidContracts: result.invalidContracts.map(({ name, problem }) => ({ name, problem: back(problem) })),
     }),
     ...(result.problems && { problems: result.problems.map(back) }),
     ...(result.labeled && { labeled: (d: ProofDiagnostic) => back(result.labeled!(d)) }),
