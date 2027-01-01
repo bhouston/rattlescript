@@ -814,6 +814,72 @@ export function wrongStores(
     if (ts.isClassLike(object) && object.typeParameters) return true;
     return mayFitType(checker.getTypeAtLocation(object), shape, declared);
   };
+  /** A new copy of T in a private function. Its constraint can be much wider than every actual T. */
+  const unrelatedCopy = ({ object, node }: FieldChange, shape: ts.Type, key: string) => {
+    if (!ts.isIdentifier(object)) return false;
+    const declaration = constantBinding(object, checker)?.declaration;
+    const init = declaration?.initializer;
+    if (
+      !declaration ||
+      !init ||
+      declaration.type ||
+      !ts.isObjectLiteralExpression(init) ||
+      init.properties.length !== 1
+    )
+      return false;
+    const spread = init.properties[0]!;
+    if (!ts.isSpreadAssignment(spread) || !ts.isIdentifier(spread.expression)) return false;
+    if (!ts.isElementAccessExpression(node)) return false;
+    const value = assignedTo(node);
+    if (!value || ts.isAssertionExpression(value)) return false;
+    const read = checker.getTypeAtLocation(value) as ts.IndexedAccessType;
+    if (
+      !(read.flags & ts.TypeFlags.IndexedAccess) ||
+      read.objectType !== checker.getTypeAtLocation(object) ||
+      read.indexType !== checker.getTypeAtLocation(node.argumentExpression)
+    )
+      return false;
+    const scope = ts.findAncestor(declaration, ts.isFunctionLike);
+    // An alias or a cast of the copy can give it another type before the function returns it.
+    for (const use of namesOf(object.getSourceFile()).get(object.text) ?? []) {
+      if (bindingOf(use) !== declaration.name || use === declaration.name || use === object) continue;
+      if (
+        !ts.isReturnStatement(use.parent) ||
+        use.parent.expression !== use ||
+        ts.findAncestor(use, ts.isFunctionLike) !== scope
+      )
+        return false;
+    }
+    const parameter = checker.getTypeAtLocation(object);
+    if (!(parameter.flags & ts.TypeFlags.TypeParameter) || parameter !== checker.getTypeAtLocation(spread.expression))
+      return false;
+    const binding = parameter.symbol?.declarations?.find(ts.isTypeParameterDeclaration);
+    if (!binding || !ts.isFunctionDeclaration(binding.parent)) return false;
+    const fn = binding.parent;
+    const result = checker.getSignatureFromDeclaration(fn)?.getReturnType();
+    if (
+      !result ||
+      !(result === parameter || (checker.isArrayType(result) && result.getNumberIndexType() === parameter))
+    )
+      return false;
+    const at = fn.typeParameters!.indexOf(binding);
+    const calls = callsOf(fn);
+    return (
+      !!calls?.length &&
+      calls.every((call) => {
+        const signature = checker.getResolvedSignature(call);
+        if (signature?.declaration !== fn) return false;
+        const actual = checker.getTypeArgumentsForResolvedSignature(signature)?.[at];
+        return (
+          !!actual &&
+          !!(actual.flags & ts.TypeFlags.Object) &&
+          !actual.getStringIndexType() &&
+          !checker.getPropertyOfType(actual, key) &&
+          !mayFitType(actual, shape, false)
+        );
+      })
+    );
+  };
   const placeOf = (source: ts.SourceFile, offset: number) => lineOf(source, offset, original);
   const whereOf = (node: ts.Node) => {
     const place = placeOf(node.getSourceFile(), node.getStart());
@@ -2704,6 +2770,7 @@ export function wrongStores(
       }
       if (isApart.has(source) && !elsewhere!.holds(store.object, cls)) continue;
       if (!isExact(store.object)) continue;
+      if (asked && isOpen(store) && unrelatedCopy(store, owner, key)) continue;
       // The declared type of the base constructor can hide the actual base from TypeScript.
       // Compare a subclass initializer with the field that the checked method reads.
       const member = store.node;
