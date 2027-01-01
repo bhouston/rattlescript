@@ -27,7 +27,9 @@ async function check(code: string) {
   const file = join(dir, `keys${++index}.ts`);
   writeFileSync(file, types + code);
   const { verified, diagnostics } = await verify([file]);
-  return { verified, messages: diagnostics.map(({ message }) => message).join('\n') };
+  // Only what the check says about a field. The functions that fill the map can have problems of their own.
+  const fields = diagnostics.map(({ message }) => message).filter((message) => message.startsWith('Field '));
+  return { verified, messages: fields.join('\n') };
 }
 /** What the program really gives. */
 function run(code: string, witness: string) {
