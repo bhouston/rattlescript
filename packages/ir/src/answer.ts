@@ -667,13 +667,19 @@ export class Answering {
           }
           const all = this.ctx.And(...premises, q.formula, ...problem.relaxFacts, ...limits.map(({ facts }) => facts));
           const tests = limits.flatMap(({ tests: each }) => each);
-          const relaxed = this.ctx.substitute(all, ...problem.relaxed, ...forms(tests));
-          if ((await apart([relaxed as Bool])) === 'unsat') return 'unsat';
+          const substituted = this.ctx.substitute(all, ...problem.relaxed, ...forms(tests)) as Bool;
+          // A guard can compare the integer projection while a bound compares the original float.
+          // Restate both together so a proof can use the same comparison on both sides.
+          const relaxed =
+            problem.hasGuardedIntegers && problem.relaxFacts.length && !limits.length
+              ? (restate(this.ctx, [substituted])?.formulas[0] ?? substituted)
+              : substituted;
+          if ((await apart([relaxed])) === 'unsat') return 'unsat';
           const unit = new this.ctx.Solver();
           try {
             const steps = problem.relaxFacts.length ? resourceLimits.quotient : resourceLimits.unit;
             limitSolver(unit, steps, timeoutMs);
-            unit.add(relaxed as Bool);
+            unit.add(relaxed);
             const outcome = await attempt('boolean', steps, () => unit.check(), unit);
             if (outcome === 'unsat') return outcome;
             const model = outcome === 'sat' && limits.length && !tape ? modelOf(unit) : undefined;
