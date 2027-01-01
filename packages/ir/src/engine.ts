@@ -1393,7 +1393,7 @@ class Execution {
         ];
       }
       // A position such as `i` in `test(xs[i], i)` stays an integer, because the solver cannot search for a binary64 one.
-      const { value } = given[i] as { value?: number };
+      const value = (given[i] as { value?: number } | undefined)?.value;
       const literal = Number.isSafeInteger(value) && ({ sort: 'number', z: this.ctx.Int.val(value!) } as const);
       const whole = arg.sort === 'float64' && !this.fractional.has(`${i} ${name}`) && (arg.integer ?? literal);
       const input = whole || arg;
@@ -2791,7 +2791,7 @@ class Execution {
     if (e.kind === 'array' || e.kind === 'call' || (e.kind === 'iterate' && e.same)) return given;
     const array = { ...given };
     // Each of these gives an array that nothing has yet. Parameters have no negative number.
-    if (e.kind === 'elements' || e.kind === 'join' || e.kind === 'slice')
+    if (e.kind === 'rowCopy' || e.kind === 'elements' || e.kind === 'join' || e.kind === 'slice')
       this.identities.set(array, this.ctx.Int.val(-1 - this.identities.size));
     return array;
   }
@@ -3135,6 +3135,7 @@ class Execution {
       (e.kind === 'record' && !!e.elements) ||
       (e.kind === 'conditional' && this.isArrayExpr(e.yes)) ||
       e.kind === 'array' ||
+      e.kind === 'rowCopy' ||
       e.kind === 'elements' ||
       e.kind === 'join' ||
       e.kind === 'slice' ||
@@ -3318,6 +3319,18 @@ class Execution {
         const inside = index.ge(0).and(index.lt(ids.length));
         this.queries.push({ assume: this.ctx.ForAll([index], inside.implies(facts)) });
         return { length: ids.length, sort: e.sort, read };
+      }
+      case 'rowCopy': {
+        const length = this.expr(e.length, env, path).z as Arith;
+        const identity = this.expr(e.identity, env, path);
+        const sort = elementSort(e.sort);
+        // Use the same cell function as a direct read of rows[i][j].
+        return {
+          length,
+          sort,
+          read: (z) =>
+            this.apply({ kind: 'apply', name: '#cell', args: [], sort, loc: e.loc }, [identity, { sort: 'number', z }]),
+        };
       }
       case 'elements': {
         const sort = elementSort(e.sort);
@@ -5622,6 +5635,7 @@ class Execution {
         return this.concat(z, path);
       }
       case 'array':
+      case 'rowCopy':
       case 'elements':
       case 'join':
       case 'slice':

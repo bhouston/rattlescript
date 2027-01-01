@@ -319,6 +319,7 @@ export function optionalPath(
   if (key === undefined || typeof parent.sort === 'string') return fail(node, 'Read record fields by name, as in p.x');
   const matching = parent.sort.filter((f) => f.name === key);
   const field = matching.length > 1 && isObject(checker.getTypeAtLocation(node)) ? matching[1] : matching[0];
+  if (field?.callback) fail(node, 'A function in a tuple result cannot be read or called');
   // An array of scalars has a name like any other. See `Lowering.irName`.
   if (field?.array && !(stored && (field.when ?? field.nil ?? whenOf(parent)))) {
     if (typeof field.sort === 'string') return;
@@ -1011,6 +1012,7 @@ export function bindPath(
       const field = isPairs(path.sort)
         ? (path.sort as Shape).find((f) => f.name === String(i))
         : (path.sort as Shape)[i];
+      if (field?.callback) fail(element, 'Skip the function in the tuple pattern');
       bindPath(lowering, element.name, fieldOf(path, field ?? fail(element, uses)), scope);
     }
     return;
@@ -2259,6 +2261,11 @@ export function recordArgument(
     const matching = shape.filter((f) => f.name === name);
     const field =
       matching.length > 1 && isObject(lowering.checker.getTypeAtLocation(value)) ? matching[1] : matching[0];
+    if (field?.callback) {
+      if (!ts.isArrowFunction(value)) fail(value, 'Return an inline function at this tuple index');
+      values.set(name, []);
+      continue;
+    }
     if (field && matching.length > 1) selected.set(name, field);
     if (conditional && part === conditional.value) {
       if (!field?.optional || typeof field.sort !== 'string' || field.array || field.when || element(name)?.initializer)

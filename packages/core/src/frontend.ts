@@ -263,6 +263,7 @@ import {
   returnedArms,
   returnedMissing,
   returnedObject,
+  tupleMapCast,
   returnedRecords,
   returnsArray,
   sameElement,
@@ -570,6 +571,11 @@ function testsMissingIndex(lowering: Lowering, node: ts.Expression, scope: Scope
   if (ts.isConditionalExpression(parent))
     return parent.condition !== node && testsMissingIndex(lowering, parent, scope);
   if (ts.isTypeOfExpression(parent)) return true;
+  if (
+    parent === lowering.declaration ||
+    (ts.isReturnStatement(parent) && ts.findAncestor(parent, ts.isFunctionLike) === lowering.declaration)
+  )
+    return !lowering.methods && !lowering.fn.arrayResult && !!sortParts(lowering.fn.sort).undefined;
   if (
     !ts.isVariableDeclaration(parent) ||
     !ts.isIdentifier(parent.name) ||
@@ -4373,7 +4379,7 @@ export function lower(
                     );
                   }) ||
                     array(resultType(node, checker)) ||
-                    !!pairShape(presentType(resultType(node, checker), checker), checker, float64Policy) ||
+                    !!pairShape(presentType(resultType(node, checker), checker), checker, float64Policy, true) ||
                     (forceMixed === 'results' &&
                       (givesArrays(node, checker) || givesNamedObject(node, checker) || infersLoops(node, checker)))))
               : forceMixed,
@@ -4763,7 +4769,7 @@ export function lower(
             each && (mapShape(each, checker, numericPolicy) || setSort(each, checker, numericPolicy))
               ? [{ name: 'size', sort: 'number', refinement: 'NonNegativeInteger' }]
               : checked
-                ? rowShape(array, checker, numericPolicy)
+                ? rowShape(array, checker, numericPolicy, false, !missing)
                 : undefined;
           const elements =
             library || shape
@@ -5356,7 +5362,13 @@ export function lower(
       const lost = script && !entry.fn.trusted && lostType(declaration);
       if (lost) fail(lost.node, lost.message);
       for (const part of readParts(declaration)) refuseFeatures(part, checker, !!entry.nativeQueuePush);
-      if (!projected && !entry.fn.trusted) checkClaims(declaration, checker, !entry.fn.spec, entry.filled?.cast);
+      if (!projected && !entry.fn.trusted)
+        checkClaims(
+          declaration,
+          checker,
+          !entry.fn.spec,
+          entry.filled?.cast ?? (entry.fn.object ? tupleMapCast(declaration, checker)?.cast : undefined),
+        );
       wider.set(entry.fn, inferNumbers(entry, environment));
     }, entry.declaration);
     underWay.delete(entry);
