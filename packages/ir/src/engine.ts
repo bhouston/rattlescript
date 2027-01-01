@@ -6077,7 +6077,8 @@ class Execution {
         const object = this.place(stmt, env, path, count);
         const key = '.' + stmt.field;
         const from = stmt.from && this.place({ ...stmt.from, field: stmt.field }, env, path, count);
-        const value = stmt.value ? this.anyExpr(stmt.value, env, path) : this.heap!.arbitrary(field, []).read(object);
+        const unknown = !stmt.value && this.heap!.arbitrary(field, []);
+        const value = unknown ? unknown.read(object) : this.anyExpr(stmt.value!, env, path);
         path = this.step.returned ?? path;
         // Evaluating the value can call a method that writes this field.
         const map = env.get(key);
@@ -6123,7 +6124,11 @@ class Execution {
         if (value.sort === 'object' && !field.nullable)
           this.notNull(value, 'The value can be null', stmt.value?.loc ?? stmt.loc, path);
         const values = (offset: Arith) =>
-          from ? map.read(this.heap!.element(from, from.index!.add(offset))) : (value as FieldValue);
+          from
+            ? map.read(this.heap!.element(from, from.index!.add(offset)))
+            : unknown
+              ? unknown.read(this.heap!.element(object, object.index!.add(offset)))
+              : (value as FieldValue);
         env.set(key, count ? this.heap!.fill(map, object, count, values) : this.heap!.write(map, object, value));
         // A typed array of another kind can share the buffer, except with a new one.
         for (const other of object.index && isViewCells(stmt.field) ? this.heap!.fields : [])

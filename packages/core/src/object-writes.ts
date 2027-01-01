@@ -72,7 +72,7 @@ import {
   type ViewName,
 } from './lower-views.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
-import { platformFile } from './library.js';
+import { platformFile, platformGlobal } from './library.js';
 import { parameterType } from './signature-types.js';
 import { pairShape, reading, recordShape, refuseKey } from './records.js';
 import { binary, compoundOperator, numeric, type ObjectType, type Typed } from './scalar.js';
@@ -398,6 +398,35 @@ function viewRecord(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
     );
 }
 
+/** A full-buffer random fill from the Node module, in a statement that discards the returned view. */
+export function randomFill(call: ts.Node, checker: ts.TypeChecker): call is ts.CallExpression {
+  if (
+    !ts.isCallExpression(call) ||
+    ts.isOptionalChain(call) ||
+    !ts.isExpressionStatement(call.parent) ||
+    call.arguments.length !== 1
+  )
+    return false;
+  const access = call.expression;
+  if (
+    !ts.isPropertyAccessExpression(access) ||
+    access.name.text !== 'randomFillSync' ||
+    !ts.isIdentifier(access.expression)
+  )
+    return false;
+  const binding = checker.getSymbolAtLocation(access.expression)?.declarations?.[0];
+  if (!binding || !(ts.isImportClause(binding) || ts.isNamespaceImport(binding))) return false;
+  const source = ts.findAncestor(binding, ts.isImportDeclaration)?.moduleSpecifier;
+  const declared = checker.getSymbolAtLocation(access.name)?.declarations;
+  return (
+    !!source &&
+    ts.isStringLiteral(source) &&
+    source.text === 'node:crypto' &&
+    !!declared?.length &&
+    declared.every((d) => platformFile(d.getSourceFile()))
+  );
+}
+
 /** The name of a method that the expression calls on a typed array, and the kind of that array. */
 function viewCall(node: ts.Expression, checker: ts.TypeChecker) {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
@@ -414,8 +443,23 @@ function viewCall(node: ts.Expression, checker: ts.TypeChecker) {
   );
 }
 
-/** The kind of a typed array that `new` or `slice` makes in this expression. */
+/** Only the one-argument overload allocates a zero-initialized Buffer without converting a fill value. */
+function zeroBuffer(node: ts.Expression, checker: ts.TypeChecker): node is ts.CallExpression {
+  return (
+    ts.isCallExpression(node) &&
+    !ts.isOptionalChain(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === 'alloc' &&
+    platformGlobal(node.expression.expression, checker) &&
+    node.expression.expression.text === 'Buffer' &&
+    node.arguments.length === 1 &&
+    !!(checker.getTypeAtLocation(node.arguments[0]!).flags & ts.TypeFlags.NumberLike)
+  );
+}
+
+/** The kind of a typed array that `new`, `Buffer.alloc` or `slice` makes in this expression. */
 function newViewOf(node: ts.Expression, checker: ts.TypeChecker): ViewName | undefined {
+  if (zeroBuffer(node, checker)) return 'Uint8Array';
   const call = viewCall(node, checker);
   if (call) return call.method === 'slice' || call.method === 'subarray' ? call.view : undefined;
   return ts.isNewExpression(node) &&
@@ -644,7 +688,7 @@ export function objectChangers(
           fromParameter(node.arguments[0], fn, checker)
         )
           return true;
-        if (indexedStore(fn, node, checker, projected)) return true;
+        if (randomFill(node, checker) || indexedStore(fn, node, checker, projected)) return true;
         if (
           ts.isVariableDeclaration(node) &&
           ts.isVariableDeclarationList(node.parent) &&
@@ -1966,6 +2010,8 @@ export class ObjectWrites {
           if (ts.isPropertyAccessExpression(use)) return !/^(?:length|every|some)$/.test(use.name.text);
           return !ts.isElementAccessExpression(use) || use.expression !== node;
         }
+        // A Buffer slice can observe the bytes overwritten through the original view.
+        if (randomFill(node, checker)) return true;
         const target = written(node);
         if (target && ts.isElementAccessExpression(target) && shares(target.expression)) return true;
         const call = ts.isExpression(node) ? viewCall(node, checker) : undefined;
@@ -1983,6 +2029,7 @@ export class ObjectWrites {
       const zero: Expr = { kind: 'literal', value: 0, loc };
       const make = (size: Expr, shared?: { object: Expr; index: Expr }) =>
         newView(name, view, size, loc, (field, declared) => this.declareField(field, declared), shared);
+      if (zeroBuffer(node, checker)) return make(lowering.expected(node.arguments[0]!, scope, {}, 'number'));
       const call = viewCall(node, checker);
       if (call) {
         if (call.optional || call.node.arguments.length > 2) fail(node, 'Expected slice(start, end)');
@@ -2025,6 +2072,46 @@ export class ObjectWrites {
 
     /** `bytes.fill(value)` or `bytes.set(source)` as a statement. */
     const change = (lowering: Lowering, node: ts.Expression, scope: Scope): Stmt[] | undefined => {
+      if (randomFill(node, checker)) {
+        const given = node.arguments[0]!;
+        const view = viewOf(checker.getTypeAtLocation(given));
+        if (!ts.isIdentifier(given) || !view || !/^U?Int/i.test(view) || !refers(lowering, given, scope))
+          fail(given, 'Pass an integer typed array directly to randomFillSync');
+        const loc = location(node);
+        const target = object(lowering, given, scope, {}).value.expr;
+        const name = 'node:crypto.randomFillSync';
+        return [
+          {
+            kind: 'write',
+            object: target,
+            field: this.declareView(view).key,
+            index: { kind: 'literal', value: 0, loc },
+            count: lengthOf(target),
+            loc,
+          },
+          {
+            kind: 'external',
+            loc,
+            receiver: 'node:crypto',
+            args: [],
+            spec: {
+              name,
+              sort: 'void',
+              fields: new Set(),
+              float64: false,
+              params: [],
+              requires: [],
+              ensures: [],
+              throws: true,
+              declaration: {
+                name,
+                ...loc,
+                declaration: 'randomFillSync overwrites the view with arbitrary bytes or throws',
+              },
+            },
+          },
+        ];
+      }
       const call = viewCall(node, checker);
       if (!call || !/^(?:fill|set)$/.test(call.method)) return;
       const { view, optional } = call;
