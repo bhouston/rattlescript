@@ -211,6 +211,19 @@ export function tableOf(
   if (kind !== 'Set' && kind !== 'Map') return;
   const [list, ...others] = node.arguments ?? [];
   const items = list && unwrap(list);
+  // Resolve an earlier, checked array from this file. A scratch view has
+  // unknown contents, and a mapped record is not a scalar Set key.
+  if (kind === 'Set' && items && ts.isIdentifier(items) && !others.length) {
+    const source = named?.(items);
+    if (
+      typeof source === 'object' &&
+      source.kind === 'array' &&
+      !source.view &&
+      !source.fill &&
+      !source.entries.some((entry) => entry.row)
+    )
+      return found('Set', source.entries);
+  }
   if (others.length || (items && !ts.isArrayLiteralExpression(items))) return found(kind, undefined);
   if (!items) return found(kind, []);
   if (kind === 'Set') {
@@ -632,6 +645,15 @@ export function tableProblem(
           return false;
         if (view) return !viewUse(id, scratchLength !== undefined);
         const alias = id.parent;
+        // The built-in Set copies the elements without retaining the array.
+        if (
+          kind === 'array' &&
+          ts.isNewExpression(alias) &&
+          globalName(alias.expression) === 'Set' &&
+          alias.arguments?.length === 1 &&
+          alias.arguments[0] === id
+        )
+          return false;
         if (
           followAliases &&
           ts.isVariableDeclaration(alias) &&

@@ -301,7 +301,7 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 **UTC timestamps.** For `Date.parse` in a module constant, `constantEpoch` checks that the global built-in receives a string literal that round-trips through `toISOString()`. The frontend lowers each read to the timestamp in milliseconds.
 
-**Literal tables.** `tableOf` in `constant-tables.ts` expands a string literal spread in a Set initializer by Unicode code point. Each entry keeps the source literal for diagnostics. A constant object can store a literal `null` field. The usual checks for writes and aliases apply before `lower-tables.ts` reads the field.
+**Literal tables.** A module Set can copy the entries of an earlier constant array in the same file. The source still passes the table checks for writes and escapes, and the Set passes its own checks independently. `tableOf` in `constant-tables.ts` expands a string literal spread in a Set initializer by Unicode code point. Each entry keeps the source literal for diagnostics. A constant object can store a literal `null` field. The usual checks for writes and aliases apply before `lower-tables.ts` reads the field.
 
 **Module typed arrays.** `moduleView` in `constant-tables.ts` distinguishes private typed arrays initialized from numeric literals from scratch arrays allocated by length. For a literal table it checks that the element conversion preserves each literal and that the uses cannot change or expose the storage. For scratch storage the proof knows only the length. A store at a fixed, in-bounds index evaluates its numeric right-hand side, including its proof obligations. No read can depend on the stored value.
 
