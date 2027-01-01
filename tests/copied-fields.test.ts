@@ -78,6 +78,33 @@ function read(items: List) {
   expect(index).toHaveBeenCalledTimes(1);
 });
 
+test('an accessor descriptor has no value to trace as a data member (#3148)', () => {
+  const file = join(directory, 'descriptor.ts');
+  writeFileSync(
+    file,
+    `
+function read(items: Record<string, { get: () => number }>, key: string, replacement: { get: () => number }) {
+  Object.defineProperties(items, { [key]: { get: () => 42 } });
+  items.x = replacement;
+  return items.x;
+}`,
+  );
+  const program = ts.createProgram([file], { strict: true, types: [], target: ts.ScriptTarget.ES2022 });
+  const source = program.getSourceFile(file)!;
+  const graph = copiedValues(
+    [source],
+    program.getTypeChecker(),
+    () => '',
+    () => undefined,
+    () => true,
+  );
+  const fn = source.statements[0] as ts.FunctionDeclaration;
+  const result = fn.body!.statements.at(-1) as ts.ReturnStatement;
+  const origins = originsOf(graph, result.expression!).map((node) => node.getText());
+  expect(origins).toContain('replacement');
+  expect(origins).toContain('{ get: () => 42 }');
+});
+
 describe('a copy of a field with a value of another type', () => {
   test.each([
     ['receiver', 'r = r.next();'],
@@ -1299,7 +1326,6 @@ test.each([
   'const { ...r } = V; this.options = r;',
   'const p: H = this; p.options = V;',
   'const c = V; const p: K = this; p.options = c;',
-  'try { throw V; } catch (e: any) { this.options = e; }',
   "const m = new Map([['a', V]]); this.n = m.get('a')!.size;",
   'for (const v of Object.values(V)) this.n = v;',
   'for (const [,v] of Object.entries(V)) this.n = v;',
@@ -1323,8 +1349,32 @@ export class P {
   /** @ensures result === true */
   ok(): boolean { return typeof this.options.size === 'number' && typeof this.n === 'number'; }
 }`;
-  expect((await check(program(false), 'ts')).verified).not.toContain('P.ok');
-  expect((await check(program(true), 'ts')).verified).toContain('P.ok');
+  const options = body.includes('structuredClone') ? { lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'] } : {};
+  expect((await check(program(false), 'ts', options)).verified).not.toContain('P.ok');
+  const good = await check(program(true), 'ts', options);
+  expect(good.verified, JSON.stringify(good.diagnostics)).toContain('P.ok');
+});
+
+// A getter in the spread can throw a different value before the explicit throw.
+test('a catch binding can receive a string from a getter even with a required size', async () => {
+  const program = (body: string) => `
+type Opt = { size: number };
+export class P {
+  options: Opt = { size: 1 };
+  part(x: Opt): void {
+    try { throw { ...this.options, ...x }; } catch (e: any) { ${body} }
+  }
+  /** @ensures result === true */
+  ok(): boolean { return typeof this.options.size === 'number'; }
+}`;
+  const bad = await check(program('this.options = e;'), 'ts');
+  expect(bad.verified).not.toContain('P.ok');
+  expect(bad.diagnostics.map((d) => d.message).join(' ')).toContain('e has type any');
+  const good = await check(
+    program("const size = e.size; if (typeof size === 'number') this.options = { size };"),
+    'ts',
+  );
+  expect(good.verified).toContain('P.ok');
 });
 
 test('an unset field copied through an array (#2168)', async () => {
@@ -1533,6 +1583,25 @@ test('a call through an overload gives the implementation a value of another typ
 export function go(v: N): void { v.set(${value}); }`;
   expect((await check(set("'x'"), 'ts')).verified).toEqual([]);
   expect((await check(set('2'), 'ts')).verified).toEqual(['N.ok']);
+});
+
+test.each(['', ', n: 1'])('a tagged spread with a final override "%s"', async (override) => {
+  const { verified, diagnostics } = await check(
+    `
+export type U = { kind: 'open'; n?: number } | { kind: 'done'; n: number };
+/** @ensures typeof result === "number" */
+export function read(u: U): number { return u.kind === 'done' ? u.n : 0; }
+export const go = (v?: number): number => {
+  const a: U = { kind: 'open', n: v };
+  return read({ ...a, kind: 'done'${override} } as U);
+};`,
+    'ts',
+  );
+  if (override) expect(verified).toContain('read');
+  else {
+    expect(verified).not.toContain('read');
+    expect(diagnostics.map((d) => d.message).join(' ')).toContain('u.n can be read only if u.kind is "open"');
+  }
 });
 
 test('searches that share a large part find the same origins as searches of their own (#3846)', () => {

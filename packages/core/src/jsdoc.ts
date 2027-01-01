@@ -46,10 +46,11 @@ import { copyObjectMethods } from './object-methods.js';
 import { ownCall, ownFunction, ownLimit } from './module-writes.js';
 import type { Parsed } from './syntax.js';
 import { fail, findJsx } from './unsupported.js';
+import { literalValue } from './untrusted.js';
 
 const markers = new Set(['requires', 'ensures', 'decreases']);
 /** In the order of their calls in the body. */
-const methodMarkers = new Set(['requires', 'snapshot', 'ensures']);
+const methodMarkers = new Set([...markers, 'snapshot']);
 const prefix = '__verifyscript_js_';
 /** The method that {@link methodContracts} adds to the end of a class for its invariants. */
 export const invariantMethod = prefix + 'invariants';
@@ -149,6 +150,8 @@ const knownTags = [...contractTags, 'spec', 'trusted', 'fresh'];
 const directives = [...knownTags, ...permissions, 'numeric', 'structural', 'scalar', 'pure'];
 const directiveWord = new RegExp('@(?:' + directives.join('|') + ')\\b', 'i');
 
+const commentKeyword = /(?<=^(?:\/\/\s*|\/?[\s*]*))@(\w+)(?![\w-])/gm;
+
 const unknownTag = (name: string, suggestion: string) =>
   'Unknown contract tag @' + name + '. Did you mean @' + suggestion + '?';
 
@@ -162,7 +165,7 @@ export function ignoredTags(source: ts.SourceFile): { offset: number; message: s
   function comment(start: number, end: number) {
     const jsdoc = text.startsWith('/**', start);
     // Only a tag that starts its line. Commented-out JSDoc in `//` lines has a `*` first.
-    for (const match of text.slice(start, end).matchAll(/(?<=^(?:\/\/\s*|\/?[\s*]*))@(\w+)(?![\w-])/gm)) {
+    for (const match of text.slice(start, end).matchAll(commentKeyword)) {
       const name = match[1]!;
       // Userscript metadata uses @require in ordinary comments. Other near misses of
       // preconditions and postconditions must not make an unchecked clause look proved.
@@ -242,7 +245,7 @@ function codeSpans(line: string): { start: number; end: number }[] {
 }
 
 /**
- * The offsets of the `@` of each contract tag that a JSDoc comment only shows, in a code span or a fenced example.
+ * The offsets of the `@` of each contract tag that a comment only shows, in a code span or a fenced example.
  * Where the Markdown leaves a doubt, the tag is a real one: a code span ends on its line, and the text of a contract
  * tag or of a tag with a type has no examples, because a template literal there looks like one.
  */
@@ -278,29 +281,68 @@ function shownTags(comment: string): number[] {
 }
 
 /**
- * The text of a file without the `@` of the contract tags that its JSDoc comments only show in a code span or a fenced
+ * The text of a file without the `@` of the contract tags that its comments only show in a code span or a fenced
  * example, so that no check reads them as tags. Every offset stays the same.
  */
 export function withoutExamples(source: ts.SourceFile): string | undefined {
   const { text } = source;
-  if (!/`|~~~/.test(text) || !directiveWord.test(text)) return;
+  const examples = /`|~~~/.test(text) && directiveWord.test(text);
+  const paths = text.includes('@/');
+  if (!examples && !paths) return;
+  const slashes = new Set<number>();
   const shown = new Set<number>();
-  const comment = (start: number, end: number) => {
-    if (text.startsWith('/**', start)) for (const at of shownTags(text.slice(start, end - 2))) shown.add(start + at);
+  const single = new Map<number, number>();
+  const comment = (start: number, end: number, kind: ts.CommentKind) => {
+    if (!examples) return;
+    if (kind === ts.SyntaxKind.SingleLineCommentTrivia) single.set(start, end);
+    else for (const at of shownTags(text.slice(start, end - 2))) shown.add(start + at);
   };
   const markup: ts.Node[] = [];
   (function visit(node: ts.Node) {
-    if (ts.isJSDoc(node)) return;
+    if (ts.isJSDoc(node)) {
+      // Keep a path on its own line separate from a preceding clause. Give the
+      // empty tag an inert name without changing a string or a type annotation.
+      if (paths)
+        for (const tag of node.tags ?? []) {
+          if (tag.tagName.text || !/^@\/[\w.-]/.test(text.slice(tag.pos, tag.pos + 3))) continue;
+          if (/(?:^\/\*\*|[\r\n\u2028\u2029])[ \t*]*$/.test(text.slice(node.pos, tag.pos))) slashes.add(tag.pos + 1);
+        }
+      return;
+    }
     if (ts.isJsxText(node)) markup.push(node);
     else if (ts.isToken(node)) {
       ts.forEachLeadingCommentRange(text, node.getFullStart(), comment);
       ts.forEachTrailingCommentRange(text, node.end, comment);
     } else node.getChildren(source).forEach(visit);
   })(source);
+  // A fenced example can span a continuous run of line comments. Keep the
+  // offsets of their text and never join across code or a blank line.
+  let from = 0;
+  let until = 0;
+  function finish() {
+    const lines = text.slice(from, until);
+    if (lines.includes('@') && /```|~~~/.test(lines)) {
+      const run = lines.replace(/^([ \t]*)\/\//gm, '$1  ');
+      for (const at of shownTags(run)) shown.add(from + at);
+    }
+  }
+  for (const [start, end] of [...single].sort(([a], [b]) => a - b)) {
+    if (!until || !/^(?:\r\n|[\n\r\u2028\u2029])[ \t]*$/.test(text.slice(until, start))) {
+      finish();
+      from = start;
+    }
+    until = end;
+  }
+  finish();
   // Text between two JSX tags has no comments.
   const offsets = [...shown].filter((at) => !markup.some(({ pos, end }) => pos <= at && at < end));
-  if (!offsets.length) return;
+  if (!offsets.length && !slashes.size) return;
   const chars = text.split('');
+  for (const at of slashes) {
+    chars[at] = '_';
+    // End the name here. Otherwise @/ensures would look like a misspelling.
+    chars[at + 1] = ' ';
+  }
   for (const at of offsets) chars[at] = ' ';
   return chars.join('');
 }
@@ -618,11 +660,17 @@ const tagColon = (source: ts.SourceFile, tag: ts.JSDocTag) =>
 export function exportClauses(source: ts.SourceFile, path = source.fileName) {
   const { text } = source;
   const compact = /\/[/*]@(?:requires|ensures)\b/i.test(text);
-  if (!compact && !/export[ \t]*\/\*\*/.test(text)) return;
+  if (!compact && !/export\s*\/[*/]/.test(text)) return;
   let chars: string[] | undefined;
-  const width = 'export'.length;
-  const moved: { line: number; start: number; end: number }[] = [];
-  const spaces = new Map<number, number[]>();
+  const inserted = new Map<number, { column: number; length: number; origin: number }[]>();
+  function insert(at: number, value: string, origin = at) {
+    chars ??= text.split('');
+    chars[at - 1] += value;
+    const { line, character } = source.getLineAndCharacterOfPosition(at);
+    const edits = inserted.get(line + 1) ?? [];
+    edits.push({ column: character + 1, length: value.length, origin });
+    inserted.set(line + 1, edits);
+  }
   // The ordinary comment reader needs a space for the extra star in the JSDoc opener.
   // Insert it only inside a leading comment, never inside code or a string literal.
   if (compact)
@@ -631,12 +679,7 @@ export function exportClauses(source: ts.SourceFile, path = source.fileName) {
       for (const range of ts.getLeadingCommentRanges(text, statement.pos) ?? []) {
         const at = range.pos + 2;
         if (!/^@(?:requires|ensures)\b/i.test(text.slice(at, range.end))) continue;
-        const { line, character } = source.getLineAndCharacterOfPosition(at);
-        const columns = spaces.get(line + 1) ?? [];
-        columns.push(character + 1 + columns.length);
-        spaces.set(line + 1, columns);
-        chars ??= text.split('');
-        chars[at - 1] += ' ';
+        insert(at, ' ');
       }
     }
   for (const fn of source.statements) {
@@ -648,19 +691,17 @@ export function exportClauses(source: ts.SourceFile, path = source.fileName) {
     )
       continue;
     const start = fn.getStart();
-    const match =
-      /^export([ \t]*)(\/\*\*[ \t]*@(?:requires|ensures)\b[^@\r\n\u2028\u2029]*?\*\/)(?=\s+function\b)/i.exec(
-        text.slice(start, fn.end),
-      );
-    if (!match || match[2]!.slice(0, -2).includes('*/')) continue;
-    const end = start + match[0].length;
-    const position = source.getLineAndCharacterOfPosition(start);
-    moved.push({
-      line: position.line + 1,
-      start: position.character + 1,
-      end: position.character + 1 + match[0].length,
-    });
+    const [range] = ts.getTrailingCommentRanges(text, fn.modifiers[0]!.end) ?? [];
+    if (!range || !/^\s*function\b/.test(text.slice(range.end, fn.end))) continue;
+    const line = range.kind === ts.SyntaxKind.SingleLineCommentTrivia;
+    const at = range.pos + (text.startsWith('/**', range.pos) ? 3 : 2);
+    const content = text.slice(at, range.end - (line ? 0 : 2));
+    if (!conditionComment(content)) continue;
+
+    // Use the space occupied by export for the opener. This keeps every clause
+    // at its written offset, even in a compact comment or a multiline block.
     chars ??= text.split('');
+    chars.fill(' ', start, at);
     // Keep the parameter and result types that TypeScript read from the preceding JSDoc.
     const previous = ts.getLeadingCommentRanges(text, fn.pos)?.at(-1);
     if (
@@ -670,24 +711,30 @@ export function exportClauses(source: ts.SourceFile, path = source.fileName) {
       ts.getJSDocTags(fn).some((t) => t.pos >= previous.pos)
     ) {
       chars.fill(' ', previous.end - 2, previous.end);
-      const comment = start + width + match[1]!.length;
-      chars.fill(' ', comment, comment + 3);
+    } else {
+      chars[start] = '/';
+      chars.fill('*', start + 1, start + 3);
     }
-    chars.copyWithin(start, start + width, end);
-    for (let i = 0; i < width; i++) chars[end - width + i] = 'export'[i]!;
+    if (line) insert(range.end, '*/');
+    insert(range.end, 'export ', start);
   }
   if (!chars) return;
+  for (const edits of inserted.values()) edits.sort((a, b) => a.column - b.column);
   // TypeScript can normalize the separators in source.fileName on Windows.
   // Annotations retain the path supplied to the host, and warnings use the parsed file name.
   const files = new Set([path, methodFile(path), source.fileName, methodFile(source.fileName)]);
   const back = <T extends Diagnostic>(d: T): T => {
     if (!files.has(d.file)) return d;
-    const spacesBefore = spaces.get(d.line)?.filter((position) => position < d.column).length ?? 0;
-    const here = d.column - spacesBefore;
-    const range = moved.find((r) => r.line === d.line && r.start <= here && here < r.end);
-    if (!range) return spacesBefore ? { ...d, column: here } : d;
-    const column = here < range.end - width ? here + width : range.start + here - (range.end - width);
-    return { ...d, column };
+    let column = d.column;
+    for (const edit of inserted.get(d.line) ?? []) {
+      if (column < edit.column) break;
+      if (column < edit.column + edit.length) {
+        const origin = source.getLineAndCharacterOfPosition(edit.origin);
+        return { ...d, line: origin.line + 1, column: origin.character + 1 + column - edit.column };
+      }
+      column -= edit.length;
+    }
+    return column === d.column ? d : { ...d, column };
   };
   return { text: chars.join(''), back };
 }
@@ -728,14 +775,15 @@ export function tagWarnings(source: ts.SourceFile) {
   return warnings;
 }
 
-/** Check the comment as TypeScript would read it. An at sign in an
- * address or string literal need not introduce another JSDoc directive. */
+/** Check the comment as TypeScript would read it. Every directive must
+ * start its own line. An at sign within a string need not be a directive. */
 function conditionComment(text: string) {
   if (text.includes('*/') || !/^[\s*]*@(?:requires|ensures)\b/i.test(text)) return false;
   if (text.indexOf('@') === text.lastIndexOf('@')) return true;
+  const starts = new Set([...text.matchAll(/(?<=^[ \t*]*)@(?:requires|ensures)\b/gim)].map((match) => match.index + 3));
   const source = ts.createSourceFile('condition.js', '/**' + text + '*/\nfunction f(){}', ts.ScriptTarget.ES2022, true);
   const tags = ts.getJSDocTags(source.statements[0]!);
-  return tags.length === 1 && /^(?:requires|ensures)$/i.test(tags[0]!.tagName.text);
+  return tags.length > 0 && tags.length === starts.size && tags.every((tag) => starts.has(tag.getStart()));
 }
 
 /**
@@ -785,6 +833,8 @@ function attachedClauses(source: ts.SourceFile): string | undefined {
   return chars?.join('');
 }
 
+const signature = (tag: ts.JSDocTag) => ts.isJSDocParameterTag(tag) || ts.isJSDocReturnTag(tag);
+
 /**
  * A trailing contract comment can hide the types in the preceding JSDoc. Attach its
  * clauses to that comment before normalizing the spelling. Never join two signatures.
@@ -802,7 +852,14 @@ function typedClauses(source: ts.SourceFile): string | undefined {
     for (const range of ranges.toReversed()) {
       if (!/^\s*$/.test(text.slice(range.end, end))) break;
       const doc = docs?.find((d) => d.pos === range.pos);
-      if (doc?.tags?.length && doc.tags.every((t) => ts.isJSDocParameterTag(t) || ts.isJSDocReturnTag(t))) {
+      // Prose alongside a signature does not supply types or change the contract.
+      // Leave a second signature, a trust marker or another directive separate.
+      if (
+        doc?.tags?.some(signature) &&
+        doc.tags.every(
+          (tag) => signature(tag) || /^(?:author|example|remarks|description|summary)$/.test(tag.tagName.text),
+        )
+      ) {
         if (range === last) break;
         chars ??= text.split('');
         chars.fill(' ', range.end - 2, range.end);
@@ -815,9 +872,46 @@ function typedClauses(source: ts.SourceFile): string | undefined {
         break;
       }
       const line = range.kind === ts.SyntaxKind.SingleLineCommentTrivia;
-      const body = text.slice(range.pos + 2, range.end - (line ? 0 : 2));
+      const body = text.slice(range.pos + (text.startsWith('/**', range.pos) ? 3 : 2), range.end - (line ? 0 : 2));
       if (!conditionComment(body)) break;
       end = range.pos;
+    }
+  }
+  return chars?.join('');
+}
+
+/** Turn adjacent line comments into a block when a logical operator explicitly
+ * continues a condition. The existing block reader checks attachment and syntax. */
+function continuedLines(source: ts.SourceFile) {
+  const { text } = source;
+  if (!/\/\/[ \t]*@(?:requires|ensures)\b/i.test(text)) return;
+  let chars: string[] | undefined;
+  for (const statement of source.statements) {
+    if (!(ts.isFunctionDeclaration(statement) && statement.body) && !boundArrow(statement)) continue;
+    const ranges = ts.getLeadingCommentRanges(text, statement.pos) ?? [];
+    for (const [index, first] of ranges.entries()) {
+      if (first.kind !== ts.SyntaxKind.SingleLineCommentTrivia) continue;
+      const head = text.slice(first.pos + 2, first.end);
+      if (!/^[ \t]+@(?:requires|ensures)\b[^@]+$/i.test(head) || head.includes('*/')) continue;
+      let end = first.end;
+      for (let i = index + 1; i < ranges.length; i++) {
+        const next = ranges[i]!;
+        if (
+          next.kind !== ts.SyntaxKind.SingleLineCommentTrivia ||
+          !/^(?:\r\n|\n)[ \t]*$/.test(text.slice(end, next.pos))
+        )
+          break;
+        const body = text.slice(next.pos + 2, next.end);
+        if (!body.trim() || /^\s*\*/.test(body) || /@|\*\//.test(body)) break;
+        if (!/(?:&&|\|\|)\s*$/.test(text.slice(first.pos, end)) && !/^\s*(?:&&|\|\|)/.test(body)) break;
+        chars ??= text.split('');
+        chars.fill(' ', next.pos, next.pos + 2);
+        end = next.end;
+      }
+      if (chars && end !== first.end) {
+        chars[first.pos + 1] = '*';
+        chars[end - 1] += '*/';
+      }
     }
   }
   return chars?.join('');
@@ -829,9 +923,11 @@ function typedClauses(source: ts.SourceFile): string | undefined {
  */
 export function contractSpelling(input: ts.SourceFile): string | undefined {
   if (!/@(?:requires|ensures)\b/i.test(input.text)) return;
-  const typed = typedClauses(input);
+  const continued = continuedLines(input);
   const parse = (text: string) => ts.createSourceFile(input.fileName, text, ts.ScriptTarget.ES2022, true);
-  const signed = typed ? parse(typed) : input;
+  const blocks = continued ? parse(continued) : input;
+  const typed = typedClauses(blocks);
+  const signed = typed ? parse(typed) : blocks;
   const attached = attachedClauses(signed);
   const source = attached ? parse(attached) : signed;
   let chars: string[] | undefined;
@@ -848,7 +944,7 @@ export function contractSpelling(input: ts.SourceFile): string | undefined {
       if (colon) chars[word.end + colon[0].length - 1] = ' ';
     }
   }
-  return chars?.join('') ?? attached ?? typed;
+  return chars?.join('') ?? attached ?? typed ?? continued;
 }
 
 // The members of these objects do not use `this`.
@@ -1032,27 +1128,47 @@ export function annotate(
       if (
         ts.isTypeAliasDeclaration(fn) ||
         ts.isInterfaceDeclaration(fn) ||
+        (ts.isVariableStatement(fn) &&
+          fn.declarationList.flags & ts.NodeFlags.Const &&
+          fn.declarationList.declarations.every(
+            (d) => ts.isIdentifier(d.name) && d.initializer && literalValue(d.initializer),
+          )) ||
         (ts.isImportDeclaration(fn) && fn.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword)
       )
         continue;
-      if (!ts.isFunctionDeclaration(fn) || !fn.body || !fn.name || trustedBody(fn)) return result;
+      const name = ts.isFunctionDeclaration(fn) ? fn.body && fn.name : boundArrow(fn)?.name;
+      if (!name || trustedBody(fn)) return result;
+      // An ordinary comment with a misspelled clause never became JSDoc.
+      // Only consider leading trivia. A trailing comment may belong to the preceding declaration.
+      for (const range of ts.getLeadingCommentRanges(givenInput, fn.pos) ?? []) {
+        if (givenInput.startsWith('/**', range.pos)) continue;
+        const text = givenInput.slice(range.pos, range.end);
+        for (const match of text.matchAll(commentKeyword)) {
+          if (!intended(match[1]!, ['requires', 'ensures'])) continue;
+          const start = range.pos + match.index;
+          owners.set(start, { name: name.text, end: start + match[0].length });
+        }
+      }
       for (const tag of ts.getJSDocTags(fn)) {
         if (intended(tag.tagName.text, ['requires', 'ensures']))
-          owners.set(tag.getStart(), { name: fn.name.text, end: tag.tagName.end });
+          owners.set(tag.getStart(), { name: name.text, end: tag.tagName.end });
       }
       // A trailing condition belongs to the function that ends before it.
       // With another function on the same line, withhold both proofs.
       const next = source.statements[index + 1];
-      for (const range of ts.getTrailingCommentRanges(givenInput, fn.end) ?? []) {
+      const ranges = next
+        ? (ts.getTrailingCommentRanges(givenInput, fn.end) ?? [])
+        : [{ pos: fn.end, end: givenInput.length }];
+      for (const range of ranges) {
         const other =
-          next && ts.isFunctionDeclaration(next) && !lineBreak.test(givenInput.slice(range.end, next.getStart()))
-            ? next.name?.text
+          next && !lineBreak.test(givenInput.slice(range.end, next.getStart()))
+            ? (ts.isFunctionDeclaration(next) ? next.name : boundArrow(next)?.name)?.text
             : undefined;
         for (const match of givenInput.slice(range.pos, range.end).matchAll(/@(\w+)/g)) {
           if (!intended(match[1]!, ['requires', 'ensures'])) continue;
           const start = range.pos + match.index;
           owners.set(start, {
-            name: fn.name.text,
+            name: name.text,
             end: start + match[0].length,
             trailing: true,
             ...(other && { other }),

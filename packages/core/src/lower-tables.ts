@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { assigned } from './untrusted.js';
 import { written } from './array-reads.js';
 import { builtIn } from './extensions.js';
 import { arrowIn, privateRows, tableOf, unwrap, type Table } from './constant-tables.js';
@@ -60,15 +61,24 @@ export function localRows(lowering: Lowering, d: ts.VariableDeclaration): Stmt[]
     !ts.isObjectLiteralExpression(d.initializer) ||
     !ts.isIdentifier(d.name) ||
     !(d.parent.flags & ts.NodeFlags.Const) ||
-    d.type ||
     commentType(d)
   )
     return;
   const table = tableOf(d);
   if (!table || typeof table === 'string' || table.kind !== 'object') return;
+  const strings =
+    d.type &&
+    ts.isTypeReferenceNode(d.type) &&
+    d.type.typeName.getText() === 'Record' &&
+    builtIn(lowering.checker.getSymbolAtLocation(d.type.typeName)?.declarations?.[0]) &&
+    d.type.typeArguments?.length === 2 &&
+    d.type.typeArguments.every((t) => t.kind === ts.SyntaxKind.StringKeyword);
+  if (d.type && !strings) return;
   let rows = false;
   for (const { value } of table.entries) {
-    if (ts.isStringLiteralLike(value) || ts.isNumericLiteral(value)) continue;
+    if (ts.isStringLiteralLike(value)) continue;
+    if (strings) return;
+    if (ts.isNumericLiteral(value)) continue;
     if (!ts.isArrayLiteralExpression(value) && !ts.isCallExpression(value)) return;
     if (
       ts.isCallExpression(value) &&
@@ -88,16 +98,36 @@ export function localRows(lowering: Lowering, d: ts.VariableDeclaration): Stmt[]
     rows = true;
   }
   const symbol = lowering.checker.getSymbolAtLocation(d.name);
-  if (!rows || !symbol) return;
+  if ((!rows && !strings) || !symbol) return;
   const escapes = (node: ts.Node): boolean => {
     if (ts.isIdentifier(node) && node !== d.name && valueSymbol(node, lowering.checker) === symbol) {
       const row = node.parent;
+      if (
+        strings &&
+        ts.isCallExpression(row) &&
+        row.arguments[0] === node &&
+        ts.isPropertyAccessExpression(row.expression) &&
+        row.expression.getText() === 'Object.hasOwn' &&
+        builtIn(lowering.checker.getSymbolAtLocation(row.expression.expression)?.valueDeclaration)
+      )
+        return false;
       if (
         !(ts.isElementAccessExpression(row) || ts.isPropertyAccessExpression(row)) ||
         row.expression !== node ||
         row.questionDotToken
       )
         return true;
+      if (strings) {
+        let target: ts.Expression = row;
+        while (
+          ts.isParenthesizedExpression(target.parent) ||
+          ts.isNonNullExpression(target.parent) ||
+          ts.isAssertionExpression(target.parent) ||
+          ts.isSatisfiesExpression(target.parent)
+        )
+          target = target.parent;
+        return assigned(target) || ts.isDeleteExpression(target.parent);
+      }
       const cell = row.parent;
       if (!ts.isElementAccessExpression(cell) || cell.expression !== row || cell.questionDotToken || written(cell))
         return true;

@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { checker } from './adversarial-helpers.js';
+import { expectProofPair } from './proof-pair.js';
 
 const check = checker('verifyscript-isolated-record-writes-');
 const run = async (source: string) => {
@@ -57,6 +58,42 @@ test('a call changes the object of the caller between two reads (#1630)', async 
     messages: [],
   });
   expect(await run(source('reset(p); return p.x;'))).toEqual({ verified: ['reset'], messages: [failed] });
+});
+
+test('a record made in place is distinct from an unrelated instance with a narrower field (#3040)', async () => {
+  const source = `export class Items {
+    constructor() {
+      /** @type {NonNegativeInteger} */
+      this.count = 0;
+    }
+  }
+  /** @typedef {Object} Limits
+   * @property {float64} start
+   * @property {float64} count */
+  export class Range {
+    constructor() {
+      /** @type {Limits} */
+      this.limits = { start: 0, count: Infinity };
+    }
+    /** @param {float64} count
+     * @ensures target: Object.is(this.limits.count, count) */
+    setCount(count) { this.limits.count = count; }
+  }`;
+  expect(await run(source)).toEqual({ verified: ['Range.setCount'], messages: [] });
+  const bad = await check(source.replace('target: Object.is', 'target: !Object.is'));
+  expect(bad.diagnostics).toMatchObject([
+    { line: 16, clause: 'target', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  for (const store of ['this.limits = other;', 'this[key] = other;', 'Object.assign(this, { limits: other });']) {
+    const alias = source.replace(
+      '    /** @param',
+      `    replace(other, key) { ${store} }
+    /** @param`,
+    );
+    expect((await run(alias)).messages).toContainEqual(
+      expect.stringContaining('which can break the type NonNegativeInteger'),
+    );
+  }
 });
 
 test('a write cannot break the invariant of a class (#1630)', async () => {
@@ -279,4 +316,34 @@ test('an optional interface member still permits a write that breaks a class fie
     'ts',
   );
   expect(report.diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining('can break the type number'));
+});
+
+test('a method writes an optional field of its record without changing the receiver count (#2800)', async () => {
+  await expectProofPair({
+    source: `type Branch = { head?: string }
+    export class Parser {
+      private count = 0;
+      readonly branch: Branch = {};
+      /** @ensures target: Object.is(this.count, old(this.count)) */
+      setHead(head: string): void { this.branch.head = head; }
+    }`,
+    name: 'Parser.setHead',
+    property: 'Object.is(this.count, old(this.count))',
+    replacement: '!Object.is(this.count, old(this.count))',
+    witness: {},
+  });
+});
+
+test('a method stores every number, including NaN, into an optional field of a parameter (#2877)', async () => {
+  await expectProofPair({
+    source: `interface Flags { era?: number }
+    export class EraParser {
+      /** @ensures target: Object.is(flags.era, value) */
+      set(flags: Flags, value: number): void { flags.era = value; }
+    }`,
+    name: 'EraParser.set',
+    property: 'Object.is(flags.era, value)',
+    replacement: 'flags.era === value',
+    witness: { value: 'NaN' },
+  });
 });

@@ -220,6 +220,10 @@ function isUnread(param: ts.ParameterDeclaration, checker: ts.TypeChecker): bool
       ((!!t.getSymbol() && !!(t.symbol.flags & ts.SymbolFlags.Class)) ||
         (builtIn(t) && !['Map', 'ReadonlyMap', 'Set', 'ReadonlySet', 'Promise'].includes(t.symbol.name))),
   );
+  // A class value has construct signatures on its static side. No instance is created by passing it.
+  const classValue =
+    instance &&
+    members.every((t) => !!(t.symbol.flags & ts.SymbolFlags.Class) && t.getConstructSignatures().length > 0);
   const optionalInstance =
     absent &&
     instance &&
@@ -260,7 +264,7 @@ function isUnread(param: ts.ParameterDeclaration, checker: ts.TypeChecker): bool
     (callable || (trusted && unused) || instance) &&
     !pureParameters(parent).includes(name.text) &&
     !readParts(parent as ts.FunctionLikeDeclaration).some(uses) &&
-    (trusted || forwarded || callable || optionalInstance)
+    (trusted || forwarded || callable || optionalInstance || classValue)
   );
 }
 
@@ -493,6 +497,7 @@ function comparedKeys(key: ts.Identifier, checker: ts.TypeChecker): Set<string> 
 export function readKeys(parameter: ts.BindingName, checker: ts.TypeChecker, returned = true): Keys {
   // Functions can call each other in a cycle. The keys of each name grow until a pass adds none.
   const known = new Map<ts.Symbol, Keys>();
+  const lengths = new Map<ts.Node, Set<string>>();
   let seen = new Set<ts.Symbol>();
   let grown: boolean;
   // A recursive type has keys without end, and no shape.
@@ -568,6 +573,23 @@ export function readKeys(parameter: ts.BindingName, checker: ts.TypeChecker, ret
         }
       }
       return new Map();
+    }
+    // An array field of a record prepended to a spread can supply a
+    // length column even when the only read is through the new array.
+    if (ts.isArrayLiteralExpression(parent) && parent.elements.some(ts.isSpreadElement)) {
+      const fn = ts.findAncestor(parent, ts.isFunctionLike);
+      if (fn) {
+        const type = checker.getTypeAtLocation(node);
+        const keys: Keys = new Map();
+        const read = lengths.get(fn) ?? lengthsRead(fn, checker);
+        lengths.set(fn, read);
+        for (const key of read) {
+          const field = type.getProperty(key);
+          if (field && checker.isArrayType(checker.getTypeOfSymbolAtLocation(field, node)))
+            keys.set(key, new Map([['length', new Map()]]));
+        }
+        return keys;
+      }
     }
     if (ts.isVariableDeclaration(parent) && parent.initializer === node) return ofName(parent.name);
     if ((ts.isPropertyAssignment(parent) && parent.initializer === node) || ts.isShorthandPropertyAssignment(parent))

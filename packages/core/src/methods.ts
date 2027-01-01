@@ -219,7 +219,7 @@ function booleanStore(value: Stored) {
   return value !== 'unseen' && (value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword);
 }
 
-// Inline numeric record types describe stable storage, not class instances.
+// Inline scalar record types describe stable storage, not class instances.
 export function fieldType(type: ts.TypeNode | undefined, nested = false): ClassRef | string | undefined {
   // A declared boolean is a scalar field with its own sort, never a number.
   if (type?.kind === ts.SyntaxKind.BooleanKeyword) return 'boolean';
@@ -233,6 +233,7 @@ export function fieldType(type: ts.TypeNode | undefined, nested = false): ClassR
       field.modifiers?.length ||
       !field.type ||
       (field.type.kind !== ts.SyntaxKind.NumberKeyword &&
+        !(nested && field.type.kind === ts.SyntaxKind.BooleanKeyword) &&
         !(nested && nullableDomain(field.type)?.numeric === 'number') &&
         (nested ? !jsdocNumericName(field.type) : jsdocNumericName(field.type) !== 'float64')) ||
       record.has(field.name.text) ||
@@ -397,7 +398,7 @@ function duplicate(cls: ts.ClassDeclaration, member: ts.MethodDeclaration | ts.A
     (m) =>
       m !== member &&
       m.name &&
-      !isStaticMember(m) &&
+      isStaticMember(m) === isStaticMember(member) &&
       couldBe(m.name, memberKey(member.name)!) &&
       !(ts.isAccessor(member) && ts.isAccessor(m) && m.kind !== member.kind),
   );
@@ -1821,9 +1822,20 @@ export class Methods {
         !!given?.every((g) => members.some((m) => this.admits(m, g)))
       );
     };
+    // A record that always starts as a new literal cannot be an instance of a
+    // different class. Its members can still occur in other structural records.
+    const field = type && !('kind' in type) && type.field;
+    const owner = field && field.owner && isOwnField(node.expression, field.key) && this.classDeclaration(field.owner);
+    let fresh: boolean | undefined;
     for (const cls of this.classes()) {
       const types = this.declaredTypes(cls).get(key) ?? [];
-      const narrow = types.find((declared) => !fits(declared));
+      const narrow = types.find((declared) => {
+        if (fits(declared)) return false;
+        if (!field || !owner || this.related(owner, cls) || this.known(() => this.ownTypeNode(cls, key)) !== declared)
+          return true;
+        fresh ??= !this.consult(() => this.oldCollection(owner, field.key, 'record'));
+        return !fresh;
+      });
       const broken = narrow
         ? `the type ${narrow.getText()} that ${cls.name!.text} gives ${key}`
         : !types.length && !this.keepsKind(cls, key, kind, kinds)
@@ -1880,7 +1892,7 @@ export class Methods {
       return 'an array that the method changes can be the one in it. Limit the new value in @requires, or use a constant limit in the invariant';
     const id = classPlace(cls) + ' ' + field.key;
     if (!this.sharedArrays.has(id)) {
-      const store = this.consult(() => this.oldArray(cls, field.key));
+      const store = this.consult(() => this.oldCollection(cls, field.key, 'array'));
       const place = store && (ts.isClassLike(store) ? 'no code' : this.place(store));
       this.sharedArrays.set(
         id,
@@ -1892,8 +1904,8 @@ export class Methods {
   }
 
   private sharedArrays = new Map<string, string | undefined>();
-  /** The first place that may store an array in the field which is not new. */
-  private oldArray(cls: ts.ClassDeclaration, field: string): ts.Node | undefined {
+  /** The first place that may store an existing array or record in the field. */
+  private oldCollection(cls: ts.ClassDeclaration, field: string, kind: 'array' | 'record'): ts.Node | undefined {
     const files = this.program();
     // The generated form of a TypeScript file has its checked classes, and restates the writes of the rest. So only the
     // classes count there. The original counts as a whole, as only it has the constants and types of the module.
@@ -1910,8 +1922,13 @@ export class Methods {
     // `this.a = this.b = []` stores one array twice. A method such as `slice` can be one of the program.
     const isNew = (value: ts.Expression) =>
       !contains(value, assigns) &&
-      results(value).every(
-        (v) => v.kind === ts.SyntaxKind.NullKeyword || (!ts.isIdentifier(v) && containerOf(v) === 'Array'),
+      results(value).every((v) =>
+        kind === 'array'
+          ? v.kind === ts.SyntaxKind.NullKeyword || (!ts.isIdentifier(v) && containerOf(v) === 'Array')
+          : ts.isObjectLiteralExpression(v) &&
+            v.properties.every(
+              (p) => ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text !== '__proto__',
+            ),
       );
     // `Object.assign(q, { xs })` and `Object.defineProperty(q, 'xs', { value })`.
     const stores = (call: string, args: readonly ts.Expression[]) => {
@@ -2260,11 +2277,13 @@ export class Methods {
     const label = type.name + '.' + key;
     if (
       !ts.isMethodDeclaration(member) ||
-      !ts.isIdentifier(member.name) ||
+      !(ts.isIdentifier(member.name) || ts.isPrivateIdentifier(member.name)) ||
       !member.body ||
       member.asteriskToken ||
       member.modifiers?.some(({ kind }) => kind !== ts.SyntaxKind.StaticKeyword) ||
-      cls.members.some((m) => m !== member && m.name && couldBe(m.name, key)) ||
+      cls.members.some(
+        (m) => m !== member && (isStaticMember(m) || !ts.isMethodDeclaration(m)) && m.name && couldBe(m.name, key),
+      ) ||
       cls.members.some(ts.isClassStaticBlockDeclaration) ||
       ts.getDecorators(cls)?.length ||
       reserved(member) ||
@@ -2408,7 +2427,13 @@ export class Methods {
               ts.isSpreadAssignment(p) ||
               ts.isShorthandPropertyAssignment(p) ||
               (ts.isPropertyAssignment(p)
-                ? memberKey(p.name) !== '__proto__' && !(memberKey(p.name) === key && notNumber(p.initializer))
+                ? memberKey(p.name) !== '__proto__' &&
+                  !(
+                    memberKey(p.name) === key &&
+                    (expected?.kind === ts.SyntaxKind.BooleanKeyword
+                      ? !booleanStore(p.initializer)
+                      : notNumber(p.initializer))
+                  )
                 : (memberKey(p.name) ?? key) !== key),
           )
         : type
@@ -3091,6 +3116,13 @@ export class Methods {
         if (member && field?.key !== key) continue;
         const first = misfitOf(node, misfits, { key: member ? undefined : key, scalar, checking, mayCall });
         if (!first || this.mayHold(field?.object ?? object, cls) !== true) continue;
+        if (
+          !member &&
+          first.missing &&
+          clearedEntry(cls, checking, key, node) &&
+          ![...this.chain(cls)].some((base) => classInvariants(base).length)
+        )
+          continue;
         if (!member && first.passed) {
           const read = fieldRead(cls, checking, key);
           if (read === 'cleared') continue;
@@ -3736,8 +3768,8 @@ function outerName(node: ts.LiteralExpression | ts.MemberName, code: ts.Node): b
 }
 
 /**
- * Whether code has a member name with a `$`, or an escape in a name or a comment. The paths of fields use only word
- * characters, the name of a method in a proof uses `$`, and an escape can spell any name. The names of locals and
+ * Whether a name can collide with a generated one. A leading dollar on a method or a direct
+ * receiver member is distinct from the separator in a method name and from an accessor prefix. The names of locals and
  * parameters are resolved by symbol. In the text of a string, a template or a regular expression both are harmless,
  * unless a string names a member.
  */
@@ -3747,7 +3779,17 @@ export function reserved(code: ts.Node): boolean {
   let found = generatedName.test(code.getFullText());
   const visit = (node: ts.Node): void => {
     const key = (ts.isLiteralExpression(node) || ts.isMemberName(node)) && outerName(node, code);
-    if (key && node.text.includes('$')) found = true;
+    if (key && node.text.includes('$')) {
+      const receiver =
+        ts.isPropertyAccessExpression(node.parent) && node.parent.expression.kind === ts.SyntaxKind.ThisKeyword;
+      if (
+        !ts.isMethodDeclaration(code) ||
+        !ts.isIdentifier(node) ||
+        !/^\$\w+$/.test(node.text) ||
+        !(receiver || code.name === node)
+      )
+        found = true;
+    }
     if ((ts.isLiteralExpression(node) && !key) || ts.isTemplateMiddleOrTemplateTail(node) || ts.isTemplateHead(node))
       chars.fill('', node.getStart() - start, node.end - start);
     ts.forEachChild(node, visit);
@@ -3831,6 +3873,61 @@ function normalizesNull(node: ts.Node, declared: ts.TypeNode | undefined): boole
     ts.isBinaryExpression(value) &&
     value.operatorToken.kind === ts.SyntaxKind.BarBarToken &&
     value.right.kind === ts.SyntaxKind.NullKeyword
+  );
+}
+
+/** A missing value inside a dictionary entry cannot affect a method that
+ * replaces the whole dictionary and resets counters to numeric literals. */
+function clearedEntry(cls: ts.ClassDeclaration, member: ts.ClassElement | undefined, key: string, node: ts.Node) {
+  if (
+    !member ||
+    !ts.isMethodDeclaration(member) ||
+    !member.body ||
+    isStaticMember(member) ||
+    member.parameters.length ||
+    !ts.isClassDeclaration(member.parent) ||
+    member.parent.name?.text !== cls.name?.text ||
+    !ts.isPropertyAccessExpression(node) ||
+    node.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+    !ts.isElementAccessExpression(node.parent) ||
+    node.parent.expression !== node ||
+    !ts.isBinaryExpression(node.parent.parent) ||
+    node.parent.parent.left !== node.parent ||
+    node.parent.parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken
+  )
+    return false;
+  let cleared = false;
+  const counters = new Set<string>();
+  for (const line of member.body.statements) {
+    if (!ts.isExpressionStatement(line) || !ts.isBinaryExpression(line.expression)) return false;
+    const { left, operatorToken, right } = line.expression;
+    if (
+      operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !ts.isPropertyAccessExpression(left) ||
+      left.expression.kind !== ts.SyntaxKind.ThisKeyword
+    )
+      return false;
+    if (left.name.text === key) {
+      if (!ts.isObjectLiteralExpression(right) || right.properties.length) return false;
+      cleared = true;
+    } else if (ts.isNumericLiteral(right)) counters.add(left.name.text);
+    else return false;
+  }
+  const tags = ts.getJSDocTags(member).filter((t) => !['private', 'protected', 'public'].includes(t.tagName.text));
+  const reads = (n: ts.Node): boolean =>
+    ts.isCallExpression(n) ||
+    ts.isElementAccessExpression(n) ||
+    (ts.isPropertyAccessExpression(n)
+      ? n.expression.kind !== ts.SyntaxKind.ThisKeyword || !counters.has(n.name.text)
+      : n.kind === ts.SyntaxKind.ThisKeyword || !!ts.forEachChild(n, reads));
+  return (
+    cleared &&
+    tags.length > 0 &&
+    tags.every((tag) => {
+      if (tag.tagName.text !== 'ensures' || typeof tag.comment !== 'string') return false;
+      const { source, diagnostics } = clauseSyntax(tag.comment, tag);
+      return !diagnostics.length && !reads(source);
+    })
   );
 }
 

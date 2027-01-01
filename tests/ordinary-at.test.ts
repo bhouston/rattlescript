@@ -38,3 +38,15 @@ test.each(['@trusted', '@param {string} x', '@requires false', '*/ throw 1; /*']
     expect(report.diagnostics[0]?.message).toContain('ordinary comment');
   },
 );
+
+test('the same reader retains literal text in a block between export and function', async () => {
+  const code = "export /* @requires true\n * @ensures result === 'a@b' */ function address(){return 'a@b';}";
+  expect(await check(code, 'ts')).toMatchObject({ verified: ['address'], diagnostics: [] });
+  const bad = await check(code.replace('===', '!=='), 'ts');
+  expect(bad.diagnostics[0]).toMatchObject({
+    line: 2,
+    column: 13,
+    message: 'Postcondition failed',
+    counterexample: expect.any(Object),
+  });
+});
