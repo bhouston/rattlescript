@@ -76,6 +76,8 @@ In float64 and mixed mode, VerifyScript checks these additional calls in executa
 
 For a positive normal `x`, the checker also bounds [Math.log2](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.log2) by the exponent of `x`. For example, for `1024 <= x && x < 1536` it assumes a result strictly between 9 and 11.
 
+On the first quadrant, from 0 through `Math.PI / 2`, the pack trusts [Math.sin](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.sin) to be nonnegative. For angles of magnitude at most 1.51 radians it trusts [Math.cos](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.cos) to be at least 0.06. The mathematical minimum there exceeds 0.06075. These bounds cover inverse trigonometric domains. They give no accuracy guarantee for the result of composing a function with its inverse.
+
 A sign guarantee alone permits infinity, for example when `Math.exp` overflows or `Math.log` receives zero.
 
 #### Powers
