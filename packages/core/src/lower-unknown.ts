@@ -26,7 +26,7 @@ import { platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, type Lowering, type Mode } from './lowering.js';
 import { regexOf } from './module-scope.js';
-import { assignments } from './patches.js';
+import { assignments, webType } from './patches.js';
 import { opaque, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
@@ -213,6 +213,50 @@ function freshMember(sort: 'unknown' | 'boolean', loc: Location): Expr {
   };
 }
 
+/** The intrinsic globalThis symbol has no declaration. Never use a cast as evidence of a member type. */
+function intrinsicGlobal(node: ts.Expression, checker: ts.TypeChecker): boolean {
+  if (!ts.isIdentifier(node) || node.text !== 'globalThis') return false;
+  const symbol = checker.getSymbolAtLocation(node);
+  return !!symbol && !symbol.declarations?.length;
+}
+
+function globalCast(node: ts.Expression, checker: ts.TypeChecker) {
+  const cast = inner(node);
+  return ts.isAsExpression(cast) && intrinsicGlobal(inner(cast.expression), checker);
+}
+
+function globalMember(node: ts.Node): Expr {
+  const member = freshMember('unknown', location(node));
+  if (member.kind === 'external') member.spec.throws = true;
+  return member;
+}
+
+/** The binding snapshots a single read. Even an asserted property can be missing. */
+export function globalPattern(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  if (
+    !d.initializer ||
+    !ts.isObjectBindingPattern(d.name) ||
+    !globalCast(d.initializer, lowering.checker) ||
+    (d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const ||
+    lowering.methods ||
+    lowering.fn.spec ||
+    lowering.fn.lemma
+  )
+    return;
+  return d.name.elements.map((item) => {
+    if (
+      item.initializer ||
+      item.dotDotDotToken ||
+      !ts.isIdentifier(item.name) ||
+      (item.propertyName && !ts.isIdentifier(item.propertyName))
+    )
+      return fail(item, 'Use simple names without defaults or rest when reading globalThis');
+    const name = lowering.introduce(item.name, scope, true);
+    scope.set(name, 'unknown');
+    return { kind: 'const', name, expr: globalMember(item), calls: true, loc: location(item) };
+  });
+}
+
 /** A membership test gives no guarantee about the value, even for an inherited key. */
 function opaqueMember(
   lowering: Lowering,
@@ -259,6 +303,16 @@ function opaqueMember(
 
 /** `x.length` where x can be any value, and `x[i]` after `Array.isArray(x)`. */
 export function unknownRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (
+    ts.isPropertyAccessExpression(node) &&
+    !node.questionDotToken &&
+    !lowering.methods &&
+    !lowering.proofContext(mode) &&
+    !mode.inCallback &&
+    !mode.quantified &&
+    globalCast(node.expression, lowering.checker)
+  )
+    return { sort: 'unknown', expr: globalMember(node) };
   if (ts.isCallExpression(node)) return everyType(lowering, node, scope, mode);
   if (
     ts.isPropertyAccessExpression(node) &&
@@ -519,11 +573,21 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
         sort: 'boolean',
         expr: { kind: 'literal', loc, value: (answer.text === 'object') === (node.operatorToken.getText()[0] === '=') },
       };
+    if (intrinsicGlobal(value, checker) && answer.text === 'undefined') {
+      const exists = test('defined', 'globalThis');
+      return node.operatorToken.getText()[0] === '!'
+        ? exists
+        : { sort: 'boolean', expr: { kind: 'unary', op: '!', operand: exists.expr, loc } };
+    }
     if (platformGlobal(value, checker) && value.text !== 'NaN' && value.text !== 'Infinity') {
-      if (answer.text !== 'undefined')
+      const constructor =
+        answer.text === 'function' &&
+        !!checker.getSymbolAtLocation(value)?.declarations?.some((d) => ts.isVariableDeclaration(d) && webType(d)) &&
+        checker.getTypeAtLocation(value).getConstructSignatures().length > 0;
+      if (answer.text !== 'undefined' && !constructor)
         fail(node, `The only test of a global is whether it exists, as in typeof ${value.text} === 'undefined'`);
       const exists = test('defined', value.text);
-      if (node.operatorToken.getText()[0] === '!') return exists;
+      if ((node.operatorToken.getText()[0] === '!') !== constructor) return exists;
       return { ...exists, expr: { kind: 'unary', op: '!', operand: exists.expr, loc } };
     }
     const { sort, expr } = test(
