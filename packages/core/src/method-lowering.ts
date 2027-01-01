@@ -1118,7 +1118,6 @@ function lowerWith(
     if (!shape) return;
     const narrow = leaves(name, shape).find(({ refinement }) => refinement && refinement !== 'float64');
     if (narrow) fail(field, `Nothing checks that other code stores only ${narrow.refinement} in ${narrow.name}`);
-    stableKeys.add(key);
     return { name, sort: shape, array: true };
   }
 
@@ -1454,12 +1453,13 @@ function lowerWith(
   function inferredResult(type: ClassRef, method: Callable, declaration: Callable, checker: ts.TypeChecker): Declared {
     let value: ts.Expression | undefined;
     some(declaration.body!, (node) => ts.isReturnStatement(node) && !!(value = node.expression));
-    if (value!.kind === ts.SyntaxKind.ThisKeyword) return { sort: 'object', type };
+    if (!value) return fail(method, 'Void functions cannot be used as values');
+    if (value.kind === ts.SyntaxKind.ThisKeyword) return { sort: 'object', type };
     const parameter = method.parameters.find(({ name }) => name.getText() === value!.getText());
     if (parameter) return annotated(method, parameter)?.declared ?? number;
-    const known = objectOf(value!, type, method);
+    const known = objectOf(value, type, method);
     if (known) return known;
-    const { flags, symbol } = checker.getTypeAtLocation(value!);
+    const { flags, symbol } = checker.getTypeAtLocation(value);
     // Its classes are those of this file.
     const instance = symbol?.valueDeclaration && ts.isClassDeclaration(symbol.valueDeclaration);
     if (instance) return { sort: 'object', type: { file: method.getSourceFile(), name: symbol.name } };
@@ -1797,13 +1797,29 @@ function lowerWith(
     // A reset changes the field binding, not the array at entry. Keep the latter for preconditions and old(...).
     const rebound = new Map<string, string>();
     const uses = isMethod && !constructs && !expanded && !trusted && !part && !code ? ownFields(declaration) : [];
-    const declaredSequences = sequencePaths(declaration.body!, checker, storedIn(type)).arrays;
+    const sequences = sequencePaths(declaration.body!, checker, storedIn(type));
     for (const key of new Set(uses.map(({ name }) => name.text))) {
       const nodes = uses.filter(({ name }) => name.text === key);
-      if (declaredSequences.has('this.' + key) || nodes.every(({ parent }) => isLength(parent) || isResized(parent)))
+      if (sequences.arrays.has('this.' + key) || nodes.every(({ parent }) => isLength(parent) || isResized(parent)))
         continue;
       const array = storedArray(declaration.parent as ts.ClassDeclaration, key, checker, policy, file);
       if (array) {
+        // Replacing a field with [] needs a fresh reference. When no element is observed,
+        // keep the field in the heap so that aliases retain the old array and length.
+        if (
+          nodes.every(
+            (node) =>
+              isLength(node.parent) ||
+              (ts.isBinaryExpression(node.parent) &&
+                node.parent.left === node &&
+                node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+                isEmptyArray(node.parent.right)),
+          )
+        ) {
+          sequences.arrays.add('this.' + key);
+          continue;
+        }
+        stableKeys.add(key);
         records.push(array);
         for (const node of nodes) storedArrays.set(node, { name: array.name, record: array });
         continue;
@@ -2149,7 +2165,7 @@ function lowerWith(
     // Each checked method has its own fields, so it needs its own copy of a callee.
     let id = expanded
       ? type.name + (isMethod ? '.' + (method.name?.getText() ?? 'constructor') : '')
-      : name.replace('.', '$');
+      : name.replaceAll('.', '$');
     // Two files can declare classes of one name.
     while (lowered.some(({ fn }) => declaredName(fn.name) === id)) id += "'";
     // Another file can have a class of the same name.
@@ -2225,7 +2241,6 @@ function lowerWith(
     const counters = new Map<ts.Symbol, number>();
     const counterValue = (node: ts.Node) =>
       ts.isIdentifier(node) ? counters.get(checker.getSymbolAtLocation(node)!) : undefined;
-    const sequences = sequencePaths(declaration.body!, checker, storedIn(type));
     let temporaries = 0;
 
     /** A direct, unconditional call can establish a field before a postcondition reads it.
@@ -2762,6 +2777,9 @@ function lowerWith(
     function ownStatic(owner: ClassRef, callee: ts.PropertyAccessExpression) {
       const key = callee.name.text;
       const inherited = callee.expression.kind === ts.SyntaxKind.ThisKeyword;
+      // A subclass can inherit the caller but it never inherits a private static brand.
+      if (inherited && ts.isPrivateIdentifier(callee.name))
+        fail(callee, 'Call the private static method through its declaring class');
       const change = staticChange(methods.statics(owner), key, inherited);
       if (change) fail(callee, `${callee.getText()} may run another method, because ${change}`);
       return methods.staticMethod(owner, key);
@@ -2887,17 +2905,18 @@ function lowerWith(
       // Ordinary array elements have identity by array and index, without the overlapping storage of views.
       // A plain numeric cell can use the indexed write path without a refinement check.
       const numericParameter = parameter && object.object?.array && !type && !items;
+      const instanceLoop = parameter && type && kind === 'read' && inLoop(node);
       const dynamic =
         (kind === 'read' || numericParameter) &&
         !code &&
         (object.object?.array || scalar) &&
-        (!inLoop(node) || (kind === 'read' && annotation && !type && !items)) &&
+        (!inLoop(node) || instanceLoop || (kind === 'read' && annotation && !type && !items)) &&
         ((annotation && width === undefined) ||
           (index === undefined &&
             (annotation ?? parameter) &&
             ts.isIdentifier(node.argumentExpression) &&
             scope.get(lowering.irName(node.argumentExpression)) === 'number'));
-      if (dynamic && parameter && !numericParameter && width === undefined)
+      if (dynamic && parameter && !numericParameter && !instanceLoop && width === undefined)
         fail(
           node,
           'A variable index into an object array parameter needs @requires ' +
@@ -4746,14 +4765,16 @@ function lowerWith(
         const key = item.propertyName ?? item.name;
         if (!ts.isIdentifier(key) || !ts.isIdentifier(item.name) || item.dotDotDotToken || item.initializer)
           fail(item, 'Name each field separately, as in const { x, y } = point');
-        const declared = data(object, key.text, item);
-        if (declared.sort === 'object' || declared.nullable || declared.missing)
+        const declared = data(object, key.text, item, undefined, views);
+        if ((declared.sort === 'object' && !declared.view) || declared.nullable || declared.missing)
           fail(item, 'Declare this field in a separate const');
         const slot = field(key.text, declared, item, owner);
         access(object, key.text, 'read', item, {});
         const id = lowering.introduce(item.name, scope);
         scope.set(id, declared.sort);
-        result.push({ kind: 'const', name: id, expr: load(saved, slot, declared, location(item)).expr, loc });
+        const value = load(saved, slot, declared, location(item));
+        if (value.object) lowering.methods!.known.set(id, value.object);
+        result.push({ kind: 'const', name: id, expr: value.expr, loc });
       }
       return result;
     }
@@ -5506,7 +5527,10 @@ function lowerWith(
     return entry;
   }
 
-  const [className, methodName] = name.split('.') as [string, string];
+  const [className, part, instance] = name.split('.') as [string, string, string?];
+  if (instance !== undefined && (part !== 'prototype' || !/^[$\w]+$/.test(instance)))
+    throw new Error('Expected a plain instance method name');
+  const methodName = instance ?? part;
   const type = { file: source, name: className };
   function rootDeclaration() {
     if (!methodName) return methods.helper(type);
@@ -5542,7 +5566,9 @@ function lowerWith(
       accessor ??
       (methodName === 'constructor'
         ? methods.creator(type, false)
-        : (methods.staticMethod(type, methodName) ?? methods.method(type, methodName)));
+        : instance
+          ? methods.method(type, methodName)
+          : (methods.staticMethod(type, methodName) ?? methods.method(type, methodName)));
     if (ts.isConstructorDeclaration(member)) rejectLostType(member);
     return member;
   }
