@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { builtIn, javascriptFile } from './extensions.js';
@@ -43,6 +44,7 @@ import {
   isPattern,
   literalKey,
   memberKey,
+  mentionsPrototype,
   namedWrites,
   reflected,
   returnsOnly,
@@ -271,10 +273,55 @@ function guardedLookup(call: ts.CallExpression, fn: ts.FunctionDeclaration, targ
         );
 }
 
+/** A for-in copy can use only the literal's keys if nothing can add a member or expose the prototype. */
+function otherObjectKeys(loop: ts.ForInStatement, index: ts.Expression, key: string, checker: ts.TypeChecker) {
+  const binding = constantBinding(loop.expression, checker);
+  if (!binding || !ts.isIdentifier(binding.declaration.name)) return false;
+  const { name, initializer } = binding.declaration;
+  if (
+    !initializer ||
+    !ts.isObjectLiteralExpression(initializer) ||
+    !initializer.properties.every((p) => {
+      if (!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) return false;
+      const own = memberKey(p.name);
+      return own !== undefined && own !== key && own !== '__proto__';
+    })
+  )
+    return false;
+  const block = binding.list.parent.parent;
+  if (!ts.isBlock(block)) return false;
+  // One arm can install the object while the other copies its members.
+  const branch = ts.isBlock(loop.parent) ? loop.parent : loop;
+  const choice = branch.parent;
+  const other =
+    ts.isIfStatement(choice) &&
+    choice.parent === block &&
+    (choice.elseStatement === branch ? choice.thenStatement : choice.thenStatement === branch && choice.elseStatement);
+  if (!other && loop.parent !== block) return false;
+  for (const use of namesOf(loop.getSourceFile()).get(name.text) ?? []) {
+    if (use === name || use === loop.expression || use.pos < block.pos || use.end > block.end) continue;
+    if (other && other.pos <= use.pos && use.end <= other.end) continue;
+    const read = use.parent;
+    if (
+      !ts.isElementAccessExpression(read) ||
+      read.expression !== use ||
+      !ts.isIdentifier(read.argumentExpression) ||
+      !ts.isIdentifier(index) ||
+      bindingOf(read.argumentExpression) !== bindingOf(index) ||
+      !ts.isBinaryExpression(read.parent) ||
+      read.parent.right !== read ||
+      read.parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken
+    )
+      return false;
+  }
+  return true;
+}
+
 /** TypeScript widens the key in `for (const k of ['s'])` to string. */
-function otherLoopKeys(index: ts.Expression, key: string, checker: ts.TypeChecker) {
+function otherLoopKeys(index: ts.Expression, key: string, checker: ts.TypeChecker, exposedPrototype: () => boolean) {
   const loop = constantBinding(index, checker)?.list.parent;
   if (!loop) return false;
+  if (ts.isForInStatement(loop)) return otherObjectKeys(loop, index, key, checker) && !exposedPrototype();
   return (
     ts.isForOfStatement(loop) &&
     ts.isArrayLiteralExpression(loop.expression) &&
@@ -1369,6 +1416,11 @@ export function wrongStores(
   };
   // A wrong member of a literal says nothing about its siblings or the object itself.
   const missing = new Map<ts.Node, Set<string>>();
+  // In a source checkout the annotation helpers compare Array.prototype methods by identity.
+  const helpers = fileURLToPath(new URL('./annotations', import.meta.url)) + '.ts';
+  let exposedPrototype: boolean | undefined;
+  const prototypeAccess = () =>
+    (exposedPrototype ??= [...files, ...apart].some((file) => file.fileName !== helpers && mentionsPrototype(file)));
   /** Whether a key can be any text, or this one in a call of the local function that has it as a parameter. */
   const canBe = (index: ts.Expression, key: string, seen = new Set<ts.Identifier>()): boolean => {
     const type = typeAt(index, checker);
@@ -1376,7 +1428,7 @@ export function wrongStores(
     const isAnyText = parts.some((part) =>
       (part.isIntersection() ? part.types : [part]).some(({ flags }) => flags & ts.TypeFlags.String),
     );
-    if (!isAnyText || otherLoopKeys(index, key, checker)) return false;
+    if (!isAnyText || otherLoopKeys(index, key, checker, prototypeAccess)) return false;
     // An explicit string annotation can widen a constant whose initializer names a single key.
     const initial = constantBinding(index, checker)?.declaration.initializer;
     if (initial && ts.isStringLiteralLike(initial)) return initial.text === key;

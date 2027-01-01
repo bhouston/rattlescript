@@ -853,6 +853,50 @@ test.each([
   expect(verified).toEqual(safe ? ['claim'] : []);
 });
 
+test('a loop over a fresh namespace only copies the members it contains (#3853)', async () => {
+  const check = (members: string, change = '', comparison = '===') => {
+    const folder = fieldFiles({
+      'main.ts': `interface Texture { format: number }
+/** @ensures format: result ${comparison} true */
+export function channels(texture: Texture): boolean { return typeof texture.format === 'number'; }
+export function setup(texture: Texture) {
+  const global = { ${members} };
+  ${change}
+  if (!globalThis["Needle"]) globalThis["Needle"] = global;
+  else {
+    for (const key in global) texture[key] = global[key];
+  }
+}`,
+    });
+    return verify([join(folder, 'main.ts')], { contractsOnly: true });
+  };
+  const members = 'progressive: { setup: 1 }';
+  const safe = await check(members);
+  expect(safe.verified, JSON.stringify(safe.diagnostics)).toContain('channels');
+  const negative = await check(members, '', '!==');
+  expect(negative.diagnostics).toContainEqual(
+    expect.objectContaining({
+      line: 2,
+      clause: 'format',
+      message: 'Postcondition failed',
+      counterexample: expect.anything(),
+    }),
+  );
+  for (const [source, change] of [
+    ["format: 'bad'", ''],
+    ["...{ format: 'bad' }", ''],
+    [members, "const alias: any = global; alias.format = 'bad';"],
+    [members, "(Object.prototype as any).format = 'bad';"],
+  ] as const) {
+    const bad = await check(source, change);
+    expect(bad.verified).not.toContain('channels');
+    expect(
+      bad.diagnostics.some((d) => d.message.includes('Field format is given a value of another type')),
+      JSON.stringify(bad.diagnostics),
+    ).toBe(true);
+  }
+});
+
 test('counts a store through a base interface for a function that reads a derived one', async () => {
   const store = (value: string) =>
     run({
