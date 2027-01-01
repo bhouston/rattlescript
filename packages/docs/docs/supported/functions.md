@@ -10,7 +10,7 @@ sidebar_label: Functions and parameters
 | Recursion                        | Supported   | Needs `@decreases` with a value that shrinks on every call.                                                                                                                                                                                      |
 | Calls between checked functions  | Supported   | The caller knows only what the callee's contract promises. A call can be a [statement of its own](#calls-as-statements).                                                                                                                         |
 | `async` and `await`              | Partial     | See [Async functions](async.md).                                                                                                                                                                                                                 |
-| Generators                       | Partial     | See [Async generators](async.md#async-generators). Other generators are unsupported, because checked functions return one value.                                                                                                                 |
+| Generators                       | Partial     | A top-level `function*` with a `Generator<T>` result checks each yield. See [Async generators](async.md#async-generators).                                                                                                                       |
 | Arrow functions                  | Partial     | In a top-level `const` or [`let`](#let-arrows) of its own, with types on parameters and result, or [on `f`](#arrow-functions-with-a-type-on-the-constant). It can be [`async`](async.md). Also [inside a function](#functions-inside-functions). |
 | Destructured parameters          | Partial     | [Object patterns](../vts/records.md#destructure-a-parameter) with renames, nesting and constant defaults, in top-level functions.                                                                                                                |
 | Parameter defaults               | Partial     | [Constant expressions](#parameter-defaults) that can read earlier parameters.                                                                                                                                                                    |
@@ -49,6 +49,10 @@ In a comment, write `@ensures n > 0`.
 **Limits.**
 
 - A guarantee of a function without a result cannot mention `result`.
+
+## Fill a record before returning it
+
+In a JavaScript function, you can start a result with `const env = /** @type {Environment} */ ({});` when `Environment` is the declared return type. Assign each required scalar field once from a parameter of its type, as in `env.la = la;`, and end with `return env;`. Keep the assignments together. Reading a field, copying the object or calling a function before returning it is unsupported here.
 
 ## Parameter defaults
 
@@ -152,6 +156,12 @@ Nothing says which of the two an engine takes, so the contract must hold for bot
 
 - The built-in is a function of `Math`, `Number`, `Object`, `Array` or `String` that VerifyScript supports in a call. `??` works in place of `||`.
 - The function is a function expression without `this`, `arguments`, its own name, a default value, a pattern or an optional parameter. Write `||` on the line of the built-in, and the parameters on the line of `function`.
+
+## String properties of a function
+
+A JavaScript module can set a string property on a function with a single assignment such as `colour.black = 'b'`. A synchronous function with string parameters can read its own properties in its body and contract. Calls to `startsWith`, `endsWith` and `includes` on strings are supported.
+
+The proof assumes each property is an own data property with a string value when the function runs. A caller can replace the string between calls, so the contract must hold for every value. Use checked exports to reject a missing property, a getter or a value of another type. To call the function from other checked code, pass the strings as parameters instead.
 
 ## Methods of a constant object
 
@@ -364,7 +374,7 @@ export function tag(name: string): string {
 
 - The first parameter has the type `TemplateStringsArray` or `readonly string[]`. The caller knows its length and its texts.
 - The other parameters are scalars, or a [rest parameter](#rest-parameters) of scalars.
-- Unsupported: `texts.raw`, a member as the tag such as `String.raw`, a tag with [overloads](#overloads), a template in a contract or as a statement of its own, and escapes other than `\n`, `\x41`, `\u0041` and the like. A tag gets `undefined` for the text with an invalid escape.
+- Unsupported: `texts.raw`, a project method as the tag, a tag with [overloads](#overloads), a template in a contract or as a statement of its own, and escapes other than `\n`, `\x41`, `\u0041` and the like. A tag gets `undefined` for the text with an invalid escape.
 
 ## Overloads
 

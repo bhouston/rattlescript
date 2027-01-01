@@ -86,7 +86,14 @@ test.each([
   ['an escape without a text', 'string', '', 'first`\\unicode`', 'true', 'This escape in a tagged template'],
   ['an array', 'number', 'xs: readonly number[]', 'length`${xs}`', 'true', 'can take only its texts and scalars'],
   ['a tag without texts', 'boolean', '', 'anything`a`', 'result', 'has to be a TemplateStringsArray'],
-  ['a tag of the language', 'string', '', 'String.raw`a`', 'true', 'has to be the name of a function that is checked'],
+  [
+    'a bound tag',
+    'string',
+    '',
+    'String.raw.bind(String)`a`',
+    'true',
+    'has to be the name of a function that is checked',
+  ],
 ])('refuses %s', async (_, type, params, call, ensures, message) => {
   const { verified, messages } = await check(
     `${tags}\n/** @ensures ${ensures} */\nexport function f(${params}): ${type} { return ${call}; }\n`,

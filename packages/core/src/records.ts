@@ -62,7 +62,7 @@ import { valueSymbol } from './module-scope.js';
 import { asDeclared, sameForEachKey } from './property-origin.js';
 import { onlyArrays, readKeys, type Keys } from './read-keys.js';
 import { namesOf } from './scopes.js';
-import { commentType } from './syntax.js';
+import { commentType, commentReturnType } from './syntax.js';
 
 type Fail = (node: ts.Node, reason: string) => never;
 
@@ -256,6 +256,75 @@ export function inferredFields(type: ts.Type, checker: ts.TypeChecker, numeric: 
     fields.push({ name: field.name, sort });
   }
   return fields.length ? fields : undefined;
+}
+
+/** A fresh empty local filled directly from scalar parameters before it can be observed. */
+export function filledRecord(node: ts.SignatureDeclaration, checker: ts.TypeChecker, numeric: Sort) {
+  if (
+    !(node.flags & ts.NodeFlags.JavaScriptFile) ||
+    !ts.isFunctionDeclaration(node) ||
+    !node.body ||
+    node.asteriskToken ||
+    node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)
+  )
+    return;
+  const result = commentReturnType(node);
+  const shape = result && (aliased(result, checker) ?? result);
+  if (!shape || !result || !ts.isTypeLiteralNode(shape) || !shape.members.length) return;
+  const fields = jsdocFields(shape, numeric);
+  if (!fields) return;
+  const body = node.body.statements;
+  const at = body.length - shape.members.length - 2;
+  const first = body[at];
+  const last = body.at(-1);
+  if (
+    !first ||
+    !ts.isVariableStatement(first) ||
+    !(first.declarationList.flags & ts.NodeFlags.Const) ||
+    first.declarationList.declarations.length !== 1 ||
+    !last ||
+    !ts.isReturnStatement(last) ||
+    !last.expression ||
+    !ts.isIdentifier(last.expression)
+  )
+    return;
+  const d = first.declarationList.declarations[0]!;
+  const cast = d.initializer;
+  if (
+    !ts.isIdentifier(d.name) ||
+    checker.getSymbolAtLocation(last.expression)?.valueDeclaration !== d ||
+    !cast ||
+    !ts.isParenthesizedExpression(cast) ||
+    !ts.getJSDocTypeTag(cast) ||
+    !ts.isObjectLiteralExpression(cast.expression) ||
+    cast.expression.properties.length ||
+    checker.getTypeAtLocation(cast) !== checker.getTypeFromTypeNode(result)
+  )
+    return;
+  const values = new Map<string, ts.Identifier>();
+  for (const statement of body.slice(at + 1, -1)) {
+    const store = ts.isExpressionStatement(statement) && statement.expression;
+    if (
+      !store ||
+      !ts.isBinaryExpression(store) ||
+      store.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !ts.isPropertyAccessExpression(store.left) ||
+      !ts.isIdentifier(store.left.expression) ||
+      checker.getSymbolAtLocation(store.left.expression)?.valueDeclaration !== d ||
+      !ts.isIdentifier(store.right)
+    )
+      return;
+    const parameter = checker.getSymbolAtLocation(store.right)?.valueDeclaration;
+    if (!parameter || !ts.isParameter(parameter) || parameter.parent !== node) return;
+    values.set(store.left.name.text, store.right);
+  }
+  const type = checker.getTypeFromTypeNode(result);
+  for (const { name } of fields) {
+    const value = values.get(name);
+    const field = type.getProperty(name);
+    if (!value || !field || checker.getTypeAtLocation(value) !== checker.getTypeOfSymbol(field)) return;
+  }
+  return { cast, fields, first, last, values };
 }
 
 /** Required scalar data properties of an inline JSDoc type.

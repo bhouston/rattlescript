@@ -176,6 +176,10 @@ export function tableRead(
   }
   if (ts.isCallExpression(node)) {
     const callee = node.expression;
+    if (ts.isIdentifier(callee)) {
+      const pass = lowering.passes.get(checker.getSymbolAtLocation(callee)!);
+      if (pass) return inline(lowering, node, pass, scope, mode, {});
+    }
     if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
     const holder = tableIn(lowering, callee.expression, mode);
     if (holder?.kind === 'object' && holder.entries.some(({ value }) => arrowIn(value))) {
