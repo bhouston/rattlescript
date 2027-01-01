@@ -4,7 +4,7 @@ import { arrayType, hasDate, parameterSort, refuseRestricted, scalarAnnotation, 
 import { unwrap } from './constant-tables.js';
 import { builtIn } from './extensions.js';
 import { changedParameter } from './field-types.js';
-import type { ArraySort, Expr, Fn, FunctionArgument, FunctionType, Param, Sort, Stmt } from '@verifyscript/ir';
+import type { ArraySort, Expr, Fn, FunctionArgument, FunctionType, Param, Shape, Sort, Stmt } from '@verifyscript/ir';
 import {
   integerDomain,
   byPlace,
@@ -759,6 +759,13 @@ function expand(
   });
   // The names that the body reads, with the values that they have at the call.
   const reads: { id: ts.Identifier; from?: string; sort?: Sort | ArraySort }[] = [];
+  const recordReads: {
+    id: ts.Identifier;
+    symbol: ts.Symbol;
+    name: string;
+    sort: Shape;
+    fields: { name: string; sort: Sort }[];
+  }[] = [];
   for (const [symbol, at] of read) {
     const id = ts.getNameOfDeclaration(symbol.valueDeclaration);
     if (!id || !ts.isIdentifier(id)) return fail(at, `${onlyScalars}, and ${at.text} is none of them`);
@@ -766,6 +773,39 @@ function expand(
     if (called) {
       // A function declaration has its value from the start. A const is marked if its declaration has run.
       if (!ts.isFunctionDeclaration(called) && declared(lowering, at, called, scope)) reads.push({ id });
+      continue;
+    }
+    // Keep the record's original binding and supply each scalar slot separately.
+    // Nested objects, optional inputs and discriminated alternatives need guards
+    // that this expansion cannot reconstruct.
+    const record = lowering.recordParams.get(symbol);
+    const declaration = symbol.valueDeclaration;
+    if (
+      record &&
+      declaration &&
+      ts.isParameter(declaration) &&
+      declaration.parent === lowering.declaration &&
+      !record.array &&
+      !record.index &&
+      !record.kinds &&
+      !record.nil &&
+      !record.when &&
+      !record.indexed &&
+      !changedParameter(declaration) &&
+      typeof record.sort !== 'string'
+    ) {
+      const fields = record.sort.map((field) => {
+        const name = record.name + '.' + field.name;
+        if (
+          typeof field.sort !== 'string' ||
+          !isScalar(field.sort) ||
+          Object.keys(field).some((k) => k !== 'name' && k !== 'sort') ||
+          !lowering.fn.params.some((p) => p.name === name && p.sort === field.sort && !p.when)
+        )
+          return fail(at, 'Capture only a required record with plain scalar fields in a local function');
+        return { name: field.name, sort: field.sort };
+      });
+      recordReads.push({ id, symbol, name: record.name, sort: record.sort, fields });
       continue;
     }
     const from = lowering.irName(at);
@@ -839,6 +879,15 @@ function expand(
       known.set(local, kind);
       lowered.params.push({ name: local, sort: kind });
     }
+    for (const { id, symbol, sort, fields } of recordReads) {
+      const name = inner.introduce(id, known, true);
+      inner.recordParams.set(symbol, { name, sort });
+      for (const field of fields) {
+        const slot = name + '.' + field.name;
+        known.set(slot, field.sort);
+        lowered.params.push({ name: slot, sort: field.sort });
+      }
+    }
   };
   const running = active(lowering);
   running.add(fn);
@@ -856,6 +905,8 @@ function expand(
     running.delete(fn);
   }
   const known = reads.flatMap(({ from }): Expr[] => (from ? [{ kind: 'var', name: from, loc }] : []));
+  for (const { name, fields } of recordReads)
+    for (const field of fields) known.push({ kind: 'var', name: name + '.' + field.name, loc });
   if (lowered.params.length !== given.length + known.length) fail(node, 'Unsupported parameters');
   return { sort, expr: { kind: 'call', loc, name, args: [...given, ...known] } };
 }

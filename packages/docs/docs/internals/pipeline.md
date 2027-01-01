@@ -574,6 +574,8 @@ For a function with result type `any` that always returns an empty object litera
 
 **Returning a closure.** `returnsClosure` in `local-functions.ts` recognizes function-valued return expressions and local constant bindings. The lowering checks the binding is initialized and restricts the body to a single computation. The result has an arbitrary identity and a `typeof` fact. `lower-calls.ts` prevents callers from treating the factory as a function with a stable result.
 
+**Captured scalar records.** For a required record parameter with plain scalar fields, `expand` in `local-functions.ts` passes the field values into the expanded call as separate arguments. The inner scope associates their paths with the original TypeScript symbol. Nested records and fields needing presence checks are excluded.
+
 **Tuple maps in JavaScript.** `tupleMapCast` permits the return cast only for a built-in map over a numeric tuple parameter with matching input, cast and result lengths. `returnedObject` binds the arrow parameter separately to each position and checks the result of each expression.
 
 **Local arrows in isolated JavaScript.** `isolatedBody` in `local-functions.ts` checks expressions in a block arrow in declaration order. It admits a name after checking its initializer. The expanded call still evaluates every initializer and checks its safety, including unused values.

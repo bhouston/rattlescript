@@ -191,6 +191,7 @@ export function clamp(n: bigint): bigint {
 - In isolated JavaScript, a function can call a local `const` arrow declared directly in its body. The arrow can compute one expression or name intermediate values with `const` before returning an expression. Use simple named parameters and give their types in JSDoc.
 - An arrow function in a method can read `this`, if its body is one expression.
 - A body that is one expression can read an array, a `Map` or a `Set` of the function around it by its name.
+- A local function with statements can capture a required record parameter whose fields are all plain required scalars. It can read `options.step` when the parameter has type `{ readonly step: bigint }`.
 - In a body with statements, a comment with `@assert`, `@lemma name(a)`, or `@invariant` and `@decreases` before a loop [means what it means in a checked function](../jsdoc.md#loop-invariants-and-assertions). It is checked at each call.
 
 **Limits.**
