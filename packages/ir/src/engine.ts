@@ -459,6 +459,17 @@ function integerLiteral(e: Expr): number | undefined {
   return e.kind === 'literal' && Number.isSafeInteger(e.value) ? (e.value as number) : undefined;
 }
 
+/** The length added to a checked starting position in text.slice(i, i + other.length). */
+function sliceStep([, start, end]: readonly Expr[]): Expr | undefined {
+  if (start?.kind !== 'convert' || start.target !== 'number' || start.operand.kind !== 'var') return;
+  if (end?.kind !== 'convert' || end.target !== 'number' || end.operand.kind !== 'binary') return;
+  const { op, left, right } = end.operand;
+  if (op !== '+' || left.kind !== 'var' || left.name !== start.operand.name) return;
+  if (right.kind !== 'convert' || right.target !== 'float64') return;
+  const step = right.operand;
+  if (step.kind === 'string' && step.method === 'length') return step;
+}
+
 const lengthBound = (term: StringTerm) => term.z.length().le(maxText);
 /** The length of the text of a safe integer, with its sign. */
 const maxDigits = 17;
@@ -4935,7 +4946,12 @@ class Execution {
             return bool(value.null.or(value.undefined).not().and(predicate(test, loc)));
           }
           if (value.sort === 'float64') {
-            if (e.method === 'isInteger' && this.executing && !this.inClause && narrowsNumbers(this.executing))
+            // A field used as a cursor can be tested in a precondition. Comparisons then share the
+            // projection of its original value with the index read, guarded by isSafe.
+            if (
+              e.method === 'isInteger' &&
+              (e.args[0].kind === 'field' || (this.executing && !this.inClause && narrowsNumbers(this.executing)))
+            )
               this.integerTests.add(value.z.id());
             if (e.method === 'isSafeInteger') {
               this.checkedIntegers.add(value.z.id());
@@ -5210,7 +5226,24 @@ class Execution {
           const upper = upperDigits(e.args[0]!);
           if (upper) return evaluate(upper);
         }
-        const operands = e.args.map((x) => evaluate(x));
+        const step = e.method === 'slice' && !this.inClause && !this.imagined && sliceStep(e.args);
+        const operands: Term[] = [];
+        for (const arg of e.args) {
+          const [text, first] = operands;
+          if (
+            step &&
+            operands.length === 2 &&
+            text?.sort === 'string' &&
+            this.short(text.z) &&
+            first?.sort === 'number'
+          ) {
+            // The start was already checked. Adding a length is exact within the safe range.
+            // Beyond it the exact and rounded sums both clamp to the end of this string.
+            const count = evaluate(step);
+            if (count.sort !== 'number') throw new Unsupported(loc, 'Expected a string length');
+            operands.push({ sort: 'number', z: first.z.add(count.z) });
+          } else operands.push(evaluate(arg));
+        }
         if (e.method === 'String') {
           const x = operands[0]!;
           if (x.sort === 'float64') {

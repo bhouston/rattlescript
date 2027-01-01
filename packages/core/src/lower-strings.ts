@@ -396,6 +396,8 @@ export function callbackSplit(lowering: Lowering, d: ts.VariableDeclaration, sco
   )
     return;
   const split = d.initializer;
+  const direct = directSeparator(lowering, split);
+  if (!direct) return;
   const loc = location(d);
   const source = (split.expression as ts.PropertyAccessExpression).expression;
   const value = lowering.expected(source, scope, mode, 'string');
@@ -407,7 +409,7 @@ export function callbackSplit(lowering: Lowering, d: ts.VariableDeclaration, sco
       fail(item, 'Use simple names for split parts in a callback');
     const symbol = lowering.checker.getSymbolAtLocation(item.name);
     if (!symbol) fail(item, 'Unbound array callback local');
-    next.set(symbol, partOf(lowering, item, split, { kind: 'var', name, loc }, index));
+    next.set(symbol, partOf(item, direct, { kind: 'var', name, loc }, index));
   }
   return { name, value, next };
 }

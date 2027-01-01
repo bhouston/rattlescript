@@ -9,6 +9,8 @@ sidebar_label: Arrays, Map and Set
 
 ## Check array callbacks
 
+On a string array, `words.filter(Boolean)` drops empty strings. It keeps whitespace and the text `"0"`. The checker treats the global `Boolean` here as `word => word !== ""`.
+
 `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex`, `map` and `filter` take inline arrow callbacks, in code and in contracts. [arrays.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/arrays.vts) uses three of them.
 
 ```ts
@@ -101,7 +103,7 @@ The invariant describes the accumulator before the element at index `i` is visit
 
 ## Search, copy and join arrays
 
-`includes`, `indexOf`, `lastIndexOf`, `slice`, `join` and spread work on arrays of scalars without changing the original array.
+`includes`, `indexOf`, `lastIndexOf`, `slice`, `join` and spread work on arrays of scalars without changing the original array. For two named arrays of the same scalar type, `a.concat(b)` makes the same copy as `[...a, ...b]`.
 
 ```ts
 export function replaceAt(xs: readonly int[], i: int, x: int): readonly int[]
@@ -117,7 +119,8 @@ Write `xs.slice(i)` and the checker reports that the result is one element too l
 
 **Limits.**
 
-- `includes`, `indexOf` and `lastIndexOf` treat `0` and `-0` as equal, `includes` finds `NaN` and the other two never do, as in JavaScript. A second argument is rejected.
+- `includes`, `indexOf` and `lastIndexOf` treat `0` and `-0` as equal, `includes` finds `NaN` and the other two never do, as in JavaScript. On a named scalar array, `indexOf(value, start)` accepts a safe integer. A negative start counts back from the end, stopping at the beginning.
+- On a TypeScript scalar array, `xs.at(i)` accepts a safe integer. It counts negative positions from the end and returns `undefined` outside the array.
 - `includes` and `indexOf` also work on an array literal without spreads, as in `['a', 'b'].includes(s)` and `['string', 'number'].includes(typeof x)`.
 - `xs.slice(start, end)` takes zero to two positions. A `number` parameter, also with an integer added as in `end + 1`, can have any value, and JavaScript cuts off its fraction. Any other position needs a proof that it is a safe integer.
 - `xs.join(separator)` works on an array of strings without `null` and `undefined`. It is exact for an array literal, for an array whose length is known to be at most 3, and for [the parts of a split](../strings.md#join-the-parts-of-a-split). For a longer array the checker knows only that the result contains each element and how it starts and ends. Convert the elements of a `bigint[]` or `int[]` first, as in `xs.map((x) => String(x)).join(', ')`.
