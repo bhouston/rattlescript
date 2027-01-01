@@ -3427,6 +3427,11 @@ export function lower(
               functionType(param, checker, general));
           if (called) {
             firstOrder(param, 'Function parameters');
+            if (called.nullable) {
+              fixed(param, 'A nullable callback');
+              if (called.second) fail(param, 'A nullable callback cannot return a pair');
+              params.push({ name: id, sort: 'unknown' });
+            }
             functions[id] = called;
             continue;
           }

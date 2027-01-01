@@ -474,6 +474,7 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
       const entry = lowering.fn.functions![value.text]!;
       const param = checker.getSymbolAtLocation(value)?.valueDeclaration;
       if (
+        !entry.nullable &&
         !entry.promise &&
         !entry.asyncIterable &&
         param &&
