@@ -19,6 +19,8 @@ export interface Table {
   view?: true;
   /** The field reads of each iteration variable in a search of literal records. */
   searchReads?: ReadonlyMap<ts.BindingName, ts.PropertyAccessExpression[]>;
+  /** Each use immediately copies a private literal array with slice(). */
+  copiedRows?: true;
 }
 
 /** Each use of a table expands to one comparison for each entry. */
@@ -710,6 +712,74 @@ export function iterationTable(d: ts.VariableDeclaration, table: Table) {
     }
   }
   return functions ? { functions: values } : { rows };
+}
+
+/** A readonly annotation does not protect returned arrays. Keep every row private and copy it on use. */
+export function copiedRows(d: ts.VariableDeclaration, table: Table): Table | string | undefined {
+  if (
+    table.kind !== 'object' ||
+    !table.entries.length ||
+    !d.initializer ||
+    !ts.isObjectLiteralExpression(d.initializer) ||
+    !ts.isIdentifier(d.name) ||
+    !table.entries.every((e) => ts.isIdentifier(e.value))
+  )
+    return;
+  const file = d.getSourceFile();
+  if (!ts.isExternalModule(file) || usesEval(file) || ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export) return;
+  const references = (name: ts.Identifier) =>
+    namesOf(file)
+      .get(name.text)!
+      .filter((id) => id !== name && !isLabel(id) && bindingsOf(id).includes(name));
+  const entries: Table['entries'] = [];
+  let cells = 0;
+  for (const { name, value } of table.entries) {
+    if (!ts.isIdentifier(value) || !ts.isPropertyAssignment(value.parent) || value.parent.parent !== d.initializer)
+      return;
+    const id = bindingOf(value);
+    const source = id?.parent;
+    if (
+      !id ||
+      !source ||
+      !ts.isVariableDeclaration(source) ||
+      source.name !== id ||
+      !ts.isVariableStatement(source.parent.parent) ||
+      source.parent.parent.parent !== file ||
+      !(source.parent.flags & ts.NodeFlags.Const) ||
+      ts.getCombinedModifierFlags(source) & ts.ModifierFlags.Export ||
+      source.end > d.pos ||
+      !source.initializer ||
+      !ts.isArrayLiteralExpression(source.initializer) ||
+      references(id).some((ref) => ref !== value)
+    )
+      return;
+    const list = source.initializer;
+    cells += list.elements.length;
+    if (cells > limit || !list.elements.every(ts.isStringLiteralLike)) return;
+    entries.push({ name, value: list });
+  }
+  for (const ref of references(d.name)) {
+    const row = ref.parent;
+    const access = row.parent;
+    const call = access.parent;
+    if (
+      !ts.isElementAccessExpression(row) ||
+      row.expression !== ref ||
+      !ts.isPropertyAccessExpression(access) ||
+      access.expression !== row ||
+      access.name.text !== 'slice' ||
+      !ts.isCallExpression(call) ||
+      call.expression !== access ||
+      call.arguments.length ||
+      ts.isOptionalChain(call)
+    )
+      return (
+        'A caller can change a shared array even if its type is readonly. Copy each row with ' +
+        d.name.text +
+        '[key].slice()'
+      );
+  }
+  return { ...table, entries, copiedRows: true };
 }
 
 // A shallow freeze allows writes through aliases of a row. Check every use in

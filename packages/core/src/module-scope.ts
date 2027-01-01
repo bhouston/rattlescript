@@ -6,6 +6,7 @@ import { proofImport } from './proof-imports.js';
 import {
   iterationTable,
   recordSearch,
+  copiedRows,
   projectedPairs,
   arrowIn,
   filledTable,
@@ -155,6 +156,7 @@ function moduleTable(
     const file = namedConstant(value, checker, constants)?.getSourceFile();
     return file === d.getSourceFile() ? constantTable(value, checker, constants) : undefined;
   });
+  if (typeof table === 'object' && !isNative(d.getSourceFile())) return copiedRows(d, table) ?? table;
   const init = d.initializer;
   if (
     typeof table === 'string' &&
