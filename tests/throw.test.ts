@@ -585,3 +585,21 @@ test('the CLI says which verified functions may throw', () => {
     mayThrow: ['positive', 'guard'],
   });
 });
+
+test('the text of an exhaustive throw can stringify the excluded string', async () => {
+  const source = `/** @ensures target: result === 'r' || result === 'n' */
+export function f(convention: 'remix' | 'next'): string {
+  if (convention === 'remix') return 'r';
+  if (convention === 'next') return 'n';
+  throw new Error(\`Invalid convention "\${String(convention)}"\`);
+}`;
+  expect(await verify([fixture(source)])).toMatchObject({ verified: ['f'], diagnostics: [] });
+  expect((await verify([fixture(source.replace("result === 'n'", "result === 'r'"))])).diagnostics).toMatchObject([
+    {
+      line: 2,
+      message: 'Postcondition failed',
+      clause: 'target',
+      counterexample: { convention: expect.stringContaining('next') },
+    },
+  ]);
+});

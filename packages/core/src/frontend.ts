@@ -279,6 +279,7 @@ import { tableOf } from './constant-tables.js';
 import {
   arrowBinding,
   checkModule,
+  describesAsset,
   closed,
   constantPower,
   exponentOfTwo,
@@ -1707,6 +1708,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   const loc = location(node);
   const end = unreachable.get(node.parent);
   if (end && end.pos < node.pos) return [];
+  if (ts.isEmptyStatement(node)) return [];
   if (claimsNever(node, checker)) {
     if (ts.isBlock(node.parent) || ts.isCaseOrDefaultClause(node.parent)) unreachable.set(node.parent, node);
     return [{ kind: 'assert', expr: { kind: 'literal', value: false, loc }, refinement: 'never', loc }];
@@ -3192,6 +3194,12 @@ export function lower(
           if (typesOnly && specifier.text !== '@verifyscript/core' && !(target && isNative(target))) return;
           const bare = ts.isImportDeclaration(node) && !node.importClause;
           const unnamed = 'An import without a name is unsupported, because it only runs the code of the module';
+          if (
+            bare &&
+            !isNative(file) &&
+            describesAsset(file, specifier.text, checker.getSymbolAtLocation(specifier)?.declarations)
+          )
+            return;
           if (bare && (!target || isNative(file))) fail(node, unnamed);
           // TypeScript has reported it.
           if (statementsOnly && !target) return;

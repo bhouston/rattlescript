@@ -488,6 +488,16 @@ export function guardExports(
           }),
         );
   const declarations = new Map(original && exportedFunctions(original.source).map(({ name, fn }) => [name, fn]));
+  for (const fn of functions) {
+    const name = declaredName(fn.name);
+    if (name.startsWith('default.'))
+      diagnostics.push(
+        parsed.original({
+          ...fn.loc,
+          message: `Checked exports cannot check calls of ${name}. Declare it as a function and export that`,
+        }),
+      );
+  }
   for (const { name, exported, fn: literal } of exportedFunctions(source)) {
     const error = (loc: Location, message: string) => parsed.original({ ...loc, message });
     const fn = literal?.body && functions.find((f) => declaredName(f.name) === name);

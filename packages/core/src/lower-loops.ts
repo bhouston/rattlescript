@@ -17,7 +17,9 @@ import { literalValues } from './declared-sorts.js';
 import { assignments } from './patches.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { afterWait } from './lower-await.js';
-import { setUses } from './lower-arrays.js';
+import { frozenValue } from './constant-tables.js';
+import { namedConstant, constantTable } from './module-scope.js';
+import { arrayValue, setUses } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import {
   bindPath,
@@ -538,6 +540,19 @@ function searchTable(lowering: Lowering, node: ts.ForOfStatement, binding: ts.Bi
   return result;
 }
 
+// Materialize the elements once, before the hidden counter starts. A module array
+// must have passed the same checks for writes and aliases as a table read.
+function literalList(lowering: Lowering, source: ts.Expression, scope: Scope) {
+  const { checker, constants } = lowering;
+  const declaration = namedConstant(source, checker, constants);
+  const original =
+    declaration?.initializer && constantTable(source, checker, constants)?.kind === 'array'
+      ? frozenValue(declaration.initializer)?.node
+      : source;
+  if (!original || !ts.isArrayLiteralExpression(original) || original.elements.some(ts.isSpreadElement)) return;
+  return arrayValue(lowering, original, declaration ? new Map() : scope, executable);
+}
+
 function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, iterable: ts.Expression): Stmt[] {
   const loc = location(node);
   const list = node.initializer;
@@ -629,12 +644,14 @@ function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, 
   const records = path?.array && path;
   if (!records && !ts.isIdentifier(element))
     fail(binding, 'Expected for (const x of xs) or for (const [i, x] of xs.entries())');
-  const split = splitArray(lowering, source, scope, executable);
+  const arrayValueAtEntry = literalList(lowering, source, scope) ?? splitArray(lowering, source, scope, executable);
   const name = records
     ? firstField(records).name
-    : (lowering.listName(source) ??
-      (lowering.isName(source) && !local ? lowering.irName(source) : '#parts' + node.pos));
-  if (split) scope.set(name, split.sort);
+    : arrayValueAtEntry
+      ? '#parts' + node.pos
+      : (lowering.listName(source) ??
+        (lowering.isName(source) && !local ? lowering.irName(source) : '#parts' + node.pos));
+  if (arrayValueAtEntry) scope.set(name, arrayValueAtEntry.sort);
   // The entries that the collection has now. The loop cannot change it.
   const visited = (local?.lists ?? []).map(({ name: field, sort, expr }): Stmt => {
     const own = records ? `${records.name}[].${field}` : name;
@@ -703,7 +720,7 @@ function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, 
     );
   return [
     ...before,
-    ...(split ? [{ loc, kind: 'const', name, expr: split.expr } as const] : []),
+    ...(arrayValueAtEntry ? [{ loc, kind: 'const', name, expr: arrayValueAtEntry.expr } as const] : []),
     ...visited,
     { loc: kLoc, kind: 'let', name: k, expr: { loc: kLoc, kind: 'literal', value: 0 } },
     ...made,
