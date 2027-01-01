@@ -165,3 +165,27 @@ test('an omitted constructor argument can only be stored unobserved', async () =
   expect((await check(reader, true)).verified).not.toContain('Curve.read');
   expect((await check(code.replace('this.count = 0', 'this.count = size + 1'), true)).verified).toEqual([]);
 });
+
+test('a derived constructor may add an unobserved field after super', async () => {
+  const source = `export class Item {
+    constructor() { this.size = 0; }
+    /** @param {Item} source
+     * @return {Item}
+     * @ensures Object.is(this.size, source.size)
+     * @ensures result === this */
+    copy(source) { this.size = source.size; return this; }
+    /** @return {Item}
+     * @ensures Object.is(result.size, this.size) */
+    clone() { return new this.constructor().copy(this); }
+  }
+  export class Big extends Item {
+    /** @param {float64} scale */
+    constructor(scale) { super(); this.scale = scale; }
+  }`;
+  expect(await check(source, true)).toEqual({ verified: ['Item.clone', 'Item.copy'], messages: [] });
+  expect((await check(source.replace('Object.is(result.size', '!Object.is(result.size'), true)).messages).toEqual([
+    'Postcondition failed',
+  ]);
+  for (const bad of ['this.size = scale;', 'this.scale = run();', 'return {};', 'this.__proto__ = scale;'])
+    expect((await check(source.replace('this.scale = scale;', bad), true)).verified).not.toContain('Item.clone');
+});
