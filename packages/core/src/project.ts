@@ -6,6 +6,7 @@ import { loadsNothing } from './module-scope.js';
 import { proofImport } from './proof-imports.js';
 import { anything } from './declared-sorts.js';
 import * as helpers from './annotations.js';
+import { snapshotCall } from './entry-value.js';
 import { markers } from './emit.js';
 import {
   builtIn,
@@ -323,24 +324,27 @@ export function resolveImports(
   const annotations = fileURLToPath(new URL('./annotations', import.meta.url));
   const api = fileURLToPath(new URL('../dist/index.d.ts', import.meta.url));
   // The full declaration graph includes the verifier itself. Load it only for callers of the API.
-  const needsApi = (source: ts.SourceFile) =>
-    source.statements.some((node) => {
+  function needsApi(source: ts.SourceFile) {
+    let needed = false;
+    for (const node of source.statements) {
       if (
         !ts.isImportDeclaration(node) ||
         !ts.isStringLiteral(node.moduleSpecifier) ||
         node.moduleSpecifier.text !== core
       )
-        return false;
+        continue;
       const bindings = node.importClause?.namedBindings;
-      return (
-        bindings &&
-        ts.isNamedImports(bindings) &&
-        bindings.elements.some((specifier) => {
-          const name = (specifier.propertyName ?? specifier.name).text;
-          return !Object.hasOwn(helpers, name) && !knownNumericType(name) && !markers.has(name);
-        })
-      );
-    });
+      if (!bindings || !ts.isNamedImports(bindings)) continue;
+      // methodContracts adds this private marker. The method checker loads only the direct
+      // module, so it needs the numeric declarations themselves, even beside an API import.
+      if (bindings.elements.some((specifier) => specifier.name.text === snapshotCall)) return false;
+      needed ||= bindings.elements.some((specifier) => {
+        const name = (specifier.propertyName ?? specifier.name).text;
+        return !Object.hasOwn(helpers, name) && !knownNumericType(name) && !markers.has(name);
+      });
+    }
+    return needed;
+  }
   const found = (path: string, extension: ts.Extension) => ({
     resolvedModule: { resolvedFileName: path.replaceAll('\\', '/'), extension },
   });
