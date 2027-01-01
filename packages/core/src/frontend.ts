@@ -172,6 +172,7 @@ import { isGlobal, namesOf } from './scopes.js';
 import {
   returnedCollection,
   collectionRead,
+  firstSetValue,
   collectionUpdate,
   mapEntry,
   mapRead,
@@ -1147,6 +1148,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (ofResult) return ofResult;
   const kept = count(lowering, node, scope, mode);
   if (kept) return kept;
+  const first = firstSetValue(lowering, node, scope);
+  if (first) return first;
   const ofMap = mapRead(lowering, node, scope, mode);
   if (ofMap) return ofMap;
   const field = recordValue(lowering, node, scope, mode);
