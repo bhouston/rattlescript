@@ -5,7 +5,7 @@ import { commentText as type } from './contract-docs.js';
 import { intersectionFields, jsdocFields } from './records.js';
 import { arrayType, scalarIn } from './declared-sorts.js';
 import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
-import { hasContractTag, trustedBody } from './contract-expression.js';
+import { hasContractTag, isClause, trustedBody } from './contract-expression.js';
 import { contractClass, isStaticMember, otherClass, plainClass } from './methods.js';
 import { memberKey, moduleWrites, returnsOnly, storing } from './module-writes.js';
 import { boundArrow, resolveSymbol, importsOne } from './module-scope.js';
@@ -274,7 +274,7 @@ function context(
   kept: ReadonlySet<string>,
   importClass: ImportClass,
   classArrays: ReadonlySet<ts.TypeAliasDeclaration>,
-  callers: ReadonlySet<ts.FunctionDeclaration>,
+  callers: ReadonlySet<ts.FunctionDeclaration | ts.VariableStatement>,
 ) {
   let text = '';
   const unresolved = new Set<string>();
@@ -358,7 +358,7 @@ function context(
   // The ordinary pass checks the functions of the file, and calls link to them.
   for (const s of source.statements) {
     const name = ts.isFunctionDeclaration(s) ? s.name : boundArrow(s)?.name;
-    if (ts.isFunctionDeclaration(s) && callers.has(s)) continue;
+    if ((ts.isFunctionDeclaration(s) || ts.isVariableStatement(s)) && callers.has(s)) continue;
     if (name && !trustedBody(s) && !ts.getJSDocTags(s).some(({ tagName }) => /^(?:lemma|spec)$/.test(tagName.text)))
       unresolved.add(name.text);
   }
@@ -455,6 +455,70 @@ export function scalarClassCaller(fn: ts.FunctionDeclaration, checker: ts.TypeCh
     return false;
   const cls = resolveSymbol(receiver, checker)?.valueDeclaration;
   return !!cls && contractClass(cls) && !cls.getSourceFile().isDeclarationFile;
+}
+
+/** A direct getter read in a scalar arrow needs the class heap and the getter's contract. */
+export function getterCaller(statement: ts.Node) {
+  if (
+    !ts.isVariableStatement(statement) ||
+    !ts.isSourceFile(statement.parent) ||
+    !(statement.declarationList.flags & ts.NodeFlags.Const) ||
+    statement.declarationList.declarations.length !== 1 ||
+    trustedBody(statement) ||
+    !ts.getJSDocTags(statement).some((t) => t.tagName.text === 'ensures')
+  )
+    return;
+  const binding = statement.declarationList.declarations[0]!;
+  const arrow = binding.initializer;
+  if (
+    !ts.isIdentifier(binding.name) ||
+    !arrow ||
+    !ts.isArrowFunction(arrow) ||
+    arrow.modifiers ||
+    arrow.parameters.length !== 1 ||
+    arrow.typeParameters ||
+    !arrow.type ||
+    !/^(number|string|boolean|bigint)$/.test(arrow.type.getText())
+  )
+    return;
+  const p = arrow.parameters[0]!;
+  if (
+    !ts.isIdentifier(p.name) ||
+    p.initializer ||
+    p.dotDotDotToken ||
+    p.questionToken ||
+    !p.type ||
+    !ts.isTypeReferenceNode(p.type) ||
+    p.type.typeArguments ||
+    !ts.isIdentifier(p.type.typeName)
+  )
+    return;
+  const type = p.type.typeName.text;
+  const cls = statement.parent.statements.find((c) => contractClass(c) && c.name?.text === type);
+  if (!cls || !ts.isClassDeclaration(cls) || cls.typeParameters || !plainClass(cls) || unsupportedMember(cls)) return;
+  // In the checked copy, contract calls precede a return even for an expression body.
+  if (ts.isBlock(arrow.body) && !arrow.body.statements.slice(0, -1).every(isClause)) return;
+  const last = ts.isBlock(arrow.body) && arrow.body.statements.at(-1);
+  const body = ts.isBlock(arrow.body) ? last && ts.isReturnStatement(last) && last.expression : arrow.body;
+  if (!body) return;
+  const read =
+    ts.isBinaryExpression(body) &&
+    (body.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+      body.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken) &&
+    ts.isLiteralExpression(body.right)
+      ? body.left
+      : body;
+  if (
+    !ts.isPropertyAccessExpression(read) ||
+    read.questionDotToken ||
+    !ts.isIdentifier(read.expression) ||
+    read.expression.text !== p.name.text ||
+    !cls.members.some(
+      (m) => ts.isGetAccessorDeclaration(m) && ts.isIdentifier(m.name) && m.name.text === read.name.text,
+    )
+  )
+    return;
+  return { name: binding.name.text, param: p.name.text, type, result: arrow.type.getText(), body: arrow.body };
 }
 
 /** A function calling a method of its one local class parameter needs the same heap as the method. */
@@ -966,8 +1030,22 @@ export function classesAsJavaScript(
       document(member, tags);
     }
   }
-  const callers = new Set<ts.FunctionDeclaration>();
+  const callers = new Set<ts.FunctionDeclaration | ts.VariableStatement>();
   for (const [i, fn] of source.statements.entries()) {
+    if (ts.isVariableStatement(fn)) {
+      const getter = getterCaller(fn);
+      if (!getter) continue;
+      callers.add(fn);
+      ignoreTypes(fn);
+      document(fn, ['@param {' + getter.type + '} ' + getter.param, '@returns {' + getter.result + '}']);
+      edits.push({
+        start: fn.getStart(),
+        end: getter.body.getStart(),
+        text: 'function ' + getter.name + '(' + getter.param + ') ' + (ts.isBlock(getter.body) ? '' : '{ return '),
+      });
+      if (!ts.isBlock(getter.body)) edits.push({ start: getter.body.end, end: fn.end, text: '; }' });
+      continue;
+    }
     if (!ts.isFunctionDeclaration(fn)) continue;
     const caller = classCaller(fn);
     if (!caller) {
