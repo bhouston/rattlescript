@@ -373,3 +373,58 @@ test.each([
   if (value === 'config.error' || claim.includes('undefined')) expect(result.messages).toContain('Field error');
   if (early) expect(result.messages).toMatch(/before the constructor sets it/);
 });
+
+test.each([
+  ['', true],
+  ['export {copy};', false],
+  ['export const alias = copy;', false],
+  ['export const another = copy([{id:"a", name:"b", x:3}], []);', false],
+  ['export const another = copy([{id:"a", name:"b"}], []);', false],
+])('a generic copy has the types of its calls (#3392): %s', async (extra, safe) => {
+  const folder = mkdtempSync(join(dir, 'copy-'));
+  const main = join(folder, 'main.ts');
+  const other = join(folder, 'other.ts');
+  writeFileSync(
+    main,
+    `import './other.js';
+type Input = { id: string; name: string; x?: number };
+ /** @ensures result === undefined || typeof result === "number" */
+export function read(v: Input): number | undefined { return v.x; }`,
+  );
+  writeFileSync(
+    other,
+    `
+type Item = { id: string; size: number };
+type Snapshot = { items: Item[] };
+type History = { current: Snapshot | null; past: Snapshot[] };
+function copy<T extends { id: string }>(items: T[], previous: T[]): T[] {
+  return items.map((item, i) => {
+    const other = previous[i];
+    const captured = { ...item };
+    for (const key of Object.keys(item) as (keyof T)[]) {
+      captured[key] = item[key] === other[key] ? other[key] : globalThis.structuredClone(item[key]);
+    }
+    return captured;
+  });
+}
+function capture(s: Snapshot, previous: Snapshot) { return { ...s, items: copy(s.items, previous.items) }; }
+export function update(stack: History, snapshot: Snapshot, change: () => void) {
+  if (!stack.current) return;
+  const captured = capture(snapshot, stack.current);
+  change();
+  stack.past.push(stack.current);
+  stack.current = captured;
+}
+${extra}
+`,
+  );
+  const result = await verify([main], {
+    contractsOnly: true,
+    compilerOptions: { lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'] },
+  });
+  if (safe) expect(result.verified, JSON.stringify(result.diagnostics)).toContain('read');
+  else {
+    expect(result.verified).not.toContain('read');
+    expect(result.diagnostics.map((d) => d.message).join(' ')).toContain('Field x is given a value of another type');
+  }
+});
