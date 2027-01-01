@@ -17,6 +17,8 @@ export interface Table {
   /** A private scratch view has a fixed length but no known elements. */
   scratchLength?: number;
   view?: true;
+  /** The field reads of each iteration variable in a search of literal records. */
+  searchReads?: ReadonlyMap<ts.BindingName, ts.PropertyAccessExpression[]>;
 }
 
 /** Each use of a table expands to one comparison for each entry. */
@@ -555,6 +557,96 @@ export function isLabel(id: ts.Identifier) {
   return (parent as ts.NamedDeclaration).name === id;
 }
 
+/** A spread is shallow. Prove that neither the source nor the combined list exposes a mutable row. */
+export function recordSearch(d: ts.VariableDeclaration): Table | undefined {
+  const list = d.initializer;
+  if (!list || !ts.isArrayLiteralExpression(list) || !list.elements.some(ts.isSpreadElement)) return;
+  const file = d.getSourceFile();
+  if (!ts.isExternalModule(file) || usesEval(file)) return;
+  const privateList = (decl: ts.VariableDeclaration) =>
+    ts.isIdentifier(decl.name) &&
+    ts.isVariableStatement(decl.parent.parent) &&
+    decl.parent.parent.parent === file &&
+    !!(decl.parent.flags & ts.NodeFlags.Const) &&
+    !(ts.getCombinedModifierFlags(decl) & ts.ModifierFlags.Export);
+  if (!privateList(d) || !ts.isIdentifier(d.name)) return;
+  const references = (name: ts.Identifier) =>
+    namesOf(file)
+      .get(name.text)!
+      .filter((id) => id !== name && !isLabel(id) && bindingsOf(id).includes(name));
+  const entries: Table['entries'] = [];
+  for (const item of list.elements) {
+    let values: readonly ts.Expression[] = [item];
+    if (ts.isSpreadElement(item)) {
+      if (!ts.isIdentifier(item.expression)) return;
+      const name = bindingOf(item.expression);
+      const source = name?.parent;
+      if (
+        !name ||
+        !source ||
+        !ts.isVariableDeclaration(source) ||
+        source.name !== name ||
+        !privateList(source) ||
+        source.end > d.pos ||
+        !source.initializer ||
+        !ts.isArrayLiteralExpression(source.initializer) ||
+        references(name).some((id) => id !== item.expression)
+      )
+        return;
+      values = source.initializer.elements;
+    }
+    if (values.length + entries.length > 16) return;
+    for (const value of values) {
+      if (!ts.isObjectLiteralExpression(value)) return;
+      const row = tableOf({ initializer: value });
+      if (
+        !row ||
+        typeof row === 'string' ||
+        row.kind !== 'object' ||
+        !row.entries.every(
+          (e) =>
+            ts.isStringLiteralLike(e.value) ||
+            ts.isNumericLiteral(e.value) ||
+            e.value.kind === ts.SyntaxKind.TrueKeyword ||
+            e.value.kind === ts.SyntaxKind.FalseKeyword,
+        )
+      )
+        return;
+      entries.push({ value, row });
+    }
+  }
+  if (!entries.length) return;
+  const searchReads = new Map<ts.BindingName, ts.PropertyAccessExpression[]>();
+  for (const id of references(d.name)) {
+    const loop = id.parent;
+    if (
+      !ts.isForOfStatement(loop) ||
+      loop.expression !== id ||
+      loop.awaitModifier ||
+      !ts.isVariableDeclarationList(loop.initializer) ||
+      !(loop.initializer.flags & ts.NodeFlags.Const)
+    )
+      return;
+    const name = loop.initializer.declarations[0]!.name;
+    if (!ts.isIdentifier(name)) return;
+    const fields: ts.PropertyAccessExpression[] = [];
+    for (const use of references(name)) {
+      const access = use.parent;
+      if (
+        !ts.isPropertyAccessExpression(access) ||
+        access.expression !== use ||
+        assigned(outside(access)) ||
+        ts.isDeleteExpression(outside(access).parent) ||
+        !entries.every((e) => e.row!.entries.some((field) => field.name === access.name.text))
+      )
+        return;
+      fields.push(access);
+    }
+    searchReads.set(name, fields);
+  }
+  return { kind: 'array', frozen: false, entries, searchReads };
+}
+
 /** Recognize a private list whose only readers bind and immediately test or call each entry. */
 export function iterationTable(d: ts.VariableDeclaration, table: Table) {
   const file = d.getSourceFile();
@@ -569,6 +661,7 @@ export function iterationTable(d: ts.VariableDeclaration, table: Table) {
     usesEval(file)
   )
     return;
+  if (table.searchReads) return { records: table.searchReads };
   const values = table.entries.map((e) => e.value);
   const functions = values.every(ts.isArrowFunction);
   const rows: { label: ts.StringLiteral; pattern: ts.RegularExpressionLiteral }[] = [];
