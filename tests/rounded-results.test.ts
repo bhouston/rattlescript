@@ -239,6 +239,36 @@ export function halfDifference(a, b) {
     ['result >= 0', 'result > 0'],
   ],
   [
+    'a random whole number stays in its range',
+    `/**
+ * @param {number} random
+ * @param {number} min
+ * @param {number} max
+ * @returns {number}
+ * @requires random >= 0 && random <= 0.9999999998
+ * @requires Number.isInteger(min) && Number.isInteger(max) && min >= 0 && min <= max && max <= 59
+ * @ensures min <= result && result <= max
+ */
+export function pick(random, min, max) {
+  return Math.floor(random * (max - min + 1)) + min;
+}`,
+    ['random <= 0.9999999998', 'random <= 1'],
+  ],
+  [
+    'Math.random gives a whole number in a range',
+    `/**
+ * @param {number} min
+ * @param {number} max
+ * @returns {number}
+ * @requires Number.isInteger(min) && Number.isInteger(max) && min >= -1000 && min <= max && max <= 1000
+ * @ensures min <= result && result <= max
+ */
+export function pickRandom(min, max) {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}`,
+    ['result <= max', 'result < max'],
+  ],
+  [
     'a sum of rounded values is whole and finite',
     `/**
  * @param {number} a
@@ -415,6 +445,15 @@ test.each([
   ['the cosine of an infinite angle is NaN', '0 <= t', 't <= 1.5e308', '1 - Math.cos(t * 2)', 'result <= 2'],
   ['the cosine of NaN is NaN', '!(t < 0)', '!(t > 1)', '1 - Math.cos(t * 2)', 'result <= 2'],
   ['the condition is false for NaN', '!(t > 1)', 'implies(t <= 1, 1 <= u && u <= 2)', 'u / 3 + t * 0', 'result <= 1'],
+  ['the square underflows', 't === 7.916116223513856e-155', 'u === 0', 't / Math.sqrt(t * t + u * u)', 'result <= 1'],
+  [
+    'the factor can be 1',
+    '0 <= t && t <= 1',
+    'Number.isInteger(u) && 1 <= u && u <= 59',
+    'Math.floor(t * u)',
+    'result < u',
+  ],
+  ['2 ** 53 + 1 rounds down', 'Number.isInteger(t) && 1 <= t', 't <= 9007199254740992', 't + 1', 'result > t'],
   ['the condition is open', '0 <= t && t <= 1', 'implies(t < 1, 1 <= u && u <= 2)', 'u / 3 + t * 0', 'result <= 1'],
   ['no case is excluded', '0 <= t && t <= 1', '(t > 0 || 1 <= u && u <= 2)', 'u / 3 + t * 0', 'result <= 1'],
 ])('a claim at the edge of a rule stays refused: %s', async (_, first, second, value, claim) => {

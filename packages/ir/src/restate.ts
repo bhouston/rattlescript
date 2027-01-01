@@ -372,6 +372,13 @@ export const arithmetic = new Map<Op, Operation>([
   [Op.Z3_OP_FPA_SQRT, 'sqrt'],
 ]);
 
+/** The rounding modes of Math.floor, Math.ceil and Math.trunc. */
+export const integral = new Map<Op, (x: number) => number>([
+  [Op.Z3_OP_FPA_RM_TOWARD_NEGATIVE, Math.floor],
+  [Op.Z3_OP_FPA_RM_TOWARD_POSITIVE, Math.ceil],
+  [Op.Z3_OP_FPA_RM_TOWARD_ZERO, Math.trunc],
+]);
+
 type Part = [part: Bool, holds: boolean];
 /** The parts of a formula that all have to hold, and those that must not. */
 export function parts(t: Bool, holds = true): Part[] {
@@ -418,6 +425,8 @@ const maxPasses = 3;
 /** The range of a float64 term, from the comparisons with literals that hold, also those of integers, and the ranges of its operands. */
 export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
   const given = new Map<number, Binary64Range>();
+  /** The pairs of float64 terms of which the first is at most the second. */
+  const inOrder = new Set<string>();
   function add(t: Z3Expr, range: Binary64Range) {
     given.set(t.id(), overlap(given.get(t.id()) ?? anything, range));
     if (kindOf(t) === Op.Z3_OP_FPA_ABS) add(t.arg(0), { min: -range.max, max: range.max, mayNaN: range.mayNaN });
@@ -441,6 +450,7 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
       }
       const below = (order === '<' || order === '<=') === holds;
       const strict = (order === '<' || order === '>') === holds;
+      if (below && holds && isDouble(other)) inOrder.add(t.id() + ' ' + other.id());
       // The other side can be NaN if the comparison does not hold, and then that says nothing.
       const range = value === undefined && holds && isDouble(other) ? (given.get(other.id()) ?? anything) : undefined;
       const limit = range ? (below ? range.max : range.min) : value;
@@ -453,8 +463,10 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
       add(t, { min: below ? -Infinity : bound, max: below ? bound : Infinity, mayNaN: !holds });
     }
   }
-  /** Whether the ranges say that a part of a formula cannot hold, or cannot fail. */
+  const stated = new Set(facts.map(([part, holds]) => (holds ? '' : '-') + part.id()));
+  /** Whether the ranges or a fact say that a part of a formula cannot hold, or cannot fail. */
   function excluded([part, holds]: Part): boolean {
+    if (stated.has((holds ? '-' : '') + part.id())) return true;
     const key = (holds ? '' : '-') + part.id();
     let result = checked.get(key);
     if (result === undefined) checked.set(key, (result = excludes([part, holds])));
@@ -503,9 +515,10 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
     const kind = kindOf(t)!;
     if (kind === Op.Z3_OP_ITE) return hull([...values(1), ...values(2)]);
     if (kind === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) {
-      // Every rounding mode preserves both signed zeros and NaN.
-      const input = rangeOf(t.arg(1));
-      if (input.min === 0 && input.max === 0) return input;
+      const toInteger = integral.get(kindOf(t.arg(0))!);
+      if (toInteger) return hull(values(1).map(toInteger));
+      // Every mode lies between the two directed roundings, also for signed zeros and infinities.
+      return hull(values(1).flatMap((x) => [Math.floor(x), Math.ceil(x)]));
     }
     if (kind === Op.Z3_OP_FPA_NEG) return hull(values(0).map((x) => -x));
     if (kind === Op.Z3_OP_FPA_ABS) return hull(values(0).map(Math.abs));
@@ -513,7 +526,11 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
     if (!op || !nearest(t)) return anything;
     if (op === 'sqrt') return hull(values(1).map(Math.sqrt));
     const [apply, right] = [operations.get(op)!, values(2)];
-    return hull(values(1).flatMap((x) => right.map((y) => apply(x, y))));
+    const range = hull(values(1).flatMap((x) => right.map((y) => apply(x, y))));
+    // The difference of two values in order is not negative, but it can be -0 - 0, which is -0.
+    return op === '-' && inOrder.has(t.arg(2).id() + ' ' + t.arg(1).id())
+      ? overlap(range, { min: -0, max: Infinity, mayNaN: true })
+      : range;
   }
   function rangeOf(t: Z3Expr): Binary64Range {
     let range = found.get(t.id());
@@ -555,6 +572,7 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
   const places: Ordered['places'] = [];
   const int = ctx.Int.sort();
   const functions = new Map<string, ReturnType<typeof ctx.Function.fresh>>();
+  const bounds = new Set<bigint>();
   const calculations: [t: FP, place: Arith][] = [];
   const integers: [z: Arith, place: Arith][] = [];
   let found = false;
@@ -612,7 +630,8 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
     const z = abstract ? fp.promoted(t) : undefined;
     const result = (z ? call('integer', [visit(z)], int) : unknown(t)) as Arith;
     if (z) integers.push([z, result]);
-    else if (arithmetic.has(kindOf(t)!) && nearest(t)) calculations.push([t, result]);
+    else if (kindOf(t) === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL || (arithmetic.has(kindOf(t)!) && nearest(t)))
+      calculations.push([t, result]);
     return result;
   }
 
@@ -636,7 +655,10 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
       if (!isDouble(t)) return unknown(t);
       found = true;
       const value = fp.constant(t);
-      if (value !== undefined) return ctx.Int.val(placeOf(value));
+      if (value !== undefined) {
+        if (abstract && Number.isInteger(value) && value !== 0 && bounds.size < maxCompared) bounds.add(placeOf(value));
+        return ctx.Int.val(placeOf(value));
+      }
       switch (kind) {
         case Op.Z3_OP_UNINTERPRETED: {
           if (t.numArgs()) return unknown(t);
@@ -698,6 +720,25 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
     const result: Bool[] = [];
     for (const [t, z] of calculations) {
       if (isOpen(t)) continue;
+      if (kindOf(t) === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) {
+        const x = visit(t.arg(1)) as Arith;
+        // Every rounding mode preserves the sign (even of zero) and fixes integral values.
+        result.push(
+          isNumber(z).eq(isNumber(x)),
+          isNumber(x).implies(z.lt(0).eq(x.lt(0))),
+          plain(x).eq(0).implies(z.eq(x)),
+        );
+        for (const bound of bounds)
+          result.push(
+            isNumber(x).implies(
+              x
+                .le(bound)
+                .implies(z.le(bound))
+                .and(x.ge(bound).implies(z.ge(bound))),
+            ),
+          );
+        continue;
+      }
       const op = arithmetic.get(kindOf(t)!)!;
       const [x, y] = [visit(t.arg(1)) as Arith, visit(t.arg(op === 'sqrt' ? 1 : 2)) as Arith];
       result.push(...roundingFacts(op, z, x, y));
