@@ -899,6 +899,22 @@ export class Answering {
           limit = originalLimit;
           return answer;
         };
+        // Expanding a quotient in a trigonometric domain check can exhaust memory
+        // even during the search for a simple input. Try the order proof first.
+        if (
+          !tape &&
+          !q.expectSat &&
+          !requireCertificates &&
+          problem.hasExpensiveMath &&
+          budget > resourceLimits.quick &&
+          q.formula.sexpr().includes('(fp.div ') &&
+          (await this.aside([...solver.assertions(), q.formula], (copies, ctx) =>
+            weaker(ordered(ctx, copies, true)?.formulas, 'restated'),
+          )) === 'unsat'
+        ) {
+          if (goals || q.coverage) await record(q);
+          continue;
+        }
         const { eager, limits } = problem;
         let first = (await sample(false)) || (await equal()) ? 'sat' : await zeros();
         if (first === 'unknown') first = await integers();
