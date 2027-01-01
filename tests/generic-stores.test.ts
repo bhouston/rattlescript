@@ -78,6 +78,8 @@ test.each<[string, string[], string?]>([
     [],
     'Lamp uses code with a type error',
   ],
+  // A caller can give K a union of keys (#3690).
+  ['function set<T extends Lamp, K extends keyof T>(l: T, k: K, v: T[K]) { l[k] = v; }', []],
   ['function set(l: Lamp) { l.mode += "no"; }', ['Lamp.number']],
   ['function set(l: Lamp) { l["mode"] += "no"; }', ['Lamp.number']],
 ])('rejects the readers of a field after %s', async (code, verified, message = 'is given a value of another type') => {
@@ -87,7 +89,6 @@ test.each<[string, string[], string?]>([
 });
 
 test.each([
-  'function set<T extends Lamp, K extends keyof T>(l: T, k: K, v: T[K]) { l[k] = v; }',
   'function set<K extends keyof Other>(o: Other, k: K) { o[k] = "a"; }',
   'function set(l: Lamp, n: number) { l.x += n; l.x++; l.mode ??= "on"; l.mode = n > 1 ? "on" : "off"; }',
 ])('keeps the readers after %s', async (code) => {

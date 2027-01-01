@@ -7,6 +7,7 @@ import type { UnsetField } from './early-reads.js';
 import { copiedValues, givenTo, type Given } from './copied-values.js';
 import {
   argumentsFor,
+  callsOf,
   calculates,
   castType,
   changed,
@@ -1391,9 +1392,18 @@ export function wrongStores(
     canBe(index, key) && (!checker.getTypeAtLocation(object).getStringIndexType() || genericObject(object));
   /** The object in `target[key] = options[key]` that gives the target the member of the same name. */
   const sameKey = ({ node }: Pick<FieldChange, 'node'>): ts.Expression | undefined => {
-    const keyOfRead = (read: ts.Node) => {
-      if (!ts.isElementAccessExpression(read)) return;
-      let index = unwrap(read.argumentExpression);
+    const { parent } = node;
+    return ts.isBinaryExpression(parent) &&
+      parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      parent.left === node &&
+      ts.isElementAccessExpression(node)
+      ? sameKeyOf(node.argumentExpression, parent.right)
+      : undefined;
+  };
+  /** The object `options` in a value `options[key]` for the same key. */
+  const sameKeyOf = (given: ts.Expression, right: ts.Expression): ts.Expression | undefined => {
+    const constantOf = (read: ts.Expression) => {
+      let index = unwrap(read);
       // `const own = key as keyof T`
       for (;;) {
         const given = constantBinding(index, checker)?.declaration.initializer;
@@ -1404,16 +1414,114 @@ export function wrongStores(
       const uses = binding ? (namesOf(index.getSourceFile()).get(binding.text) ?? []) : [];
       return binding && uses.every((use) => bindingOf(use) !== binding || !changed(use)) ? binding : undefined;
     };
-    const { parent } = node;
-    if (
-      !ts.isBinaryExpression(parent) ||
-      parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
-      parent.left !== node
-    )
-      return;
-    const value = unwrap(parent.right);
-    const key = keyOfRead(node);
-    return key && keyOfRead(value) === key ? (value as ts.ElementAccessExpression).expression : undefined;
+    const value = unwrap(right);
+    const key = constantOf(given);
+    return key && ts.isElementAccessExpression(value) && constantOf(value.argumentExpression) === key
+      ? value.expression
+      : undefined;
+  };
+  /**
+   * Why a value of a type such as `T[K]` can have another type than the member `key`. TypeScript compares such a value
+   * with the same `T[K]`, but a call can give K a union such as `'width' | 'name'`, and then the value of one field goes
+   * to the other. Only the calls of a function that no other code can call show which keys there are.
+   */
+  const keyUnion = (
+    index: ts.Expression,
+    object: ts.Type | undefined,
+    key: string,
+    target: ts.Type,
+    mayBe: (type: ts.Type) => boolean,
+  ) => {
+    const type = checker.getTypeAtLocation(index);
+    const open = openKeyOf(type);
+    if (!open) return;
+    const message = `A call can give ${checker.typeToString(open)} a union of keys, and then the value is not the one for the key. Store the field by its own name instead`;
+    let code: ts.Node | undefined = index;
+    let own: readonly ts.Type[] = [];
+    while (code && !own.includes(open)) {
+      code = ts.findAncestor(code.parent, ts.isFunctionLike);
+      own = (code && checker.getSignatureFromDeclaration(code as ts.SignatureDeclaration)?.typeParameters) ?? [];
+    }
+    const fits = (call: ts.CallExpression) => {
+      const signature = checker.getResolvedSignature(call);
+      const given = signature && checker.getTypeArgumentsForResolvedSignature(signature);
+      if (!given) return false;
+      const standsFor = (one: ts.Type) => given[own.indexOf(one)] ?? one;
+      const receiver = object && standsFor(object);
+      if (object && own.includes(object) && !mayBe(receiver!)) return true;
+      const names = partsOf(standsFor(open));
+      if (!names.every((name) => name.isStringLiteral())) return false;
+      if (!names.some((name) => name.value === key)) return true;
+      // TypeScript does not compare an argument of the type any with the type for the key.
+      if (!receiver || call.arguments.some(isAny)) return false;
+      return names.every((name) => {
+        const member = memberType(receiver, name.value);
+        return !!member && !mismatch(member, target);
+      });
+    };
+    return code && callsOf(code as ts.SignatureDeclaration)?.every(fits) ? undefined : message;
+  };
+  const openKeyOf = (type: ts.Type) => (type.isIntersection() ? type.types : [type]).find(isOpenKey);
+  const isOpenKey = (type: ts.Type): boolean =>
+    type.flags & ts.TypeFlags.TemplateLiteral
+      ? (type as ts.TemplateLiteralType).types.some(isOpenKey)
+      : !!(type.flags & ts.TypeFlags.Instantiable);
+  type CalculatedMember = (ts.PropertyAssignment | ts.MethodDeclaration) & { name: ts.ComputedPropertyName };
+  /** The members with a calculated name of new objects, as in `{ ...size, [key]: value }`. */
+  let calculatedMembers: CalculatedMember[] | undefined;
+  /** Why such a member can give the field a value of another type. TypeScript does not compare it with the field. */
+  const calculatedMember = (key: string, target: ts.Type, from: ReadPath, shape: ts.Type) => {
+    if (!calculatedMembers) {
+      const found: CalculatedMember[] = [];
+      for (const source of [...files, ...apart])
+        visitAll(source, (node) => {
+          if (
+            (ts.isPropertyAssignment(node) || ts.isMethodDeclaration(node)) &&
+            ts.isObjectLiteralExpression(node.parent) &&
+            ts.isComputedPropertyName(node.name) &&
+            memberKey(node.name) === undefined &&
+            !isPattern(node.parent)
+          )
+            found.push(node as CalculatedMember);
+        });
+      calculatedMembers = found;
+    }
+    for (const member of calculatedMembers) {
+      const index = member.name.expression;
+      const literal = member.parent as ts.ObjectLiteralExpression;
+      const value = ts.isMethodDeclaration(member) ? undefined : member.initializer;
+      if (!canBe(index, key) && !canName(index, key, checker)) continue;
+      // The value of a later member with the name replaces this one.
+      const later = literal.properties.slice(literal.properties.indexOf(member) + 1);
+      const replaced = later.some((one) => {
+        if (!ts.isSpreadAssignment(one)) return memberKey(one.name) === key;
+        const own = checker.getPropertyOfType(checker.getTypeAtLocation(one.expression), key);
+        return !!own && !(own.flags & ts.SymbolFlags.Optional);
+      });
+      if (replaced) continue;
+      const place = checker.getContextualType(literal);
+      const open = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Instantiable;
+      const type = place && !(place.flags & open) ? place : checker.getTypeAtLocation(literal);
+      // For `o: T`, the type of `{ ...o, [key]: value }` is T with any member more.
+      const own = type.isIntersection() && type.types.find(({ flags }) => flags & ts.TypeFlags.Instantiable);
+      if (!mayFitType(own || type, shape, !own)) continue;
+      const other = value && sameKeyOf(index, value);
+      const given = other ? memberType(checker.getTypeAtLocation(other), key) : undefined;
+      const access = checker.getTypeAtLocation(value ?? member);
+      // TypeScript compares a value of the type any with nothing.
+      const problem =
+        access.flags & ts.TypeFlags.Any && !(target.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))
+          ? { message: `${value!.getText()} has the type any` }
+          : mismatchAt(given ?? access, target, from);
+      if (!problem) continue;
+      const object = access.flags & ts.TypeFlags.IndexedAccess ? (access as ts.IndexedAccessType) : undefined;
+      const isSame = object?.indexType === checker.getTypeAtLocation(index);
+      const union = keyUnion(index, isSame ? object?.objectType : undefined, key, target, (one) =>
+        mayFitType(one, shape, false),
+      );
+      if (!union && openKeyOf(checker.getTypeAtLocation(index))) continue;
+      return { node: member, message: union ? `${problem.message}. ${union}` : problem.message };
+    }
   };
   /** The stores of a value that the code copies from a field with a wrong one, each with the reason, by the wrong member. */
   const copies = new Map<ts.Node, { member: string; message: string }[]>();
@@ -2206,6 +2314,9 @@ export function wrongStores(
       // the opportunity to change its fields. Lowering checks each value.
       if (explicitResult) return;
     }
+    const calculated = shape && target && !generic && calculatedMember(key, target, from ?? [], shape.type);
+    if (calculated)
+      return `Field ${key} is given a value of another type ${whereOf(calculated.node)}: ${calculated.message}`;
     if (!stores) {
       stores = new Map();
       for (const store of [...files, ...apart].flatMap(fieldChanges)) {
@@ -2312,8 +2423,31 @@ export function wrongStores(
         .originsOf(given)
         .some((node) => mayBe(node) && fits(checker.getTypeAtLocation(node)));
     };
-    // A store without a name can be to any field of any object, so it says too little about a copy.
-    for (const store of [...(stores.get(key) ?? []), ...(path ? [] : (stores.get(undefined) ?? []))]) {
+    /** Whether the type of a calculated key is a type parameter, such as `K extends keyof Size`. */
+    const isOpen = ({ node }: FieldChange) =>
+      ts.isElementAccessExpression(node) && !!openKeyOf(checker.getTypeAtLocation(node.argumentExpression));
+    /** The problem of `s[k] = v` for `k: K` and `v: Size[K]`. */
+    const openStore = (
+      store: FieldChange,
+      node: ts.ElementAccessExpression,
+      wanted: ts.Type,
+      mayBe: (type: ts.Type) => boolean,
+    ) => {
+      const from = sameKey(store);
+      const source = from && checker.getTypeAtLocation(from);
+      const object = checker.getTypeAtLocation(node.expression);
+      const member = source && memberType(source, key);
+      // Both objects can have the same type parameter as their type, which shows no member.
+      if (member ? !mismatch(member, wanted) : source && checker.isTypeAssignableTo(source, object)) return;
+      const problem = hiddenMismatch(store, wanted);
+      const union = problem && keyUnion(node.argumentExpression, object, key, wanted, mayBe);
+      return union ? { message: `${problem.message}. ${union}` } : undefined;
+    };
+    // A store under any text can be to any field of any object, so it says too little about a copy.
+    for (const store of [
+      ...(stores.get(key) ?? []),
+      ...(stores.get(undefined) ?? []).filter((one) => !path || isOpen(one)),
+    ]) {
       const source = store.node.getSourceFile();
       const dynamic =
         store.key === undefined &&
@@ -2369,6 +2503,12 @@ export function wrongStores(
           dynamic)
           ? hiddenMismatch(store, wanted!)
           : undefined;
+      const union =
+        target && (given || !generic) && !ts.isClassLike(store.object) && ts.isElementAccessExpression(store.node)
+          ? openStore(store, store.node, wanted!, (type) =>
+              cls ? maySame(type)(checker.getTypeAtLocation(cls)) : mayFitType(type, literal ?? owner, false),
+            )
+          : undefined;
       // A constant alias of this may declare the field with optional members that the class requires.
       const aliasLoss =
         value &&
@@ -2383,6 +2523,7 @@ export function wrongStores(
           : (wrong ??
             override ??
             hidden ??
+            union ??
             (value && target && replaces(store.node) ? uncheckedMember(value, target) : undefined) ??
             (aliasLoss ? { message: aliasLoss } : undefined) ??
             (hiding(store)
