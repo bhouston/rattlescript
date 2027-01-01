@@ -2510,6 +2510,89 @@ function lowerWith(
       return { file, name: expression.text };
     }
 
+    /** A static dictionary can acquire more entries between calls. The fresh
+     * array of distinct values has an arbitrary array length, even when the
+     * field initializer is an empty literal. */
+    function registryValues(node: ts.Expression, elements: ClassRef) {
+      if (
+        !ts.isMethodDeclaration(declaration) ||
+        !ts.isClassDeclaration(declaration.parent) ||
+        !!ts.getDecorators(declaration.parent)?.length ||
+        !isStaticMember(declaration) ||
+        !ts.isArrayLiteralExpression(node) ||
+        node.elements.length !== 1
+      )
+        return false;
+      const spread = node.elements[0]!;
+      if (!ts.isSpreadElement(spread) || !ts.isNewExpression(spread.expression)) return false;
+      const set = spread.expression;
+      if (
+        !ts.isIdentifier(set.expression) ||
+        set.expression.text !== 'Set' ||
+        !ofGlobal(set.expression) ||
+        set.arguments?.length !== 1 ||
+        set.typeArguments
+      )
+        return false;
+      const values = set.arguments[0]!;
+      if (
+        !ts.isCallExpression(values) ||
+        values.arguments.length !== 1 ||
+        values.typeArguments ||
+        values.questionDotToken ||
+        !ts.isPropertyAccessExpression(values.expression) ||
+        values.expression.name.text !== 'values' ||
+        values.expression.questionDotToken ||
+        !ts.isIdentifier(values.expression.expression) ||
+        values.expression.expression.text !== 'Object' ||
+        !ofGlobal(values.expression.expression)
+      )
+        return false;
+      const registry = values.arguments[0]!;
+      if (
+        !ts.isPropertyAccessExpression(registry) ||
+        registry.questionDotToken ||
+        !ts.isIdentifier(registry.expression)
+      )
+        return false;
+      const owner = staticOwner(registry);
+      if (
+        !owner ||
+        checker.getSymbolAtLocation(registry.expression)?.valueDeclaration !== declaration.parent ||
+        !methods.sameType(owner, elements) ||
+        staticChange(methods.statics(owner), registry.name.text, false)
+      )
+        return false;
+      const [field, ...others] = declaration.parent.members.filter(
+        (m) => isStaticMember(m) && (!m.name || !ts.isIdentifier(m.name) || m.name.text === registry.name.text),
+      );
+      if (others.length || !field?.name || !ts.isIdentifier(field.name)) return false;
+      // No earlier initializer can run the method before the registry exists.
+      if (
+        declaration.parent.members
+          .slice(0, declaration.parent.members.indexOf(field))
+          .some((m) => ts.isClassStaticBlockDeclaration(m) || (isStaticMember(m) && !ts.isMethodDeclaration(m)))
+      )
+        return false;
+      if (
+        !ts.isPropertyDeclaration(field) ||
+        !field.initializer ||
+        !ts.isObjectLiteralExpression(field.initializer) ||
+        field.initializer.properties.length ||
+        ts.getDecorators(field)?.length
+      )
+        return false;
+      const type = field.type ?? commentType(field);
+      return (
+        !!type &&
+        ts.isTypeReferenceNode(type) &&
+        type.typeName.getText() === 'Record' &&
+        type.typeArguments?.length === 2 &&
+        type.typeArguments[0]!.kind === ts.SyntaxKind.StringKeyword &&
+        type.typeArguments[1]!.getText() === owner.name
+      );
+    }
+
     /** The static method that a call through the class runs, or one through `this`, which can be a subclass. */
     function ownStatic(owner: ClassRef, callee: ts.PropertyAccessExpression) {
       const key = callee.name.text;
@@ -4514,6 +4597,22 @@ function lowerWith(
           fail(node, 'Expected a field with the type of the result');
         const kind = held(from, missing, 'The result', value ?? node);
         return [{ kind: 'return', expr: scalarResult ? scalarValue(from, result!.sort) : kind, loc }];
+      }
+      if (
+        ts.isReturnStatement(node) &&
+        node.expression &&
+        result?.array &&
+        result.elements &&
+        registryValues(node.expression, result.elements)
+      ) {
+        const name = lowering.freshCallbackBinding();
+        const object: Expr = { kind: 'var', name, loc };
+        slot(node)('length', lengthField);
+        return [
+          { kind: 'const', name, expr: { kind: 'new', loc }, loc },
+          { kind: 'write', object, field: 'length', loc },
+          { kind: 'return', expr: object, loc },
+        ];
       }
       if (ts.isReturnStatement(node) && node.expression && result?.sort === 'object')
         return [{ kind: 'return', expr: assigned(lowering.expression(node.expression, scope, {}), result, node), loc }];

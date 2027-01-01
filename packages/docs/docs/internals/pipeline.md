@@ -721,6 +721,8 @@ For `vsc build`, `analyze` continues only if there are no diagnostics:
 
 **Arrays that a constructor keeps.** `keptIn` in `method-lowering.ts` finds an array parameter that a constructor only stores in a field. It becomes a boolean input that nothing reads, and the store changes no heap field. `keptArgument` refuses an array that another name could change. At the end, `lowerWith` refuses the check if any other code uses such a field.
 
+**Static registry values.** For a method returning a spread of a new Set of `Object.values` of its own static dictionary, `registryValues` checks the class binding, static declaration, element type and global names. The return creates a fresh array with an arbitrary unsigned length. The field initializer does not imply an empty registry on later calls.
+
 **Accessor contracts.** `lowerMethod` checks static getters and setters without a receiver and rejects `this` and `super` there. A checked instance getter can return early after a comparison of plain fields, constants and literals. Executable reads of that getter rely on its separately checked contract, including the proof of each return path.
 
 **Boolean fields.** For an unannotated instance field initialized to `true` or `false`, `initialTypeNode` in `methods.ts` infers `boolean` if every store it finds gives a boolean literal. The usual checks for conflicting declarations and stores still apply.
