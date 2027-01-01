@@ -54,6 +54,56 @@ test.each([
   }
 });
 
+test('a JavaScript implementation and an imported type share the declarations beside the script', async () => {
+  const files = {
+    'tsconfig.json': config({
+      strict: true,
+      allowJs: true,
+      module: 'esnext',
+      moduleResolution: 'bundler',
+      noEmit: true,
+    }),
+    'label.js': `/** @ensures result.length <= name.length */
+export function label(name) { return name.trim(); }`,
+    'label.d.ts': `export interface LabelOptions { name: string; }
+export function label(name: string): string;`,
+    'use.ts': `import { label, type LabelOptions } from './label.js';
+/** @ensures result.length <= options.name.length + 1 */
+export function starred(options: LabelOptions): string { return '*' + label(options.name); }`,
+  };
+  const run = (changes = {}) => check({ ...files, ...changes }, {}, { contractsOnly: true });
+  const success = { verified: ['label', 'starred'], messages: [] };
+  expect(await run()).toEqual(success);
+  await expectProofPair({
+    source: files['use.ts'].replace('@ensures', '@ensures target:'),
+    property: 'result.length <= options.name.length + 1',
+    replacement: 'result.length <= options.name.length',
+    name: 'starred',
+    files: { 'label.js': files['label.js'], 'label.d.ts': files['label.d.ts'] },
+    packs: ['label.d.ts'],
+    witness: {},
+  });
+  const wrong = await run({ 'label.js': files['label.js'].replace('name.trim()', "name + '!'") });
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.messages).toContain('Postcondition failed');
+  const mismatch = await run({ 'label.js': files['label.js'].replace('name.trim()', 'name.length') });
+  expect(mismatch.verified).toEqual([]);
+  expect(mismatch.messages.join()).toContain('TS2322');
+  const overload = await run({ 'label.d.ts': files['label.d.ts'] + '\nexport function label(n: number): string;' });
+  expect(overload.messages.join()).toContain('TS7006');
+  const typed = files['label.js'].replace('@ensures', '@param {string} name @returns {string} @ensures');
+  expect(await run({ 'label.js': typed, 'label.d.ts': files['label.d.ts'].replace('): string', '): number') })).toEqual(
+    success,
+  );
+  expect(
+    await run({
+      'use.ts': files['use.ts']
+        .replace('label, type LabelOptions', 'type LabelOptions as Options, label')
+        .replace('options: LabelOptions', 'options: Options'),
+    }),
+  ).toEqual(success);
+});
+
 test('a project cannot turn off checkJs or allow suppressed errors', async () => {
   const js = '/** @param {string} x @returns {number} @ensures result === 1 */\nexport function f(x) { return x; }\n';
   for (const loose of [{ checkJs: false }, { noCheck: true }, { strict: false, alwaysStrict: false }]) {
@@ -1791,4 +1841,19 @@ export class Holder {
   expect(await run('count > 5')).toEqual({ verified: ['Holder.isHigh'], messages: [] });
   expect((await run('count > 6')).messages.join()).toContain('Postcondition failed');
   expect((await run('count > device.limits.max')).messages.join()).toContain('TS2717');
+});
+
+test('an ES2024 project can use the v flag outside the checked function', async () => {
+  const source =
+    String.raw`const mark = /^\p{Mark}$/v;
+export function isMark(text: string): boolean { return mark.test(text); }
+` + positive;
+  const run = (target: string, text = source) =>
+    check({ 'a.ts': text, 'tsconfig.json': config({ target }) }, {}, { contractsOnly: true });
+  expect((await run('es2022')).messages.join()).toMatch(/TS1501/);
+  expect(await run('es2024')).toEqual({ verified: ['f'], messages: [] });
+  expect(await run('es2024', source.replace('>= 0', '> 0'))).toEqual({
+    verified: [],
+    messages: ['Postcondition failed'],
+  });
 });

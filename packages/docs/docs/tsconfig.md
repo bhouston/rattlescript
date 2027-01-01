@@ -107,6 +107,10 @@ An import is rejected as ambiguous if a tool could load another file, and the me
 
 A declaration file next to a script, such as `math.d.ts` next to `math.js`, is not ambiguous. An import that loads code uses `math.js`, with its JSDoc types and contracts. An import of types only reads `math.d.ts`, as in TypeScript.
 
+Include the declaration file in the project to use both kinds of imports together. In `import { label, type LabelOptions } from './label.js'`, the function comes from `label.js` and the type from `label.d.ts`. Write the explicit script extension and keep comments outside the list of names.
+
+A named `export function` with a contract and no JSDoc signature can use a matching function declaration in that file. It must have one signature with the same number of required, plain parameters and primitive types (`string`, `boolean`, `number` or `bigint`, or `void` for a result). VerifyScript checks the implementation against those types. Only contracts on the implementation apply. For overloads, generic types or more complex parameters, write the types in JSDoc.
+
 VerifyScript does not read the configuration of your bundler, so check separately that it loads the same files.
 
 ### Worker imports

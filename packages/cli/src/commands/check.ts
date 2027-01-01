@@ -66,6 +66,11 @@ export const command = defineCommand({
         type: 'boolean',
         describe: 'Experimentally reject field proofs when the checker cannot account for writes to the field',
       },
+      'closed-collection-imports': {
+        type: 'boolean',
+        conflicts: 'isolated',
+        describe: 'Assume all consumers of exported readonly sets and maps use static imports in this project',
+      },
       'inverse-trig-implementation': {
         type: 'string',
         requiresArg: true,
@@ -203,6 +208,7 @@ export const command = defineCommand({
     options.isolated = args.isolated;
     options.strictStores = args.strictStores;
     options.closedRegexImports = args.closedRegexImports;
+    options.closedCollectionImports = args.closedCollectionImports;
     options.closedHelperImports = args.closedHelperImports;
     options.inverseTrigImplementation = args.inverseTrigImplementation;
     // A strict policy about contracts is a policy about the functions without one.

@@ -740,6 +740,7 @@ async function checkGroup(
       config.contractsOnly && !config.projected,
       program.getCompilerOptions(),
       !config.projected && config.closedRegexImports,
+      !config.projected && config.closedCollectionImports,
       browserArguments,
       (file) => !!parsedSource(file)?.replacesText,
       !config.projected && config.closedHelperImports,
@@ -1041,6 +1042,7 @@ function proofLevel(item: Assumptions): NonNullable<CompileReport['proofLevels']
   const { name, file, line, column } = item;
   const reasons: string[] = [];
   if (item.scope === 'isolated') reasons.push('isolated declarations and field types hold at runtime');
+  if (item.closedCollectionImports) reasons.push('all readonly set and map imports are known');
   if (item.closedRegexImports) reasons.push('all regular expression imports are known');
   if (item.closedHelperImports) reasons.push('all default helper imports are known');
   if (item.inverseTrig) reasons.push('inverse trigonometric accuracy of ' + item.inverseTrig.implementation);
@@ -1068,6 +1070,7 @@ function describeProofs(
     const loc = parsedSource(item.file)?.original({ ...item, message: '' }) ?? item;
     const inputs = {
       ...item,
+      ...(config.closedCollectionImports && !config.projected && { closedCollectionImports: true as const }),
       ...(config.closedRegexImports && !config.projected && { closedRegexImports: true as const }),
       ...(config.closedHelperImports && !config.projected && { closedHelperImports: true as const }),
       ...(config.inverseTrigImplementation &&
@@ -1423,9 +1426,9 @@ function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked
     const group = groups.find(({ signatures }) => id !== undefined && signatures.has(id));
     const signature = group?.signatures.get(id!);
     if (!group || !signature) return `${name} is not a checked function`;
-    if (signature.trusted) return 'A method can call only a synchronous @trusted function declared in its own file';
-    if (!group.verified.includes(id!)) return 'Unverified callee ' + name;
-    const needed = new Map([[id!, signature]]);
+    if (signature.trusted ? !group.trusted.includes(id!) : !group.verified.includes(id!))
+      return 'Unverified callee ' + name;
+    const needed = new Map([[id!, inSource(signature, loaded) ?? signature]]);
     for (const { fn } of needed.values())
       for (const callee of [...dependencies(fn).keys(), ...(fn.passes ?? []).map((given) => given.name)]) {
         const found = group.signatures.get(callee);
@@ -1437,6 +1440,21 @@ function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked
     const { parameters } = (ts.isVariableDeclaration(declaration) ? declaration.initializer : declaration) as
       | ts.FunctionDeclaration
       | ts.ArrowFunction;
+    if (signature.trusted) {
+      // Keep the same boundary as a local trusted call. No reference to the method heap can escape.
+      const primitive = (sort: Param['sort']) =>
+        ['number', 'float64', 'float32', 'bigint', 'string', 'boolean'].includes(sort);
+      if (
+        !fn.trusted ||
+        fn.records ||
+        !primitive(fn.sort) ||
+        fn.params.some((param) => !primitive(param.sort)) ||
+        parameters.some((param) => param.initializer ?? param.questionToken ?? param.dotDotDotToken) ||
+        fn.passes?.length ||
+        dependencies(fn).size
+      )
+        return 'A method can call only a synchronous @trusted function with required scalar parameters and a scalar result';
+    }
     const freshRecords =
       !fn.records?.length &&
       fn.newArray &&
@@ -1445,7 +1463,10 @@ function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked
       fn.recordResult.sort.every(isScalarField);
     const other = Object.entries(fn).some(
       ([key, value]) =>
-        value && !scalarParts.has(key) && !(freshRecords && (key === 'newArray' || key === 'recordResult')),
+        value &&
+        key !== 'trusted' &&
+        !scalarParts.has(key) &&
+        !(freshRecords && (key === 'newArray' || key === 'recordResult')),
     );
     // An object parameter stands for one input for each of its fields.
     const flat = fn.records?.every(
@@ -2129,6 +2150,8 @@ function validate(paths: string[], build: boolean, config: Options) {
     if (limit !== undefined && !validQueryLimit(limit))
       throw new Error('Expected ' + name + ' in the range 1 to 2147483647');
   }
+  if (config.isolated && config.closedCollectionImports)
+    throw new Error('Closed collection imports require whole modules');
   if (config.isolated && config.closedRegexImports) throw new Error('Closed regex imports require whole modules');
   if (config.isolated && config.closedHelperImports) throw new Error('Closed helper imports require whole modules');
   const inverse = config.inverseTrigImplementation;

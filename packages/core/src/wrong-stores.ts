@@ -2376,7 +2376,9 @@ export function wrongStores(
       const symbol = checker
         .getSymbolsInScope(source, ts.SymbolFlags.Type | ts.SymbolFlags.Alias)
         .find((found) => found.name === name);
-      const type = symbol && checker.getDeclaredTypeOfSymbol(checker.getExportSymbolOfSymbol(symbol));
+      const type =
+        generated.get(resolve(source.fileName) + '.js')?.packageTypes.get(name) ??
+        (symbol && checker.getDeclaredTypeOfSymbol(checker.getExportSymbolOfSymbol(symbol)));
       const generic = type && (type.aliasTypeArguments ?? (type as ts.InterfaceType).typeParameters);
       shapes.set(id, type && { type, fits: (object) => !!generic || mayFit(object, type) });
     }

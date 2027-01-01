@@ -361,7 +361,13 @@ function keyNames(key: ts.Expression, checker: ts.TypeChecker, seen: readonly ts
 }
 
 /** Why the contents of a lookup table are unknown, or undefined if they are known. */
-function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker: ts.TypeChecker, constants: Constants) {
+function unknownTable(
+  d: ts.VariableDeclaration,
+  table: Table | string,
+  checker: ts.TypeChecker,
+  constants: Constants,
+  checkedConsumers = false,
+) {
   if (typeof table === 'object' && (iterationTable(d, table) || projectedPairs(d))) return;
   return typeof table === 'string'
     ? table
@@ -381,6 +387,7 @@ function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker:
         (value) => inexactPower(value, checker, constants),
         (key) => keyNames(key, checker),
         table.kind === 'object' && table.entries.every(({ value }) => closed(value, checker, constants)),
+        checkedConsumers,
       );
 }
 
@@ -441,7 +448,15 @@ export function constantText(
   }
   if (!ts.isCallExpression(node) || ts.isOptionalChain(node) || node.arguments.length > 1) return;
   const { expression: callee } = node;
-  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'join') return;
+  if (!ts.isPropertyAccessExpression(callee)) return;
+  if (
+    callee.getText() === 'String.fromCharCode' &&
+    globalObject(callee.expression, checker) &&
+    node.arguments[0] &&
+    ts.isNumericLiteral(node.arguments[0])
+  )
+    return String.fromCharCode(Number(node.arguments[0].text));
+  if (callee.name.text !== 'join') return;
   const list = unwrap(callee.expression);
   const table = constantOf(list) ? constantTable(list, checker, constants) : tableOf({ initializer: list });
   if (typeof table !== 'object' || table.kind !== 'array') return;
@@ -689,6 +704,41 @@ function regexProblem(
     : undefined;
 }
 
+/** Only direct reads may expose a private collection's contents through a named export. */
+function collectionReaders(
+  d: ts.VariableDeclaration,
+  table: Table,
+  checker: ts.TypeChecker,
+  files: readonly ts.SourceFile[],
+) {
+  if (
+    (table.kind !== 'Set' && table.kind !== 'Map') ||
+    !d.type ||
+    !ts.isTypeReferenceNode(d.type) ||
+    d.type.typeName.getText() !== 'Readonly' + table.kind ||
+    !(ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export) ||
+    !files.includes(d.getSourceFile()) ||
+    !isModule(d.getSourceFile(), checker)
+  )
+    return false;
+  return !otherUse(
+    d,
+    checker,
+    files,
+    (node) => {
+      const field = node.parent;
+      if (!ts.isPropertyAccessExpression(field) || field.expression !== node) return false;
+      const call = field.parent;
+      return (
+        ts.isCallExpression(call) &&
+        call.expression === field &&
+        (field.name.text === 'has' || (table.kind === 'Map' && field.name.text === 'get'))
+      );
+    },
+    true,
+  );
+}
+
 /** A use of a constant in any of the files that may be more than a read, also under a name that a module gives it. */
 export function otherUse(
   d: ts.VariableDeclaration | ts.FunctionDeclaration | ts.ExportAssignment,
@@ -908,8 +958,15 @@ function powerOperands(node: ts.Node, checker: ts.TypeChecker) {
 }
 
 /** The value of an expression of integer constants, if each step of it is a safe integer. */
-function integer(node: ts.Expression, checker: ts.TypeChecker, constants: Constants): number | undefined {
-  const recurse = (child: ts.Expression) => integer(child, checker, constants);
+function integer(
+  node: ts.Expression,
+  checker: ts.TypeChecker,
+  constants: Constants,
+  input?: { param: ts.ParameterDeclaration; value: number },
+): number | undefined {
+  const recurse = (child: ts.Expression) => integer(child, checker, constants, input);
+  if (input && ts.isIdentifier(node) && valueSymbol(node, checker)?.valueDeclaration === input.param)
+    return input.value;
   const exact = (value: number) => (Number.isSafeInteger(value) ? value : undefined);
   if (ts.isParenthesizedExpression(node)) return recurse(node.expression);
   if (ts.isNumericLiteral(node)) return exact(Number(node.text));
@@ -919,13 +976,63 @@ function integer(node: ts.Expression, checker: ts.TypeChecker, constants: Consta
     const value = recurse(node.operand);
     return value === undefined ? undefined : -value;
   }
-  const power = constantPower(node, checker, constants);
+  const power = input ? undefined : constantPower(node, checker, constants);
   if (power !== undefined || !ts.isBinaryExpression(node)) return power;
   const op = node.operatorToken.kind;
   if (op !== ts.SyntaxKind.PlusToken && op !== ts.SyntaxKind.MinusToken && op !== ts.SyntaxKind.AsteriskToken) return;
   const [a, b] = [recurse(node.left), recurse(node.right)];
   if (a === undefined || b === undefined) return;
   return exact(op === ts.SyntaxKind.PlusToken ? a + b : op === ts.SyntaxKind.MinusToken ? a - b : a * b);
+}
+
+/** Evaluate only a single arithmetic return over a literal argument. Never execute user code. */
+export function arithmeticCall(node: ts.Expression, checker: ts.TypeChecker) {
+  if (
+    !ts.isCallExpression(node) ||
+    !ts.isIdentifier(node.expression) ||
+    node.questionDotToken ||
+    node.arguments.length !== 1 ||
+    !ts.isNumericLiteral(node.arguments[0]!)
+  )
+    return;
+  const value = Number(node.arguments[0].text);
+  if (!Number.isSafeInteger(value)) return;
+  const fn = valueSymbol(node.expression, checker)?.valueDeclaration;
+  const file = node.getSourceFile();
+  if (
+    !fn ||
+    !ts.isFunctionDeclaration(fn) ||
+    fn.parent !== file ||
+    !ts.isExternalModule(file) ||
+    !fn.name ||
+    !fn.body ||
+    fn.asteriskToken ||
+    fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
+    fn.parameters.length !== 1 ||
+    /@(?:requires|trusted)\b/.test(fn.getFullText())
+  )
+    return;
+  const param = fn.parameters[0]!;
+  const [statement, ...more] = fn.body.statements.filter(
+    (s) =>
+      !ts.isExpressionStatement(s) || !ts.isCallExpression(s.expression) || marker(checker, s.expression) !== 'ensures',
+  );
+  if (
+    !statement ||
+    more.length ||
+    param.dotDotDotToken ||
+    param.initializer ||
+    !ts.isIdentifier(param.name) ||
+    !ts.isReturnStatement(statement) ||
+    !statement.expression ||
+    usesEval(file) ||
+    namesOf(file)
+      .get(fn.name.text)
+      ?.some((id) => assigned(id) && valueSymbol(id, checker)?.valueDeclaration === fn)
+  )
+    return;
+  const result = integer(statement.expression, checker, new Set(), { param, value });
+  return Object.is(result, -0) ? undefined : result;
 }
 
 /**
@@ -1103,8 +1210,18 @@ export function closed(
         (['NaN', 'Infinity', 'parseFloat', 'parseInt'].includes(node.text) && global(node)))
     );
   }
-  if (ts.isPropertyAccessExpression(node))
-    return !node.questionDotToken && ['Math', 'Number'].includes(node.expression.getText()) && global(node.expression);
+  if (ts.isPropertyAccessExpression(node)) {
+    if (node.questionDotToken) return false;
+    if (node.name.text === 'length' && ts.isIdentifier(node.expression)) {
+      const source = namedConstant(node.expression, checker, constants);
+      return (
+        source?.getSourceFile() === node.getSourceFile() &&
+        source.end <= node.pos &&
+        constantTable(node.expression, checker, constants)?.kind === 'array'
+      );
+    }
+    return ['Math', 'Number'].includes(node.expression.getText()) && global(node.expression);
+  }
   // The defaults of a function can test numbers without converting them or calling user code.
   if (
     earlier &&
@@ -1381,6 +1498,34 @@ export function constantEpoch(node: ts.Expression, checker: ts.TypeChecker): num
   if (Number.isFinite(time) && new Date(time).toISOString() === text) return time;
 }
 
+/** Two built-in members whose identity can stay unknown in comparisons. */
+export function builtinMember(node: ts.Expression, checker: ts.TypeChecker) {
+  if (
+    ts.isPropertyAccessExpression(node) &&
+    node.getText() === 'Object.prototype' &&
+    globalObject(node.expression, checker)
+  )
+    return 'prototype';
+  if (!ts.isConditionalExpression(node)) return;
+  const { condition, whenTrue, whenFalse } = node;
+  if (
+    ts.isBinaryExpression(condition) &&
+    condition.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+    ts.isTypeOfExpression(condition.left) &&
+    condition.left.expression.getText() === 'Symbol' &&
+    globalObject(condition.left.expression, checker) &&
+    ts.isStringLiteralLike(condition.right) &&
+    condition.right.text === 'function' &&
+    ts.isPropertyAccessExpression(whenTrue) &&
+    whenTrue.getText() === 'Symbol.toStringTag' &&
+    globalObject(whenTrue.expression, checker) &&
+    ts.isIdentifier(whenFalse) &&
+    whenFalse.text === 'undefined' &&
+    !bindingsOf(whenFalse).length
+  )
+    return 'tag';
+}
+
 /** A standard function is truthy, so a fallback function is never evaluated. */
 export function builtinAlias(value: ts.Expression, checker: ts.TypeChecker) {
   if (ts.isIdentifier(value) && ['Object', 'isNaN', 'isFinite'].includes(value.text) && globalObject(value, checker))
@@ -1441,6 +1586,7 @@ export function constant(
   /** All files of the project that run with these. */
   running?: readonly ts.SourceFile[],
   closedImports = false,
+  closedCollections = false,
 ) {
   const kind = node.declarationList.flags & ts.NodeFlags.BlockScoped;
   const lost = javascriptFile.test(node.getSourceFile().fileName) && lostConstantType(node);
@@ -1454,8 +1600,10 @@ export function constant(
     const known =
       !!d.initializer &&
       (closed(d.initializer, checker, constants, files) ||
+        !!builtinMember(d.initializer, checker) ||
         constantText(d.initializer, checker, constants, d.pos) !== undefined ||
-        (kind === ts.NodeFlags.Const && constantEpoch(d.initializer, checker) !== undefined) ||
+        (kind === ts.NodeFlags.Const &&
+          (constantEpoch(d.initializer, checker) ?? arithmeticCall(d.initializer, checker)) !== undefined) ||
         (kind === ts.NodeFlags.Const &&
           (!!builtinAlias(d.initializer, checker) ||
             (ts.isPropertyAccessExpression(d.initializer) &&
@@ -1504,7 +1652,9 @@ export function constant(
         unknown(d, 'The initialization loop may call a replacement for push or String');
         continue;
       }
-      const problem = unknownTable(d, table, checker, constants);
+      const checkedConsumers =
+        closedCollections && !!running && typeof table === 'object' && collectionReaders(d, table, checker, running);
+      const problem = unknownTable(d, table, checker, constants, checkedConsumers);
       if (problem) unknown(d, problem);
       else {
         constants.add(d);

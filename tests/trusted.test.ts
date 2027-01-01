@@ -1992,3 +1992,27 @@ export function crossProduct(v1: [number, number], v2: [number, number]) {
   const script = "/** @returns {'a'}\n * @ensures result === 'a' */\nexport function f() { return 'b'; }";
   expect((await check({ 'a.js': script })).verified).toEqual([]);
 });
+
+test('a method uses the approved scalar contract of an imported helper', async () => {
+  const helper = `/** @trusted
+ * @ensures Object.is(result, value / 2) */
+export function half(value: number): number { return value / 2; }`;
+  const caller = `import { half as divide } from './trusted-half.js';
+export class QuarterParser {
+  /** @ensures Object.is(result, value / 2) */
+  set(value: number): number { return divide(value); }
+}`;
+  const [file, trusted] = project({ 'caller.ts': caller, 'trusted-half.ts': helper });
+  const report = await verifyWithAssumptions([file!]);
+  expect(report).toMatchObject({ verified: ['QuarterParser.set'], diagnostics: [] });
+  expect(report.assumptions[0]?.trusted).toMatchObject([{ name: 'half', file: trusted, line: 3 }]);
+  expect((await verify([file!], { approvedContracts: [file!] })).verified).toEqual([]);
+  const array = await check({
+    'caller.ts': caller.replace('divide(value)', 'divide([value])'),
+    'trusted-half.ts': helper.replace('value: number', 'value: readonly number[]').replaceAll('value /', 'value[0]! /'),
+  });
+  expect(array.verified).toEqual([]);
+  expect(array.problems.join()).toContain('required scalar parameters');
+  const wrong = await check({ 'caller.ts': caller.replace('Object.is', '!Object.is'), 'trusted-half.ts': helper });
+  expect(wrong.problems).toEqual(['3 Postcondition failed']);
+});

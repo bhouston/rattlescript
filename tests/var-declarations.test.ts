@@ -790,3 +790,45 @@ test('a var named for its function cannot escape its block', async () => {
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]?.message).toContain("TS2454 Variable 'range' is used before being assigned");
 });
+
+const prototypeProbe = `var objectProto = Object.prototype;
+/**
+ * @param {unknown} value
+ * @returns {boolean}
+ * @ensures target: implies(result, value !== null)
+ */
+export function isPrototype(value) { return value === objectProto; }`;
+const symbolProbe = `var hasSymbol = typeof Symbol === 'function' ? Symbol.toStringTag : undefined;
+/**
+ * @returns {boolean}
+ * @ensures target: result === true || result === false
+ */
+export function hasTag() { return hasSymbol !== undefined; }`;
+
+test.each([
+  [prototypeProbe, 'isPrototype', 'implies(value === null, result)'],
+  [symbolProbe, 'hasTag', 'result === false'],
+])('a module var can store a built-in member for a test: %s', async (code, name, wrong) => {
+  const report = await check(code);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual([name]);
+  const failed = await check(code.replace(/target: .*/, 'target: ' + wrong));
+  expect(failed.diagnostics).toMatchObject([
+    {
+      clause: 'target',
+      message: 'Postcondition failed',
+      counterexample: name === 'isPrototype' ? { value: 'null' } : { $result: 'true' },
+    },
+  ]);
+});
+
+test.each([
+  'const Object = { prototype: null };\n' + prototypeProbe,
+  prototypeProbe + '\nobjectProto = null;',
+  'globalThis.Object = {prototype:null};\n' + prototypeProbe,
+  'const Symbol = {toStringTag: true};\n' + symbolProbe,
+])('a replaced binding cannot stand for a built-in member: %s', async (source) => {
+  const report = await check(source);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.length).toBeGreaterThan(0);
+});

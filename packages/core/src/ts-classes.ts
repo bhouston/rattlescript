@@ -816,6 +816,59 @@ export function classesAsJavaScript(
     )
       return 'string';
   }
+  // A namespace-qualified interface or an instantiated alias has no usable declaration
+  // in the method copy. Give each resolved type its own name and keep its type for store checks.
+  const packageTypes = new Map<string, ts.Type>();
+  let declarations = '';
+  function packageRecord(ref: ts.TypeNode | undefined) {
+    if (!ref || !ts.isTypeReferenceNode(ref)) return;
+    const resolved = checker.getTypeFromTypeNode(ref);
+    const [decl, ...others] = resolved.symbol?.declarations ?? [];
+    if (
+      !decl ||
+      others.length ||
+      !ts.isInterfaceDeclaration(decl) ||
+      decl.heritageClauses ||
+      !decl.getSourceFile().isDeclarationFile ||
+      platformFile(decl.getSourceFile()) ||
+      (!ts.isQualifiedName(ref.typeName) && !decl.typeParameters)
+    )
+      return;
+    for (const [name, known] of packageTypes) if (known === resolved) return name;
+    let fields = '';
+    for (const member of decl.members) {
+      if (
+        !ts.isPropertySignature(member) ||
+        !ts.isIdentifier(member.name) ||
+        member.questionToken ||
+        member.name.text === 'constructor' ||
+        !member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword) ||
+        !/^[a-zA-Z_$][a-zA-Z_$0-9]*$/.test(member.name.text)
+      )
+        return;
+      const property = resolved.getProperty(member.name.text);
+      if (!property) return;
+      const value = checker.getTypeOfSymbolAtLocation(property, ref);
+      const primitive =
+        value.flags & ts.TypeFlags.StringLike
+          ? 'string'
+          : value.flags & ts.TypeFlags.NumberLike
+            ? 'number'
+            : value.flags & ts.TypeFlags.BooleanLike
+              ? 'boolean'
+              : value.flags & ts.TypeFlags.BigIntLike
+                ? 'bigint'
+                : undefined;
+      if (!primitive) return;
+      fields += '/** @type {' + primitive + '} */ ' + member.name.text + ';\n';
+    }
+    if (!fields || scalarIn(resolved, checker)) return;
+    let name = '__packageRecord' + packageTypes.size;
+    while (source.text.includes(name)) name += '_';
+    packageTypes.set(name, resolved);
+    declarations += '/** @structural */\nclass ' + name + ' {\n' + fields + '}\n';
+    return name;
+  }
   function aliasBody(ref: ts.TypeNode | undefined) {
     if (!ref || !ts.isTypeReferenceNode(ref) || ref.typeArguments) return;
     const declarations = resolveSymbol(ref.typeName, checker)?.declarations;
@@ -823,6 +876,8 @@ export function classesAsJavaScript(
     if (declaration && ts.isTypeAliasDeclaration(declaration) && !declaration.typeParameters) return declaration.type;
   }
   function annotation(node: ts.TypeNode, same: ts.TypeNode | undefined) {
+    const record = packageRecord(same);
+    if (record) return record;
     const body = aliasBody(same);
     if (
       body &&
@@ -1108,6 +1163,7 @@ export function classesAsJavaScript(
           const ref = same.type;
           const body = aliasBody(ref);
           const code =
+            packageRecord(ref) ??
             stringBound(member.type, ref) ??
             numericArray(ref) ??
             (body &&
@@ -1322,7 +1378,8 @@ export function classesAsJavaScript(
   if (missing.size) text += `export { ${[...missing].join(', ')} };\n`;
   text += context(source, program, checker, kept, importClass, classArrays, callers);
   return {
-    text,
+    text: text + declarations,
+    packageTypes,
     fixedViews,
     emitterBases: emitterBases(program, checker),
     outputDefaults,

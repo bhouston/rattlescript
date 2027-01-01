@@ -657,11 +657,72 @@ export function methodContracts(source: ts.SourceFile) {
 const tagColon = (source: ts.SourceFile, tag: ts.JSDocTag) =>
   /^[ \t]*:/.exec(source.text.slice(tag.tagName.end, tag.end));
 
+const namedExport = (node: ts.HasModifiers) =>
+  node.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) &&
+  !node.modifiers.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword);
+const scalarSignatureType = (type: ts.TypeNode | undefined) =>
+  type &&
+  [
+    ts.SyntaxKind.StringKeyword,
+    ts.SyntaxKind.BooleanKeyword,
+    ts.SyntaxKind.NumberKeyword,
+    ts.SyntaxKind.BigIntKeyword,
+    ts.SyntaxKind.VoidKeyword,
+  ].includes(type.kind);
+
+// Use types only. No contract or executable declaration from the companion file replaces JavaScript.
+function companionTypes(source: ts.SourceFile, declaration: ts.SourceFile) {
+  if ((declaration as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length) return;
+  const identifiers = /^[A-Za-z_$][\w$]*$/;
+  const signatures = new Map<string, ts.FunctionDeclaration | undefined>();
+  for (const item of declaration.statements) {
+    if (ts.isFunctionDeclaration(item) && item.name && namedExport(item)) {
+      const name = item.name.text;
+      signatures.set(name, signatures.has(name) ? undefined : item);
+    }
+  }
+  const insert = new Map<number, string>();
+  for (const fn of source.statements) {
+    if (!ts.isFunctionDeclaration(fn) || !fn.name || !fn.body || !namedExport(fn) || !hasContractTag(fn)) continue;
+    const signature = signatures.get(fn.name.text);
+    if (
+      !signature ||
+      signature.typeParameters ||
+      !signature.type ||
+      signature.parameters.length !== fn.parameters.length
+    )
+      continue;
+    const plain = (p: ts.ParameterDeclaration) =>
+      ts.isIdentifier(p.name) &&
+      identifiers.test(p.name.text) &&
+      !p.dotDotDotToken &&
+      !p.initializer &&
+      !p.questionToken;
+    if (!fn.parameters.every(plain) || !signature.parameters.every(plain)) continue;
+    const tags = ts.getJSDocTags(fn);
+    if (tags.some((t) => ts.isJSDocParameterTag(t) || ts.isJSDocReturnTag(t) || ts.isJSDocTypeTag(t))) continue;
+    const doc = tags.at(-1)?.parent;
+    if (!doc || !ts.isJSDoc(doc) || doc.end > fn.getStart() || !source.text.slice(doc.pos, doc.end).endsWith('*/'))
+      continue;
+    if (
+      !scalarSignatureType(signature.type) ||
+      !signature.parameters.every((p) => scalarSignatureType(p.type) && p.type?.kind !== ts.SyntaxKind.VoidKeyword)
+    )
+      continue;
+    const params = fn.parameters.map(
+      (p, i) => '@param {' + signature.parameters[i]!.type!.getText() + '} ' + p.name.getText(),
+    );
+    insert.set(doc.end - 2, ' ' + [...params, '@returns {' + signature.type.getText() + '}'].join(' ') + ' ');
+  }
+  return insert.size ? insert : undefined;
+}
+
 /** Prepare attached clauses that need column mapping before the type and proof passes. */
-export function exportClauses(source: ts.SourceFile, path = source.fileName) {
+export function exportClauses(source: ts.SourceFile, path = source.fileName, declaration?: ts.SourceFile) {
   const { text } = source;
   const compact = /\/[/*]@(?:requires|ensures)\b/i.test(text);
-  if (!compact && !/export\s*\/[*/]/.test(text)) return;
+  const extra = declaration && companionTypes(source, declaration);
+  if (!extra && !compact && !/export\s*\/[*/]/.test(text)) return;
   let chars: string[] | undefined;
   const inserted = new Map<number, { column: number; length: number; origin: number }[]>();
   function insert(at: number, value: string, origin = at) {
@@ -719,6 +780,7 @@ export function exportClauses(source: ts.SourceFile, path = source.fileName) {
     if (line) insert(range.end, '*/');
     insert(range.end, 'export ', start);
   }
+  if (extra) for (const [pos, tags] of extra) insert(pos, tags);
   if (!chars) return;
   for (const edits of inserted.values()) edits.sort((a, b) => a.column - b.column);
   // TypeScript can normalize the separators in source.fileName on Windows.
