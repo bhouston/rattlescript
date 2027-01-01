@@ -298,7 +298,8 @@ test('the executable reports a command discovery failure before parsing argument
   const loader = createRequire(new URL('../packages/cli/package.json', import.meta.url)).resolve('yargs-file-commands');
   vi.doMock(loader, () => ({ fileCommands }));
   try {
-    await import('../packages/cli/src/cli.js');
+    const { runCli: runExecutable } = await import('../packages/cli/src/index.js');
+    await runExecutable([]);
     expect(fileCommands).toHaveBeenCalledWith({
       commandDirs: [join(import.meta.dirname, '../packages/cli/src/commands')],
     });

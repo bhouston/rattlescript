@@ -5,6 +5,7 @@ import { afterAll, expect, test, vi } from 'vitest';
 import { loadProject } from '../packages/core/src/project.js';
 import { verify } from '../packages/core/src/verify.js';
 import ts from 'typescript';
+import { checkStoreSpace } from '../packages/core/src/outside-stores.js';
 import { wrongStores } from '../packages/core/src/wrong-stores.js';
 
 // A method without a contract can store a value of another type than the declared one. Every proof about the field
@@ -2506,4 +2507,11 @@ export function store(p: Point): void { p.x = 'a' as any; }`,
   });
   expect(verified).toEqual(['Point.second']);
   expect(messages).toEqual(expect.arrayContaining(inLine('\\d+ of main\\.ts')));
+});
+
+test('stop the store search before exhausting the type cache or heap', () => {
+  const sizes = { assignable: 15_999_999, identity: 0, subtype: 0, strictSubtype: 0 };
+  expect(() => checkStoreSpace(sizes, { heap_size_limit: 100, used_heap_size: 95 })).not.toThrow();
+  expect(() => checkStoreSpace({ ...sizes, assignable: 16_000_000 })).toThrow(/assignable cache/);
+  expect(() => checkStoreSpace(sizes, { heap_size_limit: 100, used_heap_size: 96 })).toThrow(/heap/);
 });

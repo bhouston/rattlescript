@@ -540,7 +540,7 @@ export class Answering {
         }
         goals?.push({
           ...q.loc,
-          ...(!q.expectSat && { support: await support(q.formula, assumptions) }),
+          ...(!q.expectSat && { support: await support(q.formula, assumptions, timeoutMs) }),
           violation: q.suggestion ?? q.message,
           ...(q.kind && { kind: q.kind }),
           result: q.expectSat ? 'sat' : 'unsat',

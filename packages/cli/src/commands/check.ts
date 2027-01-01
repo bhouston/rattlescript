@@ -10,6 +10,7 @@ import {
   verificationOptions,
   printReport,
 } from '../cli-shared.js';
+import { monitor } from '../recovery.js';
 import { progress, stderrProgress } from '../progress.js';
 import { watch } from '../watch.js';
 import {
@@ -35,6 +36,11 @@ export const command = defineCommand({
       parser,
       'JavaScript, TypeScript or .vts files, or globs such as "src/**/*.ts". Without files, check the project of the nearest tsconfig.json',
     ).options({
+      workers: {
+        type: 'number',
+        requiresArg: true,
+        describe: 'Maximum solver processes for independent module groups (default 1)',
+      },
       'require-core': {
         type: 'boolean',
         conflicts: ['init-proof', 'watch'],
@@ -204,6 +210,12 @@ export const command = defineCommand({
       }),
     );
     const { options, summaries } = verificationOptions(args);
+    if (
+      args.workers !== undefined &&
+      (!Number.isSafeInteger(args.workers) || args.workers < 1 || args.workers > 2147483647)
+    )
+      throw new Error('Expected workers to be a positive integer from 1 to 2147483647');
+    options.workers = args.workers;
     options.proofLevels = true;
     options.isolated = args.isolated;
     options.strictStores = args.strictStores;
@@ -254,6 +266,7 @@ export const command = defineCommand({
       ? progress(args.reporter === 'plain')
       : undefined;
     const project = load();
+    if (args.initProof === undefined) monitor(options, !!(json || args.assumptions || args.evidence));
     const { files, compilerOptions, skipped } = project;
     Object.assign(options, { compilerOptions, otherFiles: skipped });
     const rest = { requireCore: args.requireCore, summaries, ...leftOut(project), ...nullChecks(compilerOptions) };
@@ -314,7 +327,11 @@ export const command = defineCommand({
       const events: Parameters<NonNullable<typeof options.onStudy>>[0][] = [];
       options.onStudy = (event) => events.push(event);
       let retries = 0;
-      options.onFrameRetry = () => retries++;
+      const reset = options.onFrameRetry;
+      options.onFrameRetry = () => {
+        reset?.();
+        retries++;
+      };
       let attempts = 0;
       let resources = 0;
       options.onQuery = (q) => {

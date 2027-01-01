@@ -6,7 +6,7 @@ export function watchCLI(file: string) {
   // Trigger the same listener from inside the child after the last watch result.
   const windows = process.platform === 'win32';
   const trigger = windows
-    ? ['--import', "data:text/javascript,process.stdin.once('data',()=>process.emit('SIGINT'))"]
+    ? ['--import', "data:text/javascript,if(!process.send)process.stdin.once('data',()=>process.emit('SIGINT'))"]
     : [];
   const child = spawn(process.execPath, [
     ...trigger,

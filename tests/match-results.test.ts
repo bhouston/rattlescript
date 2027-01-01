@@ -239,7 +239,19 @@ describe('exec with the g flag in a loop', () => {
       "result === ''",
     ],
   ]);
-  proves([[run('/\\b\\w+/g', 'r += m[0].length;'), 'number', 'result >= 0', 'result === 0']]);
+  test('sum word lengths with a global match and refute the zero result', async () => {
+    // Finding a witness after proving the loop invariant can take more than ten seconds on CI.
+    const property = 'result >= 0';
+    await expectProofPair(
+      {
+        source: f(run('/\\b\\w+/g', 'r += m[0].length;'), 'number', property),
+        property,
+        replacement: 'result === 0',
+        witness: {},
+      },
+      (files) => verify(files, { queryTimeoutMs: 60_000 }),
+    );
+  });
   const only = 'exec with one is supported only in while';
   const typed = 'let m: RegExpExecArray | null;';
   refuses([

@@ -2079,8 +2079,8 @@ export function wrongStores(
       (type, other) => maySame(type)(other),
       (type) => outside.shapeOf(type),
     ));
-  const elsewhere = apart.length ? outsideStores(files, checker, generated, apart) : undefined;
-  const outside = outsideStores(files, checker, generated, undefined, elsewhere);
+  const elsewhere = apart.length ? outsideStores(files, program, generated, apart) : undefined;
+  const outside = outsideStores(files, program, generated, undefined, elsewhere);
   /** The only escape of a fresh result is a direct return from an unreferenced generic builder.
    * An explicit return type could supply a reader with that type even without a call in this file. */
   const isolatedResult = memo((result: ts.Expression) => {

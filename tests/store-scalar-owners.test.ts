@@ -20,7 +20,7 @@ test.each([true, false])(
     const source = program.getSourceFile(file)!;
     const checker = program.getTypeChecker();
     const [sized, fixed, data] = source.statements.map((node) => checker.getTypeAtLocation(node));
-    const { maySame } = outsideStores([source], checker, new Map());
+    const { maySame } = outsideStores([source], program, new Map());
     const compare = vi.spyOn(checker, 'isTypeAssignableTo');
     for (let i = 0; i < 40; i++) {
       const tag = checker.getStringLiteralType(String(i).padStart(3, '0'));

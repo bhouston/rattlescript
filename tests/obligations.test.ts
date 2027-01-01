@@ -123,9 +123,11 @@ test('an interrupted watch exits with the status of the last run', async () => {
   const file = fixture(`/**\n${types} * @ensures result > 0\n */\n${body}`);
   const { child, interrupt } = watchCLI(file);
   let output = '';
+  let errors = '';
+  child.stderr.on('data', (data) => (errors += data));
   child.stdout.on('data', (data) => (output += data));
   try {
-    await vi.waitFor(() => expect(output).toMatch(/Watching for changes/), { timeout: 30000, interval: 50 });
+    await vi.waitFor(() => expect(output, errors).toMatch(/Watching for changes/), { timeout: 30000, interval: 50 });
     expect(await interrupt()).toEqual([1, null]);
   } finally {
     child.kill('SIGKILL');

@@ -30,7 +30,7 @@ export interface Support {
 // one declaration so an equivalent second call cannot hide its use. If
 // removal makes the violation satisfiable, later removals cannot undo that
 // witness. This gives inclusion-minimal support, not minimum cardinality.
-export async function support(formula: Bool, assumptions: Assumption[]): Promise<Support> {
+export async function support(formula: Bool, assumptions: Assumption[], timeoutMs?: number): Promise<Support> {
   const grouped = new Map<string, { source: Premise; facts: Bool[] }>();
   const fixed: Bool[] = [formula];
   for (const { assume, source } of assumptions) {
@@ -56,7 +56,7 @@ export async function support(formula: Bool, assumptions: Assumption[]): Promise
         minimal = false;
         break;
       }
-      limitSolver(solver, Math.min(resourceLimits.premise, left));
+      limitSolver(solver, Math.min(resourceLimits.premise, left), timeoutMs);
       const remaining = [...grouped].flatMap(([name, group]) => (name === key ? [] : group.facts));
       const result = await solver.check(...remaining);
       if (result === 'unsat') grouped.delete(key);

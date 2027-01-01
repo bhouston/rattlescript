@@ -49,9 +49,9 @@ export const resourceLimits = {
 };
 
 // Some steps, such as bit-blasting a square root, take long without being
-// counted. This only stops a solver that hangs. It is processor time, so other
-// programs change little about it. The largest proofs take about 17 seconds.
-export const defaultTimeoutMs = 60_000;
+// counted. Give each attempt its own processor time budget. Some large
+// proofs need a higher queryTimeoutMs even within the resource limit.
+export const defaultTimeoutMs = 10_000;
 
 /** Backstop for the whole search for easier numbers. It can change the values shown, never the verdict. */
 export const simplerTimeoutMs = 2000;

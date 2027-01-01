@@ -33,6 +33,7 @@ const shared = {
   requireCertificates: flag,
   requirePostconditions: flag,
   queryResourceLimit: z.int().positive().optional(),
+  queryTimeoutMs: z.int().positive().optional(),
 };
 
 export const sharedOptions = Object.keys(shared);
@@ -62,6 +63,7 @@ export const schema = z
     allowWeak: z.array(text).optional(),
     clauseCoverage: flag,
     requireClauseCoverage: flag,
+    workers: z.int().positive().optional(),
     watch: flag,
     progress: flag,
     reporter: z.enum(['default', 'plain']).optional(),
