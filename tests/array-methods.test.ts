@@ -229,7 +229,7 @@ export function ${name}(xs: readonly number[], a: number, b: number): readonly n
 
 test.each([
   ['xs.includes(1, 1)', 'boolean', 'Expected includes(value) on an array with one argument'],
-  ['xs.indexOf(1, 1)', 'int', 'Expected indexOf(value) on an array with one argument'],
+  ['xs.indexOf(1, 0.5)', 'int', 'Conversion to int requires a safe integer'],
   ['xs.lastIndexOf(1, 1)', 'int', 'Expected lastIndexOf(value) on an array with one argument'],
   ['xs.slice(0.5)', 'readonly number[]', 'Conversion to int requires a safe integer'],
   ['xs.length > 1 ? xs.slice(1)[0] : 0', 'number', 'Give this array a name'],
@@ -564,4 +564,16 @@ test('a search in an array literal evaluates every element and accepts one value
   expect(await one('[1, 2].includes(xs[0])')).toEqual(['Array index out of bounds']);
   expect(await one('[1, 2].includes(1, 1)')).toEqual([expect.stringContaining('A start position is unsupported')]);
   expect(await one('[...xs, 1].includes(1)')).toEqual([expect.stringContaining('without spreads or holes')]);
+});
+
+test('indexOf searches from an absolute or relative position', async () => {
+  const source = (last: number) => `/**
+ * @ensures -1 <= result && result < xs.length
+ * @ensures implies(xs.length === 2 && xs[0] === 1 && xs[1] === 1 && from === -1, result === ${last})
+ * @ensures implies(from >= xs.length, result === -1)
+ * @ensures implies(xs.length === 1 && xs[0] === 1 && from < -1, result === 0)
+ */
+export function search(xs:readonly number[],from:int):int{return xs.indexOf(1,from)}`;
+  expect(await check(source(1))).toEqual({ verified: ['search'], messages: [] });
+  expect(await check(source(0))).toEqual({ verified: [], messages: ['Postcondition failed'] });
 });
