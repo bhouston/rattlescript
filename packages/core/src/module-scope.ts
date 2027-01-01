@@ -1326,6 +1326,34 @@ export function constantEpoch(node: ts.Expression, checker: ts.TypeChecker): num
   if (Number.isFinite(time) && new Date(time).toISOString() === text) return time;
 }
 
+/** Two built-in members whose identity can stay unknown in comparisons. */
+export function builtinMember(node: ts.Expression, checker: ts.TypeChecker) {
+  if (
+    ts.isPropertyAccessExpression(node) &&
+    node.getText() === 'Object.prototype' &&
+    globalObject(node.expression, checker)
+  )
+    return 'prototype';
+  if (!ts.isConditionalExpression(node)) return;
+  const { condition, whenTrue, whenFalse } = node;
+  if (
+    ts.isBinaryExpression(condition) &&
+    condition.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+    ts.isTypeOfExpression(condition.left) &&
+    condition.left.expression.getText() === 'Symbol' &&
+    globalObject(condition.left.expression, checker) &&
+    ts.isStringLiteralLike(condition.right) &&
+    condition.right.text === 'function' &&
+    ts.isPropertyAccessExpression(whenTrue) &&
+    whenTrue.getText() === 'Symbol.toStringTag' &&
+    globalObject(whenTrue.expression, checker) &&
+    ts.isIdentifier(whenFalse) &&
+    whenFalse.text === 'undefined' &&
+    !bindingsOf(whenFalse).length
+  )
+    return 'tag';
+}
+
 /** A standard function is truthy, so a fallback function is never evaluated. */
 export function builtinAlias(value: ts.Expression, checker: ts.TypeChecker) {
   if (ts.isIdentifier(value) && ['Object', 'isNaN', 'isFinite'].includes(value.text) && globalObject(value, checker))
@@ -1398,6 +1426,7 @@ export function constant(
     const known =
       !!d.initializer &&
       (closed(d.initializer, checker, constants, files) ||
+        !!builtinMember(d.initializer, checker) ||
         constantText(d.initializer, checker, constants, d.pos) !== undefined ||
         (kind === ts.NodeFlags.Const && constantEpoch(d.initializer, checker) !== undefined) ||
         (kind === ts.NodeFlags.Const &&

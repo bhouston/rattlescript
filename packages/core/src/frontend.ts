@@ -330,6 +330,7 @@ import {
   checkModule,
   describesAsset,
   closed,
+  builtinMember,
   constantEpoch,
   constantPower,
   exponentOfTwo,
@@ -828,6 +829,37 @@ function moduleUrl(node: ts.Expression, lowering: Lowering): Typed | undefined {
   };
 }
 
+// A strict comparison can establish that a value is an object without
+// identifying Object.prototype with any particular object in the proof.
+function memberComparison(lowering: Lowering, node: ts.BinaryExpression, scope: Scope, mode: Mode): Typed | undefined {
+  if (node.operatorToken.getText().length !== 3) return;
+  const { checker, constants } = lowering;
+  const loc = location(node);
+  for (const side of [node.left, node.right]) {
+    if (!ts.isIdentifier(side)) continue;
+    const d = namedConstant(side, checker, constants);
+    if (!d?.initializer) continue;
+    const kind = builtinMember(d.initializer, checker);
+    const other = side === node.left ? node.right : node.left;
+    if (kind === 'tag' && isUndefined(lowering, other, scope))
+      return { sort: 'boolean', expr: { kind: 'apply', name: '#tagUndefined', sort: 'boolean', args: [], loc } };
+    if (kind === 'prototype' && ts.isIdentifier(other) && scope.get(lowering.nameOf(other)) === 'unknown') {
+      const value = lowering.expression(other, scope, mode);
+      if (value.sort !== 'unknown' || value.expr.kind !== 'var') return;
+      return {
+        sort: 'boolean',
+        expr: {
+          kind: 'binary',
+          op: '&&',
+          left: predicate('NonCallableObject', value.expr, 'unknown')!,
+          right: { kind: 'apply', name: '#isObjectPrototype', sort: 'boolean', args: [value.expr], loc },
+          loc,
+        },
+      };
+    }
+  }
+}
+
 // The same answer for each call, because an engine has a built-in or not.
 function nativeProbe(node: ts.Expression): Typed | undefined {
   if (!ts.isCallExpression(node) || node.expression.getText() !== nativeCall) return;
@@ -1214,6 +1246,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (nested) return nested;
     const differs = node.operatorToken.getText()[0] === '!';
     const same =
+      memberComparison(lowering, node, scope, mode) ??
       sameBuffer(lowering, node) ??
       returnsArray(lowering, node, scope, mode) ??
       sameElement(lowering, node.left, node.right, scope, mode);
