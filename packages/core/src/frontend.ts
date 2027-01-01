@@ -3622,11 +3622,12 @@ export function lower(
             (callbackContext || callbacks.has(param) || increasingCallback(param.type, checker, !!callbackContext))
           )
             fail(param, onlyScalars);
-          if (identity?.maps.has(param)) {
+          const mapValue = identity?.maps.get(param);
+          if (mapValue) {
             firstOrder(param, 'Object maps');
             const sort: Shape = [
               { name: 'key', sort: identitySort },
-              { name: 'value', sort: identitySort },
+              { name: 'value', sort: mapValue === 'number' ? numericPolicy.defaultSort : mapValue },
             ];
             records.push({ name: id, sort, array: true, map: true });
             params.push(...arrayInputs(id, { sort }));
