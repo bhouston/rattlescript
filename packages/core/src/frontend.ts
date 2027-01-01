@@ -2977,13 +2977,13 @@ export function lower(
         isModuleValue(d) &&
         !aliasesOfFunctions.has(d) &&
         !constants.has(d) &&
-        numberVariable(d, checker) !== undefined &&
-        counterCache(ts.findAncestor(node, ts.isFunctionDeclaration) ?? node, checker)?.d !== d
+        numberVariable(d, checker) !== undefined
       )
         if (
           !ts.findAncestor(node, ts.isTypeNode) &&
           !parse &&
           !namesType(node) &&
+          counterCache(ts.findAncestor(node, ts.isFunctionDeclaration) ?? node, checker)?.d !== d &&
           (projected || !usesPage(node, checker))
         )
           fail(node, moduleValue(node.text, d, false, checker, constants, running, closedRegexImports));
