@@ -719,6 +719,13 @@ export function assign(
   };
   const set = setField(lowering, left, newValue, scope, saved ? undefined : plain);
   if (set) return set;
+  if (plain && ts.isPropertyAccessExpression(left) && left.name.text === 'length' && ts.isIdentifier(left.expression)) {
+    const name = lowering.irName(left.expression);
+    if (mutable.has(name)) {
+      const length = lowering.expected(plain, scope, executable, 'number');
+      return [{ kind: 'assign', name, expr: { kind: 'truncate', loc, name, length }, loc }];
+    }
+  }
   if (ts.isElementAccessExpression(left)) {
     const receiver = left.expression;
     const name = ts.isIdentifier(receiver) ? lowering.irName(receiver) : '';

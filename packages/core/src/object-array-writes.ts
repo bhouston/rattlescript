@@ -168,6 +168,21 @@ export function moveElements(
   return statements;
 }
 
+export function shortenArray(lowering: Lowering, scope: Scope, object: Expr, right: ts.Expression): Stmt[] {
+  const loc = location(right);
+  const owner = lowering.freshCallbackBinding();
+  const length = lowering.freshCallbackBinding();
+  const array: Expr = { kind: 'var', name: owner, loc };
+  const value: Expr = { kind: 'var', name: length, loc };
+  const expr = op('&&', op('>=', value, number(0, value)), op('<=', value, size(array)));
+  return [
+    { kind: 'const', name: owner, expr: object, loc },
+    { kind: 'const', name: length, expr: lowering.expected(right, scope, {}, 'number'), loc },
+    { kind: 'assert', expr, refinement: 'length between zero and the current array length', loc },
+    { kind: 'write', object: array, field: 'length', value, loc },
+  ];
+}
+
 /** Evaluate the reference, index and right hand side in order. A call in
  * the arguments can affect the array before push reads its length. */
 export function writeArray(

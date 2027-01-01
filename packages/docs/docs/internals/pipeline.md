@@ -211,6 +211,8 @@ body:     if (x < low) return low
 
 For a statement like `parts.pop()`, `lower-arrays.ts` lowers the new length to a `truncate` assignment on a mutable local. The empty array stays empty. In `engine.ts`, `mutate` proves the new length lies between zero and the old length and keeps the original cells. Later reads check the shorter bound, and a push overwrites the removed cell before it becomes visible again.
 
+For `xs.length = n`, `assign` in `lower-locals.ts` emits the same `truncate` on a local array. On an array parameter, `shortenArray` in `object-array-writes.ts` saves the receiver before evaluating the new length, checks the same bounds against the current length, then writes the shared length field. Both checks rule out creating holes.
+
 For an unannotated empty local array in JavaScript or TypeScript, `pushedSort` in `lower-arrays.ts` looks for a common scalar kind across direct pushes when the result type gives no array type. Each push and indexed assignment still checks its value.
 
 A function can change one field while leaving a nullable scalar array in another field untouched. `arrayFields` in `object-array-writes.ts` still checks the element type because the array, when present, can alias another array. `ObjectWrites.field` refuses a read or write of the nullable field itself.
