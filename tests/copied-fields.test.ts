@@ -1514,3 +1514,22 @@ export function go(v: N): void { v.set(${value}); }`;
   expect((await check(set("'x'"), 'ts')).verified).toEqual([]);
   expect((await check(set('2'), 'ts')).verified).toEqual(['N.ok']);
 });
+
+test.each(['', ', n: 1'])('a tagged spread with a final override "%s"', async (override) => {
+  const { verified, diagnostics } = await check(
+    `
+export type U = { kind: 'open'; n?: number } | { kind: 'done'; n: number };
+/** @ensures typeof result === "number" */
+export function read(u: U): number { return u.kind === 'done' ? u.n : 0; }
+export const go = (v?: number): number => {
+  const a: U = { kind: 'open', n: v };
+  return read({ ...a, kind: 'done'${override} } as U);
+};`,
+    'ts',
+  );
+  if (override) expect(verified).toContain('read');
+  else {
+    expect(verified).not.toContain('read');
+    expect(diagnostics.map((d) => d.message).join(' ')).toContain('u.n can be read only if u.kind is "open"');
+  }
+});

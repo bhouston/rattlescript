@@ -61,6 +61,7 @@ import {
   hiddenIn,
   literalProperty,
   lostMember,
+  lostMembers,
   membersOf,
   missingCopies,
   optional,
@@ -2179,7 +2180,7 @@ export function wrongStores(
    * Whether a new object can have the type `owner`. TypeScript compares a literal such as `{ kind: 'open' }` with a whole
    * union, so the members of the union with another `kind` say nothing about it. A cast of `kind` counts as its type.
    */
-  const mayMake = (literal: ts.ObjectLiteralExpression, owner: ts.Type) => {
+  const variantsOf = (literal: ts.ObjectLiteralExpression) => {
     const own = checker.getTypeAtLocation(literal);
     const units = (type: ts.Type) => (partsOf(type).every((part) => part.flags & ts.TypeFlags.Unit) ? type : undefined);
     const isOther = (part: ts.Type) =>
@@ -2191,8 +2192,10 @@ export function wrongStores(
         return !!value && !!units(value) && partsOf(value).every((one) => !checker.isTypeAssignableTo(one, wanted));
       });
     const parts = partsOf(typeOfLiteral(literal));
-    return parts.some((part) => (parts.length < 2 || !isOther(part)) && mayFitType(part, owner, true));
+    return parts.length < 2 ? parts : parts.filter((part) => !isOther(part));
   };
+  const mayMake = (literal: ts.ObjectLiteralExpression, owner: ts.Type) =>
+    variantsOf(literal).some((part) => mayFitType(part, owner, true));
   /** The members of literals whose values `follow` still has to trace, and all that it knows. */
   const untraced: ts.ObjectLiteralElementLike[] = [];
   const tracedMembers = new Set<ts.Node>();
@@ -2226,10 +2229,18 @@ export function wrongStores(
         !(ts.isCallExpression(node) && reflected(node) === 'assign')
       )
         return;
+      const contextual = checker.getContextualType(node);
+      // A union can allow undefined on one branch while the tag of the new object selects another.
+      if (ts.isObjectLiteralExpression(node) && contextual?.isUnion() && ts.isAssertionExpression(outermost(node))) {
+        for (const variant of variantsOf(node)) {
+          const lost = lostMembers(node, checker, [node], undefined, variant);
+          if (lost.size) found.push({ node, types: [variant], lost });
+        }
+        return;
+      }
       const lost = membersOf(node, checker, [node]);
       if (!lost.size) return;
       // A typed local exposes its declared shape. A later spread can replace an optional member.
-      const contextual = checker.getContextualType(node);
       const types =
         contextual &&
         ts.isVariableDeclaration(node.parent) &&
