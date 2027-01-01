@@ -109,6 +109,18 @@ describe.each(forms)('checked code in %s', (_, ext, isolated, code) => {
   });
 });
 
+test('reports a generic arrow in a TypeScript method before parsing the class as JavaScript', async () => {
+  const { verified, messages } = await check(`export class Table {
+    /** @ensures Object.is(result, flag ? a : b) */
+    pick(flag: boolean, a: number, b: number): number {
+      const choose = <T>(x: T, y: T): T => flag ? x : y;
+      return choose(a, b);
+    }
+  }`);
+  expect(verified).toEqual([]);
+  expect(messages).toEqual(['A function inside a function cannot have type parameters']);
+});
+
 test.each([
   ['constructor(private a: number) {}', 'Parameter properties are unsupported in checked classes'],
   ['constructor(readonly a?: number) {}', 'Parameter properties are unsupported in checked classes'],

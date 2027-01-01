@@ -245,3 +245,25 @@ test('distinct receiver guards apply an update exactly once to shared objects', 
     counterexample: { 'alias.this.other': 'true' },
   });
 });
+
+test('reports a void call returned as a value while inferring the caller result', async () => {
+  const file = fixture(
+    'void-result',
+    `export class Textures {
+    count = 0;
+    /** @ensures this.count === 1 */
+    create() { this.count = 1; }
+  }
+  export class Backend {
+    constructor() {
+      /** @type {Textures} */
+      this.textures = new Textures();
+    }
+    /** @ensures this.textures.count === 1 */
+    create() { return this.textures.create(); }
+  }`,
+  );
+  const { verified, diagnostics } = await verify([file], options);
+  expect(verified).toEqual(['Textures.create']);
+  expect(diagnostics.map((d) => d.message)).toEqual(['Void functions cannot be used as values']);
+});
