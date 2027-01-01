@@ -20,8 +20,18 @@ function timeValue(lowering: Lowering, node: ts.Expression, scope: Scope, mode: 
   const loc = location(node);
   if (isDateCall(node, checker)) {
     const [value, ...others] = node.arguments ?? [];
-    if (!value || others.length >= parts.length || node.arguments!.some(ts.isSpreadElement))
-      return fail(node, 'new Date needs one argument, which is a number, a string or a Date, or two to seven numbers');
+    if (!value) {
+      const spec = lowering.libs.get('DateConstructor')?.external.get('now');
+      if (!spec || (!lowering.mixed && !lowering.float64))
+        return fail(node, 'new Date() requires the ES pack and float64 mode');
+      if (lowering.proofContext(mode) || mode.quantified)
+        return fail(node, 'new Date() is supported only in executable code because the clock can change');
+      // Keep the Date node so the audit of implicit valueOf calls sees +new Date() and comparisons.
+      const operand: Expr = { kind: 'external', receiver: 'Date', spec, args: [], loc };
+      return { kind: 'date', of: 'own', operand, loc };
+    }
+    if (others.length >= parts.length || node.arguments!.some(ts.isSpreadElement))
+      return fail(node, 'new Date takes no arguments, one number, string or Date, or two to seven numbers');
     if (others.length) {
       if (mode.quantified || lowering.fn.spec)
         fail(node, 'new Date(year, month) is unsupported here, because each call can have another offset from UTC');
@@ -61,7 +71,7 @@ const isDateCall = (node: ts.Expression, checker: ts.TypeChecker): node is ts.Ne
   ts.isNewExpression(node) && platformGlobal(node.expression, checker) && node.expression.text === 'Date';
 
 export const dateUse = (name: string) =>
-  `The Date ${name} that this function makes can be used only through its methods, +${name}, a comparison such as ${name} < other, and new Date(${name}), and not in a nested function. Pass it only to a checked Date parameter for a scalar result or in a direct final return. Otherwise use ${name}.getTime() there`;
+  `The Date ${name} that this function makes can be used only through its methods, +${name}, a comparison such as ${name} < other, and new Date(${name}), and not in a nested function. Pass it only to a checked Date parameter for a scalar result or in a direct final return, or to a function returning a Date with @fresh. Otherwise use ${name}.getTime() there`;
 
 /** Whether an expression is the result of the function, also as an arm of a conditional. */
 export function isResult({ declaration }: Lowering, node: ts.Expression): boolean {
@@ -99,7 +109,7 @@ export function refuseShared(lowering: Lowering, node: ts.Expression, scope: Sco
 }
 
 /**
- * A scalar cannot retain an alias to the argument. A Date result may alias
+ * A scalar cannot retain an alias to the argument. A fresh result cannot alias it either. Any other Date result may alias
  * it, so only hand it straight back to the caller, outside try/finally.
  * In particular an expanded call, a trusted callback or a promise could
  * keep the reference after this function continues.
@@ -111,7 +121,7 @@ export function dateArgument(lowering: Lowering, use: ts.Identifier): boolean {
   const target = lowering.signatureOf(call.expression);
   if (
     !target ||
-    target.trusted ||
+    (target.trusted && !target.fn.fresh) ||
     target.methods ||
     target.captured ||
     target.fn.expanded ||
@@ -126,6 +136,7 @@ export function dateArgument(lowering: Lowering, use: ts.Identifier): boolean {
   const { checker } = lowering;
   if (!param || !hasDate(checker.getTypeAtLocation(param))) return false;
   const type = checker.getTypeAtLocation(call);
+  if (target.fn.fresh && isDate(type)) return true;
   if (
     type.flags &
     (ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.StringLike | ts.TypeFlags.BooleanLike)
@@ -144,7 +155,15 @@ function direct(use: ts.Identifier, lowering: Lowering): boolean {
   if (ts.isPropertyAccessExpression(parent))
     return !parent.questionDotToken && ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
   if (ts.isPrefixUnaryExpression(parent)) return parent.operator === ts.SyntaxKind.PlusToken;
-  if (ts.isBinaryExpression(parent)) return /^[<>]=?$/.test(parent.operatorToken.getText());
+  if (ts.isBinaryExpression(parent)) {
+    if (
+      parent.left === use &&
+      parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isExpressionStatement(parent.parent)
+    )
+      return isDateCall(parent.right, checker);
+    return /^[<>]=?$/.test(parent.operatorToken.getText());
+  }
   return isDateCall(parent as ts.Expression, checker);
 }
 
@@ -166,7 +185,8 @@ export function newDate(lowering: Lowering, d: ts.VariableDeclaration, name: str
   const { checker, mixed, float64 } = lowering;
   const init = d.initializer!;
   if (!lowering.nullable || !(isDateCall(init, checker) || owns(lowering, d, name))) return;
-  if (!(d.parent.flags & ts.NodeFlags.Const) || !ts.isVariableStatement(d.parent.parent))
+  const reassignable = !!(d.parent.flags & ts.NodeFlags.Let) && isDateCall(init, checker);
+  if ((!reassignable && !(d.parent.flags & ts.NodeFlags.Const)) || !ts.isVariableStatement(d.parent.parent))
     fail(d, 'A local for new Date(x) must be a const in a statement of its own');
   if (!mixed && !float64) fail(d, 'A local for new Date(x) requires float64 mode');
   if (!isDate(checker.getTypeAtLocation(d.name))) fail(d, 'A local for new Date(x) must have the type Date');
@@ -182,6 +202,14 @@ export function newDate(lowering: Lowering, d: ts.VariableDeclaration, name: str
   scope.set(name, 'float64');
   lowering.dates.set(name, isDateCall(init, checker));
   return [{ loc, kind: 'const', name, expr }];
+}
+
+// Replace a local Date by a new, unaliased one. Compute its time before overwriting the old time.
+export function replaceDate(lowering: Lowering, name: string, right: ts.Expression, scope: Scope): Stmt {
+  if (!isDateCall(right, lowering.checker)) return fail(right, 'Assign a new Date to a Date local');
+  const loc = location(right);
+  const expr: Expr = { kind: 'date', of: 'own', operand: timeValue(lowering, right, scope, executable)!, loc };
+  return { kind: 'assign', name, expr, loc };
 }
 
 // The setter changes time but preserves identity. No operation after the setter may observe a time,
@@ -334,7 +362,7 @@ export function dateValue(lowering: Lowering, node: ts.Expression, scope: Scope,
     );
   const exact = method === 'getTime' || method === 'valueOf';
   const spec = libs.get('Date')?.external.get(method);
-  if (!exact && !spec)
+  if (!exact && !spec && method !== 'toISOString')
     fail(node, `Date.${method} is unsupported. Use getTime, or a getter such as getMonth or getUTCHours`);
   if (node.arguments.length) fail(node, `Expected no arguments for Date.${method}`);
   if (exact) return { sort: 'float64', expr: date };
@@ -344,6 +372,50 @@ export function dateValue(lowering: Lowering, node: ts.Expression, scope: Scope,
   const made = isDateCall(source, checker);
   // A function with @fresh can return a Date of a subclass, which has a time zone of its own.
   const host = made || (ts.isIdentifier(source) && lowering.dates.get(lowering.nameOf(source)) === true);
+  if (method === 'toISOString') {
+    if (!host)
+      return fail(
+        node,
+        'Date.toISOString is supported only on a new Date made here, because a subclass can override it',
+      );
+    if (mode.quantified || lowering.proofContext(mode))
+      return fail(node, 'Date.toISOString is supported only in executable code');
+    if (!mixed && !float64) return fail(node, 'Date.toISOString requires float64 mode');
+    const stamp: Expr = { kind: 'var', name: 'time', loc };
+    const methodName = 'Date.toISOString';
+    return {
+      sort: 'string',
+      expr: {
+        kind: 'external',
+        receiver: 'Date',
+        args: [date],
+        loc,
+        spec: {
+          name: methodName,
+          params: [{ name: 'time', sort: 'float64' }],
+          fields: new Set(),
+          float64: true,
+          sort: 'string',
+          requires: [{ kind: 'binary', op: '===', left: stamp, right: stamp, loc }],
+          asks: ['Date.toISOString requires a valid Date'],
+          ensures: [
+            {
+              kind: 'binary',
+              op: '!==',
+              left: { kind: 'var', name: 'result', loc },
+              right: { kind: 'literal', value: '', loc },
+              loc,
+            },
+          ],
+          declaration: {
+            name: methodName,
+            ...loc,
+            declaration: 'Date.prototype.toISOString returns a nonempty string for a valid Date.',
+          },
+        },
+      },
+    };
+  }
   const utc = (own || made) && /^getUTC(.*)$/.exec(method)?.[1];
   if (utc && !mode.quantified)
     return { sort: 'float64', expr: { kind: 'date', of: 'get', name: utc, operand: date, args: [], loc } };

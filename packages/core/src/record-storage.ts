@@ -127,16 +127,20 @@ function inferred(lowering: Lowering, given: ts.Expression, scope: Scope, mode: 
   if (path && !path.array && typeof path.sort !== 'string') return path.sort;
   if (!isLiteral(node))
     return fail(node, 'Expected an object of an array, an object parameter or a new object with named fields');
-  return literalFields(node).map(([name, value]) => {
-    const inner = strip(value);
-    const object = isObject(lowering.checker.getTypeAtLocation(inner), lowering.checker);
-    if (object) return { name, sort: inferred(lowering, inner, scope, mode) };
-    const { sort } = lowering.expression(value, scope, mode);
-    const { base } = sortParts(sort);
-    if (!base || sort === 'unknown' || sort === 'object' || isArray(sort) || isGeneric(base))
-      return fail(value, `Declare the type of the new object or array, which says what ${name} is`);
-    return { name, sort: sort === 'number' && lowering.numbers.floats.has(value) ? 'float64' : sort };
-  });
+  // An inner array has no scalar column. recordArgument still evaluates
+  // every element for its effects and guards, like any unprojected field.
+  return literalFields(node)
+    .filter(([, value]) => !ts.isObjectLiteralExpression(node) || !ts.isArrayLiteralExpression(strip(value)))
+    .map(([name, value]) => {
+      const inner = strip(value);
+      const object = isObject(lowering.checker.getTypeAtLocation(inner), lowering.checker);
+      if (object) return { name, sort: inferred(lowering, inner, scope, mode) };
+      const { sort } = lowering.expression(value, scope, mode);
+      const { base } = sortParts(sort);
+      if (!base || sort === 'unknown' || sort === 'object' || isArray(sort) || isGeneric(base))
+        return fail(value, `Declare the type of the new object or array, which says what ${name} is`);
+      return { name, sort: sort === 'number' && lowering.numbers.floats.has(value) ? 'float64' : sort };
+    });
 }
 
 /** Note the fields that are integers in the first of the new objects in an array, for `noteElements`. */
@@ -556,7 +560,7 @@ export function sortedPositions(
   const message = 'Expected toSorted((a, b) => a.x - b.x) or toSorted((a, b) => b.x - a.x), where x is a number field';
   const loc = location(call);
   const inner = new Map(scope);
-  const { field, descending } = comparison(
+  const { field, descending, unordered } = comparison(
     lowering,
     call,
     scope,
@@ -575,6 +579,12 @@ export function sortedPositions(
       if (path.sort !== 'number' && path.sort !== 'float64' && path.sort !== 'float32') return;
       return { second: path.name[0] === '1', field: path.name.slice(1) };
     },
+    (side) => {
+      if (!ts.isPropertyAccessExpression(side) || !ts.isIdentifier(side.expression) || side.questionDotToken)
+        return false;
+      const path = recordPath(lowering, side, inner, executable);
+      return !!path && /^[01]\[/.test(path.name) && !path.when && path.sort === 'string';
+    },
   );
-  return { kind: 'sorted', name: name + field, descending, loc };
+  return { kind: 'sorted', name: name + field, descending, unordered, loc };
 }

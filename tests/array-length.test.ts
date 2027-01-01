@@ -143,5 +143,5 @@ test.each(['number[]', 'Array<number>'])('two parameters of the type %s can be o
   const { messages } = await run(`/** @requires values.length === 2
  * @ensures Object.is(result, values[0]) */
 export function f(values: ${type}, others: ${type}): number { others.length = 0; return values[0]!; }`);
-  expect(messages).toEqual([expect.stringContaining('Array parameter others is changed here')]);
+  expect(messages).toEqual([expect.stringContaining('Array index out of bounds')]);
 });

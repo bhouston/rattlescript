@@ -1,3 +1,4 @@
+/// <reference lib="esnext.temporal" />
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -339,6 +340,10 @@ test('contracts hold for the host on boundary and random inputs', () => {
     Math: [Math],
     NumberConstructor: [Number],
     DateConstructor: [Date],
+    TemporalZonedDateTime: Array.from(
+      { length: 7 },
+      (_, day) => new Temporal.ZonedDateTime(BigInt(day) * 86400000000000n, 'UTC'),
+    ),
     ArrayBuffer: [buffer, new ArrayBuffer(0)],
     SharedArrayBuffer: [new SharedArrayBuffer(8), new SharedArrayBuffer(0)],
     ArrayBufferView: [new DataView(buffer, 3), bytes],

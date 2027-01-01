@@ -117,7 +117,7 @@ const order = 'Expected sort((a, b) => a - b)';
 const alias = 'A mutable local array cannot be aliased';
 test.each([
   ['return xs.sort((a, b) => a - b)[0];', 'Array parameter xs is changed here'],
-  ['xs.sort((a, b) => a - b); return 0;', 'Array parameter xs is changed here'],
+  ['xs.sort((a, b) => a + b); return 0;', order],
   ['const ys = xs; ys.sort((a, b) => a - b); return xs[0];', 'can only be read here'],
   ['const ys = id(xs); ys.sort((a, b) => a - b); return xs[0];', 'sort changes this array, which other code may hold'],
   ['return id(xs).sort((a, b) => a - b)[0];', 'Sort a copy, as in xs.slice()'],

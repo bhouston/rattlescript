@@ -389,8 +389,80 @@ function visited(
   return { element, position, enter, check };
 }
 
+// A nested array exposes its length. The presence of the requested text
+// in a nonempty row is an arbitrary predicate of its position and the text.
+function nestedSearch(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed | undefined {
+  const callee = node.expression;
+  if (
+    !mode.inCallback ||
+    !ts.isPropertyAccessExpression(callee) ||
+    callee.name.text !== 'some' ||
+    node.questionDotToken ||
+    callee.questionDotToken ||
+    node.arguments.length !== 1
+  )
+    return;
+  const field = callee.expression;
+  if (!ts.isPropertyAccessExpression(field) || field.questionDotToken || !ts.isIdentifier(field.expression)) return;
+  const { checker } = lowering;
+  const type = checker.getTypeAtLocation(field);
+  if (
+    !checker.isArrayType(type) ||
+    !(checker.getIndexTypeOfType(type, ts.IndexKind.Number)!.flags & ts.TypeFlags.String)
+  )
+    return;
+  const predicate = node.arguments[0]!;
+  if (!ts.isArrowFunction(predicate) || predicate.modifiers?.length || predicate.parameters.length !== 1) return;
+  const arg = predicate.parameters[0]!;
+  if (!ts.isIdentifier(arg.name) || arg.initializer || arg.dotDotDotToken || ts.isBlock(predicate.body)) return;
+  const test = plainName(predicate.body);
+  if (
+    !ts.isBinaryExpression(test) ||
+    test.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken ||
+    !ts.isIdentifier(test.left) ||
+    checker.getSymbolAtLocation(test.left)?.valueDeclaration !== arg
+  )
+    return;
+  const needle = test.right;
+  if (
+    !ts.isStringLiteral(needle) &&
+    (!ts.isIdentifier(needle) ||
+      !lowering.declaration.parameters.includes(
+        checker.getSymbolAtLocation(needle)?.valueDeclaration as ts.ParameterDeclaration,
+      ))
+  )
+    return;
+  const row = recordPath(lowering, field.expression, scope, mode);
+  if (!row?.index || row.optional || row.nil || typeof row.sort === 'string') return;
+  const cells = row.sort.find((f) => f.name === field.name.text);
+  if (
+    !cells ||
+    cells.nil ||
+    cells.optional ||
+    cells.when ||
+    typeof cells.sort === 'string' ||
+    cells.sort[0]?.name !== 'length'
+  )
+    return;
+  const loc = location(node);
+  const length: Expr = { kind: 'index', name: row.name + '.' + cells.name + '.length', index: row.index, loc };
+  const value = lowering.expected(needle, scope, mode, 'string');
+  return {
+    sort: 'boolean',
+    expr: {
+      kind: 'binary',
+      op: '&&',
+      loc,
+      left: { kind: 'binary', op: '>', left: length, right: { kind: 'literal', value: 0, loc }, loc },
+      right: { kind: 'apply', name: '#nestedSome', fresh: true, args: [row.index, value], sort: 'boolean', loc },
+    },
+  };
+}
+
 /** A method of an array of records whose result is a scalar. Undefined if the receiver is no such array. */
 export function recordCall(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed | undefined {
+  const nested = nestedSearch(lowering, node, scope, mode);
+  if (nested) return nested;
   const callee = node.expression;
   if (!ts.isPropertyAccessExpression(callee) || !lowering.isName(callee.expression)) return;
   const records = recordPath(lowering, callee.expression, scope, mode);
@@ -571,6 +643,52 @@ export function iterate(
   if (method === 'flatMap') {
     const message =
       'flatMap needs an expression that returns array literals of one length, which some elements can leave empty, or a split with a nonempty string separator';
+    if (
+      records &&
+      !Object.values(mode).some(Boolean) &&
+      !make &&
+      !arrow.type &&
+      !commentReturnType(arrow) &&
+      ts.isPropertyAccessExpression(body) &&
+      !body.questionDotToken &&
+      ts.isIdentifier(body.expression) &&
+      arrow.parameters.length === 1 &&
+      lowering.checker.getSymbolAtLocation(body.expression)?.valueDeclaration === arrow.parameters[0]
+    ) {
+      const row = recordPath(lowering, body.expression, inside, mode);
+      const field = row && typeof row.sort !== 'string' && row.sort.find((f) => f.name === body.name.text);
+      const type = lowering.checker.getTypeAtLocation(body);
+      const item = lowering.checker.getIndexTypeOfType(type, ts.IndexKind.Number);
+      const scalar = item && knownSort(item);
+      if (
+        row?.index &&
+        !row.nil &&
+        field &&
+        !field.nil &&
+        !field.when &&
+        !field.optional &&
+        typeof field.sort !== 'string' &&
+        field.sort[0]?.name === 'length' &&
+        lowering.checker.isArrayType(type) &&
+        scalar &&
+        (scalar === 'string' || scalar === 'boolean' || scalar === 'bigint' || scalar === 'float64')
+      ) {
+        const sort = arrayOf(scalar);
+        const chunk: Expr = { kind: 'index', name: row.name + '.' + field.name + '.length', index: row.index, loc };
+        const expr: Expr = {
+          kind: 'iterate',
+          loc,
+          method,
+          name,
+          element,
+          position,
+          body: chunk,
+          sort,
+          chunkLength: true,
+        };
+        return { sort, expr };
+      }
+    }
     if (
       mode.inContract ||
       mode.inCallback ||
@@ -1500,7 +1618,7 @@ export function arrayValue(
         },
       };
     }
-    if (records && method !== 'map') fail(node, unsupportedCall(method));
+    if (records && method !== 'map' && method !== 'flatMap') fail(node, unsupportedCall(method));
     if (method === 'slice') result = { sort, expr: sliced(lowering, node, name, scope, mode) };
     else if (method === 'sort' || method === 'toSorted') {
       if (Object.values(mode).some(Boolean)) fail(node, `${method} is unsupported in a contract or a callback`);
@@ -1821,6 +1939,64 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
   ];
 }
 
+// A deleting splice on a fresh local. Compute the range before changing the
+// receiver. The removed slice and both retained slices read the old cells.
+export function spliceLocal(
+  lowering: Lowering,
+  call: ts.CallExpression,
+  scope: Scope,
+  removed?: string,
+): Stmt[] | undefined {
+  const method = call.expression;
+  if (
+    !ts.isPropertyAccessExpression(method) ||
+    method.name.text !== 'splice' ||
+    !ts.isIdentifier(method.expression) ||
+    ts.isOptionalChain(call)
+  )
+    return;
+  const name = lowering.irName(method.expression);
+  const sort = scope.get(name);
+  if (!lowering.mutable.has(name) || !isArray(sort) || lowering.objects.has(name)) return;
+  const [start, count] = call.arguments;
+  if (!start || call.arguments.length > 2 || call.arguments.some(ts.isSpreadElement))
+    fail(call, 'On a local array, use splice(start) or splice(start, count) to remove elements');
+  const loc = location(call);
+  const before: Stmt[] = [];
+  const save = (expr: Expr): Expr => {
+    const key = lowering.freshCallbackBinding();
+    before.push({ kind: 'const', name: key, expr, loc });
+    return { kind: 'var', name: key, loc };
+  };
+  const binary = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc });
+  const zero: Expr = { kind: 'literal', value: 0, loc };
+  const length: Expr = { kind: 'length', name, loc };
+  // Slice already clamps a negative start relative to the end.
+  const from = save(lowering.expected(start, scope, executable, 'number'));
+  const wanted = count && save(lowering.expected(count, scope, executable, 'number'));
+  const rest = save({ kind: 'count', array: { kind: 'slice', name, from, loc }, loc });
+  const first = save(binary('-', length, rest));
+  const amount: Expr = wanted
+    ? {
+        kind: 'conditional',
+        test: binary('<', wanted, zero),
+        yes: zero,
+        loc,
+        else: { kind: 'conditional', test: binary('<', wanted, rest), yes: wanted, else: rest, loc },
+      }
+    : rest;
+  const end = save(binary('+', first, amount));
+  if (removed) {
+    scope.set(removed, sort);
+    before.push({ kind: 'const', name: removed, expr: { kind: 'slice', name, from: first, to: end, loc }, loc });
+  }
+  const arrays: Expr[] = [
+    { kind: 'slice', name, to: first, loc },
+    { kind: 'slice', name, from: end, loc },
+  ];
+  return [...before, { kind: 'assign', name, expr: { kind: 'join', arrays, sort, loc }, loc }];
+}
+
 // `r.push(a, b)` on a mutable local lowers to an assignment of its next state.
 export function push(lowering: Lowering, call: ts.CallExpression, scope: Scope): Stmt[] | undefined {
   const { objects, mutable } = lowering;
@@ -1830,6 +2006,8 @@ export function push(lowering: Lowering, call: ts.CallExpression, scope: Scope):
   const name = ts.isIdentifier(receiver) ? lowering.irName(receiver) : '';
   if (objects.has(name)) return;
   if (callee.name.text !== 'push') {
+    const splice = spliceLocal(lowering, call, scope);
+    if (splice) return splice;
     const change = shift(lowering, call, scope);
     if (change) return change.rest;
     if (callee.name.text === 'pop' && mutable.has(name) && !ts.isOptionalChain(call) && !call.arguments.length) {
