@@ -733,6 +733,27 @@ export class Answering {
             limit = originalLimit;
             return structured;
           }
+          // Try zero inputs and exact endpoint values before expanding a scaled
+          // sine or cosine. Keep the equalities in the counterexample query.
+          if (
+            !random &&
+            this.options.inverseTrigImplementation &&
+            problem.hasExpensiveMath &&
+            args.every((arg) => arg.sort === 'float64')
+          ) {
+            const ctx = this.ctx;
+            const zero = ctx.Float.zero(ctx.Float.sort64());
+            const inputs = args.map((arg): [Z3Expr, Z3Expr] => [arg.z, zero]);
+            const calls: [Z3Expr, Z3Expr][] = [
+              [fp.abstractMath(ctx, 'sin', [zero]).z, zero],
+              [fp.abstractMath(ctx, 'cos', [zero]).z, ctx.Float.val(1, zero.sort)],
+            ];
+            const facts = [...solver.assertions(), q.formula].map(
+              (f) => ctx.substitute(ctx.substitute(f, ...inputs), ...calls) as Bool,
+            );
+            facts.push(...[...inputs, ...calls].map(([a, b]) => a.eq(b) as Bool));
+            if ((await search(facts, resourceLimits.sample)) === 'sat') return true;
+          }
           const values = random ? undefined : numericSample(fn);
           const candidates = random
             ? boundedSamples(fn, q.loc, problem.functions)
@@ -913,7 +934,8 @@ export class Answering {
           !requireCertificates &&
           problem.hasExpensiveMath &&
           budget > resourceLimits.quick &&
-          q.formula.sexpr().includes('(fp.div ') &&
+          // An inverse call may leave its quotient only in the assumptions.
+          (this.options.inverseTrigImplementation || q.formula.sexpr().includes('(fp.div ')) &&
           (await this.aside([...solver.assertions(), q.formula], (copies, ctx) =>
             weaker(ordered(ctx, copies, true)?.formulas, 'restated'),
           )) === 'unsat'

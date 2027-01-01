@@ -6744,6 +6744,16 @@ class Execution {
         assume: path.implies(fp.smallAngleBound(method, x.z, result.z)),
       });
     }
+    if (
+      this.options.inverseTrigImplementation &&
+      (spec.name === 'Math.asin' || spec.name === 'Math.acos') &&
+      spec.params.length === 1 &&
+      result.sort === 'float64'
+    ) {
+      const x = env.get(spec.params[0].name);
+      const bound = x?.sort === 'float64' && fp.inverseTrigBound(spec.name, x.z, result.z);
+      if (bound) this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(bound) });
+    }
     if (spec.name === 'Math.log2' && spec.params.length === 1 && result.sort === 'float64') {
       const x = env.get(spec.params[0].name);
       if (x?.sort === 'float64')

@@ -24,6 +24,8 @@ export function numericAssumptions(policy: Signature['policy']): NumericAssumpti
 
 /** Conservative inventory of inputs to a successful proof, including transitive dependencies. */
 export interface Assumptions extends Location, NumericAssumptions {
+  /** Assumed accuracy of first-quadrant sin and cos and of asin and acos on [0, 1]. */
+  inverseTrig?: { implementation: string; maxAbsError: number };
   /** Additional runtime accuracy assumption for Math.sin and Math.cos, with input in radians. */
   smallAngleTrig?: {
     /** Runtime and version named by the caller. */
