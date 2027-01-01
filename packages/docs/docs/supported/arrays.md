@@ -252,6 +252,8 @@ A function can use `has`, `size`, `get(k) ?? fallback` and [updates to a local](
 
 ## Lookup tables
 
+On a nonempty constant list of string literals, `some` and `every` check the callback in order. They stop at the first entry that decides the result. Use this form outside other callbacks.
+
 A function can read a table that a top-level `const` lists in full, and the contents count in the proof.
 
 ```ts

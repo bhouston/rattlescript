@@ -203,6 +203,7 @@ import {
   textReplacedHere,
   isNewArray,
   iterate,
+  tablePredicate,
   noteArrays,
   push,
   recordCall,
@@ -587,7 +588,7 @@ function optionalIndex(
 
 /** A read that gives undefined if there is nothing to read, although its type may not say so. */
 const maybeMissing = (...read: Parameters<typeof optionalRead>) =>
-  tableRead(...read) ?? optionalRead(...read) ?? mapEntry(...read);
+  tablePredicate(...read) ?? tableRead(...read) ?? optionalRead(...read) ?? mapEntry(...read);
 
 /** Whether a name can be undefined where TypeScript says it is not, because of its type or its first value. */
 function hidesUndefined(symbol: ts.Symbol, checker: ts.TypeChecker): boolean {
