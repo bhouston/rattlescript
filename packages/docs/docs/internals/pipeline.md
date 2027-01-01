@@ -464,6 +464,8 @@ For a function with result type `any` that always returns an empty object litera
 
 **Opaque platform parameters.** `opaquePlatformInput` recognizes library declarations of `Error` and `Intl` interfaces, including unions with text and missing values. The ordinary function input has sort `unknown`, so checking a tag or comparing with `undefined` assumes no fields or methods.
 
+**Formatting.** `intlFormat` in `frontend.ts` checks the declarations of the namespace, constructor and method before lowering `new Intl.NumberFormat(locale).format(value)` and the corresponding `DateTimeFormat` call. The external call evaluates both scalar arguments, can throw and gives a fresh string on normal return.
+
 **Host features.** `intlProbe` in `frontend.ts` gives a guarded availability check such as `typeof Intl !== "undefined" && !!Intl.RelativeTimeFormat` an unknown boolean result. It checks that both identifiers name the platform namespace. For `Date.UTC`, `Execution.external` supplies a whole time value or NaN and applies the bounds in the ES contract pack. As with the clock, different calls can give unrelated results.
 
 **Time zone.** One unknown time zone holds for a whole run. `Execution.dateValue` gives the time of a text as an uninterpreted function of the text, so equal texts have equal times. Known UTC literals keep their exact time. `Execution.getter` gives a local getter as an uninterpreted function of the time value if `host` is set on the call. The lowering sets it only for `new Date(x)`, because a parameter or the result of a call can be a `Date` of a subclass with its own time zone. Each use of a local setter takes new offsets.

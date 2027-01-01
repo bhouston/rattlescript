@@ -775,6 +775,66 @@ function nativeProbe(node: ts.Expression): Typed | undefined {
   return { sort: 'boolean', expr: { kind: 'apply', name, sort: 'boolean', args: [], loc: location(node) } };
 }
 
+// Each formatter can throw for an invalid locale. On normal return, no locale-specific text is assumed.
+function intlFormat(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (!ts.isCallExpression(node) || node.questionDotToken || !ts.isPropertyAccessExpression(node.expression)) return;
+  const { expression: receiver, name, questionDotToken } = node.expression;
+  if (name.text !== 'format' || questionDotToken || !ts.isNewExpression(receiver)) return;
+  const ctor = receiver.expression;
+  const { checker } = lowering;
+  if (
+    !ts.isPropertyAccessExpression(ctor) ||
+    !['NumberFormat', 'DateTimeFormat'].includes(ctor.name.text) ||
+    !platformGlobal(ctor.expression, checker) ||
+    ctor.expression.text !== 'Intl' ||
+    scope.has('Intl') ||
+    !builtIn(checker.getSymbolAtLocation(ctor.name)?.valueDeclaration) ||
+    !builtIn(checker.getSymbolAtLocation(name)?.valueDeclaration)
+  )
+    return;
+  const method = 'Intl.' + ctor.name.text + '.format';
+  if (lowering.proofContext(mode) || mode.quantified)
+    return fail(node, method + ' is supported only in executable code');
+  if (
+    receiver.arguments?.length !== 1 ||
+    node.arguments.length !== 1 ||
+    receiver.arguments.some(ts.isSpreadElement) ||
+    node.arguments.some(ts.isSpreadElement)
+  )
+    return fail(node, 'Expected new Intl.' + ctor.name.text + '(locale).format(value)');
+  const locale = lowering.expected(receiver.arguments[0]!, scope, mode, 'string');
+  const sort = lowering.float64 || lowering.mixed ? 'float64' : 'number';
+  const value = lowering.expected(node.arguments[0]!, scope, mode, sort);
+  const loc = location(node);
+  return {
+    sort: 'string',
+    expr: {
+      kind: 'external',
+      receiver: 'Intl',
+      loc,
+      args: [locale, value],
+      spec: {
+        name: method,
+        params: [
+          { name: 'locale', sort: 'string' },
+          { name: 'value', sort },
+        ],
+        fields: new Set(),
+        float64: sort === 'float64',
+        sort: 'string',
+        requires: [],
+        ensures: [],
+        throws: true,
+        declaration: {
+          name: method,
+          ...loc,
+          declaration: 'Formatting a number with a locale returns a string if it returns normally.',
+        },
+      },
+    },
+  };
+}
+
 // The host can omit Intl or individual constructors. Evaluate only a guarded
 // presence test, so the right side cannot throw when Intl is absent.
 function intlProbe(lowering: Lowering, node: ts.Expression, scope: Scope): Typed | undefined {
@@ -900,6 +960,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const asked = optionalArray(lowering, node, scope, mode, use);
   if (asked) return asked;
   const own =
+    intlFormat(lowering, node, scope, mode) ??
     intlProbe(lowering, node, scope) ??
     moduleUrl(node, lowering) ??
     nativeProbe(node) ??
