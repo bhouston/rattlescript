@@ -9,6 +9,7 @@ import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 const item = '#dense element';
+export const matrixRow = '#matrix row';
 // An array of records has no readable cells here, but an empty one could also
 // be passed as an array of scalars. Keep that restriction across callees.
 const recordArrays = new WeakSet<HeapField[]>();
@@ -71,6 +72,7 @@ export function readArray(
   mode: Mode,
   object: Expr,
   sort: Sort,
+  cell = item,
 ): Typed {
   if (ts.isPropertyAccessExpression(access)) {
     if (access.name.text !== 'length') fail(access, 'Read the length or an element of the array');
@@ -81,7 +83,7 @@ export function readArray(
   const key = lowering.freshCallbackBinding();
   const array: Expr = { kind: 'var', name: owner, loc };
   const index: Expr = { kind: 'var', name: key, loc };
-  const body: Expr = { kind: 'field', object: array, field: item, index, loc, entry: mode.entry };
+  const body: Expr = { kind: 'field', object: array, field: cell, index, loc, entry: mode.entry };
   const value = lowering.expected(access.argumentExpression, scope, mode, 'number');
   const check = { expr: inside(index, size(array, mode.entry)), message: 'Array index out of bounds' };
   return {
