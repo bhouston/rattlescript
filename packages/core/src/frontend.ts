@@ -375,6 +375,7 @@ import { constantType, parameterType, resultType, returnType } from './signature
 import { isLemma, isNative, proofOnly, refinement, commentReturnType, commentType } from './syntax.js';
 import { builtIn, javascriptFile, relativePath } from './extensions.js';
 import { libraryTypes, packOf, platformFile, platformGlobal, type Libraries } from './library.js';
+import { processBinding, processValue, emptyTick } from './lower-process.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { packageGuard, importProblem } from './library-imports.js';
 import type { LibraryImport, LibraryImports, LibraryUse } from './library-imports.js';
@@ -806,6 +807,66 @@ function nativeProbe(node: ts.Expression): Typed | undefined {
   return { sort: 'boolean', expr: { kind: 'apply', name, sort: 'boolean', args: [], loc: location(node) } };
 }
 
+// Each formatter can throw for an invalid locale. On normal return, no locale-specific text is assumed.
+function intlFormat(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (!ts.isCallExpression(node) || node.questionDotToken || !ts.isPropertyAccessExpression(node.expression)) return;
+  const { expression: receiver, name, questionDotToken } = node.expression;
+  if (name.text !== 'format' || questionDotToken || !ts.isNewExpression(receiver)) return;
+  const ctor = receiver.expression;
+  const { checker } = lowering;
+  if (
+    !ts.isPropertyAccessExpression(ctor) ||
+    !['NumberFormat', 'DateTimeFormat'].includes(ctor.name.text) ||
+    !platformGlobal(ctor.expression, checker) ||
+    ctor.expression.text !== 'Intl' ||
+    scope.has('Intl') ||
+    !builtIn(checker.getSymbolAtLocation(ctor.name)?.valueDeclaration) ||
+    !builtIn(checker.getSymbolAtLocation(name)?.valueDeclaration)
+  )
+    return;
+  const method = 'Intl.' + ctor.name.text + '.format';
+  if (lowering.proofContext(mode) || mode.quantified)
+    return fail(node, method + ' is supported only in executable code');
+  if (
+    receiver.arguments?.length !== 1 ||
+    node.arguments.length !== 1 ||
+    receiver.arguments.some(ts.isSpreadElement) ||
+    node.arguments.some(ts.isSpreadElement)
+  )
+    return fail(node, 'Expected new Intl.' + ctor.name.text + '(locale).format(value)');
+  const locale = lowering.expected(receiver.arguments[0]!, scope, mode, 'string');
+  const sort = lowering.float64 || lowering.mixed ? 'float64' : 'number';
+  const value = lowering.expected(node.arguments[0]!, scope, mode, sort);
+  const loc = location(node);
+  return {
+    sort: 'string',
+    expr: {
+      kind: 'external',
+      receiver: 'Intl',
+      loc,
+      args: [locale, value],
+      spec: {
+        name: method,
+        params: [
+          { name: 'locale', sort: 'string' },
+          { name: 'value', sort },
+        ],
+        fields: new Set(),
+        float64: sort === 'float64',
+        sort: 'string',
+        requires: [],
+        ensures: [],
+        throws: true,
+        declaration: {
+          name: method,
+          ...loc,
+          declaration: 'Formatting a number with a locale returns a string if it returns normally.',
+        },
+      },
+    },
+  };
+}
+
 // The host can omit Intl or individual constructors. Evaluate only a guarded
 // presence test, so the right side cannot throw when Intl is absent.
 function intlProbe(lowering: Lowering, node: ts.Expression, scope: Scope): Typed | undefined {
@@ -882,6 +943,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       sort: 'boolean',
       expr: { kind: 'apply', name: '#build.__DEV__', sort: 'boolean', args: [], fresh: true, loc: location(node) },
     };
+  const processRead = processValue(lowering, node, mode);
+  if (processRead) return processRead;
   const ofModule = moduleVariable(lowering, node, scope, mode);
   if (ofModule) return ofModule;
   if (
@@ -929,6 +992,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const asked = optionalArray(lowering, node, scope, mode, use);
   if (asked) return asked;
   const own =
+    intlFormat(lowering, node, scope, mode) ??
     intlProbe(lowering, node, scope) ??
     moduleUrl(node, lowering) ??
     nativeProbe(node) ??
@@ -1979,6 +2043,45 @@ function errorStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   return evaluated(message ? messageParts(lowering, message, scope) : [{ kind: 'literal', value: true, loc }]);
 }
 
+/** A private controller starts with a live signal. Only direct reads keep it private. */
+function privateController(lowering: Lowering, list: ts.VariableDeclarationList): boolean {
+  const { checker, declaration, libs } = lowering;
+  const [d, ...others] = list.declarations;
+  const init = d?.initializer;
+  if (
+    !d ||
+    !ts.isIdentifier(d.name) ||
+    others.length ||
+    !(list.flags & ts.NodeFlags.Const) ||
+    !init ||
+    !ts.isNewExpression(init) ||
+    init.arguments?.length ||
+    !platformGlobal(init.expression, checker) ||
+    init.expression.text !== 'AbortController' ||
+    !libs.has('AbortSignal') ||
+    packOf(libs.get('AbortSignal')!.file) !== 'dom'
+  )
+    return false;
+  const used = mention(declaration, d.name, checker, (id) => {
+    if (id === d.name) return false;
+    const signal = id.parent;
+    const read = signal.parent;
+    if (
+      !ts.isPropertyAccessExpression(signal) ||
+      signal.expression !== id ||
+      signal.name.text !== 'signal' ||
+      !ts.isPropertyAccessExpression(read) ||
+      read.expression !== signal ||
+      read.name.text !== 'aborted'
+    )
+      return true;
+    lowering.updates.set(read, { sort: 'boolean', expr: { kind: 'literal', value: false, loc: location(read) } });
+    return false;
+  });
+  if (used) fail(used, 'A new AbortController supports only direct reads of its signal.aborted');
+  return true;
+}
+
 /** Whether a function uses the time value of a Date. */
 const readsDate = (fn: Fn) => evaluates(fn, (e) => e.kind === 'date');
 
@@ -2246,6 +2349,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     const ghost = proofOnly(node);
     if (ghost && (!ts.isBlock(node.parent) || node.declarationList.declarations.length !== 1))
       fail(node, 'Expected a single ghost const inside a block');
+    if (!ghost && privateController(lowering, node.declarationList)) return [];
     return variables(lowering, node.declarationList, scope, ghost);
   }
   const update = ts.isExpressionStatement(node) ? node.expression : undefined;
@@ -2352,6 +2456,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
         },
       ];
     }
+    if (emptyTick(lowering, call)) return [];
     if (
       ts.isPropertyAccessExpression(access) &&
       ts.isIdentifier(access.expression) &&
@@ -3839,6 +3944,16 @@ export function lower(
     if (use.module && library) {
       if (use.name === '*' && use.node === node)
         fail(node, 'A namespace import can only be used to name its exports, as in m.f()');
+      if (
+        !type &&
+        processBinding(node, checker) &&
+        ts.isPropertyAccessExpression(node.parent) &&
+        node.parent.expression === node &&
+        ['platform', 'cwd', 'nextTick'].includes(node.parent.name.text)
+      ) {
+        if (!library.approves(use.module.text)) fail(node, 'The contracts of node:process are not approved');
+        return;
+      }
       const from = use as LibraryUse;
       try {
         if (type) declaration = schemaTypeName(use.symbol, checker) ?? library.declaration(from, true);
