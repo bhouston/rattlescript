@@ -9870,10 +9870,13 @@
   "t3code": {
     "upstream": "pingdotgg/t3code",
     "base": "6e9e48ccb4560914e9bd1013ead8555a9d5b0437",
-    "ref": "2e4642c5b9288b106c7455be0e073f37ef092cb6",
+    "ref": "01dff8c22e03137fedcc713e7fc7bf7b8db3a08e",
     "manager": "pnpm@12.26.0",
     "args": [],
-    "moreArgs": [["--project", "verifyscript.release.json"]],
+    "moreArgs": [
+      ["--project", "verifyscript.release.json"],
+      ["--project", "verifyscript.theme.json"]
+    ],
     "roots": ["packages/shared/src"],
     "total": 4185,
     "proofs": [
@@ -10101,7 +10104,7 @@
       "packages/shared/src/searchRanking.ts#lengthPenalty",
       "packages/shared/src/semver.ts#comparePrereleaseIdentifier",
       "packages/shared/src/semver.ts#parsePrereleaseSegments",
-      "packages/shared/src/serverSettings.ts#setMembership",
+      "packages/shared/src/setMembership.ts#setMembership",
       "packages/shared/src/shell.ts#envCaptureEnd",
       "packages/shared/src/shell.ts#envCaptureStart",
       "packages/shared/src/shell.ts#isExplicitCommandPath",

@@ -16,7 +16,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The two checks verify contracts on 259 functions. Their combined count of 265 includes 6 functions without a claim. The release helpers and the version parser have their own check because VerifyScript treats a write to an unrelated dictionary in the app as a possible change to a release helper’s environment variables. Last checked with VerifyScript 0.0.25.
+The three checks verify contracts on 259 functions. Their combined count of 265 includes 6 functions without a claim. The release helpers and version parser form one group, the mobile theme helpers another, and the remaining files a third. When checked together, VerifyScript treats writes to unrelated dictionaries as possible changes to a release helper’s environment variables or a theme identifier. Each function counts once.
 
 ## Example contract
 
@@ -146,9 +146,9 @@ VerifyScript cannot verify `formatDuration` because it does not know the text of
 
 We studied `packages/shared/src`, the package with most of the calculation and parsing that the server and the apps share. The total counts the functions of this folder. We did not study the rest of the project, such as the apps, the providers, the terminal and the client runtime.
 
-The contracts cover paths, Markdown links and code fences, Git remotes and branch names, release versions, composer triggers, citations, the search in the command palette, keyboard shortcuts, pinned order keys, usage figures, heading slugs and relay configuration text. Of the 254 contracts, 42 allow only one result for each permitted input, and 12 of these repeat the body. 185 allow more than one result. For the other 27, the review of VerifyScript gives no answer. Many of the contracts for texts are weak. They name the results of a few typical inputs, or only say that a text without special characters stays the same.
+The contracts cover paths, Markdown links and code fences, Git remotes and branch names, release versions, composer triggers, citations, the search in the command palette, keyboard shortcuts, pinned order keys, usage figures, heading slugs and relay configuration text. Many of the contracts for texts are weak. They name the results of a few typical inputs, or only say that a text without special characters stays the same.
 
-Most `@requires` clauses say that a position is a whole number inside the text. `countBelow` needs a sorted list. Code without a contract calls functions with a `@requires` clause in 108 places, and nothing checks these calls. Three contracts assume that a function parameter changes nothing. The check runs without the compiler option `noUncheckedIndexedAccess`, because VerifyScript itself proves that each index is inside the list.
+Most `@requires` clauses say that a position is a whole number inside the text. `countBelow` needs a sorted list. Calls from code without contracts can pass arguments that violate a `@requires` clause. VerifyScript does not check those calls. Three contracts assume that a function parameter changes nothing. The check runs without the compiler option `noUncheckedIndexedAccess`, because VerifyScript itself proves that each index is inside the list.
 
 The branch makes these changes without altering runtime behavior.
 
@@ -157,7 +157,9 @@ The branch makes these changes without altering runtime behavior.
 - Patterns that need no `u` flag lose it, and four calls of `exec` use `match`.
 - Two loops over the parts of a text use an index. The version parser and `lastPathSegment` split a text in separate steps.
 - `shiftedBracketKey` and `ctrlShiftPunctuationKey` name their result types, and one parameter spells out a union type.
-- The text clipping helper returns as soon as it sees a high surrogate at the cut.
+- [`setMembership`](https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/setMembership.ts) lives in its own module. The settings code imports it, so the proof can run without loading the generic object merger.
+- [`sourceForNode`](https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/codexMarkdownDirectives.ts) takes the two offsets of the node directly. It returns an empty string if either offset is missing.
+- The text clipping helper [returns early](https://github.com/bhouston/verifyscript/issues/4150) when it sees a high surrogate at the cut.
 - In the contracts package, one [spread](https://github.com/bhouston/verifyscript/issues/4149) uses `Object` to box its input, and a schema builds a [computed key](https://github.com/bhouston/verifyscript/issues/4147) with `Object.fromEntries`. VerifyScript otherwise treats these writes as changes to unrelated objects.
 - The check for a structural tag returns a boolean. Its caller states the type of the accepted tag.
 - Two constants are frozen, a private field of the trace recorder has another name, and two imports are relative.
