@@ -76,6 +76,11 @@ export const command = defineCommand({
         conflicts: 'isolated',
         describe: 'Assume all consumers of exported regular expressions use static imports in this project',
       },
+      'closed-helper-imports': {
+        type: 'boolean',
+        conflicts: 'isolated',
+        describe: 'Assume all consumers of exported default helper objects use static imports in this project',
+      },
       isolated: { type: 'boolean', describe: 'Check only annotated JavaScript functions and instance methods' },
       all: {
         type: 'boolean',
@@ -193,6 +198,7 @@ export const command = defineCommand({
     options.isolated = args.isolated;
     options.strictStores = args.strictStores;
     options.closedRegexImports = args.closedRegexImports;
+    options.closedHelperImports = args.closedHelperImports;
     options.inverseTrigImplementation = args.inverseTrigImplementation;
     // A strict policy about contracts is a policy about the functions without one.
     options.contractsOnly = !args.files.length && !args.all && !args.isolated && !args.requirePostconditions;

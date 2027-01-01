@@ -67,6 +67,8 @@ import { wrongStores, type BrowserObject, type OtherMap, type SeenAs, type Wrong
 
 /** The JavaScript form of a TypeScript class module, with the original types of its tagged parameters. */
 export interface ClassProjection {
+  /** Private readonly fields whose typed array length gets a checked invariant, by class. */
+  fixedViews: ReadonlyMap<string, readonly string[]>;
   /** Optional outputs whose first assignment supplies a checked zero literal. */
   outputDefaults: ReadonlySet<number>;
   emitterBases: ReadonlyMap<string, ReadonlySet<string>>;
@@ -79,6 +81,8 @@ export interface ClassProjection {
   ) => { declaration: ts.Declaration; name: string; package: string } | undefined;
   origin: (offset: number) => number;
   source: ts.SourceFile;
+  /** Fields whose original type permits only objects and undefined. */
+  optionalObjects: ReadonlySet<string>;
   tagged: (offset: number, policy: Policy) => Shape | undefined;
 }
 
