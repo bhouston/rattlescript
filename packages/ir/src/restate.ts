@@ -674,6 +674,20 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
           return calculated(t);
       }
     }
+    // Equal places have the same integer test. Both zeros are whole and neither infinity
+    // nor NaN is. Promotion from the signed 54-bit representation always yields a whole number.
+    if (abstract && kind === Op.Z3_OP_OR && t.numArgs() && kindOf(t.arg(0)) === Op.Z3_OP_FPA_IS_ZERO) {
+      const x = t.arg(0).arg(0);
+      if (isDouble(x) && fp.classify('isInteger', fp.floating(x)).eqIdentity(t)) {
+        if (fp.promoted(x)) return ctx.Bool.val(true);
+        const z = visit(x) as Arith;
+        const whole = call('whole', [z], ctx.Bool.sort()) as Bool;
+        return z
+          .gt(-top - 1n)
+          .and(z.lt(top))
+          .and(plain(z).eq(0).or(whole));
+      }
+    }
     const children = t.children();
     if (children.some(hasDoubles)) throw new Calculates();
     if (!children.some((child) => ctx.isFP(child))) return withChildren(t, visit);
@@ -733,6 +747,9 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
       if (isOpen(integer)) continue;
       const z = visit(integer) as Arith;
       result.push(place.ge(placeOf(converted.min)).and(place.le(placeOf(converted.max))));
+      result.push(
+        safe(z).implies(place.ge(placeOf(Number.MIN_SAFE_INTEGER)).and(place.le(placeOf(Number.MAX_SAFE_INTEGER)))),
+      );
       for (const [other, its] of compared)
         result.push(
           safe(z)
