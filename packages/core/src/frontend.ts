@@ -5976,7 +5976,22 @@ export function lower(
             replaces(file, writes, cls, m.name.getText(), ts.isAccessor(m) ? 'redefined' : 'foreign'),
         );
         // Without an invariant, the change matters only to the methods that use the member.
-        if (elsewhere.has(file) && !classInvariants(cls).length)
+        const dictionaryWrites = (m: ts.ClassElement) => {
+          if (
+            !ts.isMethodDeclaration(m) ||
+            !ts.isIdentifier(m.name) ||
+            ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static
+          )
+            return false;
+          const key = m.name.text;
+          const objects = writes.foreign.get(key);
+          return (
+            objects?.length &&
+            !writes.classes.some((change) => changes(change, key, 'foreign')) &&
+            objects.every((object) => checker.getTypeAtLocation(object).getStringIndexType())
+          );
+        };
+        if (changed.length && (elsewhere.has(file) || changed.every(dictionaryWrites)) && !classInvariants(cls).length)
           for (const { name } of changed)
             replacedMembers.set(memberPlace(cls.getSourceFile().fileName, cls, name!.getText()), by);
         else if (changed[0]) reject(changed[0], `The method ${changed[0].name!.getText()} ${by}`);
