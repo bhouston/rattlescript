@@ -44,7 +44,10 @@ describe('a method that is left out', () => {
     const source = cls(bad, one, member('wrong() { return 2; }'));
     expect(await check(source, options)).toEqual({
       verified: ['V.one'],
-      problems: ['6:18 Unsupported expression: PropertyAccessExpression', '11:15 Postcondition failed'],
+      problems: [
+        '6:18 Give this array a name to read more of it, as in const kept = xs.filter(...)',
+        '11:15 Postcondition failed',
+      ],
     });
   });
 
@@ -52,11 +55,19 @@ describe('a method that is left out', () => {
     const callee = ' Unverified callee V.bad';
     expect(await check(cls(bad, calls, chain, one))).toEqual({
       verified: ['V.one'],
-      problems: ['6:18 Unsupported expression: PropertyAccessExpression', '9:3' + callee, '12:3' + callee],
+      problems: [
+        '6:18 Give this array a name to read more of it, as in const kept = xs.filter(...)',
+        '9:3' + callee,
+        '12:3' + callee,
+      ],
     });
     expect(await check(cls(chain, calls, bad, one))).toEqual({
       verified: ['V.one'],
-      problems: ['6:3' + callee, '9:3' + callee, '12:18 Unsupported expression: PropertyAccessExpression'],
+      problems: [
+        '6:3' + callee,
+        '9:3' + callee,
+        '12:18 Give this array a name to read more of it, as in const kept = xs.filter(...)',
+      ],
     });
   });
 
@@ -132,7 +143,10 @@ export class W {
     const again = member('again() { return this.bad(); }');
     expect(await check(cls(plain, calls, again, one))).toEqual({
       verified: ['V.one'],
-      problems: ['5:12 Unsupported expression: PropertyAccessExpression', '12:3 Unverified callee V.bad'],
+      problems: [
+        '5:12 Give this array a name to read more of it, as in const kept = xs.filter(...)',
+        '12:3 Unverified callee V.bad',
+      ],
     });
   });
 

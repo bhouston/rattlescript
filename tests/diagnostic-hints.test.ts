@@ -28,10 +28,7 @@ test.each([
     fn('readonly Date[]', 'number', 'result >= 0', 'return 0;'),
     'Date is supported only in parameters and results of top-level functions. Use a timestamp number here, such as date.getTime()',
   ],
-  [
-    fn('string', 'string', 'result.length >= 0', 'return x.toLocaleLowerCase();'),
-    'String method toLocaleLowerCase is unsupported',
-  ],
+  [fn('string', 'string', 'result.length >= 0', 'return x.big();'), 'String method big is unsupported'],
   [
     fn('number', 'number[][]', 'result.length === 1', 'const matrix = [[x]]; return matrix;'),
     'Return an array of rows or build it by pushing slices with a positive stride',
