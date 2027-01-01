@@ -540,7 +540,7 @@ function checkTypes(
       diagnostics.push(...(others ? [first, ...others] : [rejection]));
     }
     for (const use of strayEntryValues(source, checker)) diagnostics.push({ ...location(use), message: entryOnly });
-    if (!parsedSource(file)?.invalidContract && acceptedErrors.has(source) && diagnostics.length === before) {
+    if (!parsedSource(file)?.invalidContracts && acceptedErrors.has(source) && diagnostics.length === before) {
       sources.push(source);
       continue;
     }
@@ -563,8 +563,7 @@ function checkTypes(
       // A pack can declare a type that the libraries of this program lack.
       if (undefinedName(error) || libraryName(error)) unmodeled.add(errorText(error));
     }
-    const invalid = parsedSource(file)?.invalidContract;
-    if (invalid) {
+    for (const invalid of parsedSource(file)?.invalidContracts ?? []) {
       diagnostics.push(invalid.problem);
       for (const statement of source.statements)
         if (ts.isFunctionDeclaration(statement) && statement.name?.text === invalid.name)
