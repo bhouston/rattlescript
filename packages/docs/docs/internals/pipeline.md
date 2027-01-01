@@ -570,6 +570,8 @@ For `Array.from(s.matchAll(/a+/g), m => m[0].length)`, `mappedMatchLengths` chec
 
 **Array callback proofs.** `callbackBody` in `lower-arrays.ts` sequences a comment calling a lemma as an unused binding. The engine evaluates the initializer as erased proof code. After checking the preconditions, it guards the lemma's guarantee with the path and preconditions and universally quantifies all enclosing array indices. This permits the fact to be used in a callback without leaking a free index. The usual purity checks still reject other calls that introduce assumptions.
 
+**Units at the ends of a match.** For an exact match anchored at both ends with one fixed code unit beside an unbounded run, `matchTest` gives the solver consequences of a successful test. An ASCII class at the start guarantees that the first unit is ASCII, so case conversion preserves its length. A single interval at the end bounds the numeric value of the last unit. In both cases the input is nonempty.
+
 **Weighted sums of code units.** In a function that multiplies two values, each `s.charCodeAt(i)` becomes a free function of the text and the index for the attempt that can only prove (`Execution.units`). A regular expression from `^` to `$` that the text passes gives the smallest and the largest value (`Execution.alphabets`). The rest is integer arithmetic.
 
 **String transformations.** `castResult` permits a generic function to return a string cast to a mapping such as `Uppercase<T>` or a conditional that widens it to `string`. The proof checks the string expression against its contract. A caller cannot use the cast as evidence of a literal result, even for a literal argument.
