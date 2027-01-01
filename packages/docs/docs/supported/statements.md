@@ -204,7 +204,7 @@ export function width(s: Shape): bigint {
 
 **Limits.**
 
-- A synchronous helper such as `function fail(message: string): never { throw new Error(message); }` also works. Its body must consist of one throw. Without a contract the checker skips the helper. Give the declaration or a block arrow `@ensures false` or `@ensures true` to check the throw expression and prove that it cannot return. Callers still have to prove each call unreachable.
+- A synchronous helper such as `function fail(message: string): never { throw new Error(message); }` also works. Its body must consist of one throw. Without a contract the checker skips the helper. Give the declaration or a block arrow `@ensures false` or `@ensures true` to check the throw expression and prove that it cannot return. Callers must prove the call unreachable. One exception is a standalone call to a local, uncontracted function declaration that takes a string and throws a standard error with that message. The verifier checks the argument and treats the call as a throw.
 - Nothing can call a function with a parameter of type `never`, so it is counted as [not checked](files.md#code-that-is-not-checked) and cannot have a contract.
 - The call is rejected in a contract and on the right side of `&&`, `||` and `??`.
 
