@@ -129,7 +129,8 @@ export function comparison(
   message: string,
   bind: (param: ts.ParameterDeclaration, i: number) => void,
   read: (side: ts.Expression) => { second: boolean; field: string } | undefined,
-): { field: string; descending: boolean } {
+  text?: (side: ts.Expression) => boolean,
+): { field: string; descending: boolean; unordered?: true } {
   const refuse = () => fail(call, message);
   const arrow = callbackArgument(lowering, call.arguments[0], scope);
   if (call.arguments.length !== 1 || call.typeArguments) return refuse();
@@ -181,7 +182,23 @@ export function comparison(
     const sign = Math.sign(Number(literal.text)) * (negative ? -1 : 1);
     return [sign, sign, sign];
   }
-  const [less, equal, greater] = signs(value);
+  let primary = strip(value);
+  let unordered: true | undefined;
+  if (text && ts.isBinaryExpression(primary) && primary.operatorToken.kind === ts.SyntaxKind.BarBarToken) {
+    const tie = strip(primary.right);
+    if (
+      !ts.isCallExpression(tie) ||
+      !ts.isPropertyAccessExpression(tie.expression) ||
+      tie.expression.name.text !== 'localeCompare' ||
+      tie.arguments.length !== 1 ||
+      !text(strip(tie.expression.expression)) ||
+      !text(strip(tie.arguments[0]!))
+    )
+      return refuse();
+    primary = primary.left;
+    unordered = true;
+  }
+  const [less, equal, greater] = signs(primary);
   if (field === undefined || equal !== 0 || !less || greater !== -less) return refuse();
-  return { field, descending: less > 0 };
+  return { field, descending: less > 0, unordered };
 }
