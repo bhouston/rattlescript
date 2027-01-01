@@ -990,6 +990,8 @@ For `vsc build`, `analyze` continues only if there are no diagnostics:
 
 In a standalone instance method that uses a string-or-instance input only for strict comparisons, `lowerCallable` adds one opaque identity for the receiver. The body and contract share that identity for comparisons with the input. Fields still use the heap reference for `this`.
 
+For a call statement such as `this.group?.clear()`, `data` can give an optional class field a nullable heap reference. `skipped` guards the call with a presence test. The normal call check still accounts for aliases and effects. The method and its callees must leave that field unchanged.
+
 When a field names a type alias for a union of string literals, `classesAsJavaScript` resolves the alias with TypeScript and puts its literals in the field annotation. Public and private fields then use the same checks on reads and writes as an inline union.
 
 **Global symbol slots.** In `module-writes.ts`, `namedWrites` keeps a computed write through a constant alias of `globalThis` in the write inventory. It does not mark text globals as replaced when the key comes from `Symbol.for`, a local factory returning that call, or an unchanged `symbol` parameter of a top-level module function. For the parameter case, calls in that file must supply registered symbols. External callers must respect the parameter type. A cleanup loop using `Reflect.deleteProperty` must enumerate symbols with `Object.getOwnPropertySymbols` and test a description prefix disjoint from `Symbol.` to exclude well-known symbols. Writes to built-in objects and their prototypes still count.
