@@ -1921,7 +1921,7 @@ function lowerWith(
       );
     const fields =
       !constructs && !isAsync(method) && !expanded && !part && !elements && !ts.isAccessor(method)
-        ? jsdocFields(returned, policy.defaultSort)
+        ? jsdocFields(returned, policy.defaultSort, ts.isMethodDeclaration(method))
         : undefined;
     const typed = constructs || elements || fields || optionalArray ? undefined : annotated(method);
     const missing =
