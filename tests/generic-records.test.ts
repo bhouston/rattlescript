@@ -55,7 +55,7 @@ test.each([
   ['(b: Box<bigint>): bigint', 'b.v + 1n', 'Postcondition failed'],
   ['(b: Box<1 | 2>): number', 'b.v + 1', 'Postcondition failed'],
   ['<T extends bigint>(b: Box<T>): bigint', 'b.v', 'Record fields must be'],
-  ['(b: Box<Date>): number', 'b.v.getTime()', 'Date is supported only in parameters'],
+  ['(b: Box<Date>): number', 'b.v.getTime()', 'Postcondition failed'],
   ['(b: Partial<Box<bigint>>): bigint', 'b.v!', 'b.v can be undefined'],
   ['(b: Child): bigint', 'b.f === undefined ? 0n : 1n', 'Record fields must be'],
   ['(b: Child): number', 'b.length', 'length belongs to a built-in object'],

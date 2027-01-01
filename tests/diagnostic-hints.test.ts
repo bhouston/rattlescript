@@ -25,8 +25,8 @@ test.each([
     'Expected bigint, number, boolean or string, found Iterable. It can be endless, and one pass can use it up. Take an array, such as readonly number[], and let callers write [...items]',
   ],
   [
-    fn('readonly Date[]', 'number', 'result >= 0', 'return 0;'),
-    'Date is supported only in parameters and results of top-level functions. Use a timestamp number here, such as date.getTime()',
+    fn('{ d?: Date }', 'number', 'true', 'return x.d ? 1 : 0;'),
+    'Date is unsupported here. Use a timestamp number, such as date.getTime()',
   ],
   [
     fn('string', 'string', 'result.length >= 0', 'return x.toLocaleLowerCase();'),

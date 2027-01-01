@@ -435,6 +435,8 @@ For a function with result type `any` that always returns an empty object litera
 
 **Host features.** `intlProbe` in `frontend.ts` gives a guarded availability check such as `typeof Intl !== "undefined" && !!Intl.RelativeTimeFormat` an unknown boolean result. It checks that both identifiers name the platform namespace. For `Date.UTC`, `Execution.external` supplies a whole time value or NaN and applies the bounds in the ES contract pack. As with the clock, different calls can give unrelated results.
 
+**Dates in arrays and records.** `arraySort` and `recordField` preserve Date objects as opaque values with a Date refinement. A field can also list alternatives such as text or a number. `elementFields` retains a field refined to Date for object results. The time belongs to the object, so two dates with the same timestamp can have different identities.
+
 **Time zone.** One unknown time zone holds for a whole run. `Execution.dateValue` gives the time of a text as an uninterpreted function of the text, so equal texts have equal times. Known UTC literals keep their exact time. `Execution.getter` gives a local getter as an uninterpreted function of the time value if `host` is set on the call. The lowering sets it only for `new Date(x)`, because a parameter or the result of a call can be a `Date` of a subclass with its own time zone. Each use of a local setter takes new offsets.
 
 **Opaque union parameters.** When a callback appears beside a tuple or a generic key, `opaqueUnion` in `declared-sorts.ts` checks the parameter as an arbitrary JavaScript value. The proof can compare it with `undefined` without gaining a callable signature or knowledge of the tuple elements.
