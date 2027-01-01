@@ -443,3 +443,18 @@ export class Cart {
   },
   200_000,
 );
+
+test('a named export leaves one class declaration for the subclass check (#2954)', async () => {
+  const result = await check(`export class Clip { duration = 0 }
+    type Entry = { node: Clip; offset: number }
+    export class Track {
+      private entries: Entry[] = [];
+      /** @ensures implies(this.entries.length === 0, !result) */
+      has(node: Clip): boolean {
+        return this.entries.some(entry => entry.node === node);
+      }
+    }`);
+  expect(result.messages).toEqual([
+    expect.stringContaining('Cannot check whether a subclass of Clip replaces duration with an accessor'),
+  ]);
+});
