@@ -5257,6 +5257,12 @@ class Execution {
               assumption,
             });
           }
+          // With no fractional places, 9.5 is the first nonnegative value that rounds to two digits.
+          // -0 prints as 0, but any strictly negative value also prints a sign.
+          if (format === 'toFixed' && precision === 0 && !this.quantifierDepth) {
+            const digit = x.z.ge(0).and(x.sort === 'number' ? x.z.le(9) : x.z.lt(9.5));
+            this.queries.push({ assume: digit.implies(z.length().eq(1)) });
+          }
           const text = ctx.If(z.length().gt(0), z, ctx.String.val('0'));
           return { sort: 'string', z: format === 'toFixed' || x.sort !== 'float64' ? text : this.special(x.z, text) };
         }

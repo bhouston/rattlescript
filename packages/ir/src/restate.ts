@@ -795,6 +795,19 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
       const op = arithmetic.get(kindOf(t)!)!;
       const [x, y] = [visit(t.arg(1)) as Arith, visit(t.arg(op === 'sqrt' ? 1 : 2)) as Arith];
       result.push(...roundingFacts(op, z, x, y));
+      // Multiplication commutes. Changing the sign of a zero factor can only change
+      // the sign of a zero result. Keep the original places for Object.is.
+      if (op === '*' && calculations.length > 1) {
+        const plain = (a: Arith) => ctx.If(a.eq(-1), ctx.Int.val(0), a) as Arith;
+        const product = (a: Arith, b: Arith) => call('product', [plain(a), plain(b)], int) as Arith;
+        result.push(
+          isNumber(z).implies(
+            plain(z)
+              .eq(product(x, y))
+              .and(plain(z).eq(product(y, x))),
+          ),
+        );
+      }
       if (op === '*') {
         for (const i of [1, 2]) {
           const reciprocal = t.arg(i);
