@@ -2838,7 +2838,7 @@ function walk(
         !(own && chain.includes(one.parent as ts.ClassLikeDeclaration)) &&
         !(ts.isConstructorDeclaration(one) && args.some(Boolean)),
     );
-    const any = (unknown && !exact) || given?.some(isGiven);
+    const any = (unknown && !exact) || given?.some((part) => known(part, self) !== 'object' && isGiven(part));
     // If a function that is not found throws, the callbacks that wait for a promise still run.
     const waiting = scheduled && !caught && (any || reached().canThrow(code, true));
     possible(node, rest, any || waiting, waiting);

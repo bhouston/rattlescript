@@ -144,7 +144,7 @@ describe.each([false, true])('isolated: %s', (isolated) => {
     [
       'an object of the class that knows this one',
       js(
-        'this.p = b; b.list.push(this); this.y = b.x; this.x = a; this.list = [];',
+        'this.p = b; this.y = b.x; this.x = a; this.list = []; b.list.push(this);',
         '/** @type {C[]} */\nlist;\n/** @type {C} */\np;\n/** @type {number} */\nx;\n/** @type {number} */\ny;',
       ).replace('*/ a)', '*/ a, /** @type {C} */ b)'),
     ],
@@ -3367,5 +3367,41 @@ export class C extends B {
     ['a descriptor has a value', "Object.defineProperty(this, 'f', { value: 1 }); o.take(1);"],
   ])('stays with the constructor if %s', async (_, body, members, before, set) => {
     expect(await verified(body, members, before, set)).toBe(true);
+  });
+});
+
+describe.each([false, true])('outside receivers, isolated: %s', (isolated) => {
+  test('a caller can supply a getter after its list gets the new object', async () => {
+    const source = js(
+      'this.p = b; b.list.push(this); this.y = b.x; this.x = a; this.list = [];',
+      '/** @type {C[]} */\nlist;\n/** @type {C} */\np;\n/** @type {number} */\nx;\n/** @type {number} */\ny;',
+    ).replace('*/ a)', '*/ a, /** @type {C} */ b)');
+    const result = await check(source, { isolated });
+    expect(result.verified).not.toContain('C.read');
+    expect(result.diagnostics.map((d) => d.message).join(' ')).toMatch(possible);
+  });
+  test.each([
+    ['a structural method', 'Sink', 'o.take(this);'],
+    ['a class method', 'Log', 'o.take(this);'],
+    ['a method on an alias', 'Log', 'const other = o; other.take(this);'],
+    ['a getter', '{ size: number }', 'all.push(this); const z = o.size;'],
+    ['a setter', '{ size: number }', 'all.push(this); o.size = 1;'],
+    ['a conversion', '{}', 'all.push(this); const z = `${o}`;'],
+    ['a calculated replacement', 'string', 'const k = new Log(); k[o] = f; k.take(this);'],
+  ])('checks %s while the object is incomplete', async (_, type, action) => {
+    const source = (body: string) =>
+      js(
+        body,
+        '',
+        `
+/** @typedef {{ take: (c: C) => void }} Sink */
+/** @type {C[]} */ const all = [];
+export class Log { take(/** @type {C} */ c) {} }`,
+      ).replace('/** @type {number} */ a', `/** @type {number} */ a, /** @type {${type}} */ o, /** @type {any} */ f`);
+    const bad = await check(source(`${action} this.y = a;`), { isolated });
+    expect(bad.verified).not.toContain('C.read');
+    expect(bad.diagnostics.map((d) => d.message).join('\n')).toMatch(possible);
+    const good = await check(source(`this.y = a; ${action}`), { isolated });
+    expect(good.verified, JSON.stringify(good.diagnostics)).toContain('C.read');
   });
 });
