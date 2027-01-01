@@ -516,11 +516,16 @@ ${rest}
     expect(verified).not.toContain('Pen.draw');
     expect(messages.join()).toContain('hides a possible null');
   });
+  test('an unchecked any can replace the entire browser object', async () => {
+    const members = 'line: Line; constructor(c: any) { this.line = c; }';
+    const { verified, messages } = await lines(members, undefined, '');
+    expect(verified).not.toContain('Pen.draw');
+    expect(messages.join(' ')).toContain('c has type any');
+  });
   test.each([
     ['a type that only TypeScript infers', `line: Line; constructor() { this.line = ${drawing}; }`, ''],
     ['the value of a declaration', `line: Line = ${drawing};`, ''],
     ['a cast', 'line: Line; constructor(c: Line) { this.line = c as CanvasRenderingContext2D; }', ''],
-    ['a value of the type any', 'line: Line; constructor(c: any) { this.line = c; }', ''],
     ['a cast of any', 'line: Line; constructor(c: string) { this.line = JSON.parse(c) as Line; }', ''],
     ['a constant with a type', `line: Line; constructor() { const l: Line = ${drawing}; this.line = l; }`, ''],
     ['one of two values', `line: Line; constructor(c: Line, own: boolean) { this.line = own ? c : ${drawing}; }`, ''],
