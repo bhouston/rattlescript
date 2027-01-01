@@ -571,21 +571,6 @@ test('a build keeps the throw and declares the contract', async () => {
   }
 });
 
-test('the CLI says which verified functions may throw', () => {
-  const file = fixture(positive + `export function id(n: int): int { ensures((r: int) => r === n); return n; }`);
-  const run = (...args: string[]) =>
-    spawnSync(process.execPath, ['--import', 'tsx', resolve('packages/cli/src/cli.ts'), 'check', ...args, file], {
-      encoding: 'utf8',
-    }).stdout;
-  const line = '\n  May throw. Its postconditions hold whenever it returns\n';
-  expect(run()).toContain('✓ positive' + line);
-  expect(run()).not.toContain('✓ id' + line);
-  expect(JSON.parse(run('--json'))).toMatchObject({
-    verified: ['positive', 'guard', 'id'],
-    mayThrow: ['positive', 'guard'],
-  });
-});
-
 test('discarded JSON.parse evaluates the text and can throw', async () => {
   const source = `/** @ensures target: result === true || result === false */
 export function isJSON(value:string):boolean {
@@ -602,6 +587,21 @@ export function isJSON(value:string):boolean {
   expect((await verify([fixture(source.replace('parse(value)', 'parse(value, () => 1)'))])).diagnostics).toMatchObject([
     { message: expect.stringContaining('Unsupported statement') },
   ]);
+});
+
+test('the CLI says which verified functions may throw', () => {
+  const file = fixture(positive + `export function id(n: int): int { ensures((r: int) => r === n); return n; }`);
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, ['--import', 'tsx', resolve('packages/cli/src/cli.ts'), 'check', ...args, file], {
+      encoding: 'utf8',
+    }).stdout;
+  const line = '\n  May throw. Its postconditions hold whenever it returns\n';
+  expect(run()).toContain('✓ positive' + line);
+  expect(run()).not.toContain('✓ id' + line);
+  expect(JSON.parse(run('--json'))).toMatchObject({
+    verified: ['positive', 'guard', 'id'],
+    mayThrow: ['positive', 'guard'],
+  });
 });
 
 test('the text of an exhaustive throw can stringify the excluded string', async () => {

@@ -1630,39 +1630,6 @@ test('a passed function reads scalar inputs of a captured record', async () => {
   expect(run(wrong).add({ step: 2n }, 3n)).toBe(5n);
 });
 
-test('a passed function rounds fractions and preserves negative zero', async () => {
-  const code = `/** @pure g
- * @ensures Object.is(result, g(x)) */
-export function use(g: (n: number) => number, x: number): number { return g(x); }
-/** @ensures Object.is(result, -0) */
-export function f(): number { return use(n => Math.fround(Math.round(n)), -0.5); }`;
-  expect((await check(code)).verified).toContain('f');
-  expect((await check(code.replace('result, -0', 'result, 0'))).messages).toContain('Postcondition failed');
-  expect(run(code).f()).toBe(-0);
-});
-
-test('a passed function captures collection parameters', async () => {
-  const code = `${apply}
-  /** @ensures result === (keys.has(x) ? (values.get(x) ?? 0n) : 1n) */
-  export function lookup(keys: ReadonlySet<bigint>, values: ReadonlyMap<bigint, bigint>, x: bigint): bigint {
-    return apply(n => keys.has(n) ? (values.get(n) ?? 0n) : 1n, x);
-  }`;
-  expect((await check(code)).verified).toContain('lookup');
-  const wrong = code.replace('result === (keys.has(x) ? (values.get(x) ?? 0n) : 1n)', 'result === 1n');
-  expect((await check(wrong)).messages).toContain('Postcondition failed');
-  expect(run(wrong).lookup(new Set([2n]), new Map([[2n, 3n]]), 2n)).toBe(3n);
-  const sizes = code
-    .replaceAll('keys.has(x)', 'keys.size > 0 && values.has(x)')
-    .replace('keys.has(n)', 'keys.size > 0 && values.has(n)');
-  expect((await check(sizes)).verified).toContain('lookup');
-  const changed = code
-    .replace('return apply', 'const seen = new Set<bigint>(); return apply')
-    .replace('keys.has(n)', 'seen.delete(n)');
-  expect((await check(changed)).messages).toContain(computes);
-  const effect = code.replace('values.get(n)', 'values.get(n = 1n)');
-  expect((await check(effect)).messages).toContain('cannot assign');
-});
-
 const property = `/**
  * @param {number} s
  * @returns {number}
@@ -1695,6 +1662,39 @@ test.each([
   const bad = await check(property.replace('by.scale = s;', code), 'js');
   expect(bad.verified).toEqual([]);
   expect(bad.messages).toContain(reason);
+});
+
+test('a passed function rounds fractions and preserves negative zero', async () => {
+  const code = `/** @pure g
+ * @ensures Object.is(result, g(x)) */
+export function use(g: (n: number) => number, x: number): number { return g(x); }
+/** @ensures Object.is(result, -0) */
+export function f(): number { return use(n => Math.fround(Math.round(n)), -0.5); }`;
+  expect((await check(code)).verified).toContain('f');
+  expect((await check(code.replace('result, -0', 'result, 0'))).messages).toContain('Postcondition failed');
+  expect(run(code).f()).toBe(-0);
+});
+
+test('a passed function captures collection parameters', async () => {
+  const code = `${apply}
+  /** @ensures result === (keys.has(x) ? (values.get(x) ?? 0n) : 1n) */
+  export function lookup(keys: ReadonlySet<bigint>, values: ReadonlyMap<bigint, bigint>, x: bigint): bigint {
+    return apply(n => keys.has(n) ? (values.get(n) ?? 0n) : 1n, x);
+  }`;
+  expect((await check(code)).verified).toContain('lookup');
+  const wrong = code.replace('result === (keys.has(x) ? (values.get(x) ?? 0n) : 1n)', 'result === 1n');
+  expect((await check(wrong)).messages).toContain('Postcondition failed');
+  expect(run(wrong).lookup(new Set([2n]), new Map([[2n, 3n]]), 2n)).toBe(3n);
+  const sizes = code
+    .replaceAll('keys.has(x)', 'keys.size > 0 && values.has(x)')
+    .replace('keys.has(n)', 'keys.size > 0 && values.has(n)');
+  expect((await check(sizes)).verified).toContain('lookup');
+  const changed = code
+    .replace('return apply', 'const seen = new Set<bigint>(); return apply')
+    .replace('keys.has(n)', 'seen.delete(n)');
+  expect((await check(changed)).messages).toContain(computes);
+  const effect = code.replace('values.get(n)', 'values.get(n = 1n)');
+  expect((await check(effect)).messages).toContain('cannot assign');
 });
 
 test('the tuple of a local function keeps captured values and nullable elements', async () => {

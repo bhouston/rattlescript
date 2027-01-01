@@ -772,12 +772,6 @@ function expand(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: S
   return { sort, expr: { kind: 'call', loc, name, args: [...given, ...values] } };
 }
 
-/** Whether a call is one of a function inside the checked one, or of a function that is written as the callee. */
-export function callsInner(lowering: Lowering, node: ts.CallExpression): boolean {
-  const callee = strip(node.expression);
-  return isFunctionValue(callee) || (ts.isIdentifier(callee) && !!named(lowering, callee));
-}
-
 /** The scalar slot of a field on a private function declaration. */
 export function localFunctionField(lowering: Lowering, node: ts.Expression) {
   if (!ts.isPropertyAccessExpression(node) || !ts.isIdentifier(node.expression) || !ts.isIdentifier(node.name)) return;
@@ -803,6 +797,12 @@ export function localFunctionField(lowering: Lowering, node: ts.Expression) {
   return '#function' + fn.pos + '.' + key;
 }
 
+/** Whether a call is one of a function inside the checked one, or of a function that is written as the callee. */
+export function callsInner(lowering: Lowering, node: ts.CallExpression): boolean {
+  const callee = strip(node.expression);
+  return isFunctionValue(callee) || (ts.isIdentifier(callee) && !!named(lowering, callee));
+}
+
 /**
  * A use of a function inside the checked one: a call of it, or a use that has no meaning here. Undefined for any other
  * expression.
@@ -814,14 +814,14 @@ export function localFunction(
   mode: Mode,
   use: Use,
 ): Typed | undefined {
+  if (isFunctionValue(node)) fail(node, elsewhere);
+  if (ts.isIdentifier(node)) return named(lowering, node) && fail(node, elsewhere);
   const field = localFunctionField(lowering, node);
   if (field) {
     const sort = scope.get(field);
     if (!sort || isArray(sort) || isCollection(sort)) fail(node, 'Set this local function property before reading it');
     return { sort, expr: { kind: 'var', name: field, loc: location(node) } };
   }
-  if (isFunctionValue(node)) fail(node, elsewhere);
-  if (ts.isIdentifier(node)) return named(lowering, node) && fail(node, elsewhere);
   if (!ts.isCallExpression(node)) return;
   const callee = strip(node.expression);
   if (isFunctionValue(callee)) return inline(lowering, node, callee, scope, mode, use);
