@@ -1,6 +1,5 @@
 import ts from 'typescript';
 import { marker } from './contract-expression.js';
-import { recordPath, there } from './lower-records.js';
 import { isArrayTest } from './array-reads.js';
 import {
   allKinds,
@@ -765,16 +764,6 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
         lowering.recordParams.get(checker.getSymbolAtLocation(name)!)?.array)
     )
       return { sort: 'boolean', expr: lowering.condition(name, scope, mode) };
-    // Nested lists in a record array carry a presence tag and a length per row.
-    // Check the declared field type before using that tag as an array test.
-    if (mode.inCallback && ts.isPropertyAccessExpression(name) && !ts.isOptionalChain(name)) {
-      const field = checker.getSymbolAtLocation(name.name);
-      if (field && checker.isArrayType(checker.getNonNullableType(checker.getTypeOfSymbol(field)))) {
-        const path = recordPath(lowering, name, scope, mode);
-        if (path?.index && path.nil && path.nil !== 'unknown')
-          return { sort: 'boolean', expr: there(lowering, path, location(name)) };
-      }
-    }
     return test('isArray', 'Array', tested(lowering, 'isArray', value, scope, mode));
   }
   // A cast in a comment, which checkClaims has seen.

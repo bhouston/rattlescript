@@ -1,4 +1,4 @@
-import { written as writtenUse } from './array-reads.js';
+import { isArrayTest, written as writtenUse } from './array-reads.js';
 import ts from 'typescript';
 import {
   allKinds,
@@ -586,6 +586,21 @@ export function whether(lowering: Lowering, path: RecordPath, node: ts.Node): { 
   if (!optional) return { sort, expr: yes };
   const test = there(lowering, { ...optional, ...(index && { index }) }, loc);
   return { sort, expr: { kind: 'conditional', test, yes, else: convert(undef, sort, node), loc } };
+}
+
+/** Array.isArray of an optional list field in an array callback tests
+ * its presence tag. Require an array declaration before reading the tag. */
+export function arrayFieldTest(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  const { checker } = lowering;
+  if (!mode.inCallback || !isArrayTest(node, checker) || node.arguments.length !== 1) return;
+  let name = node.arguments[0]!;
+  while (ts.isParenthesizedExpression(name)) name = name.expression;
+  if (!ts.isPropertyAccessExpression(name) || ts.isOptionalChain(name)) return;
+  const field = checker.getSymbolAtLocation(name.name);
+  if (!field || !checker.isArrayType(checker.getNonNullableType(checker.getTypeOfSymbol(field)))) return;
+  const path = recordPath(lowering, name, scope, mode);
+  if (path?.index && path.nil && path.nil !== 'unknown')
+    return { sort: 'boolean', expr: there(lowering, path, location(name)) };
 }
 
 /** `p && p.x` for an object that can be missing, which gives the null or undefined. */
