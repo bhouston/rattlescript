@@ -305,6 +305,21 @@ export function external(
   const global = receiver === 'Math' ? receiver : ['Number', 'Date'].includes(receiver) && receiver + 'Constructor';
   const method = mathMethod ?? (ts.isPropertyAccessExpression(access) ? access.name.text : access.getText());
   if (object?.unknown) return packageCall(lowering, call, path!, object.unknown, scope, mode);
+  if (
+    object &&
+    object === libs.get('SVGPathElement') &&
+    webMethod(call, 'getTotalLength', checker) &&
+    !call.arguments.length
+  ) {
+    if (!mixed && !float64) fail(call, 'getTotalLength requires float64 mode');
+    if (lowering.proofContext(mode) || mode.quantified)
+      fail(call, 'Read the SVG length into a local before checking it');
+    const spec = unknownField('SVGPathElement.getTotalLength', 'float64');
+    spec.throws = true;
+    const at = checker.getResolvedSignature(call)!.declaration!;
+    spec.declaration = { name: spec.name, declaration: at.getText(), ...location(at) };
+    return { kind: 'external', receiver, spec, loc: location(call), args: [], guard: guardOf(lowering, receiver) };
+  }
   if (object && webMethod(call, 'matches', checker)) return matchCall(lowering, call, path!, scope, mode);
   const spec = (object ?? (global ? libs.get(global) : undefined))?.external.get(method);
   if (!spec) return;
@@ -397,6 +412,28 @@ function matchCall(
       declaration: { name, declaration: at.getText(), ...location(at) },
     },
   };
+}
+
+/**
+ * A null target is never an Element. On a real target the answer can go either way,
+ * including for an element from another realm.
+ */
+export function elementTest(lowering: Lowering, node: ts.Expression, mode: Mode): Typed | undefined {
+  if (
+    !ts.isBinaryExpression(node) ||
+    node.operatorToken.kind !== ts.SyntaxKind.InstanceOfKeyword ||
+    !platformGlobal(node.right, lowering.checker) ||
+    node.right.text !== 'Element' ||
+    lowering.proofContext(mode) ||
+    mode.quantified
+  )
+    return;
+  const path = objectPath(lowering, node.left);
+  if (!path || lowering.objects.get(path) !== lowering.libs.get('EventTarget')) return;
+  const loc = location(node);
+  const present = presence(lowering, node.left);
+  const test: Expr = { kind: 'apply', name: '#element', sort: 'boolean', args: [], fresh: true, loc };
+  return { sort: 'boolean', expr: present ? { kind: 'binary', op: '&&', left: present, right: test, loc } : test };
 }
 
 /** The object whose `getBoundingClientRect()` an expression calls. */

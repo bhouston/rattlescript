@@ -1170,8 +1170,19 @@ function recordField(
     return { name, sort: 'unknown', ...mark };
   // An array inside an element is an object of which only the length is known.
   const length: Shape = [{ name: 'length', sort: 'number', refinement: 'uint32' }];
-  const nested =
-    array && (reading?.lengths?.().has(name) || (reading?.arrays && ofPage(whole, checker)))
+  // Keep presence only. Unlike an ordinary record, an element can have live getters.
+  const browserElement =
+    names &&
+    reading?.arrays &&
+    reading.keys &&
+    !policy.changes &&
+    checker
+      .getNonNullableType(whole)
+      .getSymbol()
+      ?.declarations?.some((d) => webType(d) && ts.isInterfaceDeclaration(d) && d.name.text === 'HTMLElement');
+  const nested = browserElement
+    ? []
+    : array && (reading?.lengths?.().has(name) || (reading?.arrays && ofPage(whole, checker)))
       ? length
       : ((written ? reading?.unions?.(written, { open: reading.open, budget: reading.budget }, !!names) : undefined) ??
         (written && !reading?.all ? partPair(list, checker, policy) : undefined) ??
