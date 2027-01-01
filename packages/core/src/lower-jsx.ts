@@ -64,9 +64,14 @@ export function jsxFactory(node: ts.Node, jsx: ts.Node, checker: ts.TypeChecker,
 }
 
 /** The true used for a successful factory call is private to this proof. */
-export function checkJsxResult(body: ts.Expression, param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
+export function checkJsxResult(
+  body: ts.Expression,
+  param: ts.ParameterDeclaration,
+  checker: ts.TypeChecker,
+  kind = 'JSX',
+) {
   const symbol = checker.getSymbolAtLocation(param.name);
-  if (!symbol || !ts.isIdentifier(param.name)) fail(param, 'Expected a named JSX result');
+  if (!symbol || !ts.isIdentifier(param.name)) fail(param, 'Expected a named ' + kind + ' result');
   const visit = (node: ts.Node) => {
     if (ts.isIdentifier(node) && checker.getSymbolAtLocation(node) === symbol) {
       const { parent } = node;
@@ -75,7 +80,7 @@ export function checkJsxResult(body: ts.Expression, param: ts.ParameterDeclarati
         !['===', '!=='].includes(parent.operatorToken.getText()) ||
         (parent.left === node ? parent.right : parent.left).kind !== ts.SyntaxKind.NullKeyword
       )
-        fail(node, 'Compare the JSX result directly with null using === or !==');
+        fail(node, 'Compare the ' + kind + ' result directly with null using === or !==');
     }
     ts.forEachChild(node, visit);
   };
