@@ -273,7 +273,7 @@ export function uncheckedPart(cls: ts.ClassDeclaration) {
   for (const m of cls.members) {
     if (ts.isClassStaticBlockDeclaration(m)) return 'has a static block';
     if (ts.isIndexSignatureDeclaration(m)) return 'has an index signature';
-    if (m.name && ts.isComputedPropertyName(m.name) && !registrySymbol(m.name))
+    if (m.name && ts.isComputedPropertyName(m.name) && !symbolKey(m.name))
       return 'has the computed member name ' + m.name.getText();
     if (ts.canHaveDecorators(m) && ts.getDecorators(m)) return 'has a decorator on ' + m.name?.getText();
     if (!ts.isPropertyDeclaration(m) && !ts.isFunctionLike(m)) return 'has a semicolon after a member';
@@ -309,7 +309,20 @@ export function iteratorKey(name: ts.ComputedPropertyName) {
 }
 
 // Only literal arguments exclude user-defined conversions during class definition.
-function registrySymbol(name: ts.ComputedPropertyName) {
+export function freshSymbol(call: ts.Expression) {
+  return (
+    ts.isCallExpression(call) &&
+    !call.questionDotToken &&
+    ts.isIdentifier(call.expression) &&
+    call.expression.text === 'Symbol' &&
+    isGlobal(call.expression) &&
+    (call.arguments.length === 0 || (call.arguments.length === 1 && ts.isStringLiteralLike(call.arguments[0]!))) &&
+    !foreignWrites(call.getSourceFile()).bindings.has('Symbol')
+  );
+}
+
+function symbolKey(name: ts.ComputedPropertyName) {
+  if (ts.isIdentifier(name.expression) && freshSymbol(constantValue(name.expression))) return true;
   const call = name.expression;
   if (
     !ts.isCallExpression(call) ||
@@ -386,7 +399,7 @@ export const accessorAdvice =
 function couldBe(name: ts.PropertyName, key: string) {
   const own = memberKey(name);
   return own === undefined
-    ? !iteratorKey(name as ts.ComputedPropertyName) && !registrySymbol(name as ts.ComputedPropertyName)
+    ? !iteratorKey(name as ts.ComputedPropertyName) && !symbolKey(name as ts.ComputedPropertyName)
     : own === key;
 }
 
@@ -398,7 +411,12 @@ function duplicate(cls: ts.ClassDeclaration, member: ts.MethodDeclaration | ts.A
       m !== member &&
       m.name &&
       !isStaticMember(m) &&
-      couldBe(m.name, memberKey(member.name)!) &&
+      (couldBe(m.name, memberKey(member.name)!) ||
+        (ts.isComputedPropertyName(m.name) &&
+          ts.isComputedPropertyName(member.name) &&
+          ts.isIdentifier(m.name.expression) &&
+          ts.isIdentifier(member.name.expression) &&
+          m.name.expression.text === member.name.expression.text)) &&
       !(ts.isAccessor(member) && ts.isAccessor(m) && m.kind !== member.kind),
   );
 }
@@ -1409,8 +1427,13 @@ export class Methods {
       cls.members.find(
         (member) =>
           member.name &&
-          (ts.isIdentifier(member.name) || ts.isPrivateIdentifier(member.name)) &&
-          member.name.text === name &&
+          (ts.isIdentifier(member.name) || ts.isPrivateIdentifier(member.name)
+            ? member.name.text === name
+            : !inherited &&
+              ts.isComputedPropertyName(member.name) &&
+              ts.isIdentifier(member.name.expression) &&
+              symbolKey(member.name) &&
+              member.name.getText() === name) &&
           !isStaticMember(member),
       );
     const [above, ...others] = user ? [...this.chain(user)].slice(1) : [];
@@ -2168,7 +2191,7 @@ export class Methods {
   overriding<T extends Overridable>(receiver: ts.ClassDeclaration, member: T, literals = false): T[] {
     if (ts.isPrivateIdentifier(member.name)) return [];
     const cls = member.parent as ts.ClassDeclaration;
-    const key = memberKey(member.name)!;
+    const key = memberKey(member.name) ?? member.name.getText();
     const label = `${cls.name?.text ?? 'class'}.${key}`;
     const declares = (m: ts.ClassElement) => !!m.name && !isStaticMember(m) && couldBe(m.name, key);
     const all = [...this.subclasses(cls, ({ members }) => members.some(declares), receiver)];
@@ -2224,7 +2247,7 @@ export class Methods {
     above = false,
   ) {
     rejectLostType(member);
-    const key = memberKey(member.name)!;
+    const key = memberKey(member.name) ?? member.name.getText();
     const label = (cls.name?.text ?? 'class') + '.' + key;
     const accessor = !ts.isMethodDeclaration(member);
     if (duplicate(cls, member)) throw new Error('Duplicate or potentially shadowed method in isolated class');
