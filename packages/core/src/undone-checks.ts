@@ -27,6 +27,8 @@ import { anything, givesVoid, readSymbol, runsItself, takesAnything, tested, use
 
 /** A store that can be wrong without a type error at the store. */
 export interface HiddenMisfit {
+  /** Members of a fresh record unaffected by the missing value in another member. */
+  unaffected?: string[];
   store: ts.Node;
   /** The declared type of a field or the result of a function, which may not fit where the code stores it. */
   message: string;
@@ -115,6 +117,7 @@ export function lostMembers(
   checker: ts.TypeChecker,
   open: readonly ts.Expression[] = [],
   invocation?: { call: ts.CallExpression; parameters: readonly ts.ParameterDeclaration[] },
+  variant?: ts.Type,
 ) {
   const found = new Map<string, Loss>();
   const source = ts.isObjectLiteralExpression(object)
@@ -133,7 +136,7 @@ export function lostMembers(
       })
     : source;
   const own = typeAt(invocation?.call ?? object, checker);
-  const place = checker.getContextualType(invocation?.call ?? object) ?? own;
+  const place = variant ?? checker.getContextualType(invocation?.call ?? object) ?? own;
   /** The type that the object says its member has. A pattern such as `const { size } = object` says nothing. */
   const declared = (name: string) => {
     const [first, second] = [place, own].map((type) => {
@@ -1602,7 +1605,11 @@ function mayChange(
       const stores = changed(node) || assigned(node);
       if (stores && (key === undefined || names.has(key)) && !isOwn(node.expression)) return true;
       const name = ts.isPropertyAccessExpression(node) && checker.getSymbolAtLocation(node.name);
-      if (name && name.flags & ts.SymbolFlags.Accessor && !name.declarations?.every(builtIn)) return true;
+      if (
+        (name && name.flags & ts.SymbolFlags.Accessor && !name.declarations?.every(builtIn)) ||
+        mayRunGetter(node, checker)
+      )
+        return true;
     }
     const [target] = ts.isCallExpression(node) && reflected(node) ? node.arguments : [];
     if (target && !/^(?:is|keys|values|entries|fromEntries|freeze)$/.test(reflected(node)!) && !isOwn(target))
@@ -1625,14 +1632,47 @@ function fieldsOnPath(read: ts.PropertyAccessExpression): Set<string> | undefine
   return isLocal && !reassigned(root) ? names : undefined;
 }
 
-/** The first node after a check of `read` and before `read` that can change the field. */
-function undoing(read: ts.PropertyAccessExpression, checker: ts.TypeChecker): ts.Node | undefined {
+/** A property signature can stand for a getter, even when it is not written as one. */
+function mayRunGetter(node: ts.Node, checker: ts.TypeChecker, before?: ts.Node): boolean {
+  if (!isAccess(node)) return false;
+  // Evaluating the destination of a simple assignment reads no getter. The setter runs after the right side.
+  const { parent } = node;
+  if (
+    before &&
+    parent.end >= before.end &&
+    ts.isBinaryExpression(parent) &&
+    parent.left === node &&
+    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+  )
+    return false;
+  const key = accessKey(node)?.text;
+  if (key === undefined) return false;
+  const field = checker.getPropertyOfType(checker.getTypeAtLocation(node.expression), key);
+  return !!field?.declarations?.some((d) => !builtIn(d) && (ts.isGetAccessor(d) || ts.isPropertySignature(d)));
+}
+
+/** The first node after a check of `read` and before `read` that can change the value. */
+function undoing(read: ts.PropertyAccessExpression | ts.Identifier, checker: ts.TypeChecker): ts.Node | undefined {
+  const body = ts.findAncestor(read, ts.isFunctionLike);
+  if (!body) return;
+  const variable = ts.isIdentifier(read) ? bindingOf(read) : undefined;
+  // TypeScript knows about writes within this function. Another function may run between the test and the store.
+  if (
+    ts.isIdentifier(read) &&
+    (!variable ||
+      !namesOf(variable.getSourceFile())
+        .get(variable.text)
+        ?.some(
+          (use) => assigned(use) && bindingOf(use) === variable && ts.findAncestor(use, ts.isFunctionLike) !== body,
+        ))
+  )
+    return;
   const name = read.getText();
   // ponytail: any use counts as a check, also if a real check follows the call. Few functions use the field, run other
   // code and then store the field, and a constant avoids it. Follow the control flow if that rejects too much.
   let used = false;
   let loop = read.pos;
-  const names = fieldsOnPath(read);
+  const names = ts.isPropertyAccessExpression(read) ? fieldsOnPath(read) : undefined;
   const visit = (node: ts.Node): ts.Node | undefined => {
     if (node.pos >= Math.max(loop, read.end)) return;
     if (ts.isIfStatement(node.parent) && node !== node.parent.expression && node.end <= read.pos)
@@ -1641,13 +1681,20 @@ function undoing(read: ts.PropertyAccessExpression, checker: ts.TypeChecker): ts
     if (used && ts.isIterationStatement(node, false) && node.end >= read.end) loop = Math.max(loop, node.end);
     const inner = ts.forEachChild(node, visit);
     if (inner) return inner;
-    const field = ts.isPropertyAccessExpression(node) && node.name.text === read.name.text ? node : undefined;
-    if (field && field !== read && field.getText() === name) used = true;
-    else if (used && node.end <= loop && ((field && field !== read && changed(field)) || runsCode(node, checker)))
-      return field || !names || mayChange(node, names, checker) ? node : undefined;
+    const field =
+      ts.isPropertyAccessExpression(read) && ts.isPropertyAccessExpression(node) && node.name.text === read.name.text
+        ? node
+        : undefined;
+    const same = variable ? ts.isIdentifier(node) && bindingOf(node) === variable : field && field.getText() === name;
+    if (same && node !== read) used = true;
+    else if (used && node.end <= loop) {
+      if (field && field !== read && changed(field)) return field;
+      if (mayRunGetter(node, checker, read)) return node;
+      if (runsCode(node, checker) && (!names || mayChange(node, names, checker))) return node;
+    }
   };
-  const body = ts.findAncestor(read, ts.isFunctionLike);
-  return body && visit(body);
+  const changedBy = visit(body);
+  return changedBy ?? (used && mayRunGetter(read, checker) ? read : undefined);
 }
 
 /** The type that the base class gives a field. `this.x = 1` in the constructor of a JavaScript class declares it again. */
@@ -1712,6 +1759,36 @@ function dereferencedArgument(value: ts.Expression, call: ts.CallExpression, che
   return false;
 }
 
+/** For a plain literal, a missing value in one member leaves the others intact. */
+function unaffected(value: ts.Expression, context: Context): string[] {
+  const { checker } = context;
+  let literal = value;
+  if (ts.isCallExpression(value) && ts.isIdentifier(value.expression)) {
+    const direct = called(value, checker);
+    if (!direct || direct.fn !== direct.declared || !ts.isFunctionDeclaration(direct.fn) || !direct.fn.body) return [];
+    const [line, ...rest] = direct.fn.body.statements;
+    if (rest.length || !line || !ts.isReturnStatement(line) || !line.expression) return [];
+    literal = line.expression;
+  }
+  if (!ts.isObjectLiteralExpression(literal)) return [];
+  const keys = new Set<string>();
+  const safe: string[] = [];
+  for (const member of literal.properties) {
+    if (!(ts.isPropertyAssignment(member) || ts.isShorthandPropertyAssignment(member)) || !ts.isIdentifier(member.name))
+      return [];
+    const key = member.name.text;
+    if (key === '__proto__' || keys.has(key)) return [];
+    keys.add(key);
+    const item = ts.isPropertyAssignment(member) ? member.initializer : member.name;
+    if (
+      !unsetSource(item, context, checker.getContextualType(item)) &&
+      !results(item, checker).some((result) => wrongResult(result, context))
+    )
+      safe.push(key);
+  }
+  return safe.length < keys.size ? safe : [];
+}
+
 /** The calls behind a value that can return another type than the declared one. */
 const wrongResults = (
   store: ts.Node,
@@ -1735,7 +1812,8 @@ const wrongResults = (
     const missing =
       !!(wanted.flags & ts.TypeFlags.Object) &&
       type.split(' | ').every((part) => ['undefined', 'null', declared].includes(part));
-    return [{ store, message, nullable: false, missing }];
+    const siblings = type === 'undefined' && value === result.value && !added ? unaffected(value, context) : [];
+    return [{ store, message, nullable: false, missing, ...(siblings.length && { unaffected: siblings }) }];
   });
 
 /** How a value that TypeScript accepts for a type can be wrong. */
@@ -1759,14 +1837,25 @@ export function hiddenIn(
   found.push(...wrongResults(node, value, context, added, target));
   const unset =
     !added && !checker.isTypeAssignableTo(checker.getUndefinedType(), target) && unsetSource(value, context, target);
-  if (unset) found.push({ store: node, message: unset, nullable: false });
+  if (unset) {
+    const siblings = ts.isObjectLiteralExpression(value) ? unaffected(value, context) : [];
+    found.push({ store: node, message: unset, nullable: false, ...(siblings.length && { unaffected: siblings }) });
+  }
+  found.push(...undoneChecks(node, value, target, checker));
+  return found;
+}
+
+/** A test of a previous value cannot justify a store or an argument that supplies a store. */
+function undoneChecks(node: ts.Node, value: ts.Expression, target: ts.Type, checker: ts.TypeChecker): HiddenMisfit[] {
+  const found: HiddenMisfit[] = [];
   for (const read of sources(value, checker)) {
-    const symbol = ts.isPropertyAccessExpression(read) && checker.getSymbolAtLocation(read.name);
+    if (!ts.isPropertyAccessExpression(read) && !ts.isIdentifier(read)) continue;
+    const symbol = ts.isIdentifier(read) ? nameSymbol(read, checker) : checker.getSymbolAtLocation(read.name);
     if (!symbol) continue;
     const declared = checker.getTypeOfSymbol(symbol);
     if (checker.isTypeAssignableTo(declared, target)) continue;
     if (!checker.isTypeAssignableTo(typeAt(read, checker), target)) continue;
-    const by = undoing(read as ts.PropertyAccessExpression, checker);
+    const by = undoing(read, checker);
     if (!by) continue;
     const rest = (declared.isUnion() ? declared.types : [declared]).filter(({ flags }) => !(flags & ts.TypeFlags.Null));
     found.push({
@@ -1825,7 +1914,14 @@ export function hiddenMisfits(file: ts.SourceFile, context: Context) {
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
       const code = checker.getResolvedSignature(node)?.declaration;
       const params = !code || builtIn(code) ? [] : code.parameters.filter(ts.isParameter);
-      for (const arg of node.arguments ?? []) if (params.length && !ts.isSpreadElement(arg)) argument(arg);
+      for (const arg of node.arguments ?? []) {
+        if (!params.length || ts.isSpreadElement(arg)) continue;
+        argument(arg);
+        if (!ts.isPropertyAccessExpression(arg) && !ts.isIdentifier(arg)) continue;
+        const target = checker.getContextualType(arg);
+        if (target)
+          for (const misfit of undoneChecks(arg, arg, target, checker)) found.push({ ...misfit, argument: true });
+      }
       const missing = params[node.arguments?.length ?? 0];
       if (
         missing?.name &&
