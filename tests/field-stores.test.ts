@@ -555,6 +555,8 @@ export function size(item: Item): number { return item.name.length; }`;
 
   const call = "size(merge({name:'a'}, {name:2} as any));";
   expect((await run({ 'main.ts': source + '\n' + call })).messages.join()).toContain('Field name');
+  const nested = source.replace('return copy as T;', 'if (object.recurse) ' + call + ' return copy as T;');
+  expect((await run({ 'main.ts': nested })).messages.join()).toContain('Field name');
   const importer = "import {size, merge} from './main'; " + call;
   const files = { 'main.ts': source, 'caller.ts': importer };
   expect((await run(files, Object.keys(files))).messages.join()).toContain('Field name');
