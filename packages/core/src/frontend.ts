@@ -2011,6 +2011,21 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
       ts.isIdentifier(call.expression.expression) &&
       writeOnlyMap(call.expression.expression, checker)
     ) {
+      if (call.expression.name.text === 'add') {
+        // WeakSet.add can throw on a primitive. A required Map parameter
+        // always has object identity and evaluating its name has no effects.
+        const key = call.arguments[0]!;
+        const arg = checker.getSymbolAtLocation(key)?.valueDeclaration;
+        if (
+          !arg ||
+          !ts.isParameter(arg) ||
+          arg.parent !== lowering.declaration ||
+          lowering.missing(key) ||
+          !lowering.mapOf(key)
+        )
+          fail(key, 'A private WeakSet can remember only a required Map parameter');
+        return [];
+      }
       // The arguments still run, including any bounds checks or preconditions.
       return call.arguments.map((arg, i) => ({
         loc: location(arg),

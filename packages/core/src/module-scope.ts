@@ -659,7 +659,7 @@ function otherUse(
   }
 }
 
-// An update can discard the old contents only when no other use reads or exposes the Map.
+// An update can discard the old contents only when no other use reads or exposes the Map or WeakSet.
 export function writeOnlyMap(use: ts.Identifier, checker: ts.TypeChecker) {
   const d = checker.getSymbolAtLocation(use)?.valueDeclaration;
   if (
@@ -678,10 +678,12 @@ export function writeOnlyMap(use: ts.Identifier, checker: ts.TypeChecker) {
     !made ||
     !ts.isNewExpression(made) ||
     made.arguments?.length ||
-    made.expression.getText() !== 'Map' ||
+    !['Map', 'WeakSet'].includes(made.expression.getText()) ||
     !globalObject(made.expression, checker)
   )
     return false;
+  const weak = made.expression.getText() === 'WeakSet';
+  if (weak && namesOf(d.getSourceFile()).has('eval')) return false;
   const name = d.name;
   const update = (id: ts.Identifier) => {
     const access = id.parent;
@@ -695,6 +697,7 @@ export function writeOnlyMap(use: ts.Identifier, checker: ts.TypeChecker) {
     )
       return false;
     const method = access.name.text;
+    if (weak) return method === 'add' && call.arguments.length === 1 && ts.isIdentifier(call.arguments[0]!);
     return (
       (method === 'set' || method === 'delete' || method === 'clear') &&
       call.arguments.length === { set: 2, delete: 1, clear: 0 }[method] &&
