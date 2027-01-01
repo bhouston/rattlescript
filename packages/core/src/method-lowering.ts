@@ -1847,7 +1847,19 @@ function lowerWith(
     const returnsVoid = !constructs && isVoid(method);
     const candidate = !expanded && !part && !isAsync(method) ? presentType(returned, checker) : undefined;
     const domain = arrayType(candidate, checker) ? nullableDomain(returned) : undefined;
-    const optionalArray = domain && arraySort(candidate, checker, policy, 'parameter');
+    // A returned field is a heap reference. Keep its null check on the same
+    // object as the field instead of asking the value model to copy its cells.
+    const returnsField =
+      domain &&
+      some(
+        method.body!,
+        (node) =>
+          ts.isReturnStatement(node) &&
+          !!node.expression &&
+          isAccess(unwrap(node.expression)) &&
+          ts.findAncestor(node, ts.isFunctionLike) === method,
+      );
+    const optionalArray = domain && !returnsField ? arraySort(candidate, checker, policy, 'parameter') : undefined;
     const presence = optionalArray && (nullableSort('boolean', domain!) as Nullable);
     const arrayResult = optionalArray ?? arraySort(returned, checker, policy);
     const last = method.body!.statements.at(-1);
