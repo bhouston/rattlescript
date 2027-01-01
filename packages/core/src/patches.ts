@@ -328,11 +328,87 @@ export function returnedBefore(use: ts.Identifier): ts.ClassLikeDeclaration | un
   return returned(own.body) ? own.parent : undefined;
 }
 
+/** A numeric wrapper can replace itself once by calling its own constructor with the flag cleared.
+ * Both paths give an instance with the same field. A subclass cannot rely on getting a subclass instance. */
+export function freshWrapper(cls: ts.ClassLikeDeclaration) {
+  if (
+    !ts.isClassDeclaration(cls) ||
+    !ts.isSourceFile(cls.parent) ||
+    !cls.name ||
+    cls.heritageClauses ||
+    decorated(cls) ||
+    assignable(cls)
+  )
+    return;
+  const ctor = constructorOf(cls);
+  if (
+    !ctor?.body ||
+    hasContractTag(ctor) ||
+    ctor.parameters.length !== 2 ||
+    ctor.parameters.some((p) => !ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken || decorated(p)) ||
+    cls.members.some((m) => m !== ctor && (!ts.isMethodDeclaration(m) || !ts.isIdentifier(m.name) || decorated(m)))
+  )
+    return;
+  const [input, flag] = ctor.parameters;
+  if (
+    (input!.type ?? ts.getJSDocType(input!))?.kind !== ts.SyntaxKind.NumberKeyword ||
+    (flag!.type ?? ts.getJSDocType(flag!))?.kind !== ts.SyntaxKind.BooleanKeyword
+  )
+    return;
+  const [store, branch, ...rest] = ctor.body.statements;
+  if (
+    !store ||
+    !ts.isExpressionStatement(store) ||
+    !branch ||
+    !ts.isIfStatement(branch) ||
+    rest.length ||
+    branch.elseStatement ||
+    !ts.isIdentifier(branch.expression) ||
+    bindingOf(branch.expression) !== flag!.name
+  )
+    return;
+  const write = store.expression;
+  if (
+    !ts.isBinaryExpression(write) ||
+    write.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !ts.isPropertyAccessExpression(write.left) ||
+    write.left.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+    !ts.isIdentifier(write.left.name) ||
+    !ts.isIdentifier(write.right) ||
+    bindingOf(write.right) !== input!.name
+  )
+    return;
+  if (ts.getJSDocType(store)?.kind !== ts.SyntaxKind.NumberKeyword) return;
+  const key = write.left.name.text;
+  if (key === '__proto__' || key === 'constructor' || cls.members.some((m) => m.name?.getText() === key)) return;
+  const arm = branch.thenStatement;
+  const line = ts.isBlock(arm) && arm.statements.length === 1 ? arm.statements[0]! : arm;
+  const value = ts.isReturnStatement(line) && line.expression;
+  if (
+    !value ||
+    !ts.isNewExpression(value) ||
+    !ts.isIdentifier(value.expression) ||
+    bindingOf(value.expression) !== cls.name ||
+    value.arguments?.length !== 2 ||
+    value.arguments[1]!.kind !== ts.SyntaxKind.FalseKeyword
+  )
+    return;
+  const arg = value.arguments[0]!;
+  if (
+    !ts.isPrefixUnaryExpression(arg) ||
+    arg.operator !== ts.SyntaxKind.MinusToken ||
+    !ts.isIdentifier(arg.operand) ||
+    bindingOf(arg.operand) !== input!.name
+  )
+    return;
+  return key;
+}
+
 /** Why the objects that `new` makes can be other ones than the class describes. */
 export function replaced(cls: ts.ClassLikeDeclaration, given = false): string | undefined {
   if (decorated(cls)) return `${nameOf(cls)} has a decorator, which can replace the class`;
   const body = constructorOf(cls)?.body;
-  if (body && returns(body, true) && !(given && returnsGiven(cls)))
+  if (body && returns(body, true) && !(given && (returnsGiven(cls) || freshWrapper(cls))))
     return `The constructor of ${nameOf(cls)} returns a value, which can be any object`;
 }
 
@@ -733,6 +809,8 @@ export const overrides = (cls: ts.ClassLikeDeclaration, { key, data, above }: Me
 export function strayThis(member: ts.ClassElement): string | undefined {
   const stray = (node: ts.Node): boolean => {
     if (node.kind === ts.SyntaxKind.SuperKeyword) return true;
+    if (node.kind === ts.SyntaxKind.ThisKeyword && ts.isNewExpression(node.parent) && node.parent.expression === node)
+      return false;
     if (node.kind === ts.SyntaxKind.ThisKeyword)
       return (
         !ts.isPropertyAccessExpression(node.parent) ||
@@ -749,6 +827,105 @@ export function strayThis(member: ts.ClassElement): string | undefined {
   return ts.forEachChild(member, stray)
     ? 'A static method can use this only to read a static field or to call a static method, as in this.size'
     : undefined;
+}
+
+/** A private counter initialized before any static code and written only by its own increment. */
+export function privateCounter({ cls, files, stored }: StaticScope, name: string) {
+  if (!stored || !cls.name || javascriptFile.test(cls.getSourceFile().fileName) || decorated(cls)) return;
+  const members = cls.members.filter((m) => isStaticMember(m) && m.name && memberKey(m.name) === name);
+  const method = members[0];
+  if (
+    members.length !== 1 ||
+    !method ||
+    !ts.isMethodDeclaration(method) ||
+    !method.body ||
+    method.parameters.length ||
+    decorated(method)
+  )
+    return;
+  const statements = method.body.statements;
+  const [first, second, last] = statements;
+  let read: ts.Expression, write: ts.Expression;
+  if (
+    statements.length === 1 &&
+    first &&
+    ts.isReturnStatement(first) &&
+    first.expression &&
+    ts.isPostfixUnaryExpression(first.expression) &&
+    first.expression.operator === ts.SyntaxKind.PlusPlusToken
+  ) {
+    read = write = first.expression.operand;
+  } else {
+    if (
+      statements.length !== 3 ||
+      !first ||
+      !ts.isVariableStatement(first) ||
+      !(first.declarationList.flags & ts.NodeFlags.Const) ||
+      first.declarationList.declarations.length !== 1 ||
+      !second ||
+      !ts.isExpressionStatement(second) ||
+      !ts.isBinaryExpression(second.expression) ||
+      second.expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !last ||
+      !ts.isReturnStatement(last) ||
+      !last.expression ||
+      !ts.isIdentifier(last.expression)
+    )
+      return;
+    const id = first.declarationList.declarations[0]!;
+    const sum = second.expression.right;
+    if (
+      !ts.isIdentifier(id.name) ||
+      !id.initializer ||
+      last.expression.text !== id.name.text ||
+      !ts.isBinaryExpression(sum) ||
+      sum.operatorToken.kind !== ts.SyntaxKind.PlusToken ||
+      !ts.isIdentifier(sum.left) ||
+      sum.left.text !== id.name.text ||
+      !ts.isNumericLiteral(sum.right) ||
+      sum.right.text !== '1'
+    )
+      return;
+    read = id.initializer;
+    write = second.expression.left;
+  }
+  if (
+    !ts.isPropertyAccessExpression(read) ||
+    !ts.isPropertyAccessExpression(write) ||
+    !ts.isIdentifier(read.expression) ||
+    bindingOf(read.expression) !== cls.name ||
+    !ts.isIdentifier(write.expression) ||
+    bindingOf(write.expression) !== cls.name ||
+    read.name.text !== write.name.text
+  )
+    return;
+  const key = read.name.text;
+  const field = cls.members[0];
+  if (
+    !field ||
+    !ts.isPropertyDeclaration(field) ||
+    !isStaticMember(field) ||
+    !(ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Private) ||
+    !ts.isIdentifier(field.name) ||
+    field.name.text !== key ||
+    !field.initializer ||
+    !ts.isNumericLiteral(field.initializer) ||
+    decorated(field) ||
+    cls.members.some((m) => m !== field && isStaticMember(m) && m.name && (memberKey(m.name) ?? key) === key)
+  )
+    return;
+  const target = write.expression;
+  for (const file of files) {
+    const writes = foreignWrites(file);
+    if (
+      writes.unnamed.length ||
+      writes.accessors.has(key) ||
+      writes.redefined.has(key) ||
+      writes.foreign.get(key)?.some((object) => object !== target)
+    )
+      return;
+  }
+  return cls.name.text + '.' + key;
 }
 
 /** What a search for the changes of static members looks at. An isolated check knows no types, so any object can be the class. */

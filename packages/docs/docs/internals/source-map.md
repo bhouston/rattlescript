@@ -76,7 +76,7 @@ Start at `lower` near the end of `frontend.ts`. It calls `lowerBody` for each fu
 | -------------------------------- | ------------------------------------------------------------------------------------ |
 | `lower-loops`                    | Loops and synchronous forEach callbacks that update scalar locals                    |
 | `lower-switch`                   | `switch`                                                                             |
-| `lower-locals`                   | Declarations and assignments                                                         |
+| `lower-locals`                   | Declarations and assignments, including conditional writes to scalar locals          |
 | `lower-updates`                  | `++`, `--`, `shift` and assignments as values, which run before or after a statement |
 | `lower-arrays`                   | Arrays and callbacks, including checked unary predicates in filter                   |
 | `typed-callbacks`                | The numeric types that the parameters and result of a callback declare               |

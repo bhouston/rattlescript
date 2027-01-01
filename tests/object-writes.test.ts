@@ -23,6 +23,27 @@ type Account = { value: bigint };
 export function inc(a: Account): void { a.value = a.value + 1n; }
 `;
 
+test('a write to the same boolean field of either union member', async () => {
+  await expectProofPair({
+    source: `interface ObjectState { type: 0; finalized: boolean }
+    interface ArrayState { type: 1; finalized: boolean }
+    /** @ensures target: state.finalized */
+    export function subject(state: ObjectState | ArrayState): void {
+      state.finalized = true;
+    }`,
+    property: 'state.finalized',
+    replacement: '!state.finalized',
+    witness: {},
+  });
+});
+
+test('a write cannot switch the tag and invalidate variant fields', async () => {
+  const source = `type State = { type: 0; finalized: boolean } | { type: 1; finalized: boolean; count: number };
+  /** @ensures true */
+  export function change(state: State): void { state.type = 1; }`;
+  expect(messages(await verify([save(source)]))).toEqual([expect.stringContaining('type is not a data field')]);
+});
+
 test('nullish field assignment fills an absent value', async () => {
   await expectProofPair({
     source: `type Counter = { count?: number };
@@ -686,8 +707,8 @@ const rejected: [name: string, body: string, message: string][] = [
   ],
   ['an object that can be null', 'export function f(a: Account | null): void { if (a) a.value = 1n; }', 'changed here'],
   [
-    'an instance of a class with a method',
-    'class Box { size = 1; get(): number { return 1; } }\nexport function f(b: Box): void { b.size = 2; }',
+    'an instance of a class with a protected method',
+    'class Box { size = 1; protected get(): number { return 1; } }\nexport function f(b: Box): void { b.size = 2; }',
     'Box is a class, and only its methods can change an instance',
   ],
   [
@@ -1462,4 +1483,19 @@ export function subject(rank: Rank, keys: readonly (keyof Rank)[]): number {
   });
   const unconstrained = source.replace('(keyof Rank)[]', 'string[]').replace('rank[key]', 'rank[key as keyof Rank]');
   expect(messages(await verify([save(unconstrained)])).join()).toContain('The value can be something other than');
+});
+
+test('a writer can change a public field of a class with a checked method', async () => {
+  await expectProofPair({
+    source: `export class Matrix {
+      a: number = 1;
+      /** @ensures one: this.a === 1 */
+      identity(): void { this.a = 1; }
+    }
+    /** @ensures target: Object.is(matrix.a, -scale) */
+    export function subject(matrix: Matrix, scale: number): void { matrix.a = -scale; }`,
+    property: 'Object.is(matrix.a, -scale)',
+    replacement: 'scale !== 2 || Object.is(matrix.a, scale)',
+    witness: { scale: '2' },
+  });
 });

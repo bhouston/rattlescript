@@ -448,6 +448,33 @@ export class Cart {
   200_000,
 );
 
+test('an own property guard excludes inherited dictionary values', async () => {
+  const source = `export class Labels {
+ private offsets:Record<string,number>={start:0}
+ /** @ensures Object.hasOwn(this.offsets,name) ? Object.is(result,this.offsets[name]) : result===undefined */
+ getLabel(name:string):number|undefined {
+   return Object.hasOwn(this.offsets,name) ? this.offsets[name] : undefined
+ }
+ }`;
+  expect(await check(source)).toEqual({ verified: ['Labels.getLabel'], messages: [] });
+  expect(await check(source.replace('private offsets', '#offsets').replaceAll('.offsets', '.#offsets'))).toEqual({
+    verified: ['Labels.getLabel'],
+    messages: [],
+  });
+  for (const invalid of [
+    source.replace(' : undefined', ' : 0'),
+    source.replace('? this.offsets[name]', '? 7'),
+    source.replace('return Object.hasOwn', 'return !Object.hasOwn'),
+    source.replace('return Object.hasOwn(this.offsets,name)', "return name==='toString'"),
+    source.replace('Object.is(result,this.offsets[name])', 'result===this.offsets[name]'),
+    source.replace('private offsets', 'offsets'),
+    source.replace('private offsets', 'other(){return this.offsets} private offsets'),
+    source.replace('start:0', 'get start(){return 0}'),
+    source.replace('Record<string,number>', 'Record<string,any>'),
+  ])
+    expect((await check(invalid)).verified, invalid).toEqual([]);
+});
+
 test('a named export leaves one class declaration for the subclass check (#2954)', async () => {
   const result = await check(`export class Clip { duration = 0 }
     type Entry = { node: Clip; offset: number }

@@ -479,7 +479,6 @@ export function classCaller(fn: ts.FunctionDeclaration) {
     !p.type ||
     !ts.isTypeReferenceNode(p.type) ||
     !ts.isIdentifier(p.type.typeName) ||
-    !p.type.typeArguments?.length ||
     p.initializer ||
     p.dotDotDotToken ||
     p.questionToken
@@ -490,8 +489,11 @@ export function classCaller(fn: ts.FunctionDeclaration) {
   if (
     !cls ||
     !ts.isClassDeclaration(cls) ||
-    cls.typeParameters?.length !== 1 ||
-    cls.typeParameters[0]!.constraint?.kind !== ts.SyntaxKind.StringKeyword ||
+    (cls.typeParameters
+      ? cls.typeParameters.length !== 1 ||
+        cls.typeParameters[0]!.constraint?.kind !== ts.SyntaxKind.StringKeyword ||
+        !p.type.typeArguments?.length
+      : !!p.type.typeArguments) ||
     !plainClass(cls) ||
     unsupportedMember(cls)
   )
@@ -674,6 +676,18 @@ export function classesAsJavaScript(
     modifiers(cls);
     // `implements` has no effect at run time. The base class keeps its name, without type arguments.
     const twin = program.statements[source.statements.indexOf(cls)] as ts.ClassDeclaration;
+    // An explicit empty body lets the ordinary constructor lowering run the instance initializers.
+    const createsSelf = (node: ts.Node): boolean =>
+      (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === cls.name?.text) ||
+      !!ts.forEachChild(node, createsSelf);
+    if (
+      !cls.heritageClauses?.some((c) => c.token === ts.SyntaxKind.ExtendsKeyword) &&
+      !cls.members.some(ts.isConstructorDeclaration) &&
+      cls.members.some((m) => ts.isMethodDeclaration(m) && isStaticMember(m) && createsSelf(m))
+    ) {
+      const start = cls.members.pos;
+      edits.push({ start, end: start, text: 'constructor() {}\n' });
+    }
     const scalar = scalarIn(checker.getTypeAtLocation(twin), checker);
     if (scalar) document(cls, ['@scalar ' + scalar]);
     for (const [i, clause] of (cls.heritageClauses ?? []).entries())

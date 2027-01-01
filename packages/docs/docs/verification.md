@@ -105,6 +105,7 @@ The rest of this section lists the special cases by topic. Read the topics that 
 ### Callers and the values they pass
 
 - **Callers.** Code that VerifyScript does not check must pass arguments of the declared types that satisfy each `@requires`. This includes top-level code of the same file, such as `const start = clamp(input)`. A plain `.d.ts` signature does not enforce these obligations. Arrays must be dense and stable, with elements of the declared type.
+- **Constructor parameters.** A supplied `new (value: number) => Date` must return a Date if construction succeeds. It can throw, return an existing Date or choose any time. The verifier checks a terminal construction in a standalone function and refuses checked calls to that function.
 - **Records.** The fields of a record parameter are assumed to be own data properties whose values no other code changes during the call. See [pass a record](vts/records.md#pass-a-record).
 - **Tests of an unknown value.** `x instanceof Date` and `Array.isArray(x)` have the same answer each time a function asks, and are false for `null` and other primitive values. So no code may change the prototype of a tested object or of a platform class, or the `Symbol.hasInstance` of a platform class, between two tests, or pass a `Proxy` whose handler does so. A test of a global, `typeof X === 'undefined'`, has one answer for the whole run. With `--isolated`, a function with `instanceof` is rejected if its file mentions `hasInstance`. Proofs do not cover [`document.all` and revoked proxies](supported/values.md#values-of-any-type).
 - **The `length` of a value of type `unknown` or `any`.** It is assumed to be a data property whose value does not change during the call.
@@ -144,6 +145,24 @@ The second command enables an experimental check. You can also set `strictStores
 Strict stores tracks fresh local objects by default. For example, in a function with `const tmp = { x: 0 }; const alias = tmp; alias.x = value;`, the write cannot change a caller’s `point.x`. The experiment checks all uses of the local object. Returning it, capturing it or writing a new key keeps the ordinary strict check. Writes to `this.x` and caller-supplied parameters still count.
 
 The check is off by default. It adds no runtime guards and considers only the program that you give it. The other assumptions above still apply.
+
+### What strict stores cost in a paired check
+
+The [strict stores experiment](https://github.com/bhouston/verifyscript/actions/runs/52889197013) checked the same contracted source in 59 projects with the option off and on. The default check proved 4,429 declarations and the strict check proved 3,229. Strict checking lost 1,200 proofs (27.1%) and gained none. Among methods and accessors, it retained 74 of 863 proofs. A lost proof means that the checker could no longer establish a claim. It does not show that the claim is false.
+
+| First reported reason                       | All lost proofs | Of which methods or accessors |
+| ------------------------------------------- | --------------: | ----------------------------: |
+| Nonliteral store                            |             585 |                           396 |
+| Indirect field                              |             198 |                           186 |
+| Call with an untracked receiver or argument |             156 |                           116 |
+| Nested record                               |             132 |                             0 |
+| Field without a literal initializer         |              97 |                            72 |
+| No matching diagnostic                      |              22 |                            19 |
+| Untracked expression                        |               7 |                             0 |
+| Conflicting literal types                   |               3 |                             0 |
+| **Total**                                   |       **1,200** |                       **789** |
+
+The [project results](https://github.com/bhouston/verifyscript/pull/2470) count each file and qualified name with a nontrivial postcondition once per project. The last column uses qualified method and accessor names, ignoring file suffixes used to distinguish duplicates. A proof can have several blockers. The table associates each loss with its first matching diagnostic in the run's `strict-stores.json` report. The separate Three.js workflow was outside the comparison. These numbers describe the linked run. To measure another set of projects, see [Measuring the effect of strict stores](https://github.com/bhouston/verifyscript/blob/main/studies/expansion/README.md#measuring-the-effect-of-strict-stores).
 
 ## Explore aliases at runtime
 
