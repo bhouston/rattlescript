@@ -525,6 +525,11 @@ export function classesAsJavaScript(
     if (doc) edits.push({ start: doc.end - 2, end: doc.end - 2, text: '\n' + lines + ' ' });
     else edits.push({ start: node.getStart(), end: node.getStart(), text: '\n/**\n' + lines + ' */\n' });
   }
+  const literals = (node: ts.TypeNode | undefined) => {
+    if (!node) return;
+    const item = checker.getTypeFromTypeNode(node);
+    if (item.isUnion() && item.types.every((t) => t.isStringLiteral())) return item.types.map((t) => t.value);
+  };
   const classArrays = new Set<ts.TypeAliasDeclaration>();
   // A union of numeric literals can use the number heap. A read may give any number.
   function numericArray(same: ts.TypeNode | undefined) {
@@ -603,6 +608,20 @@ export function classesAsJavaScript(
   // JavaScript cannot parse type arguments in an expression, as in new Map<string, number>().
   // `same` is the node in the program, because only that one has types. The source can be another parse of the text.
   function typeSyntax(node: ts.Node, same: ts.Node) {
+    if (
+      ts.isAsExpression(node) &&
+      ts.isAsExpression(same) &&
+      ts.isIdentifier(same.expression) &&
+      ts.isCallExpression(same.parent) &&
+      ts.isPropertyAccessExpression(same.parent.expression) &&
+      same.parent.expression.name.text === 'includes' &&
+      ts.isReturnStatement(same.parent.parent) &&
+      ts.isPropertyAccessExpression(same.parent.expression.expression) &&
+      same.parent.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+      literals(same.type) &&
+      checker.getTypeAtLocation(same.expression).flags === ts.TypeFlags.String
+    )
+      remove(node, node.expression.end);
     if (ts.isNonNullExpression(node) && idle(same as ts.NonNullExpression, checker)) remove(node, node.expression.end);
     if (
       (ts.isCallOrNewExpression(node) ||
@@ -743,7 +762,49 @@ export function classesAsJavaScript(
       }
       if (method.type) {
         const record = ts.isMethodDeclaration(same) ? freshResult(same, checker) : undefined;
-        tags.push('@returns {' + (record ?? numericArray(same.type) ?? annotation(method.type, same.type)) + '}');
+        const array = arrayType(same.type, checker);
+        const strings =
+          ts.isMethodDeclaration(same) && isStaticMember(same) && array?.readonly && literals(array.element);
+        const predicate =
+          ts.isMethodDeclaration(same) &&
+          isStaticMember(same) &&
+          same.body?.statements.length === 1 &&
+          ts.isReturnStatement(same.body.statements[0]!) &&
+          same.type &&
+          ts.isTypePredicateNode(same.type) &&
+          !same.type.assertsModifier &&
+          ts.isIdentifier(same.type.parameterName)
+            ? same.type
+            : undefined;
+        const types = predicate && literals(predicate.type);
+        if (
+          types &&
+          predicate &&
+          types.every((s) => /^[a-zA-Z0-9_-]+$/.test(s)) &&
+          same.parameters.some(
+            (p) =>
+              !p.initializer &&
+              !p.questionToken &&
+              p.name.getText() === predicate.parameterName.getText() &&
+              p.type?.kind === ts.SyntaxKind.StringKeyword,
+          )
+        ) {
+          tags.push(
+            '@returns {boolean}',
+            '@ensures result === (' +
+              types
+                .map((value) => 'old(' + predicate.parameterName.getText() + ') === ' + JSON.stringify(value))
+                .join(' || ') +
+              ')',
+          );
+        } else
+          tags.push(
+            '@returns {' +
+              (strings
+                ? 'readonly string[]'
+                : (record ?? numericArray(same.type) ?? annotation(method.type, same.type))) +
+              '}',
+          );
         remove(method.type, method.type.getFullStart() - 1);
       }
       document(method, tags);

@@ -1004,6 +1004,8 @@ For a readonly array of a type parameter in a generic class, `annotated` in `met
 
 `context` in `ts-classes.ts` retains top-level numeric constants for TypeScript methods, including static methods. Their initializers can use literals and closed arithmetic, the same expressions accepted for helper defaults. A copied initializer cannot depend on a name that the projection drops.
 
+`staticStrings` in `patches.ts` recognizes a private static readonly array of string literals. It checks for replacement, subclass shadowing and uses that could expose the mutable array. For a direct spread into a fresh array, `method-lowering.ts` returns the literal elements. For a direct call to `includes` on a string parameter it compares the parameter with each element. The TypeScript projection adds a postcondition for a string literal union predicate, so membership must agree in both directions with the declared type.
+
 For a TypeScript field or method result written as `Array<D>`, `numericArray` in `ts-classes.ts` uses `Array<number>` if TypeScript resolves `D` to a union of numeric literals. This keeps the identity and length of the array. A read may give any number, so a proof cannot rely on membership in the union.
 
 For a class field with a numeric inline record type, `checkRecordRange` in `methods.ts` checks the literal initializers and possible stores to each narrow numeric property before the method can rely on its range. The check uses property names across files because a plain record may have aliases.
