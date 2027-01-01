@@ -490,7 +490,9 @@ export function guardExports(
         }),
       );
   for (const fn of functions)
-    if (fn.rowInputs || fn.records?.some((r) => rowSort(r.sort)))
+    if (fn.params.some((p) => p.name.includes('.#symbol:')))
+      diagnostics.push(parsed.original({ ...fn.loc, message: 'Checked exports do not support symbol-keyed fields' }));
+    else if (fn.rowInputs || fn.records?.some((r) => rowSort(r.sort)))
       diagnostics.push(parsed.original({ ...fn.loc, message: 'Checked exports do not support matrix parameters' }));
     else if (fn.rows)
       diagnostics.push(parsed.original({ ...fn.loc, message: 'Checked exports do not support nested array results' }));

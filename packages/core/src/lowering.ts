@@ -252,6 +252,9 @@ export interface ObjectForms {
 export type PageChange = 'state' | 'page';
 
 export interface Signature {
+  /** A warning or error factory supplies an opaque call. */
+  notification?: boolean;
+  opaqueAsync?: Map<ts.Statement, ts.Expression | undefined>;
   /** The result can depend on data on the function itself, outside the arguments. */
   readsFunctionFields?: boolean;
   filled?: ReturnType<typeof filledRecord>;
@@ -1162,6 +1165,7 @@ export class Lowering {
       fail(node, 'A generic key can select a getter with unknown effects. Pass the lookup result as a parameter');
     if (signature?.fn.rowInputs && node) fail(node, 'Calls taking nested arrays are unsupported');
     if (signature?.fn.rows && node) fail(node, 'Calls returning nested arrays are unsupported');
+    if (signature?.opaqueAsync && node) fail(node, 'Checked code cannot call an async function with an opaque input');
     // A JSX presence flag cannot be exposed as a scalar to another function.
     if (signature?.jsxFactory && node) fail(node, 'Calls to JSX components are unsupported');
     if (signature?.fn.generator && node && (!signature.fn.promise || signature.fn.fields))
@@ -1172,6 +1176,8 @@ export class Lowering {
         `${node.getText()} is an async generator. Read its values with for await (const item of ${node.getText()}(...))`,
       );
     if (signature?.fn.buckets && node) fail(node, 'Calls returning maps of arrays are unsupported');
+    if (signature?.notification && node)
+      fail(node, 'A warning or error factory can run arbitrary code. Checked code cannot call this function');
     if (signature?.dynamicConstruction && node)
       fail(node, 'A dynamic constructor can run arbitrary code. Checked code cannot call this function');
     if (signature?.fn.page && node)

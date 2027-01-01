@@ -6582,7 +6582,7 @@ class Execution {
           leak.loc,
           leak.path,
         );
-    // An explicit false guarantee asks us to prove that there is no normal return.
+    // For a literal boolean contract on a never helper, prove that there is no normal return.
     // Keep every check in the throw expression and check the fallthrough path as usual.
     const guarantee = fn.ensures.length === 1 && fn.ensures[0]!.expr;
     const noReturn =
@@ -6592,7 +6592,7 @@ class Execution {
       throws &&
       guarantee &&
       guarantee.kind === 'literal' &&
-      guarantee.value === false;
+      typeof guarantee.value === 'boolean';
     if (noReturn)
       exits.push({ loc, env: inner, path: fallthrough, result: { sort: 'boolean', z: this.ctx.Bool.val(true) } });
     if (!exits.length)
