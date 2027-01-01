@@ -44,7 +44,7 @@ export function element(slot: Slot, view: ViewName) {
       ? { sort: 'float64' }
       : view === 'Float32Array'
         ? { sort: 'float32' }
-        : { sort: 'number', refinement: view };
+        : { sort: 'number', refinement: view === 'DataView' ? 'Uint8Array' : view };
   const key = view === 'Float64Array' ? '#view cells' : `#${view} cells`;
   slot(key, declared);
   return { key, declared };
@@ -233,6 +233,7 @@ const all = (...tests: Expr[]) => tests.reduce((a, b) => binary('&&', a, b));
 
 /** The number that a view stores for a value, which the result can repeat. */
 export function converted(view: ViewName, value: Typed, node: ts.Node): Expr {
+  if (view === 'DataView') fail(node, 'Use a DataView setter instead of an indexed store');
   const { expr } = value;
   const { loc } = expr;
   const number = (n: number, floating = false): Expr => ({ kind: 'literal', value: n, floating, loc });

@@ -658,7 +658,8 @@ export function objectChangers(
         const target = written(node);
         // A typed array can share its elements with every other one, and a new one has an identity.
         if (ts.isExpression(node) && newViewOf(node, checker)) return true;
-        if (ts.isExpression(node) && /^(?:fill|set)$/.test(viewCall(node, checker)?.method ?? '')) return true;
+        if (ts.isExpression(node) && /^(?:fill|set|setUint32)$/.test(viewCall(node, checker)?.method ?? ''))
+          return true;
         if (target && ts.isElementAccessExpression(target) && viewOf(checker.getTypeAtLocation(target.expression)))
           return true;
         if (target && (ts.isArrayLiteralExpression(target) || ts.isObjectLiteralExpression(target)))
@@ -710,9 +711,17 @@ const copyName = (name: string) => name + ' (body)';
 function readView(lowering: Lowering, access: Access, scope: Scope, mode: Mode, object: Expr, view: ViewName): Typed {
   const loc = location(access);
   if (ts.isPropertyAccessExpression(access)) {
-    if (access.name.text !== 'length') fail(access, `Read the length or an element of the ${view}`);
+    const key = access.name.text;
+    if (
+      view === 'DataView' ? key !== 'byteLength' : key !== 'length' && !(key === 'byteLength' && view === 'Uint8Array')
+    )
+      fail(
+        access,
+        view === 'DataView' ? 'Read byteLength of the DataView' : `Read the length or an element of the ${view}`,
+      );
     return { sort: 'number', expr: { kind: 'field', object, field: 'length', entry: mode.entry, loc } };
   }
+  if (view === 'DataView') fail(access, 'Read byteLength of the DataView');
   const { key, declared } = element(() => {}, view);
   const index = lowering.expected(access.argumentExpression, scope, mode, 'number');
   return { sort: declared.sort as Sort, expr: { kind: 'field', object, field: key, index, entry: mode.entry, loc } };
@@ -1911,6 +1920,8 @@ export class ObjectWrites {
         const target = written(node);
         if (target && ts.isElementAccessExpression(target) && shares(target.expression)) return true;
         const call = ts.isExpression(node) ? viewCall(node, checker) : undefined;
+        // Even a newly constructed DataView can write into the slice's backing storage.
+        if (call?.view === 'DataView' && call.method === 'setUint32') return true;
         if (call && /^(?:fill|set)$/.test(call.method) && shares(call.owner)) return true;
         const callee = calleeOf(node, checker);
         return !!callee && this.changing.has(callee);
@@ -1925,6 +1936,35 @@ export class ObjectWrites {
       const zero: Expr = { kind: 'literal', value: 0, loc };
       const make = (size: Expr, shared?: { object: Expr; index: Expr }) =>
         newView(name, view, size, loc, (field, declared) => this.declareField(field, declared), shared);
+      if (view === 'DataView') {
+        const args = ts.isNewExpression(node) && node.arguments;
+        const expected = 'Use new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength) with one Uint8Array';
+        if (!args || args.length !== 3) fail(node, expected);
+        const fields = ['buffer', 'byteOffset', 'byteLength'];
+        const owners = args.map((arg, i) => {
+          if (
+            !ts.isPropertyAccessExpression(arg) ||
+            arg.questionDotToken ||
+            arg.name.text !== fields[i] ||
+            !ts.isIdentifier(arg.expression)
+          )
+            return fail(arg, expected);
+          return arg.expression;
+        });
+        const bytes = owners[0]!;
+        if (
+          !owners.every((id) => checker.getSymbolAtLocation(id) === checker.getSymbolAtLocation(bytes)) ||
+          !refers(lowering, bytes, scope)
+        )
+          fail(node, expected);
+        const source = object(lowering, bytes, scope, {}).value;
+        if ((source.object as Reference).view !== 'Uint8Array') fail(bytes, expected);
+        this.declareView(view);
+        return [
+          { kind: 'const', name, expr: { kind: 'new', loc }, loc },
+          { kind: 'write', object: made, field: 'length', value: lengthOf(source.expr), loc },
+        ];
+      }
       if (zeroBuffer(node, checker)) return make(lowering.expected(node.arguments[0]!, scope, {}, 'number'));
       const call = viewCall(node, checker);
       if (call) {
@@ -2009,6 +2049,29 @@ export class ObjectWrites {
         ];
       }
       const call = viewCall(node, checker);
+      if (call?.view === 'DataView' && call.method === 'setUint32') {
+        const [offset, value, little] = call.node.arguments;
+        if (call.optional || !offset || !value || call.node.arguments.length > 3)
+          fail(node, 'Expected setUint32(offset, value, littleEndian?)');
+        const loc = location(node);
+        const { before, save } = steps(loc);
+        const target = save(object(lowering, call.owner, scope, {}).value.expr);
+        const index = save(lowering.expected(offset, scope, {}, 'number'));
+        save(lowering.expected(value, scope, {}, 'float64'));
+        if (little) save(lowering.expected(little, scope, {}, 'boolean'));
+        // Other views can share the same bytes. A write to the DataView cells invalidates their contents.
+        return [
+          ...before,
+          {
+            kind: 'write',
+            object: target,
+            field: this.declareView('DataView').key,
+            index,
+            count: { kind: 'literal', value: 4, loc },
+            loc,
+          },
+        ];
+      }
       if (!call || !/^(?:fill|set)$/.test(call.method)) return;
       const { view, optional } = call;
       const [first, ...others] = call.node.arguments;

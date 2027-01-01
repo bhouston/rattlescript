@@ -212,11 +212,25 @@ function readDeclarations(path: string) {
 }
 
 // Choose the contract packs of the platform and of the project's declaration files.
-function selectPacks(ambient: string[], config: Settings) {
+function selectPacks(ambient: string[], config: Settings, files: string[]) {
   const approved = config.approvedContracts && approvals(config.approvedContracts);
   const bundled = platformPacks(config.compilerOptions).flatMap((name) =>
     bundledFiles(name, () => contractFiles(name)),
   );
+  // In isolated JavaScript the graphics interface name in JSDoc identifies the host type
+  // even without a DOM lib. Only expose the scalar graphics contracts, subject to approval.
+  if (
+    config.projected &&
+    !config.classesOnly &&
+    !config.compilerOptions?.lib &&
+    !bundled.some((path) => basename(path) === 'webgl.d.ts') &&
+    files.some((path) => javascriptFile.test(path) && /@param\s*\{\s*(?:GPU|WebGL)/.test(ts.sys.readFile(path) ?? ''))
+  ) {
+    const graphics = bundledFiles('dom', () => contractFiles('dom')).filter((path) =>
+      /^web(?:gl(?:-extensions)?|gpu)\.d\.ts$/.test(basename(path)),
+    );
+    bundled.push(...graphics);
+  }
   // The contracts of project declaration files, by path.
   const projectPacks = new Map<string, ts.SourceFile>();
   const projectDeclarations = new Set(ambient.flatMap(contractFiles));
@@ -794,7 +808,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
   // in for the imports and local types that it leaves out.
   const { exactOptionalPropertyTypes } = config.compilerOptions ?? {};
   const options = checkerOptions(config.projected ? { exactOptionalPropertyTypes } : config.compilerOptions);
-  const packs = selectPacks(ambient, config);
+  const packs = selectPacks(ambient, config, files);
   diagnostics.push(...packs.diagnostics);
   const { program, others, calls, packSources, annotations, ...rewritten } = rewriteProgram(
     { files, others: otherFiles, ambient, proposed: roots[0], native, loadProof },

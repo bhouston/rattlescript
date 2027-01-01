@@ -909,3 +909,171 @@ export function methodCall(
     expr: { loc, kind: 'read', name: bound, method, offset, littleEndian, spec, guard: guardOf(lowering, bound) },
   };
 }
+
+function constantGetter(descriptor: ts.ObjectLiteralExpression): boolean {
+  const getter = descriptor.properties.at(0);
+  if (
+    descriptor.properties.length !== 1 ||
+    !getter ||
+    !ts.isPropertyAssignment(getter) ||
+    !ts.isIdentifier(getter.name) ||
+    getter.name.text !== 'get'
+  )
+    return false;
+  const read = getter.initializer;
+  return (
+    ts.isArrowFunction(read) &&
+    !read.parameters.length &&
+    !read.modifiers &&
+    [
+      ts.SyntaxKind.TrueKeyword,
+      ts.SyntaxKind.FalseKeyword,
+      ts.SyntaxKind.StringLiteral,
+      ts.SyntaxKind.NumericLiteral,
+    ].includes(read.body.kind)
+  );
+}
+
+function descriptorValue(descriptor: ts.ObjectLiteralExpression): ts.Expression | undefined {
+  let value: ts.Expression | undefined;
+  for (const p of descriptor.properties) {
+    if (!(ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) || !ts.isIdentifier(p.name)) return;
+    if (p.name.text === 'value' && !value) value = ts.isShorthandPropertyAssignment(p) ? p.name : p.initializer;
+    else if (
+      !['configurable', 'enumerable', 'writable'].includes(p.name.text) ||
+      !ts.isPropertyAssignment(p) ||
+      ![ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword].includes(p.initializer.kind)
+    )
+      return;
+  }
+  return value;
+}
+
+// A fresh object may gain an unobserved getter immediately before it is returned. A dictionary can
+// receive a string when it is otherwise unused and only scalar arguments remain visible to the proof.
+export function defineProperty(lowering: Lowering, call: ts.CallExpression, scope: Scope): Stmt[] | undefined {
+  const { checker, declaration, fn } = lowering;
+  const method = call.expression;
+  if (
+    !ts.isPropertyAccessExpression(method) ||
+    method.name.text !== 'defineProperty' ||
+    !platformGlobal(method.expression, checker) ||
+    method.expression.text !== 'Object'
+  )
+    return;
+  const target = call.arguments[0]!;
+  const key = call.arguments[1]!;
+  const descriptor = call.arguments[2]!;
+  const name = 'Object.defineProperty';
+  const reject = () =>
+    fail(
+      call,
+      'Object.defineProperty needs an extra constant getter on a new object or a string value on a write-only dictionary, immediately before return',
+    );
+  if (
+    call.arguments.length !== 3 ||
+    call.questionDotToken ||
+    method.questionDotToken ||
+    !ts.isIdentifier(target) ||
+    !ts.isObjectLiteralExpression(descriptor) ||
+    !declaration.body ||
+    !ts.isBlock(declaration.body) ||
+    lowering.methods ||
+    lowering.outer ||
+    fn.expanded ||
+    fn.spec ||
+    fn.lemma ||
+    fn.promise ||
+    fn.generator ||
+    fn.callback ||
+    fn.page
+  )
+    return reject();
+  const lines = declaration.body.statements;
+  const last = lines.at(-1);
+  const binding = checker.getSymbolAtLocation(target)?.valueDeclaration;
+  if (!last || !ts.isReturnStatement(last) || !last.expression || lines.at(-2) !== call.parent || !binding)
+    return reject();
+  const otherUse = (node: ts.Node): boolean =>
+    (ts.isIdentifier(node) && node.text === target.text && node !== target) || !!ts.forEachChild(node, otherUse);
+  const args: Expr[] = [];
+  if (ts.isVariableDeclaration(binding)) {
+    const literal = binding.initializer;
+    const result = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(declaration)!);
+    if (
+      lines.at(-3) !== binding.parent.parent ||
+      !ts.isVariableDeclarationList(binding.parent) ||
+      binding.parent.declarations.length !== 1 ||
+      !(binding.parent.flags & ts.NodeFlags.Const) ||
+      !literal ||
+      !ts.isObjectLiteralExpression(literal) ||
+      !ts.isStringLiteralLike(key) ||
+      result.isUnion() ||
+      checker.getIndexInfosOfType(result).length ||
+      checker.getPropertyOfType(result, key.text) ||
+      !ts.isIdentifier(last.expression) ||
+      checker.getSymbolAtLocation(last.expression)?.valueDeclaration !== binding ||
+      literal.properties.some(
+        (p) =>
+          !(ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) ||
+          !(ts.isIdentifier(p.name) || ts.isStringLiteralLike(p.name)) ||
+          p.name.text === key.text ||
+          p.name.text === '__proto__',
+      ) ||
+      !constantGetter(descriptor)
+    )
+      return reject();
+  } else if (ts.isParameter(binding) && binding.parent === declaration) {
+    const type = binding.type;
+    if (
+      !type ||
+      !ts.isTypeReferenceNode(type) ||
+      !ts.isIdentifier(type.typeName) ||
+      type.typeName.text !== 'Record' ||
+      !builtIn(checker.getSymbolAtLocation(type.typeName)?.declarations?.[0]) ||
+      type.typeArguments?.length !== 2 ||
+      !type.typeArguments.every((t) => t.kind === ts.SyntaxKind.StringKeyword) ||
+      declaration.parameters.some(
+        (p) =>
+          p !== binding &&
+          !(
+            checker.getTypeAtLocation(p).flags &
+            (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.BigIntLike)
+          ),
+      ) ||
+      ts.forEachChild(declaration.body, otherUse)
+    )
+      return reject();
+    const value = descriptorValue(descriptor);
+    if (!value) return reject();
+    args.push(
+      lowering.expected(key, scope, executable, 'string'),
+      lowering.expected(value, scope, executable, 'string'),
+    );
+  } else return reject();
+  fn.standaloneEffect = 'defines a property';
+  const loc = location(call);
+  return [
+    {
+      kind: 'external',
+      receiver: 'Object',
+      args,
+      loc,
+      spec: {
+        name,
+        params: args.map((_, i) => ({ name: i ? 'value' : 'key', sort: 'string' })),
+        fields: new Set(),
+        float64: false,
+        sort: 'void',
+        requires: [],
+        ensures: [],
+        throws: true,
+        declaration: {
+          name,
+          ...loc,
+          declaration: 'Defining one property on an ordinary object leaves its other fields unchanged.',
+        },
+      },
+    },
+  ];
+}
