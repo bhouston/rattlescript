@@ -954,6 +954,20 @@ For a returned record with optional fields and a single final spread, `recordRes
 
 `mergedLocal` in `lower-records.ts` lowers a `const` with an object spread to one constant for each scalar field, in the order of the members. For a nested object literal, `conditionalField` recognizes a spread such as `...(proof ? { proof } : {})`. The new optional scalar field must have no other definition. `recordArgument` evaluates the field only on the true branch and supplies `undefined` on the other. A spread from a structural type drops every earlier field that its type does not declare. Where an optional field reads as `undefined`, an unknown boolean decides whether it replaces the earlier value.
 
+In `lower-calls.ts`, a record parameter can supply required Set fields of the same element type to another function. The caller already has the Set invariants on those arrays. A fresh record or an array cast to a Set cannot establish them through ordinary field projection.
+
+In `shapes.ts`, `arrayInputs` marks the ordered values of a Set field even when an object binding pattern renames it. An optional field keeps a separate presence flag, so `has` reads the values only on the branch where the Set exists.
+
+In `lower-locals.ts`, a local constant naming a Map field of a record parameter keeps the same entry arrays and presence flag. Taking the reference requires the enclosing record to exist. Reading an entry also requires the Map to exist.
+
+In `declared-sorts.ts`, `setSort` represents elements of `Set<unknown>` with the unconstrained generic domain. It includes null, undefined, NaN and both zeros. This preserves the existing Set key comparison without assuming a specific scalar type.
+
+For a checked Map parameter whose value type lists string literals, `mapShape` attaches that list to the value array. Each call must prove the restriction for every stored value. A missing key can still yield undefined.
+
+In `lower-records.ts`, `entryProjections` checks that an arrow callback reads an entry only at literal positions zero and one. These reads share the iterator position of the destructuring form. The pair itself cannot escape or be compared for identity. For a callback constant initialized by `map.get(key)` with object values, `callbackBody` in `lower-arrays.ts` binds the position and presence checks from `behindOptional` inside the callback expression.
+
+In `lower-arrays.ts`, `uniqueArray` lowers `[...new Set(xs)]` and `Array.from(new Set(xs))` to a filter that retains the first occurrence of each value. A bounded quantifier compares the element with every earlier one. It accepts string, bigint and boolean arrays, where strict equality and SameValueZero agree.
+
 A Map parameter or field is an array of entries with the fields `key` and `value` (`mapShape`). A value that is an object has its fields below `value` (`valueShape`). `mapValue` in `lower-records.ts` gives `m.get(k)` the path to that object at the position of the key, behind an entry that can be missing.
 
 `identityMaps` in `declared-sorts.ts` recognizes top-level object-to-object map parameters. `frontend.ts` represents the key and value arrays, the corresponding parameter types and the result with the same opaque sort. It excludes numbers, null and undefined, so SameValueZero on keys is reference equality. A missing entry still yields undefined. The ordinary Map lookup handles `get` and `has`. For weak maps these operations observe only keys held by the caller. The checker exposes no enumeration or size. A required readonly field is a function of the identity in `generic-fields.ts`, so equal identities give equal field values while equal fields imply nothing about identity.
