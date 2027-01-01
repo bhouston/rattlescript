@@ -735,8 +735,8 @@ export function classesAsJavaScript(
   text += context(source, program, checker, kept, importClass, classArrays);
   return {
     text,
-    problems,
     emitterBases: emitterBases(program, checker),
+    problems,
     hasContracts: classes.some(contractClass),
     origin(offset: number) {
       const segment = segments.findLast((s) => s.from <= offset)!;

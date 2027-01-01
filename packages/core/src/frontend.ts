@@ -794,6 +794,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   // The variable can also hold null or undefined, and an assignment has the type of the value alone.
   if (updated) return isAssignment(node) ? narrowed(lowering, node, updated, mode) : updated;
   if (use.position) return recordCall(lowering, node as ts.CallExpression, scope, mode)!;
+  const ofModule = moduleVariable(lowering, node, scope, mode);
+  if (ofModule) return ofModule;
   if (ts.isCallExpression(node) && providerCall(lowering.declaration, checker) === node) {
     if (lowering.proofContext(mode) || lowering.fn.spec || lowering.fn.lemma || (!float64 && !mixed))
       fail(node, 'A replaceable module function needs executable float64 code');
@@ -824,8 +826,6 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       },
     };
   }
-  const ofModule = moduleVariable(lowering, node, scope, mode);
-  if (ofModule) return ofModule;
   const methodThere = methodTest(node, checker);
   if (methodThere !== undefined)
     return { sort: 'boolean', expr: { kind: 'literal', value: methodThere, loc: location(node) } };
