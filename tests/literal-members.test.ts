@@ -98,6 +98,15 @@ test.each<[string, string, string]>([
     'read(make({ cur: 1 }).b)',
   ],
   [
+    'two reads of an interface getter',
+    state +
+      `export function make(s: S): Box {
+  if (s.cur === null) throw new Error('no');
+  return { n: s.cur };
+}`,
+    '(() => { let i = 0; return read(make({ get cur() { return i++ ? null : 1; } })); })()',
+  ],
+  [
     'a second read after a wrong guard',
     `function isBox(value: unknown): value is { n: number } { return typeof value === 'object' && value !== null; }
 export function make(box: unknown): Box {
@@ -168,8 +177,9 @@ test.each<[string, string]>([
     'a checked read',
     state +
       `export function make(s: S): Box {
-  if (s.cur === null) throw new Error('no');
-  return { n: s.cur };
+  const n = s.cur;
+  if (n === null) throw new Error('no');
+  return { n };
 }`,
   ],
   [
