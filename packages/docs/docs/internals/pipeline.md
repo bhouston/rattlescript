@@ -621,6 +621,8 @@ A test of a calculated float64 for zero is first tried on its operands (`zeroTes
 
 A comparison in the body of a loop can use the same integer approximation of a floating limit as the loop condition. The engine tries this form early for a counter that can trigger a return inside the loop.
 
+To pass a product of two safe integers to an integer parameter, `engine.ts` checks the range of the exact integer product. In range, multiplication in binary64 gives the same integer. Outside that range, rounding cannot make the result safe. The sign of zero still comes from the floating-point operation.
+
 A quotient of safe integers with a nonzero divisor rounds to an integer exactly when the remainder is zero. Otherwise the distance to any integer is at least the reciprocal of the divisor’s magnitude, greater than the binary64 rounding error. The engine uses this test when converting the quotient to an integer and keeps the sign of zero. For `~~`, or as the left operand of another 32-bit operator, it truncates the quotient toward zero and wraps to 32 bits. A zero divisor gives a nonfinite quotient, which these operators map to zero.
 
 A rounded float64 is a whole number, an infinity or NaN, and so are sums, differences and products of such values (`FloatTerm.integral`). In the attempt that can only prove, `Number.isInteger` of a sum of a few rounded values and literals then asks only whether it is finite, and `sizeFacts` in `float64.ts` bounds the rounded quotients in it. In the same attempt, `quotientOrder` gives the sign of `a / k - b / k` for a constant `k` from the order of `a` and `b`.

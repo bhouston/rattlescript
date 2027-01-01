@@ -3999,9 +3999,14 @@ class Execution {
             return { sort: 'number', z, original: source.z, negativeZero };
           }
           const negativeZero = value.isZero().and(value.isNegative());
-          if (source.sort === 'float64' && source.sum) {
-            // The rounded sum is a safe integer exactly where the sum is one, and then they are equal.
-            const { z } = source.sum;
+          // Both factors denote safe integers. Rounding an integer outside
+          // the safe range cannot move it back inside it.
+          const productOfIntegers =
+            source.sort === 'float64' && source.product?.factor.integer
+              ? source.product.factor.integer.z.mul(source.product.bound.z)
+              : undefined;
+          const z = productOfIntegers ?? (source.sort === 'float64' ? source.sum?.z : undefined);
+          if (z) {
             this.queries.push({
               loc,
               kind: e.message ? 'needed-integer' : undefined,
@@ -4009,7 +4014,7 @@ class Execution {
               hint: e.hint,
               formula: path.and(safe(z).not()),
             });
-            // Keep the exact sum for the sign test of a later remainder.
+            // Keep the exact integer for the sign test of a later remainder.
             // Reconstructing it from binary64 can exhaust the solver budget.
             return { sort: 'number', z, negativeZero };
           }
