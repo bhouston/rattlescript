@@ -1480,6 +1480,44 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
     );
     return [{ loc, kind: 'return', expr: { kind: 'literal', loc, value: true }, fields }];
   }
+  // The structural ArrayLike type permits a missing index even when
+  // length is positive. An optional numeric result can represent either case.
+  if (
+    (fn.sort === 'number|undefined' || fn.sort === 'float64|undefined') &&
+    ts.isElementAccessExpression(value) &&
+    ts.isIdentifier(value.expression) &&
+    ts.isNumericLiteral(value.argumentExpression)
+  ) {
+    const { checker } = lowering;
+    const source = checker.getSymbolAtLocation(value.expression)?.valueDeclaration;
+    if (
+      source &&
+      ts.isParameter(source) &&
+      source.parent === lowering.declaration &&
+      source.type &&
+      ts.isTypeReferenceNode(source.type) &&
+      !source.questionToken &&
+      arrayLikeShape(source.type, checker, lowering.policy) &&
+      source.type.typeArguments?.[0]?.kind === ts.SyntaxKind.NumberKeyword
+    ) {
+      const sort = fn.sort === 'number|undefined' ? 'number' : 'float64';
+      const read: Typed = { sort, expr: { kind: 'apply', name: '#arrayLikeValue', sort, fresh: true, loc, args: [] } };
+      const test: Expr = { kind: 'apply', name: '#arrayLikePresent', sort: 'boolean', fresh: true, loc, args: [] };
+      return [
+        {
+          kind: 'return',
+          loc,
+          expr: {
+            kind: 'conditional',
+            loc,
+            test,
+            yes: convert(read, fn.sort, value),
+            else: convert(nothing(undefined, loc), fn.sort, value),
+          },
+        },
+      ];
+    }
+  }
   if (fn.fresh) refuseShared(lowering, value, scope);
   return [{ loc, kind: 'return', expr: lowering.expected(value, scope, executable, fn.sort) }];
 }
@@ -3964,6 +4002,23 @@ export function lower(
           if (!external && !trusted && !param.initializer && !param.dotDotDotToken && opaquePlatformInput(given)) {
             params.push({ name: id, sort: 'unknown' });
             continue;
+          }
+          if (!trusted && !external && type && ts.isUnionTypeNode(type) && !param.initializer && !param.questionToken) {
+            const alternatives = type.types.filter(
+              (t) => !(checker.getTypeFromTypeNode(t).flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined)),
+            );
+            if (alternatives.length > 1 && alternatives.every((t) => arrayLikeShape(t, checker, numericPolicy))) {
+              firstOrder(param, 'ArrayLike unions');
+              const shape = arrayLikeShape(alternatives[0], checker, numericPolicy)!;
+              const nil = nilOf(given);
+              const record = {
+                sort: shape,
+                ...((nil.null || nil.undefined) && { nil: nullable('boolean', nil) as Nullable }),
+              };
+              records.push({ name: id, ...record });
+              params.push(...objectLeaves(id, record));
+              continue;
+            }
           }
           const union = scalarUnion(given, undefined, true);
           if ((external || trusted) && union?.split('|').includes('Function'))
