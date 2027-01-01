@@ -347,6 +347,7 @@ import { constantType, parameterType, resultType, returnType } from './signature
 import { isLemma, isNative, proofOnly, refinement, commentReturnType, commentType } from './syntax.js';
 import { builtIn, javascriptFile, relativePath } from './extensions.js';
 import { libraryTypes, packOf, platformFile, platformGlobal, type Libraries } from './library.js';
+import { processBinding, processValue, emptyTick } from './lower-process.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { packageGuard, importProblem } from './library-imports.js';
 import type { LibraryImport, LibraryImports, LibraryUse } from './library-imports.js';
@@ -850,6 +851,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       sort: 'boolean',
       expr: { kind: 'apply', name: '#build.__DEV__', sort: 'boolean', args: [], fresh: true, loc: location(node) },
     };
+  const processRead = processValue(lowering, node, mode);
+  if (processRead) return processRead;
   const ofModule = moduleVariable(lowering, node, scope, mode);
   if (ofModule) return ofModule;
   if (
@@ -2044,6 +2047,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
         },
       ];
     }
+    if (emptyTick(lowering, call)) return [];
     const cancelled = cancelTimer(lowering, call, scope);
     if (cancelled) return cancelled;
     if (
@@ -3379,6 +3383,16 @@ export function lower(
     if (use.module && library) {
       if (use.name === '*' && use.node === node)
         fail(node, 'A namespace import can only be used to name its exports, as in m.f()');
+      if (
+        !type &&
+        processBinding(node, checker) &&
+        ts.isPropertyAccessExpression(node.parent) &&
+        node.parent.expression === node &&
+        ['platform', 'cwd', 'nextTick'].includes(node.parent.name.text)
+      ) {
+        if (!library.approves(use.module.text)) fail(node, 'The contracts of node:process are not approved');
+        return;
+      }
       const from = use as LibraryUse;
       try {
         if (type) declaration = schemaTypeName(use.symbol, checker) ?? library.declaration(from, true);
