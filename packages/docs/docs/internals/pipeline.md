@@ -1008,6 +1008,8 @@ For a TypeScript field or method result written as `Array<D>`, `numericArray` in
 
 For a class field with a numeric inline record type, `checkRecordRange` in `methods.ts` checks the literal initializers and possible stores to each narrow numeric property before the method can rely on its range. The check uses property names across files because a plain record may have aliases.
 
+**Private static methods.** `Methods.staticMethod` accepts a private identifier. In `method-lowering.ts`, `ownStatic` requires the declaring class for a private static call. An inherited caller can receive a subclass as `this`, and that subclass lacks the private member.
+
 **Methods returning fresh records.** For a TypeScript method returning object literals on every path, `freshResult` in `ts-classes.ts` resolves the alias before removing imports. It uses `jsdocFields` to recognize required scalar fields in a local type literal and writes their original types in the JSDoc result. For imported aliases it asks TypeScript for the required scalar fields. This includes a shape inferred from a schema and gives no facts about schema validation or parsing. A method that can return an existing object keeps its named result type so the verifier can track identity.
 
 `dataName` in `records.ts` accepts quoted property names in record types and literals, including hyphenated headers. It excludes `__proto__` and quoted names containing dots, which separate fields in a nested path.
