@@ -429,6 +429,28 @@ function moved(e: Expr, loc: Expr['loc'], node: ts.Node): Expr {
   return { ...mapChildren(e, (child) => moved(child, loc, node)), loc };
 }
 
+/** The projection keeps a local arrow in the same top-level function as its calls. */
+function isolatedArrow(lowering: Lowering, fn: Inner) {
+  const owner = lowering.declaration;
+  const declaration = fn.parent;
+  if (
+    !ts.isVariableDeclaration(declaration) ||
+    declaration.initializer !== fn ||
+    !ts.isVariableDeclarationList(declaration.parent)
+  )
+    return false;
+  const statement = declaration.parent.parent;
+  return (
+    !lowering.methods &&
+    ts.isFunctionDeclaration(owner) &&
+    ts.isSourceFile(owner.parent) &&
+    ts.isArrowFunction(fn) &&
+    !ts.isBlock(fn.body) &&
+    ts.isVariableStatement(statement) &&
+    statement.parent === owner.body
+  );
+}
+
 /** A call of a function inside the checked one is its body, with the arguments as constants. */
 export function inline(
   lowering: Lowering,
@@ -438,7 +460,7 @@ export function inline(
   mode: Mode,
   use: Use,
 ): Typed {
-  if (lowering.projected)
+  if (lowering.projected && !isolatedArrow(lowering, fn))
     fail(node, 'A function inside a method or inside a function checked with --isolated is unsupported');
   checkHead(fn);
   const count = fn.parameters.length;
@@ -458,6 +480,8 @@ export function inline(
     );
   if (!single(fn)) return expand(lowering, node, fn, scope, mode, use);
   const value = bodyOf(fn);
+  if (lowering.projected)
+    onlyComputes(lowering, value, scope, new Set(fn.parameters.map((p) => lowering.irName(parameterName(p)))));
   // JavaScript evaluates every argument before the body, in the scope of the call.
   const given = node.arguments.map((arg) => {
     const value = lowering.expression(arg, scope, mode);
@@ -729,7 +753,7 @@ export function localFunction(
 export function innerDeclaration(lowering: Lowering, d: ts.VariableDeclaration | ts.FunctionDeclaration, scope: Scope) {
   const fn = declares(d);
   if (!fn) return false;
-  if (lowering.projected)
+  if (lowering.projected && !isolatedArrow(lowering, fn))
     fail(d, 'A function inside a method or inside a function checked with --isolated is unsupported');
   if (ts.isVariableDeclaration(d)) {
     if (d.type) fail(d.type, 'Put the types on the parameters and the result of the function, and none on its name');
